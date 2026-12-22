@@ -5,67 +5,61 @@ that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same comm
 here goes; a day's diary belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 (2,634
 lines) is kept whole in `docs/history/`: not read at the start, searched by keyword.
 
-## Where things stand (2026-12-21)
+## Where things stand (2026-12-22)
 
 - **The journey runs end to end, in the cockpit and on the command line:** map, say how the
   project is built, accept a program, scan, plan, test program, Rust, judge, the piece holding
   `main` last, real inputs, `harness export`; `harness run` takes the whole plan, `harness
   demo` shows a first minute with no model, the cockpit opens on a start screen.
 - **`docs/STATUS.md` is the honest count** of what was run and what never was: keep it
-  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 35 of 38.
-- **zstd** (`DECISIONS.md`, 2026-12-19 and the three entries of 2026-12-21): all 35 re-checked
-  green, the same result as the all-C program on 5,776 runs. Test programs that run threads are
-  run 20 times. Still in C: `u-zstd_compress` (too large for one answer); `u-fileio` (signals);
-  `u-zstdcli` (holds `main`, reads the environment).
-- **Being built when this was written, NOT on main, so not done:** (a) a file too large for one
-  answer is cut into parts, in the plan and the builds; (b) four small gaps the day's run
-  showed; (c) permissions to read the environment and to use signals.
+  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 39 of 46.
+- **zstd** (`DECISIONS.md`, 2026-12-19 and the four entries of 2026-12-21): its largest file is
+  cut into nine parts by `harness plan`; all nine have a test program, 5, 7, 8 and 9 are in Rust.
+  All re-checked green; the same result as the all-C program on 5,784 runs with 39 pieces.
+  Still in C: parts 1, 2, 4 (refused through a fault of ours, parked: hand out none of their
+  repair questions), 3 and 6 (held), `u-fileio` (signals), `u-zstdcli` (`main`, environment).
+- **Built and in review, NOT on main, so not done:** (a) permissions for the environment and for
+  signals; (b) the four small gaps of 2026-12-21, being joined onto the file cut.
 - **The plans behind the list below** (both in `docs/reviews/`): the review of 2026-12-16
   (`…-where-we-stand.md`) and the outside assessment of 2026-12-18
   (`…-ours-against-rust-anything.md`: a larger program, done; five to borrow; the licence).
-- Tests on main (gate `q32`, clean): core 485, llm 411, oracle 743, cli 264, tui 981, mcp 99;
-  harness-scan 135 (not in the gate's list: `cargo test -p harness-scan`).
+- Tests on main (gate `q36`, clean): core 491, llm 411, oracle 753, cli 274, tui 981, mcp 99;
+  harness-scan 155 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
-1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
-   `~/code/ruharness-test-downloads/ruharness-bin/`, never while a run is using them.
-2. **What zstd needs next** (`DECISIONS.md`, 2026-12-21, the evening), in this order.
-   - *Take (a), (b) and (c) onto main*, each reviewed, through the gate (next tag `q33`).
-     (a): the design is decided there; `fileio.c` stayed whole in the builder's first plan (a
-     name already taken), look at why. (b): the question for a stronger test program shows the
-     old one and every miss; `verify --behind` and the status line agree after a new test program;
-     so do the status line and `migrate`; planted bugs for code in a header (`u-xxhash`).
-   - *Then on the real run:* `harness plan`, and the parts of `zstd_compress.c` piece by piece.
-   - *Ask the person* for the environment and signal permissions on the real run, then move
-     `u-fileio`, and `u-zstdcli` last.
-   - *The reply limit* (16,384 tokens): both large pieces came close, no room for a repair.
-     SWITCH POINT: from here on it is design, ask the person for high effort.
-   - *The memory module's functions* lack the `opaque` argument zstd's custom allocators take.
-   - *`u-pool`'s accepted Rust* never drops its locks when a pool is freed (a small leak).
-   - *The cockpit's actions for missed bugs*: measure again, ask for a stronger test program,
-     see them.
-   - Smaller: `u-benchzstd`'s recorded answer was refused when judged again (test program's check
-     out of date), not looked at since; the questions' faults still open (the entries of
-     2026-12-21); benchmark and training modes cannot be named; stderr lines on a timer.
-3. **`harness run` on a real program with a live model**: never done (zstd: the hand-off, one
+1. **Land the permissions** (review, gate, push; next tag `q37`). `harness promote … --replace`
+   must not run a Rust whose yes was taken back. Then ask the person, with the card's own words,
+   before any yes on the real run: `u-zstdcli` (environment), `u-fileio` (signals).
+2. **Land the four gaps**, then measure `u-xxhash`'s test program again on the real run.
+3. **The memory-checker fix**, on top of both; its design, and why part 4 needs more than a
+   better test program, are in `DECISIONS.md` (2026-12-21, the night). Then ask about zstd's switch,
+   measure the test programs of parts 1, 2, 3, 4 and 6 again (no model), go on with their Rust.
+4. **What the writers of the parts met**, one task: the 16,384-token reply limit is tight; the
+   question for a part does not say what sibling parts' functions require, nor whether a test
+   program may repeat a struct defined only in the `.c`; it says asserts are live (off here);
+   "-O0 against -O2" shows no line; no way to align a buffer to 64 bytes; no `opaque` allocator.
+   SWITCH POINT for the limit: it is design, ask the person for high effort.
+5. **Left of zstd:** `u-pool`'s Rust never drops its locks (a small leak); the cockpit's actions for
+   missed bugs; `u-benchzstd`'s recorded answer refused when judged again.
+6. **`harness run` on a real program with a live model**: never done (zstd: the hand-off, one
    piece at a time). Its per-step lines still say unit, attempt and oracle.
-4. **Tests remove the folders they make**, left: a few sites in `view/tests/` remove by hand;
+7. **Tests remove the folders they make**, left: a few sites in `view/tests/` remove by hand;
    `three_screens_in_four_themes` fails by time under load.
-5. **Scale.** The map compiles several files at once and keeps its objects (zstd: 21 to
+8. **Scale.** The map compiles several files at once and keeps its objects (zstd: 21 to
    30 s). NOT measured again: the 3,000-file probe (`devtools/scale-probe/`; map was
    550 s, accept 837 s). Each library still carries Rust's standard library, 16.5 MB.
-6. **Structure**, left: typed messages for the three lines the cockpit matches; advice
+9. **Structure**, left: typed messages for the three lines the cockpit matches; advice
    chosen by searching an error's words (`view.rs`). The start screen: a cell of its own
-   for "to check".
-
-Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linux.
+   for "to check". Left alone (see the review): pieces side by side, `migrate.rs`'s size, Linux.
 
 ## Waiting on the person
 
 - **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
   texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
   "macOS only, for now" in the README? May the cockpit or the command call a model itself?
+- **New, not asked yet:** the two yeses of item 1; and `ZSTD_ASAN_DONT_POISON_WORKSPACE` set in the
+  checker's build (it then no longer sees zstd's own markings in its working memory).
 - **Asked 2026-12-21, not answered:** should `CLAUDE.md`'s hand-off line name
   `claude-opus-5-6`, as the writers report, in place of `claude-opus-5-5`?
 - **Leftovers, not asked yet, so kept:** the builders' worktrees, four old worktrees of another
@@ -118,18 +112,24 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
 16. 2026-12-16. The Rust request shows `&raw const` only (a stand-in needed `&raw mut`), and
     does not say that a callback that is also a wrapper follows both sentences.
 17. 2026-12-16. The testing guide's cockpit walk (Steps 12.24 to 12.27) lacks the one-step accept.
-18. Linux: the test job has been red since September. A decision for the person, not a task.
+18. 2026-12-22. The file cut (`DECISIONS.md`, "Known limits"): the lost-record message should say
+    to run `harness plan` first; two untested cases; past 2,000 inputs the rest are not run.
+19. Linux: the test job has been red since September. A decision for the person, not a task.
 
 ## Working here
 
-- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; about
-  23 minutes for all six crates; in the background, under `nice`; never two at once in one
-  checkout; read every line before pushing; `request_keep_awake` holds off the laptop's
-  sleep). Touch no crate source while it runs: a file newer than the built program makes
-  harness-mcp's tests refuse. Timed tests that fail under load are re-run alone: tui `chat_e2e`,
-  `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`;
-  core `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
-  `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
+- **Review before the gate:** a change to whether a verdict is current, what a piece is permitted,
+  or what the person is told is first read by an independent reviewer; push when both clear it.
+- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; about 23
+  minutes for all six crates; in the background, under `nice`; never two at once in one checkout;
+  read every line before pushing; `request_keep_awake` holds off the laptop's sleep). After a
+  push, copy `harness`, `harness-tui` and `harness-mcp` from `target/debug/` to the downloads
+  folder's `ruharness-bin/`, never while a run uses them. Touch no crate source while it runs: a
+  file newer than the built program makes harness-mcp's tests refuse. Timed tests that fail under
+  load are re-run alone: tui `chat_e2e`, `an_exited_leaders_pipes_are_read_first`,
+  `the_hint_line_says_what_the_selected_row_is`; core `a_reader_never_makes_a_writer_fail`; cli
+  `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`,
+  `an_ignored_sighup_stays_ignored_when_detached`,
   `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`,
   `a_signal_during_a_map_leaves_no_scratch_folder`.
 - **Scratch copies** (all under `~/code/ruharness-test-downloads/`; a copied project needs

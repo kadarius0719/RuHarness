@@ -139,6 +139,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-21 — **zstd again: a large circle of files is cut, a piece's Rust reaches what its C calls, and the person rules out a planted bug** — 32 of zstd's 38 pieces in Rust, nine more in one day, each on its first Rust answer; the three changes behind it, their limits, and a fault of our own design caught before the push; what the writers showed about the questions; naming the model that really answers; the rule for deleting builders' build folders; what is left, in order
 - 2026-12-21, the later part — **zstd at 34 of 38: the tool stops taking its own blindness for a pass, and a piece whose result varies is not counted** — two more pieces in Rust (`cover.c` and the frame decompressor), a third accepted and turned back because its result depends on timing between threads; bugs planted in code the tool had skipped; the C compiler's sizes and positions given to the model and checked; two questions that now say what they held back; what was decided about varying results and about a test program calling other pieces; what is being built and what is next
 - 2026-12-21, the evening — **zstd at 35 of 38: a result counts only when it is the same on every run** — the compression with several threads was turned back because its test program gave different results on the C itself; test programs that run threads are now run up to 20 times; the piece accepted with a new test program and a new Rust; three larger input files and how little they show; two questions corrected (what the C does in this build, what stands for a C lock); a trial that cuts one large C file into parts, its proof, its price and the design decided from it; what is being built and what is next
+- 2026-12-21, the night — **zstd at 39 of 46: a file too large for one question is cut, and the memory checker turns out to judge a different C** — `harness plan` cuts a C file above 110,000 bytes into parts, with four checks and what they do not show; a clean gate on a version with a real fault, and the rule that came from it (an independent review before the gate); zstd's main compression file in nine parts, four of them in Rust; three Rust answers no judge could accept, why, and the fix designed; permissions and four small gaps built and in review; what is next
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -8466,3 +8467,189 @@ oracle 743, cli 264, tui 981, mcp 99. The scan tests, run beside them: 135 both 
 
 **Revisit when** a varying result slips past the 20 runs, or the first parts of `zstd_compress.c`
 have been moved: then it is known whether parts of 40,000 bytes suit a writer.
+
+## 2026-12-21, the night — zstd at 39 of 46: a file too large for one question is cut, and the memory checker turns out to judge a different C
+
+**Why.** The entry above ended with three things being built. The first of them, cutting a C file
+that is too large for one question, went onto `main` in the night and was used on the real zstd
+run. The run then met a fault of the tool's own that nobody had expected.
+
+**The result.** zstd stands at 39 of 46 pieces in Rust. The program did not grow: one piece became
+nine. The 39 are 34,458 lines of C, 76 in every 100 of the program's 45,395, and 36,277 lines of
+Rust, counted as in the entries above (of a part of the cut file, only the lines of its own
+functions), with no `unsafe` in any `logic.rs`. Nothing was written by hand.
+
+**Decided and built: `harness plan` cuts a C file that is too large** (161f4bf1, 35dca25e,
+1fa9788e, 0f69ea90, 683e60f4).
+- *When.* A file above `[plan] cut_files_above_bytes` (110,000 unless the project says otherwise)
+  is cut into parts of about `[plan] cut_part_bytes` (40,000), made of its own functions. The parts
+  are written beside the plan, never into the person's source.
+- *Four checks before a cut counts.* Every part compiles with no new warning. The parts together
+  give the names the file gave, and none clashes. No private variable that can change ends up in
+  two parts. And the whole program built from the parts gives the same result as the original, on
+  the scenarios and on the input files. No new run is started after 120 seconds.
+- *A cut that could not be checked is not recorded* (a time-out, a fault of the computer's): the
+  plan goes on, says why, and the next one tries again. A cut that fails a check is recorded, and
+  the file stays one piece.
+- *What was judged before the cut* counts only while the original file and its headers still have
+  the digest on record (a digest is a short fingerprint of a file's content).
+- *A cut can be made again* with `harness plan --cut-again FILE`.
+- *What it costs.* Functions that were private to the file can be called between the parts. Each
+  part becomes a Rust crate of its own. Speed was not measured. And "the same result" is shown on
+  the runs that were made; it is not proven.
+
+**The lesson of the night: the gate was clean on a version with a real fault.** The full checks
+passed on 1fa9788e (`q33`, 20:29:26 to 21:01:58).
+- *The first review.* A reviewer who only read the code, and had not built it, then found three
+  things. A verdict made before a cut stayed "fresh" after the C file was edited. No test made any
+  of the four checks fail. And "the same result" counted runs where both sides ended in an error.
+- *The second review.* The repair (0f69ea90) had a fault of its own: when a file could no longer be
+  cut, the pieces left over from its parts made `harness plan` refuse, for good.
+- *The third review* cleared the repair of that (683e60f4).
+- **Decided:** a change that touches whether a verdict is current, what a piece is permitted, or
+  what the person is told gets an independent review, by someone who only reads, BEFORE the gate.
+  It is pushed only when the reviewer clears it and the gate is clean on that exact code. *Why:*
+  the gate runs the tests we thought of. It cannot see the test nobody wrote.
+
+**The full checks.** `q34` (21:54:21 to 22:26:20) was not clean: one test of the judge's speed code
+failed (`stale_launchers_go_but_never_one_in_use`). It passed in `q35` and `q36`; the logs do not
+say why it failed. `q35` was on work that is not on `main`. `q36`, 22:53:51 to 23:19:23, was clean on
+683e60f4: core 491, llm 411, oracle 753, cli 274, tui 981, mcp 99, and scan 155.
+
+**What the cut did on zstd** (23:20:17 to 23:22:32).
+- `lib/compress/zstd_compress.c` (370,532 bytes): "cut into 9 parts. The program built from the
+  parts gave the same result as the original on 3,662 runs (all 10 of its scenarios, and 456 of 723
+  input files in 8 ways). On 836 of these runs both ended with an error. Not run, for time: 267
+  input files. 61 functions that were private to it can now be called between the parts".
+- `programs/fileio.c` (155,023 bytes) "stays one piece: it could not be cut: line 1441:
+  `ZSTD_cycleLog` is taken, and its body prints its own name". The name is used by another file too,
+  so the part would need a new one, and the function would then print the new name.
+- All 35 pieces already in Rust were re-checked on the cut program: green. The count became 35 of
+  46.
+- A fourth larger input file (8,300,000 bytes) had been added at 20:15, beside the three of the
+  evening, all made from zstd's own sources. The check on real files is now 5,784 runs (723 files,
+  8 ways), and 1,360 of them end with an error on both sides. The new file was meant to be large
+  enough for several jobs at zstd's usual level. By the C it is not: that takes 8,388,608 bytes. It
+  gives several jobs at level 1 only.
+
+**The nine parts.** All nine have an accepted test program.
+
+| Part | Lines of its functions | Planted bugs caught, of 24 | Test program | Its Rust |
+|---|---|---|---|---|
+| 1 | 1,069 | 24 | first answer | refused at the memory checker, parked |
+| 2 | 741 | 23 | first answer | refused at the memory checker, parked |
+| 3 | 802 | 23 | first answer | not asked for |
+| 4 | 839 | 23 | first answer | refused at the memory checker, parked |
+| 5 | 791 | 23 | one repair | accepted on the first answer |
+| 6 | 833 | 18 | first answer | not asked for |
+| 7 | 786 | 22 | one repair | accepted on the first answer |
+| 8 | 796 | 21 | first answer | accepted on the first answer |
+| 9 | 742 | 18 | first answer | accepted on the first answer |
+
+- *The two repairs* were made from the tool's own refusal, with no hint from us. Part 5: "the -O0
+  build prints something else than -O2" (the same program built without and with the compiler's
+  speed work). The test program copied a stretch of memory onto itself with `memcpy`, which C does
+  not allow; one line changed it to `memmove`. Part 7: "1 of 22 runs differed from the others". Its
+  writer took the two values that depend on timing out of what is printed.
+- *Checked again.* With parts 7, 8 and 9 in, 37 pieces were re-checked, all green (23:54:51 to
+  00:02:22), and the check on real files agreed on all 5,784 runs with 38 of 46 in Rust. With part 5 in
+  as well, the 38 others were re-checked, all green (00:08:50 to 00:17:08), and the check on real
+  files agreed on all 5,784 runs with 39 of 46 (done at 00:20:27).
+- *Parts can be answered side by side.* Accepting one part's Rust did not change the questions the
+  other parts were waiting for.
+- *Part 8 is reached by no run of the whole program*, and part 9 hardly, by the tool's own map of
+  what each named way calls. They rest on their test programs.
+- *The Rust of parts 5, 7, 8 and 9 was not run under the memory checker.* The tool does that only for
+  Rust that gives memory back to C itself, and theirs does not. 15 of the 39 pieces have that check.
+
+**What went wrong: with the memory checker on, zstd's C is a different program.** Parts 1, 2 and 4
+were the only ones judged whose Rust gives memory back to C itself, and all three were refused at
+that step.
+- *The cause.* `lib/compress/zstd_cwksp.h` (lines 227 and 368 to 383) sees that it is being built
+  with the checker. It then adds 128 spare bytes on each side of the blocks in its working memory,
+  and marks memory off-limits through the checker's own interface (`__asan_poison_memory_region`).
+  It does so unless the switch `ZSTD_ASAN_DONT_POISON_WORKSPACE` is defined.
+- *Part 1.* The test program prints whether a given size was enough. "The plain run printed
+  "static off=0 size=5281 made=1", the checked run "static off=0 size=5281 made=0"". No Rust can
+  match both, and the tool said so: "the test program is what must change".
+- *Part 2.* The Rust wrote where the checked C had marked memory off-limits: "use-after-poison".
+  The C alone also printed two different sizes: "ectx0 1095383" and "ectx0 1097687".
+- *Part 4.* "zstd_compress.c:2676:9: runtime error: store to null pointer". That line is not in part
+  4 but in part 3, which is still C. Our reading, not proven by a run: `u-zstd_ldm`, accepted long
+  ago, works out in Rust how much memory a table needs, without the spare bytes. The checked C then
+  takes memory with them, and the last block it asks for no longer fits. When the test program was
+  accepted, every other piece was linked as C, and the same run was clean.
+
+**Two faults of the tool, both ours.**
+- *It accepted test programs that could not judge.* Before accepting one it does run it with the C
+  under the memory checker, and asks that the run be clean and the same each time. It never compares
+  what that run prints with what the plain run prints. For parts 1 and 2 that would have shown the
+  difference before any Rust was asked for. So three Rust answers were paid for that no judge could
+  accept.
+- *It asked the wrong writer.* When it finds this while judging the Rust, it writes a repair question
+  for the Rust, though its own evidence says that the C alone already differs. Those three questions
+  were handed to nobody.
+
+**Decided, not built: the fix.**
+- (a) A test program is accepted only if, linked with the C built for the memory checker, it also
+  prints the same as in the plain build. Otherwise it is refused, with the line that differs.
+- (b) The judge of the Rust never asks the Rust's writer in that case. The test program stops
+  counting, the Rust answer is kept, and the next question is for the test program.
+- (c) `harness plan` notices C that calls the checker's own interface. It says so with file and line,
+  and names the switch the C itself guards it with. A setting gives defines (switches for the
+  compiler) that are used only in the checker's build.
+- (d) The question for a test program says that the checked run is compared.
+- (e) The refusal's words name the C's own marking.
+- *What (a) alone does not catch* is part 4, if our reading is right: with every other piece in C the
+  checked run was clean. There it is (c) that helps.
+- *Turned down:* leaving the memory checker out for such a piece. It is the only check that sees a
+  block given back twice.
+- *The person's to decide:* setting zstd's own switch on the real run. The checker then no longer
+  sees zstd's own markings inside its working memory. Not asked yet.
+
+**Built and in review, not on `main`.**
+- *Permissions for the environment and for signals:* `harness allow <piece> environment|signals
+  --yes`, and `--take-back`. Decided in review: a yes counts only if this computer recorded it, so a
+  yes inside a downloaded plan gives nothing. Nothing of an accepted piece is rewritten for lack of a
+  yes. A yes does not survive its file being cut; each part asks for itself, and a part's yes goes
+  when a new cut changes that part's text. The third review found that going back to an older try
+  (`harness promote … --replace`) could run a Rust whose yes was taken back. That is being fixed.
+- *Four small gaps from the evening's list.* The question for a stronger test program shows the one
+  in use and the planted bugs it missed. `verify --behind` takes pieces whose test program was
+  replaced. One decision says whether a test program still counts. Bugs are planted in a piece's own
+  header code (`u-xxhash`: from 0 places to 548, on a copy). One review, seventeen points, all done;
+  it is being joined onto the file cut.
+
+**What the writers of the nine parts said, not fixed yet.**
+- The limit on a reply, 16,384 tokens, is tight for a part; seven writers said so.
+- The question for a part does not show what the functions of its sibling parts require, nor whether
+  a test program may repeat a struct that is defined only in the `.c` file.
+- It says asserts (the C's own checks on itself) are live, though this project turns them off.
+- The refusal "the -O0 build prints something else than -O2" gives lengths and a position, and not
+  the line that differs.
+- There is no approved way to place a buffer at a multiple of 64 bytes, and no room in the memory
+  helpers for an allocator that takes an `opaque` argument.
+
+**Known limits of the cut, none of which blocks.** The message for a lost record should say to run
+`harness plan` again first. No test covers "the record is lost, work exists, the file must stay
+whole". That the file holding `main` is never cut is checked only for a first cut. Past 2,000 input
+files the rest are "not run, for time". And each cut file is checked with the others whole, never
+several cut together.
+
+**What the main session got wrong this night.** It twice wrote clock times from memory that were about
+half an hour ahead of the logs. It believed it was near the limit of its context when the usage tool
+said 65%. Both have one answer: read the log or the tool, then write. The first account of the memory
+checker, that the tool never ran a test program under it with the C, was also wrong, and was corrected
+from the records while this entry was written.
+
+**Still in C, and why.**
+- Parts 1, 2, 3, 4 and 6 of `zstd_compress.c`: they wait for the fix above.
+- `u-fileio`: signals; and it cannot be cut.
+- `u-zstdcli`: it holds `main` and reads the environment. It moves last.
+
+**Next, in this order:** the permissions onto `main`, then the four gaps, then the memory-checker fix,
+each reviewed before the gate; then the five parts, and the two pieces that need the person's yes.
+The kickoff has the detail.
+
+**Revisit when** the five parts are judged again: then it is known whether the reading of part 4 was
+right, and whether parts of 40,000 bytes suit a writer.
