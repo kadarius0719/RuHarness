@@ -140,6 +140,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-21, the later part — **zstd at 34 of 38: the tool stops taking its own blindness for a pass, and a piece whose result varies is not counted** — two more pieces in Rust (`cover.c` and the frame decompressor), a third accepted and turned back because its result depends on timing between threads; bugs planted in code the tool had skipped; the C compiler's sizes and positions given to the model and checked; two questions that now say what they held back; what was decided about varying results and about a test program calling other pieces; what is being built and what is next
 - 2026-12-21, the evening — **zstd at 35 of 38: a result counts only when it is the same on every run** — the compression with several threads was turned back because its test program gave different results on the C itself; test programs that run threads are now run up to 20 times; the piece accepted with a new test program and a new Rust; three larger input files and how little they show; two questions corrected (what the C does in this build, what stands for a C lock); a trial that cuts one large C file into parts, its proof, its price and the design decided from it; what is being built and what is next
 - 2026-12-21, the night — **zstd at 39 of 46: a file too large for one question is cut, and the memory checker turns out to judge a different C** — `harness plan` cuts a C file above 110,000 bytes into parts, with four checks and what they do not show; a clean gate on a version with a real fault, and the rule that came from it (an independent review before the gate); zstd's main compression file in nine parts, four of them in Rust; three Rust answers no judge could accept, why, and the fix designed; permissions and four small gaps built and in review; what is next
+- 2026-12-22 — **Permissions a person gives, one answer on whether a test program counts, and a third answer that took four rounds** — `harness allow` for the environment and for signals, what a yes covers and what independent reviews found after our own tests had passed; a test that passed or failed by luck; the four gaps closed and the hashing piece measured at last (24 of 24); the rule "a note is never a pass" and the working rule from it: a change that adds a state many places read gets its rule and a list of its readers in the first brief; the memory-checker fix built and tried on a copy, not on `main`; what waits for the person
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -8653,3 +8654,147 @@ The kickoff has the detail.
 
 **Revisit when** the five parts are judged again: then it is known whether the reading of part 4 was
 right, and whether parts of 40,000 bytes suit a writer.
+
+## 2026-12-22 — Permissions a person gives, one answer on whether a test program counts, and a third answer that took four rounds
+
+zstd stands where it stood, at 39 of 46 pieces in Rust. This entry is about the tool. Two changes went
+onto `main`: the permissions, and the four small gaps. A third, the fix for the memory checker, is built
+and in review and is **not on `main`**.
+
+**Decided: two things a piece's Rust may do only when the person says yes.** They are reading the
+environment (settings given to a program from outside) and handling signals (messages from the system,
+such as "stop"). `harness allow <piece> environment` (or `signals`) shows what the yes means and what the
+checks do not see of it. `--yes` records it; `--take-back` takes it out.
+- *Why a yes is needed.* The checks see only part of either. Every judged run has the same small
+  environment, with none of the person's own settings in it, unless an input sets some. And no run is
+  ever sent a signal: in the piece's test program a stand-in writes down which signals the code asks
+  for. What the Rust does when a real one arrives is not compared, and the tool says so.
+- *What stays refused, yes or no:* changing the environment or walking through it, and every other way
+  to change how signals reach a program.
+
+**Decided: what a yes covers.**
+- *It counts only if this computer recorded it.* A plan can be downloaded, and a yes written inside it
+  is somebody else's.
+- *It is asked before anything moves.* A try that does what waits for a yes is refused by `promote`,
+  `promote --replace` and `migrate`, and nothing has changed after the refusal.
+- *Nothing of an accepted piece is rewritten for lack of a yes.* Taking a yes back stops new work and new
+  checks on that piece. It does not break a program that works.
+- *Each permission is checked by itself.* A yes to the environment is none to signals.
+- *A yes is for the C the person was asked about.* It does not survive its file being cut into parts:
+  each part asks for itself. A part's yes goes when a new cut changes that part's text.
+- *One waiting piece does not hold up the others.* `verify --behind` passes over it, checks the rest,
+  names it with the reason and the command, and ends with exit 1, so the run never reads as clean.
+- *The piece that holds the program's start has no test program,* so there the text of the Rust is all
+  there is to go by. It is read by names, not by calls. The accepted Rust is asked too, not only a new
+  try. Three ways round the names (`link_name`, a `path` attribute, `include!`) are red.
+
+**What independent reviews found after the builder's own tests had passed.** This is the lesson of the
+change. By the session's notes it was read five times.
+- The first readings found that a yes inside a project counted as the person's own, that taking a yes back
+  took working Rust out of the program, and that the checks did not say what they had not compared.
+- The third found that going back to an older try (`promote --replace`) could build, run and accept a Rust
+  whose yes had been taken back.
+- The fourth found spellings that the text check missed: a function handed on as a value, one brought in
+  under another name, the whole module under another name, everything in it taken at once. It also found
+  that checking the accepted Rust again never asked the question.
+- The fifth found a fault in the repair of the fourth. `main.rs` is the tool's own file and is written
+  again before every build, so what a person types there never runs. The new check read it all the same,
+  and turned an accepted program red for a line that was gone at the next check. It is passed over now.
+
+The first four readings came before the first full gate on this work (`q37`). The fourth let its two
+points wait, so the repairs of the fourth and the fifth went in after that gate, and `q38` ran on them.
+*Why the tests missed all of it:* the builder tests the ways in that it thought of; somebody who did
+not build it looks for the others.
+
+**A test that passed or failed by luck.** One test plants a Rust whose result differs from run to run, and
+expects the tool to notice within twenty runs. That Rust differed on one run in four, so all twenty agreed
+about three times in a thousand. The gate met one of those times. It now differs on one run in two, and
+twenty runs all agree about twice in a million. *The lesson:* a test that rests on chance needs its odds
+worked out and written beside it.
+
+**The four gaps are closed.** What each was, and what the tool does now:
+- *A question for a stronger test program started from nothing.* It now shows the test program in use, each
+  planted bug it missed (the function, the line of C, the change), and each bug the person ruled out, with
+  the reason.
+- *A piece whose test program had been replaced had to be re-checked by name.* `verify --behind` now takes
+  every piece whose check is out of date for a reason that a re-check clears, and says the reason.
+- *Different commands gave different answers on whether a test program still counts.* There is now one
+  answer, and every command and the cockpit ask for it. `harness gen-driver <piece> --measure-again`
+  measures one again with no model, and so does the cockpit ("Measure its test program again"). What is
+  out of date gives its true reason; a piece is no longer called a contradiction when it is only behind.
+- *No bug was ever planted in code that a header holds.* It is now, when that code is the piece's own. The
+  bug goes into a copy; the header itself is never changed.
+
+**On the real zstd run** the hashing piece's test program was then measured, with no model, in 4.3 seconds:
+"caught 24 of 24 planted bugs — 548 places a bug could go, 33 tried: 6 compiled to the same code as the
+original (thrown out), 3 did not build, 24 counted". Before, its strength had never been known. After it
+all 39 pieces read verified and current.
+
+**The lesson that matters more than the four gaps: a third answer to a yes-or-no question.**
+- *How it began.* A piece whose test program the tool could not measure was told to "measure it again",
+  for ever. The small fix was a record that says "could not be measured". So "does this test program
+  count?" now had three answers: yes, no, and "we could not tell".
+- *What followed* was four rounds of review, because each round closed only the places somebody had
+  spotted. First, the new record could take the place of a real measure. Then new Rust could still be
+  accepted on it, by asking for a changed Rust, by `promote`, and by the cockpit's "Make it faster"; and a
+  later measure that failed was hidden behind it.
+- *What ended it* was the rule, stated once: **a "could not be measured" record is a note, never a pass.
+  It lets the run, the build, the export and the re-check go on, and they say so. It never lets a command
+  make, accept, replace or steer Rust for the piece. Any real measure, passed or failed, rules over it.**
+  It is one function in the code (`Check::judges_no_new_rust`).
+- *And a list.* The builder was asked for every place that reads the record, and which side of the rule
+  each is on. The list found two that nobody had spotted: the scoring step (`bench`) counted such a piece
+  as verified, and the cockpit still offered six actions that replace its Rust.
+
+**Decided, a working rule:** a change that adds a state many places read gets a stated rule, and a list of
+its readers, in the FIRST brief. *Why.* Reviewing place by place finds the places one at a time.
+
+**Known limits.**
+- `harness verify` asks nothing about the test program's own check, as before. So Rust changed by hand in
+  such a piece's folder, and then re-checked, is accepted on a test program that nobody measured.
+- A piece already in Rust that is allowed signals later needs a new test program: the old one was made
+  before the tool wrote down what a piece asks for.
+- A piece in Rust whose measure no longer counts, and which the tool cannot measure, stays "out of date"
+  until the tool is mended. The terminal's `harness export` still writes the program and says so. The
+  cockpit keeps the piece on its Next line and refuses to write the program.
+
+**The gates.** All three ran the six crates.
+
+| Gate | On | From, to | Tests passed: core, llm, oracle, cli, tui, mcp | Result |
+|---|---|---|---|---|
+| `q37` | the permissions | 00:40:58, 01:04:17 | 506, 415, 762, 285, 984, 100 | one failed in cli: the test of luck above. Alone it passed four times out of four; then it was mended |
+| `q38` | the same, with the last two repairs | 01:39:17, 02:07:59 | 508, 415, 762, 287, 983, 100 | one failed in tui: "timed out waiting for the chat's runtime", a timed test on a busy machine. Alone, its file passed twice, 7 of 7 |
+| `q39` | the four gaps on top | 03:51:52, 04:14:05 | 511, 424, 769, 294, 996, 101 | clean |
+
+`harness-scan`, which the gate runs apart, passed 155, 155 and 157.
+
+**The memory-checker fix: built, in review, NOT on `main`.** Its design is in the entry before this one.
+All that follows was seen on a COPY of the zstd run, by the session's notes; the real run was not touched.
+- *It does what was designed.* `harness plan` names the C that changes under the checker and the switch it
+  seems to offer. Without the switch the three kept answers are refused, now for the right reason. With it
+  they were judged again, with no model, and accepted: 42 of 46 on the copy.
+- *The first review found that the tool explained a possible real fault away.* It said "no model can repair
+  that" when another piece's Rust had a part in the failure. It now looks for that piece: each accepted
+  piece alone as Rust, all the others as C. On the copy it names `u-zstd_ldm`.
+- *The cause is in zstd's own source,* so our reading of part 4 was right. `ZSTD_ldm_getTableSize` adds up
+  sizes with a helper that adds 128 bytes on each side of a block when the checker is on. The Rust is right
+  for the normal program, so it asks for too little there.
+- *The second review found that the search's words still said more than it saw.* The rule given: it says
+  only what it saw, and it names a piece only on evidence that repeats.
+- The second round, the join with the four gaps, is being built.
+
+**Found on the copy, and true of the real run.** The accepted Rust of `u-timefn` counts time from its own
+first call, so it can read a time of exactly 0, which the C never does. It was accepted on runs where that
+did not happen. A re-check may turn it red, and the tool will then ask for its repair.
+
+**Asked of the person on 2026-12-22, not answered; nothing is recorded or set before they do.**
+- Whether `u-zstdcli` may read the environment, and `u-fileio` handle signals, on the zstd trial.
+- Whether to set zstd's switch, `ZSTD_ASAN_DONT_POISON_WORKSPACE`, for the memory-checker builds of that
+  trial. What it costs, in the tool's words: "the checker may no longer see what the C marks for it itself,
+  so a fault there may go unseen".
+
+**Next:** the memory-checker fix onto `main`; then, once the person has answered, the seven pieces left of
+zstd. The kickoff has the order.
+
+**Revisit when** a piece allowed signals or the environment is judged for the first time: then it is known
+whether what the tool says it did not compare is enough for the person to decide by.

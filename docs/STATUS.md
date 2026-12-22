@@ -53,9 +53,9 @@ file (`zstd_compress.c`), into nine parts, so one piece became nine.
 | | Pieces | |
 |---|---|---|
 | In Rust and accepted | **39** | 34,458 lines of C became 36,277 lines of Rust (the helper modules the tool writes itself are not counted; of a part of the cut file, only its own functions are), with no `unsafe` in any piece's logic. 23 went in on 2026-12-19, fifteen on 2026-12-21, one just after midnight. 37 of the 39 passed the judge on the first answer of the try that was accepted. All of zstd's decompression is in Rust, its compression with several threads, and four of the nine parts of the main compression file |
-| Refused, through a fault of the tool | 3 | Parts 1, 2 and 4 of the main compression file. A Rust was written for each and turned back at the memory checker. zstd's C is a different program when it is built with that checker, and the tool did not allow for it (told below) |
+| Refused, through a fault of the tool | 3 | Parts 1, 2 and 4 of the main compression file. A Rust was written for each and turned back at the memory checker. zstd's C is a different program when it is built with that checker, and the tool did not allow for it (told below; the repair is built and in review, not in the tool yet) |
 | Held back | 2 | Parts 3 and 6 of the same file. Their test programs are accepted; their Rust was not asked for, so as not to pay for more answers no judge could accept |
-| Cannot be moved yet | 2 | The file handling (`fileio.c`) re-sends a signal, a message from the system such as "stop". The piece holding the program's start reads the environment (settings given from outside), and it moves last. Until both can move, zstd cannot be finished whole |
+| Wait for the person's yes | 2 | The file handling (`fileio.c`) re-sends a signal, a message from the system such as "stop". The piece holding the program's start reads the environment (settings given from outside), and it moves last. Since 2026-12-22 the tool can move such C once the person running it says yes to each; they were asked and have not answered. No piece has yet been moved this way. Until both are in Rust, zstd cannot be finished whole |
 
 **The piece whose result varied, and what it changed.** The Rust for compression with several
 threads was accepted on the afternoon of 2026-12-21, and the next re-check turned it back. Of its
@@ -85,8 +85,11 @@ of its own.
 on each side of the blocks of its working memory, and marks memory as off-limits through the
 checker itself. So sizes change, and Rust written from the normal build does not fit. In part 1
 the C alone prints "made=1" in the plain build and "made=0" in the checked one, and no Rust can
-match both. Whether the three Rust answers are right is not known. The tool had asked for them
-without comparing the two builds of the C first. The repair is designed and not built.
+match both. The tool had asked for them without comparing the two builds of the C first. The repair
+is built and in review; it is not in the tool yet. On a copy of this run, with the repair and a
+switch that zstd itself offers, the three answers were judged again and accepted, 42 of 46 there.
+That is a trial on a copy. It is not counted here, and the switch is the person's to decide: with
+it the checker may no longer see what zstd marks for it.
 
 **What proves the 39**
 
@@ -103,13 +106,11 @@ without comparing the two builds of the C first. The repair is designed and not 
   runs do not see everything: a fault that shows one time in twenty slips past them about one
   time in three.
 - *How strong those test programs are.* The tool plants small bugs in the C (a `<` made `<=`, a
-  1 made 2) and counts how many the test program catches. Measured at 24 bugs a piece, 37 of the
+  1 made 2) and counts how many the test program catches. Measured at 24 bugs a piece, 38 of the
   39 test programs pass (15 to 24 caught; two small pieces have fewer than 24 places for a bug).
-  The other two:
-  - The hashing piece was never measured, because its code lives in a header and the tool plants
-    bugs only in `.c` files. Its test program still counts, with its strength unknown.
-  - The tracing piece has nothing to measure: its functions are switched off in this build, so
-    all 51 bugs tried changed nothing.
+  The hashing piece was measured only on 2026-12-22, at 24 of 24: its code lives in a header, and
+  until then the tool planted bugs only in `.c` files. The tracing piece has nothing to measure:
+  its functions are switched off in this build, so all 51 bugs tried changed nothing.
 
   The dictionary reader was one bug short of the rule, 14 of 24 where 15 are asked. A stronger
   test program was asked for and accepted at 15, just enough. The person running the tool can
@@ -155,6 +156,9 @@ without comparing the two builds of the C first. The repair is designed and not 
   long-distance matching (`--long`), nor the ready-made decompression dictionary (`-D`). The
   tracing piece is called and does nothing in this build.
 - **zstd's own tests were never run** against the program as it stands.
+- **One piece's Rust can differ from the C in a way no check has met.** The clock piece
+  (`u-timefn`) counts time from its own first call, so it can read a time of exactly 0, which the
+  C never does. It was accepted on runs where that did not happen. A re-check may turn it red.
 - **Speed was never measured,** neither of the program nor of what cutting a file costs: calls
   that stayed inside one file now cross from one part to another.
 - **One machine.** macOS on Apple silicon; nothing here was built on Linux.
@@ -198,7 +202,7 @@ had been turned back went in, with a new test program and a new Rust.
 In the night the largest file was cut into nine parts. All nine have an accepted test program
 (18 to 24 of 24 planted bugs caught; two needed one repair), and four are in Rust, each on its
 first answer. The night also cost three Rust answers that no judge could accept, for the fault
-told above. The record is the entries of 2026-12-19 and 2026-12-21 in
+told above. The record is the entries of 2026-12-19 to 2026-12-22 in
 [DECISIONS.md](../DECISIONS.md).
 
 ## Never run at all
@@ -212,6 +216,9 @@ told above. The record is the entries of 2026-12-19 and 2026-12-21 in
 - **A project's own tests as a step** of the journey: twice by hand (cJSON, cmark), never by the
   tool.
 - **Several pieces at once**: the judge takes one piece at a time.
-- **A whole large program**: zstd stops at 39 of 46. The seven left need two things the tool
-  does not have yet: a judge that allows for C that changes under the memory checker (designed),
-  and permission to use the environment and signals (built, being reviewed).
+- **A whole large program**: zstd stops at 39 of 46. Five of the seven left wait for a judge that
+  allows for C that changes under the memory checker (built, in review). The other two wait for
+  the person's yes to the environment and to signals.
+- **C that handles signals or reads the environment, moved to Rust in a real program.** The tool
+  can do it since 2026-12-22, and has done it only in its own tests. No check ever sends a
+  signal, so what the Rust does when one arrives will stay uncompared.
