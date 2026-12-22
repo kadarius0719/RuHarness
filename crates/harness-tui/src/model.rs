@@ -224,6 +224,9 @@ pub struct UnitView {
     /// program ([`harness_core::status::no_test_possible_reason`]): what its
     /// card says under the state. `None` for every other piece.
     pub no_test_reason: Option<String>,
+    /// The try that said so was answered by hand-off: the same question,
+    /// asked the same way, finds its recorded answer again.
+    pub no_test_by_hand_off: bool,
     /// The pieces it calls, transitively, in the plan's execution order
     /// (docs/BEYOND-LEAVES-DESIGN.md §1): what its test program and its
     /// Rust are checked with, as the program stands.
@@ -1200,6 +1203,9 @@ fn unit_view(
     let records: Vec<AttemptRecord> = views.iter().map(|a| a.record.clone()).collect();
     let waiting =
         harness_core::waiting::waiting_of(ledger, &records, &driver_attempts, &unit_source);
+    let no_test_by_hand_off = report.no_test_possible
+        && harness_core::status::newest_driver_attempt(ledger, &driver_attempts)
+            .is_some_and(|said| said.provider_kind == attempts::EXTERNAL_KIND);
     let no_test_reason = report
         .no_test_possible
         .then(|| harness_core::status::no_test_possible_reason(ledger, unit))
@@ -1243,6 +1249,7 @@ fn unit_view(
         driver_attempts,
         waiting,
         no_test_reason,
+        no_test_by_hand_off,
         file_grant: harness_core::grants::file_grant(facts, unit),
         test_program_files: validation.as_ref().is_some_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref()),

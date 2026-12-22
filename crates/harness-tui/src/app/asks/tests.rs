@@ -2925,9 +2925,88 @@ fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
     assert!(
         said[0].contains("the piece goes on without it. Its answer goes in ")
             && said[0].contains("/units/u-cache/driver-traces/0badf00d.response.json: write it")
+            && said[0].contains("then run `harness gen-driver u-cache --provider ")
+            && said[0]
+                .contains("` in a terminal (with `--promote` as well, if it was asked with that)")
             && said[0].ends_with("Or Drop the waiting try, on this piece's menu."),
         "{said:#?}"
     );
+    // Its answer is written: the command alone is left.
+    let traces = Ledger::new(&a.config.target)
+        .unit_dir("u-cache")
+        .join("driver-traces");
+    let answered = traces.join("0badf00d.response.json");
+    std::fs::write(&answered, "{}").unwrap();
+    a.reload(true);
+    let said = of_question(&a);
+    assert!(
+        said.len() == 1
+            && said[0]
+                .contains("has not finished, and the piece goes on without it. If its answer")
+            && said[0].contains("is written, run `harness gen-driver u-cache --provider "),
+        "{said:#?}"
+    );
+    std::fs::remove_file(&answered).unwrap();
+    // The chat's: the one open now can still answer it, though its reply
+    // ended; one an earlier chat left, nobody does.
+    let try_dir = harness_core::attempts::driver_attempt_dir(
+        &Ledger::new(&a.config.target),
+        "u-cache",
+        "d-000000000001",
+    );
+    let command_lines = AttemptRecord::load(&try_dir).unwrap();
+    let mut chats = command_lines.clone();
+    chats.requester = Some(attempts::REQUESTER_CHAT.into());
+    chats.schema_version = attempts::schema_version_for(Some(attempts::REQUESTER_CHAT));
+    chats.store(&try_dir).unwrap();
+    std::fs::create_dir_all(traces.join("chat")).unwrap();
+    std::fs::write(traces.join("chat/0badf00d.request.json"), "{}").unwrap();
+    a.reload(true);
+    let said = of_question(&a);
+    assert!(
+        said.len() == 1
+            && said[0].starts_with("An earlier chat left a question")
+            && said[0].contains("nobody answers it now"),
+        "{said:#?}"
+    );
+    let root = a.config.target.clone();
+    a.chat_on = true;
+    a.chat.test_live(&root, MODEL);
+    a.chat.turn = false;
+    a.asks.table.insert(
+        "d-000000000001".into(),
+        HandOff {
+            key: "0badf00d".into(),
+            gen: a.chat.gen,
+            act: "Make u-cache's test program".into(),
+            turn: Some(1),
+            unit: "u-cache".into(),
+        },
+    );
+    assert!(!a.chat_answering("u-cache"), "its reply ended");
+    let said = of_question(&a);
+    assert!(
+        said.len() == 1
+            && said[0].starts_with("The chat asked for another test program")
+            && said[0].contains("Ask the chat to answer it")
+            && !said[0].contains("nobody"),
+        "{said:#?}"
+    );
+    a.asks.table.clear();
+    a.chat_on = false;
+    // A model connected directly has no file to answer in.
+    let mut direct = command_lines.clone();
+    direct.provider_kind = "anthropic".into();
+    direct.store(&try_dir).unwrap();
+    a.reload(true);
+    let said = of_question(&a);
+    assert!(
+        said.len() == 1 && said[0].contains("it may still be running elsewhere"),
+        "{said:#?}"
+    );
+    command_lines.store(&try_dir).unwrap();
+    std::fs::write(traces.join("0badf00d.request.json"), "{}").unwrap();
+    a.reload(true);
     let grey = a.question_open_refusal().expect("a question is open");
     assert!(
         grey.contains("answer it first (`i` on the piece says where), or drop the waiting try"),

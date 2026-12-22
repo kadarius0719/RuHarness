@@ -566,6 +566,39 @@ fn a_piece_no_test_program_can_check_stays_c() {
         "{card:#?}"
     );
     app.config.providers = hand_off;
+    // So it is when the try that said so was a direct model's, whoever made
+    // an earlier one.
+    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+    let said_so = app.snapshot.units[i].driver_attempts[0].clone();
+    let mut earlier = said_so.clone();
+    earlier.id = "d-0000000000aa".into();
+    earlier.outcome = "failed".into();
+    let mut newest = said_so.clone();
+    newest.provider = "anthropic".into();
+    newest.provider_kind = "anthropic".into();
+    let store = |r: &harness_core::attempts::AttemptRecord| {
+        let dir = harness_core::attempts::driver_attempt_dir(&ledger, &r.unit, &r.id);
+        std::fs::create_dir_all(&dir).unwrap();
+        r.store(&dir).unwrap();
+        dir
+    };
+    let earlier_dir = store(&earlier);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(earlier_dir.join("attempt.json"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    store(&newest);
+    assert!(app.reload(true));
+    assert_eq!(app.snapshot.units[i].driver_attempts.len(), 2);
+    let card = crate::explain::explain(&app, &sel).card;
+    assert!(card[3].contains("a new call to the model"), "{card:#?}");
+    store(&said_so);
+    assert!(app.reload(true));
+    let card = crate::explain::explain(&app, &sel).card;
+    assert!(card[3].contains("at no cost"), "{card:#?}");
     // With the model's recorded reason read, the card gives it, in the
     // model's words, before what follows from it.
     app.snapshot.units[i].no_test_reason = Some("it prints only speeds".into());

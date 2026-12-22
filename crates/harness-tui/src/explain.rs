@@ -731,7 +731,18 @@ fn open_question_lines(app: &App, u: &UnitView) -> Vec<String> {
         .map(|w| {
             let by_hand = w.record.provider_kind == harness_core::attempts::EXTERNAL_KIND;
             let chats = w.record.requester.is_some();
+            // The command does not say whether the try was asked for with
+            // `--promote`, and that is part of its question.
+            let again = format!(
+                "`{}` in a terminal (with `--promote` as well, if it was asked with that)",
+                w.goes_on_with(app.config.tool.as_deref())
+            );
             match w.response_path().filter(|_| by_hand) {
+                Some(_) if app.chat_can_answer(&u.unit.id, &w.record.id) => format!(
+                    "The chat asked for another test program and has not answered its question \
+                     yet; the piece goes on without it. Ask the chat to answer it. Or {drop}, on \
+                     this piece's menu."
+                ),
                 Some(_) if chats => format!(
                     "An earlier chat left a question about another test program open. The piece \
                      goes on without it, and nobody answers it now: {drop}, on this piece's menu, \
@@ -739,15 +750,14 @@ fn open_question_lines(app: &App, u: &UnitView) -> Vec<String> {
                 ),
                 Some(path) => format!(
                     "A question about another test program is open, and the piece goes on without \
-                     it. Its answer goes in {}: write it there, then run the same gen-driver \
-                     command again in the terminal where it was started. Or {drop}, on this \
-                     piece's menu.",
+                     it. Its answer goes in {}: write it there, then run {again}. Or {drop}, on \
+                     this piece's menu.",
                     rel(app, &path)
                 ),
                 None if by_hand && !chats => format!(
                     "A try at another test program has not finished, and the piece goes on \
-                     without it. If its answer is written, run the same gen-driver command again \
-                     in the terminal where it was started. Or {drop}, on this piece's menu."
+                     without it. If its answer is written, run {again}. Or {drop}, on this \
+                     piece's menu."
                 ),
                 None => format!(
                     "A try at another test program has not finished, and the piece goes on \
@@ -1160,9 +1170,9 @@ fn unit(app: &App, id: &str) -> Explained {
         }
         card.push("Nothing else is affected: the program runs it in C as before.".into());
         // The recorded answer is found again only by the way it was asked.
-        let by_hand = |kind: &str| kind == harness_core::attempts::EXTERNAL_KIND;
-        let replays = (app.config.providers.first()).is_some_and(|p| by_hand(p))
-            && (u.driver_attempts.iter()).any(|a| by_hand(&a.provider_kind));
+        let replays = u.no_test_by_hand_off
+            && (app.config.providers.first())
+                .is_some_and(|p| p == harness_core::attempts::EXTERNAL_KIND);
         card.push(match replays {
             true => NO_TEST_POSSIBLE_AGAIN.into(),
             false => NO_TEST_POSSIBLE_CALLED_AGAIN.into(),

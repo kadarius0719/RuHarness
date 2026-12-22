@@ -8615,6 +8615,16 @@ impl App {
                 .any(|h| h.unit == unit && h.gen == self.chat.gen)
     }
 
+    /// Whether the chat open now asked the question the try `attempt` of
+    /// `unit` waits on, and can still answer it: its reply may have ended, or
+    /// been stopped, with the question open.
+    pub fn chat_can_answer(&self, unit: &str, attempt: &str) -> bool {
+        self.chat_on
+            && self.chat.alive()
+            && (self.asks.table.get(attempt))
+                .is_some_and(|h| h.unit == unit && h.gen == self.chat.gen)
+    }
+
     /// The first piece (in plan order) whose question the chat is answering
     /// now, and for how long: since the command paused for the chat's
     /// answer, else since the chat's turn started.
