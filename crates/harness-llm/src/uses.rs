@@ -1,5 +1,5 @@
 //! What a piece's two requests, for its test program and for its Rust, say
-//! its C uses: C's library, files, memory, streams, threads. One reading for
+//! its C uses: C's library, files, memory, streams, threads, locks. One reading for
 //! both, so that a fact is never told one way in one and another way in the
 //! other.
 //!
@@ -83,6 +83,10 @@ pub(crate) struct Uses {
     pub(crate) memory: Grant,
     /// The calls that start threads, for `[THREADS]`.
     pub(crate) threads: Grant,
+    /// The lock and condition-variable functions of C's library, for
+    /// `[LOCKS]`. No grant goes with them: without one in the build there is
+    /// nothing to say.
+    pub(crate) locks: Vec<&'static str>,
     /// The C stdio output functions, for `[STDOUT]`.
     pub(crate) prints: Vec<&'static str>,
     /// The C stream-reading functions, for `[STREAMS]`.
@@ -110,9 +114,11 @@ impl Uses {
     /// through Rust's own streams.
     pub(crate) fn from_source(facts: &Facts, unit: &Unit, closure: &[&str], program: bool) -> Uses {
         let threads = Grant::told(grants::class_calls(facts, unit, "thread"));
+        let locks = grants::lock_calls_in(facts, &unit.files);
         if program {
             return Uses {
                 threads,
+                locks,
                 ..Uses::default()
             };
         }
@@ -126,6 +132,7 @@ impl Uses {
             files: Grant::told(files),
             memory: Grant::told(grants::memory_calls(facts, unit)),
             threads,
+            locks,
             prints: grants::print_calls_in(facts, closure),
             reads: grants::stream_read_calls_in(facts, closure),
             library: grants::library_calls(facts, unit),
@@ -154,9 +161,11 @@ impl Uses {
                 .map_or(Vec::new(), |c| have(c.libc))
         };
         let threads = self.threads.in_build(class("thread"));
+        let locks = have(&grants::LOCK_FNS);
         if program {
             return Uses {
                 threads,
+                locks,
                 ..Uses::default()
             };
         }
@@ -193,6 +202,7 @@ impl Uses {
             files_rest: file_grant && (!files.calls.is_empty() || uses_c_streams),
             memory: self.memory.in_build(have(&grants::MEMORY_FNS)),
             threads,
+            locks,
             stderr: if used.contains("stderr") && !told_to_print {
                 prints.clone()
             } else {

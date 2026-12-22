@@ -1409,6 +1409,7 @@ pub fn run_migration(
         program: program.as_ref().map(|p| p.root.as_str()),
         shown: &views.main,
         layouts: &layouts_section,
+        locks: &crate::locks::section(&told, &layouts),
         build: &build,
     };
     let pinned_with = |shown| {
@@ -2944,6 +2945,9 @@ struct OtherCode<'a> {
     /// The `[LAYOUTS]` section ([`crate::layouts::section`]); empty for a
     /// unit whose C uses no type worth listing.
     layouts: &'a str,
+    /// The `[LOCKS]` section ([`crate::locks::section`]); empty for a unit
+    /// whose C has no lock of C's library.
+    locks: &'a str,
     /// The `[BUILD AND MACHINE]` section ([`crate::build_words`]).
     build: &'a str,
 }
@@ -2956,7 +2960,8 @@ struct OtherCode<'a> {
 /// `[STREAMS]` (only when it reads a C stdio stream it is handed),
 /// `[C LIBRARY]` (only when it uses names of C's library that `src/sys.rs`
 /// stands for and no section above serves), `[TABLES]` (only when its C has tables the harness carries), `[THREADS]`
-/// (only when its C starts threads), `[NO PERMISSION]` (only when the build
+/// (only when its C starts threads), `[LOCKS]` (only when it uses a lock of
+/// C's library, or has a struct with one), `[NO PERMISSION]` (only when the build
 /// shows a call the unit's grants do not cover),
 /// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
@@ -2985,6 +2990,7 @@ fn pinned_sections(
         program,
         shown,
         layouts,
+        locks,
         build,
     } = other;
     let mut out = unit_section(unit, unit_source);
@@ -3076,6 +3082,7 @@ fn pinned_sections(
     if uses.threads.held() {
         out.push_str(&threads_section(&uses.threads));
     }
+    out.push_str(locks);
     if !uses.without_permission.is_empty() {
         out.push_str(&no_permission_section(&uses.without_permission));
     }
@@ -7641,6 +7648,9 @@ int add(int a, int b) { return a + b; }\n";
                 all.push_str(&std::fs::read_to_string(&path).unwrap());
             }
         }
+        for (name, text) in crate::locks::texts() {
+            assert!(all.contains(&text), "{name} occurs in no fixture");
+        }
         let constants = [
             ("SYSTEM_PROMPT", SYSTEM_PROMPT),
             ("ORACLE_PARAGRAPH", ORACLE_PARAGRAPH),
@@ -10769,11 +10779,23 @@ int add(int a, int b) { return a + b; }\n";
         answer: Option<&InBuild>,
         attempt: Option<&str>,
     ) -> (MigrationOutcome, FakeOracle) {
+        built_run_with(fx, facts, provider, answer, None, attempt)
+    }
+
+    /// [`built_run`], the compiler also giving these layouts.
+    fn built_run_with(
+        fx: &Fx,
+        facts: &Facts,
+        provider: &ResolvedProvider,
+        answer: Option<&InBuild>,
+        layouts: Option<&Layouts>,
+        attempt: Option<&str>,
+    ) -> (MigrationOutcome, FakeOracle) {
         let in_build = || Ok(answer.cloned());
         let params = MigrateParams {
             as_built: None,
             layouts: Some(CompilerProbe {
-                layouts: &|| Ok(None),
+                layouts: &|| Ok(layouts.cloned()),
                 in_build: Some(&in_build),
             }),
             requester: None,
@@ -10832,6 +10854,82 @@ int add(int a, int b) { return a + b; }\n";
                 &crate::trajectory::fixture_text(&seen.borrow()[0]),
             );
         }
+    }
+
+    /// `[LOCKS]`, byte for byte: a unit that takes a lock and memory, one
+    /// that starts threads too, and one that only holds a struct with a
+    /// lock. It stands right after `[THREADS]` and before `[LAYOUTS]`, and is
+    /// all that sets the request apart from one without the lock; a lock the
+    /// build leaves out has no word.
+    #[test]
+    fn a_units_locks_are_told_as_this_build_has_them() {
+        let calls = ["pthread_cond_wait", "pthread_mutex_lock"];
+        let locking = ["free", "malloc", calls[0], calls[1]];
+        let threads = [locking[0], locking[1], calls[0], calls[1], "pthread_create"];
+        let types = crate::locks::sized(&[("pthread_cond_t", 48), ("pthread_mutex_t", 64)]);
+        let asked = |tag: &str, facts: &dyn Fn(&Fx) -> Facts, names: &[&str]| {
+            let fx = fixture(&format!("pf-locks-{tag}"));
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            let answer = built_with(names);
+            built_run_with(
+                &fx,
+                &facts(&fx),
+                &provider,
+                Some(&answer),
+                Some(&types),
+                None,
+            );
+            let request = seen.borrow()[0].clone();
+            request
+        };
+        let threaded = |fx: &Fx| {
+            let mut facts = memory_facts(fx);
+            facts
+                .refs
+                .push(call_ref("src/unit.c", "pthread_create", false));
+            facts
+        };
+        let locked = |fx: &Fx| {
+            let mut facts = fx.facts.clone();
+            facts.refs = calls.map(|name| call_ref("src/unit.c", name, false)).into();
+            facts
+        };
+        type Case<'a> = (&'a str, &'a dyn Fn(&Fx) -> Facts, &'a [&'a str]);
+        let all: [Case; 3] = [
+            ("taken", &memory_facts, &locking),
+            ("threads", &threaded, &threads),
+            ("held", &|fx| fx.facts.clone(), &[]),
+        ];
+        for (name, facts, names) in all {
+            let request = asked(name, facts, names);
+            crate::trajectory::check_prompt_fixture(
+                &format!("migrate-translate-locks-{name}.txt"),
+                &crate::trajectory::fixture_text(&request),
+            );
+            let user = &request.user;
+            assert_eq!(user.matches("\n[LOCKS]\n").count(), 1);
+            let at = |title: &str| user.find(&format!("\n[{title}]\n"));
+            assert!(at("LOCKS") < at("LAYOUTS"));
+            assert_eq!(at("THREADS").is_some(), name == "threads");
+            assert!(at("THREADS") < at("LOCKS"));
+        }
+
+        // Without the types the section is the whole difference; and a lock
+        // that only the source names, in code left out, is not told.
+        let user = |names: &[&str], facts: &dyn Fn(&Fx) -> Facts| {
+            let fx = fixture("locks-only-difference");
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            built_run(&fx, &facts(&fx), &provider, Some(&built_with(names)), None);
+            let user = seen.borrow()[0].user.clone();
+            user
+        };
+        let plain = |fx: &Fx| fx.facts.clone();
+        let (with, without) = (user(&calls, &plain), user(&[], &plain));
+        let from = with.find("\n[LOCKS]\n").unwrap();
+        let to = from + 1 + with[from + 1..].find("\n[").unwrap();
+        assert_eq!(format!("{}{}", &with[..from], &with[to..]), without);
+        assert_eq!(user(&[], &locked), without);
+        assert_eq!(user(&calls, &locked), with);
     }
 
     /// Where the compiler and the source agree, the request is the one asked

@@ -48,6 +48,7 @@ mod build_words;
 pub mod driver_gen;
 pub mod emission;
 pub mod layouts;
+mod locks;
 pub mod migrate;
 mod openai_compat;
 pub mod progress;
@@ -61,6 +62,7 @@ mod uses;
 pub use adapters::{AnthropicAdapter, TraceAdapter};
 pub use driver_gen::{run_driver_generation, run_driver_generation_checked, DriverOutcome};
 pub use emission::{deny_scan, parse_emission, EmissionResult};
+pub use locks::{LOCK_DROPPED, LOCK_MADE, LOCK_ROOM_FORM};
 pub use migrate::{
     candidate_lib_rs, candidate_manifest, cmem_items, human_edit_hash, is_harness_cmem_rs,
     is_harness_manifest, library_module, record_human_attempt, run_migration, sys_items,

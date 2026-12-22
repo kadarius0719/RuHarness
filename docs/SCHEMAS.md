@@ -1031,6 +1031,23 @@ shadowing forging green — all fixed below).
   (`note_by = "varies"`) too. Where the source and the build agree the request is byte for byte
   what it was. A test program validated or accepted before is not asked again and nothing of its record changes;
   a unit still waiting for an answer to an older text is asked again under a new id.
+- **A piece whose C locks** (2026-12-21, the zstd run: five writers each worked out alone what
+  stands for a `pthread_mutex_t`, and one left what its locks held behind at every use). The
+  Rust request gains a `[LOCKS]` section after `[THREADS]` when this build's C calls a lock or
+  condition-variable function of C's library (`grants::LOCK_FNS`, POSIX's and C11's; by the
+  compiler's answer, or by the facts when it was not asked or refused). It names them and says:
+  that none can be called, and which lock of `std::sync` stands for which; where the Rust lock
+  may live (an ordinary one when the lock is the unit's alone; in the bytes of the C lock, with
+  its `layout::check!` line, when it sits in a struct others see; one static lock for all when
+  the unit does not make it); that a lock in C memory is made once and dropped once by hand, in
+  `src/ffi.rs`, and never copied or moved; how to see that code outside the unit takes the same
+  lock, and that the answer is then `<blocked>` naming it; and what order between threads
+  stays (what is finished before another thread is let go on, for a unit with `[MEMORY]` also
+  that a `cmem::Released` gives back only after the call). A unit whose C calls none of them and
+  has a struct with such a lock (`[LAYOUTS]` lists its type) gets a short `[LOCKS]`: leave the
+  bytes alone, and keep the struct in one place. No rule of the reply screen or the judge
+  changed; the forms are compiled and judged in harness-oracle's `tests/locks.rs`. Every other
+  unit's request is byte for byte what it was; fixtures `migrate-translate-locks-*.txt`.
 - **The C compiler's sizes and offsets** (2026-12-21, the zstd run: five writers worked a
   struct's layout out by hand, or took a lock's size from memory, and nothing compared what
   they wrote with the C). Before a piece's Rust is asked for, `harness_oracle::layouts` asks

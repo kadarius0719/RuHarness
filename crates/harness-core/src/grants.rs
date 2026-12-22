@@ -649,6 +649,51 @@ pub const STDIO_OUTPUT_FNS: [&str; 9] = [
     "printf", "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "fprintf", "vprintf",
 ];
 
+/// The functions of C's library that make, take, release, wait on and signal
+/// a lock or a condition variable, POSIX's and C11's. In no capability class
+/// ([`CLASSES`]): Rust's own locks, which stand for them, need no permission,
+/// and no request lets a unit's Rust call these.
+pub const LOCK_FNS: [&str; 32] = [
+    "pthread_mutex_init",
+    "pthread_mutex_destroy",
+    "pthread_mutex_lock",
+    "pthread_mutex_trylock",
+    "pthread_mutex_unlock",
+    "pthread_cond_init",
+    "pthread_cond_destroy",
+    "pthread_cond_wait",
+    "pthread_cond_timedwait",
+    "pthread_cond_signal",
+    "pthread_cond_broadcast",
+    "pthread_rwlock_init",
+    "pthread_rwlock_destroy",
+    "pthread_rwlock_rdlock",
+    "pthread_rwlock_tryrdlock",
+    "pthread_rwlock_wrlock",
+    "pthread_rwlock_trywrlock",
+    "pthread_rwlock_unlock",
+    "pthread_once",
+    "mtx_init",
+    "mtx_destroy",
+    "mtx_lock",
+    "mtx_trylock",
+    "mtx_timedlock",
+    "mtx_unlock",
+    "cnd_init",
+    "cnd_destroy",
+    "cnd_wait",
+    "cnd_timedwait",
+    "cnd_signal",
+    "cnd_broadcast",
+    "call_once",
+];
+
+/// The names of [`LOCK_FNS`] called from one of `files`, as
+/// [`stream_read_calls_in`] reads its list.
+pub fn lock_calls_in<S: AsRef<str>>(facts: &Facts, files: &[S]) -> Vec<&'static str> {
+    calls_in(&LOCK_FNS, facts, files)
+}
+
 /// The names of [`STDIO_STREAM_READ_FNS`] called from one of `files`
 /// (unresolved `call` refs, the name exactly as recorded), in that
 /// constant's order — a harness-chosen order, whatever the facts hold.
