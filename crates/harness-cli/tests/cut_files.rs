@@ -601,7 +601,14 @@ fn a_lost_record_brings_the_same_parts_back_or_stops_the_plan() {
     std::fs::rename(&cuts, &away).unwrap();
     settings(root, "cut_files_above_bytes = 0\ncut_part_bytes = 5_000\n");
     ok(root, &["scan", "--target", "."]);
-    line(&plan(root), "cut into 3 parts");
+    let said = plan(root);
+    let said = line(&said, "cut into 3 parts");
+    assert!(
+        said.contains(
+            "src/big.c was cut before, the record of that is gone, and work on its parts exists"
+        ) && !said.contains("above the"),
+        "{said}"
+    );
     assert_eq!(ids(root), units);
     let again: Vec<String> = (1..=3).map(|n| read(&part(root, n))).collect();
     assert_eq!(again, parts);
@@ -627,11 +634,101 @@ fn a_lost_record_brings_the_same_parts_back_or_stops_the_plan() {
             .contains("the record of how src/big.c was cut into parts is gone")
             && refused
                 .stderr
-                .contains("Put that folder back as it was; nothing was planned"),
+                .contains("Nothing was planned. Put that folder back as it was; or"),
         "{}",
         refused.stderr
     );
     assert_eq!(read(&root.join("migration/plan.toml")), was);
+
+    // The last way out: the parts given up, their work still on disk.
+    assert!(
+        refused
+            .stderr
+            .contains("work on its parts exists (u-big-2), "),
+        "{}",
+        refused.stderr
+    );
+    let given_up = was.replace("cut_from = \"src/big.c\"\n", "");
+    assert_ne!(given_up, was);
+    common::write(&root.join("migration/plan.toml"), &given_up);
+    line(&plan(root), "unit u-big: added (pending)");
+    assert!(ids(root).contains(&"u-big".to_string()));
+    assert!(root.join("migration/units/u-big-2/driver.c").exists());
+}
+
+/// A cut nobody worked on goes away without a trace: when the file can no
+/// longer be cut, every later plan plans it as one piece, and so it does when
+/// the person takes the cut back.
+#[test]
+fn a_cut_nobody_worked_on_can_be_dropped() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-dropped");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    let text = || read(&root.join("migration/plan.toml"));
+    assert!(text().starts_with("schema_version = 2\n"), "{}", text());
+    let again = ["plan", "--target", ".", "--cut-again", "src/big.c"];
+
+    // It cannot be cut any more.
+    common::write(
+        &root.join("src/big.c"),
+        &big("int old(a) int a; { return a; }\n"),
+    );
+    line(&plan(root), "src/big.c changed and is one piece again: ");
+    for args in [&again[..3], &again[..3], &again] {
+        let next = ok(root, args);
+        let said = line(&next, "and stays one piece");
+        assert!(said.contains("an old-style function"), "{said}");
+    }
+    assert!(text().starts_with("schema_version = 1\n"), "{}", text());
+    assert!(!text().contains("cut_from"), "{}", text());
+    assert_eq!(
+        load(root).unit("u-big").unwrap().status,
+        harness_core::UnitStatus::Pending
+    );
+
+    // It can again: the same pieces come back.
+    common::write(&root.join("src/big.c"), &big(""));
+    ok(root, &["scan", "--target", "."]);
+    line(&plan(root), "cut into 3 parts");
+    let part = |n: usize| load(root).unit(&format!("u-big-{n}")).unwrap().clone();
+    assert!((1..=3).all(|n| part(n).status == harness_core::UnitStatus::Pending));
+    assert!(text().starts_with("schema_version = 2\n"), "{}", text());
+
+    // Into fewer parts: the last piece is a part of nothing, and a record
+    // lost after that is no reason to stop for it.
+    settings(
+        root,
+        "cut_files_above_bytes = 10_000\ncut_part_bytes = 8_000\n",
+    );
+    line(&ok(root, &again), "into 2 parts");
+    assert_eq!(part(3).status, harness_core::UnitStatus::Blocked);
+    assert_eq!(part(3).cut_from, "");
+    std::fs::rename(root.join("migration/cut"), root.join("kept-cut")).unwrap();
+    ok(root, &["scan", "--target", "."]);
+    line(
+        &plan(root),
+        "above the 10,000 at which a file is cut: cut into 2 parts",
+    );
+
+    // The person takes the cut back: no work on a part, so the limit holds.
+    std::fs::rename(root.join("migration/cut"), root.join("kept-cut-2")).unwrap();
+    settings(root, "cut_files_above_bytes = 0\n");
+    ok(root, &["scan", "--target", "."]);
+    for _ in 0..2 {
+        let whole = plan(root);
+        assert!(!whole.stdout.contains("cut into"), "{}", whole.stdout);
+        assert!(!root.join("migration/cut").exists());
+    }
+    assert!(text().starts_with("schema_version = 1\n"), "{}", text());
+    assert_eq!(
+        load(root).unit("u-big").unwrap().status,
+        harness_core::UnitStatus::Pending
+    );
 }
 
 /// A private name another file of the program has too: the parts give the

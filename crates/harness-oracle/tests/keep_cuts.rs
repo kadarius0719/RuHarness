@@ -27,7 +27,7 @@ fn padded(head: &str, body: &str) -> String {
 /// The large file: `step` is private and used across the parts, and so is
 /// `calls`; `NAMES` are private data that can change.
 fn big() -> String {
-    let mut text = String::from("#include \"tool.h\"\nstatic int calls;\n");
+    let mut text = String::from("#include \"tool.h\"\nstatic int calls;\nint total;\n");
     for (head, body) in [
         (
             "static int step(int n)",
@@ -120,7 +120,7 @@ fn every_check_of_a_cut_can_fail() {
     if no_sandbox() {
         return;
     }
-    let cases: [Spoil; 6] = [
+    let cases: [Spoil; 9] = [
         (
             "warning",
             |n, text| match n {
@@ -130,13 +130,36 @@ fn every_check_of_a_cut_can_fail() {
             "the compiler warns about part 2 and not about the file",
         ),
         (
-            "two-names",
+            "unexplained-name",
             |n, text| match n {
                 2 => text + "int first_seen;\nint third(int n);\nint extra(void) { return 0; }\n",
                 _ => text,
             },
             "part 2 would give other files `extra`, and it was private to the file and nothing \
              says why it is not now",
+        ),
+        (
+            "two-parts-define",
+            |n, text| match n {
+                3 => text + "int first(int n) { return n; }\n",
+                _ => text,
+            },
+            "part 3 would give other files `first`, and two parts define it",
+        ),
+        (
+            "lost-name",
+            |_, text| text.replace("\nint total;", "\nextern int total;"),
+            "no part would define `total`, which other files can call",
+        ),
+        (
+            "link",
+            |_, text| {
+                text.replace(
+                    "return step(n) ^ 31;",
+                    "extern int nowhere(void); return step(n) ^ nowhere();",
+                )
+            },
+            "the program does not link with the parts in its place: ",
         ),
         (
             "taken-name",

@@ -1294,6 +1294,12 @@ pub fn reconcile_to_string(
                 .unwrap_or("")
                 .to_string();
             let still = computed.iter().any(|cu| cu.id == id);
+            if !still {
+                // No longer a part of anything: its file is one piece again,
+                // or is cut into fewer. Kept, the line would read as a cut
+                // whose record was lost ([`crate::cut::parts_without_a_record`]).
+                t.remove("cut_from");
+            }
             if !still && t.get("status").and_then(|v| v.as_str()) != Some("blocked") {
                 let (note, words) = match set_aside_words(&list_in(t, "files"), computed) {
                     Some(words) => (SET_ASIDE_NOTE, words),
@@ -1553,8 +1559,24 @@ mod tests {
         let (same, _) = reconcile_to_string(path, Some(&cut), "t", &[cu.clone()]).unwrap();
         assert_eq!(same, cut);
         cu.cut_from = None;
+        let cu_whole = cu.clone();
         let (back, _) = reconcile_to_string(path, Some(&cut), "t", &[cu]).unwrap();
         assert_eq!(back, own);
+        // A part the planner no longer computes is a part of nothing: set
+        // aside, it keeps neither the line nor the version.
+        let whole = ComputedUnit {
+            id: "u-a".into(),
+            files: vec!["a.c".into()],
+            ..cu_whole
+        };
+        let (dropped, _) = reconcile_to_string(path, Some(&cut), "t", &[whole]).unwrap();
+        assert!(
+            dropped.starts_with("schema_version = 1 # mine\n"),
+            "{dropped}"
+        );
+        let units = Plan::parse(path, &dropped).unwrap().units;
+        assert_eq!(units[0].status, UnitStatus::Blocked);
+        assert!(units.iter().all(|u| u.cut_from.is_empty()), "{dropped}");
         // One newer still is refused here as well.
         let newer = cut.replacen("version = 2", "version = 3", 1);
         let err = Plan::parse(path, &newer).expect_err("refused").to_string();

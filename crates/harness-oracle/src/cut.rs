@@ -137,21 +137,24 @@ pub fn keep_cuts(
     for file in &files {
         let again = again == Some(file.as_str());
         let shown = harness_core::text::safe_line(file);
-        // Pieces of the plan that say they are parts of this file, which the
-        // record does not know: it was lost. Their work hangs on the same
-        // parts being made again, whatever the settings say now.
-        let lost: Vec<_> = plan
-            .map(|plan| cut::parts_without_a_record(plan, &cuts, file))
+        // Pieces someone worked on that say they are parts of this file,
+        // which the record does not know: it was lost. Their work hangs on
+        // the same parts being made again, whatever the settings say now.
+        let lost_work: Vec<_> = plan
+            .map(|plan| cut::parts_without_a_record(&ledger, plan, &cuts, file))
             .unwrap_or_default();
-        let lost_work: Vec<_> = lost.iter().filter(|u| cut::worked_on(&ledger, u)).collect();
         let lost_words = |why: &str| {
+            let ids: Vec<&str> = lost_work.iter().map(|u| u.id.as_str()).collect();
             Error::Invariant(format!(
                 "the record of how {shown} was cut into parts is gone ({}/{}), work on its parts \
-                 exists ({} and maybe others), and the same parts cannot be made again: {why}. \
-                 Put that folder back as it was; nothing was planned",
+                 exists ({}), and the same parts were not made again: {why}. Nothing was planned. \
+                 Put that folder back as it was; or, to give those parts up, delete their line \
+                 `cut_from = \"{shown}\"` in {}: the next plan then sets them aside, and what \
+                 was done on them stays on disk",
                 cut::cut_dir(&ctx.ledger).display(),
                 cut::RECORD_FILE,
-                harness_core::text::safe_line(lost_work.first().map_or("", |u| u.id.as_str())),
+                harness_core::text::safe_line(&ids.join(", ")),
+                ledger.plan_path().display(),
             ))
         };
         let now = match settled(cut::made_from(&whole, &resolver, file))? {
@@ -208,13 +211,18 @@ pub fn keep_cuts(
         }
         let Some(facts) = facts else { continue };
         let bytes = size_of(&ctx.root, file);
-        if lost.is_empty() && (above == 0 || bytes <= above) {
+        if lost_work.is_empty() && (above == 0 || bytes <= above) {
             if again {
                 out.notes.push(not_too_large(file, bytes, above));
             }
             continue;
         }
         if let Some(why) = stays_whole(ctx, facts, plan, file) {
+            if !lost_work.is_empty() {
+                return Err(lost_words(
+                    why.as_deref().unwrap_or("the file is in Rust as one piece"),
+                ));
+            }
             let why = why.or_else(|| again.then(|| "its piece is in Rust already".to_string()));
             out.notes
                 .extend(why.map(|why| stays(file, bytes, above, &why)));
@@ -259,7 +267,8 @@ pub fn keep_cuts(
                     made.cut.whole = digest;
                 }
                 work.write(&made, None)?;
-                out.changes.push(taken_line(&made.cut, above));
+                out.changes
+                    .push(taken_line(&made.cut, above, !lost_work.is_empty()));
                 out.changed = true;
                 cuts.files.push(made.cut);
             }
@@ -439,12 +448,19 @@ fn stays(file: &str, bytes: u64, above: u64, why: &str) -> String {
 }
 
 /// The line of a cut that was taken.
-fn taken_line(cut: &CutFile, above: u64) -> String {
+fn taken_line(cut: &CutFile, above: u64, lost: bool) -> String {
+    let why = match lost {
+        // Whatever its size, and the limit, are now.
+        true => "was cut before, the record of that is gone, and work on its parts exists".into(),
+        false => format!(
+            "is {} bytes, above the {} at which a file is cut",
+            thousands(cut.bytes),
+            thousands(above)
+        ),
+    };
     format!(
-        "{} is {} bytes, above the {} at which a file is cut: cut into {} parts. {}. {}",
+        "{} {why}: cut into {} parts. {}. {}",
         harness_core::text::safe_line(&cut.file),
-        thousands(cut.bytes),
-        thousands(above),
         cut.parts.len(),
         checked_words(&cut.checked),
         shared_words(&cut.checked)
@@ -520,8 +536,8 @@ fn checked_words(checked: &Checked) -> String {
     if checked.inputs_unreadable > 0 {
         left.push(some(
             checked.inputs_unreadable,
-            "run on a file that could not be read",
-            "runs on files that could not be read",
+            "input file that could not be read",
+            "input files that could not be read",
         ));
     }
     if checked.inputs_too_large > 0 {
@@ -880,10 +896,11 @@ impl Work<'_> {
                 cut::write(&self.ctx.ledger, cuts)
             }
             stop => {
-                let state = if untouched {
-                    "it stays as it is"
-                } else {
+                let state = if turn.changed || turn.damaged {
                     "nothing is built from its parts until then"
+                } else {
+                    // Newer rules alone put no part out of date.
+                    "its parts stay as they are, and still count"
                 };
                 out.notes.push(format!(
                     "{shown} {} since it was cut into {parts} parts, and a new cut {}; {state}",
@@ -1334,8 +1351,10 @@ impl Work<'_> {
             if Instant::now() >= stop_at {
                 break;
             }
-            // How many of the ways each file was run in.
+            // How many of the ways each file was run in, and which could not
+            // be read.
             let mut run = vec![0; inputs.len()];
+            let mut unreadable = vec![false; inputs.len()];
             let runs = Runs {
                 confined: &confined,
                 c_bin: &bench.program,
@@ -1352,14 +1371,15 @@ impl Work<'_> {
                 |i, outcome| {
                     // Not started: the time was up.
                     let Some(outcome) = outcome else { return };
-                    run[i % inputs.len()] += 1;
+                    let input = i % inputs.len();
+                    run[input] += 1;
                     match outcome {
                         Outcome::Identical { both_error, .. } => {
                             checked.runs += 1;
                             checked.both_error += u64::from(both_error);
                         }
                         Outcome::Skipped(ic::Skip::InputUnreadable) => {
-                            checked.inputs_unreadable += 1
+                            unreadable[input] = true;
                         }
                         Outcome::Skipped(_) => checked.skipped += 1,
                         Outcome::Different(d, _) => different = Some(d),
@@ -1394,9 +1414,19 @@ impl Work<'_> {
                     "the program built from the parts does not do what the original does {on}{how}"
                 ))));
             }
-            checked.inputs += run.iter().filter(|n| **n == shapes.len()).count();
+            let not_read = unreadable.iter().filter(|u| **u).count();
+            checked.inputs_unreadable += not_read as u64;
+            checked.inputs += run
+                .iter()
+                .zip(&unreadable)
+                .filter(|(n, unreadable)| **n == shapes.len() && !**unreadable)
+                .count();
         }
-        checked.inputs_left = gathered.found.saturating_sub(checked.inputs);
+        let not_read = usize::try_from(checked.inputs_unreadable).unwrap_or(usize::MAX);
+        checked.inputs_left = gathered
+            .found
+            .saturating_sub(checked.inputs)
+            .saturating_sub(not_read);
         checked.inputs_too_large = gathered.too_large;
         checked.ways = shapes.len();
         checked.ways_left = ways_left;
@@ -1524,6 +1554,23 @@ fn out_of_date(shown: &str, parts: usize, why: &str, plan: &str) -> String {
          --cut-again {shown}` to cut it as it is now (the pieces whose C changes are then out of \
          date)"
     )
+}
+
+/// Whether a compiler or a linker that failed was stopped from outside (a
+/// signal, no room left), itself or the program it had started, which it
+/// then only reports: that is not a word about what it was given.
+fn stopped(status: std::process::ExitStatus, said: &str) -> bool {
+    // A shell's way of saying that a signal ended its child.
+    status.code().is_none_or(|code| code > 128)
+        || [
+            "failed due to signal",
+            "unable to execute command",
+            "Killed signal terminated program",
+            "terminated with signal",
+            "No space left on device",
+        ]
+        .iter()
+        .any(|words| said.contains(words))
 }
 
 /// Why nothing can be compared when the original does not build.
@@ -1663,6 +1710,9 @@ impl Bench {
             ChildEnd::Exited(status) if status.success() => {
                 Ok(Ok(lines.filter(|l| l.contains("warning:")).collect()))
             }
+            ChildEnd::Exited(status) if stopped(status, &said) => Ok(Err(Fault::Unfinished(
+                "the computer stopped the compiler".to_string(),
+            ))),
             ChildEnd::Exited(status) => Ok(Err(match lines.find(|l| l.contains("error:")) {
                 Some(line) => Fault::Said(line),
                 // Killed, or out of room: not a word about the C.
@@ -1691,10 +1741,16 @@ impl Bench {
         })?)?;
         Ok(match ran.end {
             ChildEnd::Exited(status) if status.success() => Ok(()),
-            ChildEnd::Exited(_) => {
+            ChildEnd::Exited(status) => {
                 let said = String::from_utf8_lossy(&ran.stderr)
                     .replace(&format!("{}/", self.base.root.display()), "");
-                Err(Fault::Said(harness_core::features::one_line(&said)))
+                Err(if stopped(status, &said) {
+                    Fault::Unfinished("the computer stopped the linker".to_string())
+                } else if said.trim().is_empty() {
+                    Fault::Unfinished(format!("the linker ended without a word ({status})"))
+                } else {
+                    Fault::Said(harness_core::features::one_line(&said))
+                })
             }
             ChildEnd::TimedOut => Err(Fault::Unfinished(format!(
                 "the linker did not finish in {} seconds",
@@ -1758,11 +1814,33 @@ mod tests {
             "The program built from the parts gave the same result as the original on 3,530 runs \
              (7 of its 10 scenarios, and 440 of 512 input files in 8 of 10 ways). On 1,200 of \
              these runs both ended with an error. Not run, for time: 1 scenario and 72 input \
-             files. Not run at all: 1 scenario whose input file cannot be read, 1 run on a file \
+             files. Not run at all: 1 scenario whose input file cannot be read, 1 input file \
              that could not be read, 4 files too large for this check. 3 more runs could not be \
              compared: the original does not give the same result twice there, crashes, or does \
              not finish"
         );
+    }
+
+    /// A linker or a compiler the system stopped says nothing of the cut,
+    /// also when it is the one that started it who reports it.
+    #[test]
+    fn a_tool_that_was_stopped_is_told_from_one_that_refused() {
+        use std::os::unix::process::ExitStatusExt;
+        let exited = |code: i32| std::process::ExitStatus::from_raw(code << 8);
+        assert!(stopped(std::process::ExitStatus::from_raw(9), ""));
+        assert!(stopped(exited(137), ""));
+        for said in [
+            "clang: error: unable to execute command: Killed: 9\nclang: error: linker command \
+             failed due to signal (use -v to see invocation)",
+            "collect2: fatal error: ld terminated with signal 9 [Killed]",
+            "gcc: fatal error: Killed signal terminated program cc1",
+        ] {
+            assert!(stopped(exited(1), said), "{said}");
+        }
+        assert!(!stopped(
+            exited(1),
+            "Undefined symbols: _nowhere\nclang: error: linker command failed with exit code 1"
+        ));
     }
 
     /// A program that does not end in time says nothing of the cut; one that

@@ -182,7 +182,7 @@ pub struct Checked {
     /// The input files there were beside them: not run, for time.
     #[serde(default)]
     pub inputs_left: usize,
-    /// The runs not made because their input file could not be read.
+    /// The input files that could not be read, none of them in `inputs`.
     #[serde(default)]
     pub inputs_unreadable: u64,
     /// The input files left out because they are too large.
@@ -588,14 +588,25 @@ pub fn work_without_a_plan(ledger: &Ledger) -> bool {
     }
 }
 
-/// The pieces of `plan` that are parts of `file`, for a file the record does
-/// not have as cut: the record was lost, and what was done on them hangs on
-/// the same parts being made again.
-pub fn parts_without_a_record<'p>(plan: &'p Plan, cuts: &Cuts, file: &str) -> Vec<&'p Unit> {
+/// The pieces of `plan` that are parts of `file` and hold work, or records
+/// that cannot be read, for a file the record does not have as cut: the
+/// record was lost, and what was done on them hangs on the same parts being
+/// made again. One nobody worked on, or that was only set aside, loses
+/// nothing with its part.
+pub fn parts_without_a_record<'p>(
+    ledger: &Ledger,
+    plan: &'p Plan,
+    cuts: &Cuts,
+    file: &str,
+) -> Vec<&'p Unit> {
     if cuts.files.iter().any(|c| c.file == file) {
         return Vec::new();
     }
-    plan.units.iter().filter(|u| u.cut_from == file).collect()
+    plan.units
+        .iter()
+        .filter(|u| u.cut_from == file)
+        .filter(|u| matches!(work_on(ledger, u), Work::Done | Work::Unreadable))
+        .collect()
 }
 
 /// The pieces of `plan` that hold a part of `cut`, in the order of the file.

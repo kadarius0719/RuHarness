@@ -237,9 +237,12 @@ replaces = ["src/zopfli/katajainen.c"]
   whole stand: a unit whose only recorded difference is that file, linked as C and with the
   digest it had when it was cut, is not out of date, as long as the file on disk still has
   that digest: an edit of the file, or of a header it reads, puts the unit out of date, before
-  the next plan and after it. A record that is lost while the plan has parts: the file is cut
-  again whatever the limit, and when the parts someone worked on would not come back the same,
-  nothing is planned and the refusal says to put the folder back.
+  the next plan and after it. A record that is lost while someone worked on a part: the file is
+  cut again whatever the limit, and when the parts that were worked on would not come back,
+  nothing is planned and the refusal says to put the folder back, or to delete the `cut_from`
+  line of those units, which gives them up. A part that is one no longer (the file is one
+  unit again, or was cut into fewer) is `blocked` like every unit the planner no longer
+  computes, and loses its `cut_from`: the plan is version 1 again when none is left.
 - **A call circle that is too large (2026-12-21).** Files that call each other in a circle are
   one unit while their sizes on disk add up to at most `[plan] cut_cycles_above_bytes` of
   `harness.toml` (default 100,000 bytes; `0` = never cut; 1 to 9,999 is refused when the file
@@ -442,7 +445,7 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
   or takes from, another. `defines`, `variables`, `needs`: what its object says.
 - `runs` counts comparisons that gave the same result, and `both_error` those of them where
   both programs ended with an error. `scenarios_left` and `inputs_left`: not run, for time;
-  `scenarios_unreadable`, `inputs_unreadable` (runs) and `inputs_too_large`: not run because
+  `scenarios_unreadable`, `inputs_unreadable` and `inputs_too_large`: not run because
   of the file; `ways_left`: the ways to run the program past those the check takes; `skipped`:
   runs the original itself does not repeat, crashes on or does not finish.
 
