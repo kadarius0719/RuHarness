@@ -268,14 +268,21 @@ pub(crate) fn not_passed_since(
 pub(crate) fn way_out(cmd: &dyn Fn(&str) -> String, not_passed_since: bool) -> String {
     if not_passed_since {
         format!(
-            "measured again since, it did not pass: `{}` shows what it misses, and `{}` asks for \
-             a stronger test program",
-            cmd("--missed"),
-            cmd("--promote")
+            "measured again since, it did not pass: {}",
+            a_stronger_one(cmd)
         )
     } else {
         format!("measure it again: `{}`", cmd("--measure-again"))
     }
+}
+
+/// What to do about a test program whose newest measure did not pass.
+pub(crate) fn a_stronger_one(cmd: &dyn Fn(&str) -> String) -> String {
+    format!(
+        "`{}` shows what it misses, and `{}` asks for a stronger test program",
+        cmd("--missed"),
+        cmd("--promote")
+    )
 }
 
 /// The first of `unit`'s C files that has code a bug can be planted in,

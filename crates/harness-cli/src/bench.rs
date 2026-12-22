@@ -429,8 +429,9 @@ fn init_case(root: &Path, case: &SuiteCase) -> Result<()> {
 }
 
 /// Driver state of a unit: `validated`, `stale`, `failed` (record exists,
-/// red), or `missing`, by the one answer everyone asks
-/// ([`test_program_check`]).
+/// red), `not-measured` (its strength could not be measured: a note, so a
+/// piece is not scored as verified on it), or `missing`, by the one answer
+/// everyone asks ([`test_program_check`]).
 pub fn driver_state(
     ctx: &TargetContext,
     facts: &Facts,
@@ -443,7 +444,9 @@ pub fn driver_state(
     if !DriverValidation::load(&path)?.green {
         return Ok("failed".into());
     }
-    Ok(match test_program_check(ctx, facts, unit)?.state {
+    let check = test_program_check(ctx, facts, unit)?;
+    Ok(match check.state {
+        TestProgramState::Ready if check.judges_no_new_rust().is_some() => "not-measured".into(),
         TestProgramState::Ready => "validated".into(),
         TestProgramState::OutOfDate | TestProgramState::None => "stale".into(),
     })

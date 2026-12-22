@@ -106,6 +106,9 @@ impl App {
         unit: &UnitView,
         in_use: &Result<crate::model::InUse, NoInUse>,
     ) -> Result<String, String> {
+        if let Some(why) = unit.no_new_rust() {
+            return Err(why.into());
+        }
         let id = unit.unit.id.as_str();
         let cmd = harness_core::runtime_view::command_line_for(
             &format!("migrate {id} --no-promote"),

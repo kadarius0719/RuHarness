@@ -185,6 +185,21 @@ pub struct Check {
     pub unmeasured: Option<Unmeasured>,
 }
 
+impl Check {
+    /// Why no Rust may be made, accepted, replaced or steered by this test
+    /// program, with what to do: its check does not count, or it is a note
+    /// that nobody could measure it ([`Unmeasured::is_a_note`]), which lets
+    /// the Rust in use be checked and run, and nothing more. `None` when
+    /// there is no such reason (nor when there is no test program,
+    /// [`Self::state`]).
+    pub fn judges_no_new_rust(&self) -> Option<String> {
+        let note = self.unmeasured.as_ref().filter(|u| u.is_a_note());
+        (self.out_of_date.as_ref())
+            .map(Leaning::words)
+            .or_else(|| note.map(Unmeasured::words))
+    }
+}
+
 /// What the measure of a test program whose check counts says nothing of.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Unmeasured {
@@ -222,6 +237,13 @@ impl Unmeasured {
     /// Why and what to do, in one sentence.
     pub fn words(&self) -> String {
         format!("{}; {}", self.why, self.way_out)
+    }
+
+    /// Nothing was measured: the record is a note, never a pass. `run`,
+    /// `build`, `export` and `verify` go on and say so; no other Rust is
+    /// made or accepted on it, and any real measure rules over it.
+    pub fn is_a_note(&self) -> bool {
+        !self.in_part
     }
 }
 
@@ -366,10 +388,23 @@ fn why_not(
             not_passed_since,
         );
     }
-    // Settled while the piece was in Rust; C again, its next Rust would be
-    // accepted by a test program nobody measured.
-    if let Some(u) = Unmeasured::of(record, id, tool) {
-        if !u.in_part && !crate::allowed::in_rust(unit) {
+    // A note that nobody could measure it. A measure made since rules over
+    // it: one that passed took its place, and one that did not says that the
+    // note is no longer true. Settled while the piece was in Rust, it does
+    // not count of a piece that is C again either, whose next Rust would be
+    // accepted on it.
+    if let Some(u) = Unmeasured::of(record, id, tool).filter(Unmeasured::is_a_note) {
+        if crate::ruled_out::not_passed_since(ledger, id, &of_today) {
+            return Some(Leaning {
+                why: "how strong it is could not be measured when its check was recorded, and \
+                      it was measured since and did not pass"
+                    .into(),
+                way_out: crate::ruled_out::a_stronger_one(&cmd),
+                not_passed_since: true,
+                of_other_inputs: false,
+            });
+        }
+        if !crate::allowed::in_rust(unit) {
             return Some(Leaning {
                 why: u.why,
                 way_out: u.way_out,
@@ -575,6 +610,33 @@ mod tests {
             c.out_of_date.map(|l| l.words()),
             Some(format!("the harness could not read a.c; {again}"))
         );
+        // In Rust, it is a note: said, and no other Rust is accepted on it.
+        let c = check(&ledger, &unit, &now, Some(&fault), None);
+        assert_eq!(
+            c.judges_no_new_rust(),
+            Some(format!("the harness could not read a.c; {again}"))
+        );
+        // Measured since on today's inputs, and it did not pass: that rules.
+        let mut failed = good.clone();
+        failed.green = false;
+        (failed.store(&ledger.driver_measure_path("u"))).expect("stored");
+        for unit in [&unit, &still_c] {
+            let c = check(&ledger, unit, &now, Some(&fault), None);
+            assert_eq!(c.unmeasured, None);
+            let l = c.out_of_date.expect("does not count");
+            assert!(l.not_passed_since && !l.measuring_clears());
+            assert_eq!(
+                l.words(),
+                "how strong it is could not be measured when its check was recorded, and it was \
+                 measured since and did not pass; `harness gen-driver u --missed` shows what it misses, \
+                 and `harness gen-driver u --promote` asks for a stronger test program"
+            );
+        }
+        // A measure of other C says nothing of today's.
+        failed.inputs.unit_source = "blake3:other".into();
+        (failed.store(&ledger.driver_measure_path("u"))).expect("stored");
+        let c = check(&ledger, &unit, &now, Some(&fault), None);
+        assert!(c.out_of_date.is_none() && c.unmeasured.is_some());
         // Only a header was left out: said too, of a check that counts.
         let mut part = good.clone();
         part.mutation.as_mut().unwrap().headers_left_out = vec![crate::driver::HeaderLeftOut {
@@ -585,6 +647,7 @@ mod tests {
             let c = check(&ledger, unit, &now, Some(&part), None);
             assert_eq!(c.state, TestProgramState::Ready);
             assert!(c.unmeasured.as_ref().unwrap().in_part);
+            assert_eq!(c.judges_no_new_rust(), None);
             assert_eq!(
                 words(&c),
                 Some(format!(

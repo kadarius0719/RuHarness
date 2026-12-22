@@ -708,6 +708,12 @@ impl App {
         use crate::model::ProvenanceView as P;
         let id = &unit.unit.id;
         const LEAD: &str = "with its Rust the program behaves differently on a workload";
+        if unit.no_new_rust().is_some() {
+            return advice(
+                format!("{LEAD} — Measure its test program again before its Rust is changed"),
+                Some(Action::Act(Act::MeasureTestProgram)),
+            );
+        }
         let model_made = match &unit.provenance {
             P::Pipeline(a) | P::Steered(a) | P::Chat(a) => Some(a.clone()),
             P::Ambiguous(ids) => ids.iter().min().cloned(),

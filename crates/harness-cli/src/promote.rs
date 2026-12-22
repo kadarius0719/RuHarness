@@ -36,7 +36,10 @@ pub(crate) enum Promotion {
 /// tree: the plan's `source_hash` matches the tree, and (R6) a unit with
 /// driver-generation history has a `validated` driver — deleting
 /// `driver-validation.json` cannot relabel a generated driver as
-/// human-written. `what` names the action for the hint.
+/// human-written, and one whose strength could not be measured judges no new
+/// Rust, whatever the piece's status
+/// ([`harness_core::test_program::Check::judges_no_new_rust`]). `what` names
+/// the action for the hint.
 pub(crate) fn migrate_preconditions(
     ctx: &TargetContext,
     ledger: &Ledger,
@@ -76,10 +79,10 @@ pub(crate) fn migrate_preconditions(
             || ledger.driver_validation_path(&unit.id).exists())
     {
         let check = crate::bench::test_program_check(ctx, facts, unit)?;
-        if let Some(why) = &check.out_of_date {
+        if let Some(why) = check.judges_no_new_rust() {
             return Err(Error::Stale {
                 subject: format!("the test program of `{}`", unit.id),
-                hint: format!("{}; do that before {what}", why.words()),
+                hint: format!("{why}; do that before {what}"),
             }
             .into());
         }

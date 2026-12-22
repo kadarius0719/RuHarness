@@ -615,6 +615,15 @@ impl UnitView {
         }
     }
 
+    /// Why no other Rust can be made or accepted for it, though its test
+    /// program's check counts: that is a note that it could not be measured
+    /// ([`harness_core::test_program::Unmeasured::is_a_note`]).
+    pub fn no_new_rust(&self) -> Option<&'static str> {
+        (self.report.test_program_unmeasured.as_ref())
+            .filter(|u| u.is_a_note())
+            .map(|_| crate::files::NO_NEW_RUST)
+    }
+
     /// A try seeded from the Rust in use: a new round over it.
     fn over_in_use(&self, a: &AttemptView) -> bool {
         a.record
@@ -626,7 +635,11 @@ impl UnitView {
     /// The green try waiting on a piece that already has Rust in use: a
     /// finished green try, bound to today's inputs, not in use, whose Rust
     /// waits for no yes, seeded from the try in use — a speed try first (docs/SPEED-BUDGET-DESIGN.md §4).
+    /// None while no other Rust can be accepted ([`Self::no_new_rust`]).
     pub fn changed_try(&self) -> Option<&AttemptView> {
+        if self.no_new_rust().is_some() {
+            return None;
+        }
         let mut found: Vec<&AttemptView> = self
             .attempts
             .iter()
@@ -649,6 +662,7 @@ impl UnitView {
     pub fn failed_speed_try(&self) -> Option<&AttemptView> {
         let speed = |a: &&AttemptView| attempts::speed_note_by(&a.record) && self.over_in_use(a);
         if self.changed_try().is_some()
+            || self.no_new_rust().is_some()
             || self
                 .attempts
                 .iter()

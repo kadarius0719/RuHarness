@@ -465,6 +465,61 @@ fn a_piece_that_could_not_be_measured_asks_for_attention_and_holds_nothing_up() 
         "{:?}",
         menu.items
     );
+    code(&mut app, KeyCode::Esc);
+    // What a measure that can be made would do is said before it is.
+    let p = app
+        .act_argv(Act::MeasureTestProgram, Some(PIECE), None, None)
+        .unwrap();
+    let card = app.act_words(&p).1.join(" ");
+    assert!(
+        card.contains("nothing changes. If it can and the test program does not pass, its check"),
+        "{card}"
+    );
+    let dialog = app.dialog_words(&p).1.join(" ");
+    assert!(
+        dialog.ends_with("and it does not pass, its check stops counting."),
+        "{dialog}"
+    );
+    app.ask(p);
+    show("its dialog", &text(&render(&mut app, 80, 24)));
+}
+
+/// That record is a note, never a pass: no act that makes, accepts or
+/// changes the piece's Rust is offered on it, and each says why; a real
+/// measure that did not pass, made since, takes the note's place.
+#[test]
+fn a_piece_that_could_not_be_measured_keeps_its_rust_as_it_is() {
+    use crate::app::Act;
+    let mut app = app("strength-note");
+    let id = app.snapshot.units[0].attempts[0].record.id.clone();
+    let tries = |app: &App| {
+        [Act::Accept, Act::Modify]
+            .map(|act| app.act_argv(act, Some(PIECE), Some(&id), Some("n")))
+            .map(|r| r.err())
+    };
+    app.select(Selection::Unit(PIECE.into()));
+    assert_eq!(tries(&app), [None, None]);
+    assert!(app.hand_edit_target().is_ok());
+    let (nothing, _) = harness_core::driver::not_measurable("why");
+    let mut app = record_changed(&app, |v| v.mutation = Some(nothing));
+    app.select(Selection::Unit(PIECE.into()));
+    let why = Some(crate::files::NO_NEW_RUST.to_string());
+    assert_eq!(tries(&app), [why.clone(), why.clone()]);
+    assert_eq!(app.hand_edit_target().err(), why);
+    assert!(app.snapshot.units[0].changed_try().is_none());
+
+    let ledger = Ledger::new(&app.config.target);
+    let mut red = DriverValidation::load(&ledger.driver_validation_path(PIECE)).unwrap();
+    red.green = false;
+    red.mutation = Some(stats(1, 24, vec![]));
+    red.store(&ledger.driver_measure_path(PIECE)).unwrap();
+    let app = app_of_path(&app.config.target);
+    assert!(!app.files.units[0].not_measured);
+    let next = app.unit_advice(0).expect("a Next line");
+    assert_eq!(
+        next.text,
+        "press i: its card says what to do about its test program"
+    );
 }
 
 /// The same for a plan written as version 2, which one that holds a part of

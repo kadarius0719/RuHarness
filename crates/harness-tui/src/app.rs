@@ -3394,6 +3394,9 @@ impl App {
                 if let Some(why) = &a.waits_for_a_yes {
                     return Err(format!("try {} cannot be accepted: {why}", short_id(&r.id)));
                 }
+                if let Some(why) = u.no_new_rust() {
+                    return Err(why.into());
+                }
                 let replace =
                     r.promoted || matches!(u.report.status.as_str(), "verified" | "merged");
                 let mut rest = vec![os("promote"), os(&u.unit.id), os(&r.id), self.target_arg()];
@@ -3420,6 +3423,9 @@ impl App {
                 // A piece that stays C: `harness migrate` refuses it.
                 if let Some(why) = &u.cannot_move {
                     return Err(why.clone());
+                }
+                if let Some(why) = u.no_new_rust() {
+                    return Err(why.into());
                 }
                 if r.outcome == "in-progress" {
                     return Err(format!("try {} is not finished", short_id(&r.id)));
@@ -3474,6 +3480,9 @@ impl App {
                 let r = &a.record;
                 if let Some(why) = &u.cannot_move {
                     return Err(why.clone());
+                }
+                if let Some(why) = u.no_new_rust() {
+                    return Err(why.into());
                 }
                 if let Some(why) = retry_refusal(r, &self.config.providers) {
                     return Err(why);
@@ -3614,6 +3623,9 @@ impl App {
         let unit = self.unit_view().ok_or("no piece")?;
         if self.chat_answering(&unit.unit.id) {
             return Err(crate::menu::CHAT_ANSWERS_PIECE.into());
+        }
+        if let Some(why) = unit.no_new_rust() {
+            return Err(why.into());
         }
         let dir = self
             .shown_crate()
@@ -3756,6 +3768,13 @@ impl App {
         (title, short)
     }
 
+    /// How strong `unit`'s test program is could not be measured
+    /// ([`crate::files::UnitInfo::not_measured`]).
+    fn not_measured(&self, unit: &str) -> bool {
+        (self.snapshot.units.iter().zip(&self.files.units))
+            .any(|(u, i)| i.not_measured && u.unit.id == unit)
+    }
+
     /// The dialog's lines of an act, from its card's (`full`).
     fn short_words(&self, p: &Pending, full: &[String]) -> Vec<String> {
         let unit = p.unit.as_deref().unwrap_or("the piece");
@@ -3858,7 +3877,12 @@ impl App {
             Act::MeasureTestProgram => vec![
                 full.first().cloned().unwrap_or_default(),
                 "Writes: the record of that check; asks no model and changes no code.".into(),
-            ],
+            ]
+            .into_iter()
+            .chain(self.not_measured(unit).then(|| {
+                "If a bug can be planted now and it does not pass, its check stops counting.".into()
+            }))
+            .collect(),
             Act::Verify => vec![
                 full.first().cloned().unwrap_or_default(),
                 format!(
@@ -4202,11 +4226,10 @@ impl App {
                             ", all in the sandbox"
                         }
                     ),
-                    if (self.snapshot.units.iter().zip(&self.files.units))
-                        .any(|(u, i)| i.not_measured && u.unit.id == *unit)
-                    {
+                    if self.not_measured(unit) {
                         "If the harness still cannot plant a bug in its code, it says so and \
-                         nothing changes."
+                         nothing changes. If it can and the test program does not pass, its \
+                         check stops counting, and the piece's card says what to do."
                             .into()
                     } else {
                         "If it passes, its check counts again. If it does not, the piece's card \

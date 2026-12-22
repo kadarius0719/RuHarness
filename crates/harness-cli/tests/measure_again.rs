@@ -890,6 +890,12 @@ fn a_fault_of_the_harness_never_replaces_a_measure() {
         assert!((read(&record), read(&newest)) == before, "{words}");
     };
     let kept = format!("{FAULT}; what is recorded of the test program of `u-lib` stays as it is");
+    // What is there does not count: the Rust is not stuck for that.
+    let and_goes_on = format!(
+        "{kept}. Its Rust can still be checked, with `harness verify u-lib --target {target}`, \
+         and `harness export --target {target}` still writes the program and says this in its \
+         README"
+    );
 
     // Measured well, then no copy can be made any more (another compiler
     // could do that too): the good record stays, and counts.
@@ -899,7 +905,7 @@ fn a_fault_of_the_harness_never_replaces_a_measure() {
     assert!(good.mutation.as_ref().unwrap().killed > 0);
     assert!(!status_line(&t).contains("test-program="));
     std::fs::write(&flag, "").unwrap();
-    stops(&kept);
+    stops(&format!("{kept}\n"));
     assert!(!status_line(&t).contains("test-program="));
 
     // Its newest measure was red: that stays too.
@@ -907,10 +913,11 @@ fn a_fault_of_the_harness_never_replaces_a_measure() {
     let mut red = good.clone();
     red.green = false;
     red.store(&newest).unwrap();
-    stops(&kept);
+    stops(&and_goes_on);
 
     // Still C: refused as a new test program is, in the same words, and no
-    // Rust is made for it.
+    // Rust is made for it. Its Rust is in its folder still (its last check
+    // failed, say): how to have it back is said.
     let nothing = DriverValidation::load(&record).unwrap();
     nothing.store(&newest).unwrap();
     let plan = t.join("migration/plan.toml");
@@ -924,7 +931,10 @@ fn a_fault_of_the_harness_never_replaces_a_measure() {
     let still_c = format!(
         "`u-lib` cannot be tested yet: {FAULT}, and the piece can stay C until it is mended"
     );
-    stops(&still_c);
+    stops(&format!(
+        "{still_c}. It has Rust in its folder: put the earlier Rust back or mend it there, then \
+         `harness verify u-lib --target {target}`; a pass makes it verified again"
+    ));
     let ask = |args: &[&str]| {
         let mut all = args.to_vec();
         all.extend([
@@ -948,4 +958,94 @@ fn a_fault_of_the_harness_never_replaces_a_measure() {
         "{}",
         r.stderr
     );
+}
+
+/// Every file under `dir` with its bytes.
+fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() {
+            out.extend(tree(&path));
+        } else {
+            out.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    out
+}
+
+/// A record that says a test program could not be measured is a note, never
+/// a pass: the Rust in use is checked and run with it, no other Rust is
+/// asked for or accepted on it, and a measure made since, one that did not
+/// pass, rules over it.
+#[test]
+fn a_note_that_nothing_could_be_measured_is_never_a_pass() {
+    let (t, flag) = code_in_a_header("note");
+    let target = t.to_str().unwrap().to_string();
+    let unit = t.join("migration/units/u-lib");
+    let r = measure_again(&t);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let good = DriverValidation::load(&unit.join("driver-validation.json")).unwrap();
+    std::fs::write(flag, "").unwrap();
+    planted_nothing(&t);
+    let nothing = DriverValidation::load(&unit.join("driver-validation.json")).unwrap();
+    nothing.store(&unit.join("driver-measure.json")).unwrap();
+    let r = measure_again(&t);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(status_line(&t).contains(" test-program=not-measured("));
+    let r = harness(&["verify", "u-lib", "--target", &target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+
+    let attempt = "a-6a10449ac847";
+    let external = ["--provider", "external", "--model", "m"];
+    let in_use = unit.join("u_lib_rs").to_str().unwrap().to_string();
+    let new_rust: [(&str, Vec<&str>); 6] = [
+        ("migrate", vec!["migrate", "u-lib"]),
+        (
+            "migrate",
+            vec!["migrate", "u-lib", "--from", attempt, "--steer", "faster"],
+        ),
+        ("migrate", vec!["migrate", "u-lib", "--steer-speed"]),
+        ("migrate", vec!["migrate", "u-lib", "--steer-worth-knowing"]),
+        ("promote", vec!["promote", "u-lib", attempt, "--replace"]),
+        ("override", vec!["override", "u-lib", &in_use]),
+    ];
+    let all_refused = |words: &str| {
+        let before = tree(&t.join("migration"));
+        for (command, args) in &new_rust {
+            let mut args = args.clone();
+            args.extend(["--target", &target]);
+            if *command == "migrate" {
+                args.extend(external);
+            }
+            let r = harness(&args);
+            assert_eq!(r.code, 1, "{args:?}: {}\n{}", r.stdout, r.stderr);
+            assert!(r.stderr.contains(words), "{args:?}: {}", r.stderr);
+            assert!(tree(&t.join("migration")) == before, "{args:?}");
+        }
+    };
+    all_refused(&format!(
+        "{FAULT}; `harness gen-driver u-lib --measure-again --target {target}` tries again"
+    ));
+
+    // A bug could be planted since, and the test program was too weak.
+    let mut red = good;
+    red.green = false;
+    red.store(&unit.join("driver-measure.json")).unwrap();
+    let why =
+        "how strong it is could not be measured when its check was recorded, and it was measured \
+               since and did not pass; `harness gen-driver u-lib --missed";
+    let line = status_line(&t);
+    assert!(
+        line.contains(&format!(" test-program=out-of-date({why}")) && !line.contains(FAULT),
+        "{line}"
+    );
+    let r = harness(&["run", "--list", "--target", &target]);
+    assert!(
+        r.stdout.contains(why) && !r.stdout.contains(FAULT),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+    all_refused(why);
 }

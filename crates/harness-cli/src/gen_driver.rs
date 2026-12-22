@@ -706,7 +706,18 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         // Refused as a new one is, in the same words, before anything runs.
         let link = harness_oracle::test_link(ctx, unit)?;
         if matches!(link, harness_oracle::TestLink::CannotBeMeasured(_)) {
-            let why = link.refusal(unit_id).unwrap_or_default();
+            let mut why = link.refusal(unit_id).unwrap_or_default();
+            // Its Rust was in use before (its last check was red, say): it
+            // can be again, without a new measure.
+            let has_rust = (unit.oracle_param_str("rust_crate"))
+                .is_some_and(|name| ledger.unit_dir(unit_id).join(name).is_dir());
+            if has_rust {
+                why.push_str(&format!(
+                    ". It has Rust in its folder: put the earlier Rust back or mend it there, \
+                     then `{}`; a pass makes it verified again",
+                    crate::hint(ctx, &format!("verify {unit_id}"))
+                ));
+            }
             return Err(harness_core::Error::Invariant(why).into());
         }
     }
@@ -724,8 +735,19 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
             ctx.tool.as_deref(),
         );
         if !harness_core::test_program::may_be_settled(ledger, unit, &check) {
+            // What is there does not count: its Rust is not stuck for that.
+            let goes_on = match check.out_of_date {
+                None => String::new(),
+                Some(_) => format!(
+                    ". Its Rust can still be checked, with `{}`, and `{}` still writes the \
+                     program and says this in its README",
+                    crate::hint(ctx, &format!("verify {unit_id}")),
+                    crate::hint(ctx, "export")
+                ),
+            };
             return Err(harness_core::Error::Invariant(format!(
-                "{why}; what is recorded of the test program of `{unit_id}` stays as it is"
+                "{why}; what is recorded of the test program of `{unit_id}` stays as it \
+                 is{goes_on}"
             ))
             .into());
         }
