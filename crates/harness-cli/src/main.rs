@@ -3289,9 +3289,25 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         }
         Ok(found)
     };
+    // What its C is in this build, from the same compiler: the question says
+    // what this build's C does, not what every branch of its source would.
+    let in_build = || {
+        let found = harness_oracle::in_build(&ctx, unit)?;
+        if found.is_none() {
+            eprintln!(
+                "migrate: the C compiler refused this piece's C when asked what of it this build \
+                 has, so the question's lists come from the source, every #if branch of it, and \
+                 the question says so"
+            );
+        }
+        Ok(found)
+    };
     let params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
-        layouts: Some(harness_llm::LayoutProbe(&layouts)),
+        layouts: Some(harness_llm::CompilerProbe {
+            layouts: &layouts,
+            in_build: Some(&in_build),
+        }),
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
         provider: &resolved,

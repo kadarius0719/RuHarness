@@ -956,6 +956,53 @@ shadowing forging green — all fixed below).
   and its traces stay where they are), and a replay finds no attempt recorded before under
   the new key; no verdict and no validated test program goes out of date (neither reads
   the request).
+- **What the request says a piece's C does comes from the build** (2026-12-21, the zstd run:
+  a piece whose functions are all switched off was told that its C opens files). The facts and
+  the plan read the source, every branch of every `#if`; they decide what a piece is allowed,
+  as before, and nothing here changes a grant. What its Rust request *tells* comes from
+  `harness_oracle::in_build` (`harness_core::in_build::InBuild`), which asks the C compiler, in
+  the sandbox, under `migration/build/<unit>/in-build/` (made fresh), for each C file of the
+  piece: `cc -E -dD` with exactly the file's own flags and folders, whose text
+  `harness_scan::in_build` reads (the functions defined and declared, the macros and files of
+  the project, the `static` and `inline` functions of headers that the piece's code reaches);
+  then that text compiled twice and the undefined symbols of each object read: at `-O0
+  -fno-builtin`, whose names are those the C itself uses (an optimiser makes an `fwrite` of an
+  `fprintf`), and at the judge's own level, which drops a name that stands only in code the
+  build proves is never reached. C's output functions and allocator, which an optimiser may
+  exchange or take out, count from the first object alone. Nothing is linked or run. Section by
+  section (`crates/harness-llm/src/uses.rs`):
+  - `[FILES]`, `[MEMORY]`, `[THREADS]`: there exactly when the grant is held, as before. They name
+    the calls the build makes; when it makes none, the section says so in one line, with the
+    names the source has, and tells the writer to write nothing for them. The harness's module
+    is in the crate all the same, so a grant's shape of crate does not change. (`[FILES]` keeps
+    its rules on standard output, input and error when the C still uses C's streams.)
+  - `[STDOUT]`, `[STREAMS]`: the calls the build makes, and only for a piece the facts already
+    allowed them (what `ffi.rs` may declare is unchanged); left out when it makes none.
+  - `[C LIBRARY]`: the names the build uses (`grants::library_calls_in_build`), with an output
+    function reached only through a macro (zstd's `DISPLAY`) when nothing else says how to do
+    it. A new attempt has the module exactly when its request has the section or the file grant.
+  - `[STDERR]`: new; for a piece without `[FILES]` and `[STDOUT]` whose C writes to C's standard
+    error through a macro: byte for byte, with `eprint!`.
+  - `[NO PERMISSION]`: new; the calls of a refused class, or of the allocator, that the build
+    makes and neither the facts nor the plan know, with the answer blocked naming them.
+  - `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]`: those the compiled files take from elsewhere; left
+    out when there is none (it used to list all of them then). One the scan saw no call of stays
+    in the section on what the C *uses* of other pieces, whose names were always the build's.
+  - `[HELPERS WRITTEN IN HEADERS]`: the functions of headers the compiled text reaches (through a
+    macro too, `ZSTD_isError` for `ERR_isError`), without one that only an `if (0)` calls. A
+    head is the source's, or this build's when it has another variant (other parameters).
+  - `[ABI CONTRACT]`: the "not compiled in this build" list leaves out what the build compiles as
+    the file's own `static` or `inline` function and what is a macro; a signature is this
+    build's variant. The plan's `not_built` is unchanged.
+  - `[HAZARDS]`, `[TABLES]`: all told as before; one in lines, or a file, this build does not
+    compile says so.
+
+  Where the two readings agree the request is byte for byte what it was. When the compiler
+  refuses the piece's C, the lists are the source's, as before, and `[BUILD AND MACHINE]` says
+  that they are; a compiler that could not be run at all stops the step before a model is
+  asked. A test-program request is not asked this way. **Old records stay as they are**: no
+  verdict and no attempt goes out of date; a replay builds the crate the recorded first request
+  tells of; a piece waiting for an answer to an older text is asked again under a new id.
 - **The C compiler's sizes and offsets** (2026-12-21, the zstd run: five writers worked a
   struct's layout out by hand, or took a lock's size from memory, and nothing compared what
   they wrote with the C). Before a piece's Rust is asked for, `harness_oracle::layouts` asks
@@ -2068,6 +2115,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 |---|---|
 | `units/<id>/driver-attempts/**`, `driver-traces/**` | `gen-driver` |
 | `migration/build/<unit>/test-link/**` (fresh each check, gitignored) | `gen-driver` (the check before the first question) |
+| `migration/build/<unit>/in-build/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (what the piece's C is in this build) |
 | `migration/build/<unit>/layouts/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (the C compiler's sizes and offsets) |
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |

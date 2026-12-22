@@ -91,6 +91,7 @@ mod export;
 mod featuremap;
 mod features;
 mod fresh_build;
+mod in_build;
 mod include_rule;
 mod inputs_check;
 mod kept_c;
@@ -129,6 +130,7 @@ pub use export::{
     export, ExportFailed, ExportOutcome, ExportProgress, ExportRequest, Exported, EXPORT_BUILD_DIR,
 };
 pub use featuremap::{map_features, remove_live_scratch_dirs, MapProgress, FEATURES_BUILD_DIR};
+pub use in_build::in_build;
 pub use inputs_check::{
     inputs_check, InputsCheck, InputsProgress, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,
 };

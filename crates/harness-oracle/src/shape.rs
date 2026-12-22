@@ -139,7 +139,7 @@ fn symbols_of(read: &objsyms::External) -> ObjectSymbols {
 /// library spells the standard streams `__stdinp`, `__stdoutp` and
 /// `__stderrp` in an object, where the program wrote `stdin`, `stdout` and
 /// `stderr` (the zstd run, 2026-12-19: a refusal named `__stdinp`).
-fn as_c_writes(name: &str) -> &str {
+pub(crate) fn as_c_writes(name: &str) -> &str {
     match name {
         "__stdinp" => "stdin",
         "__stdoutp" => "stdout",

@@ -403,6 +403,12 @@ impl LibraryName {
     fn is(&self, base: &str) -> bool {
         self.name == base || self.linked_as.contains(&base)
     }
+
+    /// Whether a compiled file that takes the names `used` from elsewhere
+    /// uses this one.
+    pub fn used_in(&self, used: &BTreeSet<&str>) -> bool {
+        used.iter().any(|name| self.is(name))
+    }
 }
 
 /// The names of C's library that `src/sys.rs` stands for, in the order a
@@ -509,10 +515,79 @@ pub struct LibraryCall {
 /// any (its caller decides that).
 pub fn library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
     let used: BTreeSet<&str> = unit_library_names(facts, unit).collect();
-    let file_grant = file_grant(facts, unit);
-    let mut calls: Vec<LibraryCall> = LIBRARY_NAMES
+    let fwrite_in_text = facts
+        .refs
         .iter()
-        .filter(|n| used.iter().any(|name| n.is(name)))
+        .any(|r| !r.resolved && r.to == "fwrite" && unit.files.contains(&r.file));
+    let mut calls = named_in_library(&used, file_grant(facts, unit));
+    if !fwrite_in_text && !calls.iter().any(on_a_stream) {
+        calls.retain(|call| call.name != "fwrite");
+    }
+    let closure = facts.include_closure(&unit.files);
+    let streams = stream_read_calls_in(facts, &closure);
+    unless_served(calls, file_grant(facts, unit), |name| {
+        streams.contains(&name)
+            || (name == "fwrite"
+                && (!fwrite_in_text
+                    || (!file_grant(facts, unit)
+                        && !calls_in(&["fwrite"], facts, &closure).is_empty())))
+    })
+}
+
+/// [`library_calls`] of a unit whose compiled C is known: `used` holds the
+/// names it takes from elsewhere in this build
+/// ([`crate::in_build::InBuild::names`]), so what each is needs no guess: an
+/// `fwrite` there is the C's own. `streams` are the stream-reading functions
+/// `[STREAMS]` tells it of, and `may_print` the output functions the scan
+/// saw called, which `[STDOUT]` (without the file grant) lets its Rust
+/// declare. An output function called through a macro alone, which the scan
+/// did not see, is named too where nothing else says how its Rust does the
+/// same: beside a call that works on a stream, or when the C writes to
+/// anything but C's standard error, which has a section of its own.
+pub fn library_calls_in_build(
+    used: &BTreeSet<&str>,
+    file_grant: bool,
+    streams: &[&str],
+    may_print: &[&str],
+) -> Vec<LibraryCall> {
+    let mut calls = named_in_library(used, file_grant);
+    let hidden: Vec<LibraryCall> = STDIO_OUTPUT_FNS
+        .iter()
+        .copied()
+        .filter(|name| *name != "fwrite" && used.contains(name) && !may_print.contains(name))
+        .map(|name| LibraryCall {
+            name,
+            items: match name {
+                "printf" | "puts" | "putchar" | "vprintf" => vec!["stdout_write"],
+                _ => vec!["Stream::write"],
+            },
+        })
+        .filter(|call| !(file_grant && FILE_GRANT_ITEMS.contains(&call.items[0])))
+        .collect();
+    let told_to_print = !file_grant && !may_print.is_empty();
+    if !told_to_print && (calls.iter().any(on_a_stream) || !only_standard_error(used)) {
+        calls.extend(hidden);
+    }
+    unless_served(calls, file_grant, |name| {
+        streams.contains(&name) || (name == "fwrite" && !file_grant && may_print.contains(&name))
+    })
+}
+
+/// Whether what a unit's compiled C prints through C's streams goes to C's
+/// standard error alone (`used`: the names it takes from elsewhere).
+pub fn only_standard_error(used: &BTreeSet<&str>) -> bool {
+    used.contains("stderr")
+        && !["stdout", "printf", "puts", "putchar", "vprintf"]
+            .iter()
+            .any(|name| used.contains(name))
+}
+
+/// The names of [`LIBRARY_NAMES`] in `used`, in that constant's order, each
+/// with its items, without those `[FILES]` already lists.
+fn named_in_library(used: &BTreeSet<&str>, file_grant: bool) -> Vec<LibraryCall> {
+    LIBRARY_NAMES
+        .iter()
+        .filter(|n| n.used_in(used))
         .map(|n| LibraryCall {
             name: n.name,
             items: n
@@ -523,32 +598,25 @@ pub fn library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
                 .collect(),
         })
         .filter(|call| !call.items.is_empty())
-        .collect();
-    let on_a_stream = |call: &LibraryCall| {
-        call.name != "fwrite" && call.items.iter().any(|i| i.starts_with("Stream::"))
-    };
-    let fwrite_in_text = facts
-        .refs
+        .collect()
+}
+
+/// Whether a call, other than `fwrite`, works on a stream.
+fn on_a_stream(call: &LibraryCall) -> bool {
+    call.name != "fwrite" && call.items.iter().any(|i| i.starts_with("Stream::"))
+}
+
+/// `calls`, or none when other sections of the request serve every one of
+/// them (`served`, and `fopen` for a unit with the file grant).
+fn unless_served(
+    calls: Vec<LibraryCall>,
+    file_grant: bool,
+    served: impl Fn(&str) -> bool,
+) -> Vec<LibraryCall> {
+    if calls
         .iter()
-        .any(|r| !r.resolved && r.to == "fwrite" && unit.files.contains(&r.file));
-    if !fwrite_in_text && !calls.iter().any(on_a_stream) {
-        calls.retain(|call| call.name != "fwrite");
-    }
-    if calls.is_empty() {
-        return calls;
-    }
-    let closure = facts.include_closure(&unit.files);
-    let seen_called = calls_in(&["fwrite"], facts, &closure);
-    let streams = stream_read_calls_in(facts, &closure);
-    let served = |name: &str| {
-        streams.contains(&name)
-            || match name {
-                "fopen" => file_grant,
-                "fwrite" => !fwrite_in_text || (!file_grant && seen_called.contains(&name)),
-                _ => false,
-            }
-    };
-    if calls.iter().all(|call| served(call.name)) {
+        .all(|call| served(call.name) || (call.name == "fopen" && file_grant))
+    {
         return Vec::new();
     }
     calls
@@ -575,6 +643,12 @@ pub const STDIO_STREAM_READ_FNS: [&str; 8] = [
     "fread", "fgetc", "getc", "fgets", "ungetc", "feof", "ferror", "clearerr",
 ];
 
+/// The C stdio output functions: a unit whose C calls any of them prints
+/// (harness-llm's `[STDOUT]` lets its `src/ffi.rs` declare them).
+pub const STDIO_OUTPUT_FNS: [&str; 9] = [
+    "printf", "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "fprintf", "vprintf",
+];
+
 /// The names of [`STDIO_STREAM_READ_FNS`] called from one of `files`
 /// (unresolved `call` refs, the name exactly as recorded), in that
 /// constant's order — a harness-chosen order, whatever the facts hold.
@@ -583,6 +657,12 @@ pub const STDIO_STREAM_READ_FNS: [&str; 8] = [
 /// the facts.
 pub fn stream_read_calls_in<S: AsRef<str>>(facts: &Facts, files: &[S]) -> Vec<&'static str> {
     calls_in(&STDIO_STREAM_READ_FNS, facts, files)
+}
+
+/// The names of [`STDIO_OUTPUT_FNS`] called from one of `files`, as
+/// [`stream_read_calls_in`] reads its list.
+pub fn print_calls_in<S: AsRef<str>>(facts: &Facts, files: &[S]) -> Vec<&'static str> {
+    calls_in(&STDIO_OUTPUT_FNS, facts, files)
 }
 
 /// The names of `names` called from one of `files` (unresolved `call` refs,

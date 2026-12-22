@@ -168,7 +168,7 @@ struct Mentions {
 
 /// Per line of the preprocessed text: whose it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Origin {
+pub(crate) enum Origin {
     /// The C file asked about.
     Own,
     /// One of the computer's own headers.
@@ -214,7 +214,11 @@ pub fn wanted(preprocessed: &str, own_file: &str) -> Wanted {
 /// `inline`: xxhash.c is a header's functions compiled once), one the
 /// file's own code calls, and one that any of those calls.
 /// [`Origin::Declares`]: the declaration of what that code uses.
-fn own_in_headers(root: Node, src: &[u8], origins: &[Origin]) -> Vec<(Range<usize>, Origin)> {
+pub(crate) fn own_in_headers(
+    root: Node,
+    src: &[u8],
+    origins: &[Origin],
+) -> Vec<(Range<usize>, Origin)> {
     // By name; the file's own code first in the queue.
     let mut written: BTreeMap<&str, Node> = BTreeMap::new();
     let mut declared: BTreeMap<&str, Node> = BTreeMap::new();
@@ -268,13 +272,13 @@ fn own_in_headers(root: Node, src: &[u8], origins: &[Origin]) -> Vec<(Range<usiz
 }
 
 /// The lines of a node.
-fn lines(node: Node) -> Range<usize> {
+pub(crate) fn lines(node: Node) -> Range<usize> {
     node.start_position().row..node.end_position().row + 1
 }
 
 /// Whether a function definition is `static` or `inline`: a copy for each
 /// file that includes it.
-fn shared_only(node: Node, src: &[u8]) -> bool {
+pub(crate) fn shared_only(node: Node, src: &[u8]) -> bool {
     let mut cursor = node.walk();
     let found = node.named_children(&mut cursor).any(|c| {
         c.kind() == "storage_class_specifier"
@@ -285,7 +289,7 @@ fn shared_only(node: Node, src: &[u8]) -> bool {
 }
 
 /// The name a function definition or a declaration (its first) declares.
-fn declared_name<'a>(node: Node, src: &'a [u8]) -> Option<&'a str> {
+pub(crate) fn declared_name<'a>(node: Node, src: &'a [u8]) -> Option<&'a str> {
     let mut at = node.child_by_field_name("declarator")?;
     for _ in 0..MAX_DEPTH {
         if at.kind() == "identifier" {
@@ -298,7 +302,7 @@ fn declared_name<'a>(node: Node, src: &'a [u8]) -> Option<&'a str> {
 
 /// The text to parse (each directive line emptied, so line numbers stay),
 /// and whose each line is.
-fn code_lines(preprocessed: &str, own_file: &str) -> (String, Vec<Origin>) {
+pub(crate) fn code_lines(preprocessed: &str, own_file: &str) -> (String, Vec<Origin>) {
     let own_quoted = own_file.replace('\\', "\\\\").replace('"', "\\\"");
     let mut out = String::with_capacity(preprocessed.len());
     let mut origins = Vec::new();
@@ -324,7 +328,7 @@ fn code_lines(preprocessed: &str, own_file: &str) -> (String, Vec<Origin>) {
 
 /// A line marker of the preprocessor, `# <n> "<file>" <flags>`: its file as
 /// written, and its flags.
-fn line_marker(line: &str) -> Option<(&str, &str)> {
+pub(crate) fn line_marker(line: &str) -> Option<(&str, &str)> {
     let (n, rest) = line.strip_prefix("# ")?.split_once(' ')?;
     n.parse::<u32>().ok()?;
     rest.strip_prefix('"')?.rsplit_once('"')

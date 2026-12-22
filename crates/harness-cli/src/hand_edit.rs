@@ -40,7 +40,14 @@ pub(crate) fn cmd_override(
     let program = unit.holds_main();
     let memory = !program && harness_core::grants::memory_grant(&facts, unit);
     let file = !program && harness_core::grants::file_grant(&facts, unit);
-    let library = !program && !file && harness_core::grants::sys_module(&facts, unit);
+    // What its C is in this build, as a model's attempt is told it.
+    let in_build = match program {
+        true => None,
+        false => harness_oracle::in_build(&ctx, unit)?,
+    };
+    let library = !program
+        && !file
+        && harness_llm::library_module(&facts, &plan_doc, unit, in_build.as_ref());
     // The C compiler's numbers for the types its C uses, as a model's
     // attempt gets them.
     let layout_rs = match program {
@@ -86,9 +93,8 @@ pub(crate) fn cmd_override(
     }
     if entries.without_sys {
         out(
-            "override: this piece's Rust was made before the harness's module over C's own \
-             library stood for what its C calls; the edit is judged as that crate was, without \
-             src/sys.rs"
+            "override: this piece's Rust was made without the harness's module over C's own \
+             library; the edit is judged as that crate was, without src/sys.rs"
                 .to_string(),
         );
     } else if entries.sys_differs {
@@ -152,6 +158,7 @@ pub(crate) fn cmd_override(
         recorded_without_cmem: entries.without_cmem,
         recorded_without_sys: entries.without_sys,
         layout_rs: layout_rs.as_deref().filter(|_| !entries.without_layout),
+        in_build: in_build.as_ref(),
     };
     let outcome = harness_llm::record_human_attempt(oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
     let record = &outcome.record;

@@ -32,12 +32,14 @@ use crate::trajectory::{
     FORMAT_EXPLANATION, IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
 };
 use crate::triage::{is_clean_relative_path, is_kebab_token};
+use crate::uses::{head_in_build, Uses};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::facts::Facts;
 use harness_core::features::{FeatureSnapshot, FeaturesNow};
 use harness_core::hash;
+use harness_core::in_build::InBuild;
 use harness_core::layouts::Layouts;
 use harness_core::ledger::Ledger;
 use harness_core::observer::Finding;
@@ -489,16 +491,12 @@ identical bytes, in the same order. C's stderr is unbuffered and so is Rust's, s
 eprint! — the one permitted use of Rust's std::io in this unit. Never drop it and never \
 redirect it to stdout.";
 
-/// The fixed body of the `[FILES]` section, before the list of the
-/// harness-owned module's items — present ONLY for a unit with the file grant
-/// ([`harness_core::grants::file_grant`]: its C opens files), which gets it
-/// INSTEAD of `[STDOUT]`, so every other unit's prompt is byte for byte what
-/// it was (DECISIONS 2026-11-28).
-const FILES_PARAGRAPH: &str = "\
-For this unit only, the ban on std::fs does not apply: do what the C does to the files it opens \
-through std::fs, std::io on those files (Read, Write, Seek, BufReader, BufWriter), and \
-std::os::unix where the C sets modes, owners or times. Use them for nothing the C does not do; \
-std::process (all but std::process::abort), std::net and std::env stay banned. Your Rust runs inside a C program whose main \
+/// The part of [`FILES_PARAGRAPH`] that a unit whose build opens no file is
+/// told too, when its C prints, reads standard input or ends the program.
+macro_rules! files_streams {
+    () => {
+        "\
+Your Rust runs inside a C program whose main \
 and other parts are still C and share the process's standard streams with it. Rust's std::io \
 keeps buffers of its own that the C never flushes or sees, so standard output and standard \
 input never go through std::io::stdout, std::io::stdin, print! or println!: they go through \
@@ -506,7 +504,26 @@ crate::sys (src/sys.rs), a module the harness owns, of safe functions over C's o
 src/logic.rs calls directly. The differential driver prints through C stdio too and the oracle \
 compares stdout byte for byte, so everything this unit writes to stdout goes through \
 sys::stdout_write, in the order the C writes it. To move within what the program prints, as \
-C's fseek on stdout does, use sys::stdout_seek. The module's public items:";
+C's fseek on stdout does, use sys::stdout_seek. The module's public items:"
+    };
+}
+
+/// See [`files_streams!`].
+const FILES_STREAMS: &str = files_streams!();
+
+/// The fixed body of the `[FILES]` section, before the list of the
+/// harness-owned module's items — present ONLY for a unit with the file grant
+/// ([`harness_core::grants::file_grant`]: its C opens files), which gets it
+/// INSTEAD of `[STDOUT]`, so every other unit's prompt is byte for byte what
+/// it was (DECISIONS 2026-11-28).
+const FILES_PARAGRAPH: &str = concat!(
+    "\
+For this unit only, the ban on std::fs does not apply: do what the C does to the files it opens \
+through std::fs, std::io on those files (Read, Write, Seek, BufReader, BufWriter), and \
+std::os::unix where the C sets modes, owners or times. Use them for nothing the C does not do; \
+std::process (all but std::process::abort), std::net and std::env stay banned. ",
+    files_streams!()
+);
 
 /// The fixed close of the `[FILES]` section, after the module's items.
 const FILES_RULES: &str = "\
@@ -522,21 +539,78 @@ crate::sys has no function for, reply with <blocked>reason</blocked> naming that
 write a stand-in that always fails or does nothing. The harness writes src/sys.rs and src/lib.rs (which \
 declares `mod sys;`) for this unit: never emit them, and never define a module named sys.";
 
-/// The `[FILES]` section of a unit whose C opens files: the calls found (in
+/// Why a grant's section speaks of calls the build does not make: the words
+/// after the calls the source names. (A grant stays as the person accepted
+/// it; what the request says the C does follows the build.)
+const LEFT_OUT: &str = "but only in code this build leaves out (as under an #if that is false \
+                        here): write no Rust for that code";
+
+/// The close of `[FILES]` for a unit whose build does nothing the section is
+/// for: the module is in its crate all the same.
+const FILES_MODULE_UNUSED: &str = "\
+The harness puts its own module src/sys.rs, and the `mod sys;` line in src/lib.rs, in the crate \
+all the same: leave it unused, never emit either file, and never define a module named sys.";
+
+/// The `[FILES]` section of a unit with the file grant: the calls found (in
 /// the harness's order), the grant, the module's items for such a unit
 /// ([`harness_core::grants::FILE_GRANT_ITEMS`]; what else its C calls is
-/// `[C LIBRARY]`'s) read from [`SYS_RS`] itself, and the rules.
-fn files_section(file_calls: &[&str]) -> String {
-    let mut out = format!(
-        "\n[FILES]\nThis unit's C opens files: {}.\n{FILES_PARAGRAPH}\n",
-        file_calls.join(", ")
-    );
+/// `[C LIBRARY]`'s) read from [`SYS_RS`] itself, and the rules. When this
+/// build opens no file the section says that instead of the grant, and holds
+/// the rest only when the C still does something it is for
+/// ([`Uses::files_rest`]).
+fn files_section(uses: &Uses) -> String {
+    let mut out = if uses.files.calls.is_empty() {
+        let lead = format!(
+            "\n[FILES]\nThis unit's C opens no file in this build. Its source names {}, \
+             {LEFT_OUT}, and use std::fs for nothing.\n",
+            uses.files.left_out.join(", ")
+        );
+        if !uses.files_rest {
+            return format!("{lead}{FILES_MODULE_UNUSED}\n");
+        }
+        format!("{lead}{FILES_STREAMS}\n")
+    } else {
+        format!(
+            "\n[FILES]\nThis unit's C opens files: {}.\n{FILES_PARAGRAPH}\n",
+            uses.files.calls.join(", ")
+        )
+    };
     for item in sys_items_named(&harness_core::grants::FILE_GRANT_ITEMS) {
         out.push_str(&format!("- {item}\n"));
     }
     out.push_str(FILES_RULES);
     out.push('\n');
     out
+}
+
+/// The `[STDERR]` section, after the calls found: what `[STDOUT]` and
+/// `[FILES]` say of standard error, for a unit that gets neither. Its C
+/// writes there through a macro the scan does not follow (zstd's
+/// `DISPLAY`), which only its compiled files show.
+const STDERR_PARAGRAPH: &str = "\
+The oracle compares stderr byte for byte, as a stream of its own: whatever this unit writes to \
+C's stderr, your Rust must write to stderr with identical bytes, in the same order. C's stderr \
+is unbuffered and so is Rust's, so write it with eprint! — the one permitted use of Rust's \
+std::io in this unit. Never drop it and never redirect it to stdout.";
+
+/// What follows the calls of `[NO PERMISSION]`: the build shows them, and
+/// neither the facts nor the plan do, so nothing of the unit's grants covers
+/// them and the judge would refuse them.
+const NO_PERMISSION_PARAGRAPH: &str = "\
+The harness learnt of these calls from the compiler alone (the C reaches them through a macro or \
+a header), and this unit has no permission for them: the judge refuses Rust that opens files, \
+starts threads or reads the clock where the harness's own lists of the C do not show it. Memory \
+that never crosses the C interface needs none: it is ordinary Rust (Vec, String, Box). If the \
+translation cannot do without one of them, reply with <blocked>reason</blocked> naming that C \
+call; never write a stand-in.";
+
+/// The `[NO PERMISSION]` section: `calls`, not empty
+/// ([`Uses::without_permission`]).
+fn no_permission_section(calls: &[&str]) -> String {
+    format!(
+        "\n[NO PERMISSION]\nIn this build this unit's C also calls: {}. {NO_PERMISSION_PARAGRAPH}\n",
+        calls.join(", ")
+    )
 }
 
 /// The first words of the `[MEMORY]` section, before the calls found. A
@@ -553,6 +627,19 @@ const MEMORY_MARKER: &str = concat!(
     "\n[MEMORY]\n",
     "This unit's C takes memory from C's allocator or gives memory back to it: "
 );
+
+/// The first words of the `[MEMORY]` section of a unit with the memory grant
+/// whose build calls C's allocator nowhere. Its crate holds the module all
+/// the same, so a recorded request with these words is one asked under the
+/// grant ([`asked_with_cmem`]).
+const MEMORY_UNUSED_MARKER: &str =
+    "\n[MEMORY]\nThis unit's C takes no memory from C's allocator in this build and gives none back";
+
+/// The close of that section.
+const MEMORY_MODULE_UNUSED: &str = "\
+The harness puts its own module src/cmem.rs, and the `mod cmem;` line in src/lib.rs, in the \
+crate all the same: leave it unused, never emit either file, and never define a module named \
+cmem.";
 
 /// The fixed body of the `[MEMORY]` section after the calls found, before
 /// the list of the harness-owned module's items — present ONLY for a unit
@@ -629,10 +716,17 @@ never emit them, and never define a module named cmem."
 /// The `[MEMORY]` section of a unit with the memory grant: the calls found
 /// (in the harness's order, [`harness_core::grants::memory_calls`]), the
 /// grant, the module's items read from [`CMEM_RS`] itself, and the rules.
-fn memory_section(memory_calls: &[&str]) -> String {
+/// When this build calls none of them, the section says that and no more.
+fn memory_section(memory: &crate::uses::Grant) -> String {
+    if memory.calls.is_empty() {
+        return format!(
+            "{MEMORY_UNUSED_MARKER}. Its source names {}, {LEFT_OUT}.\n{MEMORY_MODULE_UNUSED}\n",
+            memory.left_out.join(", ")
+        );
+    }
     let mut out = format!(
         "\n[MEMORY]\n{MEMORY_LEAD}{}. {MEMORY_PARAGRAPH}\n",
-        memory_calls.join(", ")
+        memory.calls.join(", ")
     );
     for item in cmem_items() {
         out.push_str(&format!("- {item}\n"));
@@ -652,7 +746,7 @@ fn memory_section(memory_calls: &[&str]) -> String {
 /// holds the `[MEMORY]` section. An attempt's first request decides the
 /// shape of its candidate for good ([`MigrateStage::judge`]).
 fn asked_with_cmem(user: &str) -> bool {
-    user.contains(MEMORY_MARKER)
+    user.contains(MEMORY_MARKER) || user.contains(MEMORY_UNUSED_MARKER)
 }
 
 /// Whether a request (its user text) was asked with the `[MEMORY]` rule
@@ -686,11 +780,19 @@ not in a name, a comment or a string (no word such as \"environment\"); no link_
 global_asm!; no include!, and every mod written in place (`mod name { … }`).";
 
 /// The `[THREADS]` section of a unit whose C starts threads: the calls found
-/// (in the harness's order) and how its Rust starts them.
-fn threads_section(thread_calls: &[&str]) -> String {
+/// (in the harness's order) and how its Rust starts them. When this build
+/// starts none, the section says that and no more.
+fn threads_section(threads: &crate::uses::Grant) -> String {
+    if threads.calls.is_empty() {
+        return format!(
+            "\n[THREADS]\nThis unit's C starts no thread in this build. Its source names {}, \
+             {LEFT_OUT}, and start none.\n",
+            threads.left_out.join(", ")
+        );
+    }
     format!(
         "\n[THREADS]\nThis unit's C starts threads: {}. {THREADS_PARAGRAPH}\n",
-        thread_calls.join(", ")
+        threads.calls.join(", ")
     )
 }
 
@@ -845,7 +947,11 @@ const TABLES_SHOWN_VALUES: usize = 6;
 /// `src/tables.rs`. The names and types are the harness's own (a C name is
 /// an ASCII identifier, the types come from a fixed map); the file path is
 /// shown printable.
-fn tables_section(tables: &[harness_scan::CarriedTable]) -> String {
+///
+/// A carried table never stands under an `#if` of its own file; one in a
+/// file that `built` (what the compiler said, when it was asked) does not
+/// list is in code this build leaves out, and its line says so.
+fn tables_section(tables: &[harness_scan::CarriedTable], built: Option<&InBuild>) -> String {
     let mut out = format!("\n[TABLES]\n{TABLES_LEAD}\n");
     for table in tables {
         let first: Vec<String> = table
@@ -855,13 +961,18 @@ fn tables_section(tables: &[harness_scan::CarriedTable]) -> String {
             .map(|v| harness_scan::tables::render_value(*v))
             .collect();
         out.push_str(&format!(
-            "- crate::tables::{}: [{}; {}] (C: {}, {}) begins {}\n",
+            "- crate::tables::{}: [{}; {}] (C: {}, {}) begins {}{}\n",
             table.rust_name,
             table.rust_type,
             table.values.len(),
             harness_scan::tables::c_declaration(table),
             printable(&table.file, CONTRACT_LINE_MAX_BYTES),
-            first.join(", ")
+            first.join(", "),
+            match built {
+                Some(built) if !built.files.contains(&table.file) =>
+                    " (this build does not read that file)",
+                _ => "",
+            }
         ));
     }
     out.push_str(TABLES_CLOSE);
@@ -1042,25 +1153,43 @@ pub struct MigrateParams<'a> {
     /// them. `None`: never asked; such a request's headers lose their
     /// comments only.
     pub as_built: Option<crate::slim::DirectivePass<'a>>,
-    /// The C compiler's sizes and field offsets of the types the piece's C
-    /// uses ([`crate::layouts`]), asked once a run for a piece's Rust (never
-    /// for a test program, nor for the piece holding `main`). `None`: never
-    /// asked, and the request has no `[LAYOUTS]`.
-    pub layouts: Option<LayoutProbe<'a>>,
+    /// What the C compiler is asked for a piece's Rust, once a run (never
+    /// for a test program): the sizes and field offsets of the types its C
+    /// uses ([`crate::layouts`]; not for the piece holding `main`), and what
+    /// its C is in this build ([`CompilerProbe::in_build`]). `None`: never
+    /// asked, the request has no `[LAYOUTS]`, and its lists of what the C
+    /// does come from the facts and the plan.
+    pub layouts: Option<CompilerProbe<'a>>,
 }
 
-/// Asks the C compiler for the layouts of the types the piece's C uses:
-/// `Ok(None)` when it refuses the piece's C itself (the request then goes
-/// without the section). An error stops the run: a request that sometimes
-/// lacked the section would be another request.
+/// What the C compiler is asked before a piece's Rust is. An error stops the
+/// run: a request that sometimes lacked an answer would be another request.
 #[derive(Clone, Copy)]
-pub struct LayoutProbe<'a>(pub &'a dyn Fn() -> Result<Option<Layouts>, Error>);
+pub struct CompilerProbe<'a> {
+    /// The layouts of the types the piece's C uses: `Ok(None)` when the
+    /// compiler refuses the piece's C itself (the request then goes without
+    /// the section).
+    pub layouts: &'a dyn Fn() -> Result<Option<Layouts>, Error>,
+    /// What the piece's C is in this build ([`InBuild`]), which decides what
+    /// the request says the C does ([`crate::uses`]): `Ok(None)` when the
+    /// compiler refuses, and the request then says that its lists come from
+    /// the source text. `None`: never asked, and the lists stand as ever.
+    pub in_build: Option<&'a dyn Fn() -> Result<Option<InBuild>, Error>>,
+}
 
-impl std::fmt::Debug for LayoutProbe<'_> {
+impl std::fmt::Debug for CompilerProbe<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LayoutProbe")
+        f.write_str("CompilerProbe")
     }
 }
+
+/// What `[BUILD AND MACHINE]` adds when the compiler was asked what the
+/// piece's C is in this build and refused.
+const LISTS_FROM_SOURCE: &str = "\
+The C compiler could not say which of this unit's C this build compiles, so the lists of this \
+request (the calls its C makes, the functions of other pieces, the helpers written in headers) \
+were read from the source, every branch of every #if: this build may not compile what they \
+name. Go by the #ifs, and write no Rust for code that is left out.\n";
 
 /// The seed and note of a steer attempt.
 #[derive(Debug, Clone, Copy)]
@@ -1232,61 +1361,52 @@ pub fn run_migration(
         )?),
         Some(_) => None,
     };
-    let (stdio, reads) = if program.is_some() {
-        (Vec::new(), Vec::new())
-    } else {
-        (
-            stdio_output_calls(facts, &sources),
-            stream_read_calls(facts, &sources),
-        )
+    // What its Rust is allowed, from the facts and the plan; and what the
+    // request says its C does, from the compiler when it was asked.
+    let closure: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
+    let allowed = Uses::from_source(facts, unit, &closure, program.is_some());
+    let asked = params.layouts.and_then(|probe| probe.in_build);
+    let built = match asked {
+        Some(ask) => ask()?,
+        None => None,
     };
-    let callees = Callees::of(facts, plan, unit, &sources)?;
+    let built = built.as_ref();
+    let told = match built {
+        Some(built) => allowed.in_build(facts, plan, unit, built, program.is_some()),
+        None => allowed.clone(),
+    };
+    let callees = Callees::of(facts, plan, unit, &sources, built)?;
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let used = UsedNames::of(facts, plan, unit, &callees.shown);
-    let helpers = helper_lines(facts, unit);
-    let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
-    let file_calls = if file_grant {
-        harness_core::grants::class_calls(facts, unit, "fs")
-    } else {
-        Vec::new()
-    };
-    // The memory grant, gated as the file grant is: never the piece
-    // holding `main`.
-    let memory_calls = if program.is_none() {
-        harness_core::grants::memory_calls(facts, unit)
-    } else {
-        Vec::new()
-    };
-    let memory_grant = !memory_calls.is_empty();
-    // What else of C's library its C uses that `src/sys.rs` stands for,
-    // gated the same way.
-    let library = if program.is_none() {
-        harness_core::grants::library_calls(facts, unit)
-    } else {
-        Vec::new()
-    };
+    let helpers = helper_lines(facts, unit, built);
     // The piece holding `main` gets none of the harness's modules over C.
     let layouts = match params.layouts {
-        Some(LayoutProbe(ask)) if program.is_none() => ask()?.unwrap_or_default(),
+        Some(probe) if program.is_none() => (probe.layouts)()?.unwrap_or_default(),
         _ => Layouts::default(),
     };
     let layouts_section = crate::layouts::section(&layouts);
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
-    let thread_calls = harness_core::grants::class_calls(facts, unit, "thread");
-    let build = crate::build_words::build_section(target);
+    let mut build = crate::build_words::build_section(target);
+    if asked.is_some() && built.is_none() {
+        build.push_str(LISTS_FROM_SOURCE);
+    }
+    let left_out = match (params.as_built, built) {
+        (Some(pass), Some(_)) if !hazards.is_empty() => {
+            crate::slim::not_compiled_lines(&root, unit, &sources, pass)?
+        }
+        _ => BTreeMap::new(),
+    };
+    let shown_unit = unit_in_build(unit, built);
     let other = OtherCode {
         callees: &callees.prototypes,
         renamed: &callees.renamed,
         used_functions: &used.functions,
         used_variables: &used.variables,
         helpers: &helpers,
-        files: &file_calls,
-        memory: &memory_calls,
-        reads: &reads,
-        library: &library,
+        uses: &told,
         tables: &tables,
-        threads: &thread_calls,
+        built,
         program: program.as_ref().map(|p| p.root.as_str()),
         shown: &views.main,
         layouts: &layouts_section,
@@ -1294,11 +1414,10 @@ pub fn run_migration(
     };
     let pinned_with = |shown| {
         pinned_sections(
-            unit,
+            &shown_unit,
             &unit_source,
-            hazards,
+            (hazards, &left_out),
             &sources,
-            &stdio,
             OtherCode { shown, ..other },
             target.tool.as_deref(),
         )
@@ -1316,13 +1435,14 @@ pub fn run_migration(
         unit,
         crate_name: pre.crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
-        ffi_externs: stdio_externs(&stdio, &reads, file_grant),
+        ffi_externs: stdio_externs(&allowed.prints, &allowed.reads, allowed.files.held()),
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
-        file_grant,
-        library_calls: !library.is_empty(),
+        file_grant: allowed.files.held(),
+        library_calls: !(allowed.library.is_empty() && told.library.is_empty()),
+        library_told: !told.library.is_empty(),
         human_edit_sys: None,
-        memory_grant,
+        memory_grant: allowed.memory.held(),
         human_edit_cmem: None,
         tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
         layout_rs: crate::layouts::module(&layouts),
@@ -1522,6 +1642,10 @@ pub struct HumanEdit<'a> {
     /// under today's rule on mirrors; `None` for a piece with no listed
     /// type, and for an edit made on a crate recorded without the module.
     pub layout_rs: Option<&'a str>,
+    /// What the C compiler said of the piece's C in this build, as
+    /// [`CompilerProbe::in_build`] answers; `None` when it was not asked or
+    /// refused.
+    pub in_build: Option<&'a InBuild>,
 }
 
 /// `response_hash` (and the id's last input) of a human attempt:
@@ -1533,6 +1657,21 @@ pub fn human_edit_hash(logic: &str, ffi: &str) -> String {
     bytes.push(0);
     bytes.extend_from_slice(ffi.as_bytes());
     hash::bytes_hash(&bytes)
+}
+
+/// Whether a hand edit of `unit` (not the piece holding `main`) may use the
+/// harness's module over C's library because of what its C calls: the plan
+/// and the facts say so, or the compiler does (`built`), either of which may
+/// have given it to the attempt being edited.
+pub fn library_module(facts: &Facts, plan: &Plan, unit: &Unit, built: Option<&InBuild>) -> bool {
+    let closure = facts.include_closure(&unit.files);
+    let closure: Vec<&str> = closure.iter().map(|f| f.as_ref()).collect();
+    let allowed = Uses::from_source(facts, unit, &closure, false);
+    !allowed.library.is_empty()
+        || built.is_some_and(|built| {
+            let told = allowed.in_build(facts, plan, unit, built, false);
+            !told.library.is_empty()
+        })
 }
 
 /// Record a hand edit as a labelled human attempt: the migrate stage's ONE
@@ -1583,18 +1722,11 @@ pub fn record_human_attempt(
         )?),
         Some(_) => None,
     };
-    let (stdio, reads) = if program.is_some() {
-        (Vec::new(), Vec::new())
-    } else {
-        (
-            stdio_output_calls(facts, &sources),
-            stream_read_calls(facts, &sources),
-        )
-    };
-    let file_grant = program.is_none() && harness_core::grants::file_grant(facts, unit);
-    let library_calls =
-        program.is_none() && !harness_core::grants::library_calls(facts, unit).is_empty();
-    let memory_grant = program.is_none() && harness_core::grants::memory_grant(facts, unit);
+    let closure: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
+    let allowed = Uses::from_source(facts, unit, &closure, program.is_some());
+    let library_calls = program.is_none() && library_module(facts, plan, unit, edit.in_build);
+    let file_grant = allowed.files.held();
+    let memory_grant = allowed.memory.held();
     let nameable = harness_core::deps::nameable(Some(plan), unit)?;
     let stage = MigrateStage {
         oracle,
@@ -1602,11 +1734,12 @@ pub fn record_human_attempt(
         unit,
         crate_name: pre.crate_name,
         build_dir: ledger.build_dir().join(&unit.id),
-        ffi_externs: stdio_externs(&stdio, &reads, file_grant),
+        ffi_externs: stdio_externs(&allowed.prints, &allowed.reads, file_grant),
         callee_externs: nameable.functions,
         variable_externs: nameable.variables,
         file_grant,
         library_calls,
+        library_told: library_calls,
         human_edit_sys: Some(library_calls && !edit.recorded_without_sys),
         memory_grant,
         human_edit_cmem: Some(memory_grant && !edit.recorded_without_cmem),
@@ -1789,11 +1922,14 @@ struct MigrateStage<'a> {
     /// `crate::sys`; the candidate gets [`SYS_RS`] and
     /// [`CANDIDATE_LIB_RS_WITH_SYS`].
     file_grant: bool,
-    /// The unit's C uses names of C's library that [`SYS_RS`] stands for
-    /// ([`harness_core::grants::library_calls`] is not empty: its request
-    /// has `[C LIBRARY]`). With or without the file grant, a NEW attempt's
-    /// candidate then gets the module, and the screen refuses a reply that
-    /// writes it or defines a module named `sys`. An attempt keeps the shape
+    /// The request of this attempt has `[C LIBRARY]`: this build uses names
+    /// of C's library that [`SYS_RS`] stands for. With or without the file
+    /// grant, a NEW attempt's candidate then gets the module, and the screen
+    /// refuses a reply that writes it or defines a module named `sys`.
+    library_told: bool,
+    /// The same, by today's request or by the facts and the plan
+    /// ([`harness_core::grants::library_calls`]), which was the rule before
+    /// the compiler was asked: a recorded attempt may have been asked so. An attempt keeps the shape
     /// it was asked in: one of a unit without the file grant recorded before
     /// the section existed is judged again without the module
     /// ([`MigrateStage::judge`]).
@@ -1969,7 +2105,7 @@ impl Stage for MigrateStage<'_> {
                     None if ctx.verifying => {
                         ctx.recorded_first_user.is_some_and(asked_with_library)
                     }
-                    None => true,
+                    None => self.library_told,
                 });
         // Likewise the C compiler's numbers. An attempt recorded with them
         // is judged again on the very numbers it was built with.
@@ -2370,46 +2506,6 @@ fn preconditions<'u>(
     })
 }
 
-/// The C stdio output functions the unit's C calls: unresolved `call` refs
-/// from a file of its include closure to a name in [`STDIO_OUTPUT_FNS`], in
-/// that constant's order (so the `[STDOUT]` text is harness-chosen and
-/// deterministic, whatever the facts hold).
-fn stdio_output_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str> {
-    unresolved_calls_of(&STDIO_OUTPUT_FNS, facts, sources)
-}
-
-/// The C stream-reading functions the unit's C calls: unresolved `call`
-/// refs from a file of its include closure to a name in
-/// [`STDIO_STREAM_READ_FNS`], in that constant's order (so the `[STREAMS]`
-/// text is harness-chosen and deterministic, whatever the facts hold) —
-/// harness-core's one rule ([`harness_core::grants::stream_read_calls_in`]),
-/// which the test program's stream allowance reads too.
-fn stream_read_calls(facts: &Facts, sources: &[SourceFile]) -> Vec<&'static str> {
-    let files: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
-    harness_core::grants::stream_read_calls_in(facts, &files)
-}
-
-/// The names of `names` the unit's C calls: unresolved `call` refs from a
-/// file of its include closure, in `names`' order.
-fn unresolved_calls_of(
-    names: &[&'static str],
-    facts: &Facts,
-    sources: &[SourceFile],
-) -> Vec<&'static str> {
-    names
-        .iter()
-        .copied()
-        .filter(|name| {
-            facts.refs.iter().any(|r| {
-                !r.resolved
-                    && r.refkind == "call"
-                    && r.to == *name
-                    && sources.iter().any(|s| s.path == r.file)
-            })
-        })
-        .collect()
-}
-
 /// The functions of other pieces a unit's Rust may call
 /// (docs/BEYOND-LEAVES-DESIGN.md §3).
 struct Callees {
@@ -2417,8 +2513,10 @@ struct Callees {
     /// the unit's C calls (the facts' resolved `call` refs from its include
     /// closure), each as the facts' `symbol` record of its defining file
     /// spells it — or of every symbol of those pieces, when the facts record
-    /// no such call. Empty for a unit that calls no other piece. A function
-    /// this build renames is shown under its built name.
+    /// no such call; when the compiler was asked, only of those its compiled
+    /// files take from elsewhere (none: the section is left out). Empty for
+    /// a unit that calls no other piece. A function this build renames is
+    /// shown under its built name.
     prototypes: Vec<String>,
     /// The shown functions this build renames: source name, built name.
     renamed: Vec<(String, String)>,
@@ -2433,6 +2531,7 @@ impl Callees {
         plan: &Plan,
         unit: &Unit,
         sources: &[SourceFile],
+        built: Option<&InBuild>,
     ) -> Result<Callees, Error> {
         if unit.depends_on.is_empty() {
             return Ok(Callees {
@@ -2464,7 +2563,22 @@ impl Callees {
             .collect();
         called.sort_unstable();
         called.dedup();
-        if called.is_empty() {
+        if let Some(built) = built {
+            // Those its compiled files take from elsewhere: a call in a
+            // header's function that nothing here uses, or in code this
+            // build leaves out, is none of its own. One the scan saw no call
+            // of is in the plan's `uses_functions`, when the plan has them,
+            // and is told there ([`UsedNames`]).
+            called = link
+                .iter()
+                .filter(|(source, link_name)| {
+                    built.names.contains(**link_name)
+                        && (called.contains(source)
+                            || !unit.uses_functions.iter().any(|f| f == *link_name))
+                })
+                .map(|(source, _)| *source)
+                .collect();
+        } else if called.is_empty() {
             called = link.keys().copied().collect();
         }
         let mut renamed = Vec::new();
@@ -2476,6 +2590,8 @@ impl Callees {
                     .iter()
                     .find(|s| s.name == *name && s.kind == "function")
                     .map_or_else(|| (*name).to_string(), |s| s.signature.clone());
+                let declared = built.and_then(|b| b.declared.get(*name));
+                let signature = head_in_build(name, &signature, declared, true);
                 match link.get(name) {
                     Some(built) if built != name => {
                         renamed.push(((*name).to_string(), (*built).to_string()));
@@ -2734,20 +2850,65 @@ fn helpers_section(lines: &[String], nonce: &str) -> Result<String, Error> {
     Ok(out)
 }
 
-/// The helpers written in headers that `unit`'s C calls
-/// ([`Facts::header_helpers`]), one line each: the defining header, then
-/// the facts' signature of the helper (its canonical id when the facts hold
-/// no signature). Empty for a unit that calls none.
-fn helper_lines(facts: &Facts, unit: &Unit) -> Vec<String> {
-    let mut out = Vec::new();
-    for (header, names) in facts.header_helpers(&unit.files) {
-        for name in names {
-            let shown = facts
-                .symbols
-                .iter()
-                .find(|s| s.name == name && s.kind == "function")
-                .map_or_else(|| name.clone(), |s| s.signature.clone());
-            out.push(format!("{header}: {shown}"));
+/// The helpers written in headers that `unit`'s C calls, one line each: the
+/// defining header, then the facts' signature of the helper (its canonical
+/// id when the facts hold no signature). They are the ones the compiler's
+/// text of the C reaches (`built`), so a macro that stands for one shows it
+/// and another platform's is not named; when the compiler was not asked,
+/// those the facts show called ([`Facts::header_helpers`]). Empty for a unit
+/// that calls none.
+fn helper_lines(facts: &Facts, unit: &Unit, built: Option<&InBuild>) -> Vec<String> {
+    let signature = |name: &str| {
+        facts
+            .symbols
+            .iter()
+            .find(|s| s.name == name && s.kind == "function")
+            .map(|s| s.signature.clone())
+    };
+    let Some(built) = built else {
+        let mut out = Vec::new();
+        for (header, names) in facts.header_helpers(&unit.files) {
+            for name in names {
+                let shown = signature(&name).unwrap_or(name);
+                out.push(format!("{header}: {shown}"));
+            }
+        }
+        return out;
+    };
+    built
+        .helpers
+        .iter()
+        .filter(|h| !unit.files.contains(&h.header))
+        .map(|h| {
+            let head = built.functions.get(&h.name);
+            let shown = match signature(&format!("{}::{}", h.header, h.name)) {
+                Some(signature) => head_in_build(&h.name, &signature, head, false),
+                None => head.unwrap_or(&h.name).clone(),
+            };
+            format!("{}: {shown}", h.header)
+        })
+        .collect()
+}
+
+/// `unit` as its `[ABI CONTRACT]` is to show it when the compiler was asked:
+/// - its "not compiled in this build" list keeps only what this build has
+///   nowhere. The plan lists there every function the scan took for an
+///   exported one that no object exports, which is also what a function
+///   made `static` or `inline` through a macro is (zstd's
+///   `HUF_insertionSort`): the C calls it, and the Rust must hold its own;
+///   and a macro the scan misread as a function;
+/// - a signature whose function this build defines with other parameters
+///   (another branch of an `#if`) is this build's.
+fn unit_in_build(unit: &Unit, built: Option<&InBuild>) -> Unit {
+    let mut out = unit.clone();
+    let Some(built) = built else {
+        return out;
+    };
+    out.not_built
+        .retain(|name| !built.functions.contains_key(name) && !built.macros.contains(name));
+    if out.interface.len() == out.symbols.len() {
+        for (line, name) in out.interface.iter_mut().zip(&unit.symbols) {
+            *line = head_in_build(name, line, built.functions.get(unit.link_name(name)), false);
         }
     }
     out
@@ -2755,7 +2916,7 @@ fn helper_lines(facts: &Facts, unit: &Unit) -> Vec<String> {
 
 /// The C beyond the unit's own that its prompt names: the prototypes of
 /// the other pieces' functions it calls, the helpers written in headers it
-/// uses, and the file calls that give it the file grant.
+/// uses, and what it uses of C's library.
 #[derive(Clone, Copy)]
 struct OtherCode<'a> {
     callees: &'a [String],
@@ -2766,29 +2927,15 @@ struct OtherCode<'a> {
     /// The lines of the unit's `uses_variables` ([`UsedNames`]).
     used_variables: &'a [String],
     helpers: &'a [String],
-    /// The unit's C calls of the `fs` class
-    /// ([`harness_core::grants::class_calls`]): non-empty for a unit with
-    /// the file grant, which gets `[FILES]` instead of `[STDOUT]`.
-    files: &'a [&'static str],
-    /// The unit's C calls of C's allocator
-    /// ([`harness_core::grants::memory_calls`]): non-empty for a unit with
-    /// the memory grant, which gets `[MEMORY]`.
-    memory: &'a [&'static str],
-    /// The C stream-reading functions the unit's C calls
-    /// ([`stream_read_calls`]): non-empty for a unit that gets `[STREAMS]`.
-    reads: &'a [&'static str],
-    /// The names of C's library the unit's C uses that [`SYS_RS`] stands for
-    /// ([`harness_core::grants::library_calls`]): non-empty for a unit that
-    /// gets `[C LIBRARY]`.
-    library: &'a [harness_core::grants::LibraryCall],
+    /// What the unit's C uses of C's library, files, memory, streams and
+    /// threads, for the sections `[STDOUT]` to `[THREADS]`.
+    uses: &'a Uses,
     /// The tables of its C the harness carries
     /// ([`crate::trajectory::carried_tables_of`]): non-empty for a unit that
     /// gets `[TABLES]`.
     tables: &'a [harness_scan::CarriedTable],
-    /// The unit's C calls that start threads (the `thread` class,
-    /// [`harness_core::grants::class_calls`]): non-empty for a unit that
-    /// gets `[THREADS]`.
-    threads: &'a [&'static str],
+    /// What the C compiler said of the unit's C, when it was asked.
+    built: Option<&'a InBuild>,
     /// The program crate's root, for the piece holding `main`: it gets
     /// `[PROGRAM]` instead of `[ORACLE]`, `[STDOUT]`, `[FILES]` and
     /// `[STREAMS]`. `None` for every other piece.
@@ -2805,11 +2952,13 @@ struct OtherCode<'a> {
 /// The sections every turn of an attempt shares verbatim: `[UNIT]`,
 /// `[ABI CONTRACT]`, `[HAZARDS]`, `[ORACLE]`, `[STDOUT]` (only when the C
 /// prints and opens no file), `[FILES]` (only when it opens files: the file
-/// grant), `[MEMORY]` (only when it calls C's allocator: the memory grant),
+/// grant), `[STDERR]` (only when it writes to C's stderr and neither of those
+/// says how), `[MEMORY]` (only when it calls C's allocator: the memory grant),
 /// `[STREAMS]` (only when it reads a C stdio stream it is handed),
 /// `[C LIBRARY]` (only when it uses names of C's library that `src/sys.rs`
 /// stands for and no section above serves), `[TABLES]` (only when its C has tables the harness carries), `[THREADS]`
-/// (only when its C starts threads),
+/// (only when its C starts threads), `[NO PERMISSION]` (only when the build
+/// shows a call the unit's grants do not cover),
 /// `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]` (only when it calls
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
 /// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
@@ -2820,9 +2969,8 @@ struct OtherCode<'a> {
 fn pinned_sections(
     unit: &Unit,
     unit_source: &str,
-    hazards: &[Finding],
+    (hazards, left_out): (&[Finding], &crate::slim::LinesLeftOut),
     sources: &[SourceFile],
-    stdio: &[&str],
     other: OtherCode<'_>,
     tool: Option<&str>,
 ) -> Result<String, Error> {
@@ -2832,12 +2980,9 @@ fn pinned_sections(
         used_functions,
         used_variables,
         helpers,
-        files,
-        memory,
-        reads,
-        library,
+        uses,
         tables,
-        threads,
+        built,
         program,
         shown,
         layouts,
@@ -2864,12 +3009,21 @@ fn pinned_sections(
                 harness_core::runtime_view::command_line("detect", tool)
             )));
         }
+        // A person confirmed it of the source: it is told either way, with
+        // the word that this build leaves its lines out.
+        let (first, last) = (hazard.span.0 as usize, hazard.span.1 as usize);
+        let not_here = left_out
+            .get(&hazard.file)
+            .is_some_and(|gaps| gaps.iter().any(|&(from, to)| from < first && last <= to));
         hazard_lines.push(format!(
-            "- {} {}:{}-{}\n",
+            "- {} {}:{first}-{last}{}\n",
             hazard.category,
             printable(&hazard.file, CONTRACT_LINE_MAX_BYTES),
-            hazard.span.0,
-            hazard.span.1
+            if not_here {
+                " (this build does not compile these lines)"
+            } else {
+                ""
+            }
         ));
     }
     hazard_lines.sort();
@@ -2890,31 +3044,41 @@ fn pinned_sections(
         Some(root) => out.push_str(&program_section(root)),
         None => out.push_str(&format!("\n[ORACLE]\n{ORACLE_PARAGRAPH}\n")),
     }
-    if !files.is_empty() {
+    let file_grant = uses.files.held();
+    if file_grant {
         // The file grant: its section says how stdout and stderr are
         // written too, so `[STDOUT]` (an extern block of C stdio functions)
         // would contradict it.
-        out.push_str(&files_section(files));
-    } else if !stdio.is_empty() {
+        out.push_str(&files_section(uses));
+    } else if !uses.prints.is_empty() {
         out.push_str(&format!(
             "\n[STDOUT]\nThis unit's C calls C stdio output functions: {}.\n{STDOUT_PARAGRAPH}\n",
-            stdio.join(", ")
+            uses.prints.join(", ")
         ));
     }
-    if !memory.is_empty() {
-        out.push_str(&memory_section(memory));
+    if !uses.stderr.is_empty() {
+        out.push_str(&format!(
+            "\n[STDERR]\nThis unit's C writes to C's stderr, calling: {}. {STDERR_PARAGRAPH}\n",
+            uses.stderr.join(", ")
+        ));
     }
-    if !reads.is_empty() {
-        out.push_str(&streams_section(reads, !files.is_empty()));
+    if uses.memory.held() {
+        out.push_str(&memory_section(&uses.memory));
     }
-    if !library.is_empty() {
-        out.push_str(&library_section(library, !files.is_empty()));
+    if !uses.reads.is_empty() {
+        out.push_str(&streams_section(&uses.reads, file_grant));
+    }
+    if !uses.library.is_empty() {
+        out.push_str(&library_section(&uses.library, file_grant));
     }
     if !tables.is_empty() {
-        out.push_str(&tables_section(tables));
+        out.push_str(&tables_section(tables, built));
     }
-    if !threads.is_empty() {
-        out.push_str(&threads_section(threads));
+    if uses.threads.held() {
+        out.push_str(&threads_section(&uses.threads));
+    }
+    if !uses.without_permission.is_empty() {
+        out.push_str(&no_permission_section(&uses.without_permission));
     }
     if !callees.is_empty() {
         out.push_str(&callees_section(
@@ -7505,6 +7669,14 @@ int add(int a, int b) { return a + b; }\n";
             ("HELPERS_PARAGRAPH", HELPERS_PARAGRAPH),
             ("TABLES_LEAD", TABLES_LEAD),
             ("TABLES_CLOSE", TABLES_CLOSE),
+            ("FILES_STREAMS", FILES_STREAMS),
+            ("LEFT_OUT", LEFT_OUT),
+            ("FILES_MODULE_UNUSED", FILES_MODULE_UNUSED),
+            ("MEMORY_UNUSED_MARKER", MEMORY_UNUSED_MARKER),
+            ("MEMORY_MODULE_UNUSED", MEMORY_MODULE_UNUSED),
+            ("STDERR_PARAGRAPH", STDERR_PARAGRAPH),
+            ("NO_PERMISSION_PARAGRAPH", NO_PERMISSION_PARAGRAPH),
+            ("LISTS_FROM_SOURCE", LISTS_FROM_SOURCE),
             ("PROGRAM_PARAGRAPH", PROGRAM_PARAGRAPH),
             ("PROGRAM_RULES", PROGRAM_RULES),
             ("build", class_explanation("build")),
@@ -9226,6 +9398,7 @@ int add(int a, int b) { return a + b; }\n";
             recorded_without_cmem: false,
             recorded_without_sys: false,
             layout_rs: None,
+            in_build: None,
         };
         let green_run = record_human_attempt(
             &oracle(vec![green()]),
@@ -9369,6 +9542,7 @@ int add(int a, int b) { return a + b; }\n";
                 recorded_without_cmem: false,
                 recorded_without_sys: false,
                 layout_rs: None,
+                in_build: None,
             },
         )
         .unwrap_err();
@@ -9390,6 +9564,7 @@ int add(int a, int b) { return a + b; }\n";
             recorded_without_cmem: false,
             recorded_without_sys: false,
             layout_rs: None,
+            in_build: None,
         };
         let record = |logic: &'static str, verdicts: Vec<Verdict>| {
             record_human_attempt(
@@ -10567,10 +10742,210 @@ int add(int a, int b) { return a + b; }\n";
                 recorded_without_cmem: false,
                 recorded_without_sys,
                 layout_rs: None,
+                in_build: None,
             };
             record_human_attempt(&fake, &fx.target, &library, &fx.plan, fx.unit(), &edit).unwrap();
             assert_eq!(fake.calls.borrow()[0].files.len(), files);
         }
+    }
+
+    // ---------- what the C is in this build ----------
+
+    /// The compiler's answer: the C takes `names` from elsewhere.
+    fn built_with(names: &[&str]) -> InBuild {
+        InBuild {
+            names: names.iter().map(|n| (*n).to_string()).collect(),
+            files: ["src/unit.c", "src/unit.h"].map(String::from).into(),
+            ..InBuild::default()
+        }
+    }
+
+    /// Run with the compiler asked what the C is in this build: `answer`,
+    /// `None` when it refuses.
+    fn built_run(
+        fx: &Fx,
+        facts: &Facts,
+        provider: &ResolvedProvider,
+        answer: Option<&InBuild>,
+        attempt: Option<&str>,
+    ) -> (MigrationOutcome, FakeOracle) {
+        let in_build = || Ok(answer.cloned());
+        let params = MigrateParams {
+            as_built: None,
+            layouts: Some(CompilerProbe {
+                layouts: &|| Ok(None),
+                in_build: Some(&in_build),
+            }),
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "fixture-model",
+            max_tokens: 4096,
+            max_repairs: 0,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt,
+            steer: None,
+        };
+        let fake = oracle(vec![green()]);
+        let outcome = run_migration(&params, &fake, &fx.target, facts, &fx.plan, fx.unit(), &[]);
+        (outcome.unwrap(), fake)
+    }
+
+    /// The facts of a unit whose source opens files, takes memory and starts
+    /// threads: it holds all three grants.
+    fn granted_facts(fx: &Fx) -> Facts {
+        let mut facts = memory_facts(fx);
+        for name in ["fopen", "pthread_create"] {
+            facts.refs.push(call_ref("src/unit.c", name, false));
+        }
+        facts
+    }
+
+    /// The requests a build changes, byte for byte: grants held that this
+    /// build has no use for; calls that only the compiler saw; a compiler
+    /// that refused.
+    #[test]
+    fn the_requests_of_the_build_match_their_fixtures() {
+        for (name, granted, answer) in [
+            ("unused", true, Some(built_with(&[]))),
+            // It opens no file, and prints: the rest of [FILES] stays.
+            ("prints", true, Some(built_with(&["fprintf", "stderr"]))),
+            (
+                "macros",
+                false,
+                Some(built_with(&[
+                    "fprintf", "stderr", "malloc", "opendir", "time",
+                ])),
+            ),
+            ("refused", true, None),
+        ] {
+            let fx = fixture(&format!("pf-in-build-{name}"));
+            let facts = match granted {
+                true => granted_facts(&fx),
+                false => fx.facts.clone(),
+            };
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            built_run(&fx, &facts, &provider, answer.as_ref(), None);
+            crate::trajectory::check_prompt_fixture(
+                &format!("migrate-translate-in-build-{name}.txt"),
+                &crate::trajectory::fixture_text(&seen.borrow()[0]),
+            );
+        }
+    }
+
+    /// Where the compiler and the source agree, the request is the one asked
+    /// before the compiler was, byte for byte; so its question id is too.
+    #[test]
+    fn a_unit_whose_build_does_what_its_source_says_is_asked_as_ever() {
+        for refs in [
+            vec![],
+            vec!["free", "malloc"],
+            vec!["printf"],
+            vec!["fopen", "fclose", "fread", "perror"],
+            vec!["fflush", "fputs"],
+            vec!["clock"],
+        ] {
+            let fx = fixture("in-build-same");
+            let mut facts = fx.facts.clone();
+            facts.refs = refs
+                .iter()
+                .map(|name| call_ref("src/unit.c", name, false))
+                .collect();
+            let old = requests_of(&fx, &facts, &[], vec![good()], vec![green()]);
+            let fx = fixture("in-build-same-new");
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            built_run(&fx, &facts, &provider, Some(&built_with(&refs)), None);
+            assert_eq!(seen.borrow()[0].user, old[0].user, "{refs:?}");
+        }
+    }
+
+    /// Attempts recorded before the compiler was asked replay as they were,
+    /// on the crate they had, though the request would be another today; and
+    /// one asked today keeps the modules of the grants it holds, used or not.
+    #[test]
+    fn recorded_attempts_keep_their_crates_whatever_the_build_says() {
+        let fx = fixture("in-build-replay");
+        let mut facts = granted_facts(&fx);
+        facts.refs.push(call_ref("src/unit.c", "fflush", false));
+        let built = built_with(&[]);
+        let all: [&str; 6] = [
+            "Cargo.toml",
+            "src/cmem.rs",
+            "src/ffi.rs",
+            "src/lib.rs",
+            "src/logic.rs",
+            "src/sys.rs",
+        ];
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let params = MigrateParams {
+            as_built: None,
+            layouts: None,
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "older",
+            max_tokens: 4096,
+            max_repairs: 0,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        let fake = oracle(vec![green()]);
+        let old = run_migration(&params, &fake, &fx.target, &facts, &fx.plan, fx.unit(), &[]);
+        let old = old.unwrap().record;
+        let before = snapshot(&fx.unit_dir());
+        let replay = replay_provider(&fx);
+        let (replayed, fake) = built_run(&fx, &facts, &replay, Some(&built), Some(&old.id));
+        assert_eq!(replayed.record, old);
+        assert_eq!(
+            replayed.drifted,
+            Some(vec![0]),
+            "today's request is another"
+        );
+        assert_eq!(fake.calls.borrow()[0].files, all);
+        assert_eq!(snapshot(&fx.unit_dir()), before);
+
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let (new, fake) = built_run(&fx, &facts, &provider, Some(&built), None);
+        assert_eq!(fake.calls.borrow()[0].files, all);
+        let (replayed, fake) = built_run(&fx, &facts, &replay, Some(&built), Some(&new.record.id));
+        assert_eq!(replayed.record, new.record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert_eq!(fake.calls.borrow()[0].files, all);
+    }
+
+    /// A unit without a grant whose compiled C calls C's library through a
+    /// macro gets the module the section names, a hand edit on that crate
+    /// too; one whose source names calls this build leaves out gets none.
+    #[test]
+    fn the_library_module_follows_the_section() {
+        let fx = fixture("in-build-module");
+        let built = built_with(&["fflush", "stderr", "fprintf"]);
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        let (_, fake) = built_run(&fx, &fx.facts, &provider, Some(&built), None);
+        assert!(section(&seen.borrow()[0].user, "C LIBRARY").contains(": fflush, fprintf."));
+        assert_eq!(fake.calls.borrow()[0].files, SYS_CRATE_FILES);
+        let hand = |facts: &Facts, built: &InBuild| {
+            library_module(facts, &fx.plan, fx.unit(), Some(built))
+        };
+        assert!(hand(&fx.facts, &built) && !hand(&fx.facts, &built_with(&[])));
+
+        let fx = fixture("in-build-no-module");
+        let mut facts = fx.facts.clone();
+        facts.refs = vec![call_ref("src/unit.c", "clock", false)];
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        let (_, fake) = built_run(&fx, &facts, &provider, Some(&built_with(&[])), None);
+        assert!(!seen.borrow()[0].user.contains("\n[C LIBRARY]\n"));
+        assert_eq!(fake.calls.borrow()[0].files, PLAIN_CRATE_FILES);
+        // The crate in use may be of either kind.
+        assert!(library_module(
+            &facts,
+            &fx.plan,
+            fx.unit(),
+            Some(&built_with(&[]))
+        ));
     }
 
     // ---------- the C compiler's sizes and offsets ----------
@@ -10602,7 +10977,10 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
-            layouts: Some(LayoutProbe(ask)),
+            layouts: Some(CompilerProbe {
+                layouts: ask,
+                in_build: None,
+            }),
             requester: None,
             answer_key: None,
             provider,
@@ -10769,6 +11147,7 @@ int add(int a, int b) { return a + b; }\n";
                 recorded_without_cmem: false,
                 recorded_without_sys: false,
                 layout_rs,
+                in_build: None,
             };
             let outcome =
                 record_human_attempt(&fake, &fx.target, &fx.facts, &fx.plan, fx.unit(), &edit);
@@ -11387,6 +11766,7 @@ int add(int a, int b) { return a + b; }\n";
                     recorded_without_cmem,
                     recorded_without_sys: false,
                     layout_rs: None,
+                    in_build: None,
                 },
             )
             .unwrap()
@@ -11743,7 +12123,8 @@ int add(int a, int b) { return a + b; }\n";
             let mut facts = fx.facts.clone();
             facts.refs = refs.clone();
             let sources = read_sources(&root, &fx.target, &facts, fx.unit()).unwrap();
-            let request = stream_read_calls(&facts, &sources);
+            let closure: Vec<&str> = sources.iter().map(|s| s.path.as_str()).collect();
+            let request = Uses::from_source(&facts, fx.unit(), &closure, false).reads;
             assert_eq!(
                 request,
                 harness_core::grants::stream_read_calls(&facts, fx.unit()),
@@ -12026,6 +12407,7 @@ int add(int a, int b) { return a + b; }\n";
             recorded_without_cmem: false,
             recorded_without_sys: false,
             layout_rs: None,
+            in_build: None,
         };
         let fx = fixture("streams-human");
         let green_run = record_human_attempt(

@@ -58,7 +58,8 @@ const TOO_LARGE: &str = "is too large to ask a model about";
 /// The compiler's directive pass over each of the piece's own C files
 /// (`cc -E -fdirectives-only -C` with the file's own flags and folders, in
 /// the sandbox): `Ok(None)` when the compiler refuses it. Asked only for a
-/// request over [`SLIM_ABOVE_BYTES`].
+/// request over [`SLIM_ABOVE_BYTES`], and to say which confirmed hazards lie
+/// in lines this build leaves out ([`not_compiled_lines`]).
 #[derive(Clone, Copy)]
 pub struct DirectivePass<'a>(pub &'a dyn Fn() -> Result<Option<Vec<Vec<u8>>>, Error>);
 
@@ -294,6 +295,40 @@ pub(crate) fn view(
         strict: (strict.shortened != main.shortened).then_some(strict),
         main,
     })
+}
+
+/// The lines of a piece's files this build leaves out, by path.
+pub(crate) type LinesLeftOut = BTreeMap<String, Vec<(usize, usize)>>;
+
+/// The stretches of `sources` this build does not compile, by path, as
+/// `[start, end)` of 0-based lines, from the directive pass over the piece's
+/// C files. Empty when the pass was refused or cannot be trusted; an
+/// interrupt ends the run.
+pub(crate) fn not_compiled_lines(
+    root: &Path,
+    unit: &Unit,
+    sources: &[SourceFile],
+    pass: DirectivePass<'_>,
+) -> Result<LinesLeftOut, Error> {
+    let printed = match (pass.0)() {
+        Ok(Some(outputs)) => as_built(root, unit, &outputs),
+        Err(Error::Interrupted) => return Err(Error::Interrupted),
+        Ok(None) | Err(_) => None,
+    };
+    let mut out = BTreeMap::new();
+    let Some(printed) = printed else {
+        return Ok(out);
+    };
+    for source in sources {
+        if let Some(key) = canonical_rel(root, &source.path) {
+            let text = String::from_utf8_lossy(&source.bytes);
+            out.insert(
+                source.path.clone(),
+                not_compiled(&lex(&text), printed.get(&key)),
+            );
+        }
+    }
+    Ok(out)
 }
 
 /// `path` (root-relative, as the facts list it) as the canonical

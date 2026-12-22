@@ -16,7 +16,7 @@ use harness_core::traits::{
 };
 use harness_core::{Error, Facts, Unit};
 use harness_llm::emission::{render_files, END_SENTINEL};
-use harness_llm::{run_migration, LayoutProbe, MigrateParams, ResolvedProvider};
+use harness_llm::{run_migration, CompilerProbe, MigrateParams, ResolvedProvider};
 use harness_oracle::CAbiDifferential;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -520,7 +520,10 @@ fn a_wrong_mirror_stops_the_build_and_its_words_reach_the_repair() {
     let traces = Ledger::of(&target).unit_dir("u-shapes").join("traces");
     let params = MigrateParams {
         as_built: None,
-        layouts: Some(LayoutProbe(&ask)),
+        layouts: Some(CompilerProbe {
+            layouts: &ask,
+            in_build: None,
+        }),
         requester: None,
         answer_key: None,
         provider: &provider,

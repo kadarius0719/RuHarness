@@ -64,10 +64,9 @@ pub const DRIVER_SPEC: FileSpec = FileSpec {
 
 /// The C stdio output functions: a C unit calling any of them prints, and a
 /// migrate candidate's `src/ffi.rs` may then declare them — and nothing
-/// else — in a foreign block ([`deny_scan_with`]).
-pub const STDIO_OUTPUT_FNS: [&str; 9] = [
-    "printf", "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "fprintf", "vprintf",
-];
+/// else — in a foreign block ([`deny_scan_with`]). The one list,
+/// harness-core's.
+pub use harness_core::grants::STDIO_OUTPUT_FNS;
 
 /// The C stream-reading functions, each of which takes a `FILE *`: a C unit
 /// calling any of them reads from a stream it is handed, and a migrate

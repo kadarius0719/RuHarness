@@ -1407,9 +1407,13 @@ fn replay_all(suite_dir: &Path) -> Result<Vec<String>> {
                     // compiles them.
                     let as_built = || harness_oracle::directive_pass(&ctx, unit);
                     let layouts = || harness_oracle::layouts(&ctx, unit);
+                    let in_build = || harness_oracle::in_build(&ctx, unit);
                     let params = harness_llm::MigrateParams {
                         as_built: Some(harness_llm::DirectivePass(&as_built)),
-                        layouts: Some(harness_llm::LayoutProbe(&layouts)),
+                        layouts: Some(harness_llm::CompilerProbe {
+                            layouts: &layouts,
+                            in_build: Some(&in_build),
+                        }),
                         requester: rec.requester.as_deref(),
                         answer_key: None,
                         provider: &resolved,
