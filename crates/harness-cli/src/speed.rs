@@ -333,7 +333,7 @@ pub(crate) fn answer_fits(
     max_tokens: u32,
     stage: Option<&harness_core::config::MigrateSection>,
 ) -> Result<()> {
-    if !harness_core::config::reply_limit_is_real(provider) {
+    if !harness_core::config::harness_calls_the_model(provider) {
         return Ok(());
     }
     if !harness_core::plan::is_clean_segment(seed) {

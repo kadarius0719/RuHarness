@@ -2,12 +2,12 @@
 //! carries (`max_tokens`): the counting a "make it faster" try's check and a
 //! first translation's check share, and the words that say where the limit
 //! is set. Only a direct model connection cuts a reply at the limit
-//! ([`reply_limit_is_real`]); the `external` hand-off (the chat, or a
+//! ([`harness_calls_the_model`]); the `external` hand-off (the chat, or a
 //! person) and `replay` are never checked here.
 
 use anyhow::{bail, Result};
 use harness_core::config::{
-    reply_limit_is_real, MigrateSection, CONFIG_FILE, MAX_TOKENS_LIMIT, REPLY_CUT_SHORT,
+    harness_calls_the_model, MigrateSection, CONFIG_FILE, MAX_TOKENS_LIMIT, REPLY_CUT_SHORT,
 };
 use harness_core::inputs_check::thousands;
 use harness_core::{TargetContext, Unit};
@@ -176,7 +176,7 @@ pub(crate) fn check_first_reply(
     max_tokens: u32,
     stage: Option<&MigrateSection>,
 ) -> Result<()> {
-    if !reply_limit_is_real(provider) {
+    if !harness_calls_the_model(provider) {
         return Ok(());
     }
     let at = setting(ctx, "migrate", stage);
@@ -193,7 +193,7 @@ pub(crate) fn check_first_reply(
 /// The line said when a reply was cut short: at `max_tokens`, the setting,
 /// where it is, and a value to try, with the hand-off as the other way; for
 /// a reply that came through `provider` with no limit of its own
-/// ([`reply_limit_is_real`]), that nothing is to be raised, and how to ask
+/// ([`harness_calls_the_model`]), that nothing is to be raised, and how to ask
 /// anew. `prefix` is the command's (`migrate`).
 pub(crate) fn cut_short_line(
     prefix: &str,
@@ -204,7 +204,7 @@ pub(crate) fn cut_short_line(
     let limit = u64::from(max_tokens);
     let Setting { table, file } = at;
     let more = limit.saturating_mul(2).min(MAX_TOKENS_LIMIT);
-    if !reply_limit_is_real(provider) {
+    if !harness_calls_the_model(provider) {
         // The number is part of the question: another one asks it anew,
         // where the same question finds the answer it already has.
         let other = if more == limit { limit / 2 } else { more };

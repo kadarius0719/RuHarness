@@ -5612,8 +5612,10 @@ int add(int a, int b) { return a + b; }\n";
     }
 
     /// Regression (M3 review): the truncated call used to be recorded as a
-    /// normal replayable trace BEFORE the check ran, the empty `in-progress`
-    /// attempt dir stayed behind, and trace-backed replies were exempt.
+    /// normal replayable trace BEFORE the check ran, and the empty
+    /// `in-progress` attempt dir stayed behind. A handed-off answer with the
+    /// same small count is an answer: its writer put the number there, and
+    /// no server read the question.
     #[test]
     fn a_server_truncated_translate_turn_leaves_neither_record_nor_trace() {
         let fx = fixture("server-truncated");
@@ -5640,16 +5642,9 @@ int add(int a, int b) { return a + b; }\n";
         );
         assert!(snapshot(&fx.traces).is_empty(), "the call was recorded");
 
-        // A recorded reply carrying the same real token counts is just as
-        // void: the guard is the shared one, for every provider.
         let (provider, _) = scripted("external", false, vec![Ok(response)]);
-        let err = run_with(&fx, &provider, &oracle, 3, &[]).unwrap_err();
-        assert!(
-            err.to_string().starts_with("prompt truncated by server"),
-            "{err}"
-        );
-        assert!(!fx.attempts_dir().exists());
-        assert!(oracle.calls.borrow().is_empty());
+        let outcome = run_with(&fx, &provider, &oracle, 3, &[]).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
     }
 
     #[test]

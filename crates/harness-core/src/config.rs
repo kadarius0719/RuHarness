@@ -26,18 +26,19 @@ pub const MAX_TOKENS_LIMIT: u64 = 65_536;
 /// The words after `migrate: ` (or `gen-driver: `) that open the line a
 /// command says when a model's answer was cut short: at its reply limit
 /// (then the setting, the file and a value to try), or, where there is none
-/// ([`reply_limit_is_real`]), by itself (then how to ask anew). The cockpit
+/// ([`harness_calls_the_model`]), by itself (then how to ask anew). The cockpit
 /// keeps that line for the try's card by these words.
 pub const REPLY_CUT_SHORT: &str = "the model's answer was cut short";
 
-/// Whether the reply limit a request carries (`max_tokens`) is real for an
-/// answer that came through `provider` (its kind, or a built-in's name): the
-/// one place this is asked. It is real only when the harness calls the model
-/// itself, because only then does anything stop at that number. Nothing does
-/// for the hand-off (`external`: whoever answers writes a file), a person's
-/// own edit (`human`) and recorded answers (`replay`: ask with the kind the
-/// try was recorded with).
-pub fn reply_limit_is_real(provider: &str) -> bool {
+/// Whether the harness itself called the model whose answer came through
+/// `provider` (its kind, or a built-in's name): the one place this is asked,
+/// because two things hold only then. The reply limit a request carries
+/// (`max_tokens`) is real: something stops at that number. And a size the
+/// answer reports (`input_tokens`, `output_tokens`) is a measurement: the
+/// service counted. Neither holds for the hand-off (`external`: whoever
+/// answers writes a file, sizes and all), a person's own edit (`human`) and
+/// recorded answers (`replay`: ask with the kind the try was recorded with).
+pub fn harness_calls_the_model(provider: &str) -> bool {
     ![
         crate::attempts::EXTERNAL_KIND,
         crate::attempts::HUMAN_KIND,

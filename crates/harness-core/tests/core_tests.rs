@@ -969,14 +969,15 @@ fn zopfli_keeps_its_committed_v1_program_digest() {
     assert!(harness_core::features::unrecorded_program_files(&ctx, &facts).is_empty());
 }
 
-/// The reply limit is real only where the harness calls the model itself.
+/// A reply limit is real, and a reported size measured, only where the
+/// harness calls the model itself.
 #[test]
-fn a_reply_limit_is_real_only_where_the_harness_calls_the_model() {
-    use harness_core::config::reply_limit_is_real;
+fn the_harness_calls_the_model_only_through_a_live_provider() {
+    use harness_core::config::harness_calls_the_model;
     for calls in ["anthropic", "openai-compat", "my-gateway", "demo"] {
-        assert!(reply_limit_is_real(calls), "{calls}");
+        assert!(harness_calls_the_model(calls), "{calls}");
     }
     for does_not in ["external", "replay", "human"] {
-        assert!(!reply_limit_is_real(does_not), "{does_not}");
+        assert!(!harness_calls_the_model(does_not), "{does_not}");
     }
 }

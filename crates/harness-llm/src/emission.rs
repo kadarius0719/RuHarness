@@ -167,7 +167,7 @@ pub fn parse_emission(
 /// `stop` is the normalized stop kind of the response, `output_tokens` the
 /// provider-reported output usage when known and when a reply limit was real
 /// (`None` for a hand-off:
-/// [`harness_core::config::reply_limit_is_real`]), `max_tokens` the request's
+/// [`harness_core::config::harness_calls_the_model`]), `max_tokens` the request's
 /// budget. Precedence, first match wins:
 ///
 /// 1. `stop == MaxTokens`, or `output_tokens >= max_tokens - 8` →

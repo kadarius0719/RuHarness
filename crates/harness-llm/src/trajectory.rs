@@ -2049,7 +2049,7 @@ impl Run<'_> {
                 .and_then(|recorded| recorded.turns.get(index))
                 .is_some_and(|turn| turn.result == "truncated");
             let counts = recorded_cut_short
-                || harness_core::config::reply_limit_is_real(&record.provider_kind);
+                || harness_core::config::harness_calls_the_model(&record.provider_kind);
             let reported = (counts && response.output_tokens > 0).then_some(response.output_tokens);
             let parsed = emission::parse_spec(
                 &response.text,

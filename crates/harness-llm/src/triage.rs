@@ -32,7 +32,7 @@
 
 use crate::adapters::TraceAdapter;
 use crate::providers::{checked_complete, ResolvedProvider};
-use harness_core::config::{reply_limit_is_real, TargetContext};
+use harness_core::config::{harness_calls_the_model, TargetContext};
 use harness_core::error::Error;
 use harness_core::facts::Facts;
 use harness_core::observer::{Finding, FindingsFile, TriageFile, TriageVerdict, VerdictRecord};
@@ -555,15 +555,16 @@ fn validate_response(
 /// so the guarantee the Anthropic adapter used to give — only a normally
 /// finished turn is a usable triage reply — is enforced here, with the same
 /// messages: truncation ([`StopKind::MaxTokens`]) tells the user to raise
-/// the budget where one is real, and to answer again where none is; anything else that is not [`StopKind::EndTurn`] (refusal,
-/// unknown) names the raw stop reason. Such a reply is a hard error: it is
-/// never validated, retried, or recorded.
+/// the budget where one is real, and to answer again where none is; anything
+/// else that is not [`StopKind::EndTurn`] (refusal, unknown) names the raw
+/// stop reason. Such a reply is a hard error: it is never validated,
+/// retried, or recorded.
 fn check_stop(adapter: &dyn ProviderAdapter, response: &CompletionResponse) -> Result<(), Error> {
     let name = adapter.name();
     let raw = &response.stop_reason;
     match response.stop() {
         StopKind::EndTurn => Ok(()),
-        StopKind::MaxTokens if reply_limit_is_real(name) => Err(Error::Invariant(format!(
+        StopKind::MaxTokens if harness_calls_the_model(name) => Err(Error::Invariant(format!(
             "{name}: response truncated (stop_reason `{raw}`) — raise [llm] max_tokens"
         ))),
         // Nothing stopped a handed-off answer at the limit: no setting helps.
@@ -1396,7 +1397,7 @@ files = ["src/unit.c"]
     }
 
     #[test]
-    fn a_recorded_reply_with_truncated_token_counts_is_refused_too() {
+    fn a_handed_off_reply_is_taken_whatever_its_writer_counted() {
         let (target, facts, plan, findings, traces) = fixture("trace-truncated");
         let adapter = external(&traces);
         let _ = run_triage(
@@ -1413,7 +1414,7 @@ files = ["src/unit.c"]
                 &findings,
                 &[("confirm", "high"), ("dismiss", "low")],
             ),
-            input_tokens: 12, // a real count, far below prompt_bytes / 6
+            input_tokens: 12, // far below prompt_bytes / 6
             output_tokens: 34,
             stop_reason: "end_turn".into(),
         };
@@ -1422,12 +1423,11 @@ files = ["src/unit.c"]
             serde_json::to_string_pretty(&response).unwrap(),
         )
         .unwrap();
-        let err = run_triage(
+        let taken = run_triage(
             &adapter, "model-x", 4096, &target, &facts, &plan, &findings, &traces,
         )
-        .unwrap_err()
-        .to_string();
-        assert!(err.starts_with("prompt truncated by server"), "{err}");
+        .unwrap();
+        assert_eq!(taken.triage.verdicts.len(), 2);
     }
 
     #[test]

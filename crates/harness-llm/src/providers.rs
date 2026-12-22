@@ -162,9 +162,12 @@ pub fn is_provider_failure(e: &Error) -> bool {
 /// 2. **After the call**, when the response reports `input_tokens > 0` but
 ///    fewer than `prompt_bytes/6`: the endpoint silently dropped part of the
 ///    prompt, so whatever it answered is not an answer to this request
-///    ([`PROMPT_TRUNCATED`]). This applies to EVERY provider: a trace-backed
-///    response that carries real token counts is a recording of a live call
-///    and is just as void. `0` means "not reported" and is never checked.
+///    ([`PROMPT_TRUNCATED`]). Only where the harness called the model itself
+///    ([`harness_core::config::harness_calls_the_model`]): the number in a
+///    handed-off answer is what its writer put there, and says nothing of
+///    how much was read (a small one was refused until 2026-12-22). A void
+///    call is never recorded, so a recorded answer has nothing to hide
+///    either. `0` means "not reported" and is never checked.
 ///
 /// Both are HARNESS errors, never model outcomes. This function records
 /// nothing: callers record a trace only after it returned `Ok`, so a
@@ -178,7 +181,8 @@ pub fn checked_complete(
     preflight(provider, req)?;
     let response = provider.adapter.complete(req)?;
     let sent = prompt_bytes(req);
-    if response.input_tokens > 0 && response.input_tokens < sent / 6 {
+    let measured = harness_core::config::harness_calls_the_model(&provider.kind);
+    if measured && response.input_tokens > 0 && response.input_tokens < sent / 6 {
         return Err(Error::Invariant(format!(
             "{PROMPT_TRUNCATED}: provider `{}` reported {} input tokens for a {sent}-byte prompt \
              (at least {} expected) — the endpoint's context window is smaller than the prompt; \
@@ -1410,7 +1414,7 @@ max_tokens_field = "max_tokens"
     fn fixed(
         input_tokens: u64,
         context_tokens: Option<u32>,
-        live: bool,
+        kind: &str,
     ) -> (ResolvedProvider, std::rc::Rc<std::cell::Cell<usize>>) {
         let calls = std::rc::Rc::new(std::cell::Cell::new(0));
         let provider = ResolvedProvider {
@@ -1419,9 +1423,9 @@ max_tokens_field = "max_tokens"
                 calls: std::rc::Rc::clone(&calls),
             }),
             profile: "p".into(),
-            kind: "anthropic".into(),
+            kind: kind.into(),
             context_tokens,
-            live,
+            live: kind == "anthropic",
         };
         (provider, calls)
     }
@@ -1439,38 +1443,47 @@ max_tokens_field = "max_tokens"
     #[test]
     fn checked_complete_refuses_before_the_call_when_the_prompt_cannot_fit() {
         // 6000 / 3 + 1000 = 3000 tokens needed.
-        let (provider, calls) = fixed(0, Some(2999), true);
+        let (provider, calls) = fixed(0, Some(2999), "anthropic");
         let err = checked_complete(&provider, &big_req()).unwrap_err();
         assert!(err.to_string().starts_with(PROMPT_DOES_NOT_FIT), "{err}");
         assert!(err.to_string().contains("profile `p`"), "{err}");
         assert!(is_context_error(&err));
         assert_eq!(calls.get(), 0, "nothing was sent");
 
-        let (provider, calls) = fixed(0, Some(3000), true);
+        let (provider, calls) = fixed(0, Some(3000), "anthropic");
         checked_complete(&provider, &big_req()).unwrap();
         assert_eq!(calls.get(), 1);
 
         // No declared window: no preflight.
-        let (provider, _) = fixed(0, None, true);
+        let (provider, _) = fixed(0, None, "anthropic");
         checked_complete(&provider, &big_req()).unwrap();
     }
 
     #[test]
-    fn checked_complete_detects_server_side_truncation_for_every_provider() {
+    fn checked_complete_detects_server_side_truncation_of_a_live_call() {
         // 6000 / 6 = 1000 input tokens are the floor; 0 = not reported.
-        for live in [true, false] {
-            let (provider, calls) = fixed(999, None, live);
-            let err = checked_complete(&provider, &big_req()).unwrap_err();
-            assert!(err.to_string().starts_with(PROMPT_TRUNCATED), "{err}");
-            assert!(matches!(err, Error::Invariant(_)));
-            assert!(is_context_error(&err));
-            assert_eq!(calls.get(), 1);
+        let (provider, calls) = fixed(999, None, "anthropic");
+        let err = checked_complete(&provider, &big_req()).unwrap_err();
+        assert!(err.to_string().starts_with(PROMPT_TRUNCATED), "{err}");
+        assert!(matches!(err, Error::Invariant(_)));
+        assert!(is_context_error(&err));
+        assert_eq!(calls.get(), 1);
 
-            for plausible in [0, 1000, 1500] {
-                let (provider, _) = fixed(plausible, None, live);
-                let response = checked_complete(&provider, &big_req()).unwrap();
-                assert_eq!(response.input_tokens, plausible);
-            }
+        for plausible in [0, 1000, 1500] {
+            let (provider, _) = fixed(plausible, None, "anthropic");
+            let response = checked_complete(&provider, &big_req()).unwrap();
+            assert_eq!(response.input_tokens, plausible);
+        }
+    }
+
+    /// Whoever answers a hand-off writes the sizes too: a small one is no
+    /// sign that a server dropped a part of the question.
+    #[test]
+    fn a_size_in_a_handed_off_answer_is_not_a_measurement() {
+        for kind in ["external", "replay"] {
+            let (provider, _) = fixed(12, None, kind);
+            let response = checked_complete(&provider, &big_req()).unwrap();
+            assert_eq!(response.input_tokens, 12, "{kind}");
         }
     }
 

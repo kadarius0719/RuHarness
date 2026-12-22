@@ -68,8 +68,9 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   says so ("the harness sets no limit on the reply's length here: `max_tokens` in the request is
   what a direct call would be given"). A count written into `output_tokens` is recorded nowhere
   and never makes the answer cut short, however large. What still ends such a try as cut short:
-  a `stop_reason` that says so, and text that stops inside a code block. Whether a limit is real
-  is asked in one place, `harness_core::config::reply_limit_is_real`: for every provider the
+  a `stop_reason` that says so, and text that stops inside a code block. Nor is a small
+  `input_tokens` taken for a sign that a server dropped a part of the question. Whether a limit is
+  real, and a size a measurement, is asked in one place, `harness_core::config::harness_calls_the_model`: for every provider the
   harness calls itself, never for `external`, `human` and `replay`. (A file is read up to 16 MiB;
   `--answer` and the chat file at most 512 KiB.) A try that an earlier harness ended as
   `truncated` for its count replays as it was recorded.
@@ -1479,7 +1480,8 @@ Built-ins needing no file: `external`, `replay`, `anthropic` (api.anthropic.com,
 `ANTHROPIC_API_KEY`). `openai-compat` adds `max_tokens_field = "max_tokens" |
 "max_completion_tokens"`. Adapters never send sampling parameters. When
 `context_tokens` is set: preflight refuses (harness error, no attempt record) if
-`prompt_bytes/3 + max_tokens > context_tokens`; after each call, reported
+`prompt_bytes/3 + max_tokens > context_tokens`; after each call the harness made itself (since
+2026-12-22 never for a hand-off's answer, whose sizes are what its writer put there), reported
 `input_tokens < prompt_bytes/6` is a harness error "prompt truncated by server" —
 never recorded as a model outcome. When it is not set, a migrate or test-program request
 estimated above 180,000 tokens (`prompt_bytes/3`) is asked with its headers' comments
@@ -1639,8 +1641,9 @@ Committed evidence per attempt (source only; `attempts/**/target/` is gitignored
   (`RUHARNESS_UPDATE_PROMPT_FIXTURES=1` rewrites). A prompt edit lands with its
   fixture diff. The attempt-id DERIVATION is frozen for unlabelled attempts (a
   `requester` is mixed in, below); prompt BYTES are locked, not frozen.
-- The `prompt truncated by server` and context-preflight checks apply to every
-  stage (`observe` and `migrate`); a rejected call leaves no replayable trace.
+- The `prompt truncated by server` (for a call the harness made itself) and context-preflight
+  checks apply to every stage (`observe` and `migrate`); a rejected call leaves no replayable
+  trace.
 
 ## Emission contract (translate and repair turns)
 

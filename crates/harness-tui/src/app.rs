@@ -8717,7 +8717,7 @@ impl App {
     /// the command line's own sentence when this session kept it (what to do
     /// and where), else where the setting is (`driver`: a test program's
     /// try). Where no limit was real, the setting only makes the question
-    /// another one ([`harness_core::config::reply_limit_is_real`]).
+    /// another one ([`harness_core::config::harness_calls_the_model`]).
     pub fn cut_short_card(
         &self,
         attempt: &harness_core::attempts::AttemptRecord,
@@ -8733,7 +8733,7 @@ impl App {
             if driver { "driver" } else { "migrate" },
             file.display()
         );
-        if harness_core::config::reply_limit_is_real(&attempt.provider_kind) {
+        if harness_core::config::harness_calls_the_model(&attempt.provider_kind) {
             format!("Its length limit is the setting max_tokens {place}: raise it, then ask again.")
         } else {
             format!(
