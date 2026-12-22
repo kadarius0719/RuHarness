@@ -1338,9 +1338,10 @@ fn source_files(target: &TargetContext) -> Result<Vec<PathBuf>, Error> {
     };
     let root = resolver.root().to_path_buf();
     let program = resolver.walk(|rel| sources::names_on_disk(&root, rel));
-    Ok(program
-        .files
-        .into_keys()
+    // A file cut into parts is read as its parts.
+    let files = harness_core::cut::without_originals(target, program.files.into_keys().collect());
+    Ok(files
+        .into_iter()
         .filter(|rel| is_clean_relative_path(rel) && !sources::in_dot_folder(rel))
         .map(|rel| target.root.join(rel))
         .filter(|abs| {

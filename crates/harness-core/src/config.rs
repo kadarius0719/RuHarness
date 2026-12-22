@@ -48,6 +48,19 @@ pub const DEFAULT_CUT_CYCLES_ABOVE_BYTES: u64 = 100_000;
 /// cut): below it nearly every call circle would be cut, which nobody
 /// means.
 pub const MIN_CUT_CYCLES_ABOVE_BYTES: u64 = 10_000;
+/// Default `[plan] cut_files_above_bytes`: the largest C file one question
+/// has carried through to accepted Rust is 109,172 bytes (the zstd run of
+/// 2026-12-19).
+pub const DEFAULT_CUT_FILES_ABOVE_BYTES: u64 = 110_000;
+/// The smallest `[plan] cut_files_above_bytes` that is not `0` (never cut):
+/// an ordinary file is no larger, and is better moved whole.
+pub const MIN_CUT_FILES_ABOVE_BYTES: u64 = 10_000;
+/// Default `[plan] cut_part_bytes`: with the declarations and types before
+/// them, this much of a file's functions is a question well within the limit.
+pub const DEFAULT_CUT_PART_BYTES: u64 = 40_000;
+/// The smallest `[plan] cut_part_bytes`: below it a part is a function or
+/// two under the whole file's declarations.
+pub const MIN_CUT_PART_BYTES: u64 = 2_000;
 
 /// Parsed `harness.toml`, read version first: `schema_version` 1 is the
 /// folder form, 2 the file-list form (docs/SCHEMAS.md). Unknown top-level
@@ -116,6 +129,15 @@ pub struct PlanSection {
     /// a larger circle is cut into its files. `0`: never cut.
     #[serde(default)]
     pub cut_cycles_above_bytes: Option<u64>,
+    /// The most bytes one C file may hold and still be one piece (default
+    /// [`DEFAULT_CUT_FILES_ABOVE_BYTES`]); a larger one is cut into several
+    /// files ([`crate::cut`]). `0`: never cut.
+    #[serde(default)]
+    pub cut_files_above_bytes: Option<u64>,
+    /// How many bytes of functions one part of such a file may hold (default
+    /// [`DEFAULT_CUT_PART_BYTES`]); one larger function is a part by itself.
+    #[serde(default)]
+    pub cut_part_bytes: Option<u64>,
 }
 
 /// The effective, validated driver-validation policy. Recorded verbatim in
@@ -254,6 +276,10 @@ pub struct TargetFile {
     /// the project root, never under `migration/`.
     #[serde(default)]
     pub include_dirs: Vec<String>,
+    /// The part of a larger file this is, when the harness cut it from one
+    /// ([`crate::cut::apply`]); never written in `harness.toml`.
+    #[serde(skip)]
+    pub part: Option<Box<crate::cut::PartOf>>,
 }
 
 /// The named build a tool is migrated under (docs/PROJECT-MAP-DESIGN.md §3.2).
@@ -668,6 +694,12 @@ impl TargetConfig {
         config
             .cut_cycles_above_bytes()
             .map_err(|m| Error::parse(&path, m))?;
+        config
+            .cut_files_above_bytes()
+            .map_err(|m| Error::parse(&path, m))?;
+        config
+            .cut_part_bytes()
+            .map_err(|m| Error::parse(&path, m))?;
         match &config.target.form {
             Form::Folder(folder) => check_folder(folder),
             Form::FileList(list) => check_paths_resolve(root, list),
@@ -855,6 +887,35 @@ impl TargetConfig {
             return Err(format!(
                 "[plan] cut_cycles_above_bytes = {bytes} is too small to be meant: write 0 to \
                  never cut a call circle, or a number of bytes from {MIN_CUT_CYCLES_ABOVE_BYTES}"
+            ));
+        }
+        Ok(bytes)
+    }
+
+    /// The validated `[plan] cut_files_above_bytes` (its default applied;
+    /// `0` = never cut), refused as [`TargetConfig::cut_cycles_above_bytes`].
+    pub fn cut_files_above_bytes(&self) -> Result<u64, String> {
+        let bytes = self
+            .plan
+            .cut_files_above_bytes
+            .unwrap_or(DEFAULT_CUT_FILES_ABOVE_BYTES);
+        if (1..MIN_CUT_FILES_ABOVE_BYTES).contains(&bytes) {
+            return Err(format!(
+                "[plan] cut_files_above_bytes = {bytes} is too small to be meant: write 0 to \
+                 never cut a file, or a number of bytes from {MIN_CUT_FILES_ABOVE_BYTES}"
+            ));
+        }
+        Ok(bytes)
+    }
+
+    /// The validated `[plan] cut_part_bytes` (its default applied).
+    pub fn cut_part_bytes(&self) -> Result<u64, String> {
+        let bytes = self.plan.cut_part_bytes.unwrap_or(DEFAULT_CUT_PART_BYTES);
+        if bytes < MIN_CUT_PART_BYTES {
+            return Err(format!(
+                "[plan] cut_part_bytes = {bytes} is too small to be meant: write a number of \
+                 bytes from {MIN_CUT_PART_BYTES} (to never cut a file, write \
+                 cut_files_above_bytes = 0)"
             ));
         }
         Ok(bytes)
@@ -1089,7 +1150,8 @@ impl TargetContext {
 
     /// [`TargetContext::load`] with `--tool`: `Some(id)` loads
     /// `migration/tools/<id>/harness.toml` (never the root file), its
-    /// ledger `migration/tools/<id>/`.
+    /// ledger `migration/tools/<id>/`. A file the harness cut into parts is
+    /// listed as its parts ([`crate::cut::apply`]).
     pub fn open(root: impl Into<PathBuf>, tool: Option<&str>) -> Result<TargetContext, Error> {
         let root = root.into();
         let root = root.canonicalize().map_err(|e| Error::io(&root, e))?;
@@ -1097,22 +1159,26 @@ impl TargetContext {
         match find_target(&root, tool)? {
             Found::Root => {
                 let config = TargetConfig::load(&root)?;
-                Ok(TargetContext {
+                let mut ctx = TargetContext {
                     ledger: root.join(crate::ledger::MIGRATION_DIR),
                     tool: None,
                     root,
                     config,
-                })
+                };
+                crate::cut::apply(&mut ctx)?;
+                Ok(ctx)
             }
             Found::Tool(id) => {
                 let ledger = tool_dir(&root, &id);
                 let config = TargetConfig::load_file(&ledger.join(CONFIG_FILE), &root)?;
-                Ok(TargetContext {
+                let mut ctx = TargetContext {
                     root,
                     ledger,
                     tool: Some(id),
                     config,
-                })
+                };
+                crate::cut::apply(&mut ctx)?;
+                Ok(ctx)
             }
         }
     }
@@ -1370,6 +1436,37 @@ mod tests {
             );
         }
         assert!(with("-1").is_err());
+    }
+
+    /// `[plan] cut_files_above_bytes` and `cut_part_bytes`: the same rule,
+    /// and a part size has no "never".
+    #[test]
+    fn the_size_a_file_is_cut_above_has_a_default_and_a_floor() {
+        let root = tmp("cut-files");
+        let with = |text: &str| load_text(&root, &format!("{FOLDER}[plan]\n{text}\n"));
+        let sizes = |c: TargetConfig| {
+            (
+                c.cut_files_above_bytes().expect("checked at load"),
+                c.cut_part_bytes().expect("checked at load"),
+            )
+        };
+        assert_eq!(sizes(with("").expect("loads")), (110_000, 40_000));
+        let given = with("cut_files_above_bytes = 0\ncut_part_bytes = 2000").expect("loads");
+        assert_eq!(sizes(given), (0, 2_000));
+        for (text, why) in [
+            (
+                "cut_files_above_bytes = 9999",
+                "cut_files_above_bytes = 9999 is too small to be meant: write 0 to never cut a \
+                 file, or a number of bytes from 10000",
+            ),
+            (
+                "cut_part_bytes = 0",
+                "cut_part_bytes = 0 is too small to be meant: write a number of bytes from 2000",
+            ),
+        ] {
+            let err = with(text).expect_err("refused").to_string();
+            assert!(err.contains(why), "{err}");
+        }
     }
 
     #[test]

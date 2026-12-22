@@ -586,7 +586,7 @@ pub fn directive_pass(target: &TargetContext, unit: &Unit) -> Result<Option<Vec<
     let prep = Prep::new(target, unit, DIRECTIVE_PASS_DIR, None)?;
     let mut outputs = Vec::with_capacity(prep.unit_c.len());
     for (_, c) in &prep.unit_c {
-        match directive_pass_of(&prep.base, &prep.runner, c)? {
+        match directive_pass_of(&prep.base, &prep.runner, &prep.dir, c)? {
             Some(stdout) => outputs.push(stdout),
             None => return Ok(None),
         }
@@ -594,15 +594,21 @@ pub fn directive_pass(target: &TargetContext, unit: &Unit) -> Result<Option<Vec<
     Ok(Some(outputs))
 }
 
-/// [`directive_pass`] of one C file `c` (canonical): `None` when the
-/// compiler refuses it.
-fn directive_pass_of(base: &Base, runner: &Runner, c: &Path) -> Result<Option<Vec<u8>>, Error> {
+/// [`directive_pass`] of one C file `c` (canonical), `dir` a folder of the
+/// build's own: `None` when the compiler refuses it.
+fn directive_pass_of(
+    base: &Base,
+    runner: &Runner,
+    dir: &Path,
+    c: &Path,
+) -> Result<Option<Vec<u8>>, Error> {
     let cflags: Vec<String> = ["-E", "-fdirectives-only", "-C"]
         .iter()
         .map(|s| (*s).to_string())
         .collect();
     let args = base.file_args(c)?;
-    let inputs = [c.to_path_buf()];
+    let asked = base.to_ask(c, dir)?;
+    let inputs = [asked.clone()];
     let argv = crate::cc_argv(&CcInvocation {
         args: &args,
         cflags: &cflags,
@@ -611,7 +617,10 @@ fn directive_pass_of(base: &Base, runner: &Runner, c: &Path) -> Result<Option<Ve
         inputs: &inputs,
         libs: &[],
     })?;
-    Ok(runner.tool_outcome(&argv)?.ok())
+    match runner.tool_outcome(&argv)? {
+        Ok(printed) => base.read_back(printed, &asked, c).map(Some),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The lines of `file` (as the compiler was handed it) that this build
@@ -647,12 +656,13 @@ fn compiled_lines(output: &[u8], file: &Path) -> Option<std::collections::BTreeS
 fn kept_lines(
     base: &Base,
     runner: &Runner,
+    dir: &Path,
     unit_c: &[(String, PathBuf)],
 ) -> Result<KeptLines, Error> {
     let mut kept = KeptLines::new();
     for (rel, path) in unit_c {
         if let Some(lines) =
-            directive_pass_of(base, runner, path)?.and_then(|out| compiled_lines(&out, path))
+            directive_pass_of(base, runner, dir, path)?.and_then(|out| compiled_lines(&out, path))
         {
             kept.insert(rel.clone(), lines);
         }
@@ -666,11 +676,13 @@ type KeptLines = std::collections::BTreeMap<String, std::collections::BTreeSet<u
 /// The first of `unit_c` (`(repo-relative, bytes)`) that `sites`, the places
 /// found in all of them, show the place-finder could not read
 /// ([`unread_code`]): the words that say so. Lines this build leaves out
-/// (`kept`) never count against it; in a file nothing is known of, all do.
+/// (`kept`) never count against it, nor do those a part repeats from another
+/// (`own`); in a file nothing is known of, all do.
 fn unread_file(
     unit_c: &[(String, Vec<u8>)],
     sites: &[harness_core::driver::Mutant],
     kept: &KeptLines,
+    own: &Own,
 ) -> Option<String> {
     unit_c.iter().find_map(|(rel, bytes)| {
         let places = sites
@@ -678,9 +690,55 @@ fn unread_file(
             .filter(|m| m.file == *rel)
             .map(|m| m.line)
             .collect();
-        let compiled = |line: u32| kept.get(rel).is_none_or(|k| k.contains(&line));
+        let its_own = own.lines(rel, bytes);
+        let compiled = |line: u32| {
+            kept.get(rel).is_none_or(|k| k.contains(&line))
+                && its_own.as_ref().is_none_or(|o| o.contains(&line))
+        };
         unread_code(rel, bytes, &places, compiled)
     })
+}
+
+/// The byte ranges of each of a unit's C files that are its own, for those
+/// that are a part of a larger file ([`harness_core::cut`]), by
+/// project-relative path. The rest of a part is repeated from other parts:
+/// a bug planted there would be measured once for every part that holds it,
+/// and in the copy of a function whose test is another part's.
+#[derive(Default)]
+struct Own(std::collections::BTreeMap<String, Vec<[usize; 2]>>);
+
+impl Own {
+    fn of(base: &Base, unit_c: &[(String, PathBuf)]) -> Own {
+        Own(unit_c
+            .iter()
+            .filter_map(|(rel, path)| Some((rel.clone(), base.part(path)?.own.clone())))
+            .collect())
+    }
+
+    /// Whether `site` may be planted.
+    fn holds(&self, site: &harness_core::driver::Mutant) -> bool {
+        let Some(ranges) = self.0.get(&site.file) else {
+            return true;
+        };
+        let after = ranges.partition_point(|r| r[0] <= site.start);
+        after > 0 && site.end <= ranges[after - 1][1]
+    }
+
+    /// The 1-based lines of the file `rel` (its text `bytes`) that are its
+    /// own; `None` for a file that is all its own.
+    fn lines(&self, rel: &str, bytes: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
+        let ranges = self.0.get(rel)?;
+        let mut lines = std::collections::BTreeSet::new();
+        let mut at = 0usize;
+        for (n, line) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
+            let end = at + line.len();
+            if ranges.iter().any(|r| r[0] < end && at < r[1]) {
+                lines.insert(u32::try_from(n + 1).unwrap_or(u32::MAX));
+            }
+            at = end;
+        }
+        Some(lines)
+    }
 }
 
 /// A line marker of the compiler's output, `# <n> "<file>" [flags]` (or
@@ -918,8 +976,9 @@ fn can_be_measured(prep: &Prep) -> Result<TestLink, Error> {
         sites.extend(harness_scan::mutants(rel, &bytes)?);
         unit_c.push((rel.clone(), bytes));
     }
-    let kept = kept_lines(&prep.base, &prep.runner, &prep.unit_c)?;
-    Ok(match unread_file(&unit_c, &sites, &kept) {
+    let kept = kept_lines(&prep.base, &prep.runner, &prep.dir, &prep.unit_c)?;
+    let own = Own::of(&prep.base, &prep.unit_c);
+    Ok(match unread_file(&unit_c, &sites, &kept, &own) {
         Some(words) => TestLink::CannotBeMeasured(words),
         None => TestLink::Links,
     })
@@ -1383,13 +1442,18 @@ impl Ctx<'_> {
         // judged over exactly these, as the request judges them.
         let root = self.confined.target_root;
         let mut shown = Vec::new();
-        for rel in self.facts.include_closure(&self.unit.files) {
+        let closure = self.facts.include_closure(&self.unit.files);
+        for rel in harness_core::cut::without_originals(self.target, closure) {
             let path = root.join(&rel);
             let bytes =
                 harness_core::ledger::read_regular(&path, harness_core::sources::MAX_SOURCE_BYTES)?;
             shown.push((rel, bytes));
         }
-        let all = mutation_sites(&unit_c, &shown)?;
+        // A part's bugs are its own code's: what it repeats from another
+        // part is measured where it is that part's.
+        let own = Own::of(self.base, self.unit_c);
+        let mut all = mutation_sites(&unit_c, &shown)?;
+        all.retain(|site| own.holds(site));
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         // The order they are drawn in: the first `max` are the sample there
@@ -1397,11 +1461,11 @@ impl Ctx<'_> {
         // Bugs are planted in `#if` code too: the compiler's directive pass
         // says which lines this build drops, and those come last (they can
         // only compile to the original's code).
-        let kept = kept_lines(self.base, self.runner, self.unit_c)?;
+        let kept = kept_lines(self.base, self.runner, self.dv, self.unit_c)?;
         // A file the place-finder could not read is the harness's fault: an
         // error, as when no planted bug compiles, and never a pass, nor a
         // failed check a model would be asked to mend.
-        if let Some(words) = unread_file(&unit_c, &all, &kept) {
+        if let Some(words) = unread_file(&unit_c, &all, &kept, &own) {
             return Err(Error::Invariant(words));
         }
         let order = compiled_first(
@@ -1976,11 +2040,17 @@ fn settle(
 /// What [`Ctx::mutant_includes`] gives: `original`'s own arguments, its
 /// folder searched first by every quoted include.
 pub(crate) fn mutant_args(base: &crate::Base, original: &Path) -> Result<FileArgs, Error> {
+    let args = base.file_args(original)?;
+    if base.part(original).is_some() {
+        // A part's quoted includes search the folder of the file it was cut
+        // from already.
+        return Ok(args);
+    }
     let orig_dir = original
         .parent()
         .ok_or_else(|| Error::Invariant(format!("{} has no parent", original.display())))?
         .to_path_buf();
-    Ok(base.file_args(original)?.with_quote_first(orig_dir))
+    Ok(args.with_quote_first(orig_dir))
 }
 
 impl Ctx<'_> {

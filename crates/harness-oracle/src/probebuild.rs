@@ -1468,6 +1468,7 @@ mod tests {
             name: name.to_string(),
             external,
             function: true,
+            changeable: false,
         };
         let objects = vec![
             vec![d("main", true), d("close", false)],

@@ -15,6 +15,7 @@ pub mod bench;
 pub mod build_to;
 pub mod c_code;
 pub mod config;
+pub mod cut;
 pub mod deps;
 pub mod driver;
 pub mod driver_calls;

@@ -4312,6 +4312,7 @@ int add(int a, int b) { return a + b; }\n";
         let source = |bytes: &str| SourceFile {
             path: "src/unit.c".into(),
             bytes: bytes.into(),
+            part: None,
         };
         let nonce = source_nonce(UNIT, &[source("int a;")]);
         assert_eq!(nonce, source_nonce(UNIT, &[source("int a;")]));

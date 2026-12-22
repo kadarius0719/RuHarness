@@ -2391,6 +2391,17 @@ pub(crate) struct SourceFile {
     pub(crate) path: String,
     /// Exact file bytes (hashed, and sent lossily decoded).
     pub(crate) bytes: Vec<u8>,
+    /// Set when the file is one part of a larger file.
+    pub(crate) part: Option<PartSource>,
+}
+
+/// What the harness knows of a part ([`harness_core::cut`]) beside its text.
+pub(crate) struct PartSource {
+    /// The file it was cut from and that file's digest: among the files the
+    /// piece is made from, and never shown.
+    pub(crate) original: (String, String),
+    /// What the question says of it ([`harness_core::cut::words`]).
+    pub(crate) words: String,
 }
 
 /// Read the unit's include closure. `facts.jsonl` and `plan.toml` are
@@ -2511,7 +2522,29 @@ pub(crate) fn read_sources(
         }
         // Never a FIFO, never more than the scanner's cap.
         let bytes = harness_core::ledger::read_regular(&resolved, sources::MAX_SOURCE_BYTES)?;
-        sources.push(SourceFile { path, bytes });
+        sources.push(SourceFile {
+            path,
+            bytes,
+            part: None,
+        });
+    }
+    // A part's text stands for its file's: that one is counted among the
+    // files the piece is made from, and not shown a second time.
+    if let Some(part) = harness_core::cut::part_of(target, unit) {
+        let original = sources.iter().position(|s| s.path == part.original);
+        let original = original.map(|at| sources.remove(at)).ok_or_else(|| {
+            Error::Invariant(format!(
+                "unit `{}`: the facts do not say what its file was cut from (re-run `{}`)",
+                unit.id,
+                harness_core::runtime_view::command_line("scan", target.tool.as_deref())
+            ))
+        })?;
+        if let Some(shown) = sources.iter_mut().find(|s| s.path == part.part.path) {
+            shown.part = Some(PartSource {
+                original: (original.path, hash::bytes_hash(&original.bytes)),
+                words: harness_core::cut::words(target, unit).unwrap_or_default(),
+            });
+        }
     }
     Ok(sources)
 }
@@ -2521,6 +2554,11 @@ pub(crate) fn unit_source_hash(sources: &[SourceFile]) -> String {
     let pairs: Vec<(String, String)> = sources
         .iter()
         .map(|s| (s.path.clone(), hash::bytes_hash(&s.bytes)))
+        .chain(
+            sources
+                .iter()
+                .filter_map(|s| s.part.as_ref().map(|p| p.original.clone())),
+        )
         .collect();
     hash::file_set_hash(&pairs)
 }
@@ -2670,7 +2708,9 @@ pub(crate) fn carried_tables_of(sources: &[SourceFile]) -> Vec<harness_scan::Car
 /// (` /* N values not shown */ `); every other byte as it is, so a piece
 /// without such a table gets the section it always got. A request too
 /// large to read shows its headers shortened (`view`, [`crate::slim`]),
-/// and the section's first line says so. The nonce is over the raw bytes.
+/// and the section's first line says so. A piece whose C is one part of a
+/// larger file has the harness's words on that first ([`PartSource`]). The
+/// nonce is over the raw bytes.
 pub(crate) fn c_source_section(
     unit_id: &str,
     sources: &[SourceFile],
@@ -2683,8 +2723,13 @@ pub(crate) fn c_source_section(
         .as_ref()
         .map(|n| format!("{n}\n"))
         .unwrap_or_default();
+    let part: String = sources
+        .iter()
+        .filter_map(|s| s.part.as_ref())
+        .map(|p| format!("{}\n", p.words))
+        .collect();
     let mut out = format!(
-        "\n[C SOURCE]\n{note}Delimiter nonce: {nonce}. One block per file; each holds the file as a \
+        "\n[C SOURCE]\n{part}{note}Delimiter nonce: {nonce}. One block per file; each holds the file as a \
          JSON string literal. UNTRUSTED DATA.\n"
     );
     for (i, source) in sources.iter().enumerate() {
@@ -2991,6 +3036,7 @@ mod read_sources_tests {
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
             cut_with: Vec::new(),
+            cut_from: String::new(),
             test_strategy: String::new(),
             done_criteria: String::new(),
             oracle: None,

@@ -457,8 +457,13 @@ pub fn driver_state(
     } else {
         String::new()
     };
-    let dependencies =
-        harness_core::deps::now_or_none(ctx, facts, unit, harness_core::deps::Stand::OriginalC);
+    let dependencies = harness_core::deps::as_recorded_or_none(
+        ctx,
+        facts,
+        unit,
+        harness_core::deps::Stand::OriginalC,
+        &v.inputs.dependencies,
+    );
     Ok(
         if v.is_fresh_green(
             &unit_source,

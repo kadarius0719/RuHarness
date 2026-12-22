@@ -1,0 +1,551 @@
+//! A C file too large for one question is cut into parts, end to end: a
+//! small program listed file by file, one of whose files is large, is planned
+//! with the limit lowered. What `harness plan` prints and writes, that the
+//! parts are pieces like any other, what a question says of one, and what
+//! happens to a cut when the file, a part or the settings change, before and
+//! after someone worked on a part.
+
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::TempDir;
+use std::path::Path;
+use std::process::Command;
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn harness_in(dir: &Path, args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// `harness <args>` in `root`, which must end well.
+fn ok(root: &Path, args: &[&str]) -> Run {
+    let r = harness_in(root, args);
+    assert_eq!(r.code, 0, "{args:?}: {}{}", r.stdout, r.stderr);
+    r
+}
+
+fn plan(root: &Path) -> Run {
+    ok(root, &["plan", "--target", "."])
+}
+
+/// The one line of `r` that holds `words`.
+fn line<'a>(r: &'a Run, words: &str) -> &'a str {
+    let mut held = r.stdout.lines().filter(|l| l.contains(words));
+    let line = held.next();
+    assert!(
+        line.is_some() && held.next().is_none(),
+        "not one line holds {words:?}: {}{}",
+        r.stdout,
+        r.stderr
+    );
+    line.unwrap()
+}
+
+/// A function of about `size` bytes, most of them a comment in its body.
+fn padded(head: &str, body: &str, size: usize) -> String {
+    let pad = size.saturating_sub(head.len() + body.len());
+    format!("{head}\n{{\n    /* {} */\n{body}}}\n", "x".repeat(pad))
+}
+
+/// A file of six functions, three of them private, that share a private
+/// counter and an inline helper.
+fn big(more: &str) -> String {
+    let mut text = String::from(
+        "#include \"tool.h\"\n#include \"extra.h\"\n\
+         static int calls;\n\
+         static const int weights[3] = { 3, 5, 7 };\n\
+         static inline int weight(int n) { return weights[n % 3]; }\n\
+         static int fold(int a, int b);\n",
+    );
+    let functions = [
+        ("int count_calls(void)", "    return calls;\n"),
+        (
+            "static int step(int n)",
+            "    calls++;\n    if (n > 100) return n - 100;\n    return n + weight(n);\n",
+        ),
+        (
+            "int sum_bytes(const unsigned char *p, int n)",
+            "    int sum = 0;\n    for (int i = 0; i < n; i++) sum = fold(sum, step(p[i]));\n    \
+             return sum;\n",
+        ),
+        (
+            "static int fold(int a, int b)",
+            "    calls++;\n    return (a * 31 + b + weight(b)) & 0xffffff;\n",
+        ),
+        (
+            "int longest_run(const unsigned char *p, int n)",
+            "    int best = 0, now = 0;\n    for (int i = 0; i < n; i++) {\n        \
+             now = i > 0 && p[i] == p[i - 1] ? now + 1 : 1;\n        if (now > best) best = now;\n    \
+             }\n    return best + EXTRA;\n",
+        ),
+        (
+            "int mixed(const unsigned char *p, int n)",
+            "    return fold(sum_bytes(p, n), longest_run(p, n));\n",
+        ),
+    ];
+    for (head, body) in functions {
+        text.push_str(&padded(head, body, 2_400));
+    }
+    text.push_str(more);
+    text
+}
+
+const HARNESS_TOML: &str = r#"schema_version = 2
+
+[target]
+name = "tool"
+files = [
+  { path = "src/big.c", include_dirs = ["include"] },
+  { path = "src/main.c", include_dirs = ["include"] },
+]
+configuration = { name = "plain", from = "stated", flags = ["-O2"] }
+
+[oracle]
+allowlist = ["cc", "cargo", "rustc", "nm"]
+
+[oracle.whole_program]
+args = ["-c"]
+"#;
+
+const MAIN: &str = "#include <stdio.h>\n#include <string.h>\n#include \"tool.h\"\n\
+    int main(int argc, char **argv)\n{\n    static unsigned char text[65536];\n    \
+    const char *name = argc > 1 ? argv[argc - 1] : NULL;\n    \
+    FILE *in = name ? fopen(name, \"rb\") : NULL;\n    \
+    if (!in) { fprintf(stderr, \"no input\\n\"); return 2; }\n    \
+    int n = (int)fread(text, 1, sizeof text, in);\n    fclose(in);\n    \
+    printf(\"%d %d %d %d\\n\", sum_bytes(text, n), longest_run(text, n), mixed(text, n), \
+    count_calls());\n    return 0;\n}\n";
+
+/// The program, with `settings` as its `[plan]` section.
+fn lay_out(root: &Path, settings: &str) {
+    for (rel, text) in [
+        (
+            "harness.toml",
+            format!("{HARNESS_TOML}\n[plan]\n{settings}"),
+        ),
+        (
+            "include/tool.h",
+            "int count_calls(void);\nint sum_bytes(const unsigned char *p, int n);\n\
+             int longest_run(const unsigned char *p, int n);\n\
+             int mixed(const unsigned char *p, int n);\n"
+                .to_string(),
+        ),
+        ("src/extra.h", "#define EXTRA 1\n".to_string()),
+        ("src/big.c", big("")),
+        ("src/main.c", MAIN.to_string()),
+    ] {
+        common::write(&root.join(rel), &text);
+    }
+}
+
+fn settings(root: &Path, settings: &str) {
+    common::write(
+        &root.join("harness.toml"),
+        &format!("{HARNESS_TOML}\n[plan]\n{settings}"),
+    );
+}
+
+const CUT: &str = "cut_files_above_bytes = 10_000\ncut_part_bytes = 5_000\n";
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn load(root: &Path) -> harness_core::Plan {
+    harness_core::Plan::load(&root.join("migration/plan.toml")).expect("plan loads")
+}
+
+fn ids(root: &Path) -> Vec<String> {
+    load(root).units.iter().map(|u| u.id.clone()).collect()
+}
+
+fn part(root: &Path, n: usize) -> std::path::PathBuf {
+    root.join(format!("migration/cut/src/big.c/big-{n}.c"))
+}
+
+#[test]
+fn a_file_over_the_limit_is_cut_into_pieces_and_the_plan_says_so() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    let first = plan(root);
+    let said = line(&first, "cut into 3 parts");
+    let size = big("").len();
+    for words in [
+        &format!("src/big.c is {},{:03} bytes", size / 1000, size % 1000),
+        "above the 10,000 at which a file is cut",
+        "The program built from the parts gave the same result as the original on ",
+        "input files in 1 way",
+        "2 functions that were private to it can now be called between the parts, and 1 variable \
+         is shared",
+    ] {
+        assert!(said.contains(words), "{words:?} is not in: {said}");
+    }
+    assert_eq!(ids(root), ["u-big-1", "u-big-2", "u-big-3", "u-main"]);
+
+    // The person's file is as it was; the parts say what they are.
+    assert_eq!(read(&root.join("src/big.c")), big(""));
+    for n in 1..=3 {
+        assert!(
+            read(&part(root, n)).starts_with(&format!(
+                "/* Part {n} of 3 of src/big.c. Made by the harness from that file: do not edit \
+                 it. */\n#line 1 \"src/big.c\"\n"
+            )),
+            "{}",
+            read(&part(root, n))
+        );
+    }
+    // Each function has one body in the parts, and one part has it.
+    let parts: Vec<String> = (1..=3).map(|n| read(&part(root, n))).collect();
+    for name in ["count_calls(void)", "static int step", "fold(int a, int b)"] {
+        assert!(parts.iter().any(|p| p.contains(name)) || name.starts_with("static"));
+    }
+
+    // The pieces: each records its file, and a call to a part that moves
+    // later is a need, never a dependency.
+    let held = load(root);
+    for n in 1..=3 {
+        let unit = held.unit(&format!("u-big-{n}")).unwrap();
+        assert_eq!(unit.files, [format!("migration/cut/src/big.c/big-{n}.c")]);
+        assert_eq!(unit.cut_from, "src/big.c");
+    }
+    let order = held.execution_order().expect("an order");
+    let at = |id: &str| order.iter().position(|u| u.id == id).unwrap();
+    for unit in held.units.iter().filter(|u| !u.cut_from.is_empty()) {
+        assert!(unit.depends_on.iter().all(|d| at(d) < at(&unit.id)));
+        assert!(unit.needs.iter().all(|d| at(d) > at(&unit.id)));
+    }
+
+    // Planned again: nothing is made or run, and the bytes are the same.
+    let text = read(&root.join("migration/plan.toml"));
+    let again = plan(root);
+    assert!(
+        again.stdout.contains("plan: no changes (4 units)"),
+        "{}",
+        again.stdout
+    );
+    assert!(!again.stdout.contains("building"), "{}", again.stdout);
+    assert_eq!(read(&root.join("migration/plan.toml")), text);
+
+    let status = ok(root, &["state", "status", "--target", "."]);
+    assert_eq!(
+        line(&status, "is cut into"),
+        "status: src/big.c is cut into 3 pieces (u-big-1 to u-big-3); 2 functions that were \
+         private to it can now be called between them, and 1 variable is shared"
+    );
+
+    // A piece's question shows the part, and says that it is one.
+    let asked = harness_in(
+        root,
+        &[
+            "gen-driver",
+            "u-big-2",
+            "--target",
+            ".",
+            "--provider",
+            "external",
+            "--model",
+            "fixture-model",
+        ],
+    );
+    assert!(
+        asked.stderr.contains("awaiting response"),
+        "{}{}",
+        asked.stdout,
+        asked.stderr
+    );
+    let question = question(root, "u-big-2");
+    assert!(
+        question.contains("This file is part 2 of 3 of a larger file, `src/big.c`"),
+        "{question}"
+    );
+    // The original's text is not shown beside it.
+    assert_eq!(
+        question
+            .matches("int longest_run(const unsigned char *p, int n)\n{")
+            .count()
+            + question
+                .matches("int longest_run(const unsigned char *p, int n)\\n{")
+                .count(),
+        usize::from(
+            read(&part(root, 2)).contains("int longest_run(const unsigned char *p, int n)\n{")
+        )
+    );
+
+    // A test program of the part links what the part takes from the others,
+    // and is measured on the part's own code: never on the copy of `weight`,
+    // which is the first part's.
+    let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+    let unit = load(root).unit("u-big-2").unwrap().clone();
+    let driver = root.join("migration/units/u-big-2/attempts/driver.c");
+    common::write(&driver, DRIVER);
+    let measured =
+        harness_oracle::validate_driver(&ctx, &unit, &driver).expect("the part is measured");
+    let failed: Vec<_> = measured.checks.iter().filter(|c| !c.passed).collect();
+    assert!(measured.green, "{failed:#?}");
+    let bytes = std::fs::read(part(root, 2)).unwrap();
+    let all = harness_scan::mutants("big-2.c", &bytes).unwrap();
+    let copied = all
+        .iter()
+        .filter(|m| m.function == "weight" || m.function.is_empty())
+        .count();
+    assert!(copied > 0);
+    assert_eq!(
+        measured.mutation.expect("measured").sites as usize,
+        all.len() - copied
+    );
+    std::fs::remove_file(&driver).unwrap();
+
+    // Raising the limit, or turning it off, leaves the cut as it is.
+    for limit in [
+        "cut_files_above_bytes = 200_000\n",
+        "cut_files_above_bytes = 0\n",
+    ] {
+        settings(root, limit);
+        let kept = plan(root);
+        assert!(
+            kept.stdout.contains("plan: no changes (4 units)"),
+            "{}",
+            kept.stdout
+        );
+    }
+    settings(root, CUT);
+
+    // Nothing is built from a part someone edited; the plan writes it again.
+    let was = read(&part(root, 1));
+    common::write(&part(root, 1), &format!("{was}/* mine */\n"));
+    let refused = harness_in(
+        root,
+        &[
+            "gen-driver",
+            "u-big-2",
+            "--target",
+            ".",
+            "--provider",
+            "external",
+            "--model",
+            "fixture-model",
+        ],
+    );
+    assert_ne!(refused.code, 0);
+    assert!(
+        refused
+            .stderr
+            .contains("a part of src/big.c is missing or was changed"),
+        "{}",
+        refused.stderr
+    );
+    std::fs::remove_file(part(root, 3)).unwrap();
+    line(&plan(root), "the 3 parts of src/big.c were written again");
+    assert_eq!(read(&part(root, 1)), was);
+}
+
+const DRIVER: &str = "#include <stdio.h>\n#include \"tool.h\"\nint fold(int a, int b);\n\
+    int main(void)\n{\n    unsigned char text[200];\n    \
+    for (int i = 0; i < 200; i++) text[i] = (unsigned char)(i * 37 + 11);\n    \
+    for (int n = 0; n <= 200; n++) printf(\"%d %d\\n\", n, sum_bytes(text, n));\n    \
+    for (int a = -5; a < 200; a++)\n        \
+    for (int b = 0; b < 40; b++) printf(\"%d\\n\", fold(a * 71111, b));\n    return 0;\n}\n";
+
+/// The text of the one request written for `unit`.
+fn question(root: &Path, unit: &str) -> String {
+    let dir = root.join(format!("migration/units/{unit}"));
+    let mut found = Vec::new();
+    let mut folders = vec![dir];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("traces").flatten() {
+            let path = entry.path();
+            let name = path.to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".request.json") {
+                found.push(read(&path));
+            }
+        }
+    }
+    assert!(!found.is_empty(), "no request for {unit}");
+    found.join("\n")
+}
+
+/// The parts are the same program: what the features and the speed were
+/// measured on before the cut is what they are compared with after it.
+#[test]
+fn a_cut_leaves_the_program_the_one_it_was() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-program");
+    let root = tmp.path();
+    lay_out(root, "cut_files_above_bytes = 0\n");
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    assert_eq!(ids(root), ["u-big", "u-main"]);
+    let program = || {
+        let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+        let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
+        harness_core::features::program_digest_now(&ctx, &facts)
+    };
+    let whole = program();
+    assert!(whole.starts_with("blake3:"), "{whole}");
+
+    settings(root, CUT);
+    line(
+        &plan(root),
+        "unit u-big: replaced by u-big-1, u-big-2, u-big-3 (cut apart)",
+    );
+    assert_eq!(program(), whole);
+
+    // The file itself still counts.
+    common::write(&root.join("src/big.c"), &big("int added;\n"));
+    assert_ne!(program(), whole);
+}
+
+#[test]
+fn a_cut_is_made_again_until_someone_works_on_a_part() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-again");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    let before = read(&part(root, 1));
+
+    // Nobody worked on a part: an edit of the file cuts it again.
+    let more = "int added(int n)\n{\n    return n + 1;\n}\n";
+    common::write(&root.join("src/big.c"), &big(more));
+    let status = ok(root, &["state", "status", "--target", "."]);
+    line(&status, "changed since it was cut into 3 parts");
+    line(
+        &plan(root),
+        "src/big.c changed and is cut again, into 3 parts",
+    );
+    assert!(read(&part(root, 3)).contains("int added(int n)"));
+    assert_eq!(read(&part(root, 1)), before, "only the last part is new");
+
+    // So does a header, though the parts read the same.
+    common::write(&root.join("src/extra.h"), "#define EXTRA 2\n");
+    line(
+        &plan(root),
+        "src/big.c changed and is cut again, into 3 parts",
+    );
+
+    // Someone worked on a part: the file's next change leaves the parts.
+    common::write(
+        &root.join("migration/units/u-big-1/driver.c"),
+        "int main(void) { return 0; }\n",
+    );
+    let kept = read(&part(root, 3));
+    common::write(&root.join("src/big.c"), &big(""));
+    ok(root, &["scan", "--target", "."]);
+    let said = plan(root);
+    let said = line(&said, "they are out of date");
+    assert!(
+        said.contains("--cut-again src/big.c") && said.contains("Work on them exists"),
+        "{said}"
+    );
+    assert_eq!(read(&part(root, 3)), kept);
+    // Until the person says so.
+    let again = ok(root, &["plan", "--target", ".", "--cut-again", "src/big.c"]);
+    line(&again, "src/big.c changed and is cut again, into 3 parts");
+    assert!(!read(&part(root, 3)).contains("int added(int n)"));
+    assert_eq!(ids(root), ["u-big-1", "u-big-2", "u-big-3", "u-main"]);
+}
+
+#[test]
+fn a_file_that_cannot_be_cut_or_was_worked_on_stays_whole() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-whole");
+    let root = tmp.path();
+    lay_out(root, "cut_files_above_bytes = 0\n");
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    let off = plan(root);
+    assert!(!off.stdout.contains("bytes"), "{}", off.stdout);
+    assert_eq!(ids(root), ["u-big", "u-main"]);
+
+    // Too small to be meant.
+    settings(root, "cut_files_above_bytes = 9_000\n");
+    let refused = harness_in(root, &["plan", "--target", "."]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.stderr.contains("is too small to be meant"),
+        "{}",
+        refused.stderr
+    );
+
+    // A file the cutter refuses: one line, said by every plan, tried once.
+    common::write(
+        &root.join("src/big.c"),
+        &big("int old(a) int a; { return a; }\n"),
+    );
+    settings(root, CUT);
+    ok(root, &["scan", "--target", "."]);
+    let first = plan(root);
+    let said = line(&first, "and stays one piece").to_string();
+    assert!(
+        said.contains("it could not be cut: line ") && said.contains("an old-style function"),
+        "{said}"
+    );
+    let second = plan(root);
+    assert_eq!(line(&second, "and stays one piece"), said);
+    assert!(!second.stdout.contains("building"), "{}", second.stdout);
+    assert_eq!(ids(root), ["u-big", "u-main"]);
+
+    // A piece someone worked on stays one, and the plan says so.
+    common::write(&root.join("src/big.c"), &big(""));
+    let driver = root.join("migration/units/u-big/driver.c");
+    common::write(&driver, "int main(void) { return 0; }\n");
+    ok(root, &["scan", "--target", "."]);
+    let worked = plan(root);
+    let said = line(&worked, "and stays one piece");
+    assert!(
+        said.ends_with("u-big was already worked on as one piece"),
+        "{said}"
+    );
+    assert_eq!(ids(root), ["u-big", "u-main"]);
+}
+
+#[test]
+fn the_file_holding_the_start_is_never_cut() {
+    let tmp = TempDir::new("cut-files-main");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    common::write(
+        &root.join("harness.toml"),
+        &format!(
+            "{}\n[plan]\n{CUT}",
+            HARNESS_TOML.replace(
+                "  { path = \"src/main.c\", include_dirs = [\"include\"] },\n",
+                ""
+            )
+        ),
+    );
+    common::write(&root.join("src/big.c"), &big(MAIN));
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    let said = plan(root);
+    let said = line(&said, "and stays one piece");
+    assert!(said.ends_with("it holds the program's start"), "{said}");
+    assert_eq!(ids(root), ["u-big"]);
+}

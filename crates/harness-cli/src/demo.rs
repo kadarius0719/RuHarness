@@ -267,7 +267,7 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
             std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
         }
         ok("harness scan", crate::cmd_scan(target.clone()))?;
-        ok("harness plan", crate::cmd_plan(target.clone()))?;
+        ok("harness plan", crate::cmd_plan(target.clone(), None))?;
         tell_under(pieces_line(target)?);
         Ok(())
     })()

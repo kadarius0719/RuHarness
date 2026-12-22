@@ -146,7 +146,7 @@ impl Cmd {
         let project = |t: &PathBuf| Some((t.clone(), adopt::Scope::Project));
         match self {
             Cmd::Scan { target }
-            | Cmd::Plan { target }
+            | Cmd::Plan { target, .. }
             | Cmd::Verify { target, .. }
             | Cmd::State {
                 cmd: StateCmd::Status { target },
@@ -196,7 +196,7 @@ impl Cmd {
     fn tool(&self) -> Option<&str> {
         let target = match self {
             Cmd::Scan { target }
-            | Cmd::Plan { target }
+            | Cmd::Plan { target, .. }
             | Cmd::Verify { target, .. }
             | Cmd::State {
                 cmd: StateCmd::Status { target },
@@ -322,10 +322,16 @@ enum Cmd {
     },
     /// Cut the C into pieces and put them in a safe order to move
     ///
-    /// Reconcile migration/plan.toml against the facts
+    /// Reconcile migration/plan.toml against the facts. A C file too large for
+    /// one question ([plan] cut_files_above_bytes in harness.toml) is cut into
+    /// parts first, and the cut is checked by building and running the program
     Plan {
         #[command(flatten)]
         target: TargetArg,
+        /// Cut FILE again as it is now, though work exists on its parts (the
+        /// pieces whose C changes are then out of date)
+        #[arg(long, value_name = "FILE")]
+        cut_again: Option<String>,
     },
     /// Move every piece that can move, one after another: the whole plan in one command
     ///
@@ -1152,7 +1158,7 @@ fn run(cmd: Cmd) -> Result<u8> {
         Cmd::Doctor => doctor::cmd_doctor(),
         Cmd::Demo { to, all } => demo::cmd_demo(to, all),
         Cmd::Scan { target } => cmd_scan(target),
-        Cmd::Plan { target } => cmd_plan(target),
+        Cmd::Plan { target, cut_again } => cmd_plan(target, cut_again.as_deref()),
         Cmd::Verify {
             unit: Some(unit),
             behind: false,
@@ -1450,7 +1456,7 @@ fn cmd_scan(target: TargetArg) -> Result<u8> {
 /// `scan-missed` event). No map, or one that cannot be read: nothing said
 /// (`plan` says the map's trouble).
 fn scan_against_map(ctx: &TargetContext, facts: &Facts) {
-    let Ok(Some(built)) = planner::built_symbols(&ctx.root) else {
+    let Ok(Some(built)) = planner::built_symbols_in(ctx) else {
         return;
     };
     // A function a header defines and the build compiles into one C file
@@ -1681,16 +1687,74 @@ pub(crate) fn load_facts(ctx: &TargetContext, ledger: &Ledger) -> Result<Facts> 
     }
 }
 
+/// Refuse to go on with parts of a cut file that may no longer be the same
+/// program as the file: before anything is asked or built, with the sentence
+/// that says what to do ([`harness_core::cut::out_of_date`]).
+pub(crate) fn parts_are_current(ctx: &TargetContext) -> Result<()> {
+    match harness_core::cut::out_of_date(ctx)? {
+        Some(why) => bail!(why),
+        None => Ok(()),
+    }
+}
+
 /// How many files a scan would record otherwise than the facts do: the
 /// core's one rule ([`harness_core::features::since_scan`]), counted.
 pub(crate) fn stale_fact_files(ctx: &TargetContext, facts: &Facts) -> usize {
     harness_core::features::since_scan(ctx, facts).count()
 }
 
-fn cmd_plan(target: TargetArg) -> Result<u8> {
+/// Progress of the check of a cut: a line per step.
+struct CutProgress;
+
+impl harness_oracle::InputsProgress for CutProgress {
+    fn message(&mut self, text: &str) {
+        out(format!("plan: {text}"));
+    }
+
+    fn runs(&mut self, _: u64, _: u64) {}
+}
+
+/// Bring the target's cut files up to date ([`harness_oracle::keep_cuts`]),
+/// and scan again when they changed: what the plan is then made from. The
+/// lines say what was done and what was not.
+fn cut_files(
+    target: &TargetArg,
+    again: Option<&str>,
+) -> Result<(TargetContext, harness_oracle::CutsKept)> {
     let ctx = target.load()?;
-    let _lock = lock_ledger(&Ledger::of(&ctx), "plan")?;
-    let (changes, order_line, units) = plan_target(&ctx)?;
+    let ledger = Ledger::of(&ctx);
+    // Facts that are out of date are the plan's to refuse, before any new
+    // file is cut on their word.
+    let facts = Facts::load(&ledger.facts_path())
+        .ok()
+        .filter(|facts| stale_fact_files(&ctx, facts) == 0);
+    let plan_doc = match ledger.plan_path().exists() {
+        true => Some(Plan::load(&ledger.plan_path())?),
+        false => None,
+    };
+    let kept = harness_oracle::keep_cuts(
+        &ctx,
+        facts.as_ref(),
+        plan_doc.as_ref(),
+        again,
+        &mut CutProgress,
+    )?;
+    if !kept.changed {
+        return Ok((ctx, kept));
+    }
+    let ctx = target.load()?;
+    scan_target(&ctx)?;
+    Ok((ctx, kept))
+}
+
+fn cmd_plan(target: TargetArg, cut_again: Option<&str>) -> Result<u8> {
+    let _lock = lock_ledger(&Ledger::of(&target.load()?), "plan")?;
+    let (ctx, cuts) = cut_files(&target, cut_again)?;
+    let (mut changes, order_line, units) = plan_target(&ctx)?;
+    for note in &cuts.notes {
+        out(format!("plan: {note}"));
+    }
+    changes.splice(0..0, cuts.changes);
     if changes.is_empty() {
         out(format!("plan: no changes ({units} units)"));
     } else {
@@ -1767,7 +1831,7 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     // It is the authority on the names of a unit's exported variables too,
     // on what a unit's objects need that other units define, and on which C
     // file compiles the functions a header defines.
-    let built = match planner::built_symbols(&ctx.root) {
+    let built = match planner::built_symbols_in(ctx) {
         Ok(built) => built,
         Err(why) => {
             let _ = writeln!(
@@ -2111,6 +2175,7 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
     let facts = crate::load_facts(&ctx, &ledger)?;
 
     // Stale-plan refusal (docs/SCHEMAS.md): the tree must match what was planned.
+    parts_are_current(&ctx)?;
     let closure = facts.include_closure(&unit.files);
     let current = hash::file_set_hash_on_disk(&ctx.root, &closure)?;
     if current != unit.source_hash {
@@ -2361,6 +2426,14 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     plan_doc
         .execution_order()
         .context("plan.toml is structurally invalid")?;
+    // Which files the harness cut into parts, and whether the parts are
+    // still the program's.
+    for line in harness_core::cut::status_lines(&ctx, &plan_doc) {
+        out(format!("status: {line}"));
+    }
+    if let Some(why) = harness_core::cut::out_of_date(&ctx)? {
+        out(format!("status: {}", harness_core::text::safe_line(&why)));
+    }
     #[derive(serde::Serialize)]
     struct UnitEvent<'a> {
         k: &'static str,

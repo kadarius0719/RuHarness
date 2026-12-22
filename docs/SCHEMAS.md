@@ -161,6 +161,8 @@ built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C lib
 cut_with = ["u-cover", "u-zdict"]  # present only when non-empty: the other pieces of the call
                           # circle this unit was cut from ("A call circle that is too large",
                           # below); unit ids, for the reader: it orders and links nothing
+cut_from = "lib/compress/zstd_compress.c"  # present only when the unit's C is one part of a
+                          # file the harness cut ("A C file that is too large", below)
 test_strategy = "..."
 done_criteria = "..."
 
@@ -192,6 +194,34 @@ replaces = ["src/zopfli/katajainen.c"]
   <id>`, or `Some of its files are no longer in the facts; the others are now in <ids>`).
   Either comment marks the block as the planner's to lift: a unit computed again is `pending`
   again, with a change line; a `blocked` without one is a person's and stays.
+- **A C file that is too large (2026-12-21).** `harness plan` cuts a listed C file above
+  `[plan] cut_files_above_bytes` of `harness.toml` (default 110,000 bytes; `0` = never; 1 to
+  9,999 is refused when the file is read) into C files that are together the same program,
+  each holding at most `[plan] cut_part_bytes` of the file's own functions (default 40,000; a
+  larger function is a part by itself; under 2,000 is refused). The parts are written by the
+  harness to `<ledger>/cut/<file>/<stem>-<n>.c`, each saying in its first line what it was
+  made from; the person's source is never written. From then on the target's listed files are
+  the parts in the file's place (`cut::apply`, when the target is opened: `harness.toml` keeps
+  the file), so facts, plan, questions and builds read them as any C file. The file itself
+  stays in `facts.jsonl` with its hash, no symbols, and is one of the files each part is made
+  from: an edit of it puts them out of date. Each part is a unit of its own, `u-<stem>-<n>`,
+  with `cut_from`; the parts are ordered and related as the files of a cut call circle are
+  (below): a call to a part that moves later is in `needs`, never in `depends_on`.
+  **A cut is taken only when it passes** (`harness_oracle::keep_cuts`, in the sandbox, with the
+  file's own arguments): every part compiles with no warning the file does not give; together
+  they give other files the file's names, plus the private ones other parts name, each once
+  and known to no other file; no private variable that can change is in two parts; and the
+  whole program, all in C, built with the parts gives the same result as with the file on
+  every scenario and on the inputs of `harness inputs check`, for at most 120 s of them. A
+  file that fails, or that the cutter refuses, stays one unit, and every plan says why in one
+  line. **Never cut**: a file whose unit holds `main`, has a status other than `pending`, a
+  test program or an attempt, and every file of a folder target (it lists none). A cut that
+  exists stays, whatever the settings say later. It is made again when the file, a header it
+  reads or its arguments change and nobody worked on a part; once someone did, the parts stay
+  as they are, every build and question refuses them, and `harness plan --cut-again <file>`
+  is the way to cut the file as it is now. Verdicts made with the file whole stand: a unit
+  whose only recorded difference is that file, linked as C and with the digest it had when it
+  was cut, is not out of date.
 - **A call circle that is too large (2026-12-21).** Files that call each other in a circle are
   one unit while their sizes on disk add up to at most `[plan] cut_cycles_above_bytes` of
   `harness.toml` (default 100,000 bytes; `0` = never cut; 1 to 9,999 is refused when the file
@@ -350,6 +380,42 @@ replaces = ["src/zopfli/katajainen.c"]
   the requests read one list. No freshness rule reads `built_calls`: a verdict and a test
   program are bound to digests of sources, crates and tools, so a plan made again whose
   `built_calls` grew leaves a verified unit verified and fresh.
+
+## cut/cuts.json (`ruharness-cuts` v1, committed, written by `harness plan`)
+
+The record of every cut file, beside the parts. Absent until a file is cut or refused.
+
+```json
+{
+  "schema": "ruharness-cuts", "schema_version": 1,
+  "files": [{
+    "file": "lib/compress/zstd_compress.c", "bytes": 370532,
+    "piece": "u-zstd_compress", "whole": "blake3:…",
+    "part_bytes": 40000,
+    "made_from": { "file": "blake3:…", "headers": { "lib/zstd.h": "blake3:…" },
+                   "arguments": "blake3:…" },
+    "parts": [{ "path": "migration/cut/lib/compress/zstd_compress.c/zstd_compress-1.c",
+      "digest": "blake3:…", "functions": ["…"], "own": [[312, 40111]], "repeated": ["…"],
+      "shared": ["…"], "uses": ["…"], "defines": ["…"], "variables": [], "needs": ["…"] }],
+    "checked": { "at": "…", "names_before": 176, "names_after": 230,
+      "functions_shared": 54, "variables_shared": 0, "renamed": {}, "runs": 1200,
+      "scenarios": 12, "inputs": 150, "ways": 8, "skipped": 0 }
+  }],
+  "refused": [{ "file": "…", "made_from": { }, "part_bytes": 40000, "why": "…" }]
+}
+```
+
+- `piece` and `whole` are the unit that held the file whole and its C digest at the cut
+  (empty when the plan had none): what a verdict made before the cut names.
+- `made_from.arguments` holds the harness's own rules for cutting too: when they change, a
+  file once refused is tried again. A refusal whose `made_from` and `part_bytes` are the same
+  today is repeated and not tried again.
+- `own` is the byte ranges of a part that are its own functions and variables; what lies
+  outside them is repeated from other parts. Bugs are planted in `own` only.
+- `shared` and `uses`: the names that were private to the file and that a part defines for,
+  or takes from, another. `defines`, `variables`, `needs`: what its object says.
+- `runs` counts comparisons that gave the same result; `skipped`, runs the original itself
+  does not repeat.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 
@@ -1438,6 +1504,11 @@ max_mutants = 24                      # range 16..=64 (clamped from BELOW too)
 min_kill_ratio = 0.6                  # range 0.5..=1.0 (recorded as permille)
 
 [plan]                                # since 2026-12-21
+cut_files_above_bytes = 110000        # a C file above this is cut into parts, each a piece
+                                      # of its own; 0 = never; 1 to 9,999 is refused
+                                      # (docs/SCHEMAS.md, "A C file that is too large")
+cut_part_bytes = 40000                # how many bytes of its own functions a part holds;
+                                      # under 2,000 is refused
 cut_cycles_above_bytes = 100000       # files that call each other in a circle are one piece
                                       # up to this many bytes together, else one piece each;
                                       # 0 = never cut; 1 to 9999 is refused ("A call circle
@@ -3141,6 +3212,7 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 |---|---|
 | `facts.jsonl` | the facts (`scan`) |
 | `plan.toml` | the plan (`plan`) |
+| `cut/` | the C files too large for one question, cut into parts, and `cuts.json`, their record (`plan`; never edited by hand) |
 | `DECISIONS.md` | the target's decision log (a person) |
 | `observer/` | findings, triage, reviews, observations, traces |
 | `units/` | one folder per unit: verdicts, crate, driver, attempts |
@@ -4495,12 +4567,14 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   exit 10.
 - **The features' `program` digest** (pass B). A verdict's `inputs.program` is the program as
   it stands for its unit: the C program's digest (`program_digest_now`), with every OTHER
-  accepted piece's (unit id, crate digest) folded in, in execution order — `blake3` of
+  accepted piece's (unit id, crate digest) folded in, by unit id — `blake3` of
   `{"v":1,"program":<C digest>,"rust":[[id,digest],…]}` — computed once the crates are built.
   With no other piece accepted (or a `facts-stale` C digest) it is the C digest itself, so
   earlier verdicts keep their bytes. Coverage (`features=…`) compares it per unit, so a
   changed accepted Rust, or a piece accepted since, makes the other pieces'
-  `features=behind(program)`. The features map and perf keep the C digest.
+  `features=behind(program)`. The features map and perf keep the C digest. *Before 2026-12-21*
+  the pieces were folded in in the plan's execution order, which cutting a file or a new
+  dependency moves: a verdict that recorded that digest stays current while the order stands.
 
 ## Builds
 

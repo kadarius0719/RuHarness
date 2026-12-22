@@ -553,7 +553,16 @@ fn now_of(
         TestProgramState::None
     } else {
         let validation = DriverValidation::load(&ledger.driver_validation_path(id)).ok();
-        let dependencies = deps::now_or_none_in(ctx, facts, lookup, unit, deps::Stand::OriginalC);
+        let dependencies = deps::as_recorded(
+            ctx,
+            facts,
+            lookup,
+            unit,
+            deps::Stand::OriginalC,
+            validation
+                .as_ref()
+                .map_or(&[], |v| v.inputs.dependencies.as_slice()),
+        );
         let streams = grants::driver_grant(facts, unit) == grants::DriverGrant::Streams;
         test_program_state(
             ledger,

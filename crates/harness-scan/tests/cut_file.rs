@@ -458,3 +458,46 @@ fn what_cannot_be_cut_safely_is_refused() {
         assert!(said.contains(why), "{why}: {said}");
     }
 }
+
+/// A bug can be planted in each place of the file exactly once: in the part
+/// whose own code it stands in, never in what another part repeats.
+#[test]
+fn every_place_of_the_file_is_one_parts_own() {
+    let text = "typedef struct { int kept; } State;\n\
+         static int calls = 3;\n\
+         static const int table[] = { 1, 2, 3 };\n\
+         static int later(State *s, int x);\n\
+         static inline int twice(int x) { calls++; return 2 * x; }\n\
+         int first(State *s, int x)\n{\n    s->kept += table[x % 3];\n    \
+             return x > 5 ? later(s, x - 1) : twice(x);\n}\n\
+         static int later(State *s, int x)\n{\n    s->kept += 7 + table[0];\n    \
+             return x < 0 ? 0 : first(s, x - 5) + twice(x);\n}\n\
+         int last(int n) { return n / 4 + twice(n); }\n";
+    let whole = harness_scan::mutants("a.c", text.as_bytes()).expect("parsed");
+    let done = cut_all(text).expect("cut");
+    assert!(done.parts.len() >= 3);
+    let mut in_parts = Vec::new();
+    let mut held = 0;
+    for part in &done.parts {
+        let sites = harness_scan::mutants("a.c", &part.text).expect("parsed");
+        held += sites.len();
+        in_parts.extend(
+            sites
+                .into_iter()
+                .filter(|m| {
+                    part.own
+                        .iter()
+                        .any(|own| own.start <= m.start && m.end <= own.end)
+                })
+                .map(|m| (m.function, m.operator, m.replacement)),
+        );
+    }
+    assert!(held > in_parts.len(), "something is repeated");
+    let mut whole: Vec<_> = whole
+        .into_iter()
+        .map(|m| (m.function, m.operator, m.replacement))
+        .collect();
+    whole.sort();
+    in_parts.sort();
+    assert_eq!(in_parts, whole);
+}

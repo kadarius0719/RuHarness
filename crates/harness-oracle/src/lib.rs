@@ -83,6 +83,7 @@ mod boundary_run;
 mod build_to;
 mod capabilities;
 mod confine;
+mod cut;
 mod deps;
 mod diff_lines;
 mod doctor;
@@ -121,6 +122,7 @@ mod validate;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
+pub use cut::{keep_cuts, CutsKept};
 pub use diff_lines::source_line_shown;
 pub use doctor::{
     check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
@@ -390,10 +392,23 @@ pub(crate) enum Layout {
 pub(crate) struct Listed {
     /// Its path as `harness.toml` lists it (project-relative).
     pub rel: String,
-    /// Canonical, inside the root, never under `migration/`.
+    /// Canonical, inside the root; never under `migration/`, but for a part
+    /// the harness cut a larger file into.
     pub path: PathBuf,
     /// Its include folders, canonical, in order.
     pub includes: Vec<PathBuf>,
+    /// For a part ([`harness_core::cut`]): what it was cut from.
+    pub part: Option<ListedPart>,
+}
+
+/// What a listed file that is a part of a larger one adds.
+#[derive(Debug)]
+pub(crate) struct ListedPart {
+    /// The original's folder (canonical): the first its quoted includes
+    /// search, as the original's do.
+    pub folder: PathBuf,
+    /// The byte ranges of its text that are its own.
+    pub own: Vec<[usize; 2]>,
 }
 
 /// One configuration flag, resolved: a path flag keeps its prefix (`-I`,
@@ -462,6 +477,11 @@ impl Base {
             .canonicalize()
             .map_err(|e| Error::io(&target.root, e))?;
         let ledger = Ledger::of_under(target, root.clone()).dir();
+        // Nothing is built, and no question asked, from parts that may no
+        // longer be the program's.
+        if let Some(why) = harness_core::cut::out_of_date(target)? {
+            return Err(Error::Invariant(why));
+        }
         let (layout, flags) = match &target.config.target.form {
             Form::Folder(folder) => {
                 let source_dir = inside(
@@ -494,7 +514,17 @@ impl Base {
                 let project = |what: &str, rel: &str| project_path(who, what, &root, &ledger, rel);
                 let mut files = Vec::with_capacity(list.files.len());
                 for file in &list.files {
-                    let path = project("listed file", &file.path)?;
+                    let (path, part) = match &file.part {
+                        None => (project("listed file", &file.path)?, None),
+                        // The harness's own file, held to its digest above.
+                        Some(part) => {
+                            let original = project("listed file", &part.original)?;
+                            let folder = original.parent().unwrap_or(&root).to_path_buf();
+                            let own = part.part.own.clone();
+                            let path = inside(who, "part", &root.join(&file.path), &ledger)?;
+                            (path, Some(ListedPart { folder, own }))
+                        }
+                    };
                     let mut includes = Vec::with_capacity(file.include_dirs.len());
                     for dir in &file.include_dirs {
                         includes.push(project("include folder", dir)?);
@@ -503,6 +533,7 @@ impl Base {
                         rel: file.path.clone(),
                         path,
                         includes,
+                        part,
                     });
                 }
                 let mut flags = Vec::with_capacity(list.configuration.flags.len());
@@ -531,6 +562,64 @@ impl Base {
             timeout,
             allowlist,
         })
+    }
+
+    /// What the project's C file `file` (canonical) is a part of, when the
+    /// harness cut it from a larger one.
+    pub(crate) fn part(&self, file: &Path) -> Option<&ListedPart> {
+        match &self.layout {
+            Layout::Folder { .. } => None,
+            Layout::FileList { files } => files
+                .iter()
+                .find(|l| l.path == file)
+                .and_then(|l| l.part.as_ref()),
+        }
+    }
+
+    /// The file to hand the compiler when its answer is read by file and
+    /// line: `file` itself, or, for a part, a copy in `dir` whose `#line`
+    /// directives are left empty. They make an `assert` say what it said in
+    /// the original, and the compiler name the original where the part is
+    /// asked about. [`Base::read_back`] gives the part its name again.
+    pub(crate) fn to_ask(&self, file: &Path, dir: &Path) -> Result<PathBuf, Error> {
+        if self.part(file).is_none() {
+            return Ok(file.to_path_buf());
+        }
+        let bytes = std::fs::read(file).map_err(|e| Error::io(file, e))?;
+        let mut text = Vec::with_capacity(bytes.len());
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            if line.starts_with(b"#line ") {
+                text.push(b'\n');
+            } else {
+                text.extend_from_slice(line);
+            }
+        }
+        let name = file
+            .file_name()
+            .ok_or_else(|| Error::Invariant(format!("{} has no file name", file.display())))?;
+        let copy = dir.join(name);
+        write_file(&copy, &text)?;
+        Ok(copy)
+    }
+
+    /// What the compiler printed of `asked` ([`Base::to_ask`]), as said of
+    /// `file`.
+    pub(crate) fn read_back(
+        &self,
+        printed: Vec<u8>,
+        asked: &Path,
+        file: &Path,
+    ) -> Result<Vec<u8>, Error> {
+        if asked == file {
+            return Ok(printed);
+        }
+        let text = String::from_utf8_lossy(&printed);
+        Ok(text
+            .replace(
+                &format!("\"{}\"", path_str(asked)?),
+                &format!("\"{}\"", path_str(file)?),
+            )
+            .into_bytes())
     }
 
     /// The folder form's canonical source dir; `None` for a file list.
@@ -605,7 +694,7 @@ impl Base {
             )),
             Layout::FileList { files } => match files.iter().find(|l| l.path == file) {
                 Some(listed) => Ok(FileArgs {
-                    quote_first: None,
+                    quote_first: listed.part.as_ref().map(|p| p.folder.clone()),
                     flags: self.flags()?,
                     includes: listed.includes.clone(),
                 }),
@@ -737,8 +826,10 @@ pub(crate) fn driver_folders(target: &TargetContext, facts: &Facts, unit: &Unit)
         }
     };
     for c in unit.files.iter().filter(|f| f.ends_with(".c")) {
-        push(parent(c));
-        if let Some(listed) = files.iter().find(|f| clean_rel(&f.path) == clean_rel(c)) {
+        let listed = files.iter().find(|f| clean_rel(&f.path) == clean_rel(c));
+        let part = listed.and_then(|f| f.part.as_deref());
+        push(parent(part.map_or(c.as_str(), |p| p.original.as_str())));
+        if let Some(listed) = listed {
             for dir in &listed.include_dirs {
                 push(dir.clone());
             }

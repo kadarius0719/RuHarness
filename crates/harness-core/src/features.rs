@@ -902,13 +902,31 @@ fn shown_form(path: &str) -> String {
     }
 }
 
+/// A file the harness cut into parts ([`crate::cut`]) counts as itself, its
+/// parts as nothing: they are the same program, so what was checked on the
+/// program before the cut was checked on this one.
 fn digest_of(
     config: &TargetConfig,
     files: &[(String, Option<String>)],
     resolver: Option<&crate::sources::Resolver>,
 ) -> String {
+    let parts: Vec<&crate::cut::PartOf> = config
+        .target
+        .files()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|f| f.part.as_deref())
+        .collect();
+    let part = |path: &str| parts.iter().find(|p| p.part.path == path);
+    // The path to count a listed file under: `None` for every part after
+    // the first.
+    let counted = |path: &str| match part(path) {
+        None => Some(path.to_string()),
+        Some(p) => (p.number == 1).then(|| p.original.clone()),
+    };
     let mut pairs: Vec<(&str, &str)> = files
         .iter()
+        .filter(|(path, _)| part(path).is_none())
         .map(|(path, h)| (path.as_str(), h.as_deref().unwrap_or("missing")))
         .collect();
     pairs.sort();
@@ -927,11 +945,11 @@ fn digest_of(
                 Some(r) => (
                     r.listed()
                         .iter()
-                        .map(|f| {
-                            serde_json::json!({
-                                "path": shown_form(&f.path),
+                        .filter_map(|f| {
+                            Some(serde_json::json!({
+                                "path": shown_form(&counted(&f.path)?),
                                 "include_dirs": f.include_dirs.iter().map(|d| shown_form(d)).collect::<Vec<_>>(),
-                            })
+                            }))
                         })
                         .collect(),
                     r.resolved_flags(&list.configuration.flags),
@@ -939,11 +957,11 @@ fn digest_of(
                 None => (
                     list.files
                         .iter()
-                        .map(|f| {
-                            serde_json::json!({
-                                "path": lexical_form(&f.path),
+                        .filter_map(|f| {
+                            Some(serde_json::json!({
+                                "path": lexical_form(&counted(&f.path)?),
                                 "include_dirs": f.include_dirs.iter().map(|d| lexical_form(d)).collect::<Vec<_>>(),
-                            })
+                            }))
                         })
                         .collect(),
                     list.configuration
@@ -1693,7 +1711,7 @@ pub struct FeaturesNow {
     /// Every accepted piece's Rust, as (unit id, crate digest), in the
     /// plan's execution order ([`accepted_rust`]): what the program as it
     /// stands links in place of their C. A verdict's `program` folds in
-    /// all of them but its own unit's ([`FeaturesNow::program_for`]).
+    /// all of them but its own unit's, by id ([`FeaturesNow::program_for`]).
     pub accepted: Vec<(String, String)>,
 }
 
@@ -1726,8 +1744,18 @@ pub fn accepted_rust(ctx: &crate::config::TargetContext) -> Vec<(String, String)
 /// makes the other pieces' features behind. `base` itself when no other
 /// piece is accepted (a verdict made before then keeps its bytes) or when
 /// it is [`STALE_PROGRAM`]. The unit's own Rust is its verdict's
-/// `rust_crate`.
+/// `rust_crate`. The pieces are folded in by id: the plan's own order moves
+/// when a file is cut or a dependency changes, and that is no change of the
+/// program.
 pub fn program_as_it_stands(base: &str, accepted: &[(String, String)], unit: &str) -> String {
+    let mut by_id = accepted.to_vec();
+    by_id.sort();
+    folded(base, &by_id, unit)
+}
+
+/// `base` with the Rust of every piece of `accepted` but `unit` folded in,
+/// in the order given.
+fn folded(base: &str, accepted: &[(String, String)], unit: &str) -> String {
     let others: Vec<&(String, String)> = accepted.iter().filter(|(id, _)| id != unit).collect();
     if others.is_empty() || base == STALE_PROGRAM {
         return base.to_string();
@@ -1766,6 +1794,19 @@ impl FeaturesNow {
         program_as_it_stands(&self.program, &self.accepted, unit)
     }
 
+    /// The program digest to compare with the one a verdict of `unit`
+    /// recorded: `recorded` itself when it is today's program as verdicts
+    /// before 2026-12-21 wrote it, with the pieces in the plan's order, and
+    /// [`FeaturesNow::program_for`] otherwise. So those verdicts stay
+    /// current until the program, or the plan's order, changes.
+    pub fn program_against(&self, unit: &str, recorded: &str) -> String {
+        if folded(&self.program, &self.accepted, unit) == recorded {
+            recorded.to_string()
+        } else {
+            self.program_for(unit)
+        }
+    }
+
     /// How a verdict of `unit` with `inputs` covers the features as they
     /// are now.
     pub fn coverage(&self, unit: &str, inputs: &crate::verdict::VerdictInputs) -> Coverage {
@@ -1777,7 +1818,8 @@ impl FeaturesNow {
         } else if inputs.features != self.features {
             reasons.push("changed");
         }
-        if !inputs.features.is_empty() && !same_program(&inputs.program, &self.program_for(unit)) {
+        let program = self.program_against(unit, &inputs.program);
+        if !inputs.features.is_empty() && !same_program(&inputs.program, &program) {
             reasons.push("program");
         }
         if !inputs.features_skipped.is_empty() {
@@ -3039,6 +3081,44 @@ args = ["-h"]
         );
         assert_eq!(
             now(changed).coverage("u-encode", &inputs),
+            Coverage::Behind(vec!["program".into()])
+        );
+    }
+
+    /// Cutting a file (or any new dependency) moves the pieces' order in
+    /// the plan; the program is the same one. A verdict written when the
+    /// order was part of the digest stays current while that order stands.
+    #[test]
+    fn the_order_of_the_accepted_pieces_is_no_part_of_the_program() {
+        use crate::verdict::VerdictInputs;
+        let piece = |id: &str| (id.to_string(), format!("blake3:{id}"));
+        let (ab, ba) = ([piece("u-a"), piece("u-b")], [piece("u-b"), piece("u-a")]);
+        assert_eq!(
+            program_as_it_stands("blake3:p", &ab, "u-c"),
+            program_as_it_stands("blake3:p", &ba, "u-c")
+        );
+        let coverage = |accepted: &[(String, String)], recorded: String| {
+            FeaturesNow {
+                features: "blake3:f".into(),
+                program: "blake3:p".into(),
+                accepted: accepted.to_vec(),
+            }
+            .coverage(
+                "u-c",
+                &VerdictInputs {
+                    features: "blake3:f".into(),
+                    program: recorded,
+                    ..VerdictInputs::default()
+                },
+            )
+        };
+        let sorted = program_as_it_stands("blake3:p", &ab, "u-c");
+        assert_eq!(coverage(&ab, sorted.clone()), Coverage::Current);
+        assert_eq!(coverage(&ba, sorted), Coverage::Current);
+        let older = folded("blake3:p", &ba, "u-c");
+        assert_eq!(coverage(&ba, older.clone()), Coverage::Current);
+        assert_eq!(
+            coverage(&ab, older),
             Coverage::Behind(vec!["program".into()])
         );
     }

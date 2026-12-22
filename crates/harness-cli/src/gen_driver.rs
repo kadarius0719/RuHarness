@@ -139,6 +139,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     // A piece that stays C needs no test program: refused before any
     // request, as migrate refuses it.
     crate::cannot_move_first(&facts, unit)?;
+    crate::parts_are_current(&ctx)?;
     let closure = facts.include_closure(&unit.files);
     if hash::file_set_hash_on_disk(&ctx.root, &closure)? != unit.source_hash {
         return Err(harness_core::Error::Stale {
@@ -631,15 +632,17 @@ impl Piece {
         unit: &harness_core::Unit,
     ) -> Result<impl Fn(&DriverValidation) -> bool + '_> {
         let driver = hash::file_hash(&self.ledger.driver_path(&unit.id))?;
-        let dependencies = harness_core::deps::now_or_none(
-            &self.ctx,
-            &self.facts,
-            unit,
-            harness_core::deps::Stand::OriginalC,
-        );
         let streams = harness_core::grants::driver_grant(&self.facts, unit)
             == harness_core::grants::DriverGrant::Streams;
+        let unit = unit.clone();
         Ok(move |v: &DriverValidation| {
+            let dependencies = harness_core::deps::as_recorded_or_none(
+                &self.ctx,
+                &self.facts,
+                &unit,
+                harness_core::deps::Stand::OriginalC,
+                &v.inputs.dependencies,
+            );
             v.is_fresh(&self.unit_source, &driver, dependencies.as_deref(), streams)
         })
     }

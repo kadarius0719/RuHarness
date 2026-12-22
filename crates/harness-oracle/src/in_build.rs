@@ -60,10 +60,12 @@ fn of_file(
 ) -> Result<Option<InBuild>, Error> {
     let args = base.file_args(c)?;
     let as_read = dir.join(format!("{n}-read.i"));
-    if compile(runner, &args, &["-E", "-dD"], &as_read, c)?.is_err() {
+    let asked = base.to_ask(c, dir)?;
+    if compile(runner, &args, &["-E", "-dD"], &as_read, &asked)?.is_err() {
         return Ok(None);
     }
     let bytes = std::fs::read(&as_read).map_err(|e| Error::io(&as_read, e))?;
+    let bytes = base.read_back(bytes, &asked, c)?;
     let text = String::from_utf8_lossy(&bytes);
     let Some(read) = harness_scan::in_build::read(&text, crate::path_str(c)?) else {
         return Ok(None);

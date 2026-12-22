@@ -259,6 +259,7 @@ fn reconcile_preserves_human_state() {
         uses_functions: vec![],
         built_calls: vec![],
         cut: None,
+        cut_from: None,
         source_hash: "blake3:v1".into(),
     }];
     plan::reconcile(&path, "demo", &computed).unwrap();
@@ -293,6 +294,7 @@ fn reconcile_preserves_human_state() {
         uses_functions: vec![],
         built_calls: vec![],
         cut: None,
+        cut_from: None,
         source_hash: "blake3:bb".into(),
     });
     let changes = plan::reconcile(&path, "demo", &computed).unwrap();
@@ -364,6 +366,7 @@ fn lz4hc_unit() -> ComputedUnit {
         uses_functions: vec![],
         built_calls: vec![],
         cut: None,
+        cut_from: None,
         source_hash: "blake3:v1".into(),
     }
 }
@@ -559,6 +562,7 @@ fn adopt_existing_ids_matches_by_file_overlap() {
             uses_functions: vec![],
             built_calls: vec![],
             cut: None,
+            cut_from: None,
             source_hash: "blake3:x".into(),
         },
         ComputedUnit {
@@ -577,6 +581,7 @@ fn adopt_existing_ids_matches_by_file_overlap() {
             uses_functions: vec![],
             built_calls: vec![],
             cut: None,
+            cut_from: None,
             source_hash: "blake3:y".into(),
         },
     ];
@@ -654,6 +659,7 @@ fn split_cycle_keeps_both_units() {
             uses_functions: vec![],
             built_calls: vec![],
             cut: None,
+            cut_from: None,
             source_hash: "blake3:b".into(),
         },
         ComputedUnit {
@@ -672,6 +678,7 @@ fn split_cycle_keeps_both_units() {
             uses_functions: vec![],
             built_calls: vec![],
             cut: None,
+            cut_from: None,
             source_hash: "blake3:a".into(),
         },
     ];
@@ -779,6 +786,7 @@ fn reconcile_rejects_duplicate_computed_ids() {
         uses_functions: vec![],
         built_calls: vec![],
         cut: None,
+        cut_from: None,
         source_hash: "blake3:x".into(),
     };
     let err = plan::reconcile(&path, "demo", &[cu.clone(), cu]).unwrap_err();

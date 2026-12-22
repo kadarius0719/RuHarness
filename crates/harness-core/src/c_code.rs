@@ -100,13 +100,13 @@ fn walk(src: &[u8], tokens: &[Token], mut each: impl FnMut(usize, &Place)) -> Pl
             continue;
         }
         match directive_word(&src[token.span.clone()]) {
-            b"if" | b"ifdef" | b"ifndef" => groups.push(at.clone()),
-            b"else" | b"elif" | b"elifdef" | b"elifndef" => {
+            "if" | "ifdef" | "ifndef" => groups.push(at.clone()),
+            "else" | "elif" | "elifdef" | "elifndef" => {
                 if let Some(open) = groups.last() {
                     at = open.clone();
                 }
             }
-            b"endif" => {
+            "endif" => {
                 groups.pop();
             }
             _ => {}
@@ -221,7 +221,7 @@ impl Place {
 
 /// What a token is, as far as this reader tells them apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     /// A name or a keyword.
     Word,
     /// A number, whole or not.
@@ -240,9 +240,11 @@ enum Kind {
 
 /// One token of the text.
 #[derive(Debug, Clone)]
-struct Token {
-    kind: Kind,
-    span: Range<usize>,
+pub struct Token {
+    /// What it is.
+    pub kind: Kind,
+    /// Its bytes.
+    pub span: Range<usize>,
 }
 
 /// The operators of more than one character, the longest first.
@@ -251,8 +253,10 @@ const LONG_SIGNS: [&[u8]; 22] = [
     b"||", b"+=", b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=",
 ];
 
-/// `src` as tokens, comments and blanks left out.
-fn tokens(src: &[u8]) -> Vec<Token> {
+/// `src` as tokens, comments and blanks left out: the one reading of C text
+/// without a grammar, for this module and for the cutter
+/// (`harness_scan::cut_file`).
+pub fn tokens(src: &[u8]) -> Vec<Token> {
     let mut out = Vec::new();
     let mut i = 0;
     let mut line_start = true;
@@ -316,7 +320,7 @@ fn word_byte(b: u8) -> bool {
 }
 
 /// The length of the line splice `rest` starts with, if it is one.
-fn splice(rest: &[u8]) -> Option<usize> {
+pub fn splice(rest: &[u8]) -> Option<usize> {
     if rest.starts_with(b"\\\n") {
         Some(2)
     } else if rest.starts_with(b"\\\r\n") {
@@ -394,17 +398,22 @@ fn directive(rest: &[u8]) -> usize {
 }
 
 /// The word that names a directive (`ifdef`), empty for a bare `#`.
-fn directive_word(text: &[u8]) -> &[u8] {
-    let after = text
-        .strip_prefix(b"#")
-        .or_else(|| text.strip_prefix(b"%:"))
-        .unwrap_or(text)
-        .trim_ascii_start();
+pub fn directive_word(text: &[u8]) -> &str {
+    let after = after_mark(text);
     let end = after
         .iter()
         .position(|b| !b.is_ascii_alphabetic())
         .unwrap_or(after.len());
-    &after[..end]
+    std::str::from_utf8(&after[..end]).unwrap_or("")
+}
+
+/// What follows a directive's `#`.
+pub fn after_mark(directive: &[u8]) -> &[u8] {
+    directive
+        .strip_prefix(b"#")
+        .or_else(|| directive.strip_prefix(b"%:"))
+        .unwrap_or(directive)
+        .trim_ascii_start()
 }
 
 /// Whether token `i`, in a body, is something a bug could be planted in.

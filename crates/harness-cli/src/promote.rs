@@ -43,6 +43,7 @@ pub(crate) fn migrate_preconditions(
     unit: &Unit,
     what: &str,
 ) -> Result<()> {
+    crate::parts_are_current(ctx)?;
     let closure = facts.include_closure(&unit.files);
     let current = hash::file_set_hash_on_disk(&ctx.root, &closure)?;
     if current != unit.source_hash {

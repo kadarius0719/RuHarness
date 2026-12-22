@@ -89,10 +89,12 @@ fn of_file(
 ) -> Result<Option<Layouts>, Error> {
     let args = base.file_args(c)?;
     let as_read = dir.join(format!("{n}.i"));
-    if let Err(_refused) = compile(runner, &args, &["-E"], &as_read, c)? {
+    let asked = base.to_ask(c, dir)?;
+    if let Err(_refused) = compile(runner, &args, &["-E"], &as_read, &asked)? {
         return Ok(None);
     }
     let bytes = std::fs::read(&as_read).map_err(|e| Error::io(&as_read, e))?;
+    let bytes = base.read_back(bytes, &asked, c)?;
     let text = String::from_utf8_lossy(&bytes);
     let asked = wanted(&text, crate::path_str(c)?);
     if asked.is_empty() {

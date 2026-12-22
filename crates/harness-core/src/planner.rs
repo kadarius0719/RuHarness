@@ -60,13 +60,30 @@ pub fn compute_units_in(
             .cut_cycles_above_bytes()
             .map_err(Error::InvalidPlan)?,
         size_of: &size_of,
+        is_part: &|rel| crate::cut::part_at(ctx, rel).is_some(),
         units: existing.map(held_units).unwrap_or_default(),
     };
+    let mut units = compute_units_reading(ctx, facts, &cutting)?;
+    for unit in &mut units {
+        if let [file] = unit.files.as_slice() {
+            unit.cut_from = crate::cut::part_at(ctx, file).map(|p| p.original.clone());
+        }
+    }
+    Ok(units)
+}
+
+/// [`compute_units_in`] once it is known how a circle is cut: each unit's
+/// files read by the target's include rule.
+fn compute_units_reading(
+    ctx: &crate::TargetContext,
+    facts: &Facts,
+    cutting: &Cutting<'_>,
+) -> Result<Vec<ComputedUnit>, Error> {
     let Ok(Some(resolver)) = crate::sources::Resolver::of(ctx) else {
         return compute_units_with(
             facts,
             &mut |files| facts.include_closure(files),
-            Some(&cutting),
+            Some(cutting),
         );
     };
     let root = resolver.root().to_path_buf();
@@ -82,7 +99,7 @@ pub fn compute_units_in(
                     .clone()
             })
         },
-        Some(&cutting),
+        Some(cutting),
     )
 }
 
@@ -124,6 +141,9 @@ struct Cutting<'a> {
     /// A file's size in bytes, by its path in the facts; `None` when it
     /// cannot be told.
     size_of: &'a dyn Fn(&str) -> Option<u64>,
+    /// Whether a file is a part the harness cut a larger one into
+    /// ([`crate::cut`]).
+    is_part: &'a dyn Fn(&str) -> bool,
     /// The units the plan holds ([`held_units`]).
     units: Vec<Held<'a>>,
 }
@@ -146,6 +166,9 @@ impl Cutting<'_> {
     /// Each file is a piece of its own, but the files of a unit someone
     /// worked on stay together, and so do those of any unit when the limit
     /// alone would not cut the circle.
+    ///
+    /// The parts of a file cut because it was too large are always apart,
+    /// whatever the limit: made one piece, they would be that file again.
     fn cuts<'f>(&self, circle: &[&'f str]) -> Option<Parts<'f>> {
         if circle.len() < 2 {
             return None;
@@ -156,7 +179,8 @@ impl Cutting<'_> {
         let too_large = bytes.filter(|b| self.limit != 0 && *b > self.limit);
         let holder = |f: &str| self.units.iter().position(|u| u.files.contains(f));
         let holders: BTreeSet<usize> = circle.iter().filter_map(|f| holder(f)).collect();
-        if holders.len() < 2 {
+        let parts_of_a_file = circle.iter().any(|f| (self.is_part)(f));
+        if holders.len() < 2 && !parts_of_a_file {
             too_large?;
             let worked_on = self.units.iter().any(|u| {
                 u.worked_on && circle.iter().filter(|f| u.files.contains(*f)).count() >= 2
@@ -168,7 +192,9 @@ impl Cutting<'_> {
         let mut parts: Vec<Vec<&'f str>> = Vec::new();
         let mut part_of: BTreeMap<usize, usize> = BTreeMap::new();
         for f in circle {
-            let together = holder(f).filter(|u| too_large.is_none() || self.units[*u].worked_on);
+            let together = holder(f)
+                .filter(|_| !(self.is_part)(f))
+                .filter(|u| too_large.is_none() || self.units[*u].worked_on);
             match together.and_then(|u| part_of.get(&u)) {
                 Some(&part) => parts[part].push(f),
                 None => {
@@ -189,6 +215,7 @@ impl Cutting<'_> {
                     bytes,
                     limit: self.limit,
                 },
+                None if parts_of_a_file => CutReason::PartsOfAFile,
                 None => CutReason::AlreadyApart,
             },
         })
@@ -423,6 +450,7 @@ fn compute_units_with(
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
             cut: None,
+            cut_from: None,
             source_hash: hash::file_set_hash(&pairs),
         });
     }
@@ -872,6 +900,32 @@ pub struct Built {
     /// The names each file's object needs from elsewhere (its undefined
     /// symbols), weak references left out ([`keep_needed`]).
     pub needed: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// [`built_symbols`] for the target `ctx`: what the map says of a file the
+/// harness cut into parts is given to the parts instead, as the compiler
+/// said it of each when the cut was checked ([`crate::cut`]). A file the map
+/// did not hold (changed since, never compiled there) has its parts all the
+/// same: the cut was checked on the C as it was cut.
+pub fn built_symbols_in(ctx: &crate::TargetContext) -> Result<Option<Built>, String> {
+    let Some(mut built) = built_symbols(&ctx.root)? else {
+        return Ok(None);
+    };
+    for part in crate::cut::parts(ctx) {
+        built.functions.remove(&part.original);
+        built.variables.remove(&part.original);
+        built.needed.remove(&part.original);
+        let names = |names: &[String]| names.iter().cloned().collect();
+        let path = part.part.path.clone();
+        built
+            .functions
+            .insert(path.clone(), names(&part.part.defines));
+        built
+            .variables
+            .insert(path.clone(), names(&part.part.variables));
+        built.needed.insert(path, names(&part.part.needs));
+    }
+    Ok(Some(built))
 }
 
 /// [`built_functions`], with the variables each compiled file defines
@@ -1422,6 +1476,7 @@ mod tests {
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
             cut: None,
+            cut_from: None,
             source_hash: String::new(),
         }
     }
@@ -2391,6 +2446,7 @@ mod tests {
         let cutting = Cutting {
             limit,
             size_of: &|_| size,
+            is_part: &|_| false,
             units: worked_on
                 .iter()
                 .map(|files| Held {
@@ -2767,6 +2823,7 @@ mod tests {
         let cutting = Cutting {
             limit,
             size_of: &|_| Some(size),
+            is_part: &|_| false,
             units: held_units(&plan),
         };
         let mut units = compute_units_with(

@@ -143,6 +143,12 @@ pub struct Unit {
     /// when empty.
     #[serde(default)]
     pub cut_with: Vec<String>,
+    /// The file this unit's one C file is a part of, when that file was too
+    /// large for one question and the harness cut it ([`crate::cut`]). For
+    /// the person reading the plan: the parts themselves say it to the
+    /// harness. Absent when empty.
+    #[serde(default)]
+    pub cut_from: String,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -355,6 +361,12 @@ impl Plan {
                         u.id, id
                     )));
                 }
+            }
+            if !u.cut_from.is_empty() && !is_clean_relative_path(&u.cut_from) {
+                return Err(Error::InvalidPlan(format!(
+                    "unit `{}`: cut_from {:?} is not a clean relative path",
+                    u.id, u.cut_from
+                )));
             }
             for r in u.oracle_param_list("replaces") {
                 if !is_clean_relative_path(&r) {
@@ -598,6 +610,8 @@ pub struct ComputedUnit {
     pub built_calls: Vec<String>,
     /// The call circle this cluster was cut from; `None` for every other.
     pub cut: Option<CutCircle>,
+    /// The file its one file is a part of ([`Unit::cut_from`]).
+    pub cut_from: Option<String>,
     /// File-set hash of files + transitive includes.
     pub source_hash: String,
 }
@@ -626,6 +640,17 @@ pub enum CutReason {
     /// The limit would leave it one unit, but the plan already holds its
     /// files in several, and making them one would lose all but one.
     AlreadyApart,
+    /// Some of its files are parts of one file cut because it was too large
+    /// ([`crate::cut`]).
+    PartsOfAFile,
+}
+
+impl ComputedUnit {
+    /// Whether `file`, as a unit planned before names it, is this unit's
+    /// now: one of its files, or the larger file its own is a part of.
+    fn holds(&self, file: &str) -> bool {
+        self.files.iter().any(|f| f == file) || self.cut_from.as_deref() == Some(file)
+    }
 }
 
 fn str_array(values: &[String]) -> toml_edit::Value {
@@ -728,11 +753,15 @@ fn cut_circles(
             .filter(|c| c.id == cu.id || cut.with.contains(&c.id))
             .collect();
         said.extend(circle.iter().map(|c| c.id.as_str()));
-        let known = circle.iter().all(|c| {
+        // A piece that is a part of a file cut since has its own line, and
+        // makes the circle no other than it was.
+        let cut_file = circle.iter().any(|c| c.cut_from.is_some());
+        let known = circle.iter().filter(|c| c.cut_from.is_none()).all(|c| {
             let with = c.cut.as_ref().map_or(&[][..], |c| c.with.as_slice());
-            units
-                .iter()
-                .any(|t| str_in(t, "id") == c.id && list_in(t, "cut_with") == with)
+            units.iter().any(|t| {
+                let had = list_in(t, "cut_with");
+                str_in(t, "id") == c.id && (had == with || cut_file && !had.is_empty())
+            })
         });
         let ids: Vec<&str> = circle.iter().map(|c| c.id.as_str()).collect();
         let ids = ids.join(", ");
@@ -752,6 +781,8 @@ fn cut_circles(
             .collect();
         let before = before.join(", ");
         match cut.why {
+            CutReason::TooLarge { .. } | CutReason::AlreadyApart if known && cut_file => {}
+            CutReason::PartsOfAFile => {}
             CutReason::TooLarge { .. } if known => {}
             CutReason::TooLarge { bytes, limit } => {
                 let back = if before.is_empty() {
@@ -790,17 +821,24 @@ fn cut_circles(
         let files = list_in(t, "files");
         let holders: Vec<&ComputedUnit> = computed
             .iter()
-            .filter(|cu| cu.files.iter().any(|f| files.contains(f)))
+            .filter(|cu| files.iter().any(|f| cu.holds(f)))
             .collect();
         let replaced = str_in(t, "status") == UnitStatus::Pending.as_str()
             && !computed.iter().any(|cu| cu.id == id)
             && holders.len() >= 2
-            && holders.iter().all(|cu| cu.cut.is_some());
+            && holders
+                .iter()
+                .all(|cu| cu.cut.is_some() || cu.cut_from.is_some());
         if !replaced {
             at += 1;
             continue;
         }
-        let by: Vec<String> = holders.iter().map(|cu| cu.id.clone()).collect();
+        let mut by: Vec<String> = holders.iter().map(|cu| cu.id.clone()).collect();
+        if holders.iter().all(|cu| cu.cut_from.is_some()) {
+            // The parts of one file by number, 10 after 9: the pieces are
+            // computed in the order they can move in.
+            by.sort_by_key(|id| (id.len(), id.clone()));
+        }
         changes.push(format!(
             "unit {id}: replaced by {} (cut apart)",
             by.join(", ")
@@ -831,6 +869,12 @@ fn cut_circles(
 /// line for the whole circle ([`cut_circles`]); here a line says that the
 /// unit is no longer part of one.
 fn cut_with_field(t: &mut toml_edit::Table, cu: &ComputedUnit, changes: &mut Vec<String>) {
+    match &cu.cut_from {
+        Some(file) => t["cut_from"] = toml_edit::value(file.as_str()),
+        None => {
+            t.remove("cut_from");
+        }
+    }
     match &cu.cut {
         Some(cut) => t["cut_with"] = toml_edit::value(str_array(&cut.with)),
         None => {
@@ -1049,15 +1093,17 @@ fn blocked_with(t: &toml_edit::Table, note: &str) -> bool {
 fn set_aside_words(files: &[String], computed: &[ComputedUnit]) -> Option<String> {
     let holders: Vec<&ComputedUnit> = computed
         .iter()
-        .filter(|cu| cu.files.iter().any(|f| files.contains(f)))
+        .filter(|cu| files.iter().any(|f| cu.holds(f)))
         .collect();
     if holders.is_empty() {
         return None;
     }
     let ids: Vec<&str> = holders.iter().map(|cu| cu.id.as_str()).collect();
     let ids = ids.join(", ");
-    let held = |f: &String| holders.iter().any(|cu| cu.files.contains(f));
-    let why = if !files.iter().all(held) {
+    let held = |f: &String| holders.iter().any(|cu| cu.holds(f));
+    let why = if holders.iter().any(|cu| cu.cut_from.is_some()) {
+        format!("Its C was too large for one question and is cut into parts, now in {ids}")
+    } else if !files.iter().all(held) {
         format!("Some of its files are no longer in the facts; the others are now in {ids}")
     } else if holders.len() == 1 {
         format!("Its files are now part of {ids}")
@@ -1406,6 +1452,7 @@ mod tests {
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
             cut: None,
+            cut_from: None,
             source_hash: "blake3:00".into(),
         };
         let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
@@ -1470,6 +1517,7 @@ mod tests {
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
             cut: None,
+            cut_from: None,
             source_hash: "blake3:00".into(),
         };
         let other = ComputedUnit {
@@ -1570,6 +1618,7 @@ mod tests {
             uses_functions: Vec::new(),
             built_calls: Vec::new(),
             cut: None,
+            cut_from: None,
             source_hash: "blake3:00".into(),
         };
         let (old, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();

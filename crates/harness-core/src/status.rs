@@ -837,12 +837,13 @@ fn compute(
             }
             // The pieces it calls, as the program stands today: a callee
             // whose Rust was accepted since, or whose C or Rust changed.
-            let deps_now = crate::deps::now_or_none_in(
+            let deps_now = crate::deps::as_recorded(
                 ctx,
                 facts,
                 lookup,
                 unit,
                 crate::deps::Stand::AsItStands,
+                &v.inputs.dependencies,
             );
             if deps_now.as_deref() != Some(v.inputs.dependencies.as_slice()) {
                 stale.push("dependencies".into());

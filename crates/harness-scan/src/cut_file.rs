@@ -1,9 +1,6 @@
 //! Cutting one large C file into several C files that together are the same
 //! program, so that each can be moved to Rust as a piece of its own.
 //!
-//! A spike (2026-12-21): nothing in the plan, the questions or the judge
-//! uses it yet.
-//!
 //! zstd's `zstd_compress.c` is 8,404 lines. No model can be asked for its
 //! Rust in one question. The harness already moves files that call each other
 //! one at a time, so a file cut in C needs nothing new. [`cut`] makes the cut
@@ -36,6 +33,7 @@
 //! two of them ([`Decided::Copied`]). [`cut`] refuses what neither the text nor
 //! an object can settle ([`Refusal`]).
 
+use harness_core::c_code::{self, after_mark, directive_word, splice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
@@ -84,6 +82,12 @@ pub struct Part {
     pub repeated: Vec<String>,
     /// The bytes of those.
     pub repeated_bytes: usize,
+    /// Where in `text` the code this part answers for stands, in order: its
+    /// functions, the variables it defines, and what is repeated when it is
+    /// the first part that holds it. Every function and variable of the file
+    /// is in one part's ranges and in no other's, so a measure taken over the
+    /// ranges of every part counts nothing twice and leaves nothing out.
+    pub own: Vec<Range<usize>>,
 }
 
 /// One decision about a named thing of the file.
@@ -239,10 +243,9 @@ const ATTRIBUTES: [&str; 9] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Tokens. `harness_core::c_code` holds the same reading but keeps it to
-// itself; when this module is wired in, the two become one.
+// Tokens, as `harness_core::c_code` reads them.
 
-/// What a token is.
+/// What a token is to the cutter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Is {
     /// A name, a keyword or a number.
@@ -263,55 +266,20 @@ struct Token {
     at: Range<usize>,
 }
 
-/// The operators that must not be read as two.
-const LONG_SIGNS: [&[u8]; 6] = [b"==", b"!=", b"->", b"<=", b">=", b"&&"];
-
-/// `src` as tokens, blanks and comments left out.
+/// `src` as tokens, blanks and comments left out, and what stands under
+/// `#if 0` a part of that directive.
 fn tokens(src: &[u8]) -> Vec<Token> {
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
     let mut out: Vec<Token> = Vec::new();
-    let mut i = 0;
-    let mut line_start = true;
     // Under `#if 0`: how many groups are open inside it.
     let mut dead: Option<usize> = None;
-    while i < src.len() {
-        let rest = &src[i..];
-        let (is, len) = match rest[0] {
-            b'\n' => {
-                line_start = true;
-                i += 1;
-                continue;
-            }
-            b if b.is_ascii_whitespace() || b == 0x0b => {
-                i += 1;
-                continue;
-            }
-            b'\\' => {
-                i += splice(rest).unwrap_or(1);
-                continue;
-            }
-            b'/' if matches!(rest.get(1), Some(b'*' | b'/')) => {
-                i += comment(rest);
-                continue;
-            }
-            b'#' if line_start => (Is::Directive, directive(rest)),
-            b'"' => (Is::Text, quoted(rest)),
-            b'\'' => (Is::Sign, quoted(rest)),
-            b if word(b) => (
-                Is::Word,
-                rest.iter().position(|b| !word(*b)).unwrap_or(rest.len()),
-            ),
-            _ => (
-                Is::Sign,
-                LONG_SIGNS
-                    .iter()
-                    .find(|s| rest.starts_with(s))
-                    .map_or(1, |s| s.len()),
-            ),
+    for token in c_code::tokens(src) {
+        let at = token.span;
+        let is = match token.kind {
+            c_code::Kind::Word | c_code::Kind::Number => Is::Word,
+            c_code::Kind::Text => Is::Text,
+            c_code::Kind::Character | c_code::Kind::Star | c_code::Kind::Sign => Is::Sign,
+            c_code::Kind::Directive => Is::Directive,
         };
-        line_start = false;
-        let at = i..i + len;
-        i += len;
         if let Some(open) = &mut dead {
             let mut ends = false;
             if is == Is::Directive {
@@ -342,77 +310,10 @@ fn tokens(src: &[u8]) -> Vec<Token> {
     out
 }
 
-/// The length of the line splice `rest` starts with, if it is one.
-fn splice(rest: &[u8]) -> Option<usize> {
-    if rest.starts_with(b"\\\n") {
-        Some(2)
-    } else if rest.starts_with(b"\\\r\n") {
-        Some(3)
-    } else {
-        None
-    }
-}
-
-/// The length of the comment `rest` starts with, its line's end left out.
-fn comment(rest: &[u8]) -> usize {
-    if rest.starts_with(b"/*") {
-        return rest[2..]
-            .windows(2)
-            .position(|w| w == b"*/")
-            .map_or(rest.len(), |at| at + 4);
-    }
-    let mut i = 0;
-    while i < rest.len() && rest[i] != b'\n' {
-        i += splice(&rest[i..]).unwrap_or(1);
-    }
-    i.min(rest.len())
-}
-
-/// The length of the string or character `rest` starts with; one never closed
-/// ends with its line.
-fn quoted(rest: &[u8]) -> usize {
-    let mut i = 1;
-    while i < rest.len() && rest[i] != b'\n' {
-        if rest[i] == rest[0] {
-            return i + 1;
-        }
-        i += if rest[i] == b'\\' {
-            splice(&rest[i..]).unwrap_or(2)
-        } else {
-            1
-        };
-    }
-    i.min(rest.len())
-}
-
-/// The length of the directive `rest` starts with, past splices and comments.
-fn directive(rest: &[u8]) -> usize {
-    let mut i = 0;
-    while i < rest.len() && rest[i] != b'\n' {
-        let here = &rest[i..];
-        i += match here[0] {
-            b'/' if matches!(here.get(1), Some(b'*' | b'/')) => comment(here),
-            b'"' | b'\'' => quoted(here),
-            _ => splice(here).unwrap_or(1),
-        };
-    }
-    i.min(rest.len())
-}
-
-/// The word that names a directive (`ifdef`), empty for a bare `#`.
-fn directive_word(text: &[u8]) -> &str {
-    let after = text.strip_prefix(b"#").unwrap_or(text).trim_ascii_start();
-    let end = after
-        .iter()
-        .position(|b| !b.is_ascii_alphabetic())
-        .unwrap_or(after.len());
-    std::str::from_utf8(&after[..end]).unwrap_or("")
-}
-
 /// What follows a directive's word, to the end of its first line, a comment
 /// left out.
 fn directive_rest(text: &[u8]) -> &[u8] {
-    let after = text.strip_prefix(b"#").unwrap_or(text).trim_ascii_start();
+    let after = after_mark(text);
     let rest = &after[directive_word(text).len()..];
     let end = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
     let line = &rest[..end];
@@ -435,7 +336,7 @@ fn words_of(text: &[u8]) -> BTreeSet<String> {
                 out.insert(String::from_utf8_lossy(word).into_owned());
             }
             Is::Directive => {
-                let after = word.strip_prefix(b"#").unwrap_or(word);
+                let after = after_mark(word);
                 out.extend(words_of(after));
             }
             _ => {}
@@ -2054,7 +1955,7 @@ impl Planner<'_> {
         }
         let quoted = self.request.file.replace('\\', "\\\\").replace('"', "\\\"");
         out.extend_from_slice(format!("#line 1 \"{quoted}\"\n").as_bytes());
-        source.write(&pieces, &mut out);
+        let written = source.write(&pieces, &mut out);
         for _ in 0..still_open {
             out.extend_from_slice(b"\n#endif");
         }
@@ -2066,6 +1967,7 @@ impl Planner<'_> {
             own_bytes: 0,
             repeated: Vec::new(),
             repeated_bytes: 0,
+            own: Vec::new(),
         };
         for i in 0..count {
             let item = &items[i];
@@ -2076,6 +1978,17 @@ impl Planner<'_> {
             } else if whole && self.is_repeated(i) {
                 part.repeated.extend(item.names.iter().cloned());
                 part.repeated_bytes += self.bytes(i);
+            }
+            let first = whole
+                && matches!(item.kind, Kind::Function | Kind::Variable)
+                && !(layout.part[i]..k)
+                    .any(|k| matches!(self.act(layout, k, i), Act::Whole | Act::Public));
+            if first {
+                let from = pieces.partition_point(|p| p.token < item.at.start);
+                let to = pieces.partition_point(|p| p.token < item.at.end);
+                if from < to {
+                    part.own.push(written[from].start..written[to - 1].end);
+                }
             }
         }
         Ok(part)
@@ -2298,8 +2211,9 @@ impl Source<'_> {
     }
 
     /// Write `pieces` after what `out` holds, whose next line the compiler
-    /// takes for line 1.
-    fn write(&self, pieces: &[Piece], out: &mut Vec<u8>) {
+    /// takes for line 1. Where in `out` each stands.
+    fn write(&self, pieces: &[Piece], out: &mut Vec<u8>) -> Vec<Range<usize>> {
+        let mut at = Vec::with_capacity(pieces.len());
         let mut line = 1;
         let mut before: Option<usize> = None;
         let put = |out: &mut Vec<u8>, line: &mut usize, text: &[u8]| {
@@ -2347,6 +2261,7 @@ impl Source<'_> {
                 out.push(b' ');
             }
             let text = &self.src[token.at.clone()];
+            let start = out.len();
             match piece.put {
                 Put::Text => put(out, &mut line, text),
                 Put::Blank => {}
@@ -2359,7 +2274,9 @@ impl Source<'_> {
                     }
                 }
             }
+            at.push(start..out.len());
             before = Some(piece.token);
         }
+        at
     }
 }

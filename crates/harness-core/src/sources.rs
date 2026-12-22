@@ -208,6 +208,9 @@ pub struct Confine {
     root: PathBuf,
     ledger: PathBuf,
     pruned: Vec<PathBuf>,
+    /// The parts the harness cut larger files into (canonical): project C,
+    /// though they lie under the ledger ([`crate::cut`]).
+    parts: BTreeSet<PathBuf>,
 }
 
 /// One listed file of a file-list target, by the path a scan records it
@@ -219,12 +222,28 @@ pub struct ListedFile {
     pub path: String,
     /// Its include folders, in order.
     pub include_dirs: Vec<String>,
+    /// The file it is a part of, when the harness cut it from a larger one
+    /// ([`crate::cut`]).
+    pub cut_from: Option<String>,
 }
 
 impl Confine {
     /// The confinement of `ctx`; `Err` when the root cannot be resolved.
     pub fn new(ctx: &TargetContext) -> Result<Confine, Error> {
-        Confine::at(&ctx.root, &ctx.ledger)
+        Ok(Confine::at(&ctx.root, &ctx.ledger)?.with_parts(&ctx.config.target))
+    }
+
+    /// With the parts `target` lists: the only files under the ledger that
+    /// are project C.
+    fn with_parts(mut self, target: &TargetSection) -> Confine {
+        self.parts = target
+            .files()
+            .unwrap_or_default()
+            .iter()
+            .filter(|f| f.part.is_some())
+            .map(|f| self.root.join(&f.path))
+            .collect();
+        self
     }
 
     /// The confinement of the project at `root` whose ledger is `ledger`.
@@ -238,6 +257,7 @@ impl Confine {
             root: canon,
             ledger: ledger.to_path_buf(),
             pruned,
+            parts: BTreeSet::new(),
         })
     }
 
@@ -247,9 +267,10 @@ impl Confine {
     }
 
     /// Whether the canonical `path` lies inside the root and outside every
-    /// pruned folder.
+    /// pruned folder, or is a part the harness cut a listed file into.
     pub fn allows(&self, path: &Path) -> bool {
-        path.starts_with(&self.root) && !self.pruned.iter().any(|p| path.starts_with(p))
+        self.parts.contains(path)
+            || path.starts_with(&self.root) && !self.pruned.iter().any(|p| path.starts_with(p))
     }
 
     /// The canonical `path` relative to the root, `/`-joined (`""` for the
@@ -345,9 +366,28 @@ impl Confine {
         let mut out = Vec::with_capacity(files.len());
         for file in files {
             let shown = crate::text::safe_line(&file.path);
-            let path = self
-                .place(&file.path)
-                .map_err(|ledger| self.refusal(format!("the listed file `{shown}`"), ledger))?;
+            if let Some(part) = &file.part {
+                // Written by the harness, at the one path it gives it: no
+                // link stands in its place.
+                let at = self.root.join(&file.path);
+                if !at.canonicalize().is_ok_and(|real| real == at) {
+                    return Err(Error::parse(
+                        &at,
+                        format!(
+                            "part {} of {} is missing, or is not the file the harness wrote; run \
+                             `harness plan` to have it written again",
+                            part.number,
+                            crate::text::safe_line(&part.original)
+                        ),
+                    ));
+                }
+            }
+            let path = match &file.part {
+                Some(_) => file.path.clone(),
+                None => self
+                    .place(&file.path)
+                    .map_err(|ledger| self.refusal(format!("the listed file `{shown}`"), ledger))?,
+            };
             let mut include_dirs = Vec::with_capacity(file.include_dirs.len());
             for dir in &file.include_dirs {
                 include_dirs.push(self.place(dir).map_err(|ledger| {
@@ -360,7 +400,11 @@ impl Confine {
                     )
                 })?);
             }
-            out.push(ListedFile { path, include_dirs });
+            out.push(ListedFile {
+                path,
+                include_dirs,
+                cut_from: file.part.as_ref().map(|p| p.original.clone()),
+            });
         }
         Ok(Some(out))
     }
@@ -456,7 +500,7 @@ impl Resolver {
         ledger: &Path,
         target: &TargetSection,
     ) -> Result<Option<Resolver>, Error> {
-        let confine = Confine::at(root, ledger)?;
+        let confine = Confine::at(root, ledger)?.with_parts(target);
         let Some(listed) = confine.listed_in(target)? else {
             return Ok(None);
         };
@@ -549,9 +593,15 @@ impl Resolver {
     /// ([`Resolver::after_system`]). A `unit` that is not listed
     /// contributes no folders of its own. A folder `-isystem` names is
     /// left out of the `-I` folders and `unit`'s `include_dirs`: the
-    /// compiler searches it at its `-isystem` place only.
+    /// compiler searches it at its `-isystem` place only. A part of a larger
+    /// file ([`crate::cut`]) is compiled with the original's folder in the
+    /// place of its own, which holds nothing but parts.
     pub fn search_order(&self, unit: &str, including: &str, quoted: bool) -> Vec<String> {
-        let own = match including.rsplit_once('/') {
+        let own = match self
+            .cut_from(including)
+            .unwrap_or(including)
+            .rsplit_once('/')
+        {
             Some((dir, _)) => dir,
             None => "",
         };
@@ -570,6 +620,12 @@ impl Resolver {
         order.extend(unit_dirs.iter().filter(not_system).cloned());
         order.extend(self.isystem.iter().cloned());
         order
+    }
+
+    /// The file the listed file `path` is a part of, when it is one.
+    pub fn cut_from(&self, path: &str) -> Option<&str> {
+        let at = *self.listed_at.get(path)?;
+        self.listed[at].cut_from.as_deref()
     }
 
     /// The configuration's `-idirafter` folders, in order, root-relative:
@@ -685,6 +741,9 @@ impl Resolver {
                 }
             }
             out.extend(seen);
+            // A part is made from its original: an edit of that is an edit
+            // of this.
+            out.extend(self.cut_from(unit).map(str::to_string));
         }
         out.into_iter().collect()
     }
@@ -725,6 +784,19 @@ impl Resolver {
                 .entry(unit.path.clone())
                 .or_default()
                 .extend(self.forced.iter().cloned());
+            if let Some(original) = &unit.cut_from {
+                // The file a part is made from is read for its bytes alone:
+                // what it includes, its parts include.
+                program
+                    .files
+                    .entry(unit.path.clone())
+                    .or_default()
+                    .insert(original.clone());
+                program.files.entry(original.clone()).or_default();
+                names
+                    .entry(original.clone())
+                    .or_insert_with(|| names_of(original));
+            }
             // Popped from the end: the listed file's `-include` files first.
             let mut queue: Vec<String> = vec![unit.path.clone()];
             queue.extend(self.forced.iter().rev().cloned());

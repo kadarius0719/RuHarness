@@ -492,19 +492,78 @@ pub fn now_in(
     }
     Ok(transitive_in(lookup, unit)?
         .into_iter()
-        .map(|dep| match (stand, lookup.linked_crate(&ledger, dep)) {
-            (Stand::AsItStands, Some(dir)) => Dependency {
-                unit: dep.id.clone(),
-                kind: DependencyKind::Rust,
-                digest: lookup.rust_digest(ctx, &dir),
-            },
-            _ => Dependency {
-                unit: dep.id.clone(),
-                kind: DependencyKind::C,
-                digest: lookup.c_digest(ctx, facts, dep),
-            },
-        })
+        .map(|dep| one_now(ctx, facts, lookup, &ledger, dep, stand))
         .collect())
+}
+
+/// One piece as `stand` links it today.
+fn one_now(
+    ctx: &TargetContext,
+    facts: &Facts,
+    lookup: &Lookup<'_>,
+    ledger: &Ledger,
+    dep: &Unit,
+    stand: Stand,
+) -> Dependency {
+    match (stand, lookup.linked_crate(ledger, dep)) {
+        (Stand::AsItStands, Some(dir)) => Dependency {
+            unit: dep.id.clone(),
+            kind: DependencyKind::Rust,
+            digest: lookup.rust_digest(ctx, &dir),
+        },
+        _ => Dependency {
+            unit: dep.id.clone(),
+            kind: DependencyKind::C,
+            digest: lookup.c_digest(ctx, facts, dep),
+        },
+    }
+}
+
+/// [`as_recorded`] for a caller that holds no plan, read as
+/// [`now_or_none`] reads it.
+pub fn as_recorded_or_none(
+    ctx: &TargetContext,
+    facts: &Facts,
+    unit: &Unit,
+    stand: Stand,
+    recorded: &[Dependency],
+) -> Option<Vec<Dependency>> {
+    match plan_for(&Ledger::of(ctx), unit) {
+        Ok(None) => Some(Vec::new()),
+        Ok(Some(plan)) => as_recorded(ctx, facts, &Lookup::new(&plan), unit, stand, recorded),
+        Err(_) => None,
+    }
+}
+
+/// Today's list ([`now_or_none_in`]) to hold a recorded one against: the
+/// recorded one itself when all that changed is that a file it was linked
+/// with whole was cut into parts since ([`crate::cut`]). The parts were
+/// proven to be the same program as the file, so what was judged with the
+/// file was judged with its parts.
+pub fn as_recorded(
+    ctx: &TargetContext,
+    facts: &Facts,
+    lookup: &Lookup<'_>,
+    unit: &Unit,
+    stand: Stand,
+    recorded: &[Dependency],
+) -> Option<Vec<Dependency>> {
+    let now = now_or_none_in(ctx, facts, lookup, unit, stand)?;
+    if now == recorded || crate::cut::parts(ctx).next().is_none() {
+        return Some(now);
+    }
+    let Ok(cuts) = crate::cut::read(&ctx.ledger) else {
+        return Some(now);
+    };
+    let ledger = Ledger::of(ctx);
+    let digest_now = |id: &str| {
+        let dep = lookup.unit(id).ok()?;
+        Some(one_now(ctx, facts, lookup, &ledger, dep, stand))
+    };
+    if crate::cut::stands(&cuts, lookup.plan(), recorded, &now, &digest_now) {
+        return Some(recorded.to_vec());
+    }
+    Some(now)
 }
 
 /// [`now`] for a unit whose plan may not be readable: `None` when it cannot

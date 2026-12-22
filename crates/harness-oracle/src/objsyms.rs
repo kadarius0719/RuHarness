@@ -11,6 +11,8 @@ pub(crate) struct Defined {
     pub name: String,
     pub external: bool,
     pub function: bool,
+    /// A variable the program can change.
+    pub changeable: bool,
 }
 
 /// Every symbol `object` defines (in a section: not undefined, not common,
@@ -374,6 +376,7 @@ fn macho(b: &[u8]) -> Result<Symbols, String> {
             name,
             external: ty & N_EXT != 0,
             function: kind == Some(Kind::Function),
+            changeable: matches!(kind, Some(Kind::Data | Kind::Bss)),
         });
     }
     Ok(read)
@@ -427,6 +430,18 @@ fn elf(b: &[u8]) -> Result<Symbols, String> {
             "sections",
         )?,
         n => n as usize,
+    };
+    // The name of the section a plain index gives; `None` when it cannot be
+    // read, which leaves its symbols read by their flags alone.
+    let section_name = |index: u16| -> Option<&[u8]> {
+        if index >= SHN_LORESERVE || usize::from(index) >= shnum {
+            return None;
+        }
+        let table = section(usize::from(u16_at(b, 0x3e)?)).ok()?;
+        let table = usize::try_from(u64_at(b, table.checked_add(0x18)?)?).ok()?;
+        let name = u32_at(b, section(usize::from(index)).ok()?)? as usize;
+        let tail = b.get(table.checked_add(name)?..)?;
+        tail.get(..tail.iter().position(|c| *c == 0)?)
     };
     for i in 0..shnum {
         let s = section(i)?;
@@ -550,6 +565,11 @@ fn elf(b: &[u8]) -> Result<Symbols, String> {
             let function = matches!(kind, STT_FUNC | STT_GNU_IFUNC)
                 || (kind == STT_NOTYPE
                     && holder.is_some_and(|(_, flags)| flags & SHF_EXECINSTR != 0));
+            // A table of addresses the loader fills in (`.data.rel.ro`) is in a
+            // writable section, and the program cannot change it.
+            let changeable = !function
+                && holder.is_some_and(|(_, flags)| flags & SHF_WRITE != 0)
+                && !section_name(shndx).is_some_and(|n| n.starts_with(b".data.rel.ro"));
             let name = names.at(name as usize).ok_or_else(|| bad("names"))?;
             if binding != STB_LOCAL {
                 read.external.defines.push(Definition {
@@ -567,6 +587,7 @@ fn elf(b: &[u8]) -> Result<Symbols, String> {
                 name,
                 external: binding != STB_LOCAL,
                 function,
+                changeable,
             });
         }
         return Ok(read);
@@ -873,11 +894,13 @@ int odd(void) { return 4; }
                 name: "f".to_string(),
                 external: true,
                 function: true,
+                changeable: false,
             },
             Defined {
                 name: "d".to_string(),
                 external: false,
                 function: false,
+                changeable: false,
             },
         ];
         assert_eq!(defined(&elf_object(3, 0)), Ok(want.clone()));

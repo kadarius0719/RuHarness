@@ -462,6 +462,13 @@ pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
     if let Some(other) = taken.first() {
         return format!("its files now belong to {other}");
     }
+    if snapshot
+        .units
+        .iter()
+        .any(|o| !o.unit.cut_from.is_empty() && files.contains(&o.unit.cut_from))
+    {
+        return "its file was too large for one question and is cut into parts".into();
+    }
     let Some(facts) = &snapshot.facts else {
         return "the plan no longer makes it a piece".into();
     };

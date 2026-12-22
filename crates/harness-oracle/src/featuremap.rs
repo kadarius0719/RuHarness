@@ -234,7 +234,7 @@ fn map_inner(
         .iter()
         .map(|a| -> Result<FileArgs, Error> {
             Ok(FileArgs {
-                quote_first: None,
+                quote_first: a.quote_first.as_deref().map(to_mirror).transpose()?,
                 flags: copy_flags.clone(),
                 includes: a
                     .includes
@@ -1323,6 +1323,10 @@ fn write_mirror_files(
             .into_iter()
             .collect();
     copied.extend(listed);
+    let copied: std::collections::BTreeSet<String> =
+        harness_core::cut::without_originals(target, copied.into_iter().collect())
+            .into_iter()
+            .collect();
     if copied.len() > MIRROR_MAX_FILES {
         return Err(Error::Invariant(format!(
             "the listed files and their headers are more than {MIRROR_MAX_FILES} files; the \
@@ -1331,13 +1335,17 @@ fn write_mirror_files(
     }
     let mut paths: Vec<(String, PathBuf)> = Vec::with_capacity(copied.len());
     for rel in copied {
-        let path = project_path(
-            FEATURES_BUILD_DIR,
-            "a file the scratch copy holds",
-            &base.root,
-            &base.ledger,
-            &rel,
-        )?;
+        let part = files.iter().find(|l| l.rel == rel && l.part.is_some());
+        let path = match part {
+            Some(part) => part.path.clone(),
+            None => project_path(
+                FEATURES_BUILD_DIR,
+                "a file the scratch copy holds",
+                &base.root,
+                &base.ledger,
+                &rel,
+            )?,
+        };
         if path != base.root.join(&rel) {
             return Err(Error::Invariant(format!(
                 "{} is reached through a link: the features map copies each listed file and \
@@ -1499,6 +1507,7 @@ mod tests {
             name: name.to_string(),
             external,
             function,
+            changeable: !function,
         };
         assert!(defines_function(
             &[d("scale.isra.0", false, true)],

@@ -397,16 +397,24 @@ fn read_file_list(
         ));
     }
     notes.ambiguous = program.ambiguous;
+    // A file the harness cut into parts is recorded with its hash alone:
+    // its functions are its parts'.
+    let cut: BTreeSet<&str> = resolver
+        .listed()
+        .iter()
+        .filter_map(|f| f.cut_from.as_deref())
+        .collect();
     program
         .files
         .into_iter()
         .filter_map(|(rel, includes)| {
             let source = read.remove(&rel)?;
+            let parse = source.parse.filter(|_| !cut.contains(rel.as_str()));
             Some(Scanned {
                 rel,
                 hash: source.hash,
                 includes,
-                parse: source.parse,
+                parse,
             })
         })
         .collect()
@@ -3286,6 +3294,7 @@ mod tests {
                 list.files.push(TargetFile {
                     path: path.into(),
                     include_dirs: dirs.iter().map(|d| d.to_string()).collect(),
+                    part: None,
                 });
             }
             CFrontend

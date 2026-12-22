@@ -41,6 +41,7 @@ fn sources(root: &Path, files: &[(&str, &str)]) -> Vec<SourceFile> {
             SourceFile {
                 path: (*path).to_string(),
                 bytes: text.as_bytes().to_vec(),
+                part: None,
             }
         })
         .collect()

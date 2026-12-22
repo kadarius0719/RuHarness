@@ -1150,12 +1150,15 @@ fn unit_view(
     // planted bugs it caught.
     let validation =
         harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(&unit.id)).ok();
-    let dependencies = harness_core::deps::now_or_none_in(
+    let dependencies = harness_core::deps::as_recorded(
         ctx,
         facts,
         lookup,
         unit,
         harness_core::deps::Stand::OriginalC,
+        validation
+            .as_ref()
+            .map_or(&[], |v| v.inputs.dependencies.as_slice()),
     );
     let streams = harness_core::grants::driver_grant(facts, unit)
         == harness_core::grants::DriverGrant::Streams;

@@ -438,7 +438,10 @@ pub fn build(
         snapshot
             .features_now
             .as_ref()
-            .map(|n| n.program_for(&u.unit.id))
+            .map(|n| {
+                let recorded = u.verdict.as_ref().map(|v| v.inputs.program.as_str());
+                n.program_against(&u.unit.id, recorded.unwrap_or_default())
+            })
             .unwrap_or_default()
     };
     let target = &snapshot.target;
