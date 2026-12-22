@@ -80,10 +80,14 @@ impl NotJudged {
     }
 
     fn store(&self, dir: &Path) -> Result<(), Error> {
+        self.store_in(&dir.join(NOT_JUDGED_FILE))
+    }
+
+    fn store_in(&self, path: &Path) -> Result<(), Error> {
         let mut text = serde_json::to_string_pretty(self)
             .map_err(|e| Error::Invariant(format!("serialize {NOT_JUDGED_FILE}: {e}")))?;
         text.push('\n');
-        crate::ledger::write_atomic(&dir.join(NOT_JUDGED_FILE), text.as_bytes())
+        crate::ledger::write_atomic(path, text.as_bytes())
     }
 }
 
@@ -135,9 +139,31 @@ pub fn settle(
     Ok(())
 }
 
+/// The answer `answer` of the try recorded in `dir`, nobody's to judge any
+/// more: the try `by` took it over and judged it, or finished before it came
+/// to it. What was kept of it moves to the try's [`WITHDRAWN_DIR`]; where
+/// nothing was (its run was cut short while it judged), a note is written
+/// there, so that no command takes it over again.
+pub fn taken_over(dir: &Path, answer: &Answer, by: &str) -> Result<(), Error> {
+    let kept = NotJudged::of(dir).and_then(|n| n.answer);
+    match kept.as_ref() {
+        Some(kept) if kept == answer => return put_away(dir),
+        _ if put_away_answers(dir).contains(answer) => return Ok(()),
+        // The note in `dir` is of another answer, and stays there.
+        _ => {}
+    }
+    let note = NotJudged {
+        why: format!("try {by} took this answer over"),
+        answer: Some(answer.clone()),
+        ..NotJudged::default()
+    };
+    note.store_in(&free_name(dir, NOT_JUDGED_FILE)?)
+}
+
 /// The answers the try recorded in `dir` kept once and keeps no longer: the
-/// notes [`settle`] moved to its [`WITHDRAWN_DIR`].
-pub(crate) fn put_away_answers(dir: &Path) -> Vec<Answer> {
+/// notes [`settle`] moved to its [`WITHDRAWN_DIR`], and those of the answers
+/// another try took over ([`taken_over`]).
+pub fn put_away_answers(dir: &Path) -> Vec<Answer> {
     let name = NOT_JUDGED_FILE.trim_end_matches(".json");
     (std::fs::read_dir(dir.join(WITHDRAWN_DIR)).into_iter())
         .flat_map(|entries| entries.flatten().take(1024))
@@ -277,6 +303,13 @@ pub(crate) fn move_away(from: &Path) -> Result<(), Error> {
     if std::fs::symlink_metadata(from).is_err() {
         return Ok(());
     }
+    let to = free_name(dir, name)?;
+    std::fs::rename(from, &to).map_err(|e| Error::io(from, e))
+}
+
+/// The first free name for `name` in the `withdrawn/` of `dir`, which is
+/// made when it is not there.
+fn free_name(dir: &Path, name: &str) -> Result<PathBuf, Error> {
     let to_dir = dir.join(WITHDRAWN_DIR);
     std::fs::create_dir_all(&to_dir).map_err(|e| Error::io(&to_dir, e))?;
     let mut to = to_dir.join(name);
@@ -285,7 +318,7 @@ pub(crate) fn move_away(from: &Path) -> Result<(), Error> {
         to = to_dir.join(format!("{}-{number}.json", name.trim_end_matches(".json")));
         number += 1;
     }
-    std::fs::rename(from, &to).map_err(|e| Error::io(from, e))
+    Ok(to)
 }
 
 /// Whether a red verdict failed at the memory checker's checks alone, and

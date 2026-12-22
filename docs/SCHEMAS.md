@@ -1906,7 +1906,12 @@ program. `--retry` judges a kept answer first too, and so does `harness run`, wh
 `--retry` as soon as a piece has a finished attempt. **Once the answer is judged, green or red**,
 the file moves to the attempt's `withdrawn/not-judged.json` (`not-judged-2.json`, … when there is
 one), and so does the file of any other attempt of the piece that waited with the same `answer`;
-nothing reads it there.
+nothing asks for it from there. **An answer another attempt took over** (2026-12-22; it was given for
+another test program) is put away the same way in the attempt it was given to, with `why` saying
+which attempt took it: at once when that one judged it, and, when that one finished before it came
+to it (the first answer already passed), then. A run cut short while it judged left no file: one is
+written straight into `withdrawn/`. So no later command judges it again, with a connected model
+either.
 
 **The same for an answer that was only never judged** (2026-12-22): before a new first question is
 put, `migrate` and `gen-driver` also go on with a try of the same C and asker that stopped between

@@ -333,7 +333,7 @@ pub fn waiting_of(
             return true;
         }
         if w.not_judged.is_none() {
-            return w.request.is_some() || !judged_elsewhere(w, attempts);
+            return w.request.is_some() || !judged_elsewhere(w);
         }
         w.beyond = beyond(&w.record, driver_now);
         w.record.unit_source == c_now
@@ -379,18 +379,15 @@ pub fn finished_since(ledger: &Ledger, record: &AttemptRecord, others: &[Attempt
         })
 }
 
-/// Whether the answer `w` kept was judged by another try, which took it
-/// over (one for another test program), so that nothing waits here.
-fn judged_elsewhere(w: &WaitingTry, attempts: &[AttemptRecord]) -> bool {
+/// Whether another try took over an answer `w` had and did not judge itself
+/// ([`crate::not_judged::taken_over`]; one for another test program), so that
+/// nothing waits here.
+fn judged_elsewhere(w: &WaitingTry) -> bool {
     crate::not_judged::put_away_answers(&w.dir)
         .iter()
         .any(|answer| {
-            let has = |r: &AttemptRecord| {
-                r.turns.iter().any(|t| {
-                    t.request_key == answer.request && t.response_hash == answer.response_hash
-                })
-            };
-            !has(&w.record) && attempts.iter().any(|r| r.id != w.record.id && has(r))
+            !(w.record.turns.iter())
+                .any(|t| t.request_key == answer.request && t.response_hash == answer.response_hash)
         })
 }
 

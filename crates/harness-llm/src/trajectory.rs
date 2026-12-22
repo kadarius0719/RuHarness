@@ -1195,7 +1195,10 @@ impl<'a> Job<'a> {
                 carried.store(&work_dir)?;
             }
         }
-        let asked = going_on.map_or_else(Vec::new, |going_on| going_on.asked);
+        let (took_over, asked) = match going_on {
+            Some(GoingOn { of, asked }) => (Some(of).filter(|of| of.id != id), asked),
+            None => (None, Vec::new()),
+        };
         let max_turns = usize::try_from(params.max_repairs)
             .unwrap_or(usize::MAX)
             .saturating_add(1)
@@ -1210,6 +1213,7 @@ impl<'a> Job<'a> {
             max_turns,
         );
         run.asked = asked;
+        run.took_over = took_over;
         run.judged_before = std::cell::RefCell::new(judged_before);
         run.store(&record)?;
         let (wrote_candidate, verdict) = run.drive(&mut record, first)?;
@@ -1428,6 +1432,8 @@ impl<'a> Job<'a> {
             dir.push(&record.id);
         }
         let dir = dir.as_path();
+        let taken_over =
+            harness_core::not_judged::put_away_answers(&self.attempts_dir().join(&record.id));
         let entries = std::fs::read_dir(dir).ok()?;
         let mut found = Vec::new();
         for entry in entries.flatten() {
@@ -1448,7 +1454,9 @@ impl<'a> Job<'a> {
                 },
             };
             // A question whose answer was put aside waits for another one. A
-            // live try's folder is its own: what is there was paid for it.
+            // live try's folder is its own: what is there was paid for it,
+            // and another try that holds the same text asked for its own. One
+            // that took this very answer over said so beside this try.
             let was_judged = answer.as_ref().is_some_and(|a| {
                 let text = hash::bytes_hash(a.text.as_bytes());
                 let of = match self.params.provider.live {
@@ -1457,6 +1465,7 @@ impl<'a> Job<'a> {
                 };
                 (of.iter().flat_map(|r| &r.turns))
                     .any(|t| t.request_key == key && t.response_hash == text)
+                    || (taken_over.iter()).any(|a| a.request == key && a.response_hash == text)
             });
             if was_judged {
                 continue;
@@ -1577,6 +1586,7 @@ impl<'a> Job<'a> {
             record_traces,
             max_turns,
             asked: Vec::new(),
+            took_over: None,
             judged_before: std::cell::RefCell::new(Vec::new()),
             scrub: {
                 let mut scrub = scrub_list(
@@ -2636,6 +2646,9 @@ struct Run<'a> {
     /// in the record until it is judged again, so that a run cut short
     /// between two of them loses no answer.
     judged_before: std::cell::RefCell<Vec<Turn>>,
+    /// The try whose questions and answers [`Run::asked`] holds, where this
+    /// run judges them in another one.
+    took_over: Option<AttemptRecord>,
     /// Absolute paths replaced in quoted tool output ([`scrub_list`]).
     scrub: Vec<(String, String)>,
     /// The features this run judges under.
@@ -3020,6 +3033,7 @@ impl Run<'_> {
             if judged_now {
                 self.settle_kept(record)?;
             }
+            self.tell_the_try_taken_over(record)?;
             if outcome.is_some() {
                 return Ok((wrote_candidate, last_verdict));
             }
@@ -3323,6 +3337,36 @@ impl Run<'_> {
             &answer,
             record.outcome != IN_PROGRESS,
         )
+    }
+
+    /// The try whose answers this run judges in another one is told which of
+    /// them are nobody's to judge any more: those `record` has a turn of,
+    /// and, once `record` is finished, the later ones too, which it did not
+    /// come to. Else every later command would find them unjudged, and judge
+    /// them again.
+    fn tell_the_try_taken_over(&self, record: &AttemptRecord) -> Result<(), Error> {
+        let (None, Some(of)) = (self.verifying, &self.took_over) else {
+            return Ok(());
+        };
+        let from = harness_core::waiting::record_dir(self.job.ledger, of);
+        let done = match record.outcome == IN_PROGRESS {
+            true => record.turns.len(),
+            false => self.asked.len(),
+        };
+        for (question, response) in self.asked.iter().take(done) {
+            let Some(response) = response else { continue };
+            let answer = harness_core::not_judged::Answer {
+                request: TraceAdapter::request_key(question)?,
+                response_hash: hash::bytes_hash(response.text.as_bytes()),
+            };
+            let its_own = (of.turns.iter()).any(|t| {
+                t.request_key == answer.request && t.response_hash == answer.response_hash
+            });
+            if !its_own {
+                harness_core::not_judged::taken_over(&from, &answer, &record.id)?;
+            }
+        }
+        Ok(())
     }
 
     /// The error to return when the call of turn `index` failed.

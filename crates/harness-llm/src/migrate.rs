@@ -4121,7 +4121,8 @@ int add(int a, int b) { return a + b; }\n";
         verdicts: RefCell<VecDeque<Verdict>>,
         calls: RefCell<Vec<OracleCall>>,
         driver_outputs: Option<(Vec<u8>, Vec<u8>)>,
-        /// The next call finds that the C, not the Rust, is at fault.
+        /// The call after the last verdict finds that the C, not the Rust, is
+        /// at fault.
         not_judged: std::cell::Cell<bool>,
     }
 
@@ -4187,7 +4188,7 @@ int add(int a, int b) { return a + b; }\n";
                 std::fs::write(build.join("drv_c.out"), c_side).unwrap();
                 std::fs::write(build.join("drv_rs.out"), rust_side).unwrap();
             }
-            if self.not_judged.take() {
+            if self.verdicts.borrow().is_empty() && self.not_judged.take() {
                 return Err(Error::NotJudged {
                     unit: unit.id.clone(),
                     words: "the C alone prints otherwise".into(),
@@ -6368,6 +6369,90 @@ int add(int a, int b) { return a + b; }\n";
             harness_core::waiting::waiting_of(&ledger, &records, &[], now),
             []
         );
+    }
+
+    /// An answer another try took over is judged once with a connected model
+    /// too: when that try ends red, the next `--retry` asks the model. The
+    /// answer was kept, or its run was cut short while it judged.
+    #[test]
+    fn an_answer_taken_over_by_a_try_that_ended_red_is_not_judged_again() {
+        for kept in [true, false] {
+            let fx = fixture(&format!("taken-over-red-{kept}"));
+            let (provider, _) = scripted("anthropic", true, vec![good()]);
+            let judge = match kept {
+                true => cannot_judge(),
+                false => oracle(vec![]),
+            };
+            run_worded(&fx, &provider, &judge, 4096, false).unwrap_err();
+            let ledger = Ledger::new(fx.target.root.clone());
+            let driver = ledger.unit_dir(UNIT).join("driver.c");
+            std::fs::write(driver, "int main(void) { return 0; } /* mended */\n").unwrap();
+            // Judged by the test program in place, red; so is its repair.
+            let (provider, seen) = scripted("anthropic", true, vec![good_and("Again.")]);
+            let judge = oracle(vec![diff_failure(), diff_failure()]);
+            let red = run_worded(&fx, &provider, &judge, 4096, false).unwrap();
+            assert_eq!(red.record.outcome, "red");
+            assert_eq!(seen.borrow().len(), 1, "its repair");
+            // A fresh first answer, twice: nothing old is left to judge.
+            for sample in [2, 3] {
+                let (provider, seen) =
+                    scripted("anthropic", true, vec![reply("<blocked>x</blocked>")]);
+                let next = run_worded(&fx, &provider, &oracle(vec![]), 4096, true).unwrap();
+                assert_eq!(next.record.id, format!("{}.r{sample}", red.record.id));
+                assert_eq!(seen.borrow().len(), 1, "the model is asked");
+                assert!(!seen.borrow()[0].user.contains("\n[EVIDENCE]\n"));
+            }
+        }
+    }
+
+    /// The kept answer is the try's second, and under the new test program
+    /// the first already passes: the second is nobody's to judge any more,
+    /// and no later command begins with that try again.
+    #[test]
+    fn a_later_answer_a_finished_run_did_not_come_to_is_put_away() {
+        let fx = fixture("taken-over-early-green");
+        let other = reply(emit(LOGIC, &format!("{FFI}\n")));
+        let (provider, _) = scripted("anthropic", true, vec![good(), other]);
+        run_worded(&fx, &provider, &oracle(vec![diff_failure()]), 4096, false).unwrap_err();
+        let ledger = Ledger::new(fx.target.root.clone());
+        let old = attempts::load_unit_attempts(&ledger, UNIT)
+            .unwrap()
+            .remove(0);
+        assert_eq!(results(&old), [("translate", "oracle")]);
+        run_worded(
+            &fx,
+            &scripted("anthropic", true, vec![]).0,
+            &{
+                // Says no to the first, and can say nothing of the second.
+                let judge = oracle(vec![diff_failure()]);
+                judge.not_judged.set(true);
+                judge
+            },
+            4096,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(
+            harness_core::not_judged::kept(&ledger, UNIT).unwrap().len(),
+            1
+        );
+        let driver = ledger.unit_dir(UNIT).join("driver.c");
+        std::fs::write(driver, "int main(void) { return 0; } /* mended */\n").unwrap();
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        let done = run_worded(&fx, &provider, &oracle(vec![green()]), 4096, false).unwrap();
+        assert_eq!(results(&done.record), [("translate", "green")]);
+        assert!(seen.borrow().is_empty(), "no model is asked");
+        assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), []);
+        let (provider, seen) = scripted("anthropic", true, vec![reply("<blocked>x</blocked>")]);
+        run_worded(&fx, &provider, &oracle(vec![]), 4096, true).unwrap();
+        assert_eq!(seen.borrow().len(), 1, "the model is asked");
+        let records = attempts::load_unit_attempts(&ledger, UNIT).unwrap();
+        let now = (
+            done.record.unit_source.as_str(),
+            done.record.driver.as_str(),
+        );
+        let waits = harness_core::waiting::waiting_of(&ledger, &records, &[], now);
+        assert_eq!(waits, []);
     }
 
     /// Kept at a later turn: a check of the first answer that ends without a
