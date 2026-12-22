@@ -422,18 +422,19 @@ fn why_not(
         })
     };
     let anew = || format!("`{}` asks for a new one", cmd("--promote"));
-    let Some(record) = record else {
-        return record_gone(ledger, id, tool).or_else(|| {
-            of_other_inputs(
-                "the record of its check cannot be read".into(),
-                format!("`{}` makes it again", cmd("--measure-again")),
-                false,
-            )
-        });
-    };
     // One that failed by other rules for the memory checker says nothing of
     // today's, whether the piece's Rust is in use or not.
     let of_today = |v: &DriverValidation| now.describes(v) && now.held_to_the_checker(v);
+    let Some(record) = record else {
+        return record_gone(ledger, id, tool).or_else(|| {
+            let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
+            of_other_inputs(
+                "the record of its check cannot be read".into(),
+                crate::ruled_out::way_out(&cmd, not_passed_since),
+                not_passed_since,
+            )
+        });
+    };
     if !record.green {
         if let Some(l) = differs_with_the_checker(ledger, unit, now, record, &of_today, tool) {
             return Some(l);
@@ -650,7 +651,44 @@ mod tests {
         );
         good.store(&path).expect("stored");
         assert!(good.green && why(&now, Some(&good)).is_none());
-        assert!(why(&now, None).unwrap().contains("cannot be read"));
+        // What the words name comes first, for a piece still C as for one in
+        // Rust: the free measure, and a new test program only once that was
+        // made and did not pass.
+        let mut failed = good.clone();
+        failed.green = false;
+        let measure = ledger.driver_measure_path("u");
+        let other = Now {
+            dependencies: Some(vec![dep("u-a", "blake3:1"), dep("u-b", "blake3:other")]),
+            ..now.clone()
+        };
+        for (now, record, what) in [
+            (&now, None, "the record of its check cannot be read"),
+            (
+                &other,
+                Some(&good),
+                "the pieces it is linked with changed since it was checked: u-b",
+            ),
+        ] {
+            let of = || {
+                check(&ledger, &unit, now, record, None)
+                    .out_of_date
+                    .unwrap()
+            };
+            assert_eq!(
+                of().words(),
+                format!("{what}; measure it again: `harness gen-driver u --measure-again`")
+            );
+            assert_eq!(of().comes_first(false), First::Measure);
+            assert_eq!(of().comes_first(true), First::Measure);
+            failed.inputs.dependencies = now.dependencies.clone().unwrap();
+            failed.store(&measure).expect("stored");
+            assert!(of()
+                .way_out
+                .starts_with("measured again since, it did not pass"));
+            assert_eq!(of().comes_first(false), First::NewTestProgram);
+            assert_eq!(of().comes_first(true), First::Person);
+            std::fs::remove_file(&measure).unwrap();
+        }
         // No test program in place: nothing to say of its check.
         let none = Now {
             driver: String::new(),

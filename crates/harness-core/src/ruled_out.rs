@@ -233,8 +233,8 @@ pub struct Leaning {
     pub not_passed_since: bool,
     /// The record is not of the piece as it is (its C, its test program, the
     /// pieces it is linked with, today's rule for streams), did not pass, or
-    /// is gone: a piece still C goes on to a new test program by itself. One
-    /// that only rests on what no longer stands is measured first.
+    /// is gone: a piece still C goes on to a new test program by itself,
+    /// unless [`Leaning::way_out`] names a measure, which is made first.
     #[serde(skip)]
     pub of_other_inputs: bool,
 }
@@ -252,12 +252,15 @@ impl Leaning {
     }
 
     /// What comes first for a piece whose test program does not count, in
-    /// Rust or still C: the one answer of `run` and the cockpit.
+    /// Rust or still C: the one answer of `run` and the cockpit, and the one
+    /// the words name ([`Leaning::way_out`]). A measure asks no model, so it
+    /// is tried before a new test program; once it was made and did not pass,
+    /// the words name it no more.
     pub fn comes_first(&self, in_rust: bool) -> First {
-        if !in_rust && (self.not_passed_since || self.of_other_inputs) {
-            First::NewTestProgram
-        } else if self.measuring_clears() {
+        if self.measuring_clears() {
             First::Measure
+        } else if !in_rust && (self.not_passed_since || self.of_other_inputs) {
+            First::NewTestProgram
         } else {
             First::Person
         }
