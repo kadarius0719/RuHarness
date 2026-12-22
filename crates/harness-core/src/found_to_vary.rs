@@ -184,6 +184,17 @@ pub fn load(ledger: &Ledger, unit: &str) -> Result<Vec<Finding>, Error> {
     Ok(read(&ledger.found_to_vary_path(unit))?.1)
 }
 
+/// `e`, which kept the list of `unit` from being read, as every command says
+/// it: with the way out.
+pub(crate) fn unreadable(unit: &str, e: &Error) -> Error {
+    Error::Invariant(format!(
+        "whether {unit}'s test program was once found not to print the same on every run cannot \
+         be read, so nothing is judged by it and no model is asked: {}. Put that file back as it \
+         was (git)",
+        crate::text::safe_line(&e.to_string())
+    ))
+}
+
 /// The file's text and its lines.
 fn read(path: &Path) -> Result<(String, Vec<Finding>), Error> {
     match std::fs::symlink_metadata(path) {
@@ -215,7 +226,7 @@ fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
         return Ok(());
     }
     let path = ledger.found_to_vary_path(unit);
-    let (mut text, found) = read(&path)?;
+    let (mut text, found) = read(&path).map_err(|e| unreadable(unit, &e))?;
     if found.iter().any(|f| f.holds() && f.same_files(&new)) {
         return Ok(());
     }
@@ -265,18 +276,25 @@ pub fn add_judged(
 /// list). One that passed takes the note of a measure whose runs did not end
 /// away ([`crate::did_not_end`]). `seen_twice`: runs of it were cut off, and
 /// so they were in an earlier measure of the same files.
+///
+/// `Some`: one line for the person, that a record it took the place of could
+/// not be read, so that what it had found is lost. That stops nothing: a new
+/// measure is the way out of such a record.
 pub fn keep(
     ledger: &Ledger,
     unit: &str,
     check: &DriverValidation,
     counts: bool,
     seen_twice: bool,
-) -> Result<(), Error> {
+) -> Result<Option<String>, Error> {
     let record = ledger.driver_validation_path(unit);
     let newest = ledger.driver_measure_path(unit);
+    let mut lost = Vec::new();
     for path in [&record, &newest] {
-        if let Ok(old) = DriverValidation::load(path) {
-            add(ledger, unit, &old)?;
+        match DriverValidation::load(path) {
+            Ok(old) => add(ledger, unit, &old)?,
+            Err(e) if e.is_not_found() => {}
+            Err(e) => lost.push(crate::text::safe_line(&e.to_string())),
         }
     }
     if let Some(found) = Finding::of(check) {
@@ -296,7 +314,13 @@ pub fn keep(
     if check.green {
         crate::did_not_end::settle(ledger, unit)?;
     }
-    Ok(())
+    Ok((!lost.is_empty()).then(|| {
+        format!(
+            "what an earlier check had found of {unit}'s test program could not be read, and is \
+             not kept: {}",
+            lost.join("; ")
+        )
+    }))
 }
 
 #[cfg(test)]

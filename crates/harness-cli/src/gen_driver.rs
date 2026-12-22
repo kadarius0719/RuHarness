@@ -14,7 +14,7 @@
 use anyhow::{bail, Context, Result};
 use harness_core::did_not_end::Note;
 use harness_core::driver::DriverValidation;
-use harness_core::found_to_vary::{keep, Finding};
+use harness_core::found_to_vary::Finding;
 use harness_core::ledger::Ledger;
 use harness_core::plan::{self as plan_mod, OracleValue};
 use harness_core::test_program::{known_to_vary, Now};
@@ -1040,6 +1040,22 @@ fn unmeasured_words(unit: &str) -> String {
 fn tell_times(ledger: &Ledger, unit_id: &str, times: &harness_core::timings::RunTimes) {
     harness_core::timings::write(&ledger.build_dir(), unit_id, "gen-driver", times);
     crate::report::human_line(harness_core::timings::line("gen-driver", times));
+}
+
+/// [`harness_core::found_to_vary::keep`], what it could not read said.
+fn keep(
+    ledger: &Ledger,
+    unit_id: &str,
+    check: &DriverValidation,
+    counts: bool,
+    seen_twice: bool,
+) -> Result<()> {
+    if let Some(lost) =
+        harness_core::found_to_vary::keep(ledger, unit_id, check, counts, seen_twice)?
+    {
+        out(format!("gen-driver: {lost}"));
+    }
+    Ok(())
 }
 
 /// `validation`, a check just made of a text for `unit`'s test program, with

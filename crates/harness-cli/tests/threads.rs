@@ -575,6 +575,44 @@ fn an_edit_that_is_undone_brings_back_what_was_found_to_vary() {
     );
 }
 
+/// A list that cannot be read stops what would go by it, before a model is
+/// asked, and every command says how to put it right. A record that cannot
+/// be read stops no measure, but what it had found is not lost in silence.
+#[test]
+fn what_cannot_be_read_of_earlier_findings_is_said() {
+    let tmp = with_a_test_program("cli-threads-unreadable");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let list = unit.join("found-to-vary.jsonl");
+    std::fs::write(&list, "{\n").unwrap();
+    let measure = ["gen-driver", "u-work", "--measure-again", "--target", "."];
+    for r in [
+        ask(root, &["migrate", "u-work"]),
+        ask(root, &["gen-driver", "u-work", "--promote"]),
+        harness(root, &measure),
+    ] {
+        assert!(
+            r.code == 1
+                && r.said
+                    .contains("was once found not to print the same on every run cannot be")
+                && r.said.contains("found-to-vary.jsonl")
+                && r.said.contains("Put that file back as it was (git)")
+                && !r.said.contains("awaiting"),
+            "{}",
+            r.said
+        );
+    }
+    std::fs::remove_file(&list).unwrap();
+    let lost = "what an earlier check had found of u-work's test program could not be read";
+    std::fs::remove_file(unit.join("driver-measure.json")).ok();
+    let said = ok(root, &measure);
+    assert!(!said.contains(lost), "no file has nothing to say: {said}");
+    std::fs::write(unit.join("driver-validation.json"), "{\n").unwrap();
+    let said = ok(root, &measure);
+    assert_eq!(said.matches(lost).count(), 1, "{said}");
+    assert!(!ok(root, &measure).contains(lost));
+}
+
 /// A text a model hands back is held to the same list, whether it is the one
 /// in place or not, and what is found of it is added there.
 #[test]

@@ -465,7 +465,8 @@ pub fn record_gone(ledger: &Ledger, unit: &str, tool: Option<&str>) -> Option<Le
 /// records of its checks and of the list of every such finding
 /// ([`crate::found_to_vary`]), here and nowhere else: a check of those files
 /// that passes proves nothing against it, whatever was measured in between.
-/// Only other files clear it, most often a new test program's.
+/// Only other files clear it, most often a new test program's. A list that
+/// cannot be read is an error that says how to put it right.
 pub fn known_to_vary(
     ledger: &Ledger,
     unit: &str,
@@ -473,6 +474,7 @@ pub fn known_to_vary(
 ) -> Result<Option<Finding>, Error> {
     let record = DriverValidation::load(&ledger.driver_validation_path(unit)).ok();
     known_with(ledger, unit, now, record.as_ref())
+        .map_err(|e| crate::found_to_vary::unreadable(unit, &e))
 }
 
 /// [`known_to_vary`] of a reader that holds the `record` already.
