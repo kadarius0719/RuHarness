@@ -7160,11 +7160,21 @@ int add(int a, int b) { return a + b; }\n";
         let judge = oracle(vec![green()]);
         let steered = run_steer(&fx, &provider, &judge, 0, None, Some(steer)).unwrap();
         assert_eq!(steered.record.outcome, "red");
-        // With another compiler, or another piece beside it, it is judged.
-        for change in [0, 1] {
+        // With another compiler, another piece beside it, or features of the
+        // person's since, it is judged.
+        for change in [0, 1, 2] {
             let mut passes = green();
             match change {
                 0 => passes.inputs.toolchain[0] = "rustc 2".into(),
+                2 => {
+                    let dir = fx.target.root.join("migration/features");
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let features = "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+                                    [[scenario]]\nfeature = \"f\"\nid = \"s\"\nargs = []\n";
+                    std::fs::write(dir.join("features.toml"), features).unwrap();
+                    let now = harness_core::features::FeatureSnapshot::load(&fx.target);
+                    assert_ne!(now.digest(), harness_core::features::INVALID_DIGEST);
+                }
                 _ => passes
                     .inputs
                     .dependencies
@@ -7816,8 +7826,9 @@ int add(int a, int b) { return a + b; }\n";
 
         // Another failure class on turn 1 where the try kept nothing of what
         // it saw (an older harness's record), so that nothing says the inputs
-        // are the same: a result divergence; the repair question HEAD would pose differs in its failure class too, so it is
-        // drift, not an evidence-only change (that one is strict — see
+        // are the same: a result divergence. The repair question HEAD would
+        // pose differs in its failure class too, so it is drift, not an
+        // evidence-only change (that one is strict: see
         // `repair_template_drift_is_reported_and_evidence_drift_is_strict`).
         // Nothing is ever sent.
         std::fs::remove_file(recorded.attempt_dir.join("varied.json")).unwrap();
