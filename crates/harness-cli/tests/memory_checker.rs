@@ -1187,6 +1187,7 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
         "#if __has_include(\"FLAG\") && !__has_include(\"notes.txt\")\n#error no notes\n#endif\n",
         "",
     );
+    assert!(!said.contains("doctor"), "{said}");
     for (i, name) in ["one", "three", "two"].iter().enumerate() {
         has(
             &said,
@@ -1200,7 +1201,8 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
 }
 
 /// The same when the measure is made and does not pass, as after a change in
-/// a header they share: a result, which says nothing against the set-up.
+/// a header they share: a result, which says nothing against the set-up. What
+/// else it could be is said once.
 #[test]
 fn three_measures_that_do_not_pass_stop_no_run() {
     let said = three_measured_then_one(
@@ -1209,6 +1211,11 @@ fn three_measures_that_do_not_pass_stop_no_run() {
         "#if __has_include(\"FLAG\")\n  int two[2] = {1, 2};\n  volatile int third = 2;\n  \
          s += two[third] & 0;\n#endif\n",
     );
+    let line = "run: the test programs of 3 pieces in a row did not pass when measured again. A \
+                change in something they share, such as a header, explains that; if nothing they \
+                share was changed, `harness doctor` checks the set-up";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+    assert_eq!(said.matches("doctor").count(), 1, "{said}");
     for (i, name) in ["one", "three", "two"].iter().enumerate() {
         has(
             &said,
@@ -1276,7 +1283,6 @@ fn three_measured_then_one(tag: &str, on_top: &str, inside: &str) -> String {
     let r = ask(root, &["run"]);
     std::fs::remove_file(&flag).unwrap();
     assert_eq!(r.code, 1, "{}", r.said);
-    assert!(!r.said.contains("doctor"), "{}", r.said);
     has(
         &r.said,
         &[

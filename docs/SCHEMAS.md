@@ -5960,7 +5960,9 @@ about a test program holds a piece up only while a new test program is what come
 one that counts today, or one that is measured again first, the piece goes on, here and in the
 cockpit. A measure that could not be made (`Error::CannotMeasure`: no copy of the C with a bug in
 it compiles, say) leaves the piece not moved and is tried again by the next run. Neither counts
-towards the three in a row below: a measure is a result, and says nothing against the set-up.
+towards the three in a row below: a measure is a result, and says nothing against the set-up. After three in a row that were made and
+did not pass, the run says once that `harness doctor` checks the set-up, if nothing those pieces
+share was changed, and goes on.
 
 Each piece left out is named with its reason, one line each (`run: left out: <UNIT> — <why>`):
 stays C; set aside; another harness command is working on it; cannot move (the plan's own

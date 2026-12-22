@@ -55,6 +55,8 @@ enum Ended {
     /// piece's own C. A result, and no fault of the set-up, so it counts for
     /// nothing in [`NOT_MOVED_IN_A_ROW`].
     Measured(String),
+    /// The same, of a measure that was made and did not pass.
+    MeasuredRed(String),
     /// The run stops here, for a reason that is not the piece's: what to
     /// say, its kind for a script, and the step's own error.
     Stop(String, &'static str, anyhow::Error),
@@ -427,6 +429,9 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let mut moved: Vec<String> = Vec::new();
     let mut not_moved: Vec<String> = Vec::new();
     let mut in_a_row = 0usize;
+    // The measures, one after another, that did not pass.
+    let mut red_in_a_row = 0usize;
+    let mut doctor_named = false;
     // The pieces, one after another, whose Rust could not be judged, and
     // those whose Rust has a part in that.
     let mut kept_in_a_row: Vec<&str> = Vec::new();
@@ -507,7 +512,9 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             ended = rust(&args, &t.id);
         }
         let took = spoken(piece_started.elapsed());
-        let set_up_in_doubt = !matches!(ended, Ended::Measured(_));
+        let set_up_in_doubt = !matches!(ended, Ended::Measured(_) | Ended::MeasuredRed(_));
+        let red = matches!(ended, Ended::MeasuredRed(_));
+        red_in_a_row = if red { red_in_a_row + 1 } else { 0 };
         match ended {
             Ended::Done => {
                 in_a_row = 0;
@@ -575,7 +582,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     );
                 }
             }
-            Ended::NotMoved(why) | Ended::Measured(why) => {
+            Ended::NotMoved(why) | Ended::Measured(why) | Ended::MeasuredRed(why) => {
                 if set_up_in_doubt {
                     in_a_row += 1;
                     kept_in_a_row.clear();
@@ -589,6 +596,17 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     why: Some(&why),
                     seconds: piece_started.elapsed().as_secs(),
                 });
+                // Once: a longer row says nothing new.
+                if red_in_a_row == NOT_MOVED_IN_A_ROW && !doctor_named {
+                    doctor_named = true;
+                    out(format!(
+                        "run: the test programs of {NOT_MOVED_IN_A_ROW} pieces in a row did not \
+                         pass when measured again. A change in something they share, such as a \
+                         header, explains that; if nothing they share was changed, `{}` checks \
+                         the set-up",
+                        crate::hint(&ctx, "doctor")
+                    ));
+                }
                 if set_up_in_doubt && in_a_row == NOT_MOVED_IN_A_ROW {
                     out(format!(
                         "run: stopped after {NOT_MOVED_IN_A_ROW} pieces in a row were not moved"
@@ -1051,7 +1069,7 @@ fn test_program(args: &RunArgs, ledger: &Ledger, id: &str, put_in_place: bool) -
 fn measure(args: &RunArgs, id: &str) -> Ended {
     match gen_driver::cmd_measure_again(id, &args.target, args.allow_unsandboxed) {
         Ok(0) => Ended::Done,
-        Ok(code) if code == EXIT_ORACLE_RED => Ended::Measured(
+        Ok(code) if code == EXIT_ORACLE_RED => Ended::MeasuredRed(
             "its test program, measured again, did not pass the checks against the C (the lines \
              above say which)"
                 .into(),
