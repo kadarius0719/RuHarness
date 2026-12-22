@@ -69,11 +69,26 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   what a direct call would be given"). A count written into `output_tokens` is recorded nowhere
   and never makes the answer cut short, however large. What still ends such a try as cut short:
   a `stop_reason` that says so, and text that stops inside a code block. Nor is a small
-  `input_tokens` taken for a sign that a server dropped a part of the question. Whether a limit is
-  real, and a size a measurement, is asked in one place, `harness_core::config::harness_calls_the_model`: for every provider the
-  harness calls itself, never for `external`, `human` and `replay`. (A file is read up to 16 MiB;
-  `--answer` and the chat file at most 512 KiB.) A try that an earlier harness ended as
-  `truncated` for its count replays as it was recorded.
+  `input_tokens` taken for a sign that a server dropped a part of the question. Whether a limit
+  is real, and a size a measurement, is asked in one place,
+  `harness_core::config::harness_calls_the_model`: for every provider the harness calls itself,
+  never for `external`, `human` and `replay`. (A file is read up to 16 MiB; `--answer` and the
+  chat file at most 512 KiB.) A try that an earlier harness ended as `truncated` for its count
+  replays as it was recorded.
+
+  **After an answer that was cut short, the try's own command with `--retry` asks the question
+  again** (2026-12-22), and touches this piece alone. The cut answer is put aside: when the try
+  ends, its questions and answers are copied into a folder of its own, `traces/<attempt-id>/`,
+  where the try can still be read and replayed; `--retry` then moves
+  `traces/<key>.response.json` there too (moved, never deleted), and the same question, in the
+  same request file, waits for another answer, as the next sample (`<base>.r<N>`). A response
+  file that holds another answer by then (the whole one, written over it) stays and is judged.
+  So is the answer of a try an earlier harness cut off for its count: it is whole, so it stays
+  where it is and `--retry` has it judged, asking nothing, unless the question's words have
+  changed since: then it is a new question. No setting is part of this: `max_tokens` is in every
+  piece's request, so another number would leave every other waiting question and kept answer
+  behind. A triage or a `project ask` call makes no try and has no `--retry`: there the whole
+  reply goes into the same response file and the same command reads it.
 
 ## facts.jsonl (committed, canonical; scanner-output-only)
 
@@ -1593,7 +1608,9 @@ Committed evidence per attempt (source only; `attempts/**/target/` is gitignored
   sample of the base id: if it reproduces it is returned and nothing is recorded; if
   it does not (the oracle or toolchain changed) a new sample `<base>.r<N>` is
   recorded, its requests answered by the recorded response files wherever the
-  request key recurs and handed off where it does not. `bench check --replay`
+  request key recurs and handed off where it does not. A sample that ended `truncated` is not
+  re-verified first: its answer is put aside and its question asked again as a new sample
+  (since 2026-12-22; the hand-off's section above). `bench check --replay`
   replays only the latest `external` sample of a base; earlier ones are reported
   `skipped (superseded by sample …)`. Without `--retry`, a finished `external`
   attempt that no longer reproduces is an error naming the flag.
@@ -3199,9 +3216,13 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   set max_tokens = 2L (at most 65 536) under [llm] … in <harness.toml> and run again, or answer
   through the hand-off …". *Since 2026-12-22*, for an answer that came through `external`, which
   has no such limit: "<command>: the model's answer was cut short: it stops before its end, or
-  whoever wrote it says so. No reply limit cut it: a handed-off answer has none. The same
-  question keeps the answer it has; to ask anew, set max_tokens to another number (2L, say)
-  under [llm] … in <harness.toml> and run again" (the number is part of the request's key).
+  whoever wrote it says so. No reply limit cut it: a handed-off answer has none. To ask again,
+  run `<this command> --retry`: the cut answer is put aside, kept with its try, and no other
+  piece's question changes". For a try an earlier harness ended for its count: "…: an earlier
+  harness cut it off, for its count of N tokens at a limit of L, and never judged it. The answer
+  itself looks whole: it is in <response file>. To have it judged, run `…`; where the question's
+  words have changed since, that asks it again" (told from the recorded answer:
+  `harness_core::cut_short::hand_off_words`, which the cockpit's card says too).
 - *Since 2026-12-01:* attempt record: additive, optional **`note_by`** — closed set
   `speed`: the steer note was written by the harness from the Speed measurement
   (`--steer-speed`). Omitted otherwise (older and other records byte-identical); not an input
@@ -4939,9 +4960,10 @@ Under `external`, each reply below is written as the `text` of the hand-off enve
 - **Calls, traces and resume**: every call goes through `checked_complete`; a truncated or
   refused stop is a hard error, never validated or recorded — under `external` naming the
   response file: "the response file <path> says the reply was cut short (stop_reason
-  `max_tokens`): delete it and answer again with the whole reply and stop_reason
-  "end_turn""; under `replay` "record a live run"; live, "run `harness project ask` again". Live: a reply that fails the contract gets one retry with the
-  error appended, and the validated pair is recorded under the original request's key.
+  `max_tokens`): put the whole reply in that file, with stop_reason "end_turn", then run the
+  same command again"; under `replay` "record a live run"; live, "run `harness project ask`
+  again". Live: a reply that fails the contract gets one retry with the error appended, and the
+  validated pair is recorded under the original request's key.
   `external`: a response that fails is a hard error naming the response file, "delete it and
   answer again"; `replay`: "record a live run". The awaiting line says how to answer: "project
   ask: external provider mode — write each response beside its request under

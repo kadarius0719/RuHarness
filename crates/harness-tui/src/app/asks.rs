@@ -1039,7 +1039,10 @@ impl App {
     /// --provider=<p> --model=<m> --requester=chat` — `<p>` the first
     /// `--provider`; `<m>` the chat's model when `<p>` is `external` (the
     /// chat answers), else the target's migrate model. Only a unit that is
-    /// before its Rust is accepted, or failing.
+    /// before its Rust is accepted, or failing. With `--retry` when the
+    /// answer of a try the chat asked for was cut short: that question is
+    /// asked again, where the same command without it reads the cut answer
+    /// again.
     fn chat_migrate_argv(&self, unit: &str, model: &str) -> Result<Pending, String> {
         if !harness_core::plan::is_clean_segment(unit) {
             return Err(format!("{unit:?} is not a plain piece id"));
@@ -1104,7 +1107,7 @@ impl App {
         } else {
             self.migrate_model.clone()
         };
-        let rest = vec![
+        let mut rest = vec![
             os("migrate"),
             os(unit),
             self.target_arg(),
@@ -1113,6 +1116,9 @@ impl App {
             os(format!("--model={m}")),
             os("--requester=chat"),
         ];
+        if (u.attempts.iter()).any(|a| cut_short_in_chat(&a.record, provider, &m)) {
+            rest.push(os("--retry"));
+        }
         Ok(Pending {
             stdin: None,
             act: Act::Migrate,
@@ -2659,6 +2665,16 @@ fn chat_shape(argv: &mut Vec<OsString>, model: &str, external: bool) {
         .position(|a| a == "--allow-unsandboxed")
         .unwrap_or(argv.len());
     argv.insert(at, os("--requester=chat"));
+}
+
+/// Whether `r` is a first translation the chat asked `provider` and `model`
+/// for whose answer, handed off, was cut short.
+fn cut_short_in_chat(r: &AttemptRecord, provider: &str, model: &str) -> bool {
+    r.outcome == "truncated"
+        && r.requester.is_some()
+        && r.seeded_from.is_none()
+        && (r.provider.as_str(), r.model.as_str()) == (provider, model)
+        && !harness_core::config::harness_calls_the_model(&r.provider_kind)
 }
 
 /// Piece `u` waits only on tries the chat asked for, all at its test program

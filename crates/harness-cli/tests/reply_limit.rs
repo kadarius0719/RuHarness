@@ -3,7 +3,8 @@
 //! cannot fit a direct model connection's limit is refused before anything
 //! is sent or recorded, one that may not fit is warned of, the hand-off is
 //! never checked, no count an answer reports makes a handed-off one cut
-//! short, and one that says it was cut short is told no limit did it.
+//! short, and one that says it was cut short is told no limit did it and is
+//! asked again by a way out that leaves another piece's question where it is.
 //!
 //! The direct connection is the built-in `anthropic` with no key in the
 //! environment: any request would fail at its missing key, so a refusal in
@@ -80,6 +81,7 @@ fn pending_request(dir: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.to_string_lossy().ends_with(".request.json"))
+        .filter(|p| !Path::new(&p.to_string_lossy().replace(".request.", ".response.")).exists())
         .collect();
     pending.sort();
     pending.pop()
@@ -102,6 +104,8 @@ fn requests_under(dir: &Path) -> usize {
 }
 
 const UNIT: &str = "u001-katajainen";
+/// Another piece, whose question (for its test program) waits meanwhile.
+const OTHER: &str = "u-cache";
 
 #[test]
 fn a_first_translation_too_large_for_the_reply_limit() {
@@ -234,7 +238,6 @@ fn a_first_translation_too_large_for_the_reply_limit() {
             "text": text, "input_tokens": 0, "output_tokens": output_tokens, "stop_reason": stop
         });
         std::fs::write(response, serde_json::to_string_pretty(&body).unwrap()).unwrap();
-        std::fs::remove_file(request).unwrap();
     };
     let whole = "src/logic.rs\n```rust\n// unsafe is not for this file\n```\n\
                  src/ffi.rs\n```rust\n// nothing yet\n```\nRUHARNESS_END_OF_OUTPUT\n";
@@ -257,8 +260,32 @@ fn a_first_translation_too_large_for_the_reply_limit() {
         r.stderr
     );
 
+    // ---- another piece's question waits meanwhile, in its own folder.
+    let other = || {
+        run(&[
+            "gen-driver",
+            "--allow-unsandboxed",
+            OTHER,
+            "--provider",
+            "external",
+        ])
+    };
+    let r = other();
+    assert!(
+        events(&r).iter().any(|e| e["k"] == "awaiting"),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+    let others = tmp
+        .join("migration/units")
+        .join(OTHER)
+        .join("driver-traces");
+    let waits = pending_request(&others).expect("the other piece's question");
+
     // ---- a reply that says it was cut short: no limit is named, and the
-    // way out works: another number makes it another question.
+    // way out is this piece's own command with --retry.
+    let cut = pending_request(&traces).expect("a request was posed");
     answer("src/logic.rs\n```rust\npub fn half(", 0, "max_tokens");
     let r = migrate("external");
     assert_eq!(
@@ -273,20 +300,55 @@ fn a_first_translation_too_large_for_the_reply_limit() {
         .find(|e| e["k"] == "attempt")
         .expect("an attempt event");
     assert_eq!(attempt["outcome"], "truncated");
-    assert!(
-        messages(&r).iter().any(|m| m
-            == "migrate: the model's answer was cut short: it stops before its end, or whoever \
-             wrote it says so. No reply limit cut it: a handed-off answer has none. The same \
-             question keeps the answer it has; to ask anew, set max_tokens to another number \
-             (2000, say) under [llm] (or [llm.migrate], for this stage alone) in harness.toml \
-             and run again"),
-        "{}",
-        r.stdout
-    );
-    limit(2000);
-    let r = migrate("external");
+    let said = messages(&r)
+        .into_iter()
+        .find(|m| m.contains("cut short"))
+        .expect("the line on it");
+    let again = said
+        .strip_prefix(
+            "migrate: the model's answer was cut short: it stops before its end, or whoever \
+             wrote it says so. No reply limit cut it: a handed-off answer has none. To ask \
+             again, run `harness ",
+        )
+        .and_then(|rest| {
+            rest.strip_suffix(
+                "`: the cut answer is put aside, kept with its try, and no other piece's \
+                 question changes",
+            )
+        })
+        .unwrap_or_else(|| panic!("{said}"))
+        .to_string();
+    assert!(again.ends_with(" --retry"), "{again}");
+    assert!(!said.contains("max_tokens"), "{said}");
+    // Run as it is written: the same question waits again, in the same
+    // file, and the cut answer is in its try's own folder.
+    let again: Vec<&str> = ["--json"].into_iter().chain(again.split(' ')).collect();
+    let r = harness(&again);
     assert!(
         events(&r).iter().any(|e| e["k"] == "awaiting"),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+    assert_eq!(pending_request(&traces).as_ref(), Some(&cut));
+    let key = cut.file_name().unwrap().to_string_lossy();
+    let answer_file = key.replace(".request.", ".response.");
+    assert!(!traces.join(&answer_file).exists());
+    let id = attempt["id"].as_str().unwrap();
+    let kept = std::fs::read_to_string(traces.join(id).join(&answer_file)).unwrap();
+    assert!(kept.contains("pub fn half("), "{kept}");
+    // The other piece's question is the one it was, in its file.
+    let r = other();
+    assert!(events(&r).iter().any(|e| e["k"] == "awaiting"));
+    assert_eq!(requests_under(&others), 1);
+    assert_eq!(pending_request(&others), Some(waits));
+    // Answered whole, this piece's is judged.
+    answer(whole, 0, "end_turn");
+    let r = harness(&again);
+    assert!(
+        events(&r)
+            .iter()
+            .any(|e| e["k"] == "turn-end" && e["result"] == "check"),
         "{}\n{}",
         r.stdout,
         r.stderr

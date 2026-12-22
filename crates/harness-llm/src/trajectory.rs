@@ -33,7 +33,9 @@
 //!   and only when it no longer reproduces (the judge or toolchain changed)
 //!   is a new sample `<base-id>.r<N>` recorded, its turns answered from the
 //!   recorded responses until a request differs (see
-//!   [`Job::trace_backed_sample`]).
+//!   [`Job::trace_backed_sample`]). One that ended cut short is the
+//!   exception: its answer is put aside and its question asked again, as a
+//!   new sample.
 //! - **live providers**: every call is a fresh sample, so a finished attempt
 //!   is refused ("already finished … pass --retry") before anything is
 //!   touched or sent. With [`MigrateParams::retry`] the new sample gets its
@@ -1027,6 +1029,12 @@ impl<'a> Job<'a> {
     /// comparing stderr) or the toolchain did. Then:
     ///
     /// - the latest sample `in-progress` (an interrupted retry): resumed;
+    /// - the latest sample a hand-off that ended cut short: a new sample, for
+    ///   the piece has no answer and the same question would find the same
+    ///   cut one for ever. The cut answer is put aside first
+    ///   ([`Job::put_aside`]), so the question waits for another; one that is
+    ///   whole to today's reading (an older harness cut it off for its count)
+    ///   stays where it is and is judged;
     /// - the latest sample finished and reproducing: returned as is — nothing
     ///   new is recorded, however often `--retry` is passed;
     /// - the latest sample finished and NOT reproducing: a new sample
@@ -1056,6 +1064,22 @@ impl<'a> Job<'a> {
         if record.outcome == IN_PROGRESS {
             return Ok(TraceBackedSample::Run(latest.clone()));
         }
+        if record.outcome == "truncated" && self.handed_off() {
+            let pairs = self.recorded_pairs(&record)?;
+            if let Some((request, answer)) = pairs.last() {
+                let read = emission::parse_spec(
+                    &answer.text,
+                    answer.stop(),
+                    None,
+                    request.max_tokens,
+                    self.stage.texts().spec,
+                );
+                if matches!(read, ParsedEmission::Truncated(_)) {
+                    self.put_aside(&record)?;
+                }
+            }
+            return live_sample_id(&attempts_dir, base, true).map(TraceBackedSample::Run);
+        }
         let replay = self.replay_divergences(&record, first.clone())?;
         if replay.differences.is_empty() {
             let candidate = self.recorded_candidate(&latest_dir, &record)?;
@@ -1068,6 +1092,77 @@ impl<'a> Job<'a> {
             })));
         }
         live_sample_id(&attempts_dir, base, true).map(TraceBackedSample::Run)
+    }
+
+    /// Whether this run's questions are handed off (the `external` provider).
+    fn handed_off(&self) -> bool {
+        self.params.provider.kind == harness_core::attempts::EXTERNAL_KIND
+    }
+
+    /// Copy `record`'s questions and answers from the folder its piece's
+    /// hand-offs share into one of its own, `<traces>/<id>/`, as a live
+    /// sample has: whatever becomes of the shared answer file then, the
+    /// record can be read and verified. A turn whose file is gone or holds
+    /// another answer is left out.
+    fn keep_pairs(&self, record: &AttemptRecord) -> Result<(), Error> {
+        let own = self.params.traces_dir.join(&record.id);
+        for turn in &record.turns {
+            let recorded = |dir: &Path| {
+                TraceAdapter::load_recorded(dir, &turn.request_key)
+                    .ok()
+                    .filter(|(_, r)| hash::bytes_hash(r.text.as_bytes()) == turn.response_hash)
+            };
+            if recorded(&own).is_none() {
+                if let Some((request, response)) = recorded(self.params.traces_dir) {
+                    TraceAdapter::record(&prepare_trace_dir(&own)?, &request, &response)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Take the cut answer `record` ended with out of the shared folder, so
+    /// that its question is unanswered again: moved over the copy in the
+    /// try's own folder, never deleted. Any other finished try that was read
+    /// from the same file keeps a copy as well. A file that holds another
+    /// answer by now (the person wrote the whole one there) stays.
+    fn put_aside(&self, record: &AttemptRecord) -> Result<(), Error> {
+        let Some(turn) = record.turns.last() else {
+            return Ok(());
+        };
+        let key = turn.request_key.as_str();
+        let read_it = |r: &AttemptRecord| {
+            r.outcome != IN_PROGRESS && r.turns.iter().any(|t| t.request_key == key)
+        };
+        let attempts_dir = self.attempts_dir();
+        for entry in std::fs::read_dir(&attempts_dir)
+            .map_err(|e| Error::io(&attempts_dir, e))?
+            .flatten()
+        {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            // One that cannot be read is not this command's to refuse.
+            if let Ok(Some(other)) = load_record(&entry.path(), &id) {
+                if read_it(&other) {
+                    self.keep_pairs(&other)?;
+                }
+            }
+        }
+        // The text and what it says of its end: the same text called whole
+        // since is another answer.
+        let answer_in = |dir: &Path| {
+            TraceAdapter::load_recorded(dir, key)
+                .ok()
+                .map(|(_, r)| (r.text, r.stop_reason))
+        };
+        let root = self.params.traces_dir;
+        let own = root.join(&record.id);
+        let kept = answer_in(&own);
+        if kept.is_some() && kept == answer_in(root) {
+            let from = harness_core::traces::response_path(root, key);
+            let to = harness_core::traces::response_path(&own, key);
+            std::fs::rename(&from, &to).map_err(|e| Error::io(&from, e))?;
+        }
+        Ok(())
     }
 
     /// Verify `recorded`: re-run its trajectory, completions coming from
@@ -1140,15 +1235,19 @@ impl<'a> Job<'a> {
         }
         // A live sample's traces live in its own dir; everything recorded
         // before per-sample dirs existed, and every hand-off, in the root.
-        let root = &self.params.traces_dir;
+        // A hand-off that ended cut short has a dir of its own too
+        // ([`Job::keep_pairs`]): what is not in it is in the root.
+        let root = self.params.traces_dir;
         let sample = root.join(&recorded.id);
-        let dir = match std::fs::symlink_metadata(&sample) {
-            Ok(meta) if meta.file_type().is_dir() => sample,
-            _ => root.to_path_buf(),
+        let own = std::fs::symlink_metadata(&sample).is_ok_and(|m| m.file_type().is_dir());
+        let load = |key: &str| match own {
+            true => TraceAdapter::load_recorded(&sample, key)
+                .or_else(|e| TraceAdapter::load_recorded(root, key).map_err(|_| e)),
+            false => TraceAdapter::load_recorded(root, key),
         };
         let mut pairs = Vec::with_capacity(recorded.turns.len());
         for (index, turn) in recorded.turns.iter().enumerate() {
-            let (request, response) = TraceAdapter::load_recorded(&dir, &turn.request_key)
+            let (request, response) = load(&turn.request_key)
                 .map_err(|e| integrity(format!("turn {}: {e}", index + 1)))?;
             if hash::bytes_hash(response.text.as_bytes()) != turn.response_hash {
                 return Err(integrity(format!(
@@ -2162,6 +2261,11 @@ impl Run<'_> {
             });
             if let Some(turn) = record.turns.last() {
                 crate::progress::sink().turn_end(&record.unit, &record.id, index + 1, turn);
+            }
+            // Its answer's file is what the person mends or the next try
+            // puts aside: the record keeps its own copy, before it says so.
+            if outcome == Some("truncated") && self.verifying.is_none() && self.job.handed_off() {
+                self.job.keep_pairs(record)?;
             }
             if outcome.is_none() && index + 1 >= self.max_turns {
                 outcome = Some(exhausted_outcome(&record.turns));

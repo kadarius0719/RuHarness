@@ -838,13 +838,11 @@ fn recorded_sections(
         return Ok(None);
     };
     let own = params.traces_dir.join(&record.id);
-    let dir = if own.is_dir() {
-        own.as_path()
-    } else {
-        params.traces_dir
-    };
     Ok(
-        crate::adapters::TraceAdapter::load_recorded(dir, &first.request_key)
+        crate::adapters::TraceAdapter::load_recorded(&own, &first.request_key)
+            .or_else(|_| {
+                crate::adapters::TraceAdapter::load_recorded(params.traces_dir, &first.request_key)
+            })
             .ok()
             .and_then(|(request, _)| missed_bugs::sections_of(&request.user).map(str::to_string)),
     )

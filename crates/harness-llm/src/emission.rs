@@ -22,6 +22,7 @@
 //!   the parser for well-formed files: it is how a repair turn shows the
 //!   model its current candidate.
 
+use harness_core::cut_short::{fence_open, is_fence_close, strip_leading_think, TOKEN_CAP_MARGIN};
 use harness_core::traits::StopKind;
 
 /// The safe-logic file of a candidate crate (allowlisted emission path).
@@ -74,9 +75,6 @@ pub use harness_core::grants::STDIO_OUTPUT_FNS;
 /// ([`deny_scan_naming`]), so its Rust reads that stream as the C does. The
 /// one list, harness-core's (its test program reads it too).
 pub use harness_core::grants::STDIO_STREAM_READ_FNS;
-/// A reply whose reported output tokens come within this many tokens of the
-/// budget is treated as truncated.
-const TOKEN_CAP_MARGIN: u32 = 8;
 /// How many lines above an opening fence a path label may sit.
 const PATH_LOOKBACK_LINES: usize = 2;
 /// Longest `<blocked>` reason kept, in chars.
@@ -829,35 +827,6 @@ pub(crate) fn deny_scan_rules(
         violations.extend(hits.into_iter().map(|what| format!("{path}: {what}")));
     }
     violations
-}
-
-/// Strip leading `<think>…</think>` spans (and the blank space around
-/// them). `Err` = an unclosed span, i.e. the reply was cut while thinking.
-fn strip_leading_think(text: &str) -> Result<&str, String> {
-    const OPEN: &str = "<think>";
-    const CLOSE: &str = "</think>";
-    let mut body = text;
-    while let Some(rest) = body.trim_start().strip_prefix(OPEN) {
-        match rest.find(CLOSE) {
-            Some(end) => body = &rest[end + CLOSE.len()..],
-            None => return Err("the output ended inside an unclosed <think> span".into()),
-        }
-    }
-    Ok(body)
-}
-
-/// The backtick count when `line` is an opening fence: column 0, ≥ 3
-/// backticks, then an info string free of backticks.
-fn fence_open(line: &str) -> Option<usize> {
-    let ticks = line.chars().take_while(|c| *c == '`').count();
-    (ticks >= 3 && !line[ticks..].contains('`')).then_some(ticks)
-}
-
-/// True when `line` closes a fence of `ticks` backticks: exactly that many
-/// backticks at column 0, nothing else but trailing blanks.
-fn is_fence_close(line: &str, ticks: usize) -> bool {
-    let line = line.trim_end();
-    line.len() == ticks && line.chars().all(|c| c == '`')
 }
 
 /// The reason inside the first `<blocked>…</blocked>` of `prose` (text
@@ -2011,6 +1980,40 @@ mod tests {
         format!(
             "{label}```{info}\n{first}{LOGIC}```\nsrc/ffi.rs\n```rust\n{FFI}```\n{END_SENTINEL}\n"
         )
+    }
+
+    /// Whether an answer shows a cut is told by the core as well, for the
+    /// words on a try an older harness ended for its count: the two agree.
+    #[test]
+    fn what_shows_a_cut_is_what_the_core_says_it_is() {
+        let whole = format!("src/logic.rs\n```rust\nfn a() {{}}\n```\nsrc/ffi.rs\n```rust\nfn b() {{}}\n```\n{END_SENTINEL}\n");
+        let texts = [
+            whole.clone(),
+            whole.replace('\n', "\r\n"),
+            whole[..whole.find("```\nsrc").unwrap()].to_string(),
+            whole.replace(END_SENTINEL, ""),
+            format!("<think>first```\n</think>\n{whole}"),
+            "<think>and so".to_string(),
+            "\u{feff}````md\n```\n````\nno file".to_string(),
+            "````rust\n```\n".to_string(),
+            String::new(),
+        ];
+        for text in texts {
+            for stop in ["end_turn", "stop", "max_tokens"] {
+                let answer = harness_core::traits::CompletionResponse {
+                    text: text.clone(),
+                    input_tokens: 0,
+                    output_tokens: 5000,
+                    stop_reason: stop.into(),
+                };
+                let read = parse_spec(&text, answer.stop(), None, 4096, &MIGRATE_SPEC);
+                assert_eq!(
+                    harness_core::cut_short::shows_a_cut(&answer),
+                    matches!(read, ParsedEmission::Truncated(_)),
+                    "{stop}: {text:?} -> {read:?}"
+                );
+            }
+        }
     }
 
     #[test]

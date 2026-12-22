@@ -1040,28 +1040,29 @@ impl App {
                 Some(Action::Act(Act::Accept)),
             ),
             "in-progress" => self.waiting_advice(unit),
-            // Cut short: its card says what to do;
-            // then the same request again (a hand-off's try, which Retry
-            // never runs again, with a note).
-            "truncated" if !a.is_human() => {
-                if crate::app::blind(r) {
-                    advice(
-                        format!(
-                            "{} — its card (i) says what to do; then Modify it with a note",
-                            crate::app::CUT_SHORT_WORDS
-                        ),
-                        Some(Action::Modify),
-                    )
-                } else {
-                    advice(
-                        format!(
-                            "{} — its card (i) says what to do; then Retry it",
-                            crate::app::CUT_SHORT_WORDS
-                        ),
-                        Some(Action::Act(Act::Retry)),
-                    )
+            // Cut short: a hand-off is asked again by whoever asked (no
+            // setting helps, and a try cut in its first answer has no Rust
+            // for Modify to start from); else its card says what to do, then
+            // the same request again.
+            "truncated"
+                if !a.is_human()
+                    && !harness_core::config::harness_calls_the_model(&r.provider_kind) =>
+            {
+                let (way, action) = self.asks_again(r);
+                let step = advice(format!("{} — {way}", crate::app::CUT_SHORT_WORDS), action);
+                // The piece's own act, at the piece.
+                match step.action {
+                    Some(Action::Migrate) => step.at(Selection::Unit(unit.unit.id.clone())),
+                    _ => step,
                 }
             }
+            "truncated" if !a.is_human() => advice(
+                format!(
+                    "{} — its card (i) says what to do; then Retry it",
+                    crate::app::CUT_SHORT_WORDS
+                ),
+                Some(Action::Act(Act::Retry)),
+            ),
             _ if a.is_human() => advice(
                 "your hand edit did not pass — Show the checks, then Hand edit again",
                 Some(Action::HandEdit),

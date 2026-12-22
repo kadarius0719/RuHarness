@@ -488,26 +488,42 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
         "Its length limit is the setting max_tokens under [llm] (or [llm.migrate], for this \
          stage alone) in harness.toml: raise it, then ask again."
     );
-    // The same of an answer the chat or a person wrote: no limit was real,
-    // so none is to be raised; the card says how to ask anew.
+    // The same of an answer that was handed off: no limit was real, so none
+    // is to be raised. The card and the Next line name the one way that
+    // touches this piece alone: the try's own command with --retry; never a
+    // setting, never Modify (there is no Rust to start from).
     let handed_off = harness_core::attempts::AttemptRecord {
         provider: "external".into(),
         provider_kind: "external".into(),
+        model: "m".into(),
         ..record
     };
     handed_off.store(&dir).unwrap();
     assert!(app.reload(true));
-    let anew = "No length limit cut it: it stopped before its end by itself. The same question \
-                keeps the answer it has; to ask anew, set max_tokens to another number under \
-                [llm] (or [llm.migrate], for this stage alone) in harness.toml, then ask again.";
+    // The command line's own sentence is a terminal's: not shown here.
+    app.cut_short.insert(id.into(), "Not this.".into());
+    let again = "run `harness migrate u-cache --retry --provider external --model m` in a terminal";
+    let anew = format!(
+        "It stops before its end, or whoever wrote it says so. No reply limit cut it: a \
+         handed-off answer has none. To ask again, {again}: the cut answer is put aside, kept \
+         with its try, and no other piece's question changes."
+    );
     for selected in [&at, &unit] {
         let card = crate::explain::explain(&app, selected).card;
-        assert!(card.iter().any(|line| line == anew), "{card:#?}");
+        assert!(card.contains(&anew), "{card:#?}");
         assert!(
-            !card.iter().any(|line| line.contains("raise it")),
+            !card
+                .iter()
+                .any(|l| l.contains("raise it") || l.contains("max_tokens") || l == "Not this."),
             "{card:#?}"
         );
     }
+    let next = app.advice(&at).unwrap();
+    assert_eq!(
+        next.text,
+        format!("the model's answer was cut short — {again}")
+    );
+    assert_eq!(next.action, None);
     app.select(at.clone());
     crate::app::tests::key(&mut app, 'i');
     let screen = text(&render(&mut app, 80, 30));
@@ -515,7 +531,45 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
         "a handed-off answer cut short: its card, 80 columns",
         &screen,
     );
-    let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("No length limit cut it"), "{screen}");
-    assert!(words.contains("then ask again."), "{screen}");
+    app.mode = Mode::Normal;
+
+    // An answer an older harness cut off for its count is whole: the card
+    // says so, with the count and where it is.
+    let request = harness_core::traits::CompletionRequest {
+        model: "m".into(),
+        system: "the rules".into(),
+        user: "translate".into(),
+        max_tokens: 16_384,
+    };
+    let key = harness_core::traces::request_key(&request).unwrap();
+    let reply = "src/logic.rs\n```rust\nfn a() {}\n```\n";
+    let traces = harness_core::waiting::traces_dir(&ledger, &handed_off);
+    std::fs::create_dir_all(&traces).unwrap();
+    std::fs::write(
+        traces.join(format!("{key}.request.json")),
+        serde_json::to_string(&request).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        traces.join(format!("{key}.response.json")),
+        serde_json::json!({
+            "text": reply, "input_tokens": 9, "output_tokens": 21_000, "stop_reason": "end_turn",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut counted = handed_off.clone();
+    counted.turns.truncate(1);
+    counted.turns[0].request_key = key.clone();
+    counted.turns[0].response_hash = harness_core::hash::bytes_hash(reply.as_bytes());
+    counted.store(&dir).unwrap();
+    assert!(app.reload(true));
+    let card = crate::explain::explain(&app, &at).card;
+    let whole = format!(
+        "An earlier harness cut it off, for its count of 21000 tokens at a limit of 16384, and \
+         never judged it. The answer itself looks whole: it is in \
+         migration/units/u-cache/traces/{key}.response.json. To have it judged, {again}; where \
+         the question's words have changed since, that asks it again."
+    );
+    assert!(card.contains(&whole), "{card:#?}");
 }

@@ -88,34 +88,8 @@ impl WaitingTry {
     /// For a kept answer ([`Self::not_judged`]) it is judged first
     /// ([`KEPT_ASKS_ONLY`]).
     pub fn goes_on_with(&self, tool: Option<&str>) -> String {
-        use crate::runtime_view::shell_quote as q;
         let r = &self.record;
-        let what = match self.is_driver() {
-            true => "gen-driver",
-            false => "migrate",
-        };
-        let mut cmd = crate::runtime_view::command_line(&format!("{what} {}", q(&r.unit)), tool);
-        match (r.note_by.as_deref(), &r.seeded_from, &r.steer_note) {
-            (Some(attempts::NOTE_BY_SPEED), ..) => cmd.push_str(" --steer-speed"),
-            (Some(attempts::NOTE_BY_WORTH_KNOWING), ..) => cmd.push_str(" --steer-worth-knowing"),
-            (Some(_), ..) => {}
-            (None, Some(from), Some(note)) => {
-                cmd.push_str(&format!(" --from={} --steer={}", q(from), q(note)));
-            }
-            _ => {}
-        }
-        if attempts::sample_base(&r.id) != r.id {
-            cmd.push_str(" --retry");
-        }
-        if let Some(who) = &r.requester {
-            cmd.push_str(&format!(" --requester={}", q(who)));
-        }
-        cmd.push_str(&format!(
-            " --provider {} --model {}",
-            q(&r.provider),
-            q(&r.model)
-        ));
-        crate::text::safe_line(&cmd)
+        command_of(r, tool, attempts::sample_base(&r.id) != r.id)
     }
 
     /// Input and output tokens its turns recorded, when any did (an
@@ -130,6 +104,43 @@ impl WaitingTry {
             .collect();
         (!known.is_empty()).then(|| known.iter().sum())
     }
+}
+
+/// The command that asks `record`'s question again, as a person types it:
+/// the finished try's own, with `--retry`.
+pub fn ask_again(record: &AttemptRecord, tool: Option<&str>) -> String {
+    command_of(record, tool, true)
+}
+
+/// The command `record` was made with, spelled from the record.
+fn command_of(r: &AttemptRecord, tool: Option<&str>, retry: bool) -> String {
+    use crate::runtime_view::shell_quote as q;
+    let what = match r.stage.as_deref() == Some(attempts::DRIVER_STAGE) {
+        true => "gen-driver",
+        false => "migrate",
+    };
+    let mut cmd = crate::runtime_view::command_line(&format!("{what} {}", q(&r.unit)), tool);
+    match (r.note_by.as_deref(), &r.seeded_from, &r.steer_note) {
+        (Some(attempts::NOTE_BY_SPEED), ..) => cmd.push_str(" --steer-speed"),
+        (Some(attempts::NOTE_BY_WORTH_KNOWING), ..) => cmd.push_str(" --steer-worth-knowing"),
+        (Some(_), ..) => {}
+        (None, Some(from), Some(note)) => {
+            cmd.push_str(&format!(" --from={} --steer={}", q(from), q(note)));
+        }
+        _ => {}
+    }
+    if retry {
+        cmd.push_str(" --retry");
+    }
+    if let Some(who) = &r.requester {
+        cmd.push_str(&format!(" --requester={}", q(who)));
+    }
+    cmd.push_str(&format!(
+        " --provider {} --model {}",
+        q(&r.provider),
+        q(&r.model)
+    ));
+    crate::text::safe_line(&cmd)
 }
 
 /// The traces folder `record`'s hand-offs are posed in: `traces/` for a try

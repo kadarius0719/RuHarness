@@ -402,8 +402,8 @@ fn a_truncated_response_names_its_file() {
     assert!(
         run.stderr.contains(&format!(
             "external: the response file {} says the reply was cut short (stop_reason \
-             `max_tokens`): delete it and answer again with the whole reply and stop_reason \
-             \"end_turn\"",
+             `max_tokens`): put the whole reply in that file, with stop_reason \"end_turn\", \
+             then run the same command again",
             response.display()
         )),
         "{}",
@@ -411,6 +411,11 @@ fn a_truncated_response_names_its_file() {
     );
     assert!(!run.stderr.contains("larger budget"), "{}", run.stderr);
     assert!(!t.path(REPLY).exists());
+    // As it says: the whole reply in that file, the same command again.
+    t.answer(&request, SETS_REPLY);
+    let run = ask(&t, &["--allow-guessed"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(t.path(REPLY).exists());
 }
 
 #[test]

@@ -2539,6 +2539,93 @@ fn a_finished_test_program_try_makes_the_run_a_retry() {
     );
 }
 
+/// A first translation the chat answered whose answer was cut short: its
+/// Next line asks the chat for the piece again, and that run carries
+/// `--retry`, or it would read the cut answer again for ever. A try the
+/// chat changed with a note is the chat's to retry; a test program's is
+/// made again.
+#[test]
+fn a_cut_short_answer_of_the_chat_is_asked_again_through_the_chat() {
+    let tmp = TmpDir::new("asks-cut-short");
+    let (mut a, _log) = chat_app(Some("targets/zopfli"), "asks-cut-short", &tmp);
+    let argv_of = |a: &mut App, tag: &str| {
+        ask(a, tag, "harness_migrate", json!({"unit": "u-cache"}));
+        let r = a.asks.shown().expect("asked").clone();
+        assert_eq!(r.pending.act, Act::Migrate);
+        a.asks.requests.pop_front();
+        strs(&r.pending.argv)
+    };
+    assert!(!argv_of(&mut a, "r1").contains(&"--retry".to_string()));
+
+    let ledger = Ledger::new(&a.config.target);
+    let id = "a-00000000c0de";
+    let from = &a.snapshot.unit("u001-katajainen").unwrap().attempts[0];
+    let cut = AttemptRecord {
+        schema_version: 2,
+        id: id.into(),
+        unit: "u-cache".into(),
+        provider: "external".into(),
+        provider_kind: "external".into(),
+        model: MODEL.into(),
+        outcome: "truncated".into(),
+        promoted: false,
+        seeded_from: None,
+        steer_note: None,
+        note_by: None,
+        requester: Some(attempts::REQUESTER_CHAT.into()),
+        ..from.record.clone()
+    };
+    let dir = attempts::attempt_dir(&ledger, "u-cache", id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = Selection::Attempt("u-cache".into(), id.into());
+    let mut next_of = |record: &AttemptRecord| {
+        record.store(&dir).unwrap();
+        assert!(a.reload(true));
+        let next = a.advice(&at).unwrap();
+        let card = crate::explain::explain(&a, &at).card;
+        let way = next
+            .text
+            .strip_prefix("the model's answer was cut short — ")
+            .unwrap_or_else(|| panic!("{}", next.text));
+        assert!(
+            card.iter()
+                .any(|l| l.contains(&format!("To ask again, {way}: the cut answer is put aside"))),
+            "one way: {way}\n{card:#?}"
+        );
+        (way.to_string(), next.action)
+    };
+    let seeded = AttemptRecord {
+        seeded_from: Some("a-00000000beef".into()),
+        steer_note: Some("shorter".into()),
+        ..cut.clone()
+    };
+    assert_eq!(
+        next_of(&seeded),
+        (
+            "ask the chat to retry it".to_string(),
+            Some(crate::menu::Action::AskChat)
+        )
+    );
+    assert_eq!(
+        next_of(&cut),
+        (
+            "ask the chat to migrate the piece again".to_string(),
+            Some(crate::menu::Action::Migrate)
+        )
+    );
+    let argv = argv_of(&mut a, "r2");
+    assert_eq!(argv.last().map(String::as_str), Some("--retry"), "{argv:?}");
+    // One that ended another way is not: the run says what it says today.
+    AttemptRecord {
+        outcome: "blocked".into(),
+        ..cut
+    }
+    .store(&dir)
+    .unwrap();
+    assert!(a.reload(true));
+    assert!(!argv_of(&mut a, "r3").contains(&"--retry".to_string()));
+}
+
 /// The chat's answer to a driver attempt's hand-off (`d-…`) resumes it in
 /// its own run shape: `gen-driver <unit> … --requester=chat --answer=-`,
 /// its response looked for under `driver-traces/chat/`.

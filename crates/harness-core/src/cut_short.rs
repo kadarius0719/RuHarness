@@ -1,0 +1,122 @@
+//! A handed-off answer that was cut short: how that is told, where the
+//! answer is, and the words that say what to do about it, which the command
+//! line and the cockpit share.
+//!
+//! No reply limit cuts a handed-off answer
+//! ([`crate::config::harness_calls_the_model`]), so no setting mends it, and
+//! `max_tokens` is part of every piece's question: another number would
+//! leave every other waiting question and kept answer behind. The way out
+//! touches the one piece: its command with `--retry`
+//! ([`crate::waiting::ask_again`]) puts the cut answer aside, with its try,
+//! and asks this piece's question again.
+
+use crate::attempts::AttemptRecord;
+use crate::ledger::Ledger;
+use crate::traits::{CompletionRequest, CompletionResponse, StopKind};
+use std::path::PathBuf;
+
+/// An answer whose reported output comes within this many tokens of the
+/// request's limit is taken for one cut there, where there is one.
+pub const TOKEN_CAP_MARGIN: u32 = 8;
+
+/// The backtick count when `line` is an opening fence: column 0, ≥ 3
+/// backticks, then an info string free of backticks.
+pub fn fence_open(line: &str) -> Option<usize> {
+    let ticks = line.chars().take_while(|c| *c == '`').count();
+    (ticks >= 3 && !line[ticks..].contains('`')).then_some(ticks)
+}
+
+/// True when `line` closes a fence of `ticks` backticks: exactly that many
+/// backticks at column 0, nothing else but trailing blanks.
+pub fn is_fence_close(line: &str, ticks: usize) -> bool {
+    let line = line.trim_end();
+    line.len() == ticks && line.chars().all(|c| c == '`')
+}
+
+/// `text` without the `<think>…</think>` spans a local model starts with; an
+/// unclosed one is an error in words.
+pub fn strip_leading_think(text: &str) -> Result<&str, String> {
+    const OPEN: &str = "<think>";
+    const CLOSE: &str = "</think>";
+    let mut body = text;
+    while let Some(rest) = body.trim_start().strip_prefix(OPEN) {
+        match rest.find(CLOSE) {
+            Some(end) => body = &rest[end + CLOSE.len()..],
+            None => return Err("the output ended inside an unclosed <think> span".into()),
+        }
+    }
+    Ok(body)
+}
+
+/// Whether `answer` itself says or shows that it is not whole, whatever
+/// count it reports: its stop reason, or a text that ends inside a code
+/// block or a thought. The parser of answers (harness-llm's `emission`)
+/// reads the same way; a test there holds the two together.
+pub fn shows_a_cut(answer: &CompletionResponse) -> bool {
+    if answer.stop() != StopKind::EndTurn {
+        return true;
+    }
+    let text = answer.text.replace("\r\n", "\n");
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let Ok(body) = strip_leading_think(text) else {
+        return true;
+    };
+    let mut open: Option<usize> = None;
+    for line in body.split('\n') {
+        open = match open {
+            None => fence_open(line),
+            Some(ticks) if is_fence_close(line, ticks) => None,
+            still => still,
+        };
+    }
+    open.is_some()
+}
+
+/// The question and the answer of `record`'s last turn, as recorded, and the
+/// answer's file: in the try's own traces folder, or, for most hand-offs, in
+/// the one its piece's tries share. `None` when they cannot be read or the
+/// file holds another answer by now.
+pub fn last_answer(
+    ledger: &Ledger,
+    record: &AttemptRecord,
+) -> Option<(PathBuf, CompletionRequest, CompletionResponse)> {
+    let turn = record.turns.last()?;
+    let shared = crate::waiting::traces_dir(ledger, record);
+    [shared.join(&record.id), shared].iter().find_map(|dir| {
+        let (request, answer) = crate::traces::load_recorded(dir, &turn.request_key).ok()?;
+        (crate::hash::bytes_hash(answer.text.as_bytes()) == turn.response_hash).then(|| {
+            let file = crate::traces::response_path(dir, &turn.request_key);
+            (file, request, answer)
+        })
+    })
+}
+
+/// What a hand-off's try that ended as cut short says after "the model's
+/// answer was cut short", with `way` the one thing to do (a clause: "run
+/// `harness migrate …`", "ask the chat to …").
+///
+/// An older harness ended a try so for the count alone its writer honestly
+/// gave (before 2026-12-22): such an answer is whole, which its text shows,
+/// so the words say that instead, and where it is.
+pub fn hand_off_words(ledger: &Ledger, record: &AttemptRecord, way: &str) -> String {
+    let counted = last_answer(ledger, record).filter(|(_, request, answer)| {
+        let limit = request.max_tokens.saturating_sub(TOKEN_CAP_MARGIN);
+        answer.output_tokens >= u64::from(limit) && !shows_a_cut(answer)
+    });
+    let Some((file, request, answer)) = counted else {
+        return format!(
+            "it stops before its end, or whoever wrote it says so. No reply limit cut it: a \
+             handed-off answer has none. To ask again, {way}: the cut answer is put aside, kept \
+             with its try, and no other piece's question changes"
+        );
+    };
+    let file = file.strip_prefix(ledger.root()).unwrap_or(&file);
+    format!(
+        "an earlier harness cut it off, for its count of {} tokens at a limit of {}, and never \
+         judged it. The answer itself looks whole: it is in {}. To have it judged, {way}; where \
+         the question's words have changed since, that asks it again",
+        answer.output_tokens,
+        request.max_tokens,
+        crate::text::safe_line(&file.display().to_string())
+    )
+}

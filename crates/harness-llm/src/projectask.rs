@@ -30,8 +30,8 @@
 //!
 //! Calls go through [`checked_complete`]; a live reply that fails the
 //! contract gets one retry with the error appended; a trace-backed one is a
-//! hard error (`external`: naming the response file, "delete it and answer
-//! again"; `replay`: "record a live run"). A live pair is recorded under the
+//! hard error (`external`: naming the response file and what to do with it;
+//! `replay`: "record a live run"). A live pair is recorded under the
 //! original request's key only after it validated.
 
 use crate::adapters::TraceAdapter;
@@ -1671,7 +1671,7 @@ pub fn write_reply(root: &Path, reply: &ReplyFile) -> Result<(), Error> {
 
 /// Gate a reply on its stop kind (a truncated or refused reply is never
 /// validated, retried or recorded). A reply read from a file names the file
-/// and the way forward: under `external`, delete it and answer again; under
+/// and the way forward: under `external`, the whole reply in its place; under
 /// `replay`, record a live run. `ask` has no budget flag, so a live
 /// truncation says to run it again.
 fn check_stop(
@@ -1697,8 +1697,8 @@ fn check_stop(
     let path = TraceAdapter::response_path(traces, request)?;
     Err(Error::Invariant(if name == "external" {
         format!(
-            "{name}: the response file {} says {what}: delete it and answer again with the whole \
-             reply and stop_reason \"end_turn\"",
+            "{name}: the response file {} says {what}: put the whole reply in that file, with \
+             stop_reason \"end_turn\", then run the same command again",
             path.display()
         )
     } else {

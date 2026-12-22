@@ -5452,6 +5452,161 @@ int add(int a, int b) { return a + b; }\n";
         assert!(matches!(refused, Error::Diverged { .. }), "{refused:?}");
     }
 
+    /// The questions of `dir` with no answer, by key.
+    fn unanswered_keys(dir: &Path) -> Vec<String> {
+        pending_keys(dir)
+            .into_iter()
+            .filter(|k| !dir.join(format!("{k}.response.json")).exists())
+            .collect()
+    }
+
+    /// A hand-off whose answer was cut short is asked again with `--retry`:
+    /// the cut answer goes, with its question, into the try's own folder,
+    /// where the try can still be verified, and the same question waits in
+    /// the same place. Answered whole, it is judged, as a new sample.
+    #[test]
+    fn a_cut_short_hand_off_is_asked_again_and_its_answer_put_aside() {
+        let fx = fixture("cut-again");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        let run = |oracle: &FakeOracle, retry: bool| {
+            run_opts(&fx, &external, oracle, 1, &[], retry, None)
+        };
+        // Cut in its second answer: the first stays where it is.
+        run(&oracle(vec![]), false).unwrap_err();
+        let first = unanswered_keys(&fx.traces).remove(0);
+        let answer = |key: &str, response: &CompletionResponse| {
+            let path = fx.traces.join(format!("{key}.response.json"));
+            std::fs::write(path, serde_json::to_string(response).unwrap()).unwrap();
+        };
+        answer(&first, &good().unwrap());
+        run(&oracle(vec![diff_failure()]), false).unwrap_err();
+        let key = unanswered_keys(&fx.traces).remove(0);
+        let mut cut = good().unwrap();
+        cut.text.truncate(cut.text.len() - 40);
+        answer(&key, &cut);
+        let ended = run(&oracle(vec![diff_failure()]), false).unwrap();
+        assert_eq!(
+            results(&ended.record),
+            [("translate", "oracle"), ("repair", "truncated")]
+        );
+        // The same command says the same; nothing is asked.
+        let same = run(&oracle(vec![diff_failure()]), false).unwrap();
+        assert_eq!(same.record, ended.record);
+        assert!(unanswered_keys(&fx.traces).is_empty());
+
+        let err = run(&oracle(vec![diff_failure()]), true).unwrap_err();
+        let Error::Awaiting { attempt, .. } = &err else {
+            panic!("{err}")
+        };
+        let again = format!("{}.r2", ended.record.id);
+        assert_eq!(attempt.as_deref(), Some(again.as_str()));
+        assert_eq!(unanswered_keys(&fx.traces), [key.as_str()]);
+        assert!(fx.traces.join(format!("{first}.response.json")).exists());
+        let own = fx.traces.join(&ended.record.id);
+        let (_, kept) = TraceAdapter::load_recorded(&own, &key).unwrap();
+        assert_eq!(kept.text, cut.text, "put aside, never deleted");
+        // Run again meanwhile, it waits; the first try still verifies.
+        run(&oracle(vec![diff_failure()]), true).unwrap_err();
+        assert_eq!(unanswered_keys(&fx.traces), [key.as_str()]);
+        let replay = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, false)),
+            "replay",
+            false,
+        );
+        let pinned = Some(ended.record.id.as_str());
+        let judge = oracle(vec![diff_failure()]);
+        let verified = run_opts(&fx, &replay, &judge, 1, &[], false, pinned).unwrap();
+        assert_eq!(verified.record, ended.record);
+
+        answer(&key, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+        let done = run(&oracle(vec![diff_failure(), green()]), true).unwrap();
+        assert_eq!(done.record.id, again);
+        assert_eq!(done.record.outcome, "green");
+    }
+
+    /// The whole answer written over the cut one, in the same file, is found
+    /// by `--retry` as well: judged, and nothing asked. So is the same text
+    /// that no longer says it was cut.
+    #[test]
+    fn a_whole_answer_written_over_a_cut_one_is_judged() {
+        let whole = reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap();
+        judged_once_written_over("cut-overwritten", &whole);
+        judged_once_written_over("cut-called-whole", &good().unwrap());
+    }
+
+    fn judged_once_written_over(tag: &str, whole: &CompletionResponse) {
+        let fx = fixture(tag);
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &oracle(vec![]), 0, &[]).unwrap_err();
+        let key = unanswered_keys(&fx.traces).remove(0);
+        let path = fx.traces.join(format!("{key}.response.json"));
+        let mut cut = good().unwrap();
+        cut.stop_reason = "max_tokens".into();
+        std::fs::write(&path, serde_json::to_string(&cut).unwrap()).unwrap();
+        let ended = run_with(&fx, &external, &oracle(vec![]), 0, &[]).unwrap();
+        assert_eq!(ended.record.outcome, "truncated");
+        std::fs::write(&path, serde_json::to_string(whole).unwrap()).unwrap();
+        let judge = oracle(vec![green()]);
+        let done = run_opts(&fx, &external, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert_eq!(done.record.id, format!("{}.r2", ended.record.id));
+    }
+
+    /// An answer an earlier harness cut off for its count is whole: what is
+    /// said of the try says so, with the count and the file, and `--retry`
+    /// has that very answer judged, asking nothing.
+    #[test]
+    fn a_whole_answer_an_earlier_harness_cut_off_is_judged_on_retry() {
+        let fx = fixture("counted-again");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &oracle(vec![]), 0, &[]).unwrap_err();
+        let key = unanswered_keys(&fx.traces).remove(0);
+        let path = fx.traces.join(format!("{key}.response.json"));
+        let mut answer = good().unwrap();
+        answer.output_tokens = 4090; // of 4096
+        answer.stop_reason = "max_tokens".into();
+        std::fs::write(&path, serde_json::to_string(&answer).unwrap()).unwrap();
+        let ended = run_with(&fx, &external, &oracle(vec![]), 0, &[]).unwrap();
+        assert_eq!(ended.record.outcome, "truncated");
+        // As that harness left it: the count the only sign, and one copy.
+        let ledger = Ledger::new(fx.target.root.clone());
+        let words = |record: &AttemptRecord| {
+            harness_core::cut_short::hand_off_words(&ledger, record, "run `it`")
+        };
+        assert!(words(&ended.record).starts_with("it stops before its end, or whoever wrote it"));
+        std::fs::remove_dir_all(fx.traces.join(&ended.record.id)).unwrap();
+        answer.stop_reason = "end_turn".into();
+        std::fs::write(&path, serde_json::to_string(&answer).unwrap()).unwrap();
+        assert_eq!(
+            words(&ended.record),
+            format!(
+                "an earlier harness cut it off, for its count of 4090 tokens at a limit of 4096, \
+                 and never judged it. The answer itself looks whole: it is in {}. To have it \
+                 judged, run `it`; where the question's words have changed since, that asks it \
+                 again",
+                path.strip_prefix(ledger.root()).unwrap().display()
+            )
+        );
+        let judge = oracle(vec![green()]);
+        let done = run_opts(&fx, &external, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert_eq!(done.record.id, format!("{}.r2", ended.record.id));
+        assert!(unanswered_keys(&fx.traces).is_empty(), "nothing was asked");
+        assert!(path.exists(), "the answer stays where it was");
+    }
+
     #[test]
     fn a_deny_scan_violation_is_a_check_failure_and_is_never_built() {
         let fx = fixture("check");

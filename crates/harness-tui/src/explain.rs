@@ -1256,7 +1256,7 @@ fn unit(app: &App, id: &str) -> Explained {
     if let Some((a, driver)) = cut {
         // The command line's own sentence when it was kept (it says the
         // same, and what to do); else the words, then what to do.
-        match app.cut_short.get(&a.id) {
+        match app.cut_short_said(&a) {
             Some(said) => card.push(format!(
                 "Its last try ({}): {}{}",
                 short_id(&a.id),
@@ -1676,7 +1676,7 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
     let outcome_line = outcome.to_string();
     // Cut short: the command line's own sentence, which says it and what to
     // do, when it was kept; else the outcome, then where the setting is.
-    if at.record.outcome == "truncated" && app.cut_short.contains_key(a) {
+    if at.record.outcome == "truncated" && app.cut_short_said(&at.record).is_some() {
         card.push(app.cut_short_card(&at.record, false));
     } else {
         card.push(format!(

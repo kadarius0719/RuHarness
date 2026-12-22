@@ -3970,7 +3970,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 "migrate",
                 max_tokens,
                 &reply_size::setting(&ctx, "migrate", stage),
-                &record.provider_kind,
+                &ledger,
+                record,
+                &reply_size::with_retry(&resume, retry),
             ));
         }
         if let Some(drifted) = &outcome.drifted {

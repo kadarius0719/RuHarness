@@ -490,7 +490,9 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             "gen-driver",
             max_tokens,
             &crate::reply_size::setting(&ctx, "driver", stage),
-            &record.provider_kind,
+            &ledger,
+            record,
+            &crate::reply_size::with_retry(&resume, retry),
         ));
     }
     if let Some(drifted) = &outcome.drifted {

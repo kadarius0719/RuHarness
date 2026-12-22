@@ -84,7 +84,7 @@ max_tokens = 32768
 
 `[llm.migrate]` and `[llm.driver]` take their own `max_tokens`, for translations and for test programs. The harness refuses more than 65,536.
 
-Before a translation is sent, `harness migrate` guesses the size of the piece's Rust from its C: when it cannot fit the limit, nothing is sent and it tells you the setting and a value that would fit; when it may not fit, it says so in one line and goes on. When a reply is cut short anyway, the line that says so names the setting and a value to try (twice the limit). For a handed-off answer that stopped early, the line says that no limit did it, and how to ask the question anew.
+Before a translation is sent, `harness migrate` guesses the size of the piece's Rust from its C: when it cannot fit the limit, nothing is sent and it tells you the setting and a value that would fit; when it may not fit, it says so in one line and goes on. When a reply is cut short anyway, the line that says so names the setting and a value to try (twice the limit). For a handed-off answer that stopped early, the line says that no limit did it, and names the command to run: the same one with `--retry`. It puts the cut answer aside (kept, not deleted) and asks that piece's question again; the other pieces' questions stay as they are.
 
 **Where do you stand?** Run `harness doctor`. Its line `who writes the Rust` lists every way it found: the chat, the key (never its value) and the providers file with its profiles. It contacts nothing.
 

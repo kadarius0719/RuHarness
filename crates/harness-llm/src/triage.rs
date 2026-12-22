@@ -570,8 +570,8 @@ fn check_stop(adapter: &dyn ProviderAdapter, response: &CompletionResponse) -> R
         // Nothing stopped a handed-off answer at the limit: no setting helps.
         StopKind::MaxTokens => Err(Error::Invariant(format!(
             "{name}: the response file says the reply was cut short (stop_reason `{raw}`); no \
-             limit cut it here — delete the file, then answer again with the whole reply and \
-             stop_reason \"end_turn\""
+             limit cut it here — put the whole reply in that file, with stop_reason \
+             \"end_turn\", then run the same command again"
         ))),
         StopKind::Refusal | StopKind::Other => Err(Error::Invariant(format!(
             "{name}: model did not complete normally (stop_reason `{raw}`)"
@@ -1338,8 +1338,8 @@ files = ["src/unit.c"]
         assert_eq!(
             err,
             "external: the response file says the reply was cut short (stop_reason \
-             `max_tokens`); no limit cut it here — delete the file, then answer again with the \
-             whole reply and stop_reason \"end_turn\""
+             `max_tokens`); no limit cut it here — put the whole reply in that file, with \
+             stop_reason \"end_turn\", then run the same command again"
         );
     }
 

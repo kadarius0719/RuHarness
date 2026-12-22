@@ -1664,6 +1664,9 @@ pub fn retry_refusal(r: &AttemptRecord, providers: &[String]) -> Option<String> 
             short_id(&r.id),
             if r.seeded_from.is_some() {
                 "to retry it"
+            } else if r.outcome == "truncated" {
+                // Its answer was cut short: no Rust to start a note from.
+                "to migrate the piece again"
             } else {
                 "for a try changed with a note from it"
             }
@@ -8713,34 +8716,83 @@ pub fn short_file(path: &std::path::Path) -> String {
 pub const CUT_SHORT_WORDS: &str = "the model's answer was cut short";
 
 impl App {
+    /// The command line's own sentence on `attempt`, whose model's answer was
+    /// cut short, when this session kept it. Not for a hand-off: the
+    /// command it names is a terminal's, and its card says what the cockpit
+    /// does ([`App::cut_short_card`]).
+    pub fn cut_short_said(
+        &self,
+        attempt: &harness_core::attempts::AttemptRecord,
+    ) -> Option<&String> {
+        self.cut_short
+            .get(&attempt.id)
+            .filter(|_| harness_core::config::harness_calls_the_model(&attempt.provider_kind))
+    }
+
     /// The card's line of `attempt`, whose model's answer was cut short:
     /// the command line's own sentence when this session kept it (what to do
     /// and where), else where the setting is (`driver`: a test program's
-    /// try). Where no limit was real, the setting only makes the question
-    /// another one ([`harness_core::config::harness_calls_the_model`]).
+    /// try). For a hand-off no limit was real
+    /// ([`harness_core::config::harness_calls_the_model`]): the words the
+    /// command line says too, with the cockpit's own way to ask again
+    /// ([`App::asks_again`]).
     pub fn cut_short_card(
         &self,
         attempt: &harness_core::attempts::AttemptRecord,
         driver: bool,
     ) -> String {
-        if let Some(said) = self.cut_short.get(&attempt.id) {
+        if let Some(said) = self.cut_short_said(attempt) {
             return said.clone();
+        }
+        if !harness_core::config::harness_calls_the_model(&attempt.provider_kind) {
+            let ledger = self.snapshot.ledger();
+            let (way, _) = self.asks_again(attempt);
+            let words = harness_core::cut_short::hand_off_words(&ledger, attempt, &way);
+            let mut first = words.chars();
+            return first
+                .next()
+                .map(|f| format!("{}{}.", f.to_uppercase(), first.as_str()))
+                .unwrap_or_default();
         }
         let file = self.config.config_file();
         let file = file.strip_prefix(&self.config.target).unwrap_or(&file);
-        let place = format!(
-            "under [llm] (or [llm.{}], for this stage alone) in {}",
+        format!(
+            "Its length limit is the setting max_tokens under [llm] (or [llm.{}], for this stage \
+             alone) in {}: raise it, then ask again.",
             if driver { "driver" } else { "migrate" },
             file.display()
-        );
-        if harness_core::config::harness_calls_the_model(&attempt.provider_kind) {
-            format!("Its length limit is the setting max_tokens {place}: raise it, then ask again.")
-        } else {
-            format!(
-                "No length limit cut it: it stopped before its end by itself. The same question \
-                 keeps the answer it has; to ask anew, set max_tokens to another number {place}, \
-                 then ask again."
-            )
+        )
+    }
+
+    /// The one way to ask the question of `attempt` again, a hand-off whose
+    /// answer was cut short, as a clause, and the act that does it: whoever
+    /// asked asks again, with `--retry`, which puts the cut answer aside and
+    /// touches no other piece. The chat's own try goes through the chat; the
+    /// command line's, which only its audited protocol answers, through a
+    /// terminal ([`blind`]).
+    pub(crate) fn asks_again(
+        &self,
+        attempt: &harness_core::attempts::AttemptRecord,
+    ) -> (String, Option<Action>) {
+        let driver = attempt.stage.is_some();
+        match &attempt.requester {
+            Some(_) if driver => (
+                "ask the chat to make the test program again".into(),
+                Some(Action::GenDriver),
+            ),
+            Some(_) if attempt.seeded_from.is_some() => {
+                ("ask the chat to retry it".into(), Some(Action::AskChat))
+            }
+            Some(_) => (
+                "ask the chat to migrate the piece again".into(),
+                Some(Action::Migrate),
+            ),
+            None if driver || blind(attempt) => {
+                let tool = self.config.tool.as_deref();
+                let again = harness_core::waiting::ask_again(attempt, tool);
+                (format!("run `{again}` in a terminal"), None)
+            }
+            None => ("Retry it".into(), Some(Action::Act(Act::Retry))),
         }
     }
 }
