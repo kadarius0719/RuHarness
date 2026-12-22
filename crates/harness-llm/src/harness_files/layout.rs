@@ -23,7 +23,7 @@ macro_rules! check {
             [stringify!($rust), stringify!($($path).+), stringify!($c), stringify!($field)],
             [
                 core::mem::offset_of!($rust, $($path).+),
-                $crate::layout::size_behind(|value: &$rust| &raw const value.$($path).+),
+                $crate::layout::size_of_field(|value: &mut $rust, field| value.$($path).+ = field),
             ],
             $crate::layout::c::$c::at::$field,
         );
@@ -78,8 +78,12 @@ pub(crate) use not_listed;
 /// Stands for the size of a C array with no stated length, which has none.
 pub const OPEN: usize = usize::MAX;
 
-/// The size of the field a function points at.
-pub const fn size_behind<T, F>(_: fn(&T) -> *const F) -> usize {
+/// The size of the field a function assigns, which it is never called to do:
+/// the assignment only tells the compiler the field's type. Assigning is
+/// what safe code may do with a union's field too (one in `ManuallyDrop`
+/// since Rust 1.50); reading one is unsafe, and pointing at one was until
+/// 1.92.
+pub const fn size_of_field<T, F>(_: fn(&mut T, F)) -> usize {
     core::mem::size_of::<F>()
 }
 

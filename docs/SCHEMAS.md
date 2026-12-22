@@ -983,9 +983,13 @@ shadowing forging green — all fixed below).
   - *The request*: `[LAYOUTS]` (`harness_llm::layouts::section`), right before
     `[BUILD AND MACHINE]`, on every turn: `- <type> (struct <tag>; also <alias>): size N,
     alignment N`, then `    <field>: at N, size N` in the C's order; the sizes of the
-    fields' other named types; the rule below. A piece whose C uses no such type gets the
-    request and crate it got before, byte for byte, and so do test-program requests and the
-    piece holding `main`.
+    fields' other named types; the rule below. When a listed name holds the letters `env`,
+    which a piece that starts threads may write nowhere, one more line says what such a
+    piece does: the field goes in its place under a name of the Rust's own beginning with
+    `_`, left out of the check, whose other fields and size still hold it in place; a type
+    with such a name cannot be compared and is `not_listed!`. A piece whose C uses no such
+    type gets the request and crate it got before, byte for byte, and so do test-program
+    requests and the piece holding `main`.
   - *The crate* has one more harness-owned file, `src/layout.rs`
     (`harness_llm::layouts::LAYOUT_PATH`: `crates/harness-llm/src/harness_files/layout.rs`,
     then the numbers), and one more last `lib.rs` line, `#[forbid(unsafe_code)] mod layout;`
@@ -995,9 +999,13 @@ shadowing forging green — all fixed below).
     offset and size; `check!(Rust as prefix of C { … })`, for a type that stops early,
     compares the fields and asks only that it be no longer and no more strictly aligned
     than the C's; `not_listed!(Rust)` says a type stands for none of the listed ones and
-    checks nothing. A difference is a `rust-build` failure, "layout: the C compiler has
-    field `dictID` of `ZSTD_DCtx` at byte 30200; your `DCtx.dict_id` is at byte 30192",
-    which the repair turn shows under `[EVIDENCE]`.
+    checks nothing. The file builds on the workspace's `rust-version` (1.90): of what it
+    uses, `&mut` inside a `const fn` is the newest (Rust 1.83), then `offset_of!` of a
+    nested path (1.82) and of a struct's or union's field (1.77). A field's size comes from
+    a closure that assigns it, which is safe for a union's field (one in `ManuallyDrop`
+    since 1.50); `&raw const` of one is safe only since 1.92. A difference is a `rust-build`
+    failure, "layout: the C compiler has field `dictID` of `ZSTD_DCtx` at byte 30200; your
+    `DCtx.dict_id` is at byte 30192", which the repair turn shows under `[EVIDENCE]`.
   - *The reply's screen* (`emission::layout_hits`), only for a reply asked with the section:
     every `#[repr(C)]` struct or union in `logic.rs` and `ffi.rs` has one of those lines in
     the same file, whatever its name (of 131 such types in zstd's accepted Rust nearly all

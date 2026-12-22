@@ -359,6 +359,25 @@ fn the_check_builds_a_right_mirror_and_names_what_is_wrong_in_another() {
          crate::layout::check!(Early as prefix of Shape { kind, part.low: low, part.high: high });\n\
          #[repr(C, align(4))] pub struct Part { low: u8, high: i16 }\n\
          crate::layout::not_listed!(Part);\n",
+        // A union on its own, and one in a struct, read through by path.
+        "#[repr(C)] pub union Any { c: i8, l: i64, bytes: [u8; 13] }\n\
+         crate::layout::check!(Any { c, l, bytes });\n\
+         #[repr(C)] pub struct Early { kind: u8, part: Part }\n\
+         crate::layout::check!(Early as prefix of Shape {\n\
+           kind, part.all: whole, part.half.low: low, part.half.high: high });\n\
+         #[repr(C)] pub union Part { all: i32, half: Half }\n\
+         #[repr(C)] #[derive(Clone, Copy)] pub struct Half { low: i8, high: i16 }\n\
+         crate::layout::not_listed!(Part);\ncrate::layout::not_listed!(Half);\n",
+        // Fields that own, lock, borrow or point.
+        "use std::{cell::Cell, sync::Mutex};\n\
+         #[repr(C)] pub struct Inner<'a> { tag: Cell<bool>, weight: &'a u64 }\n\
+         crate::layout::check!(Inner { tag, weight });\n\
+         #[repr(C)] pub struct Early { kind: Mutex<()>, whole: Option<Box<u8>> }\n\
+         crate::layout::not_listed!(Early);\n",
+        // A field left out of the line under a `_` name still has its place
+        // held by the ones after it.
+        "#[repr(C)] pub struct Inner { _t: u8, weight: f64 }\n\
+         crate::layout::check!(Inner { weight });\n",
         "#[repr(C)] pub struct Open { count: i32, tail: [i16; 0] }\n\
          crate::layout::check!(Open { count, tail });\n",
     ] {
@@ -390,6 +409,27 @@ fn the_check_builds_a_right_mirror_and_names_what_is_wrong_in_another() {
              crate::layout::check!(Long as prefix of Inner { tag, weight });\n"
                 .into(),
             "your `Long` is 24 bytes long, aligned to 8, so it is no prefix of it",
+        ),
+        // A union's field of another size, and one too many in its size.
+        (
+            "#[repr(C)] pub union Any { c: i8, l: i32, bytes: [u8; 13] }\n\
+             crate::layout::check!(Any { c, l, bytes });\n"
+                .into(),
+            "layout: the C compiler has field `l` of `Any` as long as 8 bytes; your `Any.l` is as \
+             long as 4 bytes",
+        ),
+        (
+            "#[repr(C)] pub union Any { c: i8, l: i64, _more: [u8; 17] }\n\
+             crate::layout::check!(Any { c, l });\n"
+                .into(),
+            "the C compiler has `Any` 16 bytes long, aligned to 8; your `Any` is 24 bytes long",
+        ),
+        // A struct in a union's place: its second field is not at byte 0.
+        (
+            "#[repr(C)] pub struct Any { c: i8, l: i64 }\n\
+             crate::layout::check!(Any { c, l });\n"
+                .into(),
+            "field `l` of `Any` at byte 0; your `Any.l` is at byte 8",
         ),
         (
             "#[repr(C)] pub struct Inner { tag: u8, weight: f64 }\n\

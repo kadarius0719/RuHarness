@@ -124,6 +124,53 @@ pub fn section(layouts: &Layouts) -> String {
     }
     out.push_str(RULES);
     out.push('\n');
+    out.push_str(&unwritable(layouts));
+    out
+}
+
+/// What to do about the listed names that hold the letters `env`, which the
+/// judge lets no Rust that starts threads write, not even in a check line
+/// (harness-oracle's `capabilities`); nothing when no name holds them.
+fn unwritable(layouts: &Layouts) -> String {
+    let mut fields: Vec<String> = Vec::new();
+    let mut types: Vec<&str> = Vec::new();
+    for ty in &layouts.types {
+        // Another name of the type does in a check line.
+        if std::iter::once(&ty.name)
+            .chain(&ty.aliases)
+            .all(|n| n.contains("env"))
+        {
+            types.push(&ty.name);
+        }
+        for field in ty.fields.iter().flatten() {
+            if field.name.contains("env") {
+                fields.push(format!("{}.{}", ty.name, field.name));
+            }
+        }
+    }
+    if fields.is_empty() && types.is_empty() {
+        return String::new();
+    }
+    let mut out = "Only if this request has a [THREADS] section, whose rule lets your Rust write \
+                   the letters `env` nowhere, not even in a check line:"
+        .to_string();
+    if !fields.is_empty() {
+        out.push_str(&format!(
+            " declare the C field `{}` in its place with its listed size, under a name of your \
+             own that begins with `_` and holds no such letters, and leave it out of the line (you \
+             may still read it; the fields after it and the size of the type are still compared).",
+            fields.join("`, `")
+        ));
+    }
+    if !types.is_empty() {
+        out.push_str(&format!(
+            " A Rust type that mirrors `{}` cannot be compared: write \
+             `crate::layout::not_listed!(RustName);` after it and take its size and offsets from \
+             the list with care.",
+            types.join("`, `")
+        ));
+    }
+    out.push('\n');
     out
 }
 
@@ -413,6 +460,30 @@ mod tests {
         ] {
             assert!(!is_harness_module(&edited));
         }
+    }
+
+    /// Names a piece that starts threads may not write get words of their
+    /// own, and no other section does.
+    #[test]
+    fn names_a_threaded_piece_may_not_write_get_a_way_out() {
+        assert!(!section(&sample()).contains("[THREADS]"));
+        let mut layouts = sample();
+        layouts.types[0].fields.as_mut().unwrap()[0].name = "envelope".into();
+        let text = section(&layouts);
+        let words = text
+            .split_once("layout.\nOnly if")
+            .expect("after the rules")
+            .1;
+        assert!(words.contains("[THREADS]"), "{words}");
+        assert!(words.contains("the C field `Pair.envelope`"), "{words}");
+        assert!(!words.contains("cannot be compared"), "{words}");
+        layouts.types[1].name = "env_t".into();
+        let text = section(&layouts);
+        assert!(
+            text.contains("mirrors `env_t` cannot be compared"),
+            "{text}"
+        );
+        assert!(text.ends_with("with care.\n"));
     }
 
     /// The model's Rust is refused unsafe code by words; the module's text
