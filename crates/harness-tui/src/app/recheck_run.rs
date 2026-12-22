@@ -68,6 +68,10 @@ pub struct RecheckRun {
     pub at: usize,
     /// The current piece's command was handed to the loop to spawn.
     started: bool,
+    /// What the current piece's newest check with no verdict had left when
+    /// its command was started ([`harness_core::not_judged::Recheck`]): only
+    /// another one says that this re-check ended so too.
+    note_before: Option<harness_core::not_judged::Recheck>,
     /// Each piece done, with its outcome, in order.
     pub done: Vec<(String, Outcome)>,
     /// The person's Esc: stop after the piece in hand.
@@ -86,6 +90,7 @@ impl RecheckRun {
             pieces,
             at: 0,
             started: false,
+            note_before: None,
             done: Vec::new(),
             esc: false,
             cancelled: false,
@@ -318,7 +323,7 @@ impl App {
             if run.started {
                 let id = run.piece().unwrap_or_default().to_string();
                 let cancelled = run.cancelled;
-                let outcome = self.recheck_outcome(&id);
+                let outcome = self.recheck_outcome(&id, run.note_before.as_ref());
                 if let Some(run) = self.recheck_run.as_mut() {
                     run.started = false;
                     if !cancelled {
@@ -357,8 +362,10 @@ impl App {
                 });
             match gated {
                 Ok(p) => {
+                    let note = (self.snapshot.unit(&id)).and_then(|u| u.report.not_judged.clone());
                     if let Some(run) = self.recheck_run.as_mut() {
                         run.started = true;
+                        run.note_before = note;
                     }
                     return Command::Spawn(p);
                 }
@@ -381,8 +388,13 @@ impl App {
         }
     }
 
-    /// What the piece's re-check left: green here, else why not.
-    fn recheck_outcome(&self, id: &str) -> Outcome {
+    /// What the piece's re-check left: green here, else why not. `before`:
+    /// what an earlier check with no verdict had left ([`RecheckRun`]).
+    fn recheck_outcome(
+        &self,
+        id: &str,
+        before: Option<&harness_core::not_judged::Recheck>,
+    ) -> Outcome {
         let i = self.snapshot.units.iter().position(|u| u.unit.id == id);
         let green = i
             .and_then(|i| self.snapshot.units.get(i))
@@ -395,10 +407,12 @@ impl App {
             return Outcome::Passed;
         }
         // Neither green nor red: the check before stays, and its card says
-        // what stands in the way.
+        // what stands in the way. A note an earlier check left says nothing
+        // of this one, which may have crashed or been stopped.
         let not_judged = i
             .and_then(|i| self.snapshot.units.get(i))
-            .is_some_and(|u| u.report.not_judged.is_some());
+            .and_then(|u| u.report.not_judged.as_ref())
+            .is_some_and(|note| Some(note) != before);
         if not_judged {
             return Outcome::NotJudged;
         }

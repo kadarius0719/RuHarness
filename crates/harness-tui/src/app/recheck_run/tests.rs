@@ -76,7 +76,8 @@ fn a_failure_does_not_stop_the_others() {
 }
 
 /// A re-check that ended with no verdict leaves the last one, green as it
-/// is, on record: that is no pass here.
+/// is, on record: that is no pass here. One that did not finish is not said to
+/// have ended so for the note an earlier check left.
 #[test]
 fn a_recheck_with_no_verdict_is_no_pass() {
     let (mut app, green, _) = zopfli("recheck-run-no-verdict");
@@ -96,17 +97,36 @@ fn a_recheck_with_no_verdict_is_no_pass() {
         .position(|u| u.unit.id == green)
         .unwrap();
     app.files.units[i].state = crate::files::unit_state(&app.snapshot.units[i]);
-    let mut run = run_of(&[&green]);
-    run.started = true;
-    app.recheck_run = Some(run);
-    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    let mut ends = |before: Option<harness_core::not_judged::Recheck>| {
+        let mut run = run_of(&[&green]);
+        run.started = true;
+        run.note_before = before;
+        app.recheck_run = Some(run);
+        assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+        assert!(!app.last_good);
+        (app.last.clone().unwrap(), app.last_bad)
+    };
+    let not_judged = format!("0 of 1 checked ✓ — {green} could not be judged: open it to see why");
+    assert_eq!(ends(None), (not_judged.clone(), false));
+    let mut note = harness_core::not_judged::Recheck {
+        unit: green.clone(),
+        when: "2026-12-22T10:00:00Z".into(),
+        switches: None,
+        pieces: vec![],
+        why: "seen".into(),
+        verdict: String::new(),
+    };
+    // The very note an earlier check left: this one said nothing at all.
     assert_eq!(
-        app.last.as_deref(),
-        Some(
-            format!("0 of 1 checked ✓ — {green} could not be judged: open it to see why").as_str()
+        ends(Some(note.clone())),
+        (
+            format!("0 of 1 checked ✓ — {green} failed: open it to see why"),
+            true
         )
     );
-    assert!(!app.last_good && !app.last_bad);
+    // One of its own, though an earlier check had ended so too.
+    note.when = "2026-12-22T09:00:00Z".into();
+    assert_eq!(ends(Some(note)), (not_judged, false));
 }
 
 /// The end line's words: all, one failed, several failed, Esc, a stopped
