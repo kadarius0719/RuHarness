@@ -112,7 +112,7 @@ pub(crate) fn cmd_allow(
 /// What `harness project accept` says of a tool whose compiled files `files`
 /// do something that needs the person's yes: one line for each such thing,
 /// with the files that do it and, for the environment, the variables their
-/// text names. Read from the map the accept was made from; nothing when it
+/// text names; for signals, that no test sends one. Read from the map the accept was made from; nothing when it
 /// cannot be read (accept has just read it).
 pub(crate) fn accept_lines(root: &Path, files: &[String]) -> Vec<String> {
     let Ok(Some(built)) = harness_core::planner::built_symbols(root) else {
@@ -139,12 +139,19 @@ pub(crate) fn accept_lines(root: &Path, files: &[String]) -> Vec<String> {
                     let read = allowed::variables_read(root, &doing, &included(root, &doing));
                     format!(": {}", read.words())
                 }
+                Permission::Signals => String::new(),
             };
             let shown: Vec<String> = doing.iter().map(|f| safe_line(f)).collect();
             Some(format!(
-                "its C {}{named} (in {}). A piece that does stays in C until you allow it",
+                "its C {}{named} (in {}). A piece that does stays in C until you allow it{}",
                 p.does(),
-                shown.join(", ")
+                shown.join(", "),
+                match p {
+                    Permission::Environment => "",
+                    Permission::Signals =>
+                        ", and no test the judge runs ever sends a signal: what a piece's Rust \
+                         does when one arrives is never compared",
+                }
             ))
         })
         .collect()

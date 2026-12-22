@@ -6,9 +6,10 @@
 //! ([`crate::grants`]): a piece whose C opens files gets files. Two things
 //! are asked first, because the checks see only part of them: reading the
 //! program's environment (every run the judge makes has the same small one,
-//! so a variable counts only where a scenario sets it), and signals. A piece
-//! whose C does one of them stays in C until the person allows it for that
-//! piece, and the refusal names the command that asks.
+//! so a variable counts only where a scenario sets it), and handling signals
+//! (no run is ever sent one). A piece whose C does one of them stays in C
+//! until the person allows it for that piece, and the refusal names the
+//! command that asks.
 //!
 //! The person's yes changes nothing else: the piece's C, its verdict and
 //! every other piece stay what they were.
@@ -24,16 +25,27 @@ use std::path::Path;
 pub enum Permission {
     /// To read an environment variable (C's `getenv`), never to set one.
     Environment,
+    /// To say what happens when a signal arrives, and to raise one in its
+    /// own program (C's `signal` and `raise`).
+    ///
+    /// Those two and no more. They are what a program needs to clean up when
+    /// a person presses Ctrl-C, and every C has them. `sigaction` and the
+    /// masks do more than one safe item could say (flags, a handler that is
+    /// told who sent the signal, signals held back), `kill` reaches other
+    /// programs, and `alarm` and the timers send signals nobody asked for at
+    /// a time no test repeats: a piece that uses one stays in C.
+    Signals,
 }
 
 /// Every permission, in the order a line names them.
-pub const PERMISSIONS: [Permission; 1] = [Permission::Environment];
+pub const PERMISSIONS: [Permission; 2] = [Permission::Environment, Permission::Signals];
 
 impl Permission {
     /// The word the plan records and the person types.
     pub fn word(self) -> &'static str {
         match self {
             Permission::Environment => "environment",
+            Permission::Signals => "signals",
         }
     }
 
@@ -47,6 +59,7 @@ impl Permission {
     pub fn covers(self) -> &'static [&'static str] {
         match self {
             Permission::Environment => &["getenv"],
+            Permission::Signals => &["signal", "raise"],
         }
     }
 
@@ -54,6 +67,7 @@ impl Permission {
     pub fn does(self) -> &'static str {
         match self {
             Permission::Environment => "reads the program's environment",
+            Permission::Signals => "says what happens when a signal arrives, or raises one",
         }
     }
 }
@@ -248,6 +262,33 @@ pub fn card(root: &Path, facts: &Facts, unit: &Unit, permission: Permission) -> 
                 ENVIRONMENT_COMPARED.to_string(),
             ]
         }
+        Permission::Signals => {
+            let names: Vec<&str> = needed(facts, unit)
+                .into_iter()
+                .filter(|(p, _)| *p == permission)
+                .flat_map(|(_, names)| names)
+                .collect();
+            let mut out = vec![
+                format!(
+                    "{id}'s C says what happens when a signal arrives (as when a person presses \
+                     Ctrl-C), or raises one itself: it calls {}.",
+                    names.join(" and ")
+                ),
+                "Its Rust may then do the same, through functions the harness writes. It may not \
+                 send a signal to another program, hold signals back or set a timer."
+                    .to_string(),
+                SIGNALS_UNSEEN.to_string(),
+            ];
+            out.push(
+                if unit.holds_main() {
+                    SIGNALS_COMPARED_MAIN
+                } else {
+                    SIGNALS_COMPARED
+                }
+                .to_string(),
+            );
+            out
+        }
     }
 }
 
@@ -256,6 +297,27 @@ pub const ENVIRONMENT_COMPARED: &str =
     "What is compared: every run of the C and of the Rust gets the same small environment, with \
      none of your own variables in it. So what a variable changes is compared only where a \
      scenario of your features sets it (`env = { NAME = \"value\" }` in the scenario).";
+
+/// What no check sees of a signal: said first of what the checks do, where
+/// the person allows it.
+pub const SIGNALS_UNSEEN: &str =
+    "What no check sees: a signal that really arrives. The judge never sends one, so what your \
+     Rust program does when Ctrl-C is pressed in the middle of its work is not tested. Read the \
+     handler yourself, or try it, before you rely on it.";
+
+/// What the checks compare of signals for a piece with a test program.
+pub const SIGNALS_COMPARED: &str =
+    "What is compared: in the piece's test program alone, those calls reach a stand-in that only \
+     writes them in a list. So the checks can compare which signals the C and the Rust set, clear and \
+     raise, in what order, and what a handler does when the test program calls it. A test \
+     program that never looks at that list is refused.";
+
+/// The same for the piece holding the program's `main`, which has no test
+/// program.
+pub const SIGNALS_COMPARED_MAIN: &str =
+    "What is compared: nothing of it. This piece holds the program's main and is judged by \
+     running the whole program, where no signal arrives. Which signals its Rust sets, and what \
+     its handlers do, is not checked either.";
 
 /// The line of `harness state status` under a unit that needs a permission:
 /// what waits for the person's yes and the command that asks (`allow` spells
@@ -277,6 +339,14 @@ pub fn status_lines(facts: &Facts, unit: &Unit, allow: impl Fn(&str) -> String) 
                 Permission::Environment => format!(
                     "reads the program's environment ({names}), which you allowed: what a \
                      variable changes is compared only where a scenario sets it"
+                ),
+                Permission::Signals if unit.holds_main() => format!(
+                    "handles signals ({names}), which you allowed: no check compares any of it, \
+                     neither what it sets nor what happens when a signal arrives"
+                ),
+                Permission::Signals => format!(
+                    "handles signals ({names}), which you allowed: no test sends a signal, so \
+                     what happens when one arrives in the middle of its work is not compared"
                 ),
             }
         })

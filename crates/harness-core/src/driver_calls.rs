@@ -78,6 +78,37 @@ pub const DRIVER_CALLS: [CallGroup; 9] = [
     },
 ];
 
+/// One function of the harness's own that a test program may call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HarnessCall {
+    /// Its name.
+    pub name: &'static str,
+    /// Its declaration, which the test program writes itself.
+    pub declaration: &'static str,
+}
+
+/// The one of [`DRIVER_SIGNAL_CALLS`] a test program must call.
+pub const SIGNAL_RECORD: &str = "ruharness_signal_record";
+
+/// What the harness links into the test program of a unit the person allowed
+/// to handle signals ([`crate::allowed::Permission::Signals`]), beside a
+/// stand-in for C's `signal` and `raise`. No other test program may name
+/// them.
+pub const DRIVER_SIGNAL_CALLS: [HarnessCall; 3] = [
+    HarnessCall {
+        name: SIGNAL_RECORD,
+        declaration: "const char *ruharness_signal_record(void);",
+    },
+    HarnessCall {
+        name: "ruharness_signal_arrives",
+        declaration: "int ruharness_signal_arrives(int number);",
+    },
+    HarnessCall {
+        name: "ruharness_signal_arrives_when_set",
+        declaration: "void ruharness_signal_arrives_when_set(int number);",
+    },
+];
+
 /// The `<math.h>` functions every test program may use, each with its `f`
 /// and `l` variants too.
 pub const DRIVER_MATH: &[&str] = &[

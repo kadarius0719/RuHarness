@@ -114,6 +114,13 @@ pub const DRIVER_STRICT_FLAGS: [&str; 7] = [
 /// ([`DriverValidation::is_fresh_green`]). No other validation carries it.
 pub const STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY: &str = "driver streams: made in memory";
 
+/// The `inputs.toolchain` entry of a validation and of a verdict made for a
+/// unit the person allowed to handle signals
+/// ([`crate::allowed::Permission::Signals`]), from 2026-12-21 on: what the
+/// unit did with them was written down and compared, and none was sent. No
+/// other record carries it.
+pub const SIGNALS_TOOLCHAIN_ENTRY: &str = "signals: calls written down, none sent";
+
 /// The `inputs.toolchain` entry, before the `observable:` one, of a
 /// validation whose planted bugs were drawn until enough changed the
 /// compiled code ([`draw_order`]) and planted in `#if` code too, from

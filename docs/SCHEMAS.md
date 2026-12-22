@@ -162,7 +162,7 @@ built_calls = ["calloc", "pthread_create"]  # present only when non-empty: C lib
                           # of a capability class, the memory list or what src/sys.rs stands
                           # for that the unit's compiled files call and the scan does not see
                           # (a call through a macro)
-allowed = ["environment"]  # present only when non-empty: what the person allowed this unit's
+allowed = ["environment"]  # (or "signals") present only when non-empty: what the person allowed this unit's
                           # Rust to do beyond what follows from its C ("What the person
                           # allows", below); written only by `harness allow`, kept by every
                           # re-plan
@@ -529,7 +529,7 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   read. A folder it cannot read fails the scan. A tool in the file-list form has no
   `source_dir`: its scan reads the listed files (see "Every reader reads the file-list form",
   under "harness.toml, file-list form").
-- `harness allow [<UNIT> [environment]] [--yes|--take-back] [--target DIR] [--tool ID]` — what
+- `harness allow [<UNIT> [environment|signals]] [--yes|--take-back] [--target DIR] [--tool ID]` — what
   a piece's Rust may do only with the person's yes ("What the person allows"); without
   `--yes` it only shows.
 - `harness plan [--target DIR]` — reconcile plan.toml against facts. Refuses
@@ -830,12 +830,13 @@ shadowing forging green — all fixed below).
   when the C does something to stdout or stdin the module has no function for. A piece
   without the grant keeps the four files and the three-line `lib.rs` above, byte for
   byte. A piece whose C uses a class the rules cannot grant (`process`, `net`, `env` but
-  for `getenv`, `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
+  for `getenv`, `signal` but for `signal` and `raise`, `dl`, `syscall`) is refused by `migrate` and `gen-driver` before any request
   (`grants::cannot_move_refusal`: "<unit> stays in C for now: its C … — nothing else is
   affected").
-- **What the person allows** (2026-12-21; `harness_core::allowed`; additive): one thing follows
-  not from the C alone but from a yes, because the checks see only part of it: reading the
-  program's environment (`getenv`). `harness allow [<UNIT> [environment]] [--target] [--tool]`
+- **What the person allows** (2026-12-21; `harness_core::allowed`; additive): two things follow
+  not from the C alone but from a yes, because the checks see only part of them: reading the
+  program's environment (`getenv`, `environment`) and handling signals (`signal` and `raise`,
+  `signals`: the next item). `harness allow [<UNIT> [environment|signals]] [--target] [--tool]`
   shows which pieces need one, or for one piece what the yes means, with the variables its
   text names (a `getenv` of a quoted text, or of a macro that is one, in the unit's files or
   the project's files they include), and records nothing; `--yes` writes the unit's
@@ -852,6 +853,34 @@ shadowing forging green — all fixed below).
   `state status` prints one line under a unit that needs one, `status:   <what waits, or what
   was allowed and what is compared of it>`; its `unit` event and `UnitReport` carry the lines
   as `permissions` (absent when none). `project accept` and `plan` say it too.
+- **Signals, once allowed** (2026-12-21; additive). `raise` moved from the class `process` to
+  `signal`, which is one of the classes the rules cannot grant but for those two names;
+  `sigaction`, the masks, `sigwait`, `alarm`, `setitimer` and the rest of the class stay refused
+  ("changes how signals reach it (…)"), as `kill` and `_exit` do in `process`. With the yes the
+  piece's `src/sys.rs` serves `signal` (`SignalAction`, `set_signal`), `raise`, and, beside one of
+  them only, `backtrace` and `backtrace_symbols` (`stack_lines`), which nothing ever refused. A
+  unit whose entry has `boundary = true` is refused while it has it: that check handles signals
+  itself.
+  **No run is ever sent a signal.** In every build of such a unit's TEST program, C-linked and
+  Rust-linked, and in no other build, the file the harness always links (`stdout_by_line`) also
+  holds a stand-in (`crates/harness-oracle/src/signals/ruharness_signals.c`) that defines `signal`
+  and `raise`: it installs and sends nothing and writes each call down. The test program may call
+  three functions of it (`driver_calls::DRIVER_SIGNAL_CALLS`), which it declares itself:
+  `const char *ruharness_signal_record(void)` (the calls since it was last asked, one line each:
+  `signal 2 handler 1`, `signal 2 default`, `signal 13 ignore`, `signal 9 refused`, `raise 6`, at
+  most 16 KiB, then `and more`), `int ruharness_signal_arrives(int)` (calls the handler set for a
+  signal; 0 where none is) and `void ruharness_signal_arrives_when_set(int)` (calls the next one as
+  it is set). `driver-shape` refuses one that never names the first. The stand-in defines `exit`
+  too: from a handler it called, it prints `the handler ended the program with exit status N` on
+  stdout and ends the run with 0. `sanitizers-rust` runs both sides once more with
+  `RUHARNESS_SIGNALS=off` (nothing written down, no handler called) when the C linked in prints
+  otherwise under the checker than plainly, and compares those (a memory fault inside a handler
+  is then not seen). The request has `[DRIVER
+  SIGNALS]`; the validation's and the verdict's `inputs.toolchain` hold `signals: calls written
+  down, none sent`. The piece holding `main` has no test program: nothing of its signals is
+  compared, and its card, its status line and its request say so. A Rust that calls `set_signal`
+  or `sys::raise` is worth knowing (`Kind::HandlesSignals`, never revised), in the export's README
+  too.
 - **What a piece's C calls in C's library** (2026-12-21): its Rust may reach too, through
   safe items of the same `src/sys.rs` (`harness_llm::SYS_RS`, its text since then in
   `crates/harness-llm/src/harness_files/sys.rs`, compiled and run for real by
@@ -868,7 +897,8 @@ shadowing forging green — all fixed below).
   on Apple's systems only, `system_number`. `grants::LIBRARY_NAMES` lists the C names they
   stand for, each with its items: `fopen fdopen fclose fread fgetc getc fwrite fflush fseek
   fseeko ftell ftello feof ferror clearerr fileno setvbuf getchar isatty utime time clock
-  sysctlbyname errno strerror perror exit getenv`. `grants::library_calls` = the names the unit
+  sysctlbyname errno strerror perror exit getenv signal raise
+  backtrace backtrace_symbols`. `grants::library_calls` = the names the unit
   uses (its files' unresolved refs and its plan's `built_calls`), in that order; none when
   other sections serve them all: a stream-reading function the scan sees called is
   `[STREAMS]`'s; an `fwrite` it sees called is `[STDOUT]`'s for a unit without the file
@@ -1144,6 +1174,8 @@ shadowing forging green — all fixed below).
     one stream made with `fmemopen`.
   - `[DRIVER MEMORY]`: the calls of C's allocator the build makes, one reached through a macro
     too; one line when it makes none.
+  - `[DRIVER SIGNALS]`: only for a unit the person allowed to handle signals ("Signals, once
+    allowed"); one line, and what the `driver-shape` check still asks, when the build has none.
   - `[DRIVER LIMITS]`: new; the calls only the compiler saw, which no grant covers (the ones the
     Rust request has under `[NO PERMISSION]`, and the stream reads of a unit without the
     stream allowance or the file grant): no rule of the contract is lifted for them.
@@ -1600,8 +1632,8 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   `inputs.toolchain` gains `cflags: -ffp-contract=off`.
 - **`capabilities`**: undefined symbols of the candidate crate's OWN archive members
   may not reach the classes `fs env process net os thread time dl syscall mem signal` (std paths
-  by legacy mangling; libc names incl. process control: `kill raise ptrace sigaction
-  signal getppid _exit …`) unless the C unit's own unresolved calls use that class (or
+  by legacy mangling; libc names incl. process control: `kill ptrace sigaction
+  signal raise getppid _exit …`) unless the C unit's own unresolved calls use that class (or
   its plan's `built_calls`, *since 2026-12-19*);
   no `asm!`/`global_asm!`/`naked_asm!` anywhere in `src/`. `std::thread::local` is
   exempt (`thread_local!`), and *since 2026-12-16* so is exactly `std::process::abort`, for
@@ -4964,7 +4996,7 @@ both before anything is built.
 | `Cargo.toml` | the harness, fresh before every cargo run (written only when it differs): `[[bin]] name` = the program's name, one path dependency per accepted piece except `main` in the plan's order, paths relative to the crate's folder, `panic = "abort"`, its own `[workspace]` |
 | `src/main.rs` | the harness, fresh likewise: `#![no_main]`, `mod logic; mod ffi;` (and `mod tables;` when the piece's C carries tables), one `use <piece crate> as _;` per piece |
 | `src/tables.rs` | the harness, only when the C carries tables |
-| `src/sys.rs` | the harness, only when the person allowed the piece something that module serves (`getenv`, 2026-12-21); `src/main.rs` then has `mod sys;` after `mod ffi;` |
+| `src/sys.rs` | the harness, only when the person allowed the piece something that module serves (`getenv`, `signal`, `raise`, 2026-12-21); `src/main.rs` then has `mod sys;` after `mod ffi;` |
 | `src/logic.rs`, `src/ffi.rs` | the model, or a person by hand; `ffi.rs` exports `main` C-shaped (`#[no_mangle] extern "C" fn main(argc, argv) -> c_int`) |
 | `Cargo.lock`, `target/**` | cargo, during `verify` and `inputs check` |
 

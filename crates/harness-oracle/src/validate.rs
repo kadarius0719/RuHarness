@@ -384,6 +384,9 @@ impl Setup {
         if grant == DriverGrant::Streams {
             toolchain.push(harness_core::driver::STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY.to_string());
         }
+        if prep.base.signals {
+            toolchain.push(harness_core::driver::SIGNALS_TOOLCHAIN_ENTRY.to_string());
+        }
         // Where its test program may run threads, every run an answer is
         // taken from is repeated (`crate::repeat`), and the record says so.
         let threaded = harness_core::threads::may_start(
@@ -475,7 +478,7 @@ impl Prep {
         dir_name: &str,
         driver: Option<&Path>,
     ) -> Result<Prep, Error> {
-        let base = Base::new(target, unit, &VALIDATE_TOOLS)?;
+        let mut base = Base::new(target, unit, &VALIDATE_TOOLS)?;
         let root = base.root.clone();
         let driver = match driver {
             Some(driver) => {
@@ -502,6 +505,7 @@ impl Prep {
             )));
         }
         let facts = crate::load_facts(target)?;
+        base.signals = crate::signals::stood_for(&facts, unit);
 
         let (_, build) = base.build_dirs(&unit.id)?;
         let raw = build.join(dir_name);
@@ -1413,10 +1417,10 @@ impl Ctx<'_> {
         // the built names when the build renames them.
         let link_symbols = self.unit.link_symbols();
         // The test program may use the unit's exported variables too.
-        gate!(shape::shape_check(
-            shape::object_violations(&syms, &self.unit.link_exports(), self.grant),
-            lint
-        ));
+        let links = crate::signals::driver_links(self.facts, self.unit);
+        let mut violations = shape::object_violations(&syms, &links, self.grant);
+        violations.extend(crate::signals::never_read(&syms, self.facts, self.unit));
+        gate!(shape::shape_check(violations, lint));
 
         // 3. symbols-called: the object references every unit symbol.
         watch.check("symbols-called");
@@ -1598,7 +1602,7 @@ impl Ctx<'_> {
         // is, linked into every mutant's program.
         let by_line_dir = self.dv.join("by-line");
         std::fs::create_dir_all(&by_line_dir).map_err(|e| Error::io(&by_line_dir, e))?;
-        let by_line_c = crate::stdout_by_line::write_into(&by_line_dir)?;
+        let by_line_c = crate::stdout_by_line::write_into(&by_line_dir, self.base.signals)?;
         let by_line_obj = by_line_dir.join("ruharness_stdout_by_line.o");
         self.cc_as_driver(&by_line_c, &by_line_obj, &strict_cflags(), true)?
             .map_err(|words| {

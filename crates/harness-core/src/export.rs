@@ -1077,6 +1077,29 @@ This is a translation of the original program, and its licence terms apply. The 
         assert_eq!(readme_text(&f), README_GOLDEN.replacen(none, "", 1));
     }
 
+    /// A piece whose Rust handles signals: the README says that no test ever
+    /// sent one, where the person who gets the program reads it.
+    #[test]
+    fn the_readme_of_a_piece_that_handles_signals_says_no_test_sent_one() {
+        let mut f = facts();
+        f.worth_knowing[0].notes = crate::worth_knowing::notes(&[(
+            "logic.rs".to_string(),
+            "fn f() { let _ = sys::set_signal(2, SignalAction::Ignore); }\n".to_string(),
+        )]);
+        let text = readme_text(&f);
+        assert!(
+            text.contains(
+                "- `pieces/callee_rs/`\n\
+                 \x20 - This Rust says what happens when a signal arrives, or raises one \
+                 (`set_signal` at logic.rs:1). No test sends a signal, so what this Rust does \
+                 when one arrives in the middle of its work, as when a person presses Ctrl-C, was \
+                 never compared with the C. Read its handler, or try it, before you rely on it."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("cannot see this"), "{text}");
+    }
+
     /// A piece whose Rust gives memory back itself through the harness's
     /// module, and nothing else: its long form, and no closing sentence
     /// (its own last sentence says what the judge did); beside a note the

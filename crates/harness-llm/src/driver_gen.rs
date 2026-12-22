@@ -300,6 +300,86 @@ stream in memory. So make one, once, with fmemopen(bytes, length, \"rb\") over a
 fixed bytes, close it with fclose, and use it for nothing: from the C library you may use those \
 two names besides the contract's list. Every other rule of the contract against files stays.";
 
+/// The `[DRIVER SIGNALS]` section of a unit the person allowed to handle
+/// signals ([`harness_core::allowed::Permission::Signals`]): the harness
+/// links a stand-in for `signal` and `raise` into its test program, and the
+/// `driver-shape` check requires the driver to print what it wrote down.
+/// Present ONLY for such a unit, after the sections on files, streams and
+/// memory. When the build has none of those calls the section says so, and
+/// what the check asks all the same: it goes by the facts.
+fn driver_signals_section(allowed: &Uses, told: &Uses) -> String {
+    let covered = harness_core::allowed::Permission::Signals.covers();
+    let of = |uses: &Uses| -> Vec<&'static str> {
+        (uses.library.iter().map(|call| call.name))
+            .filter(|name| covered.contains(name))
+            .collect()
+    };
+    let source = of(allowed);
+    if source.is_empty() {
+        return String::new();
+    }
+    let calls = of(told);
+    if calls.is_empty() {
+        return format!(
+            "\n[DRIVER SIGNALS]\nThis unit's C sets and raises no signal in this build. Its source \
+             names {}, {LEFT_OUT}: no test can reach that code. The check of the driver's shape \
+             goes by the source here: declare `{}` and print once, near the end, what it returns.\n",
+            listed(&source),
+            harness_core::driver_calls::DRIVER_SIGNAL_CALLS[0].declaration,
+        );
+    }
+    format!(
+        "\n[DRIVER SIGNALS]\nThis unit's C calls {} to say what happens when a signal arrives, or \
+         to raise one. {}\n",
+        listed(&calls),
+        *DRIVER_SIGNALS
+    )
+}
+
+/// The rules of `[DRIVER SIGNALS]`, after the calls found.
+static DRIVER_SIGNALS: LazyLock<String> = LazyLock::new(|| {
+    let declarations: Vec<&str> = harness_core::driver_calls::DRIVER_SIGNAL_CALLS
+        .iter()
+        .map(|call| call.declaration)
+        .collect();
+    format!(
+        "\
+In this test program, and nowhere else, those calls reach a stand-in of the harness's, whether the \
+unit is the C or the Rust: it writes each call down, installs nothing and sends nothing, so no \
+signal ever arrives by itself. The driver declares these three functions itself, once, exactly as \
+written here, and may call them besides the contract's list:
+{}
+- ruharness_signal_record() returns what the unit did with signals since it was last asked, one \
+line for each call in order, each ending in a newline: `signal 2 handler 1`, `signal 2 default`, \
+`signal 13 ignore`, `signal 9 refused`, `raise 6`. The number of a handler says which one it is, \
+counted in the order they are first set. The text is empty when there was none, and is good until \
+the next call of this function. Print it after every call of the unit that may set, clear or raise \
+one: a driver that never asks for it is refused.
+- ruharness_signal_arrives(n) calls the handler the unit has set for signal n, as if the signal had \
+arrived at that moment, and returns 1. Where none is set (the default, or ignored) it does nothing \
+and returns 0. Call it where the unit leaves a handler set, and print what it returns and what the \
+handler did: the record, a file that is gone or still there, a value it changed.
+- ruharness_signal_arrives_when_set(n) has the next handler the unit sets for signal n called at \
+the moment it is set, once. Use it for a handler the unit sets at the start of its work and clears \
+before it returns, which the driver could not reach otherwise.
+- A handler that calls exit ends the driver there: the stand-in prints `the handler ended the \
+program with exit status N` on stdout, and the run counts as one that ended well. So have such a \
+handler called at most once, as the last thing the driver does, with everything else tested and \
+printed before it. Choose the moment that shows most (for a handler that removes an unfinished \
+file: while there is one), so that a handler that does less leaves something else behind.
+- raise is only written down and returns 0: what the unit does after it is run, as when the signal \
+is ignored. Do not make the unit raise a signal where its next line is safe only because raise \
+does not return.
+- Never have a handler called that prints the calls the program is in (backtrace): its lines hold \
+addresses and differ from run to run. Print that it was set, and no more.
+- Write signal numbers as numbers (SIGINT is 2, SIGABRT 6, SIGTERM 15; [C SOURCE] and the machine \
+above say the rest): <signal.h> is not on the header list. Never call signal, raise or kill \
+yourself.
+- A signal that arrives in the middle of the unit's other work cannot be tested here: do not try.",
+        declarations.join("\n")
+    )
+});
+
 /// The first words of `[DRIVER LIMITS]`: what this build's C calls that
 /// neither the facts nor the plan know of, so that no rule of the contract
 /// is lifted for it (the request for the unit's Rust says the same under
@@ -767,7 +847,8 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
 /// `[DRIVER FILES]` only for a unit
 /// with the file grant and `[DRIVER STREAMS]` only for a unit with the
 /// stream allowance (`grant`), `[DRIVER MEMORY]` only for a unit with the
-/// memory grant, `[DRIVER LIMITS]` only when the build shows calls no grant
+/// memory grant, `[DRIVER SIGNALS]` only for a unit the person allowed to
+/// handle signals, `[DRIVER LIMITS]` only when the build shows calls no grant
 /// covers, and `[LINKED VARIABLES]` only
 /// for a unit whose C reads variables other pieces define (its
 /// `uses_variables`): each absent, not empty, for every other unit, whose
@@ -801,6 +882,7 @@ fn pinned_sections(
     if told.memory.held() {
         out.push_str(&driver_memory_section(&told.memory));
     }
+    out.push_str(&driver_signals_section(allowed, told));
     // A stream the scan saw no read of: a test program with files may hand
     // the unit one, no other may.
     let mut limits = told.without_permission.clone();
@@ -1925,6 +2007,59 @@ return 0;\n}\n";
         run_driver_generation(&params, &f, &fx.target, facts, &fx.plan, fx.unit()).unwrap();
         let requests = seen.borrow().clone();
         requests
+    }
+
+    /// A unit the person allowed to handle signals gets `[DRIVER SIGNALS]`
+    /// exactly once in its first request and in a repair, rendered as the
+    /// committed fixture; without the yes nothing is asked at all.
+    #[test]
+    fn a_unit_allowed_to_handle_signals_gets_the_driver_signals_section() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text};
+        let mut fx = fixture("pf-driver-signals");
+        let mut facts = fx.facts.clone();
+        for name in ["signal", "raise"] {
+            facts.refs.push(harness_core::facts::RefRecord {
+                from: "add".into(),
+                file: "src/unit.c".into(),
+                to: name.into(),
+                refkind: "call".into(),
+                resolved: false,
+            });
+        }
+        let refused = preconditions(&facts, &fx.plan, fx.unit()).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains(&format!("`harness allow {UNIT} signals")),
+            "{refused}"
+        );
+        fx.plan.units[0].allowed = vec!["signals".into()];
+        let requests = requests_under(
+            &fx,
+            &facts,
+            vec![good(), good()],
+            vec![
+                failing_at(Some("driver-shape"), shape_refusal_detail()),
+                green(),
+            ],
+        );
+        assert_eq!(requests.len(), 2);
+        check_prompt_fixture("driver-generate-signals.txt", &fixture_text(&requests[0]));
+        for request in &requests {
+            assert_eq!(request.system, *DRIVER_SYSTEM_PROMPT);
+            assert_eq!(request.user.matches("\n[DRIVER SIGNALS]\n").count(), 1);
+        }
+        // A build that leaves those calls out: the check still asks for the
+        // record, and the section says so.
+        let allowed = Uses::from_source(&facts, fx.unit(), &["src/unit.c"], false);
+        let section = driver_signals_section(&allowed, &Uses::default());
+        assert!(
+            section.contains("sets and raises no signal in this build")
+                && section.contains("signal and raise, but only in code this build leaves out")
+                && section.contains("ruharness_signal_record(void);"),
+            "{section}"
+        );
+        assert!(driver_signals_section(&Uses::default(), &Uses::default()).is_empty());
     }
 
     /// A unit handed a stream (no file grant) gets `[DRIVER STREAMS]`

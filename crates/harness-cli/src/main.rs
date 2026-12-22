@@ -669,13 +669,14 @@ enum Cmd {
     ///
     /// A few things a piece's C does, its Rust may do only once you allow
     /// it, one piece at a time, because the checks see only part of it: to
-    /// read the program's environment. Without a unit, lists the pieces that
-    /// need your yes. With one, shows what the yes means and what the checks
-    /// see of it; nothing is recorded until --yes
+    /// read the program's environment, or to handle signals (Ctrl-C is one).
+    /// Without a unit, lists the pieces that need your yes. With one, shows
+    /// what the yes means and what the checks see of it; nothing is recorded
+    /// until --yes
     Allow {
         /// Unit id from plan.toml; without one, every piece that needs a yes
         unit: Option<String>,
-        /// What to allow: environment
+        /// What to allow: environment or signals
         what: Option<String>,
         /// Record your yes in the plan
         #[arg(long, conflicts_with = "take_back")]

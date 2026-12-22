@@ -17,6 +17,10 @@
 //! Written into each build's own scratch folder, never into the project or
 //! the ledger, and compiled with that build's compiler and the test
 //! program's arguments and flags.
+//!
+//! For a unit the person allowed to handle signals the same file also holds
+//! the stand-in for `signal` and `raise` ([`crate::signals`]): it belongs in
+//! exactly the same builds.
 
 use harness_core::error::Error;
 use std::path::{Path, PathBuf};
@@ -28,9 +32,11 @@ pub(crate) const SOURCE: &str = include_str!("stdout_by_line/ruharness_stdout_by
 pub(crate) const FILE_NAME: &str = "ruharness_stdout_by_line.c";
 
 /// Write [`SOURCE`] into `dir` (a build's own scratch folder) as
-/// [`FILE_NAME`]; its path.
-pub(crate) fn write_into(dir: &Path) -> Result<PathBuf, Error> {
+/// [`FILE_NAME`], after the stand-in for `signal` and `raise` with
+/// `signals`; its path.
+pub(crate) fn write_into(dir: &Path, signals: bool) -> Result<PathBuf, Error> {
     let path = dir.join(FILE_NAME);
-    std::fs::write(&path, SOURCE).map_err(|e| Error::io(&path, e))?;
+    let stand_in = if signals { crate::signals::SOURCE } else { "" };
+    std::fs::write(&path, format!("{stand_in}{SOURCE}")).map_err(|e| Error::io(&path, e))?;
     Ok(path)
 }

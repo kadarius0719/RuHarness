@@ -186,6 +186,31 @@ pub fn variable(name: &CStr, change: impl Fn()) -> Option<std::ffi::CString> {
     change();
     value
 }
+
+static ARRIVED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn arrived(signal: i32) {
+    ARRIVED.store(signal, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// A handler set, reached by a signal this very program raises, ignored,
+/// taken away again; and the calls the program is in.
+pub fn signals() -> i32 {
+    use sys::SignalAction::{Call, Default, Ignore};
+    let handler: extern "C" fn(i32) = crate::ffi::on_signal;
+    let is_ours = |a| matches!(a, Ok(Call(h)) if h as usize == handler as usize);
+    let mut ok = matches!(sys::set_signal(15, Call(handler)), Ok(Default));
+    ok &= sys::raise(15) == 0;
+    ok &= ARRIVED.swap(0, std::sync::atomic::Ordering::SeqCst) == 15;
+    ok &= is_ours(sys::set_signal(15, Ignore)) && sys::raise(15) == 0;
+    ok &= ARRIVED.load(std::sync::atomic::Ordering::SeqCst) == 0;
+    ok &= matches!(sys::set_signal(15, Default), Ok(Ignore));
+    ok &= matches!(sys::set_signal(9, Ignore), Err(22));
+    let lines = sys::stack_lines(3);
+    ok &= lines.len() == 3 && lines.iter().all(|l| !l.is_empty());
+    ok &= sys::stack_lines(0).is_empty();
+    ok as i32
+}
 "#;
 
 /// The wrapper: every `FILE *` becomes a `Stream` here, and one the Rust
@@ -273,6 +298,13 @@ pub extern "C" fn rs_set_errno(code: i32) {
 pub unsafe extern "C" fn rs_times(path: *const c_char, access: i64, modification: i64) -> i32 {
     logic::times(unsafe { CStr::from_ptr(path) }, access, modification)
 }
+pub(crate) extern "C" fn on_signal(signal: i32) {
+    logic::arrived(signal);
+}
+#[no_mangle]
+pub extern "C" fn rs_signals() -> i32 {
+    logic::signals()
+}
 #[no_mangle]
 pub extern "C" fn rs_now() -> i64 {
     logic::now()
@@ -339,6 +371,7 @@ int rs_errno(void);
 void rs_set_errno(int code);
 int rs_times(const char *path, int64_t access, int64_t modification);
 int64_t rs_now(void);
+int rs_signals(void);
 void rs_complain(const char *prefix);
 int rs_variable(const char *name, const char *value, void (*change)(void));
 
@@ -488,6 +521,9 @@ int main(int argc, char **argv) {
   CHECK(rs_variable("RS_EMPTY", "", change) == 1);
   unsetenv("RS_NOT_SET");
   CHECK(rs_variable("RS_NOT_SET", NULL, change) == 1);
+
+  /* Signals: this program's own, raised by itself. */
+  CHECK(rs_signals() == 1);
 
   /* The system's words for errno, on standard error. */
   rs_set_errno(ENOENT);

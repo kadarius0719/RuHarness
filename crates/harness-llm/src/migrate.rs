@@ -864,6 +864,49 @@ not set, one that is empty and one whose text it refuses: each run the judge com
 same environment for the C and the Rust, with none of these variables in it unless a scenario of \
 the person's sets it, so a path left out may be caught by no test and still be wrong.";
 
+/// The rule of `[C LIBRARY]` for a unit the person allowed to handle signals
+/// ([`harness_core::allowed::Permission::Signals`]) and whose C sets what
+/// happens on one. The numbers are those of Apple's systems and Linux.
+const LIBRARY_SIGNALS_RULE: &str = "\
+Where the C calls signal(SIG, …), call sys::set_signal at the same place and in the same order, with \
+the signal's number: SIGHUP 1, SIGINT 2, SIGQUIT 3, SIGILL 4, SIGABRT 6, SIGFPE 8, SIGSEGV 11, \
+SIGPIPE 13, SIGALRM 14 and SIGTERM 15; SIGBUS is 10 on Apple's systems and 7 on Linux. A handler is \
+an `extern \"C\" fn(i32)` in src/ffi.rs, without #[no_mangle], that calls a function of \
+src/logic.rs; src/logic.rs passes it as SignalAction::Call(crate::ffi::its_name). It does what the \
+C's handler does, in the same order, and nothing else: no lock waited for, no message of your own, \
+no cleaning up the C does not do. It interrupts the program between any two instructions, so what \
+it reads (a file to remove, a flag) lives in atomics, or in a static Mutex the handler only tries \
+(try_lock) and leaves alone when it is held; the program stores it before it calls set_signal, as \
+the C sets its variables first, and never holds that lock across a call that can take long. C \
+itself does not promise that a handler may print through a stream, call exit, or take or give back \
+memory: where the C's handler does one of these, do the same thing at the same point, no worse \
+and no better. The person allowed this unit signal and raise and nothing more: no other call that \
+changes, holds back or sends a signal.";
+
+/// What the judge sees of it, said after [`LIBRARY_SIGNALS_RULE`].
+const LIBRARY_SIGNALS_SEEN: &str = "\
+No run of the judge sends a signal: at most the unit's own test program calls a handler, between two \
+calls of the unit or as it is set. So a handler that is wrong only when it interrupts other work is \
+caught by no test and is still wrong.";
+
+/// The same for the piece holding `main`, which has no test program.
+const LIBRARY_SIGNALS_UNSEEN: &str = "\
+No run of the judge sends a signal and this unit has no test program, so none of this is compared \
+with the C: a signal set at another place, or a handler that does less, is caught by no test and is \
+still wrong.";
+
+/// The rule of `[C LIBRARY]` beside it, for a unit whose C raises a signal.
+const LIBRARY_RAISE_RULE: &str = "\
+Where the C calls raise(SIG), call sys::raise at the same place, and translate what the C does when \
+raise returns: a signal that is ignored, or whose handler returns, does not end the program.";
+
+/// The same, for a unit whose C prints the calls it is in.
+const LIBRARY_STACK_RULE: &str = "\
+Where the C calls backtrace and backtrace_symbols, call sys::stack_lines once in their place, from \
+the function that stands for the one that calls backtrace, and print the lines the C prints of \
+them, skipping as many of the first as the C skips. Their text differs from run to run and from \
+the C's, so no test compares it.";
+
 /// The fixed close of the `[C LIBRARY]` section.
 const LIBRARY_RULES: &str = "\
 src/ffi.rs still declares no C library function itself, beyond those another section of this \
@@ -923,7 +966,7 @@ fn library_section(calls: &[harness_core::grants::LibraryCall], file_grant: bool
         out.push_str(LIBRARY_ERRNO_RULE);
         out.push('\n');
     }
-    for rule in library_rules(&names) {
+    for rule in library_rules(&names, false) {
         out.push_str(rule);
         out.push('\n');
     }
@@ -950,7 +993,7 @@ fn program_library_section(calls: &[harness_core::grants::LibraryCall]) -> Strin
     for item in sys_items_named(&wanted) {
         out.push_str(&format!("- {item}\n"));
     }
-    for rule in library_rules(&names) {
+    for rule in library_rules(&names, true) {
         out.push_str(rule);
         out.push('\n');
     }
@@ -962,13 +1005,25 @@ fn program_library_section(calls: &[harness_core::grants::LibraryCall]) -> Strin
 }
 
 /// The rules of `[C LIBRARY]` that go with one name of C's library, in the
-/// order the section gives them.
-fn library_rules(names: &[&str]) -> Vec<&'static str> {
-    [("getenv", LIBRARY_ENVIRONMENT_RULE)]
-        .into_iter()
-        .filter(|(name, _)| names.contains(name))
-        .map(|(_, rule)| rule)
-        .collect()
+/// order the section gives them (`program`: the piece holding `main`).
+fn library_rules(names: &[&str], program: bool) -> Vec<&'static str> {
+    [
+        ("getenv", LIBRARY_ENVIRONMENT_RULE),
+        ("signal", LIBRARY_SIGNALS_RULE),
+        (
+            "signal",
+            match program {
+                true => LIBRARY_SIGNALS_UNSEEN,
+                false => LIBRARY_SIGNALS_SEEN,
+            },
+        ),
+        ("raise", LIBRARY_RAISE_RULE),
+        ("backtrace", LIBRARY_STACK_RULE),
+    ]
+    .into_iter()
+    .filter(|(name, _)| names.contains(name))
+    .map(|(_, rule)| rule)
+    .collect()
 }
 
 /// Whether a request (its user text) holds the `[C LIBRARY]` section. An
@@ -3668,6 +3723,8 @@ const PAST_SYS_RS_DIGESTS: &[&str] = &[
     "blake3:d568ad809e573c7c12e7222a4e25c1fb3a5eb7d453d357778342d5ba997a4c33",
     // 2026-12-21, the third: without `env_var`.
     "blake3:ec9406f78b1a0bda939a0ea3c3ab43b2b3b793efc5fb33e9255786cd3ef9bb18",
+    // 2026-12-21, the fourth: without what a signal does.
+    "blake3:308a21dbecee7cf4a50c219901a0d59311cc5ebd4b20588435385b31e817bd9d",
 ];
 
 /// The module a replay of a recorded attempt is judged on: the one in the
@@ -7525,6 +7582,20 @@ int add(int a, int b) { return a + b; }\n";
             &crate::trajectory::fixture_text(&r[0]),
         );
 
+        // A unit the person allowed to handle signals, which prints the
+        // calls it is in.
+        let mut fx = fixture("pf-signals");
+        fx.allow("signals");
+        let mut handles = fx.facts.clone();
+        handles.refs = ["signal", "raise", "backtrace", "backtrace_symbols"]
+            .map(|name| call_ref("src/unit.c", name, false))
+            .to_vec();
+        let r = requests_of(&fx, &handles, &[], vec![good()], vec![green()]);
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-signals.txt",
+            &crate::trajectory::fixture_text(&r[0]),
+        );
+
         // A unit whose C holds a constant table the harness carries:
         // [TABLES], and the table's values not shown in [C SOURCE].
         let fx = fixture("pf-tables");
@@ -9951,16 +10022,21 @@ int add(int a, int b) { return a + b; }\n";
     /// be allowed to read the environment hold it.
     const THIRD_SYS_RS: &str = include_str!("../tests/fixtures/sys-third.rs");
 
-    /// The three texts before today's are the past texts the harness knows,
+    /// Its fourth text (2026-12-21), as crates accepted before a piece could
+    /// be allowed to handle signals hold it.
+    const FOURTH_SYS_RS: &str = include_str!("../tests/fixtures/sys-fourth.rs");
+
+    /// The four texts before today's are the past texts the harness knows,
     /// oldest first, and the current one is not among them.
     #[test]
     fn the_older_modules_are_the_known_past_texts() {
         assert!(!FIRST_SYS_RS.contains("stdout_seek"));
         assert!(SECOND_SYS_RS.contains("stdout_seek") && !SECOND_SYS_RS.contains("Stream"));
         assert!(THIRD_SYS_RS.contains("Stream") && !THIRD_SYS_RS.contains("env_var"));
+        assert!(FOURTH_SYS_RS.contains("env_var") && !FOURTH_SYS_RS.contains("set_signal"));
         assert_eq!(
             PAST_SYS_RS_DIGESTS,
-            [FIRST_SYS_RS, SECOND_SYS_RS, THIRD_SYS_RS]
+            [FIRST_SYS_RS, SECOND_SYS_RS, THIRD_SYS_RS, FOURTH_SYS_RS]
                 .map(|text| hash::bytes_hash(text.as_bytes()))
                 .each_ref()
                 .map(String::as_str)
@@ -9969,7 +10045,7 @@ int add(int a, int b) { return a + b; }\n";
     }
 
     /// An attempt recorded while the harness's module was an older text —
-    /// its candidate's `src/sys.rs` is one of the three — still verifies:
+    /// its candidate's `src/sys.rs` is one of the four — still verifies:
     /// the replay is judged on the module the attempt was recorded with,
     /// so its digest reproduces, and nothing is written.
     #[test]
@@ -9978,6 +10054,7 @@ int add(int a, int b) { return a + b; }\n";
             ("first", FIRST_SYS_RS),
             ("second", SECOND_SYS_RS),
             ("third", THIRD_SYS_RS),
+            ("fourth", FOURTH_SYS_RS),
         ] {
             an_attempt_recorded_with_this_module_still_verifies(name, older);
         }
@@ -10169,6 +10246,10 @@ int add(int a, int b) { return a + b; }\n";
                  modification_seconds: i64) -> i32",
                 "pub fn now_seconds() -> i64",
                 "pub fn env_var(name: &CStr) -> Option<CString>",
+                "pub enum SignalAction { Default, Ignore, Call(extern \"C\" fn(i32)) }",
+                "pub fn set_signal(signal: i32, action: SignalAction) -> Result<SignalAction, i32>",
+                "pub fn raise(signal: i32) -> i32",
+                "pub fn stack_lines(most: usize) -> Vec<CString>",
                 "pub fn print_error(prefix: &CStr)",
                 "pub fn system_number(name: &CStr) -> Result<i32, i32>",
             ]
@@ -12927,6 +13008,37 @@ let _ = out.flush();\n    \
             "{}",
             requests[1].user
         );
+    }
+
+    /// The piece holding `main`, allowed to handle signals: its request says
+    /// that nothing of it is compared, since it has no test program.
+    #[test]
+    fn the_piece_holding_main_allowed_signals_is_told_nothing_of_it_is_compared() {
+        let mut fx = program_fixture("pf-program-signals");
+        for name in ["signal", "backtrace"] {
+            fx.facts.refs.push(call_ref("src/main.c", name, false));
+        }
+        fx.allow("signals");
+        let logic = format!(
+            "{PROGRAM_LOGIC}pub fn quiet() -> bool {{\n    \
+             crate::sys::set_signal(2, crate::sys::SignalAction::Ignore).is_ok()\n}}\n"
+        );
+        let (provider, seen) = scripted("anthropic", false, vec![reply(emit(&logic, PROGRAM_FFI))]);
+        let fake = program_oracle(vec![program_verdict(None)]);
+        let outcome = run_program(&fx, &provider, &fake, 0).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        let user = &seen.borrow()[0].user;
+        for words in [
+            "uses these names of C's library: signal, backtrace.",
+            "pub enum SignalAction { Default, Ignore, Call(extern \"C\" fn(i32)) }",
+            "pub fn stack_lines(most: usize)",
+            LIBRARY_SIGNALS_RULE,
+            LIBRARY_SIGNALS_UNSEEN,
+        ] {
+            assert!(user.contains(words), "{words}: {user}");
+        }
+        assert!(!user.contains(LIBRARY_SIGNALS_SEEN), "{user}");
+        assert!(!user.contains("pub fn raise("), "{user}");
     }
 
     /// The piece holding `main`, allowed to read the environment: its request

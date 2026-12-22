@@ -1,0 +1,317 @@
+//! A piece that handles signals, through the command line: a small program
+//! that removes its unfinished output file when a person presses Ctrl-C
+//! (what zstd's `fileio.c` does), scanned and planned for real and answered
+//! through the `external` hand-off (the test writes the answers; no model is
+//! called). Not allowed, it is refused before anything is asked. The card
+//! says first what no check sees, then what is compared. Allowed, its test
+//! program reads the harness's record of what the piece did with signals and
+//! has the handler called; a Rust whose handler forgets the file is sent
+//! back, the faithful one is accepted; and every line about the piece still
+//! says that no test sends a signal.
+
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::{write, TempDir};
+use harness_llm::emission::{render_files, END_SENTINEL};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn all(&self) -> String {
+        format!("{}\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// `harness <args> --target <root>`.
+fn harness(root: &Path, args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(args)
+        .args(["--target", root.to_str().unwrap()])
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+const SAVE_H: &str = "int save(const char *path, int n);\n";
+
+const SAVE_C: &str = r#"#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "save.h"
+
+static const char *unfinished = NULL;
+
+static void on_interrupt(int sig) {
+  signal(sig, SIG_IGN);
+  if (unfinished) remove(unfinished);
+  fprintf(stderr, "\n");
+  exit(2);
+}
+
+int save(const char *path, int n) {
+  int i;
+  FILE *f = fopen(path, "wb");
+  if (!f) return -1;
+  unfinished = path;
+  signal(SIGINT, on_interrupt);
+  for (i = 0; i < n; i++) fputc('a' + i % 26, f);
+  fclose(f);
+  signal(SIGINT, SIG_DFL);
+  unfinished = NULL;
+  return n;
+}
+"#;
+
+const MAIN_C: &str = "#include \"save.h\"\n\
+int main(int argc, char **argv) { return argc > 1 ? save(argv[1], 5) != 5 : 1; }\n";
+
+const DRIVER_C: &str = r#"#include <stdio.h>
+#include "save.h"
+
+const char *ruharness_signal_record(void);
+int ruharness_signal_arrives(int number);
+void ruharness_signal_arrives_when_set(int number);
+
+static void try_save(const char *name, int n) {
+  int c, len = 0;
+  FILE *f;
+  printf("save %d ret=%d\n%s", n, save(name, n), ruharness_signal_record());
+  f = fopen(name, "rb");
+  if (f == NULL) { printf("no file\n"); return; }
+  while ((c = fgetc(f)) != EOF) { len++; putchar(c); }
+  printf(" len=%d\n", len);
+  fclose(f);
+  remove(name);
+}
+
+int main(void) {
+  try_save("a.txt", 0);
+  try_save("a.txt", 1);
+  try_save("a.txt", 60);
+  try_save("", 3);
+  printf("between two calls: %d\n", ruharness_signal_arrives(2));
+  ruharness_signal_arrives_when_set(2);
+  printf("last ret=%d\n", save("last.txt", 7));
+  return 0;
+}
+"#;
+
+const FFI_RS: &str = r#"use crate::logic;
+use std::ffi::{c_char, c_int, CStr};
+
+pub(crate) extern "C" fn on_interrupt(signal: i32) {
+    logic::interrupted(signal)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn save(path: *const c_char, n: c_int) -> c_int {
+    logic::save(CStr::from_ptr(path), n)
+}
+"#;
+
+const LOGIC_RS: &str = r#"use crate::sys::{self, SignalAction};
+use std::ffi::{CStr, OsStr};
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+static UNFINISHED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn interrupted(signal: i32) {
+    let _ = sys::set_signal(signal, SignalAction::Ignore);
+    if let Ok(path) = UNFINISHED.try_lock() {
+        if let Some(path) = path.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    eprintln!();
+    sys::exit_program(2)
+}
+
+fn remember(path: Option<PathBuf>) {
+    if let Ok(mut unfinished) = UNFINISHED.lock() {
+        *unfinished = path;
+    }
+}
+
+pub fn save(path: &CStr, n: i32) -> i32 {
+    let path = PathBuf::from(OsStr::from_bytes(path.to_bytes()));
+    let Ok(mut file) = std::fs::File::create(&path) else {
+        return -1;
+    };
+    remember(Some(path));
+    let _ = sys::set_signal(2, SignalAction::Call(crate::ffi::on_interrupt));
+    let bytes: Vec<u8> = (0..n).map(|i| b'a' + (i % 26) as u8).collect();
+    let _ = file.write_all(&bytes);
+    drop(file);
+    let _ = sys::set_signal(2, SignalAction::Default);
+    remember(None);
+    n
+}
+"#;
+
+/// The path without its ending and the user text of the one request in
+/// `traces` that has no answer.
+fn question(root: &Path, traces: &str) -> (PathBuf, String) {
+    let dir = root.join("migration/units/u-save").join(traces);
+    let mut open: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let key = name.strip_suffix(".request.json")?;
+            let stem = dir.join(key);
+            (!dir.join(format!("{key}.response.json")).exists()).then_some(stem)
+        })
+        .collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    let stem = open.remove(0);
+    let text = std::fs::read_to_string(stem.with_extension("request.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let user = json["user"].as_str().unwrap().to_string();
+    (stem, user)
+}
+
+fn answer(stem: &Path, text: &str) {
+    let body = serde_json::json!({
+        "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    std::fs::write(stem.with_extension("response.json"), body.to_string()).unwrap();
+}
+
+fn ask(root: &Path, command: &str) -> Run {
+    harness(
+        root,
+        &[
+            command,
+            "u-save",
+            "--promote",
+            "--provider=external",
+            "--model=fixture-model",
+        ],
+    )
+}
+
+#[test]
+fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
+    let tmp = TempDir::new("cli-allow-signals");
+    let root = tmp.path();
+    write(
+        &root.join("harness.toml"),
+        "schema_version = 1\n\n[target]\nname = \"save\"\nsource_dir = \"src\"\n\n\
+         [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+    );
+    write(&root.join("src/save.h"), SAVE_H);
+    write(&root.join("src/save.c"), SAVE_C);
+    write(&root.join("src/main.c"), MAIN_C);
+    harness_core::adopt::testing::adopt(root);
+    for step in ["scan", "plan"] {
+        let r = harness(root, &[step]);
+        assert_eq!(r.code, 0, "{step}: {}", r.all());
+        if step == "plan" {
+            assert!(
+                r.stdout.contains(
+                    "plan: u-save: its C says what happens when a signal arrives, or raises one \
+                     (signal): it stays in C until you allow it, with `harness allow u-save \
+                     signals"
+                ),
+                "{}",
+                r.stdout
+            );
+        }
+    }
+
+    // Not allowed: neither question is asked.
+    for command in ["gen-driver", "migrate"] {
+        let r = ask(root, command);
+        assert_eq!(r.code, 1, "{}", r.all());
+        assert!(
+            r.stderr.contains(
+                "u-save stays in C until you allow what its C does: it says what happens when a \
+                 signal arrives, or raises one (signal). `harness allow u-save signals"
+            ),
+            "{command}: {}",
+            r.stderr
+        );
+    }
+    assert!(!root.join("migration/units/u-save/driver-traces").exists());
+
+    // The card: what no check sees stands before what is compared.
+    let r = harness(root, &["allow", "u-save", "signals"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let unseen = r
+        .stdout
+        .find("What no check sees: a signal that really arrives. The judge never sends one")
+        .unwrap_or_else(|| panic!("{}", r.stdout));
+    let compared = r
+        .stdout
+        .find("What is compared: in the piece's test program alone")
+        .unwrap_or_else(|| panic!("{}", r.stdout));
+    assert!(unseen < compared && r.stdout.contains("nothing is recorded yet"));
+    let r = harness(root, &["allow", "u-save", "signals", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+
+    // Its test program: the stand-in's three functions, and no signal sent.
+    let r = ask(root, "gen-driver");
+    assert!(r.stderr.contains("awaiting response"), "{}", r.all());
+    let (stem, user) = question(root, "driver-traces");
+    assert!(user.contains("\n[DRIVER SIGNALS]\n"), "{user}");
+    answer(
+        &stem,
+        &format!("```c driver.c\n{DRIVER_C}```\n{END_SENTINEL}\n"),
+    );
+    let r = ask(root, "gen-driver");
+    assert_eq!(r.code, 0, "{}", r.all());
+
+    // Its Rust: a handler that forgets the file is sent back with that as
+    // the evidence, the faithful one accepted.
+    let r = ask(root, "migrate");
+    assert!(r.stderr.contains("awaiting response"), "{}", r.all());
+    let (stem, user) = question(root, "traces");
+    assert!(user.contains("pub fn set_signal(signal: i32"), "{user}");
+    let forgets = LOGIC_RS.replace(
+        "let _ = std::fs::remove_file(path);",
+        "let _ = path.exists();",
+    );
+    assert_ne!(forgets, LOGIC_RS);
+    let reply = |logic: &str| format!("{}{END_SENTINEL}\n", render_files(logic, FFI_RS));
+    answer(&stem, &reply(&forgets));
+    let r = ask(root, "migrate");
+    assert_eq!(r.code, 1, "{}", r.all());
+    let (stem, user) = question(root, "traces");
+    let evidence = &user[user.find("\n[EVIDENCE]\n").expect("evidence")..];
+    assert!(evidence.contains("files left differ"), "{evidence}");
+    answer(&stem, &reply(LOGIC_RS));
+    let r = ask(root, "migrate");
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("-> GREEN"), "{}", r.stdout);
+    // Accepted, and in the same breath what no test shows.
+    assert!(
+        r.stdout
+            .contains("No test sends a signal, so what this Rust does when one arrives"),
+        "{}",
+        r.stdout
+    );
+    let r = harness(root, &["state", "status"]);
+    assert!(
+        r.stdout.contains(
+            "handles signals (signal), which you allowed: no test sends a signal, so what \
+             happens when one arrives in the middle of its work is not compared"
+        ),
+        "{}",
+        r.stdout
+    );
+}

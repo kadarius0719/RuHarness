@@ -6,9 +6,10 @@
 //! keep buffers of their own that the C never flushes or sees, so output
 //! would be lost or reordered and input misread. These functions go through
 //! C's own streams instead, and end the program, read the clocks, read the
-//! environment and name an error as C does. Files the piece opens and closes
-//! itself are Rust's own (`std::fs`). Writing to standard error needs nothing
-//! here: both sides leave it unbuffered, so `eprint!` is right.
+//! environment, say what happens when a signal arrives and name an error as C
+//! does. Files the piece opens and closes itself are Rust's own (`std::fs`).
+//! Writing to standard error needs nothing here: both sides leave it
+//! unbuffered, so `eprint!` is right.
 //!
 //! A `Stream` is a C stream (`FILE *`) that crosses the piece's C interface:
 //! one its caller hands in, or one it opens to hand out. It cannot be copied,
@@ -109,6 +110,21 @@ unsafe extern "C" {
     fn getchar() -> c_int;
     /// C's `getenv`.
     fn getenv(name: *const c_char) -> *mut c_char;
+    /// C's `signal`, under a name of its own here: a handler's address, `SIG_DFL` (0) or `SIG_IGN` (1), and the same back, or `SIG_ERR` (-1).
+    #[link_name = "signal"]
+    fn c_signal(signal: c_int, action: usize) -> usize;
+    /// C's `raise`, under a name of its own here: this module's is safe.
+    #[link_name = "raise"]
+    fn c_raise(signal: c_int) -> c_int;
+    /// `backtrace` of Apple's systems and glibc.
+    #[cfg(any(target_vendor = "apple", target_env = "gnu"))]
+    fn backtrace(places: *mut *mut c_void, most: c_int) -> c_int;
+    /// `backtrace_symbols` of the same.
+    #[cfg(any(target_vendor = "apple", target_env = "gnu"))]
+    fn backtrace_symbols(places: *const *mut c_void, count: c_int) -> *mut *mut c_char;
+    /// C's `free`.
+    #[cfg(any(target_vendor = "apple", target_env = "gnu"))]
+    fn free(block: *mut c_void);
     /// C's `exit`.
     fn exit(code: c_int) -> !;
     /// C's `clock`.
@@ -431,6 +447,66 @@ pub fn env_var(name: &CStr) -> Option<CString> {
     unsafe {
         let value = getenv(name.as_ptr());
         (!value.is_null()).then(|| CStr::from_ptr(value).to_owned())
+    }
+}
+
+/// What happens when a signal arrives, as C's `signal` takes it and gives it back: C's `SIG_DFL`, C's `SIG_IGN`, or a handler.
+#[derive(Clone, Copy, Debug)]
+pub enum SignalAction { Default, Ignore, Call(extern "C" fn(i32)) }
+
+/// Say what happens from now on when `signal` arrives, as C's `signal(signal, action)`; `Ok` holds what happened until now, `Err` C's error number (`errno`): 22 (`EINVAL`) for a signal that cannot be handled. A handler runs between any two instructions of the program, in the middle of C's own library too: it does what the C's handler does and nothing more.
+pub fn set_signal(signal: i32, action: SignalAction) -> Result<SignalAction, i32> {
+    let given = match action {
+        SignalAction::Default => 0,
+        SignalAction::Ignore => 1,
+        SignalAction::Call(handler) => handler as usize,
+    };
+    // SAFETY: 0 and 1 are C's `SIG_DFL` and `SIG_IGN`, anything else is the
+    // address of a function of the type C asks for, which lives as long as
+    // the program. What the handler does when it interrupts C's library no
+    // type can hold: it keeps to what the C's own handler does (the rule
+    // above).
+    let before = unsafe { c_signal(signal, given) };
+    match before {
+        usize::MAX => Err(errno()),
+        0 => Ok(SignalAction::Default),
+        1 => Ok(SignalAction::Ignore),
+        // SAFETY: C gives back what an earlier call was given: the address
+        // of a handler of this type, the C side's or this piece's.
+        handler => Ok(SignalAction::Call(unsafe {
+            std::mem::transmute::<usize, extern "C" fn(i32)>(handler)
+        })),
+    }
+}
+
+/// Send `signal` to this program itself, as C's `raise(signal)`: 0 when it was sent. Its handler, when there is one, has run when this returns.
+pub fn raise(signal: i32) -> i32 {
+    // SAFETY: no memory is involved.
+    unsafe { c_raise(signal) }
+}
+
+/// The calls the program is in, the innermost first, one line each, at most `most` of them, as C's `backtrace` and `backtrace_symbols` give them: the first is the function that calls this. Empty when there is nothing to tell. The lines hold addresses: no two runs give the same. On Apple's systems and glibc only.
+#[cfg(any(target_vendor = "apple", target_env = "gnu"))]
+#[inline(never)]
+pub fn stack_lines(most: usize) -> Vec<CString> {
+    // One more than asked for: the first is this function itself.
+    let room = most.min(4096) + 1;
+    let mut places: Vec<*mut c_void> = vec![std::ptr::null_mut(); room];
+    // SAFETY: `places` has room for `room` addresses.
+    let found = unsafe { backtrace(places.as_mut_ptr(), room as c_int) };
+    // SAFETY: the first `found` places were just written.
+    let lines = unsafe { backtrace_symbols(places.as_ptr(), found) };
+    if lines.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: `lines` is an array of `found` NUL-terminated strings, copied
+    // here, in one block that C says to give back with `free`.
+    unsafe {
+        let copied = (1..found.max(1) as usize)
+            .map(|i| CStr::from_ptr(*lines.add(i)).to_owned())
+            .collect();
+        free(lines.cast());
+        copied
     }
 }
 

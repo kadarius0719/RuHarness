@@ -118,7 +118,7 @@ impl End {
 
     /// The same end and, when both are clean, the same bytes on both
     /// streams.
-    fn same_run(&self, other: &End) -> bool {
+    pub(crate) fn same_run(&self, other: &End) -> bool {
         match (self, other) {
             (End::Clean(a), End::Clean(b)) => a == b,
             _ => self.same_as(other),

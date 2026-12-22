@@ -7,6 +7,8 @@
 //! per thread where the C keeps one copy, and memory given back by the
 //! Rust itself through the harness's module over C's allocator, which the
 //! compiler cannot check (noted only on a crate that holds that module).
+//! And one thing that is no compromise of the Rust's but a limit of the
+//! judge's: what the Rust does when a signal arrives, which no run shows.
 //!
 //! The notes are derived from the piece's Rust each time they are shown:
 //! nothing is stored, a piece with notes is as green as one without, and
@@ -44,6 +46,11 @@ pub enum Kind {
     /// `release_text`): noted only on a crate that holds that module. Never
     /// revised: the Rust already does what a revision would ask.
     ReleasesMemory,
+    /// What happens when a signal arrives, said through the harness's module
+    /// (`sys::set_signal`, `sys::raise`): the judge never sends one. Never
+    /// revised: there is nothing wrong to mend, only something no test
+    /// shows.
+    HandlesSignals,
 }
 
 /// A kind's words.
@@ -131,6 +138,12 @@ enum Revise {
     },
 }
 
+/// What no check sees of a signal, as the notes say it.
+const SIGNALS_REST: &str =
+    "No test sends a signal, so what this Rust does when one arrives in the middle of its work, as \
+     when a person presses Ctrl-C, was never compared with the C. Read its handler, or try it, \
+     before you rely on it.";
+
 /// Every kind's words, in the order notes are given.
 const KINDS: &[KindWords] = &[
     KindWords {
@@ -204,6 +217,20 @@ const KINDS: &[KindWords] = &[
         revise_granted: None,
         caution: None,
         module_only: true,
+        closing: false,
+    },
+    KindWords {
+        kind: Kind::HandlesSignals,
+        short: "handles signals, which no test sends it",
+        lead: "This Rust says what happens when a signal arrives, or raises one",
+        rest: SIGNALS_REST,
+        kept: "handles signals",
+        revise: Revise::Already {
+            done: "handles signals, which no test sends it",
+        },
+        revise_granted: None,
+        caution: None,
+        module_only: false,
         closing: false,
     },
 ];
@@ -297,6 +324,17 @@ const RULES: &[Rule] = &[
         kind: Kind::ReleasesMemory,
         words: &["release_text", "("],
         label: Label::Fixed("release_text"),
+    },
+    // `sys::set_signal(2, …)`, or `set_signal(…)` once imported.
+    Rule {
+        kind: Kind::HandlesSignals,
+        words: &["set_signal", "("],
+        label: Label::Fixed("set_signal"),
+    },
+    Rule {
+        kind: Kind::HandlesSignals,
+        words: &["sys", "::", "raise", "("],
+        label: Label::Fixed("raise"),
     },
 ];
 
@@ -1034,7 +1072,12 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_words() {
-        for kind in [Kind::KeptMemory, Kind::PerThread, Kind::ReleasesMemory] {
+        for kind in [
+            Kind::KeptMemory,
+            Kind::PerThread,
+            Kind::ReleasesMemory,
+            Kind::HandlesSignals,
+        ] {
             assert!(KINDS.iter().any(|k| k.kind == kind), "{kind:?}");
         }
         assert!(RULES.iter().all(|r| !r.words.is_empty()));
@@ -1062,6 +1105,46 @@ mod tests {
             ("ffi.rs".to_string(), ffi.to_string()),
             ("logic.rs".to_string(), logic.to_string()),
         ]
+    }
+
+    /// A Rust that handles signals is noted wherever it does, never the
+    /// harness's module itself: with what no test shows, no closing sentence
+    /// (it says so itself) and no revision to ask for.
+    #[test]
+    fn signals_are_noted_with_what_no_test_shows() {
+        let sys = "pub fn set_signal(a: i32) {}\n".to_string();
+        let logic = "use crate::sys::{self, SignalAction};\n\
+                     fn on() { let _ = sys::set_signal(2, SignalAction::Ignore); }\n\
+                     fn end() { sys::raise(6); other::raise(1); }\n";
+        let files = [
+            ("sys.rs".to_string(), sys),
+            ("logic.rs".to_string(), logic.to_string()),
+        ];
+        let found = notes(&files);
+        assert_eq!(
+            places(&found),
+            [
+                (Kind::HandlesSignals, "logic.rs:2 set_signal".to_string()),
+                (Kind::HandlesSignals, "logic.rs:3 raise".to_string()),
+            ]
+        );
+        assert_eq!(
+            short_words(&found),
+            "handles signals, which no test sends it"
+        );
+        let lines = long_lines(&found, false);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("No test sends a signal, so what this Rust does when one arrives"),
+            "{}",
+            lines[0]
+        );
+        assert!(revision_note(&found, true).is_none());
+        assert_eq!(
+            no_revision("u-x", &found, false),
+            "u-x's Rust handles signals, which no test sends it: there is no revision to ask for"
+        );
+        assert!(notes(&files[..1]).is_empty());
     }
 
     /// Memory given back by the Rust itself is noted only on a crate that

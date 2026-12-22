@@ -14,15 +14,17 @@
 //!   `fs` class) may use Rust's own `std::fs`, and gets the harness-owned
 //!   `src/sys.rs` for what it shares with the C around it;
 //! - the classes **that cannot be granted** ([`CANNOT_GRANT`]): a unit whose
-//!   C starts programs, uses the network, changes the environment, loads
-//!   code or makes raw system calls stays in C, refused before any question
-//!   ([`cannot_move_refusal`]). The other classes (`time`, `thread`, `os`,
-//!   `mem`, `signal`) are left exactly as the judge treats them.
+//!   C starts programs, uses the network, changes the environment, changes
+//!   how signals reach it, loads code or makes raw system calls stays in C,
+//!   refused before any question ([`cannot_move_refusal`]). The other
+//!   classes (`time`, `thread`, `os`, `mem`) are left exactly as the judge
+//!   treats them.
 //!
 //! Since 2026-12-21 a few names of such classes can be allowed by the person,
 //! one piece at a time ([`crate::allowed`]: `getenv`, which reads the
-//! environment): with their yes the piece's Rust gets the item of
-//! `src/sys.rs` that stands for the name, and nothing else of the class.
+//! environment; `signal` and `raise`): with their yes the piece's Rust gets
+//! the item of `src/sys.rs` that stands for the name, and nothing else of
+//! the class.
 //!
 //! Version 2 of the grants adds the **memory grant** ([`memory_grant`]): a
 //! unit whose C takes memory from C's allocator or gives memory back to it
@@ -148,7 +150,6 @@ pub const CLASSES: &[Class] = &[
             // its parent) must be as unreachable as spawning.
             "kill",
             "killpg",
-            "raise",
             "ptrace",
             "getppid",
             "pthread_kill",
@@ -205,7 +206,9 @@ pub const CLASSES: &[Class] = &[
     // Fault interception (design B, docs/ORACLE-HARDENING.md §B.8): signal
     // dispositions, Mach exception ports and the raw messaging/thread
     // primitives that reach them. Split out of `process` so a boundary-checked
-    // unit's candidate can be refused this class whatever its C uses.
+    // unit's candidate can be refused this class whatever its C uses. `raise`
+    // is here and not beside `kill`: it reaches its own program alone. With
+    // them, what holds signals back, waits for one or has one sent later.
     Class {
         name: "signal",
         std_module: None,
@@ -213,12 +216,21 @@ pub const CLASSES: &[Class] = &[
             "sigaction",
             "__sigaction",
             "signal",
+            "raise",
             "bsd_signal",
             "sigvec",
             "sigset",
             "sigaltstack",
             "sigprocmask",
             "pthread_sigmask",
+            "siginterrupt",
+            "sigpending",
+            "sigsuspend",
+            "sigwait",
+            "pause",
+            "alarm",
+            "ualarm",
+            "setitimer",
             "task_set_exception_ports",
             "thread_set_exception_ports",
             "task_swap_exception_ports",
@@ -277,7 +289,14 @@ pub const CLASSES: &[Class] = &[
 
 /// The classes the rules cannot grant in this version, in the order a
 /// refusal names them: a unit whose C uses one stays in C.
-pub const CANNOT_GRANT: [&str; 5] = ["process", "net", "env", "dl", "syscall"];
+pub const CANNOT_GRANT: [&str; 6] = ["process", "net", "env", "signal", "dl", "syscall"];
+
+/// The classes of which the person allows a few names one piece at a time,
+/// each with the permission that covers them ([`crate::allowed`]).
+pub const BY_NAME: [(&str, crate::allowed::Permission); 2] = [
+    ("env", crate::allowed::Permission::Environment),
+    ("signal", crate::allowed::Permission::Signals),
+];
 
 /// The class of a C library name (after stripping a `$…` variant suffix).
 pub fn libc_class(name: &str) -> Option<&'static str> {
@@ -328,9 +347,9 @@ pub fn granted_name(name: &str) -> bool {
 /// opted into the boundary check (`[unit.oracle] boundary = true`) is never
 /// granted `mem` or `signal`, whatever its C uses: the guard pages and the
 /// runtime's fault handler are the check (docs/ORACLE-HARDENING.md §B.8).
-/// A class whose names the person allows one piece at a time (`env`) is in
-/// the list only with their yes ([`crate::allowed::holds`]); the judge then
-/// lets those names through and no other of the class.
+/// A class whose names the person allows one piece at a time ([`BY_NAME`]) is
+/// in the list only with their yes ([`crate::allowed::holds`]); the judge
+/// then lets those names through and no other of the class.
 pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
     let mut out = BTreeSet::new();
     for name in unit_library_names(facts, unit) {
@@ -341,9 +360,10 @@ pub fn unit_classes(facts: &Facts, unit: &Unit) -> BTreeSet<&'static str> {
     if ["fs", "process", "net"].iter().any(|c| out.contains(c)) {
         out.insert("os");
     }
-    let environment = crate::allowed::Permission::Environment;
-    if !crate::allowed::holds(facts, unit, environment) {
-        out.remove("env");
+    for (class, permission) in BY_NAME {
+        if !crate::allowed::holds(facts, unit, permission) {
+            out.remove(class);
+        }
     }
     if unit.oracle_param_bool("boundary") == Some(true) {
         out.remove("mem");
@@ -468,7 +488,18 @@ pub const LIBRARY_NAMES: &[LibraryName] = &[
     library("perror", &[], &["print_error"]),
     library("exit", &[], &["exit_program"]),
     library("getenv", &[], &["env_var"]),
+    library("signal", &[], &["SignalAction", "set_signal"]),
+    library("raise", &[], &["raise"]),
+    library("backtrace", &[], &["stack_lines"]),
+    library("backtrace_symbols", &[], &["stack_lines"]),
 ];
+
+/// The names of [`LIBRARY_NAMES`] a request names only beside a call the
+/// signals permission covers: they print the program's own calls, which a
+/// handler does when its program is about to end. Nothing refuses them on
+/// their own, and a piece that has them without a signal is asked what it
+/// always was.
+const BESIDE_SIGNALS: [&str; 2] = ["backtrace", "backtrace_symbols"];
 
 /// One line of [`LIBRARY_NAMES`].
 const fn library(
@@ -561,7 +592,11 @@ pub fn program_library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
     let used = library_names(facts, unit);
     let mut calls = named_in_library(&used, false);
     calls.retain(|call| {
-        crate::allowed::covered(call.name).is_some_and(|p| crate::allowed::holds(facts, unit, p))
+        let covered = match BESIDE_SIGNALS.contains(&call.name) {
+            true => Some(crate::allowed::Permission::Signals),
+            false => crate::allowed::covered(call.name),
+        };
+        covered.is_some_and(|p| crate::allowed::holds(facts, unit, p))
     });
     calls
 }
@@ -617,9 +652,12 @@ pub fn only_standard_error(used: &BTreeSet<&str>) -> bool {
 /// The names of [`LIBRARY_NAMES`] in `used`, in that constant's order, each
 /// with its items, without those `[FILES]` already lists.
 fn named_in_library(used: &BTreeSet<&str>, file_grant: bool) -> Vec<LibraryCall> {
+    let signals = crate::allowed::Permission::Signals.covers();
+    let signals = signals.iter().any(|name| used.contains(name));
     LIBRARY_NAMES
         .iter()
         .filter(|n| n.used_in(used))
+        .filter(|n| signals || !BESIDE_SIGNALS.contains(&n.name))
         .map(|n| LibraryCall {
             name: n.name,
             items: n
@@ -825,6 +863,7 @@ fn cannot_grant_words(class: &str) -> &'static str {
         "process" => "starts or signals other programs",
         "net" => "uses the network",
         "env" => "changes the environment or walks all of it",
+        "signal" => "changes how signals reach it",
         "dl" => "loads code while it runs",
         _ => "makes raw system calls",
     }
@@ -864,6 +903,10 @@ pub fn cannot_move_refusal_in(facts: &Facts, unit: &Unit, tool: Option<&str>) ->
             let calls = never_allowed(facts, unit, class).join(", ");
             let note = match *class {
                 "env" => "; reading one variable with getenv is all that can be allowed",
+                "signal" => {
+                    "; saying what happens when one arrives with signal, and raising one with \
+                     raise, is all that can be allowed"
+                }
                 _ => "",
             };
             format!("{} ({calls}{note})", cannot_grant_words(class))
@@ -874,6 +917,17 @@ pub fn cannot_move_refusal_in(facts: &Facts, unit: &Unit, tool: Option<&str>) ->
             "{id} stays in C for now: its C {}, which the harness cannot yet move — nothing else \
              is affected",
             and(&never)
+        ));
+    }
+    let signals = crate::allowed::needed(facts, unit)
+        .into_iter()
+        .find(|(p, _)| *p == crate::allowed::Permission::Signals);
+    if let (Some((_, names)), Some(true)) = (signals, unit.oracle_param_bool("boundary")) {
+        return Some(format!(
+            "{id} stays in C while its entry in the plan has `boundary = true`: that check \
+             handles signals itself, and this piece's C does too ({}). Take the line out to go \
+             on — nothing else is affected",
+            names.join(", ")
         ));
     }
     let waiting = crate::allowed::waiting(facts, unit);
@@ -1060,6 +1114,10 @@ mod tests {
         for n in LIBRARY_NAMES {
             assert!(!n.items.is_empty(), "{}", n.name);
             assert!(granted_name(n.name), "{}", n.name);
+            // Named only beside a signal (its own test, below).
+            if BESIDE_SIGNALS.contains(&n.name) {
+                continue;
+            }
             assert!(n.linked_as.iter().all(|l| granted_name(l)), "{}", n.name);
             // Seen by the scan, called from the unit's own file.
             let f = facts(vec![call("src/u.c", n.name, false)]);
@@ -1199,11 +1257,14 @@ mod tests {
                 ("fdopen", "fs"),
                 ("time", "time"),
                 ("clock", "time"),
-                ("getenv", "env")
+                ("getenv", "env"),
+                ("signal", "signal"),
+                ("raise", "signal")
             ]
         );
         for (name, class) in in_a_class {
-            // Reading the environment is given only with the person's yes.
+            // The environment and signals are given only with the person's
+            // yes.
             let mut built = unit(&format!("built_calls = [\"{name}\"]"));
             if let Some(p) = crate::allowed::covered(name) {
                 assert!(!unit_classes(&facts(Vec::new()), &built).contains(class));
@@ -1293,13 +1354,12 @@ mod tests {
     #[test]
     fn what_cannot_be_granted_is_refused_in_one_plain_line() {
         let u = unit("");
-        // Files, the clock, threads, memory and signals can move.
+        // Files, the clock, threads and memory can move.
         let movable = facts(vec![
             call("src/u.c", "fopen", false),
             call("src/u.c", "clock", false),
             call("src/u.c", "pthread_create", false),
             call("src/u.c", "mmap", false),
-            call("src/u.c", "signal", false),
         ]);
         assert!(cannot_grant(&movable, &u).is_empty());
         assert_eq!(cannot_move_refusal(&movable, &u), None);
@@ -1326,6 +1386,68 @@ mod tests {
             "u-x stays in C for now: its C uses the network (socket), loads code while it runs \
              (dlopen) and makes raw system calls (syscall), which the harness cannot yet move — \
              nothing else is affected"
+        );
+    }
+
+    /// Setting what happens on a signal with `signal`, and raising one, wait
+    /// for the person's yes; the rest of how signals reach a program stays
+    /// refused, and the refusal says what can be allowed.
+    #[test]
+    fn signals_wait_for_the_persons_yes_and_the_rest_is_refused() {
+        let handles = facts(vec![
+            call("src/u.c", "signal", false),
+            call("src/u.c", "raise", false),
+            call("src/u.c", "backtrace", false),
+        ]);
+        let u = unit("");
+        assert!(cannot_grant(&handles, &u).is_empty());
+        assert_eq!(
+            cannot_move_refusal(&handles, &u).unwrap(),
+            "u-x stays in C until you allow what its C does: it says what happens when a signal \
+             arrives, or raises one (signal, raise). `harness allow u-x signals` shows what that \
+             means and what the checks see of it — nothing else is affected"
+        );
+        assert!(!unit_classes(&handles, &u).contains("signal"));
+        let yes = unit("allowed = [\"signals\"]\n");
+        assert_eq!(cannot_move_refusal(&handles, &yes), None);
+        assert!(unit_classes(&handles, &yes).contains("signal"));
+        let names = |calls: Vec<LibraryCall>| calls.iter().map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(library_calls(&handles, &yes)),
+            ["signal", "raise", "backtrace"]
+        );
+        assert_eq!(
+            names(program_library_calls(&handles, &yes)),
+            ["signal", "raise", "backtrace"]
+        );
+        assert!(program_library_calls(&handles, &u).is_empty());
+        // The boundary check handles signals itself.
+        let guarded = unit(
+            "allowed = [\"signals\"]\n[oracle]\nkind = \"c-abi-differential\"\nboundary = true\n",
+        );
+        assert_eq!(
+            cannot_move_refusal(&handles, &guarded).unwrap(),
+            "u-x stays in C while its entry in the plan has `boundary = true`: that check \
+             handles signals itself, and this piece's C does too (signal, raise). Take the line \
+             out to go on — nothing else is affected"
+        );
+        assert!(!unit_classes(&handles, &guarded).contains("signal"));
+        // A piece that only prints its own calls is asked what it always was.
+        let prints = facts(vec![call("src/u.c", "backtrace", false)]);
+        assert!(library_calls(&prints, &u).is_empty());
+        assert_eq!(cannot_move_refusal(&prints, &u), None);
+
+        let masks = facts(vec![
+            call("src/u.c", "signal", false),
+            call("src/u.c", "sigaction", false),
+            call("src/u.c", "alarm", false),
+        ]);
+        assert_eq!(
+            cannot_move_refusal(&masks, &yes).unwrap(),
+            "u-x stays in C for now: its C changes how signals reach it (sigaction, alarm; \
+             saying what happens when one arrives with signal, and raising one with raise, is \
+             all that can be allowed), which the harness cannot yet move — nothing else is \
+             affected"
         );
     }
 

@@ -672,7 +672,10 @@ pub(crate) fn capabilities_check(
             .or_else(|| is_mach_trap(name).then_some("signal"));
         if let Some(class) = class {
             // Of a class the person allows by name, those names alone.
-            let by_name = class != "env" || harness_core::allowed::covered(name).is_some();
+            let by_name = !harness_core::grants::BY_NAME
+                .iter()
+                .any(|(c, _)| *c == class)
+                || harness_core::allowed::covered(name).is_some();
             if !(allowed.contains(class) && by_name) {
                 offending.insert(name.to_string(), class);
                 if is_std_var_os(name) {
@@ -1508,20 +1511,22 @@ mod tests {
             refs: vec![harness_core::facts::RefRecord {
                 file: "u.c".into(),
                 from: "f".into(),
-                to: "sigaction".into(),
+                to: "signal".into(),
                 resolved: false,
                 refkind: "call".into(),
             }],
             ..Facts::default()
         };
         let plain: Unit = toml::from_str(
-            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n",
+            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n\
+             allowed = [\"signals\"]\n",
         )
         .expect("unit");
         assert!(unit_classes(&facts, &plain).contains("signal"));
         let opted: Unit = toml::from_str(
             "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n\
-             [oracle]\nkind = \"c-abi-differential\"\nboundary = true\n",
+             allowed = [\"signals\"]\n[oracle]\nkind = \"c-abi-differential\"\n\
+             boundary = true\n",
         )
         .expect("unit");
         assert!(!unit_classes(&facts, &opted).contains("signal"));

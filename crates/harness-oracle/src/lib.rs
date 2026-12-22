@@ -113,6 +113,7 @@ mod sanitizer_words;
 mod sanitizers_rust;
 mod scrub;
 mod shape;
+mod signals;
 mod stdout_by_line;
 mod symbols;
 #[cfg(test)]
@@ -442,6 +443,9 @@ pub(crate) struct Base {
     pub timeout: Duration,
     /// The core-owned tool allowlist.
     pub allowlist: Vec<String>,
+    /// The unit's test program is built with the stand-in for `signal` and
+    /// `raise` ([`signals::stood_for`]); set once the facts are read.
+    pub signals: bool,
 }
 
 impl Base {
@@ -571,6 +575,7 @@ impl Base {
             flags,
             timeout,
             allowlist,
+            signals: false,
         })
     }
 
@@ -1077,7 +1082,7 @@ impl CAbiDifferential {
         harness_core::program::check_kind(unit)?;
         watch.check(SET_UP);
         watch.part("read the plan and the facts");
-        let prep = Prepared::new(target, unit)?;
+        let mut prep = Prepared::new(target, unit)?;
         let driver = prep.driver()?.to_path_buf();
         // Refused before cargo ever sees it: a crate folder holding more
         // than the unit's own sources, or a manifest that runs code.
@@ -1085,6 +1090,7 @@ impl CAbiDifferential {
             unit_crate::check_unit_crate(&unit.id, dir)?;
         }
         let facts = load_facts(target)?;
+        prep.base.signals = signals::stood_for(&facts, unit);
         let root = &prep.base.root;
         // The pieces it calls or needs, as the program stands (decided
         // before the sandbox profile, which must let cargo build their
@@ -1229,6 +1235,9 @@ impl CAbiDifferential {
         inputs
             .toolchain
             .push(OBSERVABLE_TOOLCHAIN_ENTRY.to_string());
+        if prep.base.signals {
+            (inputs.toolchain).push(harness_core::driver::SIGNALS_TOOLCHAIN_ENTRY.to_string());
+        }
         // Where the test program may run threads, one run is one of several
         // possible results: every run an answer is taken from is repeated
         // (`repeat`), and the verdict says so.
@@ -1375,16 +1384,15 @@ impl CAbiDifferential {
                 let source = std::fs::read(&driver).map_err(|e| Error::io(&driver, e))?;
                 let lint =
                     driver_includes(target, &facts, unit).lint(&source, &driver_lint_names(unit));
-                shape::shape_check(
-                    // The test program may use the unit's exported
-                    // variables as the program's own code does.
-                    shape::object_violations(
-                        &syms,
-                        &unit.link_exports(),
-                        harness_core::grants::driver_grant(&facts, unit),
-                    ),
-                    lint,
-                )
+                // The test program may use the unit's exported variables as
+                // the program's own code does.
+                let mut violations = shape::object_violations(
+                    &syms,
+                    &signals::driver_links(&facts, unit),
+                    harness_core::grants::driver_grant(&facts, unit),
+                );
+                violations.extend(signals::never_read(&syms, &facts, unit));
+                shape::shape_check(violations, lint)
             }
         };
         let shape_ok = shape_check.passed;
@@ -1590,21 +1598,35 @@ impl CAbiDifferential {
             watch.part("build");
             match cc(&san_rs_bin, &drv_rs_inputs, &san_flags) {
                 Ok(()) => {
-                    let env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
+                    let mut env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
                         .iter()
                         .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
                         .collect();
-                    let extras = confine::Extras {
-                        env: &env,
-                        collect: None,
+                    let run_with = |env: &[(&str, &std::ffi::OsStr)], bin: &Path| {
+                        let extras = confine::Extras { env, collect: None };
+                        Ok(confined.run_driver_with(bin, &[], &extras)?.0)
                     };
-                    let run_san = |bin: &Path| Ok(confined.run_driver_with(bin, &[], &extras)?.0);
-                    let reference = if c_san_built {
+                    let mut reference = None;
+                    if c_san_built {
                         watch.part("run the C side");
-                        Some(run_san(&san_bin)?)
-                    } else {
-                        None
-                    };
+                        let as_built = run_with(&env, &san_bin)?;
+                        // A C that prints something else under the checker
+                        // may handle signals otherwise there: both sides are
+                        // then run with the stand-in silent, so that what is
+                        // left to compare is what the memory did.
+                        reference = Some(
+                            if prep.base.signals
+                                && !plain.c.same_run(&sanitizers_rust::End::of(&as_built))
+                            {
+                                let (name, value) = signals::OFF;
+                                env.push((name, std::ffi::OsStr::new(value)));
+                                run_with(&env, &san_bin)?
+                            } else {
+                                as_built
+                            },
+                        );
+                    }
+                    let run_san = |bin: &Path| run_with(&env, bin);
                     watch.part("run the Rust side");
                     // One run without threads: the plain runs above already
                     // showed whether its result can vary.
@@ -1978,7 +2000,8 @@ pub(crate) fn program_c_files_in(base: &Base, who: &str) -> Result<Vec<PathBuf>,
 /// harness-written file, with `driver_args` ([`Base::unit_args`]) — then
 /// one link. Every such build also links [`stdout_by_line`], written into
 /// the build's own scratch folder and compiled as the driver is: the test
-/// program's stdout arrives line by line. A build of the project's own
+/// program's stdout arrives line by line; for a unit the person allowed to
+/// handle signals it holds the stand-in for them too ([`signals`]). A build of the project's own
 /// program ([`link_program`], [`perf::build::whole_cc_into`]) never does.
 pub(crate) fn build_driver(
     compile: &perf::build::Compile<'_>,
@@ -1988,7 +2011,7 @@ pub(crate) fn build_driver(
     out: &Path,
     inputs: &[PathBuf],
 ) -> Result<Result<(), String>, Error> {
-    let by_line = stdout_by_line::write_into(&perf::build::object_folder(out)?)?;
+    let by_line = stdout_by_line::write_into(&perf::build::object_folder(out)?, base.signals)?;
     let mut all = inputs.to_vec();
     all.push(by_line.clone());
     perf::build::build_program(compile, base, &[], out, &all, &|c| {

@@ -383,7 +383,10 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
     let plain_o = build!("the driver", bd.join("plain.o"), &driver_in, &["-O0", "-c"]);
     // The test program's stdout goes line by line in every build of it
     // ([`crate::stdout_by_line`]), compiled as the driver is in that build.
-    let by_line_in = [crate::stdout_by_line::write_into(&bd)?];
+    // Never with the stand-in for signals: this check handles them itself,
+    // and a unit whose C does too is refused while it asks for the check
+    // ([`harness_core::grants::cannot_move_refusal_in`]).
+    let by_line_in = [crate::stdout_by_line::write_into(&bd, false)?];
     let by_line_asan = build!(
         "the harness's stdout file (AddressSanitizer)",
         bd.join("by_line_asan.o"),

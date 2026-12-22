@@ -1544,7 +1544,8 @@ fn copy_dir(src: &Path, dst: &Path, skip: &[&str]) {
 
 /// Accepting a program whose C reads its environment says so, with the
 /// variables its text names (one through a header's macro) and the file,
-/// and where the yes is asked; a program that reads none says nothing.
+/// and where the yes is asked. One that handles signals is told there and
+/// then that no test ever sends one. A program that does neither, nothing.
 #[test]
 fn accepting_a_program_that_reads_its_environment_names_the_variables() {
     let tmp = Tmp::new("reads-environment");
@@ -1555,6 +1556,10 @@ fn accepting_a_program_that_reads_its_environment_names_the_variables() {
          int main(void) { return getenv(ENV_LEVEL) != NULL && getenv(\"T_THREADS\") != NULL; }\n",
     );
     tmp.write("other/main.c", "int main(void) { return 0; }\n");
+    tmp.write(
+        "last/main.c",
+        "#include <signal.h>\nint main(void) { return signal(SIGINT, SIG_IGN) == SIG_ERR; }\n",
+    );
     harness_core::adopt::testing::adopt(&tmp.0);
     map(&tmp);
     let run = accept(&tmp, "t-main", &[]);
@@ -1569,5 +1574,17 @@ fn accepting_a_program_that_reads_its_environment_names_the_variables() {
     assert!(run.stdout.contains(&said), "{said}\n{}", run.stdout);
     let run = accept(&tmp, "t-other-main", &[]);
     assert_eq!(run.code, 0, "{}", run.all());
-    assert!(!run.stdout.contains("its C reads"), "{}", run.stdout);
+    assert!(!run.stdout.contains("its C "), "{}", run.stdout);
+    let run = accept(&tmp, "t-last-main", &[]);
+    assert_eq!(run.code, 0, "{}", run.all());
+    assert!(
+        run.stdout.contains(
+            "project accept t-last-main: its C says what happens when a signal arrives, or \
+             raises one (in last/main.c). A piece that does stays in C until you allow it, and \
+             no test the judge runs ever sends a signal: what a piece's Rust does when one \
+             arrives is never compared; once there is a plan, `harness allow --target"
+        ),
+        "{}",
+        run.stdout
+    );
 }
