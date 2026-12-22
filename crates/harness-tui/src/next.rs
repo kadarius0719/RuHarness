@@ -830,11 +830,13 @@ impl App {
                     Some((kept, words)) => Advice {
                         card: Some(format!(
                             "Its Rust is kept, not judged yet, and its test program does not \
-                             count today: {}. After that, `{}` in a terminal judges its Rust, \
-                             and {}.",
+                             count today: {}. After that, for its Rust: {}.",
                             harness_core::text::safe_line(&words.words()),
-                            kept.goes_on_with(self.config.tool.as_deref()),
-                            harness_core::waiting::KEPT_ASKS_ONLY
+                            match words.comes_first(harness_core::allowed::in_rust(&unit.unit)) {
+                                First::NewTestProgram => kept.clone().after_a_new_test_program(),
+                                _ => kept.clone(),
+                            }
+                            .kept_way(self.config.tool.as_deref(), " in a terminal")
                         )),
                         ..first
                     },
@@ -909,17 +911,17 @@ impl App {
             None if unit.waiting.iter().any(|w| w.not_judged.is_some()) => {
                 let kept = unit.waiting.iter().find(|w| w.not_judged.is_some());
                 let why = kept.and_then(|w| w.not_judged.as_deref());
-                let again = kept
-                    .map(|w| w.goes_on_with(self.config.tool.as_deref()))
+                let way = kept
+                    .map(|w| w.kept_way(self.config.tool.as_deref(), " in a terminal"))
                     .unwrap_or_default();
+                let first = match kept.and_then(|w| w.beyond) {
+                    None => "`i` says what stands in the way; once that is done, ",
+                    Some(_) => "",
+                };
                 Advice {
                     card: why.map(|w| harness_core::text::safe_line(&w.replace('\n', " "))),
                     ..advice(
-                        format!(
-                            "its Rust is kept, not judged yet: `i` says what stands in the way; \
-                             once that is done, `{again}` in a terminal judges it, and {}",
-                            harness_core::waiting::KEPT_ASKS_ONLY
-                        ),
+                        format!("its Rust is kept, not judged yet: {first}{way}"),
                         None,
                     )
                 }

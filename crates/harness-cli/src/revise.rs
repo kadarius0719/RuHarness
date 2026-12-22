@@ -26,6 +26,17 @@ pub(crate) fn seed_and_note(
     asker: Asker<'_>,
 ) -> Result<Posed> {
     let id = &unit.id;
+    if let Some(kept) = speed::kept(
+        ctx,
+        ledger,
+        facts,
+        unit,
+        from,
+        &asker,
+        attempts::NOTE_BY_WORTH_KNOWING,
+    )? {
+        return Ok(kept);
+    }
     let InUse { seed, records } = speed::seed_in_use(
         ctx,
         ledger,

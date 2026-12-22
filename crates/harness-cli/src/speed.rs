@@ -23,6 +23,15 @@ pub(crate) struct Asker<'a> {
     pub(crate) requester: Option<&'a str>,
 }
 
+impl Asker<'_> {
+    /// Whether `r` was asked the way this run asks.
+    pub(crate) fn asked_alike(&self, r: &AttemptRecord) -> bool {
+        r.provider == self.provider
+            && r.model == self.model
+            && r.requester.as_deref() == self.requester
+    }
+}
+
 /// The seed and the note a speed steer try is posed with.
 pub(crate) struct Posed {
     /// The try in use (or the one `--from` named).
@@ -64,6 +73,17 @@ pub(crate) fn seed_and_note(
     asker: Asker<'_>,
 ) -> Result<Posed> {
     let id = &unit.id;
+    if let Some(kept) = kept(
+        ctx,
+        ledger,
+        facts,
+        unit,
+        from,
+        &asker,
+        attempts::NOTE_BY_SPEED,
+    )? {
+        return Ok(kept);
+    }
     let InUse { seed, records } = seed_in_use(
         ctx,
         ledger,
@@ -232,6 +252,41 @@ pub(crate) fn seed_in_use(
     Ok(InUse { seed, records })
 }
 
+/// The try of `asker` whose answer is kept ([`harness_core::not_judged`]) and
+/// whose note the harness wrote this way (`note_by`): it is judged before
+/// another is asked for, whatever Rust is in use by now. `from` narrows it to
+/// the try it began from.
+pub(crate) fn kept(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+    from: Option<&str>,
+    asker: &Asker<'_>,
+    note_by: &str,
+) -> Result<Option<Posed>> {
+    let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
+    let found = harness_core::not_judged::kept(ledger, &unit.id)?
+        .into_iter()
+        .map(|(record, _)| record)
+        .filter(|r| attempts::harness_note_by(r) == Some(note_by) && asker.asked_alike(r))
+        .filter(|r| r.unit_source == unit_source && r.driver == driver)
+        .filter(|r| from.is_none() || r.seeded_from.as_deref() == from)
+        .find(|r| harness_core::waiting::kept_pairs(ledger, r).is_some());
+    Ok(found.and_then(|r| {
+        Some(Posed {
+            note_by: attempts::harness_note_by(&r)?,
+            said: format!(
+                "migrate: going on with {}, made from {} with a note the harness wrote",
+                r.id,
+                r.seeded_from.as_deref()?
+            ),
+            from: r.seeded_from?,
+            note: r.steer_note?,
+        })
+    }))
+}
+
 /// A steer try already waiting, seeded from `seed`, whose note the harness
 /// wrote the same way (`note_by`): the one asked the same way first, then
 /// the lowest id. It is resumed with its STORED note.
@@ -250,12 +305,7 @@ pub(crate) fn waiting<'r>(
                 && r.steer_note.is_some()
         })
         .collect();
-    waiting.sort_by_key(|r| {
-        let same = r.provider == asker.provider
-            && r.model == asker.model
-            && r.requester.as_deref() == asker.requester;
-        (!same, r.id.clone())
-    });
+    waiting.sort_by_key(|r| (!asker.asked_alike(r), r.id.clone()));
     waiting.first().copied()
 }
 

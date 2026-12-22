@@ -272,12 +272,7 @@ fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
         ask(&mut a, &format!("m{n}"), "harness_migrate", unit);
         assert_eq!(spawned(&mut a).act, Act::Migrate);
         rust_try(&mut a, unit, TRY, "in-progress");
-        let dir = attempts::attempt_dir(&Ledger::new(&a.config.target), unit, TRY);
-        let answer = harness_core::not_judged::Answer {
-            request: "00000001".into(),
-            response_hash: "blake3:0".into(),
-        };
-        harness_core::not_judged::keep(&dir, "seen before its Rust", answer).unwrap();
+        crate::view::tests::support::keep_answer(&a, unit, TRY, "seen before its Rust");
         reaped(&mut a, 1);
         turn_ends(&mut a);
         a.plan_run_step(quiet());

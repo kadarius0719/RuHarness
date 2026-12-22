@@ -1467,7 +1467,7 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
             next,
             (unit.waiting.iter())
                 .filter(|w| w.not_judged.is_some())
-                .map(|w| harness_core::plan_run::KeptTry::of(w, "", None))
+                .map(|w| harness_core::plan_run::KeptTry::before(w, next, None))
                 .collect(),
         ),
         UnitState::Waiting | UnitState::ChatAnswering => Now::Waiting(match first {
@@ -2084,6 +2084,7 @@ mod tests {
                     request: None,
                     written: None,
                     not_judged: None,
+                    beyond: None,
                 }];
             }
             u.attempts = vec![a];

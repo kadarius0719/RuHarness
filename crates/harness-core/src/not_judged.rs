@@ -135,6 +135,24 @@ pub fn settle(
     Ok(())
 }
 
+/// The answers the try recorded in `dir` kept once and keeps no longer: the
+/// notes [`settle`] moved to its [`WITHDRAWN_DIR`].
+pub(crate) fn put_away_answers(dir: &Path) -> Vec<Answer> {
+    let name = NOT_JUDGED_FILE.trim_end_matches(".json");
+    (std::fs::read_dir(dir.join(WITHDRAWN_DIR)).into_iter())
+        .flat_map(|entries| entries.flatten().take(1024))
+        .filter(|e| {
+            let file = e.file_name();
+            file.to_str()
+                .is_some_and(|f| f.starts_with(name) && f.ends_with(".json"))
+        })
+        .filter_map(|e| {
+            let bytes = crate::ledger::read_regular(&e.path(), MAX_BYTES).ok()?;
+            serde_json::from_slice::<NotJudged>(&bytes).ok()?.answer
+        })
+        .collect()
+}
+
 /// The file beside a piece's `oracle-latest.json`: its newest check, one of
 /// the Rust in use, ended with no verdict.
 pub const RECHECK_FILE: &str = "oracle-not-judged.json";

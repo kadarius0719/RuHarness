@@ -496,6 +496,11 @@ impl UnitView {
         a.record.outcome == "in-progress" && self.waiting.iter().any(|w| w.record.id == a.record.id)
     }
 
+    /// Whether `a` is a try at the C the plan has the piece at.
+    pub fn of_todays_c(&self, a: &AttemptView) -> bool {
+        a.record.unit_source == self.unit.source_hash
+    }
+
     /// A new test program is what it needs next, not the one in place
     /// measured again.
     fn new_test_program_next(&self) -> bool {
@@ -1201,8 +1206,8 @@ fn unit_view(
     // superseded.jsonl is not: `bench check` reports it.
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     let records: Vec<AttemptRecord> = views.iter().map(|a| a.record.clone()).collect();
-    let waiting =
-        harness_core::waiting::waiting_of(ledger, &records, &driver_attempts, &unit_source);
+    let today = (unit_source.as_str(), driver.as_str());
+    let waiting = harness_core::waiting::waiting_of(ledger, &records, &driver_attempts, today);
     let no_test_by_hand_off = report.no_test_possible
         && harness_core::status::newest_driver_attempt(ledger, &driver_attempts)
             .is_some_and(|said| said.provider_kind == attempts::EXTERNAL_KIND);

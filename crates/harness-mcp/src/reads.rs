@@ -542,8 +542,17 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
             "attempt": attempt_id(&w.record.id),
             "means": format!(
                 "its answer is kept: the judge could say nothing of it yet, neither green nor \
-                 red. The command on its card judges it, and {}",
-                harness_core::waiting::KEPT_ASKS_ONLY
+                 red. {}",
+                match w.beyond {
+                    None => format!(
+                        "The command on its card judges it, and {}",
+                        harness_core::waiting::KEPT_ASKS_ONLY
+                    ),
+                    Some(why) => format!(
+                        "No command judges it any more, since {why}: the command on its card \
+                         sets it aside, and the piece's next try asks a model anew"
+                    ),
+                }
             ),
             "why": untrusted(
                 "judge's words",
@@ -1806,6 +1815,7 @@ mod tests {
             request: None,
             written: None,
             not_judged: Some("in work_sum".into()),
+            beyond: None,
         }];
         let v = unit_head(&snap, &unit);
         assert_eq!(v["driver_needs"], "a measure, which asks no model");

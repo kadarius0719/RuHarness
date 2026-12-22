@@ -6202,6 +6202,253 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), []);
     }
 
+    /// [`run_tokens`] with `--retry`: other tokens are other question words,
+    /// all of them.
+    fn run_worded(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        judge: &FakeOracle,
+        max_tokens: u32,
+        retry: bool,
+    ) -> Result<MigrationOutcome, Error> {
+        let params = MigrateParams {
+            as_built: None,
+            layouts: None,
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "test-model",
+            max_tokens,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry,
+            attempt: None,
+            steer: None,
+        };
+        run_migration(
+            &params,
+            judge,
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+            &[],
+        )
+    }
+
+    fn cannot_judge() -> FakeOracle {
+        let judge = oracle(vec![]);
+        judge.not_judged.set(true);
+        judge
+    }
+
+    fn external(fx: &Fx) -> ResolvedProvider {
+        let traces = TraceAdapter::new(&fx.traces, true);
+        resolved(Box::new(traces), "external", false)
+    }
+
+    /// The words of every question changed after an answer was kept: that
+    /// answer is judged, in the try it was given to, and no question is put,
+    /// whoever answers and with or without `--retry`. Its repair, when the
+    /// judge says no, is asked in today's words, and its answer is found.
+    #[test]
+    fn a_kept_answer_is_judged_whatever_its_question_says_today() {
+        for (live, retry) in [(true, false), (true, true), (false, false), (false, true)] {
+            let fx = fixture(&format!("kept-reworded-{live}-{retry}"));
+            let asks = |replies: Vec<Result<CompletionResponse, String>>| match live {
+                true => scripted("anthropic", true, replies),
+                false => (external(&fx), Seen::default()),
+            };
+            let (provider, _) = asks(vec![good()]);
+            if !live {
+                run_worded(&fx, &provider, &oracle(vec![]), 4096, false).unwrap_err();
+                answer_to(&fx, &good().unwrap());
+            }
+            let err = run_worded(&fx, &provider, &cannot_judge(), 4096, false).unwrap_err();
+            assert_eq!(err.to_string(), "the C alone prints otherwise");
+            let ledger = Ledger::new(fx.target.root.clone());
+            let kept = harness_core::not_judged::kept(&ledger, UNIT).unwrap();
+            let id = kept[0].0.id.clone();
+            // Still not judged: kept as it was, and nobody is asked.
+            let (provider, seen) = asks(vec![]);
+            run_worded(&fx, &provider, &cannot_judge(), 8192, retry).unwrap_err();
+            assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), kept);
+            // Judged, and not what the C does: its repair is asked.
+            let judge = oracle(vec![diff_failure()]);
+            run_worded(&fx, &provider, &judge, 8192, retry).unwrap_err();
+            let asked: Vec<CompletionRequest> = match live {
+                true => seen.borrow().clone(),
+                false => (unanswered_keys(&fx.traces).iter())
+                    .map(|key| harness_core::traces::load_pending(&fx.traces, key).unwrap())
+                    .collect(),
+            };
+            assert_eq!(asked.len(), 1, "the repair and nothing else");
+            assert!(asked[0].user.contains("\n[EVIDENCE]\n"));
+            assert_eq!(asked[0].max_tokens, 8192);
+            assert_eq!(std::fs::read_dir(fx.attempts_dir()).unwrap().count(), 1);
+            if live {
+                continue;
+            }
+            // It waits, and no new first question is put beside it; answered,
+            // it is judged, after the words changed once more too.
+            let judge = oracle(vec![diff_failure()]);
+            run_worded(&fx, &provider, &judge, 8192, retry).unwrap_err();
+            assert_eq!(unanswered_keys(&fx.traces).len(), 1);
+            answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+            let judge = oracle(vec![diff_failure(), green()]);
+            let done = run_worded(&fx, &provider, &judge, 2048, retry).unwrap();
+            assert_eq!(done.record.id, id);
+            assert_eq!(
+                results(&done.record),
+                [("translate", "oracle"), ("repair", "green")]
+            );
+            assert!(unanswered_keys(&fx.traces).is_empty());
+            // And it is verified as any other.
+            let judge = oracle(vec![diff_failure(), green()]);
+            let replay = replay_provider(&fx);
+            let again = run_tokens(&fx, &replay, &judge, 2048, Some(&id)).unwrap();
+            assert_eq!(again.record, done.record);
+        }
+    }
+
+    /// The test program was changed and so were the words: the kept answer is
+    /// judged all the same, by the test program in place.
+    #[test]
+    fn a_kept_answer_is_judged_by_another_test_program_in_other_words() {
+        let fx = fixture("kept-both-changed");
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        run_worded(&fx, &provider, &cannot_judge(), 4096, false).unwrap_err();
+        let ledger = Ledger::new(fx.target.root.clone());
+        let driver = ledger.unit_dir(UNIT).join("driver.c");
+        std::fs::write(driver, "int main(void) { return 0; } /* mended */\n").unwrap();
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        let done = run_worded(&fx, &provider, &oracle(vec![green()]), 8192, false).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert!(seen.borrow().is_empty(), "no model is asked");
+        assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), []);
+        // The try it was given to waits for nothing any more.
+        let records = attempts::load_unit_attempts(&ledger, UNIT).unwrap();
+        let now = (
+            done.record.unit_source.as_str(),
+            done.record.driver.as_str(),
+        );
+        assert_eq!(
+            harness_core::waiting::waiting_of(&ledger, &records, &[], now),
+            []
+        );
+    }
+
+    /// Kept at a later turn: a check of the first answer that ends without a
+    /// verdict leaves both, and both are judged by the next, in their order.
+    #[test]
+    fn a_later_kept_answer_is_not_lost_when_an_earlier_one_cannot_be_judged() {
+        let fx = fixture("kept-second-turn");
+        let (provider, _) = scripted(
+            "anthropic",
+            true,
+            vec![good(), reply(emit(LOGIC, &format!("{FFI}\n")))],
+        );
+        // The first call says no, the second cannot judge.
+        struct Then<'a>(&'a FakeOracle, std::cell::Cell<u32>);
+        impl OracleStrategy for Then<'_> {
+            fn kind(&self) -> &'static str {
+                ORACLE_KIND
+            }
+            fn verify_with(
+                &self,
+                target: &TargetContext,
+                unit: &Unit,
+                features: &harness_core::features::FeatureSnapshot,
+            ) -> Result<Verdict, Error> {
+                self.1.set(self.1.get() + 1);
+                self.0.not_judged.set(self.1.get() == 2);
+                self.0.verify_with(target, unit, features)
+            }
+        }
+        let fake = oracle(vec![diff_failure()]);
+        let then = Then(&fake, Default::default());
+        let params = MigrateParams {
+            as_built: None,
+            layouts: None,
+            requester: None,
+            answer_key: None,
+            provider: &provider,
+            model: "test-model",
+            max_tokens: 4096,
+            max_repairs: 1,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt: None,
+            steer: None,
+        };
+        run_migration(
+            &params,
+            &then,
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+            &[],
+        )
+        .unwrap_err();
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        for judge in [cannot_judge(), cannot_judge()] {
+            run_worded(&fx, &provider, &judge, 8192, false).unwrap_err();
+        }
+        let judge = oracle(vec![diff_failure(), green()]);
+        let done = run_worded(&fx, &provider, &judge, 8192, false).unwrap();
+        assert_eq!(
+            results(&done.record),
+            [("translate", "oracle"), ("repair", "green")]
+        );
+        assert!(seen.borrow().is_empty(), "no model is asked");
+    }
+
+    /// An answer nobody judged for another reason: a hand-off answered while
+    /// the words of its question changed, a run cut short while it judged,
+    /// an answer an earlier harness took for a cut one.
+    #[test]
+    fn an_answer_nobody_judged_is_judged_before_a_new_question() {
+        // Answered, and read under other words.
+        let fx = fixture("unread-reworded");
+        let provider = external(&fx);
+        run_worded(&fx, &provider, &oracle(vec![]), 4096, false).unwrap_err();
+        answer_to(&fx, &good().unwrap());
+        let done = run_worded(&fx, &provider, &oracle(vec![green()]), 8192, false).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert!(unanswered_keys(&fx.traces).is_empty());
+
+        // Cut short while it judged.
+        let fx = fixture("cut-short-judging");
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        run_worded(&fx, &provider, &oracle(vec![]), 4096, false).unwrap_err();
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        let done = run_worded(&fx, &provider, &oracle(vec![green()]), 8192, false).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert!(seen.borrow().is_empty(), "no model is asked");
+
+        // Whole, and taken for cut by the harness of the day.
+        let fx = fixture("counted-reworded");
+        let provider = external(&fx);
+        run_worded(&fx, &provider, &oracle(vec![]), 4096, false).unwrap_err();
+        let key = unanswered_keys(&fx.traces).remove(0);
+        let path = fx.traces.join(format!("{key}.response.json"));
+        let mut answer = good().unwrap();
+        answer.stop_reason = "max_tokens".into();
+        answer_to(&fx, &answer);
+        let ended = run_worded(&fx, &provider, &oracle(vec![]), 4096, false).unwrap();
+        assert_eq!(ended.record.outcome, "truncated");
+        std::fs::remove_dir_all(fx.traces.join(&ended.record.id)).unwrap();
+        answer.stop_reason = "end_turn".into();
+        std::fs::write(&path, serde_json::to_string(&answer).unwrap()).unwrap();
+        let done = run_worded(&fx, &provider, &oracle(vec![green()]), 8192, false).unwrap();
+        assert_eq!(done.record.id, format!("{}.r2", ended.record.id));
+        assert_eq!(done.record.outcome, "green");
+        // It is judged once: the next command asks.
+        run_worded(&fx, &provider, &oracle(vec![]), 8192, false).unwrap_err();
+        assert_eq!(unanswered_keys(&fx.traces).len(), 1);
+    }
+
     #[test]
     fn retry_is_a_plain_run_while_the_attempt_never_finished() {
         let fx = fixture("live-retry-fresh");
@@ -6224,13 +6471,15 @@ int add(int a, int b) { return a + b; }\n";
         assert!(dir.join("candidate").exists());
 
         // Run 2 — no --retry needed — starts over in that directory: the
-        // leftover candidate is gone, the calls are made again.
+        // leftover candidate is gone. The answer is there and is judged; the
+        // judge says no, and the call for its repair is made.
         let (provider, seen) = scripted("anthropic", true, vec![reply("<blocked>no</blocked>")]);
-        let outcome = run_with(&fx, &provider, &oracle(vec![]), 1, &[]).unwrap();
+        let judge = oracle(vec![build_failure("error: no")]);
+        let outcome = run_with(&fx, &provider, &judge, 1, &[]).unwrap();
         assert_eq!(outcome.record.id, interrupted[0].id);
         assert_eq!(outcome.record.outcome, "blocked");
         assert_eq!(seen.borrow().len(), 1);
-        assert!(!dir.join("candidate").exists());
+        assert!(seen.borrow()[0].user.contains("\n[EVIDENCE]\n"));
         assert_eq!(std::fs::read_dir(fx.attempts_dir()).unwrap().count(), 1);
 
         // The same for an interrupted RETRY sample: it is started over, not
@@ -6244,8 +6493,9 @@ int add(int a, int b) { return a + b; }\n";
                 .outcome,
             "in-progress"
         );
-        let (provider, _) = scripted("anthropic", true, vec![live_reply(emit(LOGIC, FFI))]);
+        let (provider, seen) = scripted("anthropic", true, vec![]);
         let resumed = run_opts(&fx, &provider, &oracle(vec![green()]), 0, &[], true, None).unwrap();
+        assert!(seen.borrow().is_empty(), "no model is asked");
         assert_eq!(resumed.record.id, r2);
         assert_eq!(resumed.record.outcome, "green");
         assert_eq!(std::fs::read_dir(fx.attempts_dir()).unwrap().count(), 2);
@@ -8134,7 +8384,12 @@ int add(int a, int b) { return a + b; }\n";
         for kind in ["external", "replay"] {
             let (provider, seen) = scripted(kind, false, vec![good()]);
             let err = run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap_err();
-            assert!(err.to_string().contains("ledger is inconsistent"), "{err}");
+            let words = err.to_string();
+            assert!(
+                words.contains("id is not its directory name")
+                    || words.contains("ledger is inconsistent"),
+                "{words}"
+            );
             assert!(seen.borrow().is_empty());
         }
     }

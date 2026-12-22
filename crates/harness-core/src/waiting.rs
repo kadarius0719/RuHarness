@@ -9,7 +9,7 @@
 use crate::attempts::{self, AttemptRecord};
 use crate::error::Error;
 use crate::ledger::Ledger;
-use crate::traits::CompletionRequest;
+use crate::traits::{CompletionRequest, CompletionResponse};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -22,11 +22,10 @@ pub const DROPPED_DIR: &str = "dropped";
 pub const UNANSWERED_DIR: &str = "unanswered";
 /// When a command that goes on with a kept answer ([`crate::not_judged`])
 /// asks a model, for after "`…` judges it, and": the judge's no is followed
-/// by a repair, and an answer is found again by its question, which holds
-/// more than the piece's C (its settings, what it uses of other pieces). The
-/// one way every line says it.
-pub const KEPT_ASKS_ONLY: &str =
-    "asks a model only if the judge says no to it or its question has changed since";
+/// by a repair. The answer is gone on with whatever its question would say
+/// today, for as long as the piece's C is the same ([`kept_for`]). The one
+/// way every line says it.
+pub const KEPT_ASKS_ONLY: &str = "asks a model only if the judge says no to it";
 /// How many entries of a traces folder are looked at.
 const MAX_SCAN: usize = 65_536;
 
@@ -49,6 +48,9 @@ pub struct WaitingTry {
     /// it is in progress with no question open: the answer is kept
     /// ([`crate::not_judged`]).
     pub not_judged: Option<String>,
+    /// Why no command goes on with that kept answer any more, though it is
+    /// of today's C ([`beyond`]).
+    pub beyond: Option<&'static str>,
 }
 
 /// The header of the section that shows, in the question for a stronger test
@@ -99,6 +101,43 @@ impl WaitingTry {
             .and_then(|key| crate::traces::load_pending(&self.traces, key).ok());
         let retry = attempts::sample_base(&r.id) != r.id;
         command_of(r, request.as_ref(), tool, retry)
+    }
+
+    /// The piece needs a new test program before its Rust: a kept answer that
+    /// began from an earlier try is beyond every command then ([`beyond`]).
+    pub fn after_a_new_test_program(mut self) -> WaitingTry {
+        if self.record.seeded_from.is_some() {
+            self.beyond = self.beyond.or(Some(
+                "it began from an earlier try, and the piece needs a new test program first",
+            ));
+        }
+        self
+    }
+
+    /// The command that sets it aside ([`drop_try`]), as a person types it.
+    pub fn drop_with(&self, tool: Option<&str>) -> String {
+        use crate::runtime_view::shell_quote as q;
+        let r = &self.record;
+        let cmd = format!("drop-try {} --attempt={}", q(&r.unit), q(&r.id));
+        crate::text::safe_line(&crate::runtime_view::command_line(&cmd, tool))
+    }
+
+    /// What becomes of its kept answer, as the end of a sentence: the
+    /// command that judges it and when that asks a model, or, where none
+    /// goes on with it any more, why and the command that sets it aside.
+    /// `at` is where a command is typed (" in a terminal"), said by a screen.
+    pub fn kept_way(&self, tool: Option<&str>, at: &str) -> String {
+        match self.beyond {
+            None => format!(
+                "`{}`{at} judges it, and {KEPT_ASKS_ONLY}",
+                self.goes_on_with(tool)
+            ),
+            Some(why) => format!(
+                "no command judges it any more, since {why}: `{}`{at} sets it aside, and the \
+                 piece's next try asks a model anew",
+                self.drop_with(tool)
+            ),
+        }
     }
 
     /// Input and output tokens its turns recorded, when any did (an
@@ -276,17 +315,204 @@ fn written(dir: &Path) -> Option<SystemTime> {
 /// generation's).
 ///
 /// A try whose answer was kept without a verdict ([`crate::not_judged`]) is
-/// not among them once the piece's C (`c_now`, its digest) is not the C it
-/// was answered for: it waits for nothing, and the next try asks anew.
+/// among them for as long as the piece waits for that verdict. It does not
+/// once the piece's C (`c_now`, its digest) is not the C it was answered
+/// for, or a later try for the same C has finished ([`finished_since`]), or
+/// another try had the same answer judged, or the answer cannot be read any
+/// more. `driver_now` is the digest of the piece's test program ("" without
+/// one).
 pub fn waiting_of(
     ledger: &Ledger,
     attempts: &[AttemptRecord],
     driver: &[AttemptRecord],
-    c_now: &str,
+    (c_now, driver_now): (&str, &str),
 ) -> Vec<WaitingTry> {
     let mut waiting = in_progress_of(ledger, attempts, driver);
-    waiting.retain(|w| w.not_judged.is_none() || w.record.unit_source == c_now);
+    waiting.retain_mut(|w| {
+        if w.is_driver() {
+            return true;
+        }
+        if w.not_judged.is_none() {
+            return w.request.is_some() || !judged_elsewhere(w, attempts);
+        }
+        w.beyond = beyond(&w.record, driver_now);
+        w.record.unit_source == c_now
+            && !finished_since(ledger, &w.record, attempts)
+            && kept_pairs(ledger, &w.record).is_some()
+    });
     waiting
+}
+
+/// Why no command goes on with the kept answer of `record`, a try at the
+/// Rust of a piece whose test program is `driver_now` (its digest): one that
+/// began from an earlier try is asked for over that try, which must have been
+/// judged by the test program in place.
+pub fn beyond(record: &AttemptRecord, driver_now: &str) -> Option<&'static str> {
+    (record.seeded_from.is_some() && record.driver != driver_now)
+        .then_some("it began from an earlier try, and the test program is another one now")
+}
+
+/// Whether a try of `others` made for the same C as `record`, in progress,
+/// has finished since: a later sample of its question, or one whose record
+/// was written after the last answer of `record`. Not the try it began from.
+pub fn finished_since(ledger: &Ledger, record: &AttemptRecord, others: &[AttemptRecord]) -> bool {
+    let sample = |r: &AttemptRecord| {
+        let base = attempts::sample_base(&r.id);
+        let number = r.id.strip_prefix(base).and_then(|n| n.strip_prefix(".r"));
+        let number = number.and_then(|n| n.parse::<u32>().ok()).unwrap_or(1);
+        (base.to_string(), number)
+    };
+    let (base, number) = sample(record);
+    let dir = record_dir(ledger, record);
+    let kept = std::fs::metadata(dir.join(crate::not_judged::NOT_JUDGED_FILE))
+        .and_then(|m| m.modified())
+        .ok();
+    let last = written(&dir).max(kept);
+    others
+        .iter()
+        .filter(|r| r.outcome != "in-progress" && r.stage == record.stage)
+        .filter(|r| r.unit_source == record.unit_source)
+        .filter(|r| record.seeded_from.as_ref() != Some(&r.id))
+        .any(|r| match sample(r) {
+            (of, n) if of == base => n > number,
+            _ => written(&record_dir(ledger, r)) > last,
+        })
+}
+
+/// Whether the answer `w` kept was judged by another try, which took it
+/// over (one for another test program), so that nothing waits here.
+fn judged_elsewhere(w: &WaitingTry, attempts: &[AttemptRecord]) -> bool {
+    crate::not_judged::put_away_answers(&w.dir)
+        .iter()
+        .any(|answer| {
+            let has = |r: &AttemptRecord| {
+                r.turns.iter().any(|t| {
+                    t.request_key == answer.request && t.response_hash == answer.response_hash
+                })
+            };
+            !has(&w.record) && attempts.iter().any(|r| r.id != w.record.id && has(r))
+        })
+}
+
+/// A question of a try as it was asked, and its answer.
+pub type Pair = (CompletionRequest, CompletionResponse);
+
+/// The answer of `record` to its question `key` whose text hashes to
+/// `response_hash`, with its question and its file: in the try's own traces
+/// folder, or, for most hand-offs, in the one its piece's tries share.
+/// `None` when it cannot be read or the file holds another answer by now.
+pub fn recorded_answer(
+    ledger: &Ledger,
+    record: &AttemptRecord,
+    (key, response_hash): (&str, &str),
+) -> Option<(PathBuf, CompletionRequest, CompletionResponse)> {
+    let shared = traces_dir(ledger, record);
+    [shared.join(&record.id), shared].iter().find_map(|dir| {
+        let (request, answer) = crate::traces::load_recorded(dir, key).ok()?;
+        (crate::hash::bytes_hash(answer.text.as_bytes()) == response_hash)
+            .then(|| (crate::traces::response_path(dir, key), request, answer))
+    })
+}
+
+/// The questions and answers of `record`, a try whose last answer is kept
+/// ([`crate::not_judged`]): those of its judged turns, then the kept one.
+/// `None` when there is no such answer, or not all of them can be read.
+pub fn kept_pairs(ledger: &Ledger, record: &AttemptRecord) -> Option<Vec<Pair>> {
+    let note = crate::not_judged::NotJudged::of(&record_dir(ledger, record))?;
+    // The first harness that kept answers wrote no name of them: it is that
+    // of the question taken back, else the one the try's first question got.
+    let taken_back = || {
+        note.withdrawn.last().map(|w| crate::not_judged::Answer {
+            request: w.turn.request_key.clone(),
+            response_hash: w.turn.response_hash.clone(),
+        })
+    };
+    let kept = (note.answer.clone())
+        .or_else(taken_back)
+        .or_else(|| first_answer(ledger, record))?;
+    let mut asked: Vec<(&str, &str)> = (record.turns.iter())
+        .map(|t| (t.request_key.as_str(), t.response_hash.as_str()))
+        .collect();
+    let kept = (kept.request.as_str(), kept.response_hash.as_str());
+    match asked.iter().position(|turn| *turn == kept) {
+        Some(at) => asked.truncate(at + 1),
+        None => asked.push(kept),
+    }
+    if !attempts::first_request_of(record, asked.first()?.0) {
+        return None;
+    }
+    asked
+        .into_iter()
+        .map(|turn| recorded_answer(ledger, record, turn).map(|(_, q, a)| (q, a)))
+        .collect()
+}
+
+/// The answer to the first question of `record`, a try with no turn.
+fn first_answer(ledger: &Ledger, record: &AttemptRecord) -> Option<crate::not_judged::Answer> {
+    if !record.turns.is_empty() {
+        return None;
+    }
+    let shared = traces_dir(ledger, record);
+    [shared.join(&record.id), shared].iter().find_map(|dir| {
+        let entries = std::fs::read_dir(dir).ok()?;
+        entries.flatten().take(MAX_SCAN).find_map(|e| {
+            let name = e.file_name();
+            let key = name.to_str()?.strip_suffix(".response.json")?;
+            if !crate::traces::is_trace_key(key) || !attempts::first_request_of(record, key) {
+                return None;
+            }
+            let (_, answer) = crate::traces::load_recorded(dir, key).ok()?;
+            Some(crate::not_judged::Answer {
+                request: key.to_string(),
+                response_hash: crate::hash::bytes_hash(answer.text.as_bytes()),
+            })
+        })
+    })
+}
+
+/// Whose question a command puts: with the piece, its stage and its C, what
+/// makes a try its own to go on with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asker<'a> {
+    /// The provider's profile.
+    pub provider: &'a str,
+    /// The model.
+    pub model: &'a str,
+    /// Who asked for it, when labelled (the cockpit's chat).
+    pub requester: Option<&'a str>,
+    /// The try it begins from, and the note.
+    pub from: Option<(&'a str, &'a str)>,
+}
+
+impl Asker<'_> {
+    /// Whether `record` was asked for this way.
+    pub fn made(&self, record: &AttemptRecord) -> bool {
+        record.provider == self.provider
+            && record.model == self.model
+            && record.requester.as_deref() == self.requester
+            && (record.seeded_from.as_deref()).zip(record.steer_note.as_deref()) == self.from
+    }
+}
+
+/// The try at `unit`'s Rust whose kept answer `asker` goes on with before it
+/// asks a model anything, with its questions and answers ([`kept_pairs`]):
+/// one of the same C, whatever else its question would say today. One
+/// answered for the test program in place first, then the last kept.
+pub fn kept_for(
+    ledger: &Ledger,
+    unit: &str,
+    (c_now, driver_now): (&str, &str),
+    asker: &Asker<'_>,
+) -> Result<Option<(AttemptRecord, Vec<Pair>)>, Error> {
+    Ok(crate::not_judged::kept(ledger, unit)?
+        .into_iter()
+        .map(|(record, _)| record)
+        .filter(|r| r.unit_source == c_now && asker.made(r))
+        .filter_map(|r| kept_pairs(ledger, &r).map(|pairs| (r, pairs)))
+        .max_by_key(|(r, _)| {
+            let of_today = r.driver == driver_now;
+            (of_today, written(&record_dir(ledger, r)), r.id.clone())
+        }))
 }
 
 /// Every try in progress of these records, those among them too whose kept
@@ -323,6 +549,7 @@ fn in_progress_of(
                 dir,
                 traces,
                 written,
+                beyond: None,
             }
         })
         .collect()
@@ -482,6 +709,7 @@ mod tests {
                 request: None,
                 written: None,
                 not_judged: None,
+                beyond: None,
             }
             .goes_on_with(Some("t-x"))
         };
@@ -558,50 +786,162 @@ mod tests {
         let _ = std::fs::remove_dir_all(&t);
     }
 
+    /// A try at `u`'s Rust whose answer to `asked` is kept without a verdict,
+    /// as `migrate` leaves it.
+    fn kept_try(ledger: &Ledger, asked: &str) -> AttemptRecord {
+        let request = CompletionRequest {
+            model: "m".into(),
+            system: "s".into(),
+            user: asked.into(),
+            max_tokens: 9,
+        };
+        let key = crate::traces::request_key(&request).unwrap();
+        let record = record(
+            &attempts::attempt_id("u", "s", "d", "external", "m", &key),
+            "u",
+            "in-progress",
+        );
+        let traces = traces_dir(ledger, &record);
+        std::fs::create_dir_all(&traces).unwrap();
+        let text = "the answer";
+        for (ext, value) in [
+            ("request", serde_json::to_value(&request).unwrap()),
+            (
+                "response",
+                serde_json::json!({
+                    "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+                }),
+            ),
+        ] {
+            std::fs::write(traces.join(format!("{key}.{ext}.json")), value.to_string()).unwrap();
+        }
+        let dir = record_dir(ledger, &record);
+        std::fs::create_dir_all(&dir).unwrap();
+        record.store(&dir).unwrap();
+        let answer = crate::not_judged::Answer {
+            request: key,
+            response_hash: crate::hash::bytes_hash(text.as_bytes()),
+        };
+        crate::not_judged::keep(&dir, "seen", answer).unwrap();
+        record
+    }
+
+    /// The tries that wait at `u` with `c_now` and the test program
+    /// `driver_now`, each with why no command judges it.
+    fn that_wait(
+        ledger: &Ledger,
+        (c_now, driver_now): (&str, &str),
+    ) -> Vec<(String, Option<String>, bool)> {
+        let records = attempts::load_unit_attempts(ledger, "u").unwrap();
+        waiting_of(ledger, &records, &[], (c_now, driver_now))
+            .into_iter()
+            .map(|w| (w.record.id, w.not_judged, w.beyond.is_some()))
+            .collect()
+    }
+
     /// An answer kept without a verdict waits only for the C it was given
     /// for; a try that waits for an answer is named whatever its C, and both
-    /// can be dropped.
+    /// can be dropped. Another test program takes nothing from it, but for
+    /// one that began from an earlier try.
     #[test]
     fn a_kept_answer_waits_only_for_its_own_c() {
         let t = scratch("older-c");
         let ledger = Ledger::new(&t);
-        let traces = ledger.unit_dir("u").join("traces");
-        std::fs::create_dir_all(&traces).unwrap();
+        let mut kept = kept_try(&ledger, "a question");
         let first = "0123abcd";
         let asked = attempts::attempt_id("u", "s", "d", "external", "m", first);
-        let records: Vec<AttemptRecord> = ["a-kept", &asked]
-            .iter()
-            .map(|id| {
-                let rec = record(id, "u", "in-progress");
-                let dir = attempts::attempt_dir(&ledger, "u", id);
-                std::fs::create_dir_all(&dir).unwrap();
-                rec.store(&dir).unwrap();
-                rec
-            })
-            .collect();
-        std::fs::write(
-            attempts::attempt_dir(&ledger, "u", "a-kept").join("not-judged.json"),
-            "{\"why\": \"seen\"}",
-        )
-        .unwrap();
+        let dir = attempts::attempt_dir(&ledger, "u", &asked);
+        std::fs::create_dir_all(&dir).unwrap();
+        record(&asked, "u", "in-progress").store(&dir).unwrap();
         // The question is the second try's, and no other waits.
+        let traces = ledger.unit_dir("u").join("traces");
         std::fs::write(traces.join(format!("{first}.request.json")), "{}").unwrap();
-        let of = |c_now: &str| {
-            let waiting = waiting_of(&ledger, &records, &[], c_now);
-            waiting
-                .into_iter()
-                .map(|w| (w.record.id, w.not_judged))
-                .collect::<Vec<_>>()
+        let sorted = |mut all: Vec<(String, Option<String>, bool)>| {
+            all.sort();
+            all
         };
+        let seen = Some("seen".to_string());
+        let both = |beyond| {
+            sorted(vec![
+                (kept.id.clone(), seen.clone(), beyond),
+                (asked.clone(), None, false),
+            ])
+        };
+        assert_eq!(that_wait(&ledger, ("s", "d")), both(false));
+        assert_eq!(that_wait(&ledger, ("s", "d2")), both(false));
         assert_eq!(
-            of("s"),
-            [
-                ("a-kept".to_string(), Some("seen".to_string())),
-                (asked.clone(), None)
-            ]
+            that_wait(&ledger, ("s2", "d")),
+            [(asked.clone(), None, false)]
         );
-        assert_eq!(of("s2"), [(asked, None)]);
         assert_eq!(waiting_tries(&ledger, "u").unwrap().len(), 2);
+        let from_another = both(true);
+        kept.seeded_from = Some("a-0".into());
+        kept.steer_note = Some("n".into());
+        kept.store(&record_dir(&ledger, &kept)).unwrap();
+        assert_eq!(that_wait(&ledger, ("s", "d2")), from_another);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// A kept answer counts no longer once a later try for the same C has
+    /// finished, however that ended, once another try had it judged, or when
+    /// it cannot be read; one that finished before it, or was made for other
+    /// C, changes nothing.
+    #[test]
+    fn a_kept_answer_counts_until_a_later_try_has_finished() {
+        let t = scratch("later");
+        let ledger = Ledger::new(&t);
+        let kept = kept_try(&ledger, "a question");
+        let counts = || {
+            let waiting = that_wait(&ledger, ("s", "d"));
+            waiting.iter().any(|(_, seen, _)| seen.is_some())
+        };
+        let dir_of = |id: &str| attempts::attempt_dir(&ledger, "u", id);
+        // `id` finished `after` seconds from when the answer was kept.
+        let finish = |id: &str, source: &str, outcome: &str, after: i64| {
+            let mut other = record(id, "u", outcome);
+            other.unit_source = source.into();
+            let dir = dir_of(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            other.store(&dir).unwrap();
+            let note = dir_of(&kept.id).join(crate::not_judged::NOT_JUDGED_FILE);
+            let at = std::fs::metadata(note).unwrap().modified().unwrap();
+            let by = std::time::Duration::from_secs(after.unsigned_abs());
+            let at = if after < 0 { at - by } else { at + by };
+            let file = std::fs::File::options()
+                .append(true)
+                .open(dir.join("attempt.json"));
+            file.unwrap().set_modified(at).unwrap();
+        };
+        assert!(counts());
+        finish("a-other", "s", "red", -60);
+        assert!(counts(), "it finished before");
+        finish("a-other", "s2", "red", 60);
+        assert!(counts(), "it was made for other C");
+        finish("a-other", "s", "in-progress", 60);
+        assert!(counts(), "it has not finished");
+        for outcome in ["red", "green", "truncated"] {
+            finish("a-other", "s", outcome, 60);
+            assert!(!counts(), "{outcome}");
+            finish("a-other", "s", outcome, -60);
+            assert!(counts(), "{outcome}");
+        }
+        // A later sample of the same question is later whatever the clock
+        // says of its files.
+        let second = format!("{}.r2", kept.id);
+        finish(&second, "s", "red", -60);
+        assert!(!counts());
+        finish(&second, "s", "in-progress", -60);
+        assert!(counts());
+
+        // Judged by another try, or gone: nothing is there to judge.
+        let traces = ledger.unit_dir("u").join("traces");
+        let answers = || {
+            let entries = std::fs::read_dir(&traces).unwrap().flatten();
+            let mut paths = entries.map(|e| e.path());
+            paths.find(|p| p.to_string_lossy().ends_with(".response.json"))
+        };
+        std::fs::write(answers().unwrap(), "{}").unwrap();
+        assert!(!counts(), "another answer is in its place");
         let _ = std::fs::remove_dir_all(&t);
     }
 

@@ -1117,3 +1117,56 @@ pub(crate) fn waiting_try(app: &App, unit: &str, id: &str, driver: bool) {
     std::fs::create_dir_all(&traces).unwrap();
     std::fs::write(traces.join("0badf00d.request.json"), "{}").unwrap();
 }
+
+/// The try `id` of `unit`, in progress with no turn, gets an answer the judge
+/// could say nothing of, for `why`, as `migrate` keeps it: with its question
+/// and answer on disk, the try named by that question. Its new id, and the
+/// answer.
+pub(crate) fn keep_answer(
+    app: &App,
+    unit: &str,
+    id: &str,
+    why: &str,
+) -> (String, harness_core::not_judged::Answer) {
+    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+    let dir = harness_core::attempts::attempt_dir(&ledger, unit, id);
+    let mut record = harness_core::attempts::AttemptRecord::load(&dir).unwrap();
+    let request = harness_core::traits::CompletionRequest {
+        model: record.model.clone(),
+        system: "words of an earlier day".into(),
+        user: format!("translate {unit}"),
+        max_tokens: 16_384,
+    };
+    let key = harness_core::traces::request_key(&request).unwrap();
+    record.id = harness_core::attempts::attempt_id_with(
+        unit,
+        &record.unit_source,
+        &record.driver,
+        &record.provider_kind,
+        &record.model,
+        &key,
+        record.requester.as_deref(),
+    );
+    let text = "the answer";
+    let answer = serde_json::json!({
+        "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    let traces = harness_core::waiting::traces_dir(&ledger, &record);
+    std::fs::create_dir_all(&traces).unwrap();
+    let request = serde_json::to_string(&request).unwrap();
+    std::fs::write(traces.join(format!("{key}.request.json")), request).unwrap();
+    std::fs::write(
+        traces.join(format!("{key}.response.json")),
+        answer.to_string(),
+    )
+    .unwrap();
+    let to = dir.with_file_name(&record.id);
+    std::fs::rename(&dir, &to).unwrap();
+    record.store(&to).unwrap();
+    let answer = harness_core::not_judged::Answer {
+        request: key,
+        response_hash: harness_core::hash::bytes_hash(text.as_bytes()),
+    };
+    harness_core::not_judged::keep(&to, why, answer.clone()).unwrap();
+    (record.id, answer)
+}

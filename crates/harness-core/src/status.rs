@@ -143,9 +143,13 @@ pub struct AttemptSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_by: Option<String>,
     /// Its last answer got no verdict and is kept ([`crate::not_judged`]):
-    /// the command that judges it. Absent otherwise.
+    /// the command that judges it, or the one that sets it aside when none
+    /// judges it any more. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
+    /// The same in words ([`crate::waiting::WaitingTry::kept_way`]).
+    #[serde(skip)]
+    pub kept_way: Option<String>,
 }
 
 /// How a try whose note the harness wrote from the Speed measurement is
@@ -930,16 +934,14 @@ impl UnitReport {
     }
 
     /// One line for each try whose answer is kept and not judged yet: that
-    /// it is, and the command that judges it.
+    /// it is, and what judges it.
     pub fn render_kept_lines(&self) -> Vec<String> {
         (self.attempts.iter())
             .filter_map(|a| {
-                let again = a.kept.as_ref()?;
+                let way = a.kept_way.as_ref()?;
                 Some(format!(
-                    "status:   the answer of {} is kept, not judged yet: `{again}` judges it, \
-                     and {}",
+                    "status:   the answer of {} is kept, not judged yet: {way}",
                     a.id,
-                    crate::waiting::KEPT_ASKS_ONLY
                 ))
             })
             .collect()
@@ -1277,16 +1279,35 @@ fn compute(
     };
 
     let records = attempts::load_unit_attempts(ledger, &unit.id)?;
-    let kept: std::collections::BTreeMap<String, String> =
-        crate::waiting::waiting_of(ledger, &records, &[], &source_now)
+    let tool = ctx.tool.as_deref();
+    let new_test_program = (test_program_leaning.as_ref())
+        .is_some_and(|l| l.comes_first(done_claimed) == crate::ruled_out::First::NewTestProgram);
+    let driver_now = (records.iter().any(|r| r.outcome == "in-progress"))
+        .then(|| attempts::current_binding_in(ctx, lookup, facts, unit).ok())
+        .flatten()
+        .map_or_else(String::new, |(_, driver)| driver);
+    let mut kept: std::collections::BTreeMap<String, (String, String)> =
+        crate::waiting::waiting_of(ledger, &records, &[], (&source_now, &driver_now))
             .into_iter()
             .filter(|w| w.not_judged.is_some())
-            .map(|w| (w.record.id.clone(), w.goes_on_with(ctx.tool.as_deref())))
+            .map(|w| match new_test_program {
+                true => w.after_a_new_test_program(),
+                false => w,
+            })
+            .map(|w| {
+                let command = match w.beyond {
+                    None => w.goes_on_with(tool),
+                    Some(_) => w.drop_with(tool),
+                };
+                (w.record.id.clone(), (command, w.kept_way(tool, "")))
+            })
             .collect();
     let attempts = records
         .into_iter()
-        .map(|a| AttemptSummary {
-            kept: kept.get(&a.id).cloned(),
+        .map(|a| (kept.remove(&a.id).unzip(), a))
+        .map(|((kept, kept_way), a)| AttemptSummary {
+            kept,
+            kept_way,
             note_by: attempts::harness_note_by(&a).map(str::to_string),
             bound: a.unit_source == source_now,
             id: a.id,
@@ -2251,6 +2272,7 @@ mod tests {
         let mut r = report(VerdictState::Present, Some(true), &["source"]);
         r.attempts.push(AttemptSummary {
             kept: None,
+            kept_way: None,
             id: "a-1".into(),
             provider_kind: "external".into(),
             outcome: "green".into(),

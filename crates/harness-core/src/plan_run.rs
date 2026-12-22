@@ -108,22 +108,23 @@ impl Asks {
 /// A try at a piece's Rust whose answer is kept ([`crate::not_judged`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptTry {
-    /// The command that judges it ([`crate::waiting::WaitingTry::goes_on_with`]).
-    pub again: String,
+    /// What judges it ([`crate::waiting::WaitingTry::kept_way`]).
+    pub way: String,
+    /// The command that sets it aside, where a run leaves it alone and
+    /// `way` does not name that one already.
+    pub drop: Option<String>,
     /// Whom it was asked of, when a run that asks the same goes on with it;
     /// else why none does. A run's `migrate` gives no note and no requester,
-    /// and each of the two makes another try, which would ask anew and leave
-    /// this answer unjudged.
+    /// and each of the two makes another try, whose answer this is not.
     pub asked_of: Result<Asks, &'static str>,
 }
 
 impl KeptTry {
-    /// `w`, of a piece whose test program is `driver` now (its digest).
-    pub fn of(w: &crate::waiting::WaitingTry, driver: &str, tool: Option<&str>) -> KeptTry {
+    /// `w`, as [`crate::waiting::waiting_of`] found it.
+    pub fn of(w: &crate::waiting::WaitingTry, tool: Option<&str>) -> KeptTry {
         let r = &w.record;
-        // The harness goes on with a repair it asked for by itself, while it
-        // is of the test program in place.
-        let by_itself = attempts::repair_note_by(r) && r.driver == driver;
+        // The harness goes on with a repair it asked for by itself.
+        let by_itself = attempts::repair_note_by(r) && w.beyond.is_none();
         let asked_of = if r.requester.is_some() {
             Err("this one was asked for in the cockpit's chat")
         } else if r.seeded_from.is_some() && !by_itself {
@@ -135,8 +136,17 @@ impl KeptTry {
             })
         };
         KeptTry {
-            again: w.goes_on_with(tool),
+            way: w.kept_way(tool, ""),
+            drop: w.beyond.is_none().then(|| w.drop_with(tool)),
             asked_of,
+        }
+    }
+
+    /// The same, where the piece's next step is `step`.
+    pub fn before(w: &crate::waiting::WaitingTry, step: Step, tool: Option<&str>) -> KeptTry {
+        match step {
+            Step::TestProgram { .. } => KeptTry::of(&w.clone().after_a_new_test_program(), tool),
+            _ => KeptTry::of(w, tool),
         }
     }
 
@@ -246,10 +256,11 @@ pub enum Why {
     Kept {
         /// The step that comes next: its Rust's, or its test program's first.
         step: Step,
-        /// The command that judges it.
-        again: String,
-        /// Why the run does not, when it goes on with its own.
-        not_the_runs: Option<String>,
+        /// What judges it ([`KeptTry::way`]).
+        way: String,
+        /// Why the run does not, when it goes on with its own, and the
+        /// command that sets the try aside ([`KeptTry::drop`]).
+        not_the_runs: Option<(String, Option<String>)>,
     },
     /// The piece holding `main`: it moves last, and these pieces stay C
     /// after this run.
@@ -284,12 +295,16 @@ impl Why {
             Why::Waiting => "waits for an answer".into(),
             Why::Kept {
                 step,
-                again,
+                way,
                 not_the_runs,
             } => {
-                let whose = not_the_runs.as_ref().map_or_else(String::new, |why| {
+                let whose = not_the_runs.as_ref().map_or_else(String::new, |(why, _)| {
                     format!("; a run goes on with its own tries only, and {why}")
                 });
+                let or = (not_the_runs.as_ref().and_then(|(_, drop)| drop.as_ref()))
+                    .map_or_else(String::new, |drop| {
+                        format!("; or `{drop}` sets it aside, and the run asks a model anew")
+                    });
                 let first = match step {
                     Step::Measure { .. } => " --measure-again",
                     Step::TestProgram { again: true, .. } => " --promote",
@@ -302,10 +317,7 @@ impl Why {
                         cmd(&format!("gen-driver {id}{first}"))
                     ),
                 };
-                format!(
-                    "its Rust is kept, not judged yet{whose}: {first}`{again}` judges it, and {}",
-                    crate::waiting::KEPT_ASKS_ONLY
-                )
+                format!("its Rust is kept, not judged yet{whose}: {first}{way}{or}")
             }
             Why::MovesLast(still) => format!(
                 "it holds the program's start and moves last, but {} {} C",
@@ -461,17 +473,25 @@ fn decide(p: &Piece, asks: Option<&Asks>) -> Decision {
                 return Decision::Take(*step, false);
             }
             let first = tries.first();
-            let not_the_runs = asks.and(first).map(|t| match &t.asked_of {
-                Err(why) => (*why).to_string(),
-                Ok(of) => format!(
-                    "this one was asked of {} through {}",
-                    crate::text::safe_line(&of.model),
-                    crate::text::safe_line(&of.provider)
-                ),
+            // One no command goes on with says so, and nothing else.
+            let beyond = first.is_some_and(|t| t.drop.is_none());
+            let not_the_runs = asks.and(first).filter(|_| !beyond).map(|t| {
+                let why = match &t.asked_of {
+                    Err(why) => (*why).to_string(),
+                    Ok(of) => format!(
+                        "this one was asked of {} through {}",
+                        crate::text::safe_line(&of.model),
+                        crate::text::safe_line(&of.provider)
+                    ),
+                };
+                (why, t.drop.clone())
             });
             Decision::Leave(Why::Kept {
-                step: *step,
-                again: first.map_or_else(String::new, |t| t.again.clone()),
+                step: match beyond {
+                    true => Step::Rust { earlier_try: false },
+                    false => *step,
+                },
+                way: first.map_or_else(String::new, |t| t.way.clone()),
                 not_the_runs,
             })
         }
@@ -702,17 +722,19 @@ fn now_of(
         _ => test_step,
     };
     // Its kept answer is judged before anything else is done with it.
-    let waiting = crate::waiting::waiting_of(ledger, &records, &driver_records, &unit_source);
+    let now = (unit_source.as_str(), driver.as_str());
+    let waiting = crate::waiting::waiting_of(ledger, &records, &driver_records, now);
+    let step = first_step(rust_step(finished(&records)));
     let kept: Vec<KeptTry> = (waiting.iter())
         .filter(|w| w.not_judged.is_some())
-        .map(|w| KeptTry::of(w, &driver, ctx.tool.as_deref()))
+        .map(|w| KeptTry::before(w, step, ctx.tool.as_deref()))
         .collect();
     if !kept.is_empty() {
-        return Ok(Now::Kept(first_step(rust_step(finished(&records))), kept));
+        return Ok(Now::Kept(step, kept));
     }
     let new_test_program_next = !measure && test_program != TestProgramState::Ready;
     if waiting.iter().any(|w| w.holds_up(new_test_program_next)) {
-        return Ok(Now::Waiting(first_step(rust_step(finished(&records)))));
+        return Ok(Now::Waiting(step));
     }
     // A green try that can be accepted (the cockpit's menu rule): made for
     // today's C and test program, judged under today's exported variables,
@@ -835,7 +857,11 @@ mod tests {
 
     fn kept(asked_of: Result<Asks, &'static str>) -> Vec<KeptTry> {
         vec![KeptTry {
-            again: "harness migrate u-kept".into(),
+            way: format!(
+                "`harness migrate u-kept` judges it, and {}",
+                crate::waiting::KEPT_ASKS_ONLY
+            ),
+            drop: Some("harness drop-try u-kept --attempt=a-1".into()),
             asked_of,
         }]
     }
@@ -961,7 +987,7 @@ mod tests {
                     "u-kept",
                     &Why::Kept {
                         step: RUST,
-                        again: "harness migrate u-kept".into(),
+                        way: kept(Ok(asks()))[0].way.clone(),
                         not_the_runs: None,
                     }
                 ),
@@ -1002,14 +1028,16 @@ mod tests {
             words[0],
             "its Rust is kept, not judged yet; a run goes on with its own tries only, and this \
              one was asked for in the cockpit's chat: `harness migrate u-kept` judges it, and \
-             asks a model only if the judge says no to it or its question has changed since"
+             asks a model only if the judge says no to it; or `harness drop-try u-kept \
+             --attempt=a-1` sets it aside, and the run asks a model anew"
         );
         assert_eq!(
             words[1],
             "its Rust is kept, not judged yet; a run goes on with its own tries only, and this \
              one was asked of m through mine: its test program comes first (`harness gen-driver \
              u-other --measure-again`), then `harness migrate u-kept` judges it, and asks a \
-             model only if the judge says no to it or its question has changed since"
+             model only if the judge says no to it; or `harness drop-try u-kept --attempt=a-1` \
+             sets it aside, and the run asks a model anew"
         );
         assert!(words[2].contains("u-chat and u-other are still C"));
     }
@@ -1027,15 +1055,31 @@ mod tests {
                 "promoted": false,
             });
             edit(&mut v);
+            let record: AttemptRecord = serde_json::from_value(v).unwrap();
             let w = crate::waiting::WaitingTry {
-                record: serde_json::from_value(v).unwrap(),
+                beyond: crate::waiting::beyond(&record, driver),
+                record,
                 dir: Default::default(),
                 traces: Default::default(),
                 request: None,
                 written: None,
                 not_judged: Some("why".into()),
             };
-            KeptTry::of(&w, driver, None).is_of(&asks())
+            // The rule of the command a run runs: no requester, no note.
+            let run = crate::waiting::Asker {
+                provider: "p",
+                model: "m",
+                requester: None,
+                from: None,
+            };
+            let kept = KeptTry::of(&w, None);
+            if w.record.seeded_from.is_none() {
+                assert_eq!(kept.is_of(&asks()), run.made(&w.record));
+            }
+            // One no command goes on with names the way to set it aside.
+            let says = kept.way.contains("drop-try u --attempt=a-1");
+            assert_eq!((says, kept.drop.is_none()), (w.beyond.is_some(), says));
+            kept.is_of(&asks())
         };
         let noted = |by: &'static str| {
             move |v: &mut serde_json::Value| {

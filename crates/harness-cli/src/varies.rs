@@ -251,13 +251,6 @@ pub(crate) fn test_program_first(
     Ok(())
 }
 
-/// Whether `r` was asked the way this run asks.
-fn asked_alike(r: &AttemptRecord, asker: &Asker<'_>) -> bool {
-    r.provider == asker.provider
-        && r.model == asker.model
-        && r.requester.as_deref() == asker.requester
-}
-
 /// The repair the piece's last check asks for, before anything is run: a
 /// waiting one, else one over the finished try whose files are in place.
 /// `None` when the last check says nothing of the kind, or no try of the
@@ -284,10 +277,16 @@ pub(crate) fn due(
         Of::Rust => attempts::unit_crate_digest(ledger, unit)?.unwrap_or_default(),
         Of::TestProgram => driver.clone(),
     };
-    // One that waits is answered before anything else is asked.
-    let waits = records.iter().filter(bound).find(|r| {
-        attempts::repair_note_by(r) && r.outcome == "in-progress" && asked_alike(r, asker)
-    });
+    // One that waits is answered before anything else is asked, and one whose
+    // answer is kept is judged before that.
+    let waits = (records.iter().filter(bound))
+        .filter(|r| {
+            attempts::repair_note_by(r) && r.outcome == "in-progress" && asker.asked_alike(r)
+        })
+        .min_by_key(|r| {
+            let dir = attempts::attempt_dir(ledger, &unit.id, &r.id);
+            harness_core::not_judged::NotJudged::of(&dir).is_none() || of == Of::TestProgram
+        });
     if let Some(w) = waits {
         let (Some(from), Some(note)) = (&w.seeded_from, &w.steer_note) else {
             return Ok(None);
@@ -303,7 +302,7 @@ pub(crate) fn due(
             return Ok(None);
         }
         let repair = (records.iter().filter(bound).filter(made_it))
-            .find(|r| attempts::repair_note_by(r) && asked_alike(r, asker));
+            .find(|r| attempts::repair_note_by(r) && asker.asked_alike(r));
         return Ok(repair.and_then(|r| {
             let (from, note) = (r.seeded_from.as_deref()?, r.steer_note.as_deref()?);
             Some(resumed(unit, of, r, from, note))
@@ -376,7 +375,7 @@ fn over(
     let earlier = records.iter().find(|r| {
         attempts::harness_note_by(r) == Some(note_by)
             && r.seeded_from.as_deref() == Some(seed)
-            && asked_alike(r, asker)
+            && asker.asked_alike(r)
     });
     let note = match earlier.and_then(|r| r.steer_note.clone()) {
         Some(note) => note,

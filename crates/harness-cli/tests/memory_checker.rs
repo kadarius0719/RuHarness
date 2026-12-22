@@ -848,7 +848,7 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
         &r.said,
         &[
             "its answer is kept, not judged yet: judged first, which asks a model only if the \
-             judge says no to it or its question has changed since",
+             judge says no to it)",
         ],
     );
     let r = harness(root, &["state", "status", "--target", "."]);
@@ -870,7 +870,7 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
             "run: would move 3 pieces",
             "its test program measured again, with no model (its check is out of date: ",
             ", then its Rust (its answer is kept, not judged yet: judged then, which asks a \
-             model only if the judge says no to it or its question has changed since)",
+             model only if the judge says no to it)",
         ],
     );
     let r = ask(root, &["run"]);
@@ -1043,11 +1043,11 @@ fn a_run_leaves_a_kept_answer_of_the_chats_to_its_own_command() {
     has(&said, &["Once that is done, judge it with "]);
 
     let command = "`harness migrate u-store --requester=chat --provider external --model \
-                   fixture-model` judges it, and asks a model only if the judge says no to it or \
-                   its question has changed since";
+                   fixture-model` judges it, and asks a model only if the judge says no to it";
     let left = format!(
         "run: left out: u-store — its Rust is kept, not judged yet; a run goes on with its own \
-         tries only, and this one was asked for in the cockpit's chat: {command}"
+         tries only, and this one was asked for in the cockpit's chat: {command}; or `harness \
+         drop-try u-store --attempt="
     );
     let list = ask(root, &["run", "--list"]);
     assert_eq!(list.code, 0, "{}", list.said);
@@ -1090,7 +1090,7 @@ fn what_a_kept_answer_promises_holds_for_whoever_goes_on() {
         &said,
         &[
             "`harness run --target=. --provider=external --model=fixture-model` does the rest",
-            "That asks a model only if the judge says no to it or its question has changed since.",
+            "That asks a model only if the judge says no to it.",
         ],
     );
     let r = harness(
@@ -1175,6 +1175,98 @@ fn what_a_kept_answer_promises_holds_for_whoever_goes_on() {
         has(&r.said, &["The question is taken back", says]);
         assert_eq!(r.said.contains("judges it"), same_c, "{}", r.said);
     }
+}
+
+/// The words of every question changed after an answer was kept (a setting
+/// that is part of them): the command judges that answer all the same, and so
+/// does a run, as both say; no question is put. Where a new answer could not
+/// fit any more, that is no reason against the one that is there.
+#[test]
+fn a_kept_answer_is_judged_after_the_words_of_its_question_changed() {
+    for run in [false, true] {
+        let (tmp, _) = one_kept_answer(&format!("cli-checker-words-{run}"), &[]);
+        let root = tmp.path();
+        let traces = unit_dir(root, "u-store").join("traces");
+        set(root, SETTING);
+        let config = root.join("harness.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, text + "\n[llm.migrate]\nmax_tokens = 9000\n").unwrap();
+        let said = harness(root, &["state", "status", "--target", "."]).said;
+        has(
+            &said,
+            &["judges it, and asks a model only if the judge says no to it\n"],
+        );
+        let done = if run {
+            ask(root, &["run"])
+        } else {
+            let r = type_it(root, &said, "harness migrate u-store");
+            assert_eq!(r.code, 1, "{}", r.said);
+            let measured = type_it(root, &r.said, "harness gen-driver u-store");
+            assert_eq!(measured.code, 0, "{}", measured.said);
+            let r = type_it(root, &said, "harness migrate u-store");
+            has(
+                &r.said,
+                &[" is kept, and is judged now: this asks a model only if the judge says no to it"],
+            );
+            r
+        };
+        assert_eq!(done.code, 0, "{}", done.said);
+        has(&done.said, &["promoted and verified"]);
+        assert_eq!(requests(&traces), 1, "no question was put");
+    }
+}
+
+/// A later try for the same C ended red: the piece reads so, and nothing says
+/// that the older answer is still to be judged. Asked for by its command, it
+/// is judged before a model is asked anew, as nobody ever judged it.
+#[test]
+fn a_piece_whose_later_try_ended_red_does_not_read_as_kept() {
+    let (tmp, _) = one_kept_answer("cli-checker-later", &[]);
+    let root = tmp.path();
+    let traces = unit_dir(root, "u-store").join("traces");
+    set(root, SETTING);
+    let config = root.join("harness.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text + "\n[llm.migrate]\nmax_repairs = 0\n").unwrap();
+    let r = harness(
+        root,
+        &["gen-driver", "u-store", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 0, "{}", r.said);
+    let other = [
+        "migrate",
+        "u-store",
+        "--target=.",
+        "--provider=external",
+        "--model=another",
+    ];
+    has(&harness(root, &other).said, &["awaiting response"]);
+    let (asked, _) = question(&traces);
+    let wrong = STORE_LOGIC.replace("& 0xff", "& 0x7f");
+    assert_ne!(wrong, STORE_LOGIC);
+    answer(
+        &asked,
+        &[
+            ("src/logic.rs", "rust", &wrong),
+            ("src/ffi.rs", "rust", STORE_FFI),
+        ],
+    );
+    let r = harness(root, &other);
+    assert_eq!(r.code, 10, "{}", r.said);
+    has(&r.said, &["-> RED"]);
+
+    let status = harness(root, &["state", "status", "--target", "."]).said;
+    assert!(!status.contains("is kept"), "{status}");
+    has(
+        &ask(root, &["run", "--list"]).said,
+        &["run: left out: u-store — the judge said no at its last check"],
+    );
+    let r = ask(root, &["run"]);
+    assert_eq!(requests(&traces), 2, "a run asks nothing: {}", r.said);
+    let r = ask(root, &["migrate", "u-store", "--retry"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(&r.said, &["is judged now", "promoted and verified"]);
+    assert_eq!(requests(&traces), 2, "no question was put");
 }
 
 /// Three pieces in a row whose test program cannot be measured, for a reason

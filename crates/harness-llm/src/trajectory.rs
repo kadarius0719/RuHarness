@@ -849,6 +849,20 @@ impl<'a> Job<'a> {
         let first = self.first_request()?;
         // Before any record exists; `checked_complete` repeats it per call.
         let first_key = TraceAdapter::request_key(&first)?;
+        // What a try of this command's own has answered and nobody judged
+        // comes before any new question, in the words it was asked in.
+        let going_on = match provider.kind == REPLAY_KIND {
+            true => None,
+            false => self.going_on(&first, &first_key)?,
+        };
+        let (first, first_key, going_on) = match going_on {
+            Some(going_on) => {
+                let first = going_on.asked[0].0.clone();
+                let key = TraceAdapter::request_key(&first)?;
+                (first, key, Some(going_on))
+            }
+            None => (first, first_key, None),
+        };
         // A replay asks with the one the pinned attempt was asked with: the
         // size that chose it then was its provider's to say.
         let recorded = self.recorded_first_key();
@@ -863,7 +877,7 @@ impl<'a> Job<'a> {
         }
         // A first request too large to read is asked with the next smaller
         // one instead, while there is one.
-        let fits = if recorded.as_ref() == Some(&first_key) {
+        let fits = if recorded.as_ref() == Some(&first_key) || going_on.is_some() {
             Ok(())
         } else {
             self.readable(&first)
@@ -888,15 +902,7 @@ impl<'a> Job<'a> {
             });
         }
 
-        let base_id = self.stage.attempt_id(
-            &self.unit.id,
-            &self.unit_source,
-            &self.driver,
-            &provider.kind,
-            params.model,
-            &first_key,
-            params.requester,
-        );
+        let base_id = self.today_id(&first_key);
         if let Some(key) = params.answer_key {
             // Read-only: listing and loading, never a replay or a judge —
             // refused before anything is written (docs/CHAT-PANE-DESIGN.md
@@ -906,7 +912,15 @@ impl<'a> Job<'a> {
         // The turns, from 1, whose first-seen words a new sample starts with:
         // those before this one.
         let mut seen_before = usize::MAX;
-        let id = if provider.live {
+        let id = if let Some(going_on) = &going_on {
+            let of = &going_on.of;
+            match of.outcome == IN_PROGRESS && sample_base(&of.id) == base_id {
+                true => of.id.clone(),
+                // Another try's to judge: one for the test program in place
+                // now, or a new sample of a finished try.
+                false => live_sample_id(&self.attempts_dir(), &base_id, true)?,
+            }
+        } else if provider.live {
             live_sample_id(&self.attempts_dir(), &base_id, params.retry)?
         } else {
             let attempt_dir = self.attempts_dir().join(&base_id);
@@ -952,17 +966,21 @@ impl<'a> Job<'a> {
         // question was put already).
         // A resumed attempt keeps the link its record was first written
         // with: the question was put about that one.
-        let resumed = if provider.live {
+        let resumed = if provider.live && going_on.is_none() {
             None
         } else {
             load_record(&self.attempts_dir().join(&id), &id)?
         };
         let starts = resumed.is_none();
-        if starts {
+        if starts && going_on.is_none() {
             self.stage.before_asking()?;
         }
+        let mut judged_before = Vec::new();
         let (linked, driver_rules) = match resumed {
-            Some(earlier) => (earlier.linked, earlier.driver_rules),
+            Some(earlier) => {
+                judged_before = earlier.turns;
+                (earlier.linked, earlier.driver_rules)
+            }
             None => (self.stage.linked(), self.stage.driver_rules()),
         };
         let mut record = AttemptRecord {
@@ -1006,12 +1024,13 @@ impl<'a> Job<'a> {
                 carried.store(&work_dir)?;
             }
         }
-        record.store(&work_dir)?;
-
+        let asked = going_on.map_or_else(Vec::new, |going_on| going_on.asked);
         let max_turns = usize::try_from(params.max_repairs)
             .unwrap_or(usize::MAX)
-            .saturating_add(1);
-        let run = self.run_in(
+            .saturating_add(1)
+            // An answer that is there is judged, whatever the budget is now.
+            .max(asked.iter().filter(|(_, answer)| answer.is_some()).count());
+        let mut run = self.run_in(
             provider,
             &work_dir,
             &work_rel,
@@ -1019,6 +1038,9 @@ impl<'a> Job<'a> {
             provider.live.then(|| params.traces_dir.join(&id)),
             max_turns,
         );
+        run.asked = asked;
+        run.judged_before = judged_before;
+        run.store(&record)?;
         let (wrote_candidate, verdict) = run.drive(&mut record, first)?;
 
         Ok(Outcome {
@@ -1028,6 +1050,257 @@ impl<'a> Job<'a> {
             drifted: None,
             verdict,
         })
+    }
+
+    /// The try this command goes on with before it puts a question of its
+    /// own, whose first would be `first`, with the questions it was asked and
+    /// their answers: whatever a question says today, an answer that was paid
+    /// for and never judged is judged first, for as long as the piece's C is
+    /// the same. In this order:
+    ///
+    /// - with `--answer`, the try whose open question it answers, and no
+    ///   other;
+    /// - a try at the Rust whose answer is kept
+    ///   ([`harness_core::waiting::kept_for`]);
+    /// - a try with an answer nobody judged yet, to its first question or to
+    ///   one for a repair: a hand-off answered since, or one whose run was
+    ///   cut short while it judged;
+    /// - a hand-off that ended as cut short, for its answer's count alone,
+    ///   whose answer is whole to today's reading: a new sample judges it;
+    /// - a hand-off that waits with judged turns, when its first question
+    ///   would be another today and nothing was asked in today's words yet:
+    ///   its turns were paid for too.
+    ///
+    /// `None` leaves the run as it is without all this: a question that is
+    /// the same today finds its answer by itself.
+    fn going_on(
+        &self,
+        first: &CompletionRequest,
+        first_key: &str,
+    ) -> Result<Option<GoingOn>, Error> {
+        let params = self.params;
+        let unit = &self.unit.id;
+        let of_the_rust = self.stage.texts().stage.is_none();
+        let asker = harness_core::waiting::Asker {
+            provider: &params.provider.profile,
+            model: params.model,
+            requester: params.requester,
+            from: self
+                .steer()
+                .map(|seed| (seed.seed_id.as_str(), seed.note.as_str())),
+        };
+        if of_the_rust && params.answer_key.is_none() {
+            let now = (self.unit_source.as_str(), self.driver.as_str());
+            if let Some((of, pairs)) =
+                harness_core::waiting::kept_for(self.ledger, unit, now, &asker)?
+            {
+                let asked = pairs.into_iter().map(|(q, a)| (q, Some(a))).collect();
+                return Ok(Some(GoingOn { of, asked }));
+            }
+        }
+        let handed_off = self.handed_off();
+        if !handed_off && !params.provider.live {
+            return Ok(None);
+        }
+        let records = match of_the_rust {
+            true => harness_core::attempts::load_unit_attempts(self.ledger, unit)?,
+            false => harness_core::attempts::load_unit_driver_attempts(self.ledger, unit)?,
+        };
+        // A question for a stronger test program is not one for a first one.
+        let strengthens =
+            |q: &CompletionRequest| q.user.contains(harness_core::waiting::DRIVER_IN_USE_HEADER);
+        let mut found = Vec::new();
+        for of in &records {
+            if of.unit_source != self.unit_source || !asker.made(of) {
+                continue;
+            }
+            let Some(judged) = self.judged_pairs(of) else {
+                continue;
+            };
+            let begins_otherwise = |key: &str| key != first_key;
+            let (rank, next) = if of.outcome == IN_PROGRESS {
+                match self.posed_next(of, &judged, &records) {
+                    Some((key, question, answer))
+                        if params.answer_key == Some(key.as_str())
+                            || answer.is_some() && params.answer_key.is_none() =>
+                    {
+                        // A hand-off's answered first question that is still
+                        // today's is read by the run itself.
+                        if handed_off && judged.is_empty() && !begins_otherwise(&key) {
+                            continue;
+                        }
+                        (2, Some((question, answer)))
+                    }
+                    _ if params.answer_key.is_some() || !handed_off => continue,
+                    _ => {
+                        let today = self.today_id(first_key);
+                        let started = load_record(&self.attempts_dir().join(&today), &today)?;
+                        let first = of.turns.first().map(|t| t.request_key.as_str());
+                        if !first.is_some_and(begins_otherwise)
+                            || started.is_some()
+                            || of.driver != self.driver
+                            || harness_core::waiting::finished_since(self.ledger, of, &records)
+                        {
+                            continue;
+                        }
+                        (0, None)
+                    }
+                }
+            } else if of.outcome == "truncated" && handed_off && params.answer_key.is_none() {
+                let first = of.turns.first().map(|t| t.request_key.as_str());
+                let whole = (judged.last())
+                    .is_some_and(|(question, answer)| !self.reads_cut_short(question, answer));
+                if !whole
+                    || !(params.retry || first.is_some_and(begins_otherwise))
+                    || harness_core::cut_short::judged_since(of, &records)
+                {
+                    continue;
+                }
+                (1, None)
+            } else {
+                continue;
+            };
+            let mut asked: Vec<Asked> = judged.into_iter().map(|(q, a)| (q, Some(a))).collect();
+            asked.extend(next);
+            if !of_the_rust && strengthens(&asked[0].0) != strengthens(first) {
+                continue;
+            }
+            let of_today = of.driver == self.driver;
+            let written = std::fs::metadata(self.attempts_dir().join(&of.id).join("attempt.json"))
+                .and_then(|m| m.modified())
+                .ok();
+            let of = of.clone();
+            found.push(((rank, of_today, written), GoingOn { of, asked }));
+        }
+        found.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(found.pop().map(|(_, going_on)| going_on))
+    }
+
+    /// The id a try of this run would have whose first question is `key`.
+    fn today_id(&self, key: &str) -> String {
+        self.stage.attempt_id(
+            &self.unit.id,
+            &self.unit_source,
+            &self.driver,
+            &self.params.provider.kind,
+            self.params.model,
+            key,
+            self.params.requester,
+        )
+    }
+
+    /// The questions and answers of `record`'s turns, as they were asked and
+    /// answered; `None` when one cannot be read.
+    fn judged_pairs(&self, record: &AttemptRecord) -> Option<Vec<harness_core::waiting::Pair>> {
+        (record.turns.iter())
+            .map(|t| {
+                let turn = (t.request_key.as_str(), t.response_hash.as_str());
+                harness_core::waiting::recorded_answer(self.ledger, record, turn)
+                    .map(|(_, question, answer)| (question, answer))
+            })
+            .collect()
+    }
+
+    /// Whether `answer`, handed off for `question`, is cut short to today's
+    /// reading, which believes no count of it.
+    fn reads_cut_short(
+        &self,
+        question: &CompletionRequest,
+        answer: &harness_core::traits::CompletionResponse,
+    ) -> bool {
+        let read = emission::parse_spec(
+            &answer.text,
+            answer.stop(),
+            None,
+            question.max_tokens,
+            self.stage.texts().spec,
+        );
+        matches!(read, ParsedEmission::Truncated(_))
+    }
+
+    /// The question of `record`, in progress, that comes after
+    /// its `judged` turns, with its key and its answer when it has one: its
+    /// first one, or one for a repair, which quotes the last files answered
+    /// and lists the turns before it. One that is a turn of any of the
+    /// piece's tries (`records`) was judged. An answered one first.
+    fn posed_next(
+        &self,
+        record: &AttemptRecord,
+        judged: &[harness_core::waiting::Pair],
+        records: &[AttemptRecord],
+    ) -> Option<(
+        String,
+        CompletionRequest,
+        Option<harness_core::traits::CompletionResponse>,
+    )> {
+        use harness_core::attempts::first_request_of;
+        let texts = self.stage.texts();
+        let files = judged.iter().rev().find_map(|(question, answer)| {
+            let read = emission::parse_spec(
+                &answer.text,
+                answer.stop(),
+                None,
+                question.max_tokens,
+                texts.spec,
+            );
+            match read {
+                ParsedEmission::Files { files, .. } => {
+                    Some(emission::render_spec(texts.spec, &files))
+                }
+                _ => None,
+            }
+        });
+        let history = format!("\n[HISTORY]\n{}\n", history(&record.turns));
+        let mut dir = self.params.traces_dir.to_path_buf();
+        if self.params.provider.live {
+            dir.push(&record.id);
+        }
+        let dir = dir.as_path();
+        let entries = std::fs::read_dir(dir).ok()?;
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".request.json")) else {
+                continue;
+            };
+            if !harness_core::traces::is_trace_key(key)
+                || judged.is_empty() != first_request_of(record, key)
+            {
+                continue;
+            }
+            let (question, answer) = match TraceAdapter::load_recorded(dir, key) {
+                Ok((question, answer)) => (question, Some(answer)),
+                Err(_) => match harness_core::traces::load_pending(dir, key) {
+                    Ok(question) => (question, None),
+                    Err(_) => continue,
+                },
+            };
+            // A question whose answer was put aside waits for another one. A
+            // live try's folder is its own: what is there was paid for it.
+            let was_judged = answer.as_ref().is_some_and(|a| {
+                let text = hash::bytes_hash(a.text.as_bytes());
+                let of = match self.params.provider.live {
+                    true => std::slice::from_ref(record),
+                    false => records,
+                };
+                (of.iter().flat_map(|r| &r.turns))
+                    .any(|t| t.request_key == key && t.response_hash == text)
+            });
+            if was_judged {
+                continue;
+            }
+            let its_own = judged.is_empty()
+                || question.model == record.model
+                    && question.user.contains(&history)
+                    && files.as_ref().is_none_or(|f| question.user.contains(f));
+            if its_own {
+                let posed = entry.metadata().and_then(|m| m.modified()).ok();
+                let rank = (answer.is_some(), posed, key.to_string());
+                found.push((rank, (key.to_string(), question, answer)));
+            }
+        }
+        found.sort_by(|(a, _), (b, _)| a.cmp(b));
+        found.pop().map(|(_, posed)| posed)
     }
 
     /// This job asked with the smaller request `at`, those after it left.
@@ -1130,6 +1403,8 @@ impl<'a> Job<'a> {
             drifted: std::cell::RefCell::new(Vec::new()),
             record_traces,
             max_turns,
+            asked: Vec::new(),
+            judged_before: Vec::new(),
             scrub: {
                 let mut scrub = scrub_list(
                     &work_dir.join("candidate"),
@@ -1207,14 +1482,7 @@ impl<'a> Job<'a> {
         if record.outcome == "truncated" && self.handed_off() {
             let pairs = self.recorded_pairs(&record)?;
             if let Some((request, answer)) = pairs.last() {
-                let read = emission::parse_spec(
-                    &answer.text,
-                    answer.stop(),
-                    None,
-                    request.max_tokens,
-                    self.stage.texts().spec,
-                );
-                if matches!(read, ParsedEmission::Truncated(_)) {
+                if self.reads_cut_short(request, answer) {
                     self.put_aside(&record)?;
                 }
             }
@@ -2115,6 +2383,21 @@ fn exhausted_outcome(turns: &[Turn]) -> &'static str {
 /// read them.
 type RecordedPair = (CompletionRequest, harness_core::traits::CompletionResponse);
 
+/// A question as it was asked, and its answer when it has one.
+type Asked = (
+    CompletionRequest,
+    Option<harness_core::traits::CompletionResponse>,
+);
+
+/// A try gone on with in the words it was asked in ([`Job::going_on`]).
+struct GoingOn {
+    /// Its record.
+    of: AttemptRecord,
+    /// Its questions in order, one at least; only the last can be without an
+    /// answer.
+    asked: Vec<Asked>,
+}
+
 /// A verification's result (see [`Job::replay_divergences`]).
 struct Replay {
     /// Strict-tier differences; empty = reproduces.
@@ -2166,6 +2449,13 @@ struct Run<'a> {
     record_traces: Option<PathBuf>,
     /// Turn budget (first turn + repairs).
     max_turns: usize,
+    /// The first questions of this run, asked already ([`GoingOn::asked`]):
+    /// put in the words they were asked in, and answered from here.
+    asked: Vec<Asked>,
+    /// The turns of the try gone on with, as they were judged before. One stays
+    /// in the record until it is judged again, so that a run cut short
+    /// between two of them loses no answer.
+    judged_before: Vec<Turn>,
     /// Absolute paths replaced in quoted tool output ([`scrub_list`]).
     scrub: Vec<(String, String)>,
     /// The features this run judges under.
@@ -2208,7 +2498,9 @@ impl Run<'_> {
         let mut request = first;
         let mut index = 0usize;
         loop {
-            if index > 0 {
+            if let Some((asked, _)) = self.asked.get(index) {
+                request = asked.clone();
+            } else if index > 0 {
                 let (next, fits) = self.next_request(&state, &record.turns, index);
                 request = next;
                 // R-3 render invariant: evidence is machine-independent. A
@@ -2305,7 +2597,8 @@ impl Run<'_> {
                     )
                 }
                 None => {
-                    let response = match self.kept_answer(record, &head_key)? {
+                    let answered = self.asked.get(index).and_then(|(_, a)| a.clone());
+                    let response = match answered {
                         Some(response) => response,
                         None => match checked_complete(provider, &request) {
                             Ok(response) => response,
@@ -2393,10 +2686,14 @@ impl Run<'_> {
                     let judged = match stage.judge(&ctx, &files, record) {
                         Err(e @ Error::NotJudged { .. }) if self.verifying.is_none() => {
                             // Not a turn: the answer is kept, and judged
-                            // again by the next run.
-                            let answer = harness_core::not_judged::Answer {
-                                request: request_key,
-                                response_hash,
+                            // again by the next run; one that answers a
+                            // later question of the same try waits with it.
+                            let answer = match self.last_answer_after(index)? {
+                                Some(answer) => answer,
+                                None => harness_core::not_judged::Answer {
+                                    request: request_key,
+                                    response_hash,
+                                },
                             };
                             harness_core::not_judged::keep(self.work_dir, &e.to_string(), answer)?;
                             return Err(e);
@@ -2417,6 +2714,9 @@ impl Run<'_> {
                         if index + 1 >= self.max_turns {
                             return Ok(false);
                         }
+                        if self.asked.get(index + 1).is_some() {
+                            return Ok(true);
+                        }
                         let state = RepairState {
                             files: Some(files.clone()),
                             failure: Some(failure.clone()),
@@ -2432,7 +2732,7 @@ impl Run<'_> {
                             output_tokens: None,
                         });
                         let (next, _) = self.next_request(&state, &turns, index + 1);
-                        self.has_answer(record, &TraceAdapter::request_key(&next)?)
+                        Ok(self.has_answer(&TraceAdapter::request_key(&next)?))
                     };
                     let mut under = judged.under;
                     if let Some(under) = &mut under {
@@ -2649,15 +2949,31 @@ impl Run<'_> {
 
     /// Whether this run will find an answer to the question `key` without
     /// asking: recorded for a hand-off or a replay, or handed in with the
-    /// command (`--answer`); for a live provider, one that was kept
-    /// ([`Run::kept_answer`]).
-    fn has_answer(&self, record: &AttemptRecord, key: &str) -> Result<bool, Error> {
-        if self.provider.live {
-            return Ok(self.kept_answer(record, key)?.is_some());
-        }
+    /// command (`--answer`). A live provider is asked.
+    fn has_answer(&self, key: &str) -> bool {
         let params = self.job.params;
-        Ok(params.answer_key == Some(key)
-            || TraceAdapter::load_recorded(params.traces_dir, key).is_ok())
+        !self.provider.live
+            && (params.answer_key == Some(key)
+                || TraceAdapter::load_recorded(params.traces_dir, key).is_ok())
+    }
+
+    /// The last answer this run goes on with ([`Run::asked`]) that comes
+    /// after turn `index`.
+    fn last_answer_after(
+        &self,
+        index: usize,
+    ) -> Result<Option<harness_core::not_judged::Answer>, Error> {
+        let later = self.asked.iter().skip(index + 1).rev();
+        let Some((request, answer)) = later
+            .into_iter()
+            .find_map(|(q, a)| a.as_ref().map(|a| (q, a)))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(harness_core::not_judged::Answer {
+            request: TraceAdapter::request_key(request)?,
+            response_hash: hash::bytes_hash(answer.text.as_bytes()),
+        }))
     }
 
     /// The record the judge just left in the attempt's directory, by its
@@ -2692,38 +3008,6 @@ impl Run<'_> {
             &answer,
             record.outcome != IN_PROGRESS,
         )
-    }
-
-    /// The answer to the question `key` that an earlier try of the piece
-    /// paid for and the judge could say nothing of
-    /// ([`harness_core::not_judged`]): used in place of a new call. Only for
-    /// a live provider (another reads its answers from the traces anyway),
-    /// at the piece's Rust. A new sample of a question another try answered
-    /// is a new call, but one whose own answer waits for a verdict has been
-    /// answered: going on with it (`--retry` again, as `harness run` passes
-    /// it) asks for nothing new. Neither does one that waits since it was
-    /// asked for with another test program in place: no command would go on
-    /// with it otherwise.
-    fn kept_answer(
-        &self,
-        record: &AttemptRecord,
-        key: &str,
-    ) -> Result<Option<harness_core::traits::CompletionResponse>, Error> {
-        let params = self.job.params;
-        if !self.provider.live || self.job.stage.texts().stage.is_some() {
-            return Ok(None);
-        }
-        let new_sample = params.retry && sample_base(&record.id) != record.id;
-        let kept = harness_core::not_judged::kept(self.job.ledger, &record.unit)?;
-        Ok(kept
-            .iter()
-            .filter(|(r, _)| r.provider == record.provider && r.model == record.model)
-            .filter(|(r, _)| !new_sample || r.id == record.id || r.driver != record.driver)
-            .find_map(|(r, _)| {
-                let dir = params.traces_dir.join(&r.id);
-                TraceAdapter::load_recorded(&dir, key).ok()
-            })
-            .map(|(_, response)| response))
     }
 
     /// The error to return when the call of turn `index` failed.
@@ -2781,12 +3065,19 @@ impl Run<'_> {
         ))
     }
 
-    /// Journal the record (a no-op while verifying).
+    /// Journal the record (a no-op while verifying), with the turns of a try
+    /// gone on with that are not judged again yet.
     fn store(&self, record: &AttemptRecord) -> Result<(), Error> {
-        if self.verifying.is_none() {
-            record.store(self.work_dir)?;
+        if self.verifying.is_some() {
+            return Ok(());
         }
-        Ok(())
+        let later = self.judged_before.iter().skip(record.turns.len());
+        if record.outcome != IN_PROGRESS || later.len() == 0 {
+            return record.store(self.work_dir);
+        }
+        let mut stored = record.clone();
+        stored.turns.extend(later.cloned());
+        stored.store(self.work_dir)
     }
 
     /// Close the record. `promoted` is the CLI's to set, after a promotion;
@@ -2833,11 +3124,6 @@ impl Run<'_> {
                 "no usable reply so far\n".to_string(),
             ),
         };
-        let history: Vec<String> = turns
-            .iter()
-            .enumerate()
-            .map(|(i, turn)| format!("{}. {} -> {}\n", i + 1, turn.kind, turn.result))
-            .collect();
         // Every turn of a steer attempt carries the note: a stateless repair
         // turn must not lose what the reviewer asked for.
         job.request(render_turn(
@@ -2845,7 +3131,7 @@ impl Run<'_> {
             texts,
             &current,
             (class, explanation, &evidence),
-            &history.concat(),
+            &history(turns),
             job.steer().map(|seed| seed.note.as_str()),
             texts.repair_task,
         ))
@@ -2897,6 +3183,13 @@ impl Run<'_> {
         }
         last
     }
+}
+
+/// The `[HISTORY]` of the question that comes after `turns`.
+fn history(turns: &[Turn]) -> String {
+    (turns.iter().enumerate())
+        .map(|(i, turn)| format!("{}. {} -> {}\n", i + 1, turn.kind, turn.result))
+        .collect()
 }
 
 /// Whether `e` says that a request is too large, for a model to read or for

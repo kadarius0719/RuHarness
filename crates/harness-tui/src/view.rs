@@ -1637,8 +1637,11 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 {
                     "kept, not judged yet".to_string()
                 }
-                "in-progress" if !unit.goes_on(a) => {
+                "in-progress" if !unit.goes_on(a) && !unit.of_todays_c(a) => {
                     "not judged, and its C changed since".to_string()
+                }
+                "in-progress" if !unit.goes_on(a) => {
+                    "left as it is: another try went on after it".to_string()
                 }
                 "in-progress" => "waiting for your answer".to_string(),
                 other => other.to_string(),

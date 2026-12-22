@@ -1892,18 +1892,26 @@ C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-mark
 **The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
 `attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
 "response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}]}`. The next `migrate`
-judges the same answer again: from the traces for a hand-off, and for a live provider from the kept
-attempt's own traces (same provider and model). That asks a model in two cases only, and every
-place that speaks of it says so in the same words (`harness_core::waiting::KEPT_ASKS_ONLY`:
-`asks a model only if the judge says no to it or its question has changed since`): the judge says
-no, and a repair is asked for as after any answer; or the question is no longer the one that was
-answered (a piece it calls is in Rust now, say). `--retry` asks for a new sample only once that
-answer is judged: while the newest sample is the one whose answer waits, it goes on with it, also
-when the test program was written anew in between (and so does `harness run`, which passes
-`--retry` as soon as a piece has a finished attempt). **Once the answer is judged, green or red**, the file moves to the attempt's
-`withdrawn/not-judged.json` (`not-judged-2.json`, … when there is one), and so does the file of any
-other attempt of the piece that waited with the same `answer` (the test program changed in
-between, so another attempt judged it); nothing reads it there.
+judges the same answer again, whatever its question would say today: it goes on with the question
+as it was recorded (`<key>.request.json`) and its answer, the way a replay does, so new words in
+the harness, another setting or another piece in Rust ask nothing anew. It is looked for before
+any new question is made (`harness_core::waiting::kept_for`): a try of the same C, provider,
+model, requester and note, whose recorded questions and answers can all be read, hand-off or live
+(a live one's are in the attempt's own traces). A model is asked only if the judge says no, for a
+repair, and every place that speaks of it says so in the same words
+(`harness_core::waiting::KEPT_ASKS_ONLY`: `asks a model only if the judge says no to it`). An
+answer given for another test program is judged by the one in place, in a new attempt of that test
+program. `--retry` judges a kept answer first too, and so does `harness run`, which passes
+`--retry` as soon as a piece has a finished attempt. **Once the answer is judged, green or red**,
+the file moves to the attempt's `withdrawn/not-judged.json` (`not-judged-2.json`, … when there is
+one), and so does the file of any other attempt of the piece that waited with the same `answer`;
+nothing reads it there.
+
+**The same for an answer that was only never judged** (2026-12-22): before a new first question is
+put, `migrate` and `gen-driver` also go on with a try of the same C and asker that stopped between
+an answer and its verdict (a hand-off answered under older words; a live answer whose judging was
+cut short), and with one an earlier harness ended as `truncated` for a count, when its answer is
+whole to today's reading and no other try had it judged.
 
 `withdrawn` is for a repair of the Rust that an earlier harness asked for after such a failure: when
 the attempt's `attempt-verdict.json` lacks `c_asked_first`, failed at these two checks alone and
@@ -1914,7 +1922,7 @@ says the C alone failed or printed otherwise, and the question is unanswered, `m
 back was cut short is finished by the next `migrate`. Nothing is deleted.
 
 Two things follow, and are meant: while a kept answer waits that the command would take (its own
-try, the same provider and model, no note, the question unchanged), `--retry` judges that one and
+try, the same provider and model, the same note or none), `--retry` judges that one and
 buys no fresh one, and in every other case it asks anew; and a try whose result an older harness
 recorded as varying keeps that verdict, without `c_asked_first`, so its question can be taken
 back once and is asked again after a full judging.
@@ -1923,6 +1931,13 @@ back once and is asked again after a full judging.
 piece's C as it is now. Once that changed, no command or screen says that it waits, the next
 `migrate` asks anew, and how that ends is what is shown; the attempt stays where it is, and
 `harness drop-try` sets it aside.
+
+**Until a later try has finished** (2026-12-22): once a later try for the same C ended, green, red
+or otherwise (a later sample of the same question, or an attempt whose record was written after the
+answer was kept), the piece reads as that try left it, in `state status`, `run` and on every
+screen, and no longer as kept. The same holds once another try had that answer judged, and when the
+question or the answer cannot be read any more. The file stays: `migrate`, asked for the same way,
+still judges that answer before it asks a model anew, since nobody ever judged it.
 
 `harness run` says the refusal whole, leaves the piece out as not moved and goes on with the next.
 Run again, it measures the piece's test program first when that is due (a switch was set), then
@@ -1934,13 +1949,17 @@ try with a note, or that another provider or model gave, is left out with that r
 command that judges it, after `gen-driver <UNIT> --measure-again` when its test program comes
 first: `its Rust is kept, not judged yet; a run goes on with its own tries only, and this one was
 asked for in the cockpit's chat: `harness migrate <UNIT> --requester=chat …` judges it, and asks
-a model only if …`. The words of the refusal name `harness run` only when a run would take the
+a model only if the judge says no to it; or `harness drop-try <UNIT> --attempt=<id>` sets it aside,
+and the run asks a model anew`. One that began from an earlier try whose test program is another one
+by now is judged by no command (that try would have to be judged first): there every place names
+`drop-try` alone. The words of the refusal name `harness run` only when a run would take the
 piece and judge that answer.
 After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
 are, never that the set-up may be at fault: they do not count towards the three that stop it for
 that. `run --list` and `state status` say that the answer is kept, and the command that judges it
 (with `--retry` for a second or later sample, which no command goes on with otherwise); the
-report's attempt summary carries that command as `kept`. The cockpit's state of such a piece is
+report's attempt summary carries that command as `kept` (the `drop-try` one where no command judges
+it). The cockpit's state of such a piece is
 `Rust kept, not judged yet`, and harness-mcp's `harness_status` and `harness_unit` give
 `kept_not_judged {attempt, means, why}`.
 

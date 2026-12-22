@@ -204,20 +204,16 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     assert!(next.choice);
     // The judge could say nothing of its answer: kept, never offered to be
     // dropped, and the card says why.
-    let dir = traces.parent().unwrap().join("attempts").join(id);
-    let answer = harness_core::not_judged::Answer {
-        request: "0badf00d".into(),
-        response_hash: "blake3:answer".into(),
-    };
-    harness_core::not_judged::keep(&dir, "the C alone\nprints otherwise", answer.clone()).unwrap();
+    let (id, answer) = keep_answer(&app, "u-cache", id, "the C alone\nprints otherwise");
+    let at = Selection::Attempt("u-cache".into(), id.clone());
+    let dir = traces.parent().unwrap().join("attempts").join(&id);
     assert!(app.reload(true));
     let kept = app.advice(&unit).unwrap();
     assert_eq!(
         kept.text,
         "its Rust is kept, not judged yet: `i` says what stands in the way; once that is done, \
          `harness migrate u-cache --provider ollama-openai --model llama3.2-1b-32k` in a \
-         terminal judges it, and asks a model only if the judge says no to it or its question \
-         has changed since"
+         terminal judges it, and asks a model only if the judge says no to it"
     );
     assert_eq!(kept.card.as_deref(), Some("the C alone prints otherwise"));
     // Of C that was changed since, it waits for nothing: the piece reads as
@@ -248,7 +244,8 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     assert!(app.reload(true));
     let judged = app.advice(&unit).unwrap();
     assert!(
-        judged.text == next.text && judged.card.is_none_or(|c| !c.contains("prints otherwise")),
+        judged.text == next.text.replace("a-0000", &id[..6])
+            && judged.card.is_none_or(|c| !c.contains("prints otherwise")),
         "{}",
         judged.text
     );

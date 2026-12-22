@@ -73,22 +73,28 @@ pub fn shows_a_cut(answer: &CompletionResponse) -> bool {
 }
 
 /// The question and the answer of `record`'s last turn, as recorded, and the
-/// answer's file: in the try's own traces folder, or, for most hand-offs, in
-/// the one its piece's tries share. `None` when they cannot be read or the
-/// file holds another answer by now.
+/// answer's file ([`crate::waiting::recorded_answer`]).
 pub fn last_answer(
     ledger: &Ledger,
     record: &AttemptRecord,
 ) -> Option<(PathBuf, CompletionRequest, CompletionResponse)> {
     let turn = record.turns.last()?;
-    let shared = crate::waiting::traces_dir(ledger, record);
-    [shared.join(&record.id), shared].iter().find_map(|dir| {
-        let (request, answer) = crate::traces::load_recorded(dir, &turn.request_key).ok()?;
-        (crate::hash::bytes_hash(answer.text.as_bytes()) == turn.response_hash).then(|| {
-            let file = crate::traces::response_path(dir, &turn.request_key);
-            (file, request, answer)
+    crate::waiting::recorded_answer(ledger, record, (&turn.request_key, &turn.response_hash))
+}
+
+/// Whether the answer `record` ended with was judged by another try of
+/// `others`, its piece's, whatever this one took it for.
+pub fn judged_since(record: &AttemptRecord, others: &[AttemptRecord]) -> bool {
+    let Some(last) = record.turns.last() else {
+        return false;
+    };
+    (others.iter().filter(|r| r.id != record.id))
+        .flat_map(|r| &r.turns)
+        .any(|t| {
+            t.request_key == last.request_key
+                && t.response_hash == last.response_hash
+                && t.result != "truncated"
         })
-    })
 }
 
 /// blake3 of the fixed text ("system") that every question begins with

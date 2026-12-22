@@ -2914,11 +2914,7 @@ fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
     crate::view::tests::support::waiting_try(&a, "u-cache", id, false);
     let unit_dir = ledger.unit_dir("u-cache");
     std::fs::remove_file(unit_dir.join("traces/0badf00d.request.json")).unwrap();
-    let answer = harness_core::not_judged::Answer {
-        request: "0badf00d".into(),
-        response_hash: "blake3:answer".into(),
-    };
-    harness_core::not_judged::keep(&unit_dir.join("attempts").join(id), "seen", answer).unwrap();
+    crate::view::tests::support::keep_answer(&a, "u-cache", id, "seen");
     a.reload(true);
     let (i, state, piece) = of(&a);
     assert_eq!(state, UnitState::Kept);
@@ -2935,10 +2931,10 @@ fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
     let card = next.card.unwrap();
     assert!(
         card.starts_with("Its Rust is kept, not judged yet, and its test program does not count")
-            && card.contains("--measure-again`. After that, `harness migrate u-cache")
+            && card
+                .contains("--measure-again`. After that, for its Rust: `harness migrate u-cache")
             && card.ends_with(
-                "in a terminal judges its Rust, and asks a model only if the judge says no to it \
-                 or its question has changed since."
+                "in a terminal judges it, and asks a model only if the judge says no to it."
             ),
         "{card}"
     );

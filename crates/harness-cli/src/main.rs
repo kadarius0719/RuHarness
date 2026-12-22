@@ -3412,16 +3412,16 @@ fn take_back_wrong_questions(
     if taken.is_empty() {
         return Ok(());
     }
-    let c_now = hash::file_set_hash_on_disk(&ctx.root, &facts.include_closure(&unit.files))?;
-    for taken in taken {
+    let (c_now, driver_now) = attempts::current_binding(ctx, facts, unit)?;
+    for mut taken in taken {
+        let of = &mut taken.waited;
+        of.beyond = harness_core::waiting::beyond(&of.record, &driver_now);
         // An answer to other C is judged by nothing: the next try asks anew.
-        let then = if taken.waited.record.unit_source == c_now {
+        let then = if of.record.unit_source == c_now {
             format!(
-                "the answer {} holds is kept: once the piece can be judged, `{}` judges it, and \
-                 {}",
+                "the answer {} holds is kept: once the piece can be judged, {}",
                 taken.attempt,
-                taken.waited.goes_on_with(ctx.tool.as_deref()),
-                harness_core::waiting::KEPT_ASKS_ONLY
+                of.kept_way(ctx.tool.as_deref(), "")
             )
         } else {
             format!(
@@ -3613,9 +3613,28 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             None => (from, steer, note_by),
         }
     };
+    // An answer that is kept is judged before anything is asked: whatever a
+    // new reply's size would be, this command asks for none yet.
+    let mut kept = None;
+    if provider_name != "replay" && answer.is_none() {
+        let (c_now, driver_now) = attempts::current_binding(&ctx, &facts, unit)?;
+        let asker = harness_core::waiting::Asker {
+            provider: &provider_name,
+            model: &model,
+            requester: requester.as_deref(),
+            from: from.as_deref().zip(steer.as_deref()),
+        };
+        kept = harness_core::waiting::kept_for(&ledger, &unit_id, (&c_now, &driver_now), &asker)?;
+    }
     // A steer reply carries the piece's two Rust files whole: through a
     // direct model connection, a reply cut at `max_tokens` is lost.
-    if let Some(seed) = &from {
+    if let Some((kept, _)) = &kept {
+        out(format!(
+            "migrate: the answer of {} is kept, and is judged now: this {}",
+            kept.id,
+            harness_core::waiting::KEPT_ASKS_ONLY
+        ));
+    } else if let Some(seed) = &from {
         speed::answer_fits(
             &ctx,
             &ledger,

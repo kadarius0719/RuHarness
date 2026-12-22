@@ -4507,12 +4507,14 @@ return 0;\n}\n";
         );
     }
 
+    /// An answer that was paid for and never judged is judged first; the
+    /// folder is started over all the same.
     #[test]
     fn an_interrupted_live_attempt_starts_over_and_drops_its_validation() {
         let fx = fixture("live-interrupted");
         // Run 1 fails in the judge (a harness error) after the candidate was
         // written. A leftover validation.json is planted to prove that the
-        // restart drops it along with the candidate.
+        // restart drops it.
         let (provider, _) = scripted("anthropic", true, vec![live_reply(emit(DRIVER))]);
         run_with(&fx, &provider, &FakeJudge::default(), 0).unwrap_err();
         let ledger = Ledger::new(fx.target.root.clone());
@@ -4522,13 +4524,14 @@ return 0;\n}\n";
         assert!(dir.join("candidate/driver.c").exists());
         green().store(&dir.join("validation.json")).unwrap();
 
-        let (provider, seen) = scripted("anthropic", true, vec![reply("<blocked>no</blocked>")]);
-        let outcome = run_with(&fx, &provider, &FakeJudge::default(), 0).unwrap();
-        assert_eq!(outcome.record.id, interrupted[0].id);
-        assert_eq!(outcome.record.outcome, "blocked");
-        assert_eq!(seen.borrow().len(), 1);
-        assert!(!dir.join("candidate").exists());
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        run_with(&fx, &provider, &FakeJudge::default(), 0).unwrap_err();
         assert!(!dir.join("validation.json").exists());
+        let judge = FakeJudge::with(vec![green()]);
+        let outcome = run_with(&fx, &provider, &judge, 0).unwrap();
+        assert_eq!(outcome.record.id, interrupted[0].id);
+        assert_eq!(outcome.record.outcome, "green");
+        assert!(seen.borrow().is_empty(), "no model was asked");
     }
 
     /// A unit whose build renames its functions: the test program's
