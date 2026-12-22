@@ -146,6 +146,11 @@ pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> R
     if n == 0 && passed_over.is_empty() {
         out("verify: no piece in Rust is waiting for a re-check alone".to_string());
     }
+    if n > 0 {
+        // Nothing is built from parts that may no longer be the program's:
+        // said before a piece is taken, not after.
+        crate::parts_are_current(&target.load()?)?;
+    }
     let mut still_needs = false;
     for (i, piece) in due.iter().enumerate() {
         let unit = &piece.unit;

@@ -1390,3 +1390,232 @@ fn a_part_that_needed_a_yes_is_held_to_the_cut_and_to_the_yes() {
         "{why}"
     );
 }
+
+/// A `verify --behind` that leaves something to do: never exit 0.
+fn not_clean(root: &Path, args: &[&str]) -> Run {
+    let r = harness_in(root, args);
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+    r
+}
+
+/// A recorded check of `u-top`'s test program, made on the project as it is.
+fn a_check_on_record(root: &Path) {
+    use harness_core::driver::{DriverValidation, DriverValidationInputs, MutationStats};
+    let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+    let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
+    let plan = load(root);
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    let unit = plan.unit("u-top").unwrap();
+    let now = harness_core::test_program::Now::read(&ctx, &facts, &lookup, unit).expect("read");
+    let dir = root.join("migration/units/u-top");
+    std::fs::create_dir_all(dir.join("driver-attempts")).expect("made by the harness");
+    DriverValidation::new(
+        "u-top",
+        DriverValidationInputs {
+            unit_source: now.unit_source.clone(),
+            driver: now.driver.clone(),
+            toolchain: Vec::new(),
+            dependencies: now.dependencies.clone().expect("what it is linked with"),
+        },
+        harness_core::config::DriverPolicy {
+            max_mutants: 24,
+            min_kill_permille: 600,
+        },
+        vec![harness_core::verdict::Check {
+            name: "mutation".into(),
+            passed: true,
+            detail: String::new(),
+        }],
+        Some(MutationStats {
+            sites: 9,
+            ..MutationStats::default()
+        }),
+    )
+    .store(&dir.join("driver-validation.json"))
+    .expect("stored");
+}
+
+/// What is said of a piece judged with a file since cut, by the status line
+/// and by `verify --behind`: nothing while the file is the one it was judged
+/// with, and then the file by its name, never its parts one by one. Holds
+/// for the plan's version 1, before the cut, and 2, after it.
+#[test]
+fn a_piece_judged_with_a_file_since_cut_names_the_file() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-words");
+    let root = tmp.path();
+    with_a_verified_caller(root);
+    a_check_on_record(root);
+    let version = |n: u32| {
+        let text = read(&root.join("migration/plan.toml"));
+        assert!(
+            text.starts_with(&format!("schema_version = {n}\n")),
+            "{text}"
+        );
+    };
+    version(1);
+    assert_eq!(verdict_of(root, "u-top"), "green (fresh)");
+    let toml = read(&root.join("harness.toml"));
+    common::write(
+        &root.join("harness.toml"),
+        &toml.replace("cut_files_above_bytes = 0\n", CUT),
+    );
+    plan(root);
+    version(2);
+    // Neither the verdict nor the test program's check is out of date.
+    assert_eq!(verdict_of(root, "u-top"), "green (fresh)");
+
+    // Another piece changed beside it: that one is named, not the parts.
+    let named = |recorded: &[harness_core::deps::Dependency]| {
+        let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+        let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
+        let plan = load(root);
+        let lookup = harness_core::deps::Lookup::new(&plan);
+        let stand = harness_core::deps::Stand::OriginalC;
+        let unit = plan.unit("u-top").unwrap();
+        let now = harness_core::deps::now_or_none_in(&ctx, &facts, &lookup, unit, stand);
+        harness_core::deps::changed_since(&ctx, &facts, &lookup, stand, now.as_deref(), recorded)
+    };
+    let recorded = |unit: &str| {
+        let path = root.join("migration/units/u-top/driver-validation.json");
+        let made = harness_core::driver::DriverValidation::load(&path).expect("the record");
+        let mut recorded = made.inputs.dependencies;
+        assert_eq!(recorded.len(), 1);
+        if !unit.is_empty() {
+            let mut other = recorded[0].clone();
+            other.unit = unit.into();
+            other.digest = "blake3:before".into();
+            recorded.push(other);
+        }
+        recorded
+    };
+    assert_eq!(named(&recorded("")), [""; 0]);
+    assert_eq!(named(&recorded("u-main")), ["u-main"]);
+
+    // The file changed: it is named, by the status line and before the cut
+    // is made again by nobody but the plan.
+    let was = read(&root.join("src/big.c"));
+    common::write(&root.join("src/big.c"), &format!("{was}/* later */\n"));
+    let file = "src/big.c now cut into u-big-1 to u-big-3";
+    let said = verdict_of(root, "u-top");
+    let words = format!(
+        "green (out of date: a piece it is checked with changed ({file})) \
+         test-program=out-of-date(the pieces it is linked with changed since it was checked: \
+         {file}; measure it again: `harness gen-driver u-top --measure-again`)"
+    );
+    assert!(said.starts_with(&words), "{said}");
+    let refused = harness_in(root, &["verify", "--behind", "--target", "."]);
+    assert_ne!(refused.code, 0);
+    assert!(
+        refused
+            .stderr
+            .contains("src/big.c, or something it is compiled with, changed since it")
+            && !refused.stdout.contains("taken because"),
+        "{}{}",
+        refused.stdout,
+        refused.stderr
+    );
+    plan(root);
+    assert!(verdict_of(root, "u-top").starts_with(&words));
+    let again = not_clean(root, &["verify", "--behind", "--target", "."]);
+    line(
+        &again,
+        &format!("verify: taken because a piece it is checked with changed ({file})"),
+    );
+    line(
+        &again,
+        "verify: u-top still needs this: its test program is out of date: the pieces",
+    );
+    line(&again, "u-top GREEN");
+
+    // Judged with the parts by now: a change of the file is one of them all.
+    common::write(&root.join("src/big.c"), &was);
+    let said = verdict_of(root, "u-top");
+    assert!(
+        said.contains("a piece it is checked with changed (all 3 parts of src/big.c)"),
+        "{said}"
+    );
+}
+
+/// A piece whose C is a part says so when the part is out of date, with what
+/// helps: the plan alone while nobody worked on the parts, else the person's
+/// word. The person never edited "its C".
+#[test]
+fn a_part_out_of_date_says_what_happened_and_what_helps() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-part-words");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    let asks = |unit: &str| {
+        let said = verdict_of(root, unit);
+        said.split_once("  << ").map(|(_, asks)| asks.to_string())
+    };
+    assert_eq!(asks("u-big-1"), None);
+    let was = read(&root.join("src/big.c"));
+    let edit = || common::write(&root.join("src/big.c"), &format!("{was}/* later */\n"));
+    let changed = "its C is a part of src/big.c, and that file, or something it is compiled with, \
+                   changed since it was cut: ";
+    edit();
+    assert_eq!(
+        asks("u-big-1").as_deref(),
+        Some(format!("{changed}`harness plan` cuts it as it is now").as_str())
+    );
+    plan(root);
+    assert_eq!(asks("u-big-1"), None);
+
+    // Someone worked on one of them, and calls it done.
+    let was = read(&root.join("src/big.c"));
+    let path = root.join("migration/plan.toml");
+    let text = read(&path);
+    let at = text.find("id = \"u-big-2\"").expect("the piece");
+    let status = at + text[at..].find("\"pending\"").expect("its status");
+    common::write(
+        &path,
+        &format!("{}\"verified\"{}", &text[..status], &text[status + 9..]),
+    );
+    common::write(&root.join("src/big.c"), &was.replace("n > 100", "n > 90"));
+    let kept = format!(
+        "{changed}put it back as it was, or `harness plan --cut-again src/big.c` cuts it as it is \
+         now"
+    );
+    for unit in ["u-big-1", "u-big-2"] {
+        assert_eq!(asks(unit).as_deref(), Some(kept.as_str()), "{unit}");
+    }
+    // A scan and the plan leave them, and the words are still true.
+    ok(root, &["scan", "--target", "."]);
+    line(&plan(root), "Work on them exists, so they are not replaced");
+    assert_eq!(asks("u-big-2").as_deref(), Some(kept.as_str()));
+    let behind = not_clean(root, &["verify", "--behind", "--target", "."]);
+    line(
+        &behind,
+        "verify: 1 piece in Rust needs something else first:",
+    );
+    line(&behind, &format!("verify:   u-big-2 — {kept}"));
+    let run = harness_in(root, &["run", "--target", "."]);
+    assert_ne!(run.code, 0);
+    assert!(
+        run.stderr.contains("changed since it was cut into 3 parts"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+
+    // A part that is not the harness's own text.
+    common::write(&root.join("src/big.c"), &was);
+    common::write(&part(root, 3), "int nothing;\n");
+    assert_eq!(
+        asks("u-big-1").as_deref(),
+        Some(
+            "its C is a part of src/big.c, and a part of that file is missing or was changed: \
+             `harness plan` writes the parts again, from src/big.c itself"
+        )
+    );
+    plan(root);
+    assert_eq!(asks("u-big-1"), None);
+}

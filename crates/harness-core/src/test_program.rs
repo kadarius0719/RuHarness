@@ -101,6 +101,18 @@ impl<'a, 'p> Now<'a, 'p> {
         Some(if same { recorded } else { now }.to_vec())
     }
 
+    /// The pieces that differ from `recorded`, as a line names them.
+    fn changed(&self, recorded: &[Dependency]) -> Vec<String> {
+        let now = self.dependencies.as_deref();
+        match self.project {
+            Some(p) => {
+                let stand = deps::Stand::OriginalC;
+                deps::changed_since(p.ctx, p.facts, p.lookup, stand, now, recorded)
+            }
+            None => status::changed(now, recorded),
+        }
+    }
+
     /// Whether `record` was made on exactly this, green or not
     /// ([`DriverValidation::is_fresh`]).
     pub fn describes(&self, record: &DriverValidation) -> bool {
@@ -247,23 +259,20 @@ fn why_not(
     } else {
         match now.linked(&record.inputs.dependencies).as_deref() {
             Some(linked) if linked == record.inputs.dependencies.as_slice() => None,
-            Some(linked) => Some(linked_changed(&status::changed(
-                Some(linked),
-                &record.inputs.dependencies,
-            ))),
+            Some(_) => Some(linked_changed(&now.changed(&record.inputs.dependencies))),
             None => Some("the pieces it is linked with cannot be worked out from the plan".into()),
         }
     };
+    let of_today = |v: &DriverValidation| now.describes(v);
     if let Some(why) = changed {
-        let not_passed_since = DriverValidation::load(&ledger.driver_measure_path(id))
-            .is_ok_and(|newest| !newest.green && now.describes(&newest));
+        let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
         return of_other_inputs(
             why,
             crate::ruled_out::way_out(&cmd, not_passed_since),
             not_passed_since,
         );
     }
-    crate::ruled_out::leaning(ledger, unit, &now.in_headers, record, tool)
+    crate::ruled_out::leaning(ledger, unit, &now.in_headers, record, &of_today, tool)
 }
 
 /// The most pieces a line names.

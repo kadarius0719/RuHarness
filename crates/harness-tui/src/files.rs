@@ -153,6 +153,9 @@ pub enum Cause {
     },
     /// The unit's C changed since it was planned (or since the verdict).
     SourceChanged,
+    /// Its C is a part of a file the harness cut, and that part is out of
+    /// date ([`harness_core::cut::part_out_of_date`]).
+    PartOutOfDate(harness_core::cut::PartOutOfDate),
     /// The verdict no longer matches the crate or driver ("Re-check").
     StaleVerdict,
     /// The recorded check of its test program does not count today
@@ -205,6 +208,7 @@ impl Cause {
             Cause::Contradiction => "its record and its last check disagree".into(),
             Cause::PromotionInterrupted { .. } => "an Accept was interrupted".into(),
             Cause::SourceChanged => "its C changed since it was planned".into(),
+            Cause::PartOutOfDate(part) => part.why.clone(),
             Cause::StaleVerdict => "its last check is out of date".into(),
             Cause::TestProgramCheck { why, .. } => {
                 format!("its test program is out of date: {why}")
@@ -231,6 +235,12 @@ impl Cause {
                 "an Accept was interrupted — Re-check with the judge".into()
             }
             Cause::SourceChanged => "its C changed since the plan — Refresh the plan".into(),
+            Cause::PartOutOfDate(part) if part.kept => {
+                "the file its C was cut from changed — press i: its card says what to do".into()
+            }
+            Cause::PartOutOfDate(_) => {
+                "its C is a part of a file that changed — Refresh the plan".into()
+            }
             Cause::StaleVerdict => "its last check is out of date — Re-check with the judge".into(),
             // Its reason is on the piece's own line and card: here it would
             // push what to do off the row.
@@ -287,6 +297,11 @@ impl Cause {
                  diff"
                     .into()
             }
+            // Its reason is the line above it.
+            Cause::PartOutOfDate(part) if part.kept => {
+                "press i: its card says what to do about its C".into()
+            }
+            Cause::PartOutOfDate(_) => "Refresh the plan: the parts are written again".into(),
             Cause::StaleVerdict => "its last check is out of date — Re-check it".into(),
             // Its reason is the line above it.
             Cause::TestProgramCheck { measure: true, .. } => {
@@ -1200,6 +1215,9 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     // only while the plan says so: once `plan` re-approved it, a verdict
     // still stale on its source needs a Re-check (review ENG-2).
     let present = r.verdict.state == VerdictState::Present;
+    if let Some(part) = &r.part_out_of_date {
+        return UnitState::Attention(Cause::PartOutOfDate(part.clone()));
+    }
     if !r.source_fresh {
         return UnitState::Attention(Cause::SourceChanged);
     }

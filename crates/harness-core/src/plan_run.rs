@@ -413,6 +413,9 @@ fn now_of(
             cmd(&format!("verify {id}"))
         )));
     }
+    if let Some(part) = &r.part_out_of_date {
+        return Ok(Now::NeedsAttention(part.words()));
+    }
     if !r.source_fresh {
         return Ok(Now::NeedsAttention(format!(
             "its C changed since the plan: run {}, then {}",

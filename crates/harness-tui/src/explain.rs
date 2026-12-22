@@ -867,6 +867,7 @@ fn cause_words(c: &Cause) -> String {
         Cause::Contradiction => "its status and the judge's check disagree".into(),
         Cause::PromotionInterrupted { .. } => "an Accept was interrupted".into(),
         Cause::SourceChanged => "its C changed since it was planned".into(),
+        Cause::PartOutOfDate(part) => part.why.clone(),
         Cause::StaleVerdict => "the judge's check is out of date".into(),
         Cause::TestProgramCheck { why, .. } => {
             format!("its test program is out of date: {why}")
@@ -1070,6 +1071,11 @@ fn unit(app: &App, id: &str) -> Explained {
     }) = &state
     {
         card.push(format!("What to do, in a terminal: {way_out}."));
+    }
+    if let UnitState::Attention(Cause::PartOutOfDate(part)) = &state {
+        if part.kept {
+            card.push(format!("What to do: {}.", part.way_out));
+        }
     }
     // The Now line already says it holds the program's start: the card
     // adds only what is in its way, or that it has no test program.

@@ -239,7 +239,8 @@ replaces = ["src/zopfli/katajainen.c"]
   `harness plan --cut-again <file>` cuts it as it is now. A new cut that fails, also one that
   was asked for, never takes the place of parts someone worked on. Verdicts made with the file
   whole stand: a unit whose only recorded difference is that file, linked as C and with the
-  digest it had when it was cut, is not out of date, as long as the file on disk still has
+  digest it had when it was cut, is not out of date (a test program's recorded check neither:
+  `harness_core::test_program::check` holds both to it), as long as the file on disk still has
   that digest: an edit of the file, or of a header it reads, puts the unit out of date, before
   the next plan and after it. A record that is lost while someone worked on a part: the file is
   cut again whatever the limit, and when the parts that were worked on would not come back,
@@ -550,7 +551,10 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   features file, so `--behind` works in a project without one. Each piece's verify is exactly
   `harness verify <UNIT>`, preceded by `verify: <unit> (1 of 3)` and `verify: taken because its
   test program was replaced since it was last checked` (every reason, in the status line's
-  words). At the first piece that does not end GREEN it stops, with that
+  words; `your features are not all checked on it as the program stands` names the program's cut
+  files when `program` is among the reasons, since a verdict from before 2026-12-21 is behind
+  once after a cut). Parts of a cut file that are out of date are refused before the first
+  piece. At the first piece that does not end GREEN it stops, with that
   verify's own exit code (or its error), after `verify: stopped at <unit> — 2 pieces not
   re-checked` (`— it was the last piece to re-check` when none is left); all green ends with
   `verify: 3 pieces re-checked on the program as it stands — all green` (`1 piece … — green`),
@@ -1652,6 +1656,14 @@ that fails is said in one line and never fails the promotion.
   test program was replaced since it was last checked)  << `harness verify u-dibio --tool t`
   checks it again`, and, when the C changed since the plan, `plan=out-of-date … << its C changed
   since the plan was made: `harness scan …`, then `harness plan …`, then `harness verify …``.
+  A piece whose C is a part of a cut file never edited its C: while the part is out of date
+  (`cut::out_of_date`'s two cases, for the parts of its own file) its line ends `<< its C is a
+  part of <file>, and that file, or something it is compiled with, changed since it was cut: `
+  or `<< its C is a part of <file>, and a part of that file is missing or was changed: `, each
+  with what helps (`harness plan`; once work on the parts exists and the file changed, the file
+  as it was or `harness plan --cut-again <file>`), and no re-check is offered for it. The report
+  holds it as `part_out_of_date` (`why`, `way_out`, `kept`: work on the parts exists; omitted
+  when the parts are the file's); `harness run`, `verify --behind` and the cockpit say the same.
   Records that truly disagree: `<< CONTRADICTION: status and verdict evidence disagree: `, what
   they say (a red or missing verdict under a done status, a green one the plan never took up,
   Rust that is not the Rust that was checked, a test program that is gone), and what to do.
@@ -2132,7 +2144,11 @@ can own the same header, by names pasted together from macros or by weak functio
 other C file of the facts includes it. In such a header, the places in the functions the build
 compiles and the piece's code reaches (its `static inline` helpers included, other pieces' or
 not) count as those of its `.c` files do: in `sites`, in the draw, in `survivors` (whose `file`
-is then the header), and for the rule on C the harness cannot read. Every other header is shared and gets no bug. **The header is
+is then the header), and for the rule on C the harness cannot read. Every other header is shared and gets no bug.
+When the piece is a part of a cut file, the file it was cut from and that file's other parts are
+not "another C file": the header stays the file's, and each of its functions is one part's, the
+part that compiles it in the exported form, else the first by number whose code reaches it. So
+the parts' `sites` add up to those of the file whole. **The header is
 never changed where it is:** each such mutant has a folder `dv/mut-N/copy/` with the `.c` file
 and every project file it includes, each at its own place, the header changed; the `.c` file is
 compiled there, that folder's copies of its include folders searched first, and only this
@@ -4762,7 +4778,10 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   says it in the cockpit's words (pass B): `verdict=green (out of date: a piece it is checked
   with changed (u-hash))`, with no `<< CONTRADICTION` marker on that line (the `contradiction`
   field is unchanged); other reasons stand beside it in words (`status::stale_words`). The report (and the `--json` `unit` event) gains `changed_callees` (the
-  unit ids whose entry differs, today's order first; omitted when empty) and `holds_main`
+  unit ids whose entry differs, today's order first; omitted when empty. A file cut into parts
+  since the verdict is no difference while it is the file it was; once it changed it is one
+  entry, `src/big.c now cut into u-big-1 to u-big-3`, and its parts are not listed; for a
+  verdict made with the parts, `all 3 parts of src/big.c` when each of them differs) and `holds_main`
   (true for the piece holding `main`; omitted when false), whose line reads `status: u-lzg
   [pending] holds main — moves last, when every other piece is in Rust plan=… verdict=…`
   (until its Rust is accepted). After the units, `state

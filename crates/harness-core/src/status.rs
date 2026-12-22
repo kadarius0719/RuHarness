@@ -201,9 +201,21 @@ pub struct UnitReport {
     /// differs from what its verdict was built with, in the plan's
     /// execution order: why `dependencies` is in `stale`
     /// (docs/BEYOND-LEAVES-DESIGN.md §4). Empty when it is not, or when
-    /// today's list cannot be computed (a broken plan).
+    /// today's list cannot be computed (a broken plan). By unit id; a file
+    /// that changed, and that the harness cut into parts since, is one entry
+    /// ([`crate::deps::changed_since`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_callees: Vec<String>,
+    /// Its C is one part of a file the harness cut, and that part is out of
+    /// date: why, and what to do ([`crate::cut::part_out_of_date`]). Said in
+    /// place of "its C changed": the person did not edit that C.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_out_of_date: Option<crate::cut::PartOutOfDate>,
+    /// The files the harness cut into parts, when the program is not the one
+    /// its features were last checked on: a cut can be all that is behind
+    /// that, once ([`UnitReport::recheck_words`]).
+    #[serde(skip)]
+    pub files_cut: Vec<String>,
     /// The piece defines the program's `main`: it moves last, when every
     /// other piece is in Rust ([`crate::program`]), which its line says
     /// while it is not accepted.
@@ -551,6 +563,7 @@ impl UnitReport {
     pub fn only_a_recheck_is_due(&self) -> bool {
         self.verdict.state == VerdictState::Present
             && self.source_fresh
+            && self.part_out_of_date.is_none()
             && !self.verdict.stale.is_empty()
             && (self.verdict.stale.iter()).all(|s| RECHECK_CLEARS.contains(&s.as_str()))
     }
@@ -594,7 +607,20 @@ impl UnitReport {
             why.push(self.stale_in_words());
         }
         if (self.features.as_ref()).is_some_and(crate::features::Coverage::recheck_helps) {
-            why.push("your features are not all checked on it as the program stands".to_string());
+            let mut said =
+                "your features are not all checked on it as the program stands".to_string();
+            if let [first, rest @ ..] = self.files_cut.as_slice() {
+                let more = match rest.len() {
+                    0 => String::new(),
+                    1 => " and 1 other file".to_string(),
+                    n => format!(" and {n} other files"),
+                };
+                said.push_str(&format!(
+                    " (cutting {}{more} into parts can by itself ask for this, once)",
+                    crate::text::safe_line(first)
+                ));
+            }
+            why.push(said);
         }
         why.join("; ")
     }
@@ -655,8 +681,12 @@ impl UnitReport {
         })
     }
 
-    /// Its C is not the C the plan was made on: what to run.
+    /// Its C is not the C the plan was made on, or is a part of a file that
+    /// is no longer the one that was cut: what to do.
     fn plan_again_words(&self, tool: Option<&str>) -> Option<String> {
+        if let Some(part) = &self.part_out_of_date {
+            return Some(part.words());
+        }
         if self.source_fresh {
             return None;
         }
@@ -1035,7 +1065,14 @@ fn compute(
             );
             if deps_now.as_deref() != Some(v.inputs.dependencies.as_slice()) {
                 stale.push("dependencies".into());
-                changed_callees = changed(deps_now.as_deref(), &v.inputs.dependencies);
+                changed_callees = crate::deps::changed_since(
+                    ctx,
+                    facts,
+                    lookup,
+                    crate::deps::Stand::AsItStands,
+                    deps_now.as_deref(),
+                    &v.inputs.dependencies,
+                );
             }
             // A threaded piece's Rust accepted on the word of one run.
             if crate::threads::accepted_on_one_run(facts, lookup, unit, v.green, &v.inputs) {
@@ -1107,9 +1144,19 @@ fn compute(
         write_in_flight: None,
         promotion_interrupted: None,
         attempts,
+        files_cut: match &coverage {
+            Some(crate::features::Coverage::Behind(why)) if why.iter().any(|r| r == "program") => {
+                let files: std::collections::BTreeSet<String> = (crate::cut::parts(ctx))
+                    .map(|p| p.original.clone())
+                    .collect();
+                files.into_iter().collect()
+            }
+            _ => Vec::new(),
+        },
         features: coverage,
         made_elsewhere,
         changed_callees,
+        part_out_of_date: crate::cut::part_out_of_date(ctx, lookup, unit),
         holds_main: unit.holds_main(),
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
@@ -1701,6 +1748,8 @@ mod tests {
             features: None,
             made_elsewhere: false,
             changed_callees: Vec::new(),
+            part_out_of_date: None,
+            files_cut: Vec::new(),
             holds_main: false,
             no_test_possible: false,
             test_program_before_streams: false,
@@ -2122,6 +2171,14 @@ mod tests {
             edited.recheck_words(),
             "its Rust is not the Rust that was checked; your features are not all checked on it \
              as the program stands"
+        );
+        // The program changed, and files of it were cut: that can be all.
+        edited.verdict.stale.clear();
+        edited.files_cut = vec!["lib/big.c".into(), "lib/large.c".into()];
+        assert_eq!(
+            edited.recheck_words(),
+            "your features are not all checked on it as the program stands (cutting lib/big.c and \
+             1 other file into parts can by itself ask for this, once)"
         );
         assert!(
             !needs_recheck(&ledger, u2, &due),

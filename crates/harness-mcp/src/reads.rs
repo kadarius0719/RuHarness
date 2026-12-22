@@ -1073,6 +1073,8 @@ mod tests {
             features: None,
             made_elsewhere: false,
             changed_callees: vec![],
+            part_out_of_date: None,
+            files_cut: Vec::new(),
             holds_main: false,
             no_test_possible: false,
             test_program_before_streams: false,

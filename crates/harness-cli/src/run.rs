@@ -134,6 +134,8 @@ fn read(target: &TargetArg) -> Result<(TargetContext, Ledger, Plan, Facts)> {
     let plan = Plan::load(&plan_path)?;
     plan.execution_order()
         .context("plan.toml is structurally invalid; fix it first")?;
+    // Before the facts: `plan` is what puts parts right, and it scans again.
+    crate::parts_are_current(&ctx)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
     let stale = crate::stale_fact_files(&ctx, &facts);
     if stale > 0 {

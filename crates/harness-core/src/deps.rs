@@ -128,6 +128,9 @@ pub struct Lookup<'p> {
     /// Whether each cut file is still the one its record knew, by path
     /// ([`Lookup::stands_whole`]).
     whole: std::cell::RefCell<std::collections::HashMap<String, bool>>,
+    /// What is wrong with the parts of each cut file, by path
+    /// ([`Lookup::parts_now`]).
+    parts: std::cell::RefCell<std::collections::HashMap<String, Option<crate::cut::PartsNow>>>,
     /// [`rust_digest`] by crate folder.
     rust_digests: std::cell::RefCell<std::collections::HashMap<PathBuf, String>>,
     /// What leads to a thread ([`crate::threads::ToThreads`]), found on
@@ -153,6 +156,7 @@ impl<'p> Lookup<'p> {
             linked: Default::default(),
             c_digests: Default::default(),
             whole: Default::default(),
+            parts: Default::default(),
             rust_digests: Default::default(),
             to_threads: std::cell::OnceCell::new(),
         }
@@ -359,6 +363,21 @@ impl<'p> Lookup<'p> {
             && crate::cut::intact(&ctx.root, cut);
         self.whole.borrow_mut().insert(cut.file.clone(), stands);
         stands
+    }
+
+    /// What is wrong with the parts the harness cut `file` into, worked out
+    /// once; `None` when they are still the file's.
+    pub(crate) fn parts_now(
+        &self,
+        ctx: &TargetContext,
+        file: &str,
+    ) -> Option<crate::cut::PartsNow> {
+        if let Some(known) = self.parts.borrow().get(file) {
+            return *known;
+        }
+        let now = crate::cut::parts_of_file_now(ctx, file);
+        self.parts.borrow_mut().insert(file.to_string(), now);
+        now
     }
 
     /// [`rust_digest`] of `crate_dir`, hashed once.
@@ -616,6 +635,102 @@ pub fn only_a_cut_since(
         Some(one_now(ctx, facts, lookup, &ledger, dep, stand))
     };
     crate::cut::stands(&cuts, lookup.plan(), recorded, now, &digest_now)
+}
+
+/// The pieces that differ between today's list `now` and `recorded`, each
+/// once, as a line names them: by unit id, today's order first, then any
+/// the plan no longer holds. A file cut into parts since `recorded` was
+/// made ([`crate::cut`]) is no other program: while it is the file it was,
+/// its parts are named only where Rust took their place, and once it
+/// changed it is named as what it is, `src/big.c now cut into u-big-1 to
+/// u-big-3`. When every part of a file differs, one entry says so: `all 3
+/// parts of src/big.c`.
+pub fn changed_since(
+    ctx: &TargetContext,
+    facts: &Facts,
+    lookup: &Lookup<'_>,
+    stand: Stand,
+    now: Option<&[Dependency]>,
+    recorded: &[Dependency],
+) -> Vec<String> {
+    let mut ids = crate::status::changed(now, recorded);
+    let (Some(now), true) = (now, crate::cut::parts(ctx).next().is_some()) else {
+        return ids;
+    };
+    let cuts = crate::cut::read(&ctx.ledger).unwrap_or_default().files;
+    let ledger = Ledger::of(ctx);
+    let mut same: BTreeSet<&str> = BTreeSet::new();
+    for cut in &cuts {
+        let judged_whole = recorded
+            .iter()
+            .any(|d| d.kind == DependencyKind::C && d.unit == cut.piece && d.digest == cut.whole);
+        if judged_whole && lookup.stands_whole(ctx, facts, cut) {
+            same.insert(cut.piece.as_str());
+            same.extend((crate::cut::pieces(lookup.plan(), cut).iter()).map(|u| u.id.as_str()));
+        }
+    }
+    if !same.is_empty() {
+        ids.retain(|id| match now.iter().find(|d| d.unit == *id) {
+            Some(today) => !(same.contains(id.as_str()) && today.kind == DependencyKind::C),
+            // What the file alone needed is no longer linked for every part.
+            None => {
+                !same.contains(id.as_str())
+                    && lookup.unit(id).map_or(true, |dep| {
+                        !recorded.contains(&one_now(ctx, facts, lookup, &ledger, dep, stand))
+                    })
+            }
+        });
+    }
+    // The parts of a file that `recorded` knew whole, as the piece `u-big`
+    // of `u-big-2`, are named by the file, and that piece with them.
+    let was_whole = |part: &str| {
+        recorded.iter().map(|d| d.unit.as_str()).find(|whole| {
+            lookup.unit(whole).is_err()
+                && (part.strip_prefix(whole).and_then(|n| n.strip_prefix('-')))
+                    .is_some_and(|n| n.parse::<usize>().is_ok())
+        })
+    };
+    let cut_from = |id: &str| {
+        let unit = lookup.unit(id).ok()?;
+        let new = !unit.cut_from.is_empty() && !same.contains(id) && was_whole(id).is_some();
+        new.then_some(unit.cut_from.as_str())
+    };
+    let gone: BTreeSet<&str> = (ids.iter())
+        .filter(|id| cut_from(id).is_some())
+        .filter_map(|id| was_whole(id))
+        .collect();
+    // How many parts the file of `id` has, when each of them differs.
+    let all_parts = |id: &str| {
+        let file = lookup.unit(id).ok()?.cut_from.as_str();
+        let mut parts = (lookup.plan().units.iter()).filter(|u| u.cut_from == file);
+        let count = parts.clone().count();
+        let all = !file.is_empty() && count > 1 && parts.all(|u| ids.contains(&u.id));
+        all.then_some((file, count))
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut said: BTreeSet<&str> = BTreeSet::new();
+    for id in &ids {
+        let Some(file) = cut_from(id) else {
+            match all_parts(id) {
+                Some((file, count)) if said.insert(file) => out.push(format!(
+                    "all {count} parts of {}",
+                    crate::text::safe_line(file)
+                )),
+                Some(_) => {}
+                None if gone.contains(id.as_str()) => {}
+                None => out.push(id.clone()),
+            }
+            continue;
+        };
+        if said.insert(file) {
+            out.push(format!(
+                "{} now cut into {}",
+                crate::text::safe_line(file),
+                crate::cut::span(lookup.plan(), file)
+            ));
+        }
+    }
+    out
 }
 
 /// [`now`] for a unit whose plan may not be readable: `None` when it cannot

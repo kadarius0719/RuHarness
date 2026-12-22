@@ -561,13 +561,14 @@ pub fn out_of_date(ctx: &TargetContext) -> Result<Option<String>, Error> {
             continue;
         }
         let file = crate::text::safe_line(&cut.file);
-        if !intact(resolver.root(), &cut) {
+        let now = parts_now(&whole, &resolver, &cut)?;
+        if now == Some(PartsNow::Damaged) {
             return Ok(Some(format!(
                 "a part of {file} is missing or was changed; the harness writes the parts, from \
                  {file} itself: run `{plan}` to have them written again"
             )));
         }
-        if made_from(&whole, &resolver, &cut.file)? != cut.made_from {
+        if now == Some(PartsNow::Changed) {
             return Ok(Some(format!(
                 "{file}, or something it is compiled with, changed since it was cut into {} parts, \
                  so the parts may no longer be the same program: run `{plan}`",
@@ -576,6 +577,98 @@ pub fn out_of_date(ctx: &TargetContext) -> Result<Option<String>, Error> {
         }
     }
     Ok(None)
+}
+
+/// Why the C of a piece that is a part of a cut file is out of date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PartOutOfDate {
+    /// `its C is a part of src/big.c, and that file changed since it was
+    /// cut`.
+    pub why: String,
+    /// What to do, with the commands.
+    pub way_out: String,
+    /// Work on the parts exists, so `harness plan` alone never replaces them
+    /// by others: that takes the person's word, or the file as it was.
+    pub kept: bool,
+}
+
+impl PartOutOfDate {
+    /// Why and what to do, in one sentence.
+    pub fn words(&self) -> String {
+        format!("{}: {}", self.why, self.way_out)
+    }
+}
+
+/// [`out_of_date`] for one piece: `None` when `unit` is no part, and when
+/// its parts are still the file's.
+pub fn part_out_of_date(
+    ctx: &TargetContext,
+    lookup: &Lookup<'_>,
+    unit: &Unit,
+) -> Option<PartOutOfDate> {
+    let original = &part_of(ctx, unit)?.original;
+    let state = lookup.parts_now(ctx, original)?;
+    let file = crate::text::safe_line(original);
+    let plan = command(ctx, "plan");
+    if state == PartsNow::Damaged {
+        return Some(PartOutOfDate {
+            why: format!(
+                "its C is a part of {file}, and a part of that file is missing or was changed"
+            ),
+            way_out: format!("`{plan}` writes the parts again, from {file} itself"),
+            kept: false,
+        });
+    }
+    let cuts = read(&ctx.ledger).ok()?.files;
+    let ledger = Ledger::of(ctx);
+    let kept = (cuts.iter().filter(|c| c.file == *original))
+        .any(|cut| (pieces(lookup.plan(), cut).iter()).any(|u| worked_on(&ledger, u)));
+    Some(PartOutOfDate {
+        why: format!(
+            "its C is a part of {file}, and that file, or something it is compiled with, changed \
+             since it was cut"
+        ),
+        way_out: if kept {
+            format!("put it back as it was, or `{plan} --cut-again {file}` cuts it as it is now")
+        } else {
+            format!("`{plan}` cuts it as it is now")
+        },
+        kept,
+    })
+}
+
+/// Whether the parts of a cut file are still the file's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartsNow {
+    /// A part is missing, or is not what the harness wrote.
+    Damaged,
+    /// The file, a header it reads or its arguments changed since.
+    Changed,
+}
+
+/// What is wrong with the parts of `cut`, `None` when nothing is. `whole`
+/// and `resolver` as [`made_from`] takes them.
+fn parts_now(
+    whole: &TargetContext,
+    resolver: &Resolver,
+    cut: &CutFile,
+) -> Result<Option<PartsNow>, Error> {
+    if !intact(resolver.root(), cut) {
+        return Ok(Some(PartsNow::Damaged));
+    }
+    let same = made_from(whole, resolver, &cut.file)? == cut.made_from;
+    Ok((!same).then_some(PartsNow::Changed))
+}
+
+/// [`parts_now`] of the cut file `file`; `None` too when it cannot be told,
+/// which [`out_of_date`] says.
+pub(crate) fn parts_of_file_now(ctx: &TargetContext, file: &str) -> Option<PartsNow> {
+    let whole = uncut(ctx);
+    let resolver = Resolver::of(&whole).ok()??;
+    let cuts = read(&ctx.ledger).ok()?.files;
+    let cut = cuts.iter().find(|c| c.file == file)?;
+    // A file that is gone is no longer what was cut.
+    parts_now(&whole, &resolver, cut).unwrap_or(Some(PartsNow::Changed))
 }
 
 /// What was done on a piece before now ([`work_on`]).
@@ -830,6 +923,22 @@ pub fn words(ctx: &TargetContext, unit: &Unit) -> Option<String> {
     Some(out)
 }
 
+/// `u-big-1 to u-big-3`: the pieces of `plan` that are parts of `file`.
+pub(crate) fn span(plan: &Plan, file: &str) -> String {
+    let mut held: Vec<&Unit> = (plan.units.iter()).filter(|u| u.cut_from == file).collect();
+    // By number, 10 after 9.
+    held.sort_by_key(|u| (u.id.len(), u.id.as_str()));
+    first_to_last(&held)
+}
+
+fn first_to_last(units: &[&Unit]) -> String {
+    match units {
+        [first, .., last] => format!("{} to {}", first.id, last.id),
+        [one] => one.id.clone(),
+        [] => String::new(),
+    }
+}
+
 /// One line per cut file: its pieces, and what the cut costs. Printed by
 /// `harness state status`; the cockpit lists the parts as pieces, each named
 /// after its file, and says there only that the file itself was cut.
@@ -844,11 +953,7 @@ pub fn status_lines(ctx: &TargetContext, plan: &Plan) -> Vec<String> {
         .iter()
         .filter(|cut| parts(ctx).any(|p| p.original == cut.file))
         .map(|cut| {
-            let ids: Vec<&str> = pieces(plan, cut).iter().map(|u| u.id.as_str()).collect();
-            let ids = match ids.as_slice() {
-                [first, .., last] => format!("{first} to {last}"),
-                _ => ids.join(", "),
-            };
+            let ids = first_to_last(&pieces(plan, cut));
             let mut shared = count(
                 cut.checked.functions_shared,
                 "function that was private to it can now be called between them",

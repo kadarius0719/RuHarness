@@ -373,6 +373,27 @@ fn a_check_that_no_longer_counts_is_measured_again_from_here() {
     code(&mut app, KeyCode::Esc);
 }
 
+/// The same for a plan written as version 2, which one that holds a part of
+/// a file too large for one question is: the cockpit reads and offers what
+/// it does for version 1.
+#[test]
+fn a_plan_with_parts_of_a_cut_file_offers_the_measure_too() {
+    let first = app("strength-plan-two");
+    let path = Ledger::new(&first.config.target).plan_path();
+    let plan = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(plan.matches("schema_version = 1").count(), 1);
+    let text = plan.replace("schema_version = 1", "schema_version = 2");
+    std::fs::write(&path, text).unwrap();
+    let app = record_changed(&first, |v| v.inputs.unit_source = "blake3:other".into());
+    let next = app.unit_advice(0).expect("a Next line");
+    assert_eq!(
+        next.action,
+        Some(crate::menu::Action::Act(
+            crate::app::Act::MeasureTestProgram
+        ))
+    );
+}
+
 /// Measured again and not passed: no act of the cockpit clears it, so the
 /// line sends to the card, and the card says the commands whole.
 #[test]
@@ -396,4 +417,42 @@ fn a_test_program_only_a_terminal_mends_says_so_on_the_card() {
             && all.contains("asks for a new one."),
         "{all}"
     );
+}
+
+/// A piece whose C is a part of a file that changed since the harness cut
+/// it: the plan mends it while nobody worked on the parts; else its card
+/// says what to do, whole.
+#[test]
+fn a_part_of_a_changed_file_says_what_mends_it() {
+    let of = |kept: bool| harness_core::cut::PartOutOfDate {
+        why: "its C is a part of src/big.c, and that file changed since it was cut".into(),
+        way_out: "put it back as it was, or `harness plan --cut-again src/big.c` cuts it as it \
+                  is now"
+            .into(),
+        kept,
+    };
+    let mut app = app("part-out-of-date");
+    let mut show_kept = |kept: bool| {
+        app.snapshot.units[0].report.part_out_of_date = Some(of(kept));
+        app.files = crate::files::build(&app.snapshot, &app.walk);
+        let next = app.unit_advice(0).expect("a Next line");
+        let all = words(&card_at_80(&mut app));
+        assert!(
+            all.contains("its C is a part of src/big.c, and that file changed since it was cut"),
+            "{all}"
+        );
+        assert_eq!(
+            all.contains("What to do put it back as it was, or"),
+            kept,
+            "{all}"
+        );
+        next
+    };
+    let plan = crate::menu::Action::Act(crate::app::Act::Plan);
+    let next = show_kept(false);
+    assert_eq!(next.action, Some(plan));
+    assert_eq!(next.text, "Refresh the plan: the parts are written again");
+    let next = show_kept(true);
+    assert_eq!(next.action, None);
+    assert_eq!(next.text, "press i: its card says what to do about its C");
 }

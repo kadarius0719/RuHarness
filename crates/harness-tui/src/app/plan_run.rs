@@ -1520,6 +1520,9 @@ impl App {
         let Some(u) = self.snapshot.unit(id) else {
             return Some(format!("{id} is no longer in the plan"));
         };
+        if let Some(part) = &u.report.part_out_of_date {
+            return Some(format!("{id}: {}", part.words()));
+        }
         if !u.report.source_fresh {
             return Some(format!("{id}'s C changed since the plan was made"));
         }

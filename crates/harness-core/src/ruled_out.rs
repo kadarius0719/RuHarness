@@ -252,15 +252,15 @@ impl Leaning {
     }
 }
 
-/// Whether the test program was measured again since `record` was made, on
-/// the same C, test program and callees, and did not pass.
-fn not_passed_since(ledger: &Ledger, unit: &str, record: &DriverValidation) -> bool {
-    DriverValidation::load(&ledger.driver_measure_path(unit)).is_ok_and(|newest| {
-        !newest.green
-            && newest.inputs.unit_source == record.inputs.unit_source
-            && newest.inputs.driver == record.inputs.driver
-            && newest.inputs.dependencies == record.inputs.dependencies
-    })
+/// Whether the test program was measured since on what it is today
+/// (`of_today`, [`crate::test_program::Now::describes`]), and did not pass.
+pub(crate) fn not_passed_since(
+    ledger: &Ledger,
+    unit: &str,
+    of_today: &dyn Fn(&DriverValidation) -> bool,
+) -> bool {
+    DriverValidation::load(&ledger.driver_measure_path(unit))
+        .is_ok_and(|newest| !newest.green && of_today(&newest))
 }
 
 /// The way out of a record that no longer counts: another measure, or a
@@ -358,6 +358,7 @@ pub fn leaning(
     unit: &crate::Unit,
     in_headers: &[(String, (u32, u32))],
     record: &DriverValidation,
+    of_today: &dyn Fn(&DriverValidation) -> bool,
     tool: Option<&str>,
 ) -> Option<Leaning> {
     let id = unit.id.as_str();
@@ -381,7 +382,7 @@ pub fn leaning(
         .map(unread)
         .or_else(|| never_looked_in(ledger, in_headers, record).map(elsewhere))
     {
-        let not_passed_since = not_passed_since(ledger, id, record);
+        let not_passed_since = not_passed_since(ledger, id, of_today);
         return Some(Leaning {
             why,
             way_out: way_out(&cmd, not_passed_since),
@@ -432,7 +433,7 @@ pub fn leaning(
         0 => String::new(),
         n => format!(", and {n} more"),
     };
-    let not_passed_since = not_passed_since(ledger, id, record);
+    let not_passed_since = not_passed_since(ledger, id, of_today);
     Some(Leaning {
         why: format!("its measure rests on {what} ({place}{more})"),
         way_out: way_out(&cmd, not_passed_since),
@@ -462,6 +463,15 @@ mod tests {
             reason: reason.map(str::to_string),
             on: "2026-12-21".into(),
         }
+    }
+
+    /// Two measures made on the same C, test program and linked pieces.
+    fn same(a: &DriverValidation, b: &DriverValidation) -> bool {
+        let of = |v: &DriverValidation| {
+            let i = v.inputs.clone();
+            (i.unit_source, i.driver, i.dependencies)
+        };
+        of(a) == of(b)
     }
 
     /// A ledger in a folder of its own, removed on drop.
@@ -612,7 +622,8 @@ mod tests {
         v.mutation.as_mut().unwrap().sites = 0;
         let src = tmp.0.join("src/a.c");
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        let lean = |v: &DriverValidation| leaning(&ledger, &unit, &[], v, Some("t-x"));
+        let lean =
+            |v: &DriverValidation| leaning(&ledger, &unit, &[], v, &|n| same(n, v), Some("t-x"));
         assert_eq!(lean(&v), None, "a file that cannot be read says nothing");
         std::fs::write(
             &src,
@@ -650,7 +661,9 @@ mod tests {
         )
         .unwrap();
         let at = |lines| [("src/a.h".to_string(), lines)];
-        let with = |lines, v: &DriverValidation| leaning(&ledger, &unit, &at(lines), v, None);
+        let with = |lines, v: &DriverValidation| {
+            leaning(&ledger, &unit, &at(lines), v, &|n| same(n, v), None)
+        };
         let said = with((2, 5), &asked).unwrap();
         assert_eq!(
             said.why,
@@ -681,7 +694,7 @@ mod tests {
         let c = rule('c', C_NOW, Action::RuleOut);
         let v = record(&[&a, &b], &[&c]);
         let unit = unit();
-        let lean = |v: &DriverValidation| leaning(&ledger, &unit, &[], v, None);
+        let lean = |v: &DriverValidation| leaning(&ledger, &unit, &[], v, &|n| same(n, v), None);
         assert_eq!(lean(&v), None);
         rule('c', C_NOW, Action::TakeBack);
         assert_eq!(lean(&v), None, "one it caught mattered to nothing");

@@ -6157,6 +6157,15 @@ impl App {
         {
             return say(b.next(&u.unit.id), None);
         }
+        if let Some((u, part)) = (self.snapshot.units.iter())
+            .filter(|u| u.report.status != "blocked")
+            .find_map(|u| Some((u, u.report.part_out_of_date.as_ref()?)))
+        {
+            return say(
+                format!("{}: {}", u.unit.id, part.words()),
+                (!part.kept).then_some(Action::Act(Act::Plan)),
+            );
+        }
         // A blocked unit's files left: refreshing the plan never makes it
         // fresh, so it is no next step.
         if let Some(u) = self

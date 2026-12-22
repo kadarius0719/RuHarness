@@ -846,6 +846,9 @@ impl App {
         if unit.crate_dir.is_none() {
             return Some("the piece has no Rust yet".into());
         }
+        if let Some(part) = &unit.report.part_out_of_date {
+            return Some(part.words());
+        }
         if !unit.report.source_fresh {
             return Some(
                 "the C changed since the piece was planned — scan, refresh the plan and review \
