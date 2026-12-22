@@ -311,6 +311,7 @@ pub struct Taken {
 pub fn withdraw(ledger: &Ledger, unit: &str) -> Result<Vec<Taken>, Error> {
     let mut taken = Vec::new();
     for waiting in crate::waiting::waiting_tries(ledger, unit)? {
+        finish_taking_back(&waiting)?;
         let (Some(key), Some(from)) = (&waiting.request, waiting.request_path()) else {
             continue;
         };
@@ -374,6 +375,31 @@ pub fn withdraw(ledger: &Ledger, unit: &str) -> Result<Vec<Taken>, Error> {
         });
     }
     Ok(taken)
+}
+
+/// A [`withdraw`] that was cut short once its question had moved, and before
+/// the turn it was asked after left the record: that turn leaves now. Left
+/// there, the next run would ask the same question again without judging the
+/// answer, and a question is taken back at most once.
+fn finish_taking_back(waiting: &crate::waiting::WaitingTry) -> Result<(), Error> {
+    let mut record = waiting.record.clone();
+    let Some(file) = NotJudged::of(&waiting.dir) else {
+        return Ok(());
+    };
+    let there = |p: PathBuf| std::fs::symlink_metadata(p).is_ok();
+    let cut_short = file.withdrawn.iter().any(|w| {
+        let name = format!("{}.request.json", w.request);
+        record.turns.last() == Some(&w.turn)
+            && there(waiting.dir.join(WITHDRAWN_DIR).join(&name))
+            && !there(waiting.traces.join(&name))
+    });
+    let judged_since = Verdict::load(&waiting.dir.join("attempt-verdict.json"))
+        .is_ok_and(|verdict| verdict.c_asked_first);
+    if cut_short && !judged_since {
+        record.turns.pop();
+        record.store(&waiting.dir)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -548,6 +574,21 @@ mod tests {
             NotJudged::of(&dir).unwrap().answer,
             Some(answer("00000001"))
         );
+        // Cut short before its turn left the record: it leaves at the next
+        // run, or the question would be asked again with no judging.
+        let turns = || AttemptRecord::load(&dir).unwrap().turns.len();
+        assert_eq!(turns(), 0);
+        a_try(&ledger, &id, &["00000001"]);
+        assert_eq!(withdraw(&ledger, "u").unwrap(), []);
+        assert_eq!(turns(), 0);
+        // Not once the answer was judged again: that turn is the new one.
+        a_try(&ledger, &id, &["00000001"]);
+        red.c_asked_first = true;
+        red.store(&dir.join("attempt-verdict.json")).unwrap();
+        assert_eq!(withdraw(&ledger, "u").unwrap(), []);
+        assert_eq!(turns(), 1);
+        red.c_asked_first = false;
+        red.store(&dir.join("attempt-verdict.json")).unwrap();
         // Asked again after that, it stays, whatever the record says.
         a_try(&ledger, &id, &["00000001"]);
         ask("0badf00d");

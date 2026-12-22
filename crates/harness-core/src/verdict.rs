@@ -409,6 +409,22 @@ impl Verdict {
 mod varying_tests {
     use super::*;
 
+    /// That the C was asked first stays with a verdict, whether or not an
+    /// earlier one's varying check is put into it: an acceptance or a
+    /// re-check stores the one it leaves, and a question asked after it is
+    /// never taken back.
+    #[test]
+    fn the_mark_that_the_c_was_asked_first_is_never_lost() {
+        let words = format!("{TEST_VARIES_LEAD_IN}twice");
+        let varied = verdict(&[("c-abi-diff", false, &words)], "r1", "d1");
+        let mut new = verdict(&[("c-abi-diff", true, "same")], "r1", "d1");
+        new.c_asked_first = true;
+        let kept = new.clone().keeping_what_varied(&varied);
+        assert!(!kept.green && kept.c_asked_first);
+        let plain = new.clone().keeping_what_varied(&new);
+        assert!(plain.green && plain.c_asked_first);
+    }
+
     fn verdict(checks: &[(&str, bool, &str)], rust: &str, driver: &str) -> Verdict {
         Verdict::new(
             "u1",
