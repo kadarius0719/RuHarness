@@ -27,9 +27,9 @@ use crate::providers::ResolvedProvider;
 use crate::trajectory::{
     abi_section, c_source_section, fresh_candidate_dir, prepare_dir, printable, quote,
     read_sources, remove_path, reset_unfinished, scrub_list, scrub_paths, unit_section,
-    unit_source_hash, write_new, Failure, FirstTurn, Job, Judged, RunCtx, SourceFile, Stage,
-    StageTexts, SteerSeed, BUILD_EVIDENCE_MAX_BYTES, CONTRACT_LINE_MAX_BYTES, DETAIL_MAX_BYTES,
-    FORMAT_EXPLANATION, IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
+    unit_source_hash, write_new, Failure, FirstTurn, Job, Judged, JudgedUnder, RunCtx, SourceFile,
+    Stage, StageTexts, SteerSeed, BUILD_EVIDENCE_MAX_BYTES, CONTRACT_LINE_MAX_BYTES,
+    DETAIL_MAX_BYTES, FORMAT_EXPLANATION, IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
 };
 use crate::triage::{is_clean_relative_path, is_kebab_token};
 use crate::uses::{head_in_build, Uses, LEFT_OUT};
@@ -2364,6 +2364,7 @@ impl Stage for MigrateStage<'_> {
                     evidence: listed.concat(),
                 }),
                 verdict: None,
+                under: None,
             });
         }
         let sys_rs = if !sys {
@@ -2466,10 +2467,18 @@ impl Stage for MigrateStage<'_> {
                 evidence: oracle_evidence(ctx.scrub, Some(&self.build_dir), class, &verdict),
             })
         };
+        let of = &verdict.inputs;
+        let under = JudgedUnder::new(
+            (&of.unit_source, &of.driver),
+            &of.toolchain,
+            &of.dependencies,
+            ctx.features,
+        )?;
         Ok(Judged {
             wrote_candidate: true,
             failure,
             verdict: (!ctx.verifying).then_some(verdict),
+            under: Some(under),
         })
     }
 
@@ -7023,6 +7032,205 @@ int add(int a, int b) { return a + b; }\n";
         assert!(err.to_string().contains("in its [EVIDENCE] only"), "{err}");
     }
 
+    /// A Rust whose result was seen to vary, on some of its runs only.
+    fn rust_varies() -> Verdict {
+        verdict(&[
+            ("symbol-set", true, "exports match"),
+            (
+                "differential-driver",
+                false,
+                &format!(
+                    "{}3 of 22 runs differed",
+                    harness_core::verdict::RUST_VARIES_LEAD_IN
+                ),
+            ),
+        ])
+    }
+
+    /// A try whose first answer waits for a verdict.
+    fn answered_once(tag: &str) -> (Fx, ResolvedProvider) {
+        let fx = fixture(tag);
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &oracle(vec![]), 1, &[]).unwrap_err();
+        answer_to(&fx, &good().unwrap());
+        (fx, external)
+    }
+
+    /// Answer the one question that waits; its text.
+    fn answer_to(fx: &Fx, reply: &CompletionResponse) -> String {
+        let waits = unanswered_keys(&fx.traces);
+        let [key] = waits.as_slice() else {
+            panic!("one question waits: {waits:?}")
+        };
+        let asked = std::fs::read_to_string(fx.traces.join(format!("{key}.request.json")));
+        let asked: CompletionRequest = serde_json::from_str(&asked.unwrap()).unwrap();
+        TraceAdapter::record(&fx.traces, &asked, reply).unwrap();
+        asked.user
+    }
+
+    /// The Rust failed on some of its runs, its repair was asked for and the
+    /// answer cut short: `--retry` judges the first answer again, and a
+    /// lucky day does not accept it; the repair's question waits as it was.
+    #[test]
+    fn a_retry_after_a_cut_answer_does_not_accept_rust_seen_to_vary() {
+        let (fx, external) = answered_once("retry-varied");
+        run_with(&fx, &external, &oracle(vec![rust_varies()]), 1, &[]).unwrap_err();
+        let question = unanswered_keys(&fx.traces);
+        let mut cut = good().unwrap();
+        cut.stop_reason = "max_tokens".into();
+        answer_to(&fx, &cut);
+        let ended = run_with(&fx, &external, &oracle(vec![green()]), 1, &[]).unwrap();
+        assert_eq!(ended.record.outcome, "truncated");
+        let retry = |verdicts: Vec<Verdict>| {
+            run_opts(&fx, &external, &oracle(verdicts), 1, &[], true, None)
+        };
+        for _ in 0..2 {
+            let err = retry(vec![green()]).unwrap_err();
+            assert!(matches!(err, Error::Awaiting { .. }), "{err}");
+            assert_eq!(unanswered_keys(&fx.traces), question);
+        }
+        answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+        let done = retry(vec![green(), green()]).unwrap();
+        assert_eq!(
+            results(&done.record),
+            [("translate", "oracle"), ("repair", "green")]
+        );
+        assert_eq!(done.record.id, format!("{}.r2", ended.record.id));
+    }
+
+    /// An answer to a repair that only its count had cut off is found by
+    /// `--retry` whatever the judge says of the first answer that day: the
+    /// question made from the first words has an answer.
+    #[test]
+    fn a_retry_finds_the_whole_answer_to_a_repair() {
+        let (fx, external) = answered_once("retry-counted");
+        run_with(&fx, &external, &oracle(vec![diff_failure()]), 1, &[]).unwrap_err();
+        let key = unanswered_keys(&fx.traces).remove(0);
+        let mut counted = reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap();
+        counted.stop_reason = "max_tokens".into();
+        answer_to(&fx, &counted);
+        let ended = run_with(&fx, &external, &oracle(vec![diff_failure()]), 1, &[]).unwrap();
+        assert_eq!(ended.record.outcome, "truncated");
+        // As an older harness left it: whole, in the shared folder alone.
+        std::fs::remove_dir_all(fx.traces.join(&ended.record.id)).unwrap();
+        counted.stop_reason = "end_turn".into();
+        counted.output_tokens = 4090;
+        let path = fx.traces.join(format!("{key}.response.json"));
+        std::fs::write(path, serde_json::to_string(&counted).unwrap()).unwrap();
+        let judge = oracle(vec![build_failure("error: timed out"), green()]);
+        let done = run_opts(&fx, &external, &judge, 1, &[], true, None).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert!(unanswered_keys(&fx.traces).is_empty());
+    }
+
+    /// A live provider's new sample, and a steer try, may be given the very
+    /// reply that was seen to vary: a lucky day does not pass it there.
+    #[test]
+    fn a_reply_seen_to_vary_is_not_passed_in_another_sample_or_a_steer_try() {
+        let fx = fixture("varied-live");
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        let red = run_opts(
+            &fx,
+            &provider,
+            &oracle(vec![rust_varies()]),
+            0,
+            &[],
+            false,
+            None,
+        );
+        let red = red.unwrap().record;
+        assert_eq!(red.outcome, "red");
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![green()]);
+        let again = run_opts(&fx, &provider, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(again.record.id, format!("{}.r2", red.id));
+        assert_eq!(again.record.outcome, "red");
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        let steer = SteerArgs {
+            from: &red.id,
+            note: NOTE,
+            note_by: None,
+        };
+        let judge = oracle(vec![green()]);
+        let steered = run_steer(&fx, &provider, &judge, 0, None, Some(steer)).unwrap();
+        assert_eq!(steered.record.outcome, "red");
+        // With another compiler, or another piece beside it, it is judged.
+        for change in [0, 1] {
+            let mut passes = green();
+            match change {
+                0 => passes.inputs.toolchain[0] = "rustc 2".into(),
+                _ => passes
+                    .inputs
+                    .dependencies
+                    .push(harness_core::deps::Dependency {
+                        unit: "u-other".into(),
+                        kind: harness_core::deps::DependencyKind::Rust,
+                        digest: "blake3:other".into(),
+                    }),
+            }
+            let (provider, _) = scripted("anthropic", true, vec![good()]);
+            let judge = oracle(vec![passes]);
+            let passed = run_opts(&fx, &provider, &judge, 0, &[], true, None).unwrap();
+            assert_eq!(passed.record.outcome, "green");
+        }
+    }
+
+    /// A rule of the harness refused the reply, and an update lifted it: the
+    /// repair is asked about what the judge finds now.
+    #[test]
+    fn a_lifted_rule_is_not_what_the_repair_is_asked_about() {
+        let (fx, external) = answered_once("rule-lifted");
+        let err = run_with(&fx, &external, &oracle(vec![diff_failure()]), 1, &[]).unwrap_err();
+        let Error::Awaiting { attempt, .. } = &err else {
+            panic!("{err}")
+        };
+        let question = unanswered_keys(&fx.traces);
+        let ledger = Ledger::new(fx.target.root.clone());
+        let dir = attempts::attempt_dir(&ledger, UNIT, attempt.as_deref().unwrap());
+        // As a harness left it whose rules refused that reply.
+        let path = dir.join("varied.json");
+        let mut kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let turn = kept["seen"][0].as_object_mut().unwrap();
+        turn.remove("inputs").expect("what it was judged under");
+        turn.insert("class".into(), "check".into());
+        turn.insert("explanation".into(), class_explanation("check").into());
+        turn.insert("evidence".into(), "- src/logic.rs: `foo`\n".into());
+        std::fs::write(&path, kept.to_string()).unwrap();
+        run_with(&fx, &external, &oracle(vec![diff_failure()]), 1, &[]).unwrap_err();
+        assert_eq!(unanswered_keys(&fx.traces), question, "today's words");
+    }
+
+    /// The first check timed out on a busy machine and a later one did not;
+    /// the finished try, checked again with nothing changed, is what it was,
+    /// and `--retry` finds nothing to do.
+    #[test]
+    fn a_finished_try_whose_first_check_timed_out_reproduces() {
+        let (fx, external) = answered_once("timed-out-once");
+        let timed_out = verdict(&[(
+            "differential-driver",
+            false,
+            "Rust-linked driver failed: timed out after 10s",
+        )]);
+        run_with(&fx, &external, &oracle(vec![timed_out]), 1, &[]).unwrap_err();
+        answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+        let judge = || oracle(vec![diff_failure(), diff_failure()]);
+        let red = run_with(&fx, &external, &judge(), 1, &[]).unwrap();
+        assert_eq!(
+            results(&red.record),
+            [("translate", "crash-timeout"), ("repair", "oracle")]
+        );
+        for retry in [false, true] {
+            let same = run_opts(&fx, &external, &judge(), 1, &[], retry, None).unwrap();
+            assert_eq!(same.record, red.record);
+            assert_eq!(same.drifted, Some(vec![]));
+        }
+    }
+
     #[test]
     fn external_handoff_resumes_and_replay_writes_nothing() {
         let fx = fixture("external");
@@ -7581,7 +7789,6 @@ int add(int a, int b) { return a + b; }\n";
             results(&recorded.record),
             [("translate", "oracle"), ("repair", "green")]
         );
-        let before = snapshot(&fx.unit_dir());
 
         // The same (recorded) replies, but the oracle now judges turn 1
         // green: a typed divergence, the evidence intact.
@@ -7605,11 +7812,14 @@ int add(int a, int b) { return a + b; }\n";
         }
         assert!(!message.contains("outcome:"), "both are green: {message}");
 
-        // Another failure class on turn 1: a result divergence; the repair
-        // question HEAD would pose differs in its failure class too, so it is
+        // Another failure class on turn 1 where the try kept nothing of what
+        // it saw (an older harness's record), so that nothing says the inputs
+        // are the same: a result divergence; the repair question HEAD would pose differs in its failure class too, so it is
         // drift, not an evidence-only change (that one is strict — see
         // `repair_template_drift_is_reported_and_evidence_drift_is_strict`).
         // Nothing is ever sent.
+        std::fs::remove_file(recorded.attempt_dir.join("varied.json")).unwrap();
+        let before = snapshot(&fx.unit_dir());
         let (provider, seen) = scripted("replay", false, vec![]);
         let changed = oracle(vec![build_failure("error: something else"), green()]);
         let err = run_with(&fx, &provider, &changed, 3, &[]).unwrap_err();

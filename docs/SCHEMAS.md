@@ -81,7 +81,9 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   ends, its questions and answers are copied into a folder of its own, `traces/<attempt-id>/`,
   where the try can still be read and replayed; `--retry` then moves
   `traces/<key>.response.json` there too (moved, never deleted), and the same question, in the
-  same request file, waits for another answer, as the next sample (`<base>.r<N>`). A response
+  same request file, waits for another answer, as the next sample (`<base>.r<N>`). The question
+  of a repair too: the sample starts with what the ended one saw fail (`varied.json`), and asks in
+  those words unless the files fail in another way by then. A response
   file that holds another answer by then (the whole one, written over it) stays and is judged.
   So is the answer of a try an earlier harness cut off for its count: it is whole, so it stays
   where it is and `--retry` has it judged, asking nothing, unless the question's words have
@@ -3265,10 +3267,31 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   on another run or in its `-O0` build, and every entry has `explanation`, the words beside the
   result in its question (absent: those of a result that varies). `seen`, absent when empty, is
   `[{"turn","response_hash","class","explanation","evidence"}]`: every other failed turn, by its
-  number and its reply. A resumed attempt whose turn fails again asks its repair in those words,
-  whatever other lines, times or addresses the judge has now; a turn that passes now passes; and a
-  finished attempt is verified by what the judge says then, never by `seen`. An older harness reads
-  the file and does not see `seen`.
+  number and its reply. An older harness reads the file and does not see `seen`.
+  - **What an entry is tied to.** `inputs`: the digest of the C, the test program, the toolchain
+    (its entries name the memory checker's switches) and the linked pieces, as
+    `Verdict::keeping_what_varied` compares them; `features`: the features' digest; `beside`: the
+    rest of the program's C, or the planted bugs the person ruled out. Each is absent when empty.
+    All of them are known before anything runs, so they are the same however far a check got. An
+    entry without `inputs` is one a rule refused before any judge ran, or an older one: in `turns`
+    the judge's `record` beside it says what it was judged under.
+  - **`turns` holds while `inputs` and `features` are the same**, whatever the judge says that
+    day: the turn stays failed, for a resumed, a new and a verified sample. With another
+    compiler, another switch, another linked piece or other features the turn is judged anew, and
+    can pass; the entry stays, for the inputs it is of.
+  - **`seen` gives words, never a result.** A turn that passes now passes. One that fails is asked
+    about in the first words only while they describe it (the same result, explanation and failed
+    checks, and all three of the above the same), or when the question made from them already has
+    an answer. Otherwise it is asked about as it fails now, and the entry is replaced.
+  - **Verifying a finished attempt**, a turn in `seen` that fails in another way with nothing
+    changed (it timed out, then it did not) keeps its recorded result; where a rule refused the
+    reply, then or now (`check`), it does not, for the rule is what changed. The same failure in
+    other words is a divergence, as ever.
+  - **A new sample starts with it.** `--retry` gives the new sample every entry of `turns` that any
+    earlier sample of the attempt has, and the `seen` of the latest one: all of it after an answer
+    that was cut short, and only what comes before the first turn that goes another way when the
+    latest sample no longer reproduces. A steer attempt starts with its seed's `turns`, in case
+    the model hands the same files back.
 - *Since 2026-12-15:* `harness migrate <UNIT> --steer-worth-knowing [--from <ATTEMPT>] …` —
   ask for a revision of what a passed check does not see: a steer attempt over the try the
   piece's Rust in use came from, with a note the harness writes from that Rust's notes

@@ -30,8 +30,8 @@ use crate::missed_bugs::{self, InUse};
 use crate::trajectory::{
     abi_section, c_source_section, fresh_candidate_dir, printable, quote, read_sources,
     scrub_paths, unit_section, unit_source_hash, write_new, Failure, FirstTurn, Job, Judged,
-    RunCtx, SourceFile, Stage, StageTexts, SteerSeed, BUILD_EVIDENCE_MAX_BYTES, DETAIL_MAX_BYTES,
-    IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
+    JudgedUnder, RunCtx, SourceFile, Stage, StageTexts, SteerSeed, BUILD_EVIDENCE_MAX_BYTES,
+    DETAIL_MAX_BYTES, IN_PROGRESS, MAX_FAILED_CHECKS, REPLAY_KIND,
 };
 use crate::uses::{Grant, Uses, LEFT_OUT};
 use harness_core::attempts::{self, AttemptRecord, DRIVER_STAGE};
@@ -1116,10 +1116,27 @@ impl Stage for DriverStage<'_> {
                 evidence: evidence(ctx.scrub, &validation, self.files, self.sources),
             }
         });
+        let of = &validation.inputs;
+        let under = JudgedUnder::new(
+            (&of.unit_source, &of.driver),
+            &of.toolchain,
+            &of.dependencies,
+            ctx.features,
+        )?;
+        // The planted bugs the person ruled out: the question lists the
+        // others.
+        let ruled_out = validation.mutation.as_ref().map(|m| m.all_ruled_out());
+        let ruled_out = match ruled_out.filter(|bugs| !bugs.is_empty()) {
+            Some(bugs) => serde_json::to_vec(&bugs)
+                .map(|bytes| hash::bytes_hash(&bytes))
+                .map_err(|e| Error::Invariant(format!("serialize the ruled-out bugs: {e}")))?,
+            None => String::new(),
+        };
         Ok(Judged {
             wrote_candidate: true,
             failure,
             verdict: None,
+            under: Some(under.beside(ruled_out)),
         })
     }
 
@@ -1911,14 +1928,35 @@ return 0;\n}\n";
                 &format!("driver.c:{line}: error: no `x`"),
             )
         };
-        for (what, first, later, passes_later) in [
-            ("two-runs", two_runs("0x2000"), two_runs("0x3000"), false),
-            ("o0", unset(7), unset(9), false),
-            ("stopped", stopped(700), stopped(90_001), true),
-            ("stopped-then-said", stopped(700), two_runs("0x3000"), true),
-            ("said-then-stopped", two_runs("0x2000"), stopped(4), false),
-            ("stopped-then-varies", stopped(700), varying(3), true),
-            ("built", built(3), built(4), true),
+        // (The last: whether it is the same question that waits when the next
+        // run finds no answer yet. It is not when another kind of failure is
+        // what the judge finds then.)
+        for (what, first, later, passes_later, waits) in [
+            (
+                "two-runs",
+                two_runs("0x2000"),
+                two_runs("0x3000"),
+                false,
+                true,
+            ),
+            ("o0", unset(7), unset(9), false, true),
+            ("stopped", stopped(700), stopped(90_001), true, true),
+            (
+                "stopped-then-said",
+                stopped(700),
+                two_runs("0x3000"),
+                true,
+                false,
+            ),
+            (
+                "said-then-stopped",
+                two_runs("0x2000"),
+                stopped(4),
+                false,
+                true,
+            ),
+            ("stopped-then-varies", stopped(700), varying(3), true, false),
+            ("built", built(3), built(4), true, true),
         ] {
             let fx = fixture(&format!("first-seen-{what}"));
             let external = resolved(
@@ -1947,9 +1985,11 @@ return 0;\n}\n";
             );
 
             // Not answered yet: run again, the same question waits, alone.
-            let again = FakeJudge::with(vec![later.clone()]);
-            run_with(&fx, &external, &again, 1).unwrap_err();
-            assert_eq!(unanswered(&fx), question, "{what}");
+            if waits {
+                let again = FakeJudge::with(vec![later.clone()]);
+                run_with(&fx, &external, &again, 1).unwrap_err();
+                assert_eq!(unanswered(&fx), question, "{what}");
+            }
             // Answered: the next run finds it, whatever its judge says.
             TraceAdapter::record(&fx.traces, &repair, &fixed()).unwrap();
             let judge = FakeJudge::with(vec![later.clone(), green()]);
@@ -1957,6 +1997,14 @@ return 0;\n}\n";
             assert_eq!(done.record.outcome, "green", "{what}");
             assert_eq!(done.record.turns[0].result, classify(&first), "{what}");
             assert!(unanswered(&fx).is_empty(), "{what}: nothing was asked");
+            // The finished try, checked again at once, is what it was, though
+            // the judge finds another kind of failure than the first time:
+            // nothing changed.
+            if !waits {
+                let judge = FakeJudge::with(vec![later.clone(), green()]);
+                let same = run_with(&fx, &external, &judge, 1).expect(what);
+                assert_eq!(same.record, done.record, "{what}");
+            }
 
             // A test program seen to print two different things stays failed
             // when it is judged on a lucky day; a run that was stopped does
@@ -1973,6 +2021,206 @@ return 0;\n}\n";
             let lucky = run_with(&fx, &external, &FakeJudge::with(vec![green()]), 1);
             assert_eq!(lucky.is_ok(), passes_later, "{what}");
         }
+    }
+
+    /// `validation` as another compiler gives it.
+    fn by_another_compiler(mut validation: DriverValidation) -> DriverValidation {
+        validation.inputs.toolchain[0] = "cc 2".into();
+        validation
+    }
+
+    /// A try whose first answer (`good`) waits for a verdict.
+    fn answered_once(tag: &str) -> (Fx, ResolvedProvider) {
+        let fx = fixture(tag);
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+        let asked = request_at(&unanswered(&fx)[0]);
+        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        (fx, external)
+    }
+
+    /// The first words are asked with only for the failure they describe.
+    /// While the question made from them has no answer, another kind of
+    /// failure, or the same one after what it rests on changed, is asked
+    /// about in its own words; and those are the ones kept from then on.
+    #[test]
+    fn a_failure_that_is_another_one_now_is_asked_about_in_its_own_words() {
+        let one_missed = || {
+            let mut v = weak(1);
+            v.mutation.as_mut().unwrap().ruled_out = vec![harness_core::driver::RuledOutBug {
+                bug: stats(2).survivors.remove(1),
+                reason: "nothing can see it".into(),
+            }];
+            v
+        };
+        let timed_out = || failing_at(Some("determinism"), "run 1 failed: timed out after 10s");
+        for (what, first, now, says, never) in [
+            // The person gave the memory checker's switch.
+            (
+                "switch",
+                differing(),
+                by_another_compiler(weak(3)),
+                "check `mutation` failed",
+                "memory checker",
+            ),
+            // The same failure, by another compiler, of other lines.
+            (
+                "compiler",
+                failing_at(Some("driver-build"), "driver.c:3: error: no `x`"),
+                by_another_compiler(failing_at(
+                    Some("driver-build"),
+                    "driver.c:9: error: no `y`",
+                )),
+                "driver.c:9",
+                "driver.c:3",
+            ),
+            // An update of the harness lifted the rule.
+            (
+                "rule",
+                failing_at(Some("driver-shape"), "it names `foo`"),
+                weak(3),
+                "check `mutation` failed",
+                "names `foo`",
+            ),
+            // The machine was busy.
+            (
+                "busy",
+                timed_out(),
+                weak(3),
+                "check `mutation` failed",
+                "timed out",
+            ),
+            // The person ruled a planted bug out.
+            (
+                "ruled-out",
+                weak(2),
+                one_missed(),
+                "missed (1)",
+                "missed (2)",
+            ),
+        ] {
+            let (fx, external) = answered_once(&format!("another-failure-{what}"));
+            run_with(&fx, &external, &FakeJudge::with(vec![first.clone()]), 1).unwrap_err();
+            let old = unanswered(&fx);
+            assert!(request_at(&old[0]).user.contains(never), "{what}");
+            let again = || FakeJudge::with(vec![now.clone()]);
+            run_with(&fx, &external, &again(), 1).unwrap_err();
+            let both = unanswered(&fx);
+            assert_eq!(both.len(), 2, "{what}: today's failure is asked about");
+            let asked = both.iter().find(|q| **q != old[0]).unwrap();
+            let user = request_at(asked).user;
+            let evidence = section(&user, "EVIDENCE");
+            assert!(evidence.contains(says), "{what}: {evidence}");
+            let told = format!("{}{evidence}", section(&user, "FAILURE CLASS"));
+            assert!(!told.contains(never), "{what}: {told}");
+            // It is the one kept: the same again asks nothing new.
+            run_with(&fx, &external, &again(), 1).unwrap_err();
+            assert_eq!(unanswered(&fx), both, "{what}");
+            let fixed = reply(emit(&DRIVER.replace("main(void)", "main( void )"))).unwrap();
+            TraceAdapter::record(&fx.traces, &request_at(asked), &fixed).unwrap();
+            let judge = FakeJudge::with(vec![now, green()]);
+            let done = run_with(&fx, &external, &judge, 1).unwrap();
+            assert_eq!(done.record.outcome, "green", "{what}");
+        }
+    }
+
+    /// A test program that printed two different things, whose repair was
+    /// then cut short: `--retry` starts a new sample from the same answers,
+    /// and a lucky day does not pass them there either. The question that was
+    /// cut short waits as it was.
+    #[test]
+    fn a_retry_after_a_cut_answer_knows_that_the_result_varied() {
+        for (what, seen) in [
+            ("varies", varying(3)),
+            (
+                "prints",
+                failing_at(
+                    Some("determinism"),
+                    &format!(
+                        "run 2 {}: at line 2: \"a\" and \"b\"",
+                        harness_core::verdict::ANOTHER_RUN_PRINTS_OTHERWISE
+                    ),
+                ),
+            ),
+        ] {
+            let (fx, external) = answered_once(&format!("retry-knows-{what}"));
+            run_with(&fx, &external, &FakeJudge::with(vec![seen]), 1).unwrap_err();
+            let question = unanswered(&fx);
+            let mut cut = good().unwrap();
+            cut.stop_reason = "max_tokens".into();
+            TraceAdapter::record(&fx.traces, &request_at(&question[0]), &cut).unwrap();
+            let lucky = || FakeJudge::with(vec![green()]);
+            let ended = run_with(&fx, &external, &lucky(), 1).unwrap();
+            assert_eq!(ended.record.outcome, "truncated", "{what}");
+            let err = run_opts(&fx, &external, &lucky(), 1, true, None).unwrap_err();
+            let Error::Awaiting { attempt, .. } = &err else {
+                panic!("{what}: {err}")
+            };
+            assert_eq!(
+                attempt.as_deref(),
+                Some(format!("{}.r2", ended.record.id).as_str())
+            );
+            assert_eq!(unanswered(&fx), question, "{what}");
+        }
+    }
+
+    /// A test program that printed two different things is failed for as long
+    /// as nothing it rests on changed: with another compiler it is judged
+    /// anew, so `--retry` on a try that ended red for it can pass. So can it
+    /// on one kept before the file said what it was judged under: the
+    /// judge's record beside it does.
+    #[test]
+    fn a_result_that_varied_is_cleared_when_what_it_rests_on_changed() {
+        for older in [false, true] {
+            let (fx, external) = answered_once(&format!("varied-cleared-{older}"));
+            let red = run_with(&fx, &external, &FakeJudge::with(vec![varying(3)]), 0).unwrap();
+            assert_eq!(red.record.outcome, "red");
+            if older {
+                let path = red.attempt_dir.join("varied.json");
+                let mut kept: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                let turn = kept["turns"][0].as_object_mut().unwrap();
+                turn.remove("inputs").expect("what it was judged under");
+                std::fs::write(&path, kept.to_string()).unwrap();
+            }
+            let retry = |validation: DriverValidation| {
+                let judge = FakeJudge::with(vec![validation.clone(), validation]);
+                run_opts(&fx, &external, &judge, 0, true, None).unwrap()
+            };
+            assert_eq!(retry(green()).record, red.record, "a lucky day");
+            let passed = retry(by_another_compiler(green()));
+            assert_eq!(passed.record.outcome, "green");
+            assert_eq!(passed.record.id, format!("{}.r2", red.record.id));
+            // The old compiler again: what it was seen to do there stands.
+            let judge = FakeJudge::with(vec![green()]);
+            run_with(&fx, &external, &judge, 0).expect("the first sample is what it was");
+        }
+    }
+
+    /// A sample that is started because the last one goes another way now
+    /// asks from there on in today's words, though the old question has an
+    /// answer: that answer only leads back to where the last one ended.
+    #[test]
+    fn a_sample_that_goes_another_way_does_not_ask_the_old_question() {
+        let (fx, external) = answered_once("another-way");
+        let ruled = failing_at(Some("driver-shape"), "it names `foo`");
+        run_with(&fx, &external, &FakeJudge::with(vec![ruled.clone()]), 1).unwrap_err();
+        let old = request_at(&unanswered(&fx)[0]);
+        TraceAdapter::record(&fx.traces, &old, &good().unwrap()).unwrap();
+        let judge = FakeJudge::with(vec![ruled, weak(3)]);
+        let red = run_with(&fx, &external, &judge, 1).unwrap();
+        assert_eq!(red.record.outcome, "red");
+        // The rule was lifted since.
+        let judge = FakeJudge::with(vec![weak(3), weak(3), weak(3)]);
+        run_opts(&fx, &external, &judge, 1, true, None).unwrap_err();
+        let waits = unanswered(&fx);
+        assert_eq!(waits.len(), 1);
+        let user = request_at(&waits[0]).user;
+        assert!(section(&user, "EVIDENCE").contains("check `mutation` failed"));
     }
 
     fn results(record: &AttemptRecord) -> Vec<(&str, &str)> {
