@@ -25,6 +25,15 @@
 //! copy too among them: the piece is measured on all it takes from there.
 //! The rest are not in the program.
 //!
+//! **When the harness cut the C file into parts** ([`harness_core::cut`]),
+//! every part starts with the file's includes, so a header that was the
+//! file's own is now read by all of its parts. It is still that file's: the
+//! file it was cut from and its other parts are not "another C file". Each
+//! of the header's functions is then one part's, as each helper the parts
+//! repeat is: the part that compiles it in the form the program calls, else
+//! the first part whose code reaches it. So a bug in it is measured once,
+//! and the parts together are measured on what the file was measured on.
+//!
 //! **A header is never changed where it is.** A bug in one is planted in a
 //! copy: a folder under the piece's own build folder holds its C file and
 //! every project file that one includes, each at its own place, the header
@@ -39,10 +48,12 @@
 
 use crate::exec::Runner;
 use crate::{Base, FileArgs};
+use harness_core::config::TargetContext;
 use harness_core::driver::HeaderLeftOut;
 use harness_core::error::Error;
 use harness_core::plan::Unit;
 use harness_core::Facts;
+use harness_scan::header_code::HeaderFunction;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -82,10 +93,99 @@ struct Found {
     of: usize,
 }
 
+/// Functions written in headers, each with its header (repo-relative).
+type HeaderFunctions = Vec<(String, HeaderFunction)>;
+
+/// The functions the C file `c` (canonical) compiles out of the project's
+/// headers, and what the preprocessor printed of the file. `None` when the compiler refuses it.
+fn compiled_from_headers(
+    base: &Base,
+    runner: &Runner,
+    dir: &Path,
+    c: &Path,
+) -> Result<Option<(HeaderFunctions, String)>, Error> {
+    let Some(text) = crate::validate::preprocessed(base, runner, dir, c, &["-E"])? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(&text).into_owned();
+    let functions = harness_scan::header_code::functions(&text, crate::path_str(c)?)
+        .into_iter()
+        .filter_map(|f| Some((rel_of(base, &f.file)?, f)))
+        .collect();
+    Ok(Some((functions, text)))
+}
+
+/// A file as the compiler names it, repo-relative; `None` for one that is
+/// not the project's.
+fn rel_of(base: &Base, file: &str) -> Option<String> {
+    let path = Path::new(file).canonicalize().ok()?;
+    Some(path.strip_prefix(&base.root).ok()?.to_str()?.to_string())
+}
+
+/// What the other parts of the file `unit` is a part of compile out of
+/// headers; nothing for every other piece.
+#[derive(Default)]
+struct OtherParts {
+    /// The file they were all cut from, and each part, `unit`'s included.
+    files: Vec<String>,
+    /// Each function another part compiles, with its header, and whether
+    /// that part comes before `unit`'s.
+    functions: Vec<(String, HeaderFunction, bool)>,
+}
+
+impl OtherParts {
+    fn of(
+        target: &TargetContext,
+        base: &Base,
+        runner: &Runner,
+        dir: &Path,
+        unit: &Unit,
+    ) -> Result<OtherParts, Error> {
+        let Some(own) = harness_core::cut::part_of(target, unit) else {
+            return Ok(OtherParts::default());
+        };
+        let mut others = OtherParts {
+            files: vec![own.original.clone()],
+            functions: Vec::new(),
+        };
+        for part in harness_core::cut::parts(target).filter(|p| p.original == own.original) {
+            others.files.push(part.part.path.clone());
+            if part.number == own.number {
+                continue;
+            }
+            let c = base.root.join(&part.part.path);
+            let c = c.canonicalize().map_err(|e| Error::io(&c, e))?;
+            if let Some((functions, _)) = compiled_from_headers(base, runner, dir, &c)? {
+                let before = part.number < own.number;
+                (others.functions).extend(functions.into_iter().map(|(rel, f)| (rel, f, before)));
+            }
+        }
+        Ok(others)
+    }
+
+    /// Whether the function `f` of the header `rel`, which `unit` compiles,
+    /// is another part's to be measured in.
+    fn have(&self, rel: &str, f: &HeaderFunction) -> bool {
+        !f.exported
+            && (self.functions.iter()).any(|(in_header, other, before)| {
+                in_header == rel
+                    && other.lines.start() == f.lines.start()
+                    && (*before || other.exported)
+            })
+    }
+
+    /// Whether another part compiles a function of the header `rel` in the
+    /// form the rest of the program calls.
+    fn export_from(&self, rel: &str) -> bool {
+        (self.functions.iter()).any(|(in_header, f, _)| in_header == rel && f.exported)
+    }
+}
+
 /// The headers that are `unit`'s own; `unit_c` are its `.c` files
-/// (`(repo-relative, canonical)`), `dir` a folder of the build's own. A file the compiler refuses gives none:
-/// the checks before this one say so.
+/// (`(repo-relative, canonical)`), `dir` a folder of the build's own. A file
+/// the compiler refuses gives none: the checks before this one say so.
 pub(crate) fn own_headers(
+    target: &TargetContext,
     base: &Base,
     runner: &Runner,
     dir: &Path,
@@ -95,32 +195,25 @@ pub(crate) fn own_headers(
 ) -> Result<Vec<OwnHeader>, Error> {
     let mut found: BTreeMap<String, Found> = BTreeMap::new();
     let mut read: BTreeMap<usize, Vec<ReadFile>> = BTreeMap::new();
-    // A file as the compiler names it, repo-relative; `None` for one that is
-    // not the project's.
-    let rel_of = |file: &str| -> Option<String> {
-        let path = Path::new(file).canonicalize().ok()?;
-        Some(path.strip_prefix(&base.root).ok()?.to_str()?.to_string())
-    };
+    let mut other_parts: Option<OtherParts> = None;
     for (of, (_, c)) in unit_c.iter().enumerate() {
-        let Some(text) = crate::validate::preprocessed(base, runner, dir, c, &["-E"])? else {
+        let Some((mut functions, text)) = compiled_from_headers(base, runner, dir, c)? else {
             continue;
         };
-        let text = String::from_utf8_lossy(&text);
-        let functions: Vec<_> = harness_scan::header_code::functions(&text, crate::path_str(c)?)
-            .into_iter()
-            .filter_map(|f| {
-                let rel = rel_of(&f.file)?;
-                (!unit_c.iter().any(|(own, _)| *own == rel)).then_some((rel, f))
-            })
-            .collect();
+        functions.retain(|(rel, _)| !unit_c.iter().any(|(own, _)| own == rel));
         if functions.is_empty() {
             continue;
         }
+        // Read once, and only when there is something to share out.
+        if other_parts.is_none() {
+            other_parts = Some(OtherParts::of(target, base, runner, dir, unit)?);
+        }
+        functions.retain(|(rel, f)| !other_parts.as_ref().is_some_and(|o| o.have(rel, f)));
         let files: BTreeSet<ReadFile> = harness_scan::header_code::files_read(&text)
             .iter()
             .filter_map(|f| {
                 Some(ReadFile {
-                    rel: rel_of(f)?,
+                    rel: rel_of(base, f)?,
                     asked: Path::new(f).strip_prefix(&base.root).ok()?.to_path_buf(),
                 })
             })
@@ -157,9 +250,13 @@ pub(crate) fn own_headers(
             }
         }
     }
+    let other_parts = other_parts.unwrap_or_default();
     let mut own = Vec::new();
     for (rel, f) in found {
-        if f.lines.is_empty() || !(f.exported || only_this_piece_includes(facts, unit, &rel)) {
+        let its_own = f.exported
+            || other_parts.export_from(&rel)
+            || only_this_piece_includes(facts, unit, &other_parts.files, &rel);
+        if f.lines.is_empty() || !its_own {
             continue;
         }
         let bytes = harness_core::ledger::read_regular(
@@ -178,15 +275,17 @@ pub(crate) fn own_headers(
 }
 
 /// Whether, by the facts, `unit` includes `header`, directly or through
-/// another, and no other C file of the program does.
-fn only_this_piece_includes(facts: &Facts, unit: &Unit, header: &str) -> bool {
+/// another, and no other C file of the program does. `parts` are the files
+/// that are the same C as a part ([`OtherParts::files`]).
+fn only_this_piece_includes(facts: &Facts, unit: &Unit, parts: &[String], header: &str) -> bool {
     let includes =
         |files: &[String]| (facts.include_closure(files).iter()).any(|included| included == header);
     includes(&unit.files)
         && !facts
             .files
             .iter()
-            .filter(|f| f.path.ends_with(".c") && !unit.files.contains(&f.path))
+            .filter(|f| f.path.ends_with(".c"))
+            .filter(|f| !unit.files.contains(&f.path) && !parts.contains(&f.path))
             .any(|f| includes(std::slice::from_ref(&f.path)))
 }
 
@@ -431,8 +530,12 @@ impl Copies {
                 }
             }
         }
+        // A part's quoted includes search the folder of the file it was cut
+        // from: here, the copy's.
+        let quote_first = (args.quote_first.as_deref())
+            .map(|dir| there(dir).unwrap_or_else(|| dir.to_path_buf()));
         Ok(FileArgs {
-            quote_first: None,
+            quote_first,
             flags,
             includes,
         })

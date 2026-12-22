@@ -1082,7 +1082,7 @@ fn places_for_bugs(
     }
     // The code of the piece's own that a header holds counts as its C
     // files' does; one with no place in it needs no copy.
-    let own = crate::own_headers::own_headers(base, runner, dir, facts, unit, unit_c)?;
+    let own = crate::own_headers::own_headers(target, base, runner, dir, facts, unit, unit_c)?;
     let mut to_try = Vec::new();
     let mut without = Vec::new();
     for header in own {
