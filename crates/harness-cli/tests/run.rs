@@ -336,6 +336,24 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
     );
     assert!(folder.join(".ruharness-export").is_file());
 
+    // The newest check of a piece ended with no verdict: a run writes no
+    // program then, and says that `export` does and what it says of it.
+    let ledger = harness_core::ledger::Ledger::new(root);
+    let switches = harness_core::memory_checker::Switches::default();
+    harness_core::not_judged::Recheck::keep(&ledger, "u-mix", &switches, &[], "seen").unwrap();
+    let kept = run(root, &[]);
+    assert_eq!(kept.code, 0, "{}{}", kept.stdout, kept.stderr);
+    let lines = run_lines(&kept.stdout);
+    assert_eq!(lines[0], "run: nothing to move now");
+    assert_eq!(
+        lines.last().unwrap(),
+        "run: every piece is in Rust, but a run writes no program while the newest check of one \
+         ended with no verdict; `harness export --to <folder>` writes it all the same, and says that of u-mix \
+         on the screen and in its README"
+    );
+    let verdict = harness_core::Verdict::load(&ledger.verdict_latest_path("u-mix")).unwrap();
+    harness_core::not_judged::store_verdict(&ledger, "u-mix", &verdict).unwrap();
+
     a_finished_program_says_which_pieces_still_ask_for_something(root);
 }
 

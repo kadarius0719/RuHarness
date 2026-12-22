@@ -29,6 +29,10 @@ pub(crate) struct Behind {
     /// program is could not be measured, or not for all their code, and why
     /// ([`UnitReport::test_program_unmeasured`]).
     pub unmeasured: Vec<(String, String)>,
+    /// Those whose last verdict is green and of the program as it stands, and
+    /// whose newest check ended with none: `harness export` hands them over,
+    /// and says so ([`UnitReport::only_not_judged`]).
+    pub not_judged: Vec<String>,
 }
 
 impl Behind {
@@ -79,6 +83,12 @@ pub(crate) fn read(target: &TargetArg) -> Result<Behind> {
             return false;
         }
         let mut found = found.borrow_mut();
+        if in_rust
+            && report.only_not_judged()
+            && !status::needs_features_recheck(ledger, unit, report)
+        {
+            found.not_judged.push(unit.id.clone());
+        }
         if let Some(stops) = allow::stops_a_check(&ctx, ledger, &facts, unit) {
             let said = stops.for_its_test_program;
             let more = beside(&ctx, &facts, unit, report, said, needs);
@@ -132,10 +142,10 @@ fn beside(
 /// the other, each preceded by its "(1 of 3)" line and why it is taken; it
 /// stops at the first that ends red or in an error, with that verify's own
 /// exit (or error). A piece that could not be judged is neither: it goes on
-/// with the others, and names that piece at the end. What a re-check does not put right is said, with the way
-/// out: after its piece, and at the end for the pieces passed over or not
-/// taken. While there is any of those it exits 1: nobody may take such a
-/// run for one that left nothing to do.
+/// with the others, and names that piece at the end. What a re-check does not
+/// put right is said, with the way out: after its piece, and at the end for
+/// the pieces passed over or not taken. While there is any of those it exits
+/// 1: nobody may take such a run for one that left nothing to do.
 pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
     require_sandbox(allow_unsandboxed, "harness verify")?;
     let Behind {

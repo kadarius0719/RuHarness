@@ -365,6 +365,9 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             out(line);
         }
         say_behind(tool, &behind);
+        if let Some(line) = export_goes_on(&ctx, &ledger, &args, &rp.left_out, &behind) {
+            out(line);
+        }
         report::event(&EndEvent {
             k: "run-end",
             moved: &[],
@@ -609,6 +612,12 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 out(line);
             }
         }
+        if after.taken.is_empty() {
+            let behind = crate::behind::read(&args.target)?;
+            if let Some(line) = export_goes_on(&ctx, &ledger, &args, &after.left_out, &behind) {
+                out(line);
+            }
+        }
     }
     Ok(if not_moved.is_empty() {
         0
@@ -682,6 +691,37 @@ fn finish(
         args.name.as_deref(),
         args.allow_unsandboxed,
     )
+}
+
+/// When all a run leaves out is in Rust and only its newest check ended with
+/// no verdict: a run does not write the program then, and `harness export`
+/// does; that, and what it says of those pieces. `None` in every other case.
+fn export_goes_on(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    args: &RunArgs,
+    left: &[plan_run::LeftOut],
+    behind: &crate::behind::Behind,
+) -> Option<String> {
+    let known = |id: &String| behind.not_judged.contains(id);
+    let only_those = left.iter().all(|l| known(&l.id))
+        && behind.due.iter().all(|d| known(&d.unit))
+        && behind.passed_over.is_empty();
+    if left.is_empty() || !only_those || !args.then_finish {
+        return None;
+    }
+    let command = match harness_core::export::load_record(ledger) {
+        Some(_) => "export",
+        None => "export --to <folder>",
+    };
+    let ids: Vec<String> = left.iter().map(|l| l.id.clone()).collect();
+    Some(format!(
+        "run: every piece is in Rust, but a run writes no program while the newest check of one \
+         ended with no verdict; `{}` writes it all the same, and says that of {} on the screen \
+         and in its README",
+        crate::hint(ctx, command),
+        plan_run::named(&ids)
+    ))
 }
 
 /// What a piece not moved needs next, from the records as the run left
