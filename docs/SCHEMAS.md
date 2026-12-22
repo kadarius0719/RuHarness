@@ -1689,6 +1689,11 @@ authoritative); this section is the contract as implemented.
 include_dirs = ["test_case/include"]  # clean relative paths INSIDE source_dir; searched
                                       # after the including file's own dir
 
+[oracle]                              # since 2026-12-22
+memory_checker_defines = ["NAME", "OTHER=1"]  # given as -D to the builds with the memory
+                                      # checker, and to no other ("The builds with the memory
+                                      # checker", below)
+
 [oracle.whole_program]                # OPT-IN (was implicit and zopfli-specific before M4)
 args = ["-c"]                         # flags only: ^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$, <= 4;
                                       # the harness appends the sample path
@@ -1723,6 +1728,64 @@ hand (no map), `add [oracle.whole_program] args = [...] to harness.toml` (a hand
 file under `migration/tools/<id>/`, in the two refusals below). The same way out ends the
 real-inputs check's refusal and migrate's refusal of the piece holding `main`. The `check`
 event keeps `passed: true`.
+
+### The builds with the memory checker (2026-12-22)
+
+C can know that it is built with AddressSanitizer and do something else then: zstd adds 128
+spare bytes on each side of its working memory's blocks and marks them off-limits. The checks
+`sanitizers` and `sanitizers-rust` then judge a C that is not the one the Rust replaces.
+
+- **`[oracle] memory_checker_defines`**: a list of at most 32 entries, each `NAME` or
+  `NAME=<whole number>` (a C identifier; the number decimal, with a sign if wanted, or `0x…`) of
+  at most 200 characters. Anything else is refused when the file is read, with what is allowed:
+  no compiler option and no renaming of a function gets through it. The same name with two
+  values is refused. They are given as `-D` to every build made with the sanitizers (the C, the
+  test program, the pieces linked as C; for `sanitizers` and `sanitizers-rust`, at a test
+  program's acceptance and at judging) and to no other build. `project accept` leaves the
+  setting as it is; `--adopt` names it among what a project came with.
+- **What the records keep.** A verdict's `inputs.toolchain` gains `memory checker: built with
+  NAME, OTHER=1` when any are given, and nothing otherwise (so an earlier verdict's bytes and
+  freshness stand). A `driver-validation.json` always gains `memory checker: prints compared
+  with the plain build`, followed by `, built with NAME, …` when any are given.
+- **Out of date.** `state status` adds `memory-checker` to the stale inputs of a verdict made
+  under other switches than the configuration gives now (never the piece holding `main`, which
+  has no test program). It needs no model: `harness verify <UNIT>`, or `verify --behind`, which
+  takes such pieces; one line after the units names them with the command. A test program's
+  record without the first entry, or made under other switches, does not count for a piece that
+  is not in Rust (`test-program=out-of-date(…)`), and `gen-driver <UNIT> --measure-again` makes
+  it again; for a piece whose Rust is in use it goes on counting.
+- **What `harness plan` says.** It reads every piece's own C files and the project's own headers
+  they include for the checker's names (`__asan_`, `__msan_`, `__lsan_`, `__tsan_`,
+  `__sanitizer_`, `__SANITIZE_…__`, `__has_feature(address_sanitizer)` and its like,
+  `#include <sanitizer/…>`, `ASAN_POISON_MEMORY_REGION` and its pair) and for names the project
+  itself defines where the checker is on, and says once per target where they are, which pieces
+  read them, the switch the C seems to offer (a `!defined(NAME)` or `#ifndef NAME` around them),
+  the line to add and what it costs. Nothing is stored, and the setting is never written.
+
+**When a check with the memory checker fails at judging**, and every other check passed, the C is
+asked before the Rust is blamed. Two answers are no verdict (`Error::NotJudged`: exit 1,
+`oracle-latest.json` untouched, no model asked):
+
+- the C side fails, or prints otherwise than in the plain build, and does not with every other
+  piece linked as its C too (one more build, made only then): another piece's Rust meets C that
+  does something else when it is checked;
+- it does with every piece as C: the test program prints what such a build changes, or it or the
+  C changed since it was accepted. The way on is `gen-driver <UNIT> --measure-again`.
+
+Only when the C side is clean and prints the same is the failure the Rust's. A
+`use-after-poison` then reads `memory was used that the C itself marks as off-limits when it is
+built with the memory checker (…); the C does that in <file> (line N)` when this piece reads such
+C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-marked-by-the-c.txt`).
+
+**The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
+`attempts/<id>/not-judged.json`: `{"why": "<the words said>", "withdrawn"?: [{"request": "<key>",
+"turn": {…}}]}`. The next `migrate` judges the same answer again: from the traces for a hand-off,
+and for a live provider from the kept attempt's own traces (same provider and model; never with
+`--retry`). `withdrawn` is for a repair of the Rust that an earlier harness asked for after such
+a failure: when the attempt's `attempt-verdict.json` failed at these two checks alone and says
+the C alone failed or printed otherwise, and the question is unanswered, `migrate` moves it to
+`attempts/<id>/withdrawn/<key>.request.json`, takes the turn out of the record (it is kept in
+`withdrawn`), says so, and goes on. Nothing is deleted.
 
 ## Oracle checks added to every `verify` (c-abi-differential)
 
@@ -1815,7 +1878,13 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   started); the function names are the harness's own reading of the program's symbol table
   (`nm`). A run that ends badly with no report says so: `with the sanitizers on the program
   ended with exit status N, and no sanitizer said why; the last line on its error stream:
-  …`. Whether the check passes did not change.
+  …`. Whether the check passes did not change. *Since 2026-12-22* it also fails, at a test
+  program's acceptance (never at judging, where a piece in Rust keeps its verdict), when the
+  run does not print or end as the plain `-O2` run did: `built with the memory checker, the C
+  does not do what it does without it: stdout at line N, after "…"`, then a line `plain: "…"`
+  and a line `with the memory checker: "…"`; a pass reads `asan+ubsan clean, and prints the same
+  as without them`. For a unit allowed signals, a difference that goes away with the stand-in
+  for signals silent is accepted and said.
 - **`sanitizers-rust`** (a candidate crate holding the harness's memory module
   `src/cmem.rs`, which gives memory back through C's own allocator; every other
   verdict is byte for byte what it was): the test program built with the `sanitizers`
@@ -2057,6 +2126,11 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   made, "gen-driver: checked where it now lives: same file, same inputs, same output as
   the check just made"; before the full in-place re-validation of a promoted driver,
   "gen-driver: checking it once more where it now lives …".
+- *Since 2026-12-22:* the contract says that the driver is run linked with the C built with
+  the sanitizers too, must run clean there and print the same as in the plain build, and so may
+  not print what such a build changes. A driver refused for it gets an explanation of its own
+  (fixture `driver-repair-checked-differs.txt`). The system prompt changed, so a driver question
+  an earlier harness left unanswered is asked anew.
 - **Turn results** from the first failed validation check: `driver-build` → `build`;
   `driver-shape`/`symbols-called` → `check`; `determinism`/`opt-levels`/
   `sanitizers`/`mutation` → `oracle`; a timed-out run → `crash-timeout`.
@@ -2680,7 +2754,7 @@ bump the version. Every value is the ledger's own, verbatim.
 |---|---|
 | `message` | `text` — every human line the command prints, but the line that says where a judge's time went (`verify: took …`, `migrate: took …`, `gen-driver: took …`), which is for a terminal only |
 | `facts` | `files`, `stale` (`state status`) |
-| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|driver-missing\|exports\|configuration\|dependencies\|single-run]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
+| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|driver-missing\|exports\|configuration\|dependencies\|single-run\|memory-checker]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
 | `turn-start` | `unit`, `attempt`, `index` (1-based), `kind`, `request_key` (HEAD's rendering) |
 | `turn-end` | `unit`, `attempt`, `index`, and the Turn verbatim: `kind`, `result` (the closed set `green \| format \| check \| build \| oracle \| crash-timeout \| truncated \| blocked`, treated as open), `request_key`, `response_hash`, `input_tokens`, `output_tokens` |
 | `attempt` | `unit`, `id`, `outcome`, `provider`, `model`, `promoted`, `promotion` (the reason, courtesy) |
@@ -2864,6 +2938,12 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   else when the piece's last check already says that the Rust (or the test program) in place
   varies, and go on with one that waits, with its stored note (`--retry` changes neither). `gen-driver` takes no other steer.
   A test program that varies stops `migrate` (exit 1) with the `gen-driver … --promote` command.
+- *Since 2026-12-22:* the closed set of `note_by` gains `memory-checker`, in a driver-stage
+  record: the repair of a test program accepted before it was held to what it prints with the
+  memory checker on. It works as `varies` does, with `Error::CheckedDiffers` in place of
+  `Error::Varies` (fixture `driver-steer-checked-differs.txt`); `state status` adds ` (a repair:
+  it printed something else with the memory checker on)`. `migrate` stops with the `gen-driver …
+  --promote` command for it only while the piece has no Rust in use.
 - *Since 2026-12-21:* `varied.json` in an attempt's directory: `{"turns":[{"response_hash",
   "class","evidence","record"?}]}`, one entry per turn whose judge said that the result varies,
   written by the run that saw it; `record` is `[<file name>, <text>]` of the judge's own record.
