@@ -725,6 +725,21 @@ pub fn notice_of_units(ctx: &TargetContext, facts: &Facts, units: &[&Unit]) -> O
     notice_of(ctx, facts, units)
 }
 
+/// The other way on when the test program of `unit` prints something else
+/// with the memory checker on: the switch the C it reads seems to offer
+/// against that and that is not given yet. `None` when there is none. For
+/// after "the C": `seems to offer a switch against that: …`.
+pub fn switch_against_it(ctx: &TargetContext, facts: &Facts, unit: &Unit) -> Option<String> {
+    let switches = Switches::of(&ctx.config).ok()?;
+    let line = notice_of_unit(ctx, facts, unit)?.setting_line(&switches)?;
+    Some(format!(
+        "seems to offer a switch against that: have {line} under [oracle] in {} (`{}` says \
+         where it was read, and what it may cost)",
+        config_rel(ctx),
+        crate::runtime_view::command_line("plan", ctx.tool.as_deref())
+    ))
+}
+
 /// What `harness plan` says of a switch that is given and that the project
 /// defines itself: it is taken, and the project's own value may be the one
 /// that counts.

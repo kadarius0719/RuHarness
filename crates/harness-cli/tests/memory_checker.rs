@@ -409,6 +409,22 @@ fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
     has(&r.said, &["mend the test program first"]);
     has(&r.said, &PLAIN_AND_CHECKED);
     assert!(!unit_dir(root, "u-area").join("traces").exists());
+    // A run asks no model for another while a switch is there to decide
+    // about: it says so, and which.
+    let status = ["state", "status", "--target", "."];
+    let list = ["run", "--list", "--target", "."];
+    for said in [harness(root, &status).said, harness(root, &list).said] {
+        has(
+            &said,
+            &[
+                "it prints something else with the memory checker on; the C it reads seems to \
+                 offer a switch against that: have memory_checker_defines = \
+                 [\"WORK_NO_SPARE_BYTES\"] under [oracle] in harness.toml",
+                "after which it is measured again first, with no model; or `harness gen-driver \
+                 u-area --promote` asks for a repair of it",
+            ],
+        );
+    }
 
     // Its repair is asked for by itself, told what differed.
     let r = ask(root, &["gen-driver", "u-area", "--promote"]);
@@ -435,8 +451,23 @@ fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
         repair
     );
 
-    // Or the switch: the same test program counts again, with no model.
+    // Or the switch: every output says to measure it again, and the same
+    // test program counts, with no model.
     set(root, SETTING);
+    for said in [
+        harness(root, &status).said,
+        harness(root, &list).said,
+        ask(root, &["migrate", "u-area"]).said,
+    ] {
+        has(
+            &said,
+            &[
+                "it printed something else with the memory checker on, and \
+                 memory_checker_defines was changed since; measure it again: `harness gen-driver \
+                 u-area --measure-again`",
+            ],
+        );
+    }
     let r = harness(root, &again);
     assert_eq!(r.code, 0, "{}", r.said);
 }

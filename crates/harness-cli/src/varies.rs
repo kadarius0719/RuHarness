@@ -155,7 +155,11 @@ pub(crate) fn test_program_first(
     if let Some(words) = last_check_says(ctx, ledger, unit, Of::TestProgram, now) {
         let mend = model_hint(ctx, &format!("gen-driver {} --promote", unit.id));
         if note_by(&words) == attempts::NOTE_BY_MEMORY_CHECKER {
-            if harness_core::deps::accepted_crate(ledger, unit).is_some() {
+            // Whether that counts against it is not decided here: this only
+            // says more than the refusal every command gives.
+            if crate::bench::test_program_check(ctx, facts, unit)?.state
+                != harness_core::test_program::TestProgramState::OutOfDate
+            {
                 return Ok(());
             }
             bail!(

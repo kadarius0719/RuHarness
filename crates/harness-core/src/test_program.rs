@@ -420,7 +420,13 @@ fn why_not(
             )
         };
     };
+    // One that failed by other rules for the memory checker says nothing of
+    // today's, whether the piece's Rust is in use or not.
+    let of_today = |v: &DriverValidation| now.describes(v) && now.held_to_the_checker(v);
     if !record.green {
+        if let Some(l) = differs_with_the_checker(ledger, unit, now, record, &of_today, tool) {
+            return Some(l);
+        }
         let varies = (record.checks.iter())
             .any(|c| !c.passed && crate::verdict::says_test_varies(&c.detail));
         return of_other_inputs(
@@ -433,9 +439,6 @@ fn why_not(
             true,
         );
     }
-    // One that failed by other rules for the memory checker says nothing of
-    // today's, whether the piece's Rust is in use or not.
-    let of_today = |v: &DriverValidation| now.describes(v) && now.held_to_the_checker(v);
     if let Some(otherwise) = now.otherwise(record) {
         if otherwise.asks_for_a_new_one {
             return of_other_inputs(otherwise.why, anew(), false);
@@ -478,6 +481,64 @@ fn why_not(
     crate::ruled_out::leaning(ledger, unit, &now.in_headers, record, &of_today, tool)
 }
 
+/// Of a record that did not pass because the test program prints something
+/// else with the memory checker on: made under other switches than today's,
+/// it is measured again, with no model; made under today's, the switch the C
+/// seems to offer comes before a repair that a model writes. `None` for
+/// every other record, and for one of other C, test program or pieces than
+/// today's.
+fn differs_with_the_checker(
+    ledger: &Ledger,
+    unit: &Unit,
+    now: &Now<'_, '_>,
+    record: &DriverValidation,
+    of_today: &dyn Fn(&DriverValidation) -> bool,
+    tool: Option<&str>,
+) -> Option<Leaning> {
+    (record.checks.iter())
+        .find(|c| !c.passed && crate::verdict::says_checked_differs(&c.detail))?;
+    let id = unit.id.as_str();
+    let cmd =
+        |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {id} {flag}"), tool);
+    let otherwise = now.otherwise(record);
+    if otherwise.as_ref().is_some_and(|o| !o.only_the_checker) {
+        return None;
+    }
+    if !now.held_to_the_checker(record) {
+        let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, of_today);
+        return Some(Leaning {
+            why: format!(
+                "it printed something else with the memory checker on, and {} was changed since",
+                memory_checker::SETTING
+            ),
+            way_out: crate::ruled_out::way_out(&cmd, not_passed_since),
+            not_passed_since,
+            of_other_inputs: false,
+        });
+    }
+    let repair = format!(
+        "`{}` asks for a repair of it, told what differed",
+        cmd("--promote")
+    );
+    let switch =
+        (now.project).and_then(|p| memory_checker::switch_against_it(p.ctx, p.facts, unit));
+    Some(Leaning {
+        why: "it prints something else with the memory checker on".into(),
+        // A measure would say the same before the switch is there: it is
+        // named once it is.
+        way_out: match &switch {
+            Some(offered) => format!(
+                "the C it reads {offered}, after which it is measured again first, with no \
+                 model; or {repair}"
+            ),
+            None => repair,
+        },
+        // With a switch to decide about, no model is asked by itself.
+        not_passed_since: switch.is_none(),
+        of_other_inputs: switch.is_none(),
+    })
+}
+
 /// The most pieces a line names.
 const NAMED: usize = 5;
 
@@ -500,6 +561,7 @@ fn linked_changed(ids: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::driver::{DriverValidationInputs, MutationStats};
+    use crate::ruled_out::First;
     use crate::verdict::Check as OneCheck;
 
     fn dep(unit: &str, digest: &str) -> Dependency {
@@ -850,6 +912,33 @@ mod tests {
             assert_eq!(l.not_passed_since, not_passed_since, "{l:?}");
             assert_eq!(l.measuring_clears(), !not_passed_since);
         }
+        std::fs::remove_file(ledger.driver_measure_path("u")).unwrap();
+        // One that printed something else with the checker on: by today's
+        // switches only a repair helps (no switch is offered here), and
+        // under others it is measured again, with no model.
+        let mut differs = today.clone();
+        differs.green = false;
+        differs.checks[0].passed = false;
+        differs.checks[0].detail = format!("{}x", crate::verdict::CHECKED_DIFFERS_LEAD_IN);
+        let l = why(&now, &differs).expect("it did not pass");
+        assert_eq!(
+            l.words(),
+            "it prints something else with the memory checker on; `harness gen-driver u \
+             --promote` asks for a repair of it, told what differed"
+        );
+        assert_eq!(l.comes_first(false), First::NewTestProgram);
+        assert_eq!(l.comes_first(true), First::Person);
+        let l = why(&with_set, &differs).expect("it did not pass");
+        assert_eq!(
+            l.words(),
+            "it printed something else with the memory checker on, and memory_checker_defines \
+             was changed since; measure it again: `harness gen-driver u --measure-again`"
+        );
+        assert_eq!(l.comes_first(false), First::Measure);
+        // A failure of any other kind does not depend on the switches.
+        differs.checks[0].detail = "missed bugs".into();
+        let l = why(&with_set, &differs).expect("it did not pass");
+        assert!(l.why == "its last check did not pass" && l.of_other_inputs);
         // Its Rust is in use: its verdict is what goes out of date.
         for switches in [none, set] {
             let used = Now {

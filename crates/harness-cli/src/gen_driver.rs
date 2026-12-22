@@ -865,16 +865,10 @@ pub(crate) fn switch_offered(
     facts: &harness_core::Facts,
     unit: &harness_core::Unit,
 ) -> Option<String> {
-    use harness_core::memory_checker::{config_rel, notice_of_unit, Switches};
-    let switches = Switches::of(&ctx.config).ok()?;
-    let line = notice_of_unit(ctx, facts, unit)?.setting_line(&switches)?;
+    let offered = harness_core::memory_checker::switch_against_it(ctx, facts, unit)?;
     Some(format!(
-        "or, when it is the C that does something else there, it seems to offer a switch against \
-         that: have {line} under [oracle] in {} (`{}` says where it was read, and what it may \
-         cost), \
-         then measure again with `{}`; no model is asked",
-        config_rel(ctx),
-        crate::hint(ctx, "plan"),
+        "or, when it is the C that does something else there, it {offered}, then measure again \
+         with `{}`; no model is asked",
         crate::hint(ctx, &format!("gen-driver {} --measure-again", unit.id))
     ))
 }
