@@ -1649,6 +1649,7 @@ mod tests {
     use harness_core::attempts::{attempt_dir, AttemptRecord};
     use harness_core::facts::{FileRecord, SymbolRecord};
     use harness_core::ledger::Ledger;
+    use harness_core::ruled_out::First;
     use std::path::PathBuf;
 
     /// A file-list tool's tree (docs/PROJECT-MAP-DESIGN.md §3.7): its listed
@@ -2262,7 +2263,15 @@ mod tests {
             ("✓?", "Rust green — accept it".to_string())
         );
         std::fs::remove_dir_all(&attempts).unwrap();
+        // Its test program passed before it was held to what it prints with
+        // the memory checker on: measured again first, with no model.
         let (snap, files) = t.read();
+        assert_eq!(snap.units[0].driver, DriverState::Stale);
+        assert_eq!(files.units[0].state, UnitState::TestProgramStale);
+        assert_eq!(snap.units[0].comes_first(), Some(First::Measure));
+        crate::app::asks::tests::test_program_checked_today(&t.0, "u-lib");
+        let (snap, files) = t.read();
+        assert_eq!(snap.units[0].comes_first(), None);
         assert_eq!(snap.units[0].driver, DriverState::Validated);
         assert_eq!(files.units[0].state, UnitState::TestProgramReady);
         assert_eq!(files.units[0].state.word(), "test program ready");
@@ -2270,7 +2279,9 @@ mod tests {
         let driver = t.0.join("migration/units/u-lib/driver.c");
         let text = std::fs::read_to_string(&driver).unwrap();
         std::fs::write(&driver, format!("{text}\n/* changed */\n")).unwrap();
-        assert_eq!(t.read().0.units[0].driver, DriverState::Stale);
+        let unit = &t.read().0.units[0];
+        assert_eq!(unit.driver, DriverState::Stale);
+        assert_eq!(unit.comes_first(), Some(First::NewTestProgram));
         assert_eq!(t.unit("u-lib").state, UnitState::TestProgramStale);
         // No driver file: none.
         std::fs::remove_file(&driver).unwrap();

@@ -11199,6 +11199,7 @@ pub(crate) mod tests {
     #[test]
     fn accept_checks_a_crate_the_last_read_did_not_see() {
         let mut app = app("acceptnocrate");
+        super::asks::tests::test_program_checked_today(&app.config.target, "u-lib");
         let dir = app.snapshot.units[0].crate_dir.clone().unwrap();
         let aside = app.config.target.join("aside");
         std::fs::rename(&dir, &aside).unwrap();

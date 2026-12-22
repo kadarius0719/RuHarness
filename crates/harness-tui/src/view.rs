@@ -1631,6 +1631,12 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
             let outcome = match r.outcome.as_str() {
                 "in-progress" if app.running => "running".to_string(),
                 "in-progress" if chat => "the chat is answering".to_string(),
+                "in-progress"
+                    if (unit.waiting.iter())
+                        .any(|w| w.record.id == r.id && w.not_judged.is_some()) =>
+                {
+                    "kept, not judged yet".to_string()
+                }
                 "in-progress" => "waiting for your answer".to_string(),
                 other => other.to_string(),
             };

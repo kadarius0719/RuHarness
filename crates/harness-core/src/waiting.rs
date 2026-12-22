@@ -37,6 +37,10 @@ pub struct WaitingTry {
     pub request: Option<String>,
     /// When its record was last written (after its last turn).
     pub written: Option<SystemTime>,
+    /// Why the judge could say nothing of its last answer, when that is why
+    /// it is in progress with no question open: the answer is kept
+    /// ([`crate::not_judged`]).
+    pub not_judged: Option<String>,
 }
 
 impl WaitingTry {
@@ -199,8 +203,13 @@ pub fn waiting_of(
                 .copied()
                 .filter(|o| o.id != record.id && traces_dir(ledger, o) == traces)
                 .collect();
+            let request = waiting_request(&traces, record, written, &others);
             WaitingTry {
-                request: waiting_request(&traces, record, written, &others),
+                not_judged: (request.is_none())
+                    .then(|| crate::not_judged::NotJudged::of(&dir))
+                    .flatten()
+                    .map(|n| n.why),
+                request,
                 record: (*record).clone(),
                 dir,
                 traces,

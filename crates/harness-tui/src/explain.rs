@@ -837,7 +837,7 @@ fn unit_state_clause(s: &UnitState) -> String {
         UnitState::RustTried => "a model tried its Rust; no try has passed every check".into(),
         UnitState::TestProgramReady => "its test program is ready, so its Rust can be made".into(),
         UnitState::TestProgramStale => {
-            "its test program is out of date and must be made again".into()
+            "its test program is out of date, and comes before its Rust".into()
         }
         UnitState::NoTestProgram => "it has no test program yet".into(),
         UnitState::Other(w) => format!("its state is {}", w.replace('-', " ")),

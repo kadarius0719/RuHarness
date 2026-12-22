@@ -8,8 +8,9 @@
 
 use crate::app::{Act, App, Pending};
 use crate::files::{FileState, UnitState};
-use crate::model::UnitView;
+use crate::model::{DriverState, UnitView};
 use crate::tree::Selection;
+use harness_core::ruled_out::First;
 
 /// What an item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -931,8 +932,12 @@ impl App {
         // Its Rust was accepted by a test program whose check does not count
         // today, and measuring that again is what clears it; or how strong
         // it is could not be measured, and this harness may do better.
+        let still_c = unit.driver == DriverState::Stale
+            && !harness_core::allowed::in_rust(&unit.unit)
+            && unit.comes_first() == Some(First::Measure);
         if self.files.units.get(u).is_some_and(|i| {
             i.not_measured
+                || still_c
                 || matches!(
                     i.state,
                     UnitState::Attention(crate::files::Cause::TestProgramCheck {
@@ -1396,6 +1401,12 @@ impl App {
                 Some(why.clone())
             } else if untestable {
                 Some(NO_TEST_POSSIBLE_GREY.into())
+            } else if let Some(why) = owner
+                .and_then(|u| self.snapshot.units.get(u))
+                .filter(|_| needs_driver)
+                .and_then(|u| u.no_new_rust())
+            {
+                Some(why)
             } else if needs_driver {
                 // Never the chat's item while the chat cannot be used
                 // (the whole-journey check, item 13).
@@ -1770,6 +1781,30 @@ mod tests {
             mcp: "/bin/sh".into(),
         });
         app.select(Selection::Unit("u-lib".into()));
+        // Its test program passed before a rule of today's: measured again
+        // first, which asks no model, never made anew.
+        let next = app.advice(&app.selection).expect("a Next step");
+        assert_eq!(next.action, Some(Action::Act(Act::MeasureTestProgram)));
+        assert_eq!(
+            next.text,
+            "Measure its test program again — no model is asked"
+        );
+        let why = next.card.expect("why, on the card");
+        assert!(why.contains("with the memory checker on"), "{why}");
+        app.open_menu();
+        let crate::app::Mode::Menu(m) = &app.mode else {
+            panic!("a menu")
+        };
+        assert_eq!(m.items[m.focus].label, "Measure its test program again");
+        assert_eq!(m.items[m.focus].greyed, None);
+        let migrate = m.items.iter().find(|i| i.label == "Migrate — ask in chat");
+        assert_eq!(
+            migrate.and_then(|i| i.greyed.as_deref()),
+            Some("its test program is out of date — Measure its test program again first")
+        );
+        app.mode = crate::app::Mode::Normal;
+        crate::app::asks::tests::test_program_checked_today(&app.config.target, "u-lib");
+        assert!(app.reload(true));
         let next = app.advice(&app.selection).expect("a Next step");
         assert_eq!(next.action, Some(Action::Migrate), "{}", next.text);
         assert!(next.text.starts_with("no Rust yet — "), "{}", next.text);

@@ -117,6 +117,7 @@ fn a_green_try_from_before_the_variable_is_not_offered_for_accept() {
         let s = std::fs::read_to_string(&f).unwrap();
         std::fs::write(&f, s.replace("\"promoted\": true", "\"promoted\": false")).unwrap();
     }
+    crate::app::asks::tests::test_program_checked_today(&root, "u-lib");
     assert!(app.reload(true));
     assert_eq!(unit_state(u_lib(&app)), UnitState::RustGreen);
     let green = acceptable(u_lib(&app)).expect("a green try").to_string();

@@ -12,6 +12,7 @@ use crate::menu::Action;
 use crate::model::DriverState;
 use crate::tree::Selection;
 use harness_core::perf::budget::{self, Assessment, Reading, Unjudged, WorkloadReading};
+use harness_core::ruled_out::First;
 
 /// The Next step of a piece (or its try) whose question the cockpit's chat
 /// is answering right now ([`App::chat_answering`]): nothing to do, and the
@@ -193,11 +194,45 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
 
 /// The act of [`crate::model::UnitView::before_new_rust`]'s words.
 fn before_new_rust_action(unit: &crate::model::UnitView) -> Option<Action> {
-    if !harness_core::allowed::in_rust(&unit.unit) {
-        return Some(Action::GenDriver);
+    match unit.comes_first()? {
+        First::NewTestProgram => Some(Action::GenDriver),
+        First::Measure => Some(Action::Act(Act::MeasureTestProgram)),
+        First::Person => None,
     }
-    let leaning = unit.report.test_program_leaning.as_ref();
-    (leaning.is_none_or(|l| l.measuring_clears())).then_some(Action::Act(Act::MeasureTestProgram))
+}
+
+/// The Next line of a piece still C whose test program is out of date: a
+/// new one only when measuring this one again would not do, since a model
+/// writes a new one and none is asked for a measure. Why it does not count
+/// is on the card.
+fn stale_test_program(unit: &crate::model::UnitView) -> Advice {
+    let first = unit.comes_first();
+    let why = (unit.report.test_program_leaning.as_ref()).filter(|_| {
+        // A new one says by itself what was wrong with the old.
+        first != Some(First::NewTestProgram)
+    });
+    Advice {
+        card: why.map(|l| {
+            format!(
+                "Its test program does not count today: {}.",
+                harness_core::text::safe_line(&l.words())
+            )
+        }),
+        ..match first {
+            Some(First::Measure) => advice(
+                "Measure its test program again — no model is asked",
+                Some(Action::Act(Act::MeasureTestProgram)),
+            ),
+            Some(First::Person) => advice(
+                "press i: its card says what to do about its test program",
+                None,
+            ),
+            _ => advice(
+                "Make the test program again — ask in chat",
+                Some(Action::GenDriver),
+            ),
+        }
+    }
 }
 
 /// The Next line of a piece whose try the command line started and left
@@ -482,10 +517,7 @@ impl App {
             // Its test program out of date since (a piece handed a stream
             // whose old test program the check now refuses): that first,
             // never Migrate, which the chat would refuse.
-            UnitState::Failing if unit.driver == DriverState::Stale => advice(
-                "Make the test program again — ask in chat",
-                Some(Action::GenDriver),
-            ),
+            UnitState::Failing if unit.driver == DriverState::Stale => stale_test_program(unit),
             UnitState::Failing => advice(
                 "its last check was red — Show the checks to see why, then ask the chat to \
                  migrate it again",
@@ -579,17 +611,15 @@ impl App {
                         None,
                     )
                     .at(Selection::Attempt(id.to_string(), a))
-                } else if state.needs_test_program() || unit.driver == DriverState::Stale {
+                } else if unit.driver == DriverState::Stale {
                     // The stage before its Rust (§9.4): never Migrate, which
                     // the CLI would refuse — also for a piece tried with a
                     // test program out of date since (a piece handed a
                     // stream whose test program could not make one).
+                    stale_test_program(unit)
+                } else if state.needs_test_program() {
                     advice(
-                        if unit.driver == DriverState::Stale {
-                            "Make the test program again — ask in chat"
-                        } else {
-                            "Make the test program — ask in chat"
-                        },
+                        "Make the test program — ask in chat",
                         Some(Action::GenDriver),
                     )
                 } else if matches!(state, UnitState::RustTried) {
@@ -851,6 +881,26 @@ impl App {
                     ..advice(
                         COMMAND_LINE_WAITS_NEXT.to_string(),
                         Some(Action::Act(Act::DropTry)),
+                    )
+                }
+            }
+            // Nothing to answer: its Rust is kept until the judge can judge
+            // it, and the card says what stands in the way.
+            None if unit.waiting.iter().any(|w| w.not_judged.is_some()) => {
+                let why = unit.waiting.iter().find_map(|w| w.not_judged.as_deref());
+                let again = harness_core::runtime_view::command_line(
+                    &format!("migrate {}", unit.unit.id),
+                    self.config.tool.as_deref(),
+                );
+                Advice {
+                    card: why.map(|w| harness_core::text::safe_line(&w.replace('\n', " "))),
+                    ..advice(
+                        format!(
+                            "its Rust is kept, not judged yet: `i` says what stands in the way; \
+                             once that is done, `{again}` in a terminal judges it, and asks no \
+                             model"
+                        ),
+                        None,
                     )
                 }
             }

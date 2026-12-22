@@ -431,7 +431,7 @@ fn now_of(
     // step is a new test program.
     let done = matches!(st, "verified" | "merged");
     let leaning = r.test_program_leaning.as_ref();
-    if leaning.is_some_and(|l| done || !(l.not_passed_since || l.of_other_inputs)) {
+    if leaning.is_some_and(|l| l.comes_first(done) != crate::ruled_out::First::NewTestProgram) {
         if let Some(words) = r.test_program_words() {
             return Ok(Now::NeedsAttention(words));
         }

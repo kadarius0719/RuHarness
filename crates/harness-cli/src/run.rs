@@ -646,6 +646,17 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             "stale",
             e,
         ),
+        // Said whole: it names what stands in the way and what to do.
+        Some(Error::NotJudged { words, .. }) => {
+            for line in words.lines() {
+                out(report::terminal_safe(line));
+            }
+            Ended::NotMoved(
+                "its Rust could not be judged yet, and is kept: the lines above say what stands \
+                 in the way"
+                    .into(),
+            )
+        }
         Some(Error::Interrupted) => Ended::Stop("stopped".into(), "interrupted", e),
         Some(err) if harness_llm::providers::is_provider_failure(err) => Ended::Stop(
             "stopped: the model provider failed, not the piece (its own words are below); \

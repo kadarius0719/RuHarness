@@ -3671,12 +3671,13 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         {
             return Err(anyhow::anyhow!(m))
         }
-        Err(e @ Error::NotJudged { .. }) => {
-            return Err(anyhow::anyhow!(
-                "{e}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
+        Err(Error::NotJudged { unit, words }) => {
+            let words = format!(
+                "{words}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
                  and no model was asked to repair it. Once that is done, `{resume}` judges it \
                  again, and asks no model for it."
-            ));
+            );
+            return Err(Error::NotJudged { unit, words }.into());
         }
         Err(e) => return Err(e.into()),
     };

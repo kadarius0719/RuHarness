@@ -525,6 +525,7 @@ fn a_piece_that_could_not_be_measured_keeps_its_rust_as_it_is() {
     let ledger = Ledger::new(&app.config.target);
     let mut red = DriverValidation::load(&ledger.driver_validation_path(PIECE)).unwrap();
     red.green = false;
+    (red.inputs.toolchain).push(harness_core::memory_checker::COMPARED_ENTRY.to_string());
     red.mutation = Some(stats(1, 24, vec![]));
     red.store(&ledger.driver_measure_path(PIECE)).unwrap();
     let mut app = app_of_path(&app.config.target);

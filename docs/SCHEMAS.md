@@ -1785,7 +1785,10 @@ and for a live provider from the kept attempt's own traces (same provider and mo
 a failure: when the attempt's `attempt-verdict.json` failed at these two checks alone and says
 the C alone failed or printed otherwise, and the question is unanswered, `migrate` moves it to
 `attempts/<id>/withdrawn/<key>.request.json`, takes the turn out of the record (it is kept in
-`withdrawn`), says so, and goes on. Nothing is deleted.
+`withdrawn`), says so, and goes on. Nothing is deleted. `harness run` says the refusal whole,
+leaves the piece out as not moved and goes on with the next; the cockpit's next step for such a
+piece says that its Rust is kept, and for one whose test program is only to be measured again
+that this comes first and asks no model.
 
 ## Oracle checks added to every `verify` (c-abi-differential)
 

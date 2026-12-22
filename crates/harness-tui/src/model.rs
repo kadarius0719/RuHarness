@@ -11,6 +11,7 @@ use harness_core::facts::Facts;
 use harness_core::features::{FeatureSnapshot, FeaturesNow};
 use harness_core::ledger::Ledger;
 use harness_core::plan::{Plan, Unit};
+use harness_core::ruled_out::First;
 use harness_core::status::{self, UnitReport};
 use harness_core::verdict::Verdict;
 use harness_core::TargetContext;
@@ -625,14 +626,22 @@ impl UnitView {
     /// while its test program judges none (the one rule the commands refuse
     /// by, [`harness_core::status::UnitReport::judges_no_new_rust`]).
     pub fn before_new_rust(&self) -> Option<&'static str> {
+        Some(match self.comes_first()? {
+            First::NewTestProgram => "Make the test program again",
+            First::Measure => "Measure its test program again",
+            First::Person => "see its card (i)",
+        })
+    }
+
+    /// [`Self::before_new_rust`], as the one rule `harness run` goes by too
+    /// ([`harness_core::ruled_out::Leaning::comes_first`]).
+    pub fn comes_first(&self) -> Option<First> {
         self.report.judges_no_new_rust()?;
-        let leaning = self.report.test_program_leaning.as_ref();
-        Some(if !harness_core::allowed::in_rust(&self.unit) {
-            "Make the test program again"
-        } else if leaning.is_none_or(|l| l.measuring_clears()) {
-            "Measure its test program again"
-        } else {
-            "see its card (i)"
+        let in_rust = harness_core::allowed::in_rust(&self.unit);
+        Some(match &self.report.test_program_leaning {
+            Some(l) => l.comes_first(in_rust),
+            // A note that nobody could measure it: only of a piece in Rust.
+            None => First::Measure,
         })
     }
 

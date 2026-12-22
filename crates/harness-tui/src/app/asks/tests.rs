@@ -110,6 +110,18 @@ pub(crate) fn write_test_program(a: &mut App, unit: &str) {
     assert!(a.reload(true));
 }
 
+/// Make the recorded check of `unit`'s test program, in the plain project at
+/// `project`, one that compared what it prints with the memory checker on:
+/// the committed records of a piece in Rust are older than that rule.
+pub(crate) fn test_program_checked_today(project: &std::path::Path, unit: &str) {
+    let path = Ledger::new(project).driver_validation_path(unit);
+    let mut v = harness_core::driver::DriverValidation::load(&path).unwrap();
+    v.inputs
+        .toolchain
+        .push(harness_core::memory_checker::COMPARED_ENTRY.to_string());
+    v.store(&path).unwrap();
+}
+
 /// Give `unit` a generated test program checked before test programs could
 /// make streams — a green validation of today's C, driver and pieces whose
 /// record lacks the stream entry — then make its C read a stream it is
@@ -153,6 +165,7 @@ pub(crate) fn stream_piece_with_old_test_program(a: &mut App, unit: &str) {
                 "sandbox: sandbox-exec",
                 "cflags: -ffp-contract=off",
                 "observable: stdout+stderr",
+                harness_core::memory_checker::COMPARED_ENTRY,
             ]
             .iter()
             .map(|t| (*t).to_string())

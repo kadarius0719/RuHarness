@@ -250,6 +250,31 @@ impl Leaning {
     pub fn measuring_clears(&self) -> bool {
         self.way_out.contains("--measure-again")
     }
+
+    /// What comes first for a piece whose test program does not count, in
+    /// Rust or still C: the one answer of `run` and the cockpit.
+    pub fn comes_first(&self, in_rust: bool) -> First {
+        if !in_rust && (self.not_passed_since || self.of_other_inputs) {
+            First::NewTestProgram
+        } else if self.measuring_clears() {
+            First::Measure
+        } else {
+            First::Person
+        }
+    }
+}
+
+/// What comes first for a piece whose test program does not count today
+/// ([`Leaning::comes_first`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    /// A new test program, which a model writes: only for a piece still C.
+    NewTestProgram,
+    /// The one in place measured again; no model is asked.
+    Measure,
+    /// Something only the person does, which the words say
+    /// ([`Leaning::way_out`]).
+    Person,
 }
 
 /// Whether the test program was measured since on what it is today

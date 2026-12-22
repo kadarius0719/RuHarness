@@ -202,6 +202,20 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     let at = Selection::Attempt("u-cache".into(), id.into());
     assert_eq!(next.at.as_ref(), Some(&at));
     assert!(next.choice);
+    // The judge could say nothing of its answer: kept, never offered to be
+    // dropped, and the card says why.
+    let dir = traces.parent().unwrap().join("attempts").join(id);
+    harness_core::not_judged::keep(&dir, "the C alone\nprints otherwise").unwrap();
+    assert!(app.reload(true));
+    let kept = app.advice(&unit).unwrap();
+    assert_eq!(
+        kept.text,
+        "its Rust is kept, not judged yet: `i` says what stands in the way; once that is done, \
+         `harness migrate u-cache` in a terminal judges it, and asks no model"
+    );
+    assert_eq!(kept.card.as_deref(), Some("the C alone prints otherwise"));
+    std::fs::remove_file(dir.join(harness_core::not_judged::NOT_JUDGED_FILE)).unwrap();
+    assert!(app.reload(true));
     show(
         "an unfinished try: the piece, 80 columns",
         &text(&render(&mut app, 80, 30)),

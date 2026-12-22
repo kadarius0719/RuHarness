@@ -93,6 +93,7 @@ fn a_unit_whose_try_waits_says_so_and_names_its_answer_file() {
     let traces = target.join("migration/units/u-lib/traces");
     std::fs::create_dir_all(&traces).unwrap();
     std::fs::write(traces.join("0badcafe.request.json"), "{}").unwrap();
+    crate::app::asks::tests::test_program_checked_today(&target, "u-lib");
     assert!(app.reload(true));
     assert_eq!(app.files.units[0].state, UnitState::Waiting);
     app.select(Selection::Unit("u-lib".into()));
