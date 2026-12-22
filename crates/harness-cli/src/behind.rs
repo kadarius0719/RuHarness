@@ -1,0 +1,228 @@
+//! The pieces in Rust whose check is not yet made on the program as it
+//! stands: `harness verify --behind` checks them, and `harness run` and
+//! `harness build` say that they are there.
+
+use crate::{
+    allow, cmd_verify, hint, out, piece_of, pieces, pieces_where, require_sandbox, TargetArg,
+};
+use anyhow::Result;
+use harness_core::ledger::Ledger;
+use harness_core::status::{self, UnitReport};
+use harness_core::{hash, Facts, TargetContext, Unit};
+
+/// The pieces in Rust that ask for something, in the plan's order.
+#[derive(Default)]
+pub(crate) struct Behind {
+    /// Those `verify --behind` re-checks ([`status::needs_recheck`], the
+    /// rule the cockpit counts with).
+    pub due: Vec<Due>,
+    /// Those it passes over because the judge would not check them now
+    /// ([`allow::stops_a_check`]): they wait for the person's yes, or for a
+    /// test program that looks at the signals they were allowed. Each with
+    /// why, its own name first, and the command.
+    pub passed_over: Vec<(String, String)>,
+    /// Those it leaves, each with what a person has to do
+    /// ([`UnitReport::needs_a_person`]).
+    pub left: Vec<(String, String)>,
+}
+
+impl Behind {
+    /// Every piece in Rust is checked on the program as it stands, as far as
+    /// a check of its Rust goes.
+    pub fn nothing_to_check(&self) -> bool {
+        self.due.is_empty() && self.passed_over.is_empty()
+    }
+
+    /// The line before the pieces [`Self::passed_over`], for `run` and
+    /// `build`; `None` when there is none.
+    pub fn waits_line(&self) -> Option<String> {
+        (!self.passed_over.is_empty()).then(|| {
+            format!(
+                "{} in Rust cannot be checked again yet:",
+                pieces(self.passed_over.len())
+            )
+        })
+    }
+}
+
+/// A piece to re-check.
+pub(crate) struct Due {
+    /// Its id.
+    pub unit: String,
+    /// Why it is taken ([`UnitReport::recheck_words`]).
+    pub why: String,
+    /// What a re-check of its Rust does not put right: its test program's
+    /// own check does not count ([`UnitReport::test_program_words`]).
+    pub test_program: Option<String>,
+}
+
+/// Read as `state status` reads them. Works without a features file.
+pub(crate) fn read(target: &TargetArg) -> Result<Behind> {
+    let found = std::cell::RefCell::new(Behind::default());
+    let ctx = target.load()?;
+    let ledger = Ledger::of(&ctx);
+    let facts = crate::load_facts(&ctx, &ledger)?;
+    pieces_where(target, |ledger, unit, report: &UnitReport| {
+        let due = status::needs_recheck(ledger, unit, report);
+        let needs = report.needs_a_person(ctx.tool.as_deref());
+        if !due && needs.is_empty() {
+            return false;
+        }
+        let mut found = found.borrow_mut();
+        if let Some(why) = allow::stops_a_check(&ctx, ledger, &facts, unit) {
+            let more = beside(&ctx, &facts, unit, report, needs);
+            found.passed_over.push((unit.id.clone(), why + &more));
+        } else if due {
+            found.due.push(Due {
+                unit: unit.id.clone(),
+                why: report.recheck_words(),
+                test_program: report.test_program_words(),
+            });
+        } else {
+            found.left.push((unit.id.clone(), needs.join("; ")));
+        }
+        due
+    })?;
+    Ok(found.into_inner())
+}
+
+/// What a piece passed over waits for beside the yes, so that the yes alone
+/// is not expected to do. `needs`: [`UnitReport::needs_a_person`].
+fn beside(
+    ctx: &TargetContext,
+    facts: &Facts,
+    unit: &Unit,
+    report: &UnitReport,
+    mut needs: Vec<String>,
+) -> String {
+    let now = hash::file_set_hash_on_disk(&ctx.root, &facts.include_closure(&unit.files));
+    if now.is_ok_and(|now| now != unit.source_hash) {
+        return format!(
+            ". Its C changed since it was planned too: run `{}`, then `{}`, before its next check",
+            hint(ctx, "scan"),
+            hint(ctx, "plan")
+        );
+    }
+    if report.test_program_before_signals {
+        // That is what the piece is passed over for: said already.
+        let said = report.test_program_words();
+        needs.retain(|n| Some(n) != said.as_ref());
+    }
+    match needs.is_empty() {
+        true => String::new(),
+        false => format!(". It needs this too: {}", needs.join("; ")),
+    }
+}
+
+/// `harness verify --behind`: [`cmd_verify`] on each piece due, one after
+/// the other, each preceded by its "(1 of 3)" line and why it is taken; it
+/// stops at the first that does not end green, with that verify's own exit
+/// (or error). What a re-check does not put right is said, with the way
+/// out: after its piece, and at the end for the pieces passed over or not
+/// taken. While there is any of those it exits 1: nobody may take such a
+/// run for one that left nothing to do.
+pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
+    require_sandbox(allow_unsandboxed, "harness verify")?;
+    let Behind {
+        due,
+        passed_over,
+        left,
+    } = read(&target)?;
+    // Named at the end, whichever way the others end.
+    let say_the_rest = || {
+        for (_, why) in &passed_over {
+            out(format!("verify: passed over: {why}"));
+        }
+        say_left(&left);
+    };
+    let n = due.len();
+    if n == 0 && passed_over.is_empty() && left.is_empty() {
+        out(
+            "verify: every piece in Rust is checked on the program as it stands — nothing to do"
+                .to_string(),
+        );
+        return Ok(0);
+    }
+    if n == 0 && passed_over.is_empty() {
+        out("verify: no piece in Rust is waiting for a re-check alone".to_string());
+    }
+    let mut still_needs = false;
+    for (i, piece) in due.iter().enumerate() {
+        let unit = &piece.unit;
+        out(piece_of(unit, i, n));
+        out(format!("verify: taken because {}", piece.why));
+        let ended = cmd_verify(unit.clone(), target.clone(), allow_unsandboxed);
+        if !matches!(ended, Ok(0)) {
+            let more = n - i - 1;
+            out(if more == 0 {
+                format!("verify: stopped at {unit} — it was the last piece to re-check")
+            } else {
+                format!(
+                    "verify: stopped at {unit} — {} not re-checked",
+                    pieces(more)
+                )
+            });
+            say_the_rest();
+            return ended;
+        }
+        if let Some(words) = &piece.test_program {
+            still_needs = true;
+            out(format!("verify: {unit} still needs this: {words}"));
+        }
+    }
+    if n > 0 {
+        out(format!(
+            "verify: {} re-checked on the program as it stands — {}",
+            pieces(n),
+            if n == 1 { "green" } else { "all green" }
+        ));
+    }
+    say_the_rest();
+    if !passed_over.is_empty() {
+        out(format!(
+            "verify: {} not checked{}: each line above says what it waits for",
+            pieces(passed_over.len()),
+            if n == 0 {
+                " on the program as it stands"
+            } else {
+                ""
+            }
+        ));
+    }
+    let clean = passed_over.is_empty() && left.is_empty() && !still_needs;
+    Ok(u8::from(!clean))
+}
+
+/// Name each piece no re-check was made of, and what it needs first.
+fn say_left(left: &[(String, String)]) {
+    if left.is_empty() {
+        return;
+    }
+    out(format!(
+        "verify: {} in Rust {} something else first:",
+        pieces(left.len()),
+        if left.len() == 1 { "needs" } else { "need" }
+    ));
+    for (unit, needs) in left {
+        out(format!("verify:   {unit} — {needs}"));
+    }
+}
+
+/// A piece in Rust that needs attention, in the event of a command that
+/// goes ahead all the same (`build`, `export`).
+#[derive(serde::Serialize)]
+pub(crate) struct Attention<'a> {
+    /// The piece's unit id.
+    unit: &'a str,
+    /// Why, and the command that clears it.
+    words: &'a str,
+}
+
+impl Attention<'_> {
+    /// Each `(piece, words)` of `pieces`.
+    pub(crate) fn of(pieces: &[(String, String)]) -> Vec<Attention<'_>> {
+        (pieces.iter())
+            .map(|(unit, words)| Attention { unit, words })
+            .collect()
+    }
+}

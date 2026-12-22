@@ -335,6 +335,246 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
         written.stdout
     );
     assert!(folder.join(".ruharness-export").is_file());
+
+    a_finished_program_says_which_pieces_still_ask_for_something(root);
+}
+
+/// The status line of `unit` in `root`.
+fn status_line(root: &Path, unit: &str) -> String {
+    let r = harness_in(root, &["state", "status"]);
+    (r.stdout.lines())
+        .find(|l| l.starts_with(&format!("status: {unit} [")))
+        .unwrap_or_else(|| panic!("{}{}", r.stdout, r.stderr))
+        .to_string()
+}
+
+/// The lines of `stdout` that start with `verify:`, those of the check
+/// itself and of its time left out.
+fn verify_lines(stdout: &str) -> Vec<&str> {
+    let kept = |l: &&str| {
+        l.starts_with("verify: ")
+            && ![
+                "verify: check ",
+                "verify: took ",
+                "verify: [",
+                "verify: wrote ",
+            ]
+            .iter()
+            .any(|p| l.starts_with(p))
+    };
+    stdout.lines().filter(kept).collect()
+}
+
+/// `root` is all in Rust and accepted; then what a check rests on changes,
+/// piece by piece: no command calls the program done, each says which piece
+/// asks for what, in the words of `state status`, with the way out.
+fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
+    let edit = |rel: &str, from: &str, to: &str| {
+        let path = root.join(rel);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{rel}: {from}\n{text}");
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+    };
+    let ok = |args: &[&str]| {
+        let r = harness_in(root, args);
+        assert_eq!(r.code, 0, "{args:?}\n{}{}", r.stdout, r.stderr);
+        r.stdout
+    };
+    // A re-check that leaves something to do never ends as a clean one.
+    let left = |args: &[&str]| {
+        let r = harness_in(root, args);
+        assert_eq!(r.code, 1, "{args:?}\n{}{}", r.stdout, r.stderr);
+        r.stdout
+    };
+
+    // Its test program replaced by one that passes: its Rust was never
+    // checked with it.
+    edit(
+        "migration/units/u-mix/driver.c",
+        "int main(",
+        "/* new */ int main(",
+    );
+    ok(&["gen-driver", "u-mix", "--measure-again"]);
+    let waits = "run: 1 piece in Rust is not yet checked on the program as it stands: `harness \
+                 verify --behind` checks it";
+    let why = "run:   u-mix — its test program was replaced since it was last checked";
+    let list = run(root, &["--list"]);
+    assert_eq!(list.code, 0, "{}{}", list.stdout, list.stderr);
+    assert_eq!(
+        run_lines(&list.stdout),
+        [
+            "run: nothing to move now",
+            waits,
+            why,
+            "run: nothing was run (--list)"
+        ]
+    );
+    let all = run(root, &[]);
+    assert_eq!(all.code, 0, "{}{}", all.stdout, all.stderr);
+    let lines = run_lines(&all.stdout);
+    assert_eq!(
+        lines[..3],
+        ["run: every piece is in Rust — nothing to move", waits, why]
+    );
+    assert_eq!(
+        lines.last().unwrap(),
+        "run: re-check first, then the program can be written: `harness verify --behind`, then \
+         this command again"
+    );
+    assert!(!all.stdout.contains("accepted"), "{}", all.stdout);
+
+    // The C of another changed and was planned again: its re-check says
+    // that its test program's own check waits, and with which command.
+    edit("src/twist.c", "\n", "\n/* changed */\n");
+    ok(&["scan"]);
+    ok(&["plan"]);
+    let needs = "its test program is out of date: it was checked on other C than the piece has \
+                 now; measure it again: `harness gen-driver u-twist --measure-again`";
+    let built = TempDir::new("run-build");
+    let to = built.path().join("both");
+    let said = ok(&["build", "--to", to.to_str().unwrap()]);
+    assert!(
+        said.contains(&format!("build: u-twist: {needs}\n")),
+        "{said}"
+    );
+    let out = left(&["verify", "--behind"]);
+    let lines = verify_lines(&out);
+    assert!(
+        lines.contains(&"verify: taken because its C changed since it was last checked"),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&format!("verify: u-twist still needs this: {needs}").as_str()),
+        "{lines:#?}"
+    );
+    // Asked again, it does not say that there is nothing to do.
+    let out = left(&["verify", "--behind"]);
+    assert_eq!(
+        verify_lines(&out),
+        [
+            "verify: no piece in Rust is waiting for a re-check alone",
+            "verify: 1 piece in Rust needs something else first:",
+            &format!("verify:   u-twist — {needs}"),
+        ]
+    );
+    let line = status_line(root, "u-twist");
+    assert!(
+        line.contains(
+            "test-program=out-of-date(it was checked on other C than the piece has now; "
+        ),
+        "{line}"
+    );
+    // Nothing is behind now, so the program can be written: that check is
+    // said, and noted for whoever reads the folder.
+    let to = built.path().join("handed-over");
+    let said = ok(&["export", "--name", "demo", "--to", to.to_str().unwrap()]);
+    assert!(
+        said.contains(&format!("export: u-twist: {needs}\n")),
+        "{said}"
+    );
+    let readme = std::fs::read_to_string(to.join("README.md")).unwrap();
+    assert!(
+        readme.contains(
+            "/`: how well its test program catches mistakes is not known today: it was checked \
+             on other C than the piece has now\n"
+        ),
+        "{readme}"
+    );
+    ok(&["gen-driver", "u-twist", "--measure-again"]);
+    assert_eq!(
+        verify_lines(&ok(&["verify", "--behind"])),
+        ["verify: every piece in Rust is checked on the program as it stands — nothing to do"]
+    );
+
+    // Its Rust edited, or its test program gone: for a person to put right,
+    // said the same everywhere.
+    let lib = std::fs::read_dir(root.join("migration/units/u-mix"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("src/lib.rs"))
+        .find(|p| p.is_file())
+        .expect("its Rust");
+    let rust = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, format!("{rust}// edited\n")).unwrap();
+    let edited = "the plan calls it verified, but its Rust is not the Rust that was checked; put \
+                  that Rust back (git), or `harness verify u-mix` checks this one";
+    let gone = "the plan calls it verified, but its test program is no longer there; put its \
+                driver.c back (git), or `harness gen-driver u-fold` asks for a new one";
+    let driver = root.join("migration/units/u-fold/driver.c");
+    let was = std::fs::read(&driver).unwrap();
+    std::fs::rename(&driver, driver.with_extension("away")).unwrap();
+    // `main` is checked with that Rust, so it is taken first; the two are
+    // said after it too.
+    let first = left(&["verify", "--behind"]);
+    assert!(
+        verify_lines(&first).ends_with(&[
+            "verify: 1 piece re-checked on the program as it stands — green",
+            "verify: 2 pieces in Rust need something else first:",
+            &format!("verify:   u-mix — {edited}"),
+            &format!("verify:   u-fold — {gone}"),
+        ]),
+        "{first}"
+    );
+    assert_eq!(
+        verify_lines(&left(&["verify", "--behind"])),
+        [
+            "verify: no piece in Rust is waiting for a re-check alone",
+            "verify: 2 pieces in Rust need something else first:",
+            &format!("verify:   u-mix — {edited}"),
+            &format!("verify:   u-fold — {gone}"),
+        ]
+    );
+    let list = run(root, &["--list"]).stdout;
+    for (unit, words) in [("u-mix", edited), ("u-fold", gone)] {
+        assert!(status_line(root, unit).ends_with(words), "{unit}");
+        assert!(
+            list.contains(&format!(
+                "run: left out: {unit} — needs attention first: {words}\n"
+            )),
+            "{list}"
+        );
+    }
+    std::fs::write(&driver, was).unwrap();
+}
+
+/// A piece asked for its test program that has none yet is never told to
+/// put one back: what became of the tries, and the command that goes on.
+#[test]
+fn a_piece_whose_test_program_was_never_accepted_is_told_to_make_one() {
+    let dir = TempDir::new("run-never");
+    let root = dir.path();
+    lay_out(root);
+    assert!(waits(&run(root, &[])));
+    let migrate = || {
+        let r = harness_in(
+            root,
+            &["migrate", "u-mix", "--provider=external", "--model=m"],
+        );
+        assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+        r.stderr
+    };
+    let said = migrate();
+    assert!(
+        said.contains(
+            "piece `u-mix` has no test program yet (one was asked for and waits for its answer), \
+             so nothing can check its Rust; make one first: `harness gen-driver u-mix --provider \
+             <name> --model <model>`"
+        ) && !said.contains("no longer there"),
+        "{said}"
+    );
+    // The try ended, and was not accepted.
+    let tries = root.join("migration/units/u-mix/driver-attempts");
+    let record = std::fs::read_dir(&tries)
+        .unwrap()
+        .map(|e| e.unwrap().path().join("attempt.json"))
+        .find(|p| p.is_file())
+        .expect("a try");
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, text.replace("\"in-progress\"", "\"red\"")).unwrap();
+    let said = migrate();
+    assert!(
+        said.contains("(none of the tries at one was accepted)") && said.contains(" --retry`"),
+        "{said}"
+    );
 }
 
 /// The judge says no to `mix` (its Rust is wrong every time): it is not

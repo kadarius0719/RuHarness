@@ -428,11 +428,10 @@ fn now_of(
     // step is a new test program.
     let done = matches!(st, "verified" | "merged");
     let leaning = r.test_program_leaning.as_ref();
-    let measure_first = |l: &crate::ruled_out::Leaning| {
-        Now::NeedsAttention(format!("its test program is out of date: {}", l.words()))
-    };
-    if let Some(l) = leaning.filter(|l| done || !(l.not_passed_since || l.of_other_inputs)) {
-        return Ok(measure_first(l));
+    if leaning.is_some_and(|l| done || !(l.not_passed_since || l.of_other_inputs)) {
+        if let Some(words) = r.test_program_words() {
+            return Ok(Now::NeedsAttention(words));
+        }
     }
     if present && r.made_elsewhere {
         return Ok(Now::NeedsAttention(format!(
@@ -440,6 +439,10 @@ fn now_of(
             cmd(&format!("verify {id}"))
         )));
     }
+    // The words of `state status`.
+    let disagreement = r
+        .disagreement(ctx.tool.as_deref())
+        .map(|(said, to_do)| format!("{said}; {to_do}"));
     let records = attempts::load_unit_attempts(ledger, id)?;
     if let Some(digest) = attempts::unit_crate_digest(ledger, unit)? {
         let recorded = records
@@ -450,23 +453,26 @@ fn now_of(
                 .is_ok_and(|v| !v.inputs.rust_crate.is_empty())
             && !r.verdict.stale.iter().any(|s| s == "rust-crate");
         if !recorded && !judged {
-            return Ok(Now::NeedsAttention(
-                "its Rust folder holds code no try of the harness made".into(),
-            ));
+            // Of a piece already accepted, `state status` says more: what
+            // changed, and the way out.
+            return Ok(Now::NeedsAttention(match disagreement.filter(|_| done) {
+                Some(words) => words,
+                None => "its Rust folder holds code no try of the harness made".into(),
+            }));
         }
     }
     if present && !r.verdict.stale.is_empty() {
         if done && r.verdict.green == Some(true) && r.a_quiet_recheck_is_due() {
             return Ok(Now::InRust);
         }
-        return Ok(Now::NeedsAttention(format!(
-            "its last check is out of date: {} checks it again",
-            cmd(&format!("verify {id}"))
-        )));
     }
-    if r.contradiction {
+    if let Some(words) = disagreement {
+        return Ok(Now::NeedsAttention(words));
+    }
+    if present && !r.verdict.stale.is_empty() {
         return Ok(Now::NeedsAttention(format!(
-            "its records disagree: {} checks it again",
+            "{}: `{}` checks it again",
+            r.stale_in_words(),
             cmd(&format!("verify {id}"))
         )));
     }
@@ -549,8 +555,8 @@ fn now_of(
     }
     // A green try judged by such a test program cannot be accepted, and a
     // new test program would throw it away: the person says which.
-    if let Some(l) = leaning.filter(|_| green.is_some()) {
-        return Ok(measure_first(l));
+    if let Some(words) = r.test_program_words().filter(|_| green.is_some()) {
+        return Ok(Now::NeedsAttention(words));
     }
     if let Some(a) = green {
         return Ok(Now::GreenWaits(a.id.clone()));

@@ -271,7 +271,7 @@ From then on, every Re-check (and every translation) runs each scenario on the C
 `harness state status` is the "where am I?" command. It checks every record in the ledger against the files and prints one line per unit, such as `u-checksum [verified] plan=fresh verdict=green (fresh)`:
 
 - `[verified]`, `[pending]`, `[in-progress]` is the unit's status in the plan.
-- **Fresh** means a record still matches the files it was made from. **Stale** is the opposite: something changed after the record was made, and the line says `STALE: …` and names what. `plan=fresh` means the C has not changed since planning; `verdict=green (fresh)` means the last verdict is GREEN and still matches today's C, driver and Rust.
+- **Fresh** means a record still matches the files it was made from. **Out of date** is the opposite: something changed after the record was made, and the line says `out of date: …` with what changed, in words. `plan=fresh` means the C has not changed since planning; `verdict=green (fresh)` means the last verdict is GREEN and still matches today's C, driver and Rust.
 - `made-elsewhere` marks a verdict that came with an adopted folder (section 3) until the judge runs it here.
 - The `attempts` line lists every attempt, how it was answered and how it ended.
 

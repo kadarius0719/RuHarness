@@ -204,6 +204,24 @@ fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String
         .collect()
 }
 
+/// Say which pieces in Rust are not yet checked on the program as it
+/// stands, why, and the one command that checks them all; and, apart, those
+/// that command would pass over, each with what it waits for.
+fn say_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
+    for line in harness_core::build_to::recheck_lines(0, behind.due.len(), tool) {
+        out(format!("run: {line}"));
+    }
+    for piece in &behind.due {
+        out(format!("run:   {} — {}", piece.unit, piece.why));
+    }
+    if let Some(line) = behind.waits_line() {
+        out(format!("run: {line}"));
+    }
+    for (_, why) in &behind.passed_over {
+        out(format!("run:   {why}"));
+    }
+}
+
 /// What a taken piece will go through, for `--list`. `why`: why its test
 /// program in place is out of date ([`harness_core::test_program::check`]).
 fn list_words(t: &Taken, why: Option<&str>) -> String {
@@ -266,25 +284,37 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         for line in left_out_lines(&ctx, &rp.left_out) {
             out(line);
         }
-        if n == 0 && rp.left_out.is_empty() {
-            out("run: every piece is in Rust and accepted".into());
+        if n == 0 {
+            let behind = crate::behind::read(&args.target)?;
+            if !behind.nothing_to_check() {
+                say_behind(tool, &behind);
+            } else if rp.left_out.is_empty() {
+                out("run: every piece is in Rust and accepted".into());
+            }
         }
         out("run: nothing was run (--list)".into());
         return Ok(0);
     }
     crate::require_sandbox(args.allow_unsandboxed, "harness run")?;
     if n == 0 {
+        let behind = crate::behind::read(&args.target)?;
         if rp.left_out.is_empty() {
-            out("run: every piece is in Rust and accepted — nothing to move".into());
+            out(if behind.nothing_to_check() {
+                "run: every piece is in Rust and accepted — nothing to move".into()
+            } else {
+                "run: every piece is in Rust — nothing to move".into()
+            });
+            say_behind(tool, &behind);
             if !args.then_finish {
                 return Ok(0);
             }
-            return finish(&ctx, &ledger, &args);
+            return finish(&ctx, &ledger, &args, &behind);
         }
         out("run: nothing to move now".into());
         for line in left_out_lines(&ctx, &rp.left_out) {
             out(line);
         }
+        say_behind(tool, &behind);
         report::event(&EndEvent {
             k: "run-end",
             moved: &[],
@@ -431,10 +461,14 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let (ctx, ledger, plan, facts) = read(&args.target)?;
     let after = plan_run::plan_run(&plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?, true);
     if after.taken.is_empty() && after.left_out.is_empty() {
+        // The pieces moved now may have changed what an earlier one was
+        // checked with.
+        let behind = crate::behind::read(&args.target)?;
+        say_behind(ctx.tool.as_deref(), &behind);
         if !args.then_finish {
             return Ok(0);
         }
-        return finish(&ctx, &ledger, &args);
+        return finish(&ctx, &ledger, &args, &behind);
     } else {
         for id in &not_moved {
             if let Some(line) = needs_line(&ctx, &after, id) {
@@ -454,7 +488,14 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
 /// date and agrees), then, when a folder was given or an earlier export is
 /// on record, the program written by `harness export`; else the command
 /// that writes it. A difference ends it with the check's own lines and 10.
-fn finish(ctx: &TargetContext, ledger: &Ledger, args: &RunArgs) -> Result<u8> {
+/// While pieces are `behind`, the program is not written:
+/// the export would refuse.
+fn finish(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    args: &RunArgs,
+    behind: &crate::behind::Behind,
+) -> Result<u8> {
     use harness_core::inputs_check as ic;
     let report = ic::load(ledger);
     let agrees_now = report.as_ref().is_some_and(|r| r.agrees())
@@ -472,6 +513,21 @@ fn finish(ctx: &TargetContext, ledger: &Ledger, args: &RunArgs) -> Result<u8> {
             );
             return Ok(code);
         }
+    }
+    if !behind.due.is_empty() {
+        out(format!(
+            "run: re-check first, then the program can be written: `{}`, then this command again",
+            crate::hint(ctx, "verify --behind")
+        ));
+        return Ok(0);
+    }
+    if !behind.passed_over.is_empty() {
+        out(
+            "run: the program can be written once each piece above is checked: its line says \
+             what it waits for"
+                .into(),
+        );
+        return Ok(0);
     }
     if args.to.is_none() && harness_core::export::load_record(ledger).is_none() {
         let name = args

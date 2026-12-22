@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod allow;
+mod behind;
 mod bench;
 mod build;
 mod demo;
@@ -1198,7 +1199,7 @@ fn run(cmd: Cmd) -> Result<u8> {
             made_elsewhere: false,
             target,
             allow_unsandboxed,
-        } => cmd_verify_behind(target, allow_unsandboxed),
+        } => behind::cmd_verify_behind(target, allow_unsandboxed),
         Cmd::Verify {
             unit: None,
             behind: false,
@@ -2051,60 +2052,6 @@ fn pieces(n: usize) -> String {
     format!("{n} piece{}", if n == 1 { "" } else { "s" })
 }
 
-/// The pieces `verify --behind` re-checks, in plan order: each one
-/// [`harness_core::status::needs_recheck`] picks — every piece in Rust whose
-/// check is not yet made on the program as it stands (your features not yet
-/// checked on it, or its test program, its C, how it is built or a piece it
-/// is checked with changed since), the rule the cockpit counts with — each
-/// with why it is taken. Works without a features file.
-///
-/// Second: why each of them the judge would not check now is passed over
-/// ([`allow::stops_a_check`]), with its way out.
-type Behind = (Vec<(String, String)>, Vec<String>);
-
-/// See [`Behind`].
-fn behind_units(target: &TargetArg) -> Result<Behind> {
-    let taken = std::cell::RefCell::new(Vec::new());
-    let (ctx, _) = pieces_where(target, |ledger, unit, report| {
-        let due = harness_core::status::needs_recheck(ledger, unit, report);
-        if due {
-            (taken.borrow_mut()).push((unit.id.clone(), report.recheck_words()));
-        }
-        due
-    })?;
-    let picked = taken.into_inner();
-    if picked.is_empty() {
-        return Ok((picked, Vec::new()));
-    }
-    let ledger = Ledger::of(&ctx);
-    let plan_doc = Plan::load(&ledger.plan_path())?;
-    let facts = crate::load_facts(&ctx, &ledger)?;
-    let mut checked = Vec::new();
-    let mut passed_over = Vec::new();
-    for (id, taken_because) in picked {
-        let unit = plan_doc.unit(&id)?;
-        match allow::stops_a_check(&ctx, &ledger, &facts, unit) {
-            Some(mut why) => {
-                // What waits behind the yes, so that the yes alone is not
-                // expected to do.
-                let closure = facts.include_closure(&unit.files);
-                let now = harness_core::hash::file_set_hash_on_disk(&ctx.root, &closure);
-                if now.is_ok_and(|now| now != unit.source_hash) {
-                    why.push_str(&format!(
-                        ". Its C changed since it was planned too: run `{}`, then `{}`, before \
-                         its next check",
-                        hint(&ctx, "scan"),
-                        hint(&ctx, "plan")
-                    ));
-                }
-                passed_over.push(why);
-            }
-            None => checked.push((id, taken_because)),
-        }
-    }
-    Ok((checked, passed_over))
-}
-
 /// The pieces `pick` takes, in plan order, read as `state status` reads
 /// them ([`harness_core::status::unit_report`]), with the target they were
 /// read in: what `verify --behind` and `verify --made-elsewhere` share.
@@ -2146,70 +2093,6 @@ fn pieces_where(
 /// 3)`.
 fn piece_of(unit: &str, i: usize, n: usize) -> String {
     format!("verify: {unit} ({} of {n})", i + 1)
-}
-
-/// `harness verify --behind`: [`cmd_verify`] on each piece
-/// [`behind_units`] picks, one after the other, each preceded by its
-/// "(1 of 3)" line and why it is taken; it stops at the first that does not end green, with
-/// that verify's own exit (or error).
-fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
-    require_sandbox(allow_unsandboxed, "harness verify")?;
-    let (picked, passed_over) = behind_units(&target)?;
-    // Named at the end, whichever way the others end.
-    let not_checked = || {
-        for why in &passed_over {
-            out(format!("verify: passed over: {why}"));
-        }
-    };
-    let n = picked.len();
-    if n == 0 && !passed_over.is_empty() {
-        not_checked();
-        out(format!(
-            "verify: {} not checked on the program as it stands: each line above says what it \
-             waits for",
-            pieces(passed_over.len())
-        ));
-        return Ok(1);
-    }
-    if n == 0 {
-        out(
-            "verify: every piece in Rust is checked on the program as it stands — nothing to do"
-                .to_string(),
-        );
-        return Ok(0);
-    }
-    for (i, (unit, why)) in picked.iter().enumerate() {
-        out(piece_of(unit, i, n));
-        out(format!("verify: taken because {why}"));
-        let ended = cmd_verify(unit.clone(), target.clone(), allow_unsandboxed);
-        if !matches!(ended, Ok(0)) {
-            let left = n - i - 1;
-            out(if left == 0 {
-                format!("verify: stopped at {unit} — it was the last piece to re-check")
-            } else {
-                format!(
-                    "verify: stopped at {unit} — {} not re-checked",
-                    pieces(left)
-                )
-            });
-            not_checked();
-            return ended;
-        }
-    }
-    out(format!(
-        "verify: {} re-checked on the program as it stands — {}",
-        pieces(n),
-        if n == 1 { "green" } else { "all green" }
-    ));
-    if passed_over.is_empty() {
-        return Ok(0);
-    }
-    not_checked();
-    out(format!(
-        "verify: {} not checked: each line above says what it waits for",
-        pieces(passed_over.len())
-    ));
-    Ok(1)
 }
 
 /// The one line `verify --made-elsewhere` says when nothing came checked

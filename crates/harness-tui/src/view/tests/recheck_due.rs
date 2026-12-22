@@ -235,3 +235,34 @@ fn a_piece_that_waits_for_a_yes_is_passed_over() {
     let next = app.next_step().expect("a Next step");
     assert_ne!(next.action, Some(Action::Act(Act::RecheckBehind)));
 }
+
+/// Why a last check is out of date is said in the words every command uses,
+/// whatever the reason: never the record's own name for it.
+#[test]
+fn every_reason_a_check_is_out_of_date_is_said_in_words() {
+    let id = "u001-katajainen";
+    let mut app =
+        crate::app::tests::app_of_without_features("targets/zopfli", "recheck-due-reasons");
+    app.select(Selection::Unit(id.into()));
+    let at = (app.snapshot.units.iter())
+        .position(|u| u.unit.id == id)
+        .unwrap();
+    for reason in [
+        "driver",
+        "driver-missing",
+        "rust-crate",
+        "exports",
+        "configuration",
+        "dependencies",
+        harness_core::status::ONE_RUN,
+    ] {
+        app.snapshot.units[at].report.verdict.stale = vec![reason.into()];
+        let screen = text(&render(&mut app, 240, 40));
+        let words = harness_core::status::stale_words(reason);
+        assert!(!words.contains(reason), "{reason}: {words}");
+        assert!(
+            screen.contains(&format!("green, but out of date ({words}) — re-check")),
+            "{reason}: {screen}"
+        );
+    }
+}

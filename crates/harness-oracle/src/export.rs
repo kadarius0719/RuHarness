@@ -115,6 +115,11 @@ pub struct Exported {
     pub worth_knowing: usize,
     /// The sample checks it passed.
     pub checks: Vec<Check>,
+    /// The pieces whose test program's own check does not count today
+    /// (`(piece, words)`,
+    /// [`harness_core::status::UnitReport::test_program_words`]): said, and
+    /// noted in the README, never a refusal.
+    pub attention: Vec<(String, String)>,
 }
 
 /// Export the program of `target` as `request` asks; see the module. Every
@@ -191,7 +196,10 @@ fn export_inner(
 
     // 2. Nothing behind.
     let facts = load_facts(target)?;
-    let behind = behind(target, &facts, &plan)?;
+    let Standing {
+        behind,
+        test_programs,
+    } = standing(target, &facts, &plan)?;
     if !behind.is_empty() {
         let shown: Vec<&str> = behind
             .iter()
@@ -271,6 +279,7 @@ fn export_inner(
         pieces: &pieces,
         name: &name,
         licences: &licences,
+        test_programs: &test_programs,
     })? {
         Ok(assembled) => assembled,
         Err(words) => return Ok(ExportOutcome::Refused(words)),
@@ -433,7 +442,28 @@ fn export_inner(
         replaced,
         checks,
         worth_knowing: assembled.worth_knowing,
+        attention: (test_programs.into_iter())
+            .map(|t| (t.unit, t.words))
+            .collect(),
     })))
+}
+
+/// How the pieces stand before they are handed over ([`standing`]).
+struct Standing {
+    /// The pieces that are behind, in the plan's order.
+    behind: Vec<String>,
+    /// Those whose test program's own check does not count.
+    test_programs: Vec<TestProgram>,
+}
+
+/// A piece whose test program's own check does not count today.
+struct TestProgram {
+    /// The piece.
+    unit: String,
+    /// Why, alone: for a reader who may not have this harness.
+    why: String,
+    /// Why, and the command that clears it.
+    words: String,
 }
 
 /// The pieces of the plan that are behind, in the plan's order: each one
@@ -442,11 +472,16 @@ fn export_inner(
 /// the staleness `state status` reads), whose status contradicts its
 /// verdict, or that `harness verify --behind` would re-check
 /// ([`harness_core::status::needs_recheck`]).
-fn behind(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Vec<String>, Error> {
+///
+/// Beside them, the pieces whose test program's own check does not count.
+fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standing, Error> {
     let ledger = Ledger::of(target);
     let now =
         harness_core::features::FeaturesNow::compute(target, facts, &FeatureSnapshot::load(target));
-    let mut out = Vec::new();
+    let mut out = Standing {
+        behind: Vec::new(),
+        test_programs: Vec::new(),
+    };
     // One look-up of the plan for every piece (each digest hashed once).
     let lookup = harness_core::deps::Lookup::new(plan);
     for unit in lookup.execution_order()? {
@@ -463,7 +498,16 @@ fn behind(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Vec<Stri
             || !report.verdict.stale.is_empty()
             || harness_core::status::needs_recheck(&ledger, unit, &report);
         if behind {
-            out.push(unit.id.clone());
+            out.behind.push(unit.id.clone());
+        }
+        if let (Some(leaning), Some(words)) =
+            (&report.test_program_leaning, report.test_program_words())
+        {
+            out.test_programs.push(TestProgram {
+                unit: unit.id.clone(),
+                why: leaning.why.clone(),
+                words,
+            });
         }
     }
     Ok(out)
@@ -597,6 +641,8 @@ struct Assembly<'a> {
     name: &'a str,
     /// The licence files, by name.
     licences: &'a [(String, Vec<u8>)],
+    /// The pieces whose test program's own check does not count.
+    test_programs: &'a [TestProgram],
 }
 
 /// The export's files and what the marker records of its crates.
@@ -703,6 +749,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
 
     // Every other piece.
     let mut record_pieces = Vec::new();
+    let mut test_programs = Vec::new();
     let mut marker_pieces = Vec::new();
     let mut readme_pieces = Vec::new();
     for piece in a.pieces {
@@ -781,6 +828,9 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             unit: piece.unit.clone(),
             digest: core_program::crate_digest_of(unit, &dir)?,
         });
+        for t in a.test_programs.iter().filter(|t| t.unit == piece.unit) {
+            test_programs.push((folder.clone(), t.why.clone()));
+        }
         readme_pieces.push(ReadmePiece {
             folder,
             files: a
@@ -826,6 +876,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         scenarios,
         real_inputs,
         worth_knowing,
+        test_programs,
         licence_files: a.licences.iter().map(|(f, _)| f.clone()).collect(),
     });
     files.push((ex::README_FILE.to_string(), readme.into_bytes()));

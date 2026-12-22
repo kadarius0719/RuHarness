@@ -109,7 +109,11 @@ pub(crate) fn cmd_export(
                 pieces: done.pieces,
                 files: &done.files,
                 replaced: done.replaced,
+                attention: crate::behind::Attention::of(&done.attention),
             });
+            for (unit, words) in &done.attention {
+                out(format!("export: {unit}: {words}"));
+            }
             if done.worth_knowing > 0 {
                 out(format!(
                     "export: {} worth knowing (what the checks cannot see); the README \
@@ -195,4 +199,7 @@ struct WrittenEvent<'a> {
     files: &'a [String],
     /// How many files of an earlier export were removed first.
     replaced: usize,
+    /// Pieces whose test program's own check does not count today.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attention: Vec<crate::behind::Attention<'a>>,
 }

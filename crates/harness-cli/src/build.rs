@@ -31,8 +31,22 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
     let in_rust = |id: &str| built.in_rust.iter().any(|u| u == id);
     let (_, elsewhere) = crate::pieces_where(&target, |_, _, r| r.made_elsewhere)?;
     let (_, behind) = crate::pieces_where(&target, harness_core::status::needs_recheck)?;
+    // Whose test program's own check does not count: said, never a refusal.
+    let attention = std::cell::RefCell::new(Vec::new());
+    crate::pieces_where(&target, |_, unit, r| {
+        if let Some(words) = r.test_program_words().filter(|_| in_rust(&unit.id)) {
+            attention.borrow_mut().push((unit.id.clone(), words));
+        }
+        false
+    })?;
+    let attention = attention.into_inner();
     let elsewhere: Vec<String> = elsewhere.into_iter().filter(|u| in_rust(u)).collect();
     let behind: Vec<String> = behind.into_iter().filter(|u| in_rust(u)).collect();
+    // Those no re-check is made of now, with what each waits for instead.
+    let mut waiting = crate::behind::read(&target)?;
+    waiting.passed_over.retain(|(unit, _)| in_rust(unit));
+    let waits = |id: &str| waiting.passed_over.iter().any(|(unit, _)| unit == id);
+    let to_check = behind.iter().filter(|u| !waits(u)).count();
 
     if built.replaced > 0 {
         out(format!(
@@ -75,8 +89,17 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
             out(format!("    {:>2}. {file}  ({unit})", i + 1));
         }
     }
-    for line in bt::recheck_lines(elsewhere.len(), behind.len(), ctx.tool.as_deref()) {
+    for line in bt::recheck_lines(elsewhere.len(), to_check, ctx.tool.as_deref()) {
         out(format!("build: {line}"));
+    }
+    if let Some(line) = waiting.waits_line() {
+        out(format!("build: {line}"));
+    }
+    for (_, why) in &waiting.passed_over {
+        out(format!("build:   {why}"));
+    }
+    for (unit, words) in attention.iter().filter(|(unit, _)| !waits(unit)) {
+        out(format!("build: {unit}: {words}"));
     }
     let dir = built.dir.display().to_string();
     report::event(&BuildEvent {
@@ -96,6 +119,7 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
             .collect(),
         made_elsewhere: &elsewhere,
         behind: &behind,
+        attention: crate::behind::Attention::of(&attention),
         files: &built.files,
         replaced: built.replaced,
     });
@@ -150,6 +174,9 @@ struct BuildEvent<'a> {
     made_elsewhere: &'a [String],
     /// Pieces in Rust not yet checked on the program as it stands.
     behind: &'a [String],
+    /// Pieces in Rust whose test program's own check does not count today.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attention: Vec<crate::behind::Attention<'a>>,
     /// Every file written, relative to the folder (the marker aside).
     files: &'a [String],
     /// How many files of an earlier run were removed first.

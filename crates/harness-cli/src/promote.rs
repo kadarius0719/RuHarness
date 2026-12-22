@@ -83,8 +83,12 @@ pub(crate) fn migrate_preconditions(
             }
             .into());
         }
-        // Its file or its place in the plan is gone.
         if check.state != TestProgramState::Ready {
+            // One that was accepted leaves its record behind.
+            if !ledger.driver_validation_path(&unit.id).exists() {
+                bail!(no_test_program_yet(ctx, ledger, &unit.id));
+            }
+            // Its file or its place in the plan is gone.
             return Err(Error::Stale {
                 subject: format!("the test program of `{}`", unit.id),
                 hint: format!(
@@ -97,6 +101,27 @@ pub(crate) fn migrate_preconditions(
         }
     }
     Ok(())
+}
+
+/// The words for a piece whose test program was asked for and never
+/// accepted: what became of the tries, and the command that goes on.
+fn no_test_program_yet(ctx: &TargetContext, ledger: &Ledger, id: &str) -> String {
+    let tries = harness_core::attempts::load_unit_driver_attempts(ledger, id).unwrap_or_default();
+    let waiting = tries.iter().any(|a| a.outcome == "in-progress");
+    let finished = tries.iter().any(|a| a.outcome != "in-progress");
+    let so_far = if waiting {
+        " (one was asked for and waits for its answer)"
+    } else if finished {
+        " (none of the tries at one was accepted)"
+    } else {
+        ""
+    };
+    let retry = if finished && !waiting { " --retry" } else { "" };
+    format!(
+        "piece `{id}` has no test program yet{so_far}, so nothing can check its Rust; make one \
+         first: `{}{retry}`",
+        crate::model_hint(ctx, &format!("gen-driver {id}"))
+    )
 }
 
 /// The `(unit_source, driver)` digests of the current tree (the R-5

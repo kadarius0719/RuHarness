@@ -1722,18 +1722,7 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 (Some(g), false) => format!(
                     "{}, but out of date ({}) — re-check",
                     if *g { "green" } else { "red" },
-                    unit.report
-                        .verdict
-                        .stale
-                        .iter()
-                        .map(|s| match s.as_str() {
-                            "dependencies" => harness_core::status::CHECKED_WITH_CHANGED,
-                            "exports" => "the plan's shared variables changed",
-                            harness_core::status::ONE_RUN => harness_core::status::ONE_RUN_WORDS,
-                            _ => s.as_str(),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    unit.report.stale_in_words()
                 ),
                 (None, _) => "none yet".to_string(),
             };

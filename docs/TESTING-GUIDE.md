@@ -2094,7 +2094,7 @@ Then start again at Step 2.1. If you had already made Step 2.5's commit, that co
   | `depends_on` | other units whose functions this one calls | planner |
   | `test_strategy`, `done_criteria` | your notes | you |
 
-- **A changed C file.** If you change a C file after planning, `harness state status` says ``facts STALE — run `harness scan --target targets/lzg` (7 files, 1 stale vs tree)`` and marks that unit `plan=SOURCE-STALE`; putting the file back makes both fresh again.
+- **A changed C file.** If you change a C file after planning, `harness state status` says ``facts STALE — run `harness scan --target targets/lzg` (7 files, 1 stale vs tree)`` and marks that unit `plan=out-of-date`; putting the file back makes both fresh again.
 - **A later, optional command**, `harness observe`, asks a model to confirm or dismiss each hazard finding. It is described under "What to try next".
 
 ---
@@ -3359,7 +3359,7 @@ status: the program as it stands: 1 of 5 pieces in Rust (u-lzg holds main)
 
 - `[verified]` is the unit's status in the plan;
 - `plan=fresh` means the C has not changed since planning;
-- `verdict=green (fresh)` means the last verdict is GREEN and matches today's C, driver and Rust (if one of them changed it would say `STALE: …` and name which);
+- `verdict=green (fresh)` means the last verdict is GREEN and matches today's C, driver and Rust (if one of them changed it would say `out of date: …` and name which);
 - the `attempts` line lists every translation attempt: its id, how it was answered (`external`) and how it ended (`green`); `1 bound to current source` means it was made against today's C.
 
 `u-lzg` holds the program's `main()`, so it moves last, when every other piece is in Rust (Part 7 says why). The last line counts how much of the program, as it stands, is Rust. Part 10 explains all the status words.
@@ -3369,7 +3369,7 @@ status: the program as it stands: 1 of 5 pieces in Rust (u-lzg holds main)
 | You see | Do this |
 |---|---|
 | `attempts: 2` | You tried both the chat and Plan B, or retried. That is fine. |
-| `STALE: …` on `u-checksum`'s line | Something changed after the verdict: run Step 5.1 again. |
+| `out of date: …` on `u-checksum`'s line | Something changed after the verdict: run Step 5.1 again. |
 
 ---
 
@@ -4183,7 +4183,7 @@ status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 
 **What it means.** Two pieces are Rust. `u-decode` and `u-encode` both call `u-checksum`, which is placed before them, so either can move now. `u-lzg` holds the program's `main()`, where it starts: a test program is a program with its own `main()`, so that piece is judged as the whole program and moves last (Step 7.14). The last line counts how much of the program is Rust.
 
-**If you do not see that.** `attempts: 2` on a line: you tried more than once in Part 4 or 6; that is fine. `STALE` on a line: re-verify that unit as in Step 5.1.
+**If you do not see that.** `attempts: 2` on a line: you tried more than once in Part 4 or 6; that is fine. `out of date` on a line: re-verify that unit as in Step 5.1.
 
 ---
 
@@ -4733,8 +4733,8 @@ harness state status --target targets/lzg
 **You should see** these three lines among the others:
 
 ```text
-status: u-checksum [verified] plan=fresh verdict=green (STALE: rust-crate)  << CONTRADICTION: status and verdict evidence disagree
-status: u-encode [verified] plan=fresh verdict=green (out of date: a piece it is checked with changed)
+status: u-checksum [verified] plan=fresh verdict=green (out of date: its Rust is not the Rust that was checked)  << CONTRADICTION: status and verdict evidence disagree: the plan calls it verified, but its Rust is not the Rust that was checked; put that Rust back (git), or `harness verify u-checksum` checks this one
+status: u-encode [verified] plan=fresh verdict=green (out of date: a piece it is checked with changed (u-checksum))  << `harness verify u-encode` checks it again
 status: the program as it stands: 3 of 5 pieces in Rust (u-lzg holds main)
 ```
 
@@ -4760,7 +4760,7 @@ harness verify u-encode --target targets/lzg
 harness state status --target targets/lzg
 ```
 
-**You should see** `u-encode`'s line `verdict=green (fresh)` again, while `u-checksum`'s still says `(STALE: rust-crate)`.
+**You should see** `u-encode`'s line `verdict=green (fresh)` again, while `u-checksum`'s still says `(out of date: its Rust is not the Rust that was checked)`.
 
 **What it means.** `u-encode` was checked again, this time with `u-checksum`'s new Rust, and is up to date. But that Rust has not been checked itself yet: the cockpit says so on `u-encode`, `a piece it calls is out of date itself (u-checksum)`, so that you re-check `u-checksum` too. Here you put the old Rust back instead.
 
@@ -4778,7 +4778,7 @@ harness state status --target targets/lzg
 
 **You should see** the lines of Step 7.13 again: every verdict `green (fresh)`.
 
-**If you do not see that.** A `STALE` line after `git restore`: run `harness verify` on that unit.
+**If you do not see that.** An `out of date` line after `git restore`: run `harness verify` on that unit.
 
 ---
 
@@ -5625,8 +5625,8 @@ status: the program as it stands: 2 of 5 pieces in Rust (u-lzg holds main)
 | You see | It means | Do this |
 |---|---|---|
 | `` facts STALE — run `harness scan` `` | A C file changed since the scan. | `harness scan --target targets/lzg`, then `harness plan --target targets/lzg`, then read `git diff targets/lzg/migration/plan.toml`. |
-| `plan=SOURCE-STALE` | This unit's C changed since planning. | The same as the row above, then `harness verify u-checksum --target targets/lzg`. |
-| `verdict=green (STALE: rust-crate)` (or `source`, `driver`) | Something the verdict tested has changed since. | `harness verify u-checksum --target targets/lzg` |
+| `plan=out-of-date` | This unit's C changed since planning. | The same as the row above, then `harness verify u-checksum --target targets/lzg`. |
+| `verdict=green (out of date: its Rust is not the Rust that was checked)` (or `its C changed`, `its test program was replaced`) | Something the verdict tested has changed since; the words say what. | `harness verify u-checksum --target targets/lzg` |
 | `verdict=green (out of date: a piece it is checked with changed)` | A piece this unit is checked with (one it calls, or one its C needs for a variable or a function) has new Rust, or its Rust was accepted, since the verdict (Part 7). The cockpit shows it as `✓ done · re-check due` when nothing else is wrong. | Re-verify this unit, as in Step 7.17: `harness verify u-encode --target targets/lzg` for `u-encode`. |
 | `<< CONTRADICTION: status and verdict evidence disagree` | The status says verified, but there is no fresh GREEN verdict (or the other way round). | `harness verify u-checksum --target targets/lzg` |
 | `features=behind(…)` | The verdict was not made with your current features. | `harness verify u-checksum --target targets/lzg` (the words in brackets are explained under "For the curious"). |
@@ -5727,19 +5727,19 @@ git merge --abort
 harness state status --target targets/lzg
 ```
 
-**You should see** the same lines as Step 10.4. After an update of RuHarness, verdicts may instead read `verdict=green (STALE: …)`.
+**You should see** the same lines as Step 10.4. After an update of RuHarness, verdicts may instead read `verdict=green (out of date: …)`.
 
 **What it means.** The status is read with the new program. A verdict made by the older one may need a fresh run.
 
-**If you do not see that.** If a verdict shows `STALE`, re-verify both units.
+**If you do not see that.** If a verdict shows `out of date`, re-verify both units.
 
-**Run** (only if a verdict shows `STALE`).
+**Run** (only if a verdict shows `out of date`).
 
 ```bash
 harness verify u-checksum --target targets/lzg
 ```
 
-**Run** (only if a verdict shows `STALE`).
+**Run** (only if a verdict shows `out of date`).
 
 ```bash
 harness verify u-version --target targets/lzg
@@ -7135,13 +7135,13 @@ status: its own files changed since it was accepted (src/lib/version.c); its clo
 status: facts STALE — run `harness scan --tool t-lzg` (6 files, 1 stale vs tree)
 status: u-checksum [pending] plan=fresh verdict=no verdict
 status: u-encode [pending] plan=fresh verdict=no verdict
-status: u-version [verified] plan=SOURCE-STALE verdict=green (STALE: source)  << CONTRADICTION: status and verdict evidence disagree
+status: u-version [verified] plan=out-of-date verdict=green (out of date: its C changed since it was last checked)  << its C changed since the plan was made: `harness scan --tool t-lzg`, then `harness plan --tool t-lzg`, then `harness verify u-version --tool t-lzg`
 status:   attempts: 1 (0 bound to current source) [a-<12hex>:external:green]
 status: u-lzg [pending] holds main — moves last, when every other piece is in Rust plan=fresh verdict=no verdict
 status: the program as it stands: 1 of 4 pieces in Rust (u-lzg holds main)
 ```
 
-**What it means.** The first line is the map's note. `u-version`'s C changed after it was verified, so its verdict no longer describes today's file: the status says `SOURCE-STALE` and `CONTRADICTION` (Part 10's table explains both). The next four steps settle it.
+**What it means.** The first line is the map's note. `u-version`'s C changed after it was verified, so its verdict no longer describes today's file: the status says `plan=out-of-date` (Part 10's table explains it) and names the commands. The next four steps settle it.
 
 **If you do not see that.** If `u-version` still reads `verdict=green (fresh)`, the change went into another file: check Step 12.15.
 

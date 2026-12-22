@@ -584,10 +584,13 @@ impl UnitReport {
         reasons.join(", ")
     }
 
-    /// Why `harness verify --behind` takes the piece ([`needs_recheck`]).
+    /// Why `harness verify --behind` takes the piece ([`needs_recheck`]):
+    /// every reason its check is out of date, one a re-check alone does not
+    /// clear among them (a piece whose Rust was edited is taken too when
+    /// your features are behind on it), then the features.
     pub fn recheck_words(&self) -> String {
         let mut why = Vec::new();
-        if self.only_a_recheck_is_due() {
+        if self.verdict.state == VerdictState::Present && !self.verdict.stale.is_empty() {
             why.push(self.stale_in_words());
         }
         if (self.features.as_ref()).is_some_and(crate::features::Coverage::recheck_helps) {
@@ -596,41 +599,28 @@ impl UnitReport {
         why.join("; ")
     }
 
-    /// What follows the facts on the line of a piece whose records ask for
-    /// something: the command that brings it up to date, or, for records
-    /// that truly disagree, what they say and what to do.
-    fn asks_words(&self, tool: Option<&str>) -> Option<String> {
+    /// The words for a test program whose own check does not count today:
+    /// why, and the command that clears it. `None` when it counts.
+    pub fn test_program_words(&self) -> Option<String> {
+        self.test_program_leaning
+            .as_ref()
+            .map(|l| format!("its test program is out of date: {}", l.words()))
+    }
+
+    /// Records that truly disagree, which no re-check alone puts right: what
+    /// they say, and what to do. `None` when they agree, and when only a
+    /// re-check is due ([`UnitReport::only_a_recheck_is_due`]).
+    pub fn disagreement(&self, tool: Option<&str>) -> Option<(String, String)> {
+        if !self.contradiction || self.only_a_recheck_is_due() {
+            return None;
+        }
         let id = &self.id;
         let cmd = |c: &str| crate::runtime_view::command_line(c, tool);
         let verify = cmd(&format!("verify {id}"));
         let done = matches!(self.status.as_str(), "verified" | "merged");
-        if !self.source_fresh {
-            return Some(format!(
-                "its C changed since the plan was made: `{}`, then `{}`{}",
-                cmd("scan"),
-                cmd("plan"),
-                if done {
-                    format!(", then `{verify}`")
-                } else {
-                    String::new()
-                }
-            ));
-        }
-        if !self.contradiction {
-            return None;
-        }
-        if self.only_a_recheck_is_due() {
-            // Its test program's own check comes first: that is said, with
-            // its command, just before.
-            let first = match &self.test_program_leaning {
-                Some(_) => "after that, ",
-                None => "",
-            };
-            return Some(format!("{first}`{verify}` checks it again"));
-        }
         let status = &self.status;
         let is = |reason: &str| self.verdict.stale.iter().any(|s| s == reason);
-        let (said, to_do) = match self.verdict.state {
+        Some(match self.verdict.state {
             VerdictState::Missing => (
                 format!("the plan calls it {status}, but there is no record of its last check"),
                 format!("`{verify}` checks it again"),
@@ -662,10 +652,67 @@ impl UnitReport {
                 format!("the plan calls it {status}, but its last check is red"),
                 format!("`{verify}` checks it again"),
             ),
-        };
+        })
+    }
+
+    /// Its C is not the C the plan was made on: what to run.
+    fn plan_again_words(&self, tool: Option<&str>) -> Option<String> {
+        if self.source_fresh {
+            return None;
+        }
+        let cmd = |c: &str| crate::runtime_view::command_line(c, tool);
         Some(format!(
-            "CONTRADICTION: status and verdict evidence disagree: {said}; {to_do}"
+            "its C changed since the plan was made: `{}`, then `{}`{}",
+            cmd("scan"),
+            cmd("plan"),
+            if matches!(self.status.as_str(), "verified" | "merged") {
+                format!(", then `{}`", cmd(&format!("verify {}", self.id)))
+            } else {
+                String::new()
+            }
         ))
+    }
+
+    /// What a piece in Rust needs that `harness verify --behind` does not do
+    /// for it, each with its way out: a plan made on its C, records put
+    /// right, its test program measured again. Empty when nothing does.
+    pub fn needs_a_person(&self, tool: Option<&str>) -> Vec<String> {
+        if !matches!(self.status.as_str(), "verified" | "merged") {
+            return Vec::new();
+        }
+        (self.plan_again_words(tool))
+            .or_else(|| {
+                let (said, to_do) = self.disagreement(tool)?;
+                Some(format!("{said}; {to_do}"))
+            })
+            .into_iter()
+            .chain(self.test_program_words())
+            .collect()
+    }
+
+    /// What follows the facts on the line of a piece whose records ask for
+    /// something: the command that brings it up to date, or, for records
+    /// that truly disagree, what they say and what to do.
+    fn asks_words(&self, tool: Option<&str>) -> Option<String> {
+        if let Some(words) = self.plan_again_words(tool) {
+            return Some(words);
+        }
+        if let Some((said, to_do)) = self.disagreement(tool) {
+            return Some(format!(
+                "CONTRADICTION: status and verdict evidence disagree: {said}; {to_do}"
+            ));
+        }
+        if !self.contradiction {
+            return None;
+        }
+        // Only a re-check is due. Its test program's own check comes first:
+        // that is said, with its command, just before.
+        let first = match &self.test_program_leaning {
+            Some(_) => "after that, ",
+            None => "",
+        };
+        let verify = crate::runtime_view::command_line(&format!("verify {}", self.id), tool);
+        Some(format!("{first}`{verify}` checks it again"))
     }
 
     /// The human status line, exactly as `harness state status` prints it.
@@ -1860,7 +1907,16 @@ mod tests {
              replaced since it was last checked)  << `harness verify u1 --tool t-cli` checks it \
              again"
         );
-        for reason in RECHECK_CLEARS {
+        // Written out, not read from the list this checks: a reason dropped
+        // there must fail here.
+        for (reason, quiet) in [
+            ("source", false),
+            ("driver", true),
+            ("exports", false),
+            ("configuration", false),
+            ("dependencies", true),
+            ("single-run", true),
+        ] {
             r.verdict.stale = vec![reason.into()];
             let line = r.render_line(None);
             assert!(
@@ -1871,12 +1927,14 @@ mod tests {
                 "{line}"
             );
             assert_ne!(stale_words(reason), reason);
-            assert_eq!(
-                r.a_quiet_recheck_is_due(),
-                !["source", "exports", "configuration"].contains(&reason)
-            );
+            assert_eq!(r.a_quiet_recheck_is_due(), quiet, "{reason}");
+        }
+        for reason in ["rust-crate", DRIVER_MISSING, "never heard of"] {
+            r.verdict.stale = vec![reason.into()];
+            assert!(!r.only_a_recheck_is_due(), "{reason}");
         }
         // When the test program's own check does not count, that comes first.
+        r.verdict.stale = vec!["single-run".into()];
         r.test_program_leaning = Some(crate::ruled_out::Leaning {
             why: "its last check did not pass".into(),
             way_out: "`x`".into(),
@@ -2054,6 +2112,17 @@ mod tests {
             &["rust-crate", "dependencies"],
         );
         assert!(!needs_recheck(&ledger, u1, &more));
+        // Taken all the same once features are behind on it: every reason is
+        // said, the edit first.
+        let mut edited = report(VerdictState::Present, Some(true), &["rust-crate"]);
+        edited.contradiction = true;
+        edited.features = Some(crate::features::Coverage::Behind(vec!["features".into()]));
+        assert!(needs_recheck(&ledger, u1, &edited));
+        assert_eq!(
+            edited.recheck_words(),
+            "its Rust is not the Rust that was checked; your features are not all checked on it \
+             as the program stands"
+        );
         assert!(
             !needs_recheck(&ledger, u2, &due),
             "pending: no Rust accepted"

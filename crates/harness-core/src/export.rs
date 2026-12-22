@@ -418,6 +418,9 @@ pub struct ReadmeFacts {
     /// The crates whose Rust has something worth knowing, in the README's
     /// order (the start first, then the pieces); none for the others.
     pub worth_knowing: Vec<ReadmeNotes>,
+    /// The pieces whose test program's own check does not count today, by
+    /// their folder, each with why ([`crate::ruled_out::Leaning::why`]).
+    pub test_programs: Vec<(String, String)>,
     /// The licence files copied beside the README.
     pub licence_files: Vec<String>,
 }
@@ -525,6 +528,16 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         text.push_str(&format!("{}\n\n", crate::worth_knowing::CLOSING));
     }
     list(&mut text, false);
+    if !facts.test_programs.is_empty() {
+        for (folder, why) in &facts.test_programs {
+            text.push_str(&format!(
+                "- `{}/`: how well its test program catches mistakes is not known today: {}\n",
+                code_span(folder),
+                crate::text::safe_line(why)
+            ));
+        }
+        text.push('\n');
+    }
     text.push_str(
         "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
          the pieces still call each other through C-shaped functions, and the code reads like \
@@ -1013,6 +1026,7 @@ mod tests {
                 )]),
                 memory_grant: false,
             }],
+            test_programs: Vec::new(),
             licence_files: vec!["LICENSE".into()],
         }
     }
@@ -1165,6 +1179,20 @@ This is a translation of the original program, and its licence terms apply. The 
         f.scenarios = 0;
         f.real_inputs = None;
         f.worth_knowing.clear();
+        // A test program whose own check does not count is said there too.
+        f.test_programs = vec![(
+            "pieces/callee_rs".into(),
+            "it was checked on other C".into(),
+        )];
+        assert!(
+            readme_text(&f).contains(
+                "\n## Worth knowing\n\n- `pieces/callee_rs/`: how well its test program catches \
+                 mistakes is not known today: it was checked on other C\n\nIt is a faithful"
+            ),
+            "{}",
+            readme_text(&f)
+        );
+        f.test_programs.clear();
         f.licence_files.clear();
         f.pieces.truncate(1);
         let text = readme_text(&f);
