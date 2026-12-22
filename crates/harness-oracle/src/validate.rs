@@ -22,6 +22,7 @@ use crate::sanitizers_rust::End;
 use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
+use harness_core::did_not_end::DidNotEnd;
 use harness_core::driver::{
     draw_order, evaluate_mutation, uncaught_functions, unread_code, unread_header, DrawnOn,
     DriverValidation, DriverValidationInputs, HeaderLeftOut, MutantOutcome, MutationStats,
@@ -165,7 +166,7 @@ pub fn validate_driver_pinned(
 ) -> Result<(DriverValidation, RunTimes, Option<Pinned>), Error> {
     let scrubber = Scrubber::from_env(&target.root);
     let mut watch = Stopwatch::start();
-    let (validation, pinned) = run(target, unit, driver, false, &scrubber, &mut watch)
+    let (validation, pinned, _) = run(target, unit, driver, false, &scrubber, &mut watch)
         .map_err(|e| scrubber.scrub_error(e))?;
     Ok((validation, watch.finish(), pinned))
 }
@@ -176,16 +177,20 @@ pub fn validate_driver_pinned(
 /// are made and the record says that its strength could not be measured, and
 /// why ([`harness_core::driver::not_measurable`]). Whether that may be kept
 /// is the caller's to ask ([`harness_core::test_program::may_be_settled`]).
+///
+/// With it come the runs that did not end in time, when nothing else was
+/// wrong with the check that did not pass: whether that is a result yet is
+/// the caller's to say too ([`harness_core::did_not_end`]).
 pub fn measure_again(
     target: &TargetContext,
     unit: &Unit,
     driver: &Path,
-) -> Result<(DriverValidation, RunTimes), Error> {
+) -> Result<(DriverValidation, RunTimes, Option<DidNotEnd>), Error> {
     let scrubber = Scrubber::from_env(&target.root);
     let mut watch = Stopwatch::start();
-    let (validation, _) = run(target, unit, driver, true, &scrubber, &mut watch)
+    let (validation, _, not_ended) = run(target, unit, driver, true, &scrubber, &mut watch)
         .map_err(|e| scrubber.scrub_error(e))?;
-    Ok((validation, watch.finish()))
+    Ok((validation, watch.finish(), not_ended))
 }
 
 /// What [`check_in_place_timed`] found.
@@ -325,13 +330,18 @@ fn run(
     in_use: bool,
     scrubber: &Scrubber,
     watch: &mut Stopwatch,
-) -> Result<(DriverValidation, Option<Pinned>), Error> {
+) -> Result<(DriverValidation, Option<Pinned>, Option<DidNotEnd>), Error> {
     watch.check(crate::SET_UP);
     let policy = target.config.driver_policy().map_err(Error::InvalidPlan)?;
     let setup = Setup::new(target, unit, driver)?;
     let mut ctx = setup.ctx(target, unit);
     ctx.in_use = in_use;
-    let (mut checks, mutation, pinned) = ctx.checks(&policy, watch)?;
+    let Checked {
+        mut checks,
+        mutation,
+        pinned,
+        not_ended,
+    } = ctx.checks(&policy, watch)?;
     for check in &mut checks {
         scrubber.scrub_check(check);
     }
@@ -343,7 +353,7 @@ fn run(
         mutation,
     );
     let pinned = pinned.filter(|_| validation.green);
-    Ok((validation, pinned))
+    Ok((validation, pinned, not_ended))
 }
 
 /// Everything a validation of `driver` is built from, and what its record
@@ -1170,7 +1180,14 @@ fn mutation_sites(
 
 /// The checks run in order, the mutation statistics when that check ran,
 /// and what a run that reached the end pinned.
-type Checked = (Vec<Check>, Option<MutationStats>, Option<Pinned>);
+struct Checked {
+    checks: Vec<Check>,
+    mutation: Option<MutationStats>,
+    pinned: Option<Pinned>,
+    /// The runs that did not end in time, when nothing else was wrong with
+    /// the check that did not pass.
+    not_ended: Option<DidNotEnd>,
+}
 
 /// What the first three checks built: the test program's object (the
 /// strict compile) and its -O2 program.
@@ -1304,8 +1321,19 @@ impl Ctx<'_> {
         watch: &mut Stopwatch,
     ) -> Result<Checked, Error> {
         let mut checks: Vec<Check> = Vec::new();
+        let mut not_ended: Option<DidNotEnd> = None;
+        macro_rules! stop {
+            () => {
+                return Ok(Checked {
+                    checks,
+                    mutation: None,
+                    pinned: None,
+                    not_ended,
+                })
+            };
+        }
         let Some(Built { obj, o2 }) = self.first_checks(&mut checks, watch)? else {
-            return Ok((checks, None, None));
+            stop!();
         };
         macro_rules! gate {
             ($check:expr) => {{
@@ -1313,7 +1341,7 @@ impl Ctx<'_> {
                 let ok = check.passed;
                 checks.push(check);
                 if !ok {
-                    return Ok((checks, None, None));
+                    stop!();
                 }
             }};
         }
@@ -1324,25 +1352,26 @@ impl Ctx<'_> {
         let repeats = repeat::Repeats::new(self.threaded);
         let mut outputs: Vec<RunOutput> = Vec::new();
         let mut lefts: Vec<Left> = Vec::new();
-        // Where threads run, the runs as they ended: one that ends badly
+        // The runs as they ended: where threads run, one that ends badly
         // now and then is a result that varies.
         let mut ended: Vec<repeat::Run> = Vec::new();
         let mut run_failed: Option<Check> = None;
         let mut slowest = Duration::ZERO;
+        let mut slow = 0;
         watch.check("determinism");
         for i in 0..DETERMINISM_RUNS {
             let started = std::time::Instant::now();
             let run = self.confined.run_driver(&o2)?;
-            if self.threaded {
-                ended.push(run.clone());
-            }
+            ended.push(run.clone());
             match run {
                 Ok(run) => {
                     // The first run of a just-linked binary can carry the
                     // system's first-exec check (seconds on macOS): the
                     // bound is the driver's own, so the later runs time it.
                     if i > 0 {
-                        slowest = slowest.max(started.elapsed());
+                        let took = started.elapsed();
+                        slowest = slowest.max(took);
+                        slow += usize::from(took > MAX_DRIVER_RUN);
                     }
                     outputs.push(run.out);
                     lefts.push(run.left);
@@ -1354,9 +1383,10 @@ impl Ctx<'_> {
             }
         }
         if let Some(check) = run_failed {
+            not_ended = repeat::did_not_end("determinism", &ended);
             gate!(match repeat::test_varies(&ended, false) {
-                Some(words) => fail("determinism", words),
-                None => check,
+                Some(words) if self.threaded => fail("determinism", words),
+                _ => check,
             });
         }
         // A mutant timeout counts as a KILL only because the original driver
@@ -1365,6 +1395,13 @@ impl Ctx<'_> {
         // driver with a 14 s busy loop went 7/22 -> 22/22). The bound is far
         // from real drivers (all 91 TRACTOR drivers run in < 0.4 s).
         if slowest > MAX_DRIVER_RUN {
+            not_ended = Some(DidNotEnd {
+                check: "determinism".into(),
+                of: DETERMINISM_RUNS,
+                not_ended: slow,
+                secs: MAX_DRIVER_RUN.as_secs(),
+                not_started: 0,
+            });
             gate!(fail(
                 "determinism",
                 // No measured time in the text: evidence must be deterministic.
@@ -1388,6 +1425,7 @@ impl Ctx<'_> {
             let last = ended.pop().unwrap_or_else(|| Ok(pinned.clone()));
             ended.extend(repeats.more(last, 1, &|| self.confined.run_driver(&o2))?);
             if let Some(words) = repeat::test_varies(&ended, false) {
+                not_ended = repeat::did_not_end("determinism", &ended);
                 gate!(fail("determinism", words));
             }
         }
@@ -1420,6 +1458,10 @@ impl Ctx<'_> {
                 watch.part("run");
                 let mut runs = repeats.runs(1, &|| self.confined.run_driver(&o0))?;
                 let of = runs.len();
+                // One that printed something else says so for certain.
+                let as_plain = (runs.iter().flatten())
+                    .all(|r| r.out == pinned.out && r.left.same_but_time(&pinned.left));
+                not_ended = repeat::did_not_end("opt-levels", &runs).filter(|_| as_plain);
                 let varies = repeat::test_varies(&runs, false);
                 match runs.swap_remove(0) {
                     _ if varies.is_some() => fail("opt-levels", varies.unwrap_or_default()),
@@ -1469,8 +1511,9 @@ impl Ctx<'_> {
             Err(stderr) => fail("sanitizers", format!("sanitizer build failed: {stderr}")),
             Ok(()) => {
                 watch.part("run");
-                let (check, run) =
+                let (check, run, stopped) =
                     crate::sanitizer_check(self.runner, &self.confined, &san, &repeats)?;
+                not_ended = stopped;
                 // And the same as without the checker: what the judge's
                 // checked builds run must be the program itself.
                 watch.part("compare with the run without the checker");
@@ -1496,7 +1539,12 @@ impl Ctx<'_> {
             driver_object: hash::file_hash(&obj)?,
             run: pinned,
         };
-        Ok((checks, Some(stats), Some(pinned)))
+        Ok(Checked {
+            checks,
+            mutation: Some(stats),
+            pinned: Some(pinned),
+            not_ended: None,
+        })
     }
 
     /// The first three checks — `driver-build`, `driver-shape`,
@@ -2146,7 +2194,8 @@ fn judge_run(run: Result<DriverRun, RunFailure>, pinned: &DriverRun, bin: &Path)
             Trial::Done(MutantOutcome::Survived)
         }
         Err(RunFailure::TimedOut { .. }) => Trial::TimedOut(bin.to_path_buf()),
-        Ok(_) | Err(RunFailure::Failed(_)) | Err(RunFailure::Exited { .. }) => {
+        Ok(_)
+        | Err(RunFailure::NotStarted(_) | RunFailure::Failed(_) | RunFailure::Exited { .. }) => {
             Trial::Done(MutantOutcome::Killed)
         }
     }

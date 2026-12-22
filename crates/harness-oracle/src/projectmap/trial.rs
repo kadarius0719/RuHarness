@@ -262,7 +262,7 @@ fn run_trial(
                 stdout_bytes: 0,
                 stderr_line: None,
             },
-            Err(RunFailure::Failed(_)) => SampleRun {
+            Err(RunFailure::NotStarted(_) | RunFailure::Failed(_)) => SampleRun {
                 sample: name.clone(),
                 ending: Ending::NotRun,
                 stdout_bytes: 0,

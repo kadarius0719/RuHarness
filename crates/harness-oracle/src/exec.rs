@@ -371,7 +371,9 @@ pub(crate) enum RunFailure {
         /// own program, which may hold some of its output back.
         by_line: bool,
     },
-    /// Spawn failure or output overflow.
+    /// It could not be started: the computer's doing, as a time-out may be.
+    NotStarted(String),
+    /// It printed more than the cap, or its path cannot be passed on.
     Failed(String),
     /// It ran to its end and ended badly: a non-zero exit or a signal.
     /// Shown as `words`, as a [`RunFailure::Failed`] of the same run was
@@ -449,7 +451,7 @@ impl std::fmt::Display for RunFailure {
                     ),
                 }
             }
-            RunFailure::Failed(msg) => f.write_str(msg),
+            RunFailure::NotStarted(msg) | RunFailure::Failed(msg) => f.write_str(msg),
             RunFailure::Exited { words, .. } => f.write_str(words),
         }
     }
@@ -755,7 +757,7 @@ impl Runner {
         ) {
             Ok(out) => out,
             Err(Error::Interrupted) => return Err(Error::Interrupted),
-            Err(e) => return Ok(Err(RunFailure::Failed(e.to_string()))),
+            Err(e) => return Ok(Err(RunFailure::NotStarted(e.to_string()))),
         };
         Ok(match out.end {
             ChildEnd::Exited(status) if status.success() => Ok(RunOutput {
@@ -2255,7 +2257,10 @@ mod tests {
         let failure =
             boxed_built("/usr/bin/nc", &nc).expect_err("network must be denied in the sandbox");
         assert!(
-            matches!(failure, RunFailure::Failed(_) | RunFailure::Exited { .. }),
+            matches!(
+                failure,
+                RunFailure::NotStarted(_) | RunFailure::Failed(_) | RunFailure::Exited { .. }
+            ),
             "{failure}"
         );
     }

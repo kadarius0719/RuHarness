@@ -1610,7 +1610,7 @@ impl CAbiDifferential {
         let c_san_built = match cc(&san_bin, &drv_c_inputs, &san_flags) {
             Ok(()) => {
                 watch.part("run");
-                let (check, run) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
+                let (check, run, _) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
                 c_san_end = sanitizers_rust::End::of(&run);
                 c_san_fault = other_pieces::memory_fault(&run);
                 let steady = !harness_core::verdict::says_test_varies(&check.detail);
@@ -2332,7 +2332,7 @@ pub(crate) fn link_program_with(
 /// where the test program may run threads: then it is run many times
 /// (`repeats`), every run must end well, and all must give the same. The run
 /// the check speaks of comes with it ([`checked_build`] holds it to the
-/// plain build's).
+/// plain build's), and those that did not end, when nothing else was wrong.
 ///
 /// This instruments the C baseline and driver ONLY. Stable Rust has no
 /// AddressSanitizer, so the candidate crate's `ffi.rs` shim is not
@@ -2343,7 +2343,14 @@ pub(crate) fn sanitizer_check(
     confined: &confine::Confinement<'_>,
     bin: &Path,
     repeats: &repeat::Repeats,
-) -> Result<(Check, repeat::Run), Error> {
+) -> Result<
+    (
+        Check,
+        repeat::Run,
+        Option<harness_core::did_not_end::DidNotEnd>,
+    ),
+    Error,
+> {
     let env: Vec<(&str, &std::ffi::OsStr)> = sanitizer_words::ENV
         .iter()
         .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
@@ -2353,6 +2360,7 @@ pub(crate) fn sanitizer_check(
         collect: None,
     };
     let mut runs = repeats.runs(1, &|| Ok(confined.run_driver_with(bin, &[], &extras)?.0))?;
+    let not_ended = repeat::did_not_end(harness_core::verdict::SANITIZERS_CHECK, &runs);
     let of = runs.len();
     let bad = runs.iter().filter(|r| r.is_err()).count();
     // A sanitizer's report says more than a difference between two runs.
@@ -2367,7 +2375,7 @@ pub(crate) fn sanitizer_check(
                 passed: false,
                 detail: words,
             };
-            return Ok((check, runs.swap_remove(0)));
+            return Ok((check, runs.swap_remove(0), not_ended));
         }
     }
     let run = runs.swap_remove(reported.unwrap_or(0));
@@ -2377,7 +2385,7 @@ pub(crate) fn sanitizer_check(
     } else if bad < of {
         check.detail += &format!("\non {bad} of {of} runs; the others ended well");
     }
-    Ok((check, run))
+    Ok((check, run, not_ended))
 }
 
 /// The check of one run of the test program linked with the Rust against

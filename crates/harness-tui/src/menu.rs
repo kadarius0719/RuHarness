@@ -935,13 +935,15 @@ impl App {
         }
         // Its Rust was accepted by a test program whose check does not count
         // today, and measuring that again is what clears it; or how strong
-        // it is could not be measured, and this harness may do better.
+        // it is could not be measured, and this harness may do better; or the
+        // runs of its last measure did not end.
         let still_c = unit.driver == DriverState::Stale
             && !harness_core::allowed::in_rust(&unit.unit)
             && unit.comes_first() == Some(First::Measure);
         if self.files.units.get(u).is_some_and(|i| {
             i.not_measured
                 || still_c
+                || unit.report.test_program_not_ended.is_some()
                 || matches!(
                     i.state,
                     UnitState::Attention(crate::files::Cause::TestProgramCheck {

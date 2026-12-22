@@ -96,6 +96,35 @@ pub const FAULT_ON_SOME_RUNS: &str = "on some runs only: ";
 pub const TEST_VARIES_LEAD_IN: &str =
     "the test program does not give the same result on every run with the C itself: ";
 
+/// Whether a check's `detail` says that the test program varies
+/// ([`says_test_varies`]) only because a run did not end in time or could
+/// not be started, where the others ended well: a busy machine does that to
+/// a program that has nothing wrong with it. The difference such words show
+/// is the first one, and no run is made after one that was cut off, so
+/// nothing else differed. One that printed too much, or ended badly, is not
+/// of that kind.
+pub fn says_only_cut_off(detail: &str) -> bool {
+    /// How [`says_test_varies`]'s words go on when two runs did not end
+    /// alike, and how they say that one ended well.
+    const ENDS: &str = " The first difference: most runs ";
+    const WELL: &str = "exited 0";
+    let Some((_, ends)) =
+        (detail.strip_prefix(TEST_VARIES_LEAD_IN)).and_then(|differs| differs.split_once(ENDS))
+    else {
+        return false;
+    };
+    let cut_off = |end: &str| {
+        end.starts_with("timed out (")
+            || end.starts_with("could not be started (")
+            // As a harness before 2026-12-22 said it, of too much output too.
+            || end.starts_with("could not run to its end (") && !end.contains(" produced more than ")
+    };
+    match ends.strip_prefix(WELL) {
+        Some(odd) => (odd.strip_prefix(", one run ")).is_some_and(cut_off),
+        None => cut_off(ends) && ends.contains(&format!("), one run {WELL}")),
+    }
+}
+
 /// Whether a check's `detail` says a result that is not the same on every
 /// run of the same program.
 pub fn says_it_varies(detail: &str) -> bool {

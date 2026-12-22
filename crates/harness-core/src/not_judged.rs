@@ -243,18 +243,20 @@ impl Recheck {
 /// verdict. The caller holds the writer lock.
 pub fn store_verdict(ledger: &Ledger, unit: &str, verdict: &Verdict) -> Result<(), Error> {
     verdict.store(&ledger.verdict_latest_path(unit))?;
-    move_away(&ledger.unit_dir(unit), RECHECK_FILE)
+    move_away(&ledger.unit_dir(unit).join(RECHECK_FILE))
 }
 
-/// Move the file in `dir`, when there is one, to the first free name in
-/// `withdrawn/`: `not-judged.json`, `not-judged-2.json`, …
 fn put_away(dir: &Path) -> Result<(), Error> {
-    move_away(dir, NOT_JUDGED_FILE)
+    move_away(&dir.join(NOT_JUDGED_FILE))
 }
 
-fn move_away(dir: &Path, name: &str) -> Result<(), Error> {
-    let from = dir.join(name);
-    if std::fs::symlink_metadata(&from).is_err() {
+/// Move the file `from`, when there is one, to the first free name in the
+/// `withdrawn/` beside it: `not-judged.json`, `not-judged-2.json`, …
+pub(crate) fn move_away(from: &Path) -> Result<(), Error> {
+    let (Some(dir), Some(name)) = (from.parent(), from.file_name().and_then(|n| n.to_str())) else {
+        return Ok(());
+    };
+    if std::fs::symlink_metadata(from).is_err() {
         return Ok(());
     }
     let to_dir = dir.join(WITHDRAWN_DIR);
@@ -265,7 +267,7 @@ fn move_away(dir: &Path, name: &str) -> Result<(), Error> {
         to = to_dir.join(format!("{}-{number}.json", name.trim_end_matches(".json")));
         number += 1;
     }
-    std::fs::rename(&from, &to).map_err(|e| Error::io(&from, e))
+    std::fs::rename(from, &to).map_err(|e| Error::io(from, e))
 }
 
 /// Whether a red verdict failed at the memory checker's checks alone, and

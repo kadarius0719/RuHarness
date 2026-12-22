@@ -1676,7 +1676,7 @@ fn a_piece_with_nothing_left_to_measure_is_refused_before_a_model_is_asked() {
         "#include \"deep/code.h\"\n",
     );
     let path = tmp.path().join(CANDIDATE);
-    let (again, _) = harness_oracle::measure_again(&target, &unit, &path).expect("a record");
+    let (again, _, _) = harness_oracle::measure_again(&target, &unit, &path).expect("a record");
     let said = words.replace(", and the piece can stay C until it is mended", "");
     let (m, last) = (mutation(&again), again.checks.last().unwrap());
     assert!(
@@ -1692,7 +1692,7 @@ fn a_piece_with_nothing_left_to_measure_is_refused_before_a_model_is_asked() {
     );
     // One that does not print the same on every run fails as ever.
     write(&path, "#include <stdio.h>\nint main(void) { return 1; }\n");
-    let (bad, _) = harness_oracle::measure_again(&target, &unit, &path).expect("a record");
+    let (bad, _, _) = harness_oracle::measure_again(&target, &unit, &path).expect("a record");
     assert!(!bad.green && bad.mutation.is_none(), "{}", describe(&bad));
 }
 

@@ -14,7 +14,7 @@ use crate::driver::DriverValidation;
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::memory_checker::{Switches, COMPARED_ENTRY};
-use crate::verdict::says_test_varies;
+use crate::verdict::{says_only_cut_off, says_test_varies};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -42,6 +42,11 @@ pub struct Finding {
     pub check: String,
     /// What it said.
     pub detail: String,
+    /// It was seen in two measures of these files. Asked of one that came
+    /// from runs cut off alone ([`says_only_cut_off`]), which once proves
+    /// nothing ([`crate::did_not_end`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seen_twice: bool,
     /// The day, `YYYY-MM-DD` (UTC).
     pub on: String,
 }
@@ -58,8 +63,16 @@ impl Finding {
                 .then(|| checked_under(&record.inputs.toolchain)),
             check: check.name.clone(),
             detail: check.detail.clone(),
+            seen_twice: false,
             on: crate::ledger::now_utc().chars().take(10).collect(),
         })
+    }
+
+    /// It holds against the files it was made on. One made of runs that did
+    /// not end or could not be started holds once it was seen twice: until
+    /// then a busy machine may be all there was to it.
+    pub fn holds(&self) -> bool {
+        self.seen_twice || !says_only_cut_off(&self.detail)
     }
 
     /// `<check>: <detail>`.
@@ -69,7 +82,7 @@ impl Finding {
 
     /// Found by a check that `switches` changes nothing in.
     pub(crate) fn holds_under(&self, switches: &Switches) -> bool {
-        (self.memory_checker.as_ref()).is_none_or(|made| *made == switches.compared_entry())
+        made_under(self.memory_checker.as_deref(), switches)
     }
 
     /// `passed`, a check of these very files that passed, as it is to be
@@ -92,6 +105,12 @@ impl Finding {
             && self.memory_checker == other.memory_checker
             && same_pieces(&self.dependencies, &other.dependencies)
     }
+}
+
+/// Whether runs whose builds with the memory checker were given `made`
+/// (`None`: plain builds) are runs of what `switches` build.
+pub(crate) fn made_under(made: Option<&str>, switches: &Switches) -> bool {
+    made.is_none_or(|made| made == switches.compared_entry())
 }
 
 /// What the builds with the memory checker of the check that recorded
@@ -147,15 +166,20 @@ fn read(path: &Path) -> Result<(String, Vec<Finding>), Error> {
 }
 
 /// Add what `record`, a check of `unit`'s test program, found of that kind,
-/// every earlier line kept as it is; nothing when it found none, or when the
-/// file holds a finding of the same files already.
+/// every earlier line kept as it is; nothing when it found none that holds
+/// ([`Finding::holds`]), or when the file holds a finding of the same files
+/// already.
 pub fn add(ledger: &Ledger, unit: &str, record: &DriverValidation) -> Result<(), Error> {
-    let Some(new) = Finding::of(record) else {
+    Finding::of(record).map_or(Ok(()), |found| add_finding(ledger, unit, found))
+}
+
+fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
+    if !new.holds() {
         return Ok(());
-    };
+    }
     let path = ledger.found_to_vary_path(unit);
     let (mut text, found) = read(&path)?;
-    if found.iter().any(|f| f.same_files(&new)) {
+    if found.iter().any(|f| f.holds() && f.same_files(&new)) {
         return Ok(());
     }
     if !text.is_empty() && !text.ends_with('\n') {
@@ -178,12 +202,15 @@ pub fn add(ledger: &Ledger, unit: &str, record: &DriverValidation) -> Result<(),
 /// the newest measure, and, when it `counts`, as the record too. What it
 /// found of varying is added to the list first, and so is what the records
 /// it takes the place of had found (one an earlier harness made is on no
-/// list).
+/// list). One that passed takes the note of a measure whose runs did not end
+/// away ([`crate::did_not_end`]). `seen_twice`: runs of it were cut off, and
+/// so they were in an earlier measure of the same files.
 pub fn keep(
     ledger: &Ledger,
     unit: &str,
     check: &DriverValidation,
     counts: bool,
+    seen_twice: bool,
 ) -> Result<(), Error> {
     let record = ledger.driver_validation_path(unit);
     let newest = ledger.driver_measure_path(unit);
@@ -192,9 +219,22 @@ pub fn keep(
             add(ledger, unit, &old)?;
         }
     }
-    add(ledger, unit, check)?;
+    if let Some(found) = Finding::of(check) {
+        add_finding(
+            ledger,
+            unit,
+            Finding {
+                seen_twice,
+                ..found
+            },
+        )?;
+    }
     if counts {
         check.store(&record)?;
     }
-    check.store(&newest)
+    check.store(&newest)?;
+    if check.green {
+        crate::did_not_end::settle(ledger, unit)?;
+    }
+    Ok(())
 }

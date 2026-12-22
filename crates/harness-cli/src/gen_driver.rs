@@ -12,6 +12,7 @@
 //! then kept; anything different is the full validation in place.
 
 use anyhow::{bail, Context, Result};
+use harness_core::did_not_end::Note;
 use harness_core::driver::DriverValidation;
 use harness_core::found_to_vary::{keep, Finding};
 use harness_core::ledger::Ledger;
@@ -748,7 +749,8 @@ pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: b
 /// holds. The measure is kept whatever it says (`driver-measure.json`).
 /// Green: it replaces the record that counts too. Not green: that record is
 /// kept, and still counts; what the check found is said, every missed bug
-/// named, and the ways on. When no bug could be planted, the fault is the
+/// named, and the ways on. Runs that did not end in time are a note the
+/// first time, and a result the second ([`harness_core::did_not_end`]). When no bug could be planted, the fault is the
 /// harness's: it is recorded only where that hides nothing
 /// ([`harness_core::test_program::may_be_settled`]), and else the command
 /// stops with it and every record stays.
@@ -789,8 +791,28 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     out(checking_line().to_string());
-    let (v, times) = harness_oracle::measure_again(ctx, unit, &ledger.driver_path(unit_id))?;
+    let (v, times, not_ended) =
+        harness_oracle::measure_again(ctx, unit, &ledger.driver_path(unit_id))?;
     tell_times(ledger, unit_id, &times);
+    let seen_twice = not_ended.is_some();
+    if let Some(seen) = not_ended {
+        let once = seen.words();
+        if harness_core::test_program::runs_did_not_end(ledger, unit_id, &now).is_none() {
+            Note::keep(ledger, unit_id, &v.inputs, &seen)?;
+            return Err(harness_core::Error::CannotMeasure(format!(
+                "the test program of `{unit_id}` could not be measured: {once}. A busy machine \
+                 does that too, so it says nothing certain, and what is recorded of the test \
+                 program stays as it is. `{}` measures it again and asks no model, best when \
+                 the machine has little else to do; a second time it counts as a result",
+                crate::hint(ctx, &format!("gen-driver {unit_id} --measure-again"))
+            ))
+            .into());
+        }
+        out(format!(
+            "gen-driver: {once}, and it was so in an earlier measure of these same files: it \
+             counts as a result now"
+        ));
+    }
     let faulty = (v.mutation.as_ref()).and_then(|m| m.could_not_be_measured.as_ref());
     if let Some(why) = faulty {
         let check = harness_core::test_program::check(
@@ -820,7 +842,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     if v.green {
-        keep(ledger, unit_id, &v, true)?;
+        keep(ledger, unit_id, &v, true, false)?;
         out(format!(
             "gen-driver: measured {unit_id}'s test program again and recorded {}",
             validation_path.display()
@@ -839,7 +861,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     // Rust either; the record of a piece already in Rust stays, since that
     // Rust was held to the C in the plain build.
     let counts = varies.is_some() || (differs.is_some() && !in_rust);
-    keep(ledger, unit_id, &v, counts)?;
+    keep(ledger, unit_id, &v, counts, seen_twice)?;
     out(format!("gen-driver: {}", stopped_words(&v)));
     for line in crate::missed::refusal_lines(
         &ctx.root,
@@ -1110,7 +1132,7 @@ fn promote_driver(
             Ok((harness_oracle::InPlace::Same, times)) => {
                 out(same_in_place_line().to_string());
                 tell_times(ledger, &unit.id, &times);
-                keep(ledger, &unit.id, validation, true)?;
+                keep(ledger, &unit.id, validation, true, false)?;
                 return Ok(());
             }
             // Something differs where it now lives: the full check says.
@@ -1129,7 +1151,7 @@ fn promote_driver(
         });
     match validation {
         Ok(v) if v.green => {
-            keep(ledger, &unit.id, &v, true)?;
+            keep(ledger, &unit.id, &v, true, false)?;
             Ok(())
         }
         Ok(v) => {

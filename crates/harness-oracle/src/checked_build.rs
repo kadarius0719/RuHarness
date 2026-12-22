@@ -409,7 +409,7 @@ pub(crate) fn not_the_rust(
             return Ok(Shows::Nothing(NotTried::Varied));
         }
         Ok(match &ran.end {
-            end @ (End::TimedOut | End::Failed) if end != seen.checked => {
+            end @ (End::TimedOut | End::NotStarted | End::Failed) if end != seen.checked => {
                 Shows::Nothing(NotTried::TimedOut)
             }
             _ => Shows::Same(ran.fault),

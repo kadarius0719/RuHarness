@@ -20,6 +20,7 @@ use crate::exec::RunFailure;
 use crate::left;
 use crate::pool;
 use crate::sanitizers_rust::End;
+use harness_core::did_not_end::DidNotEnd;
 use harness_core::error::Error;
 use harness_core::threads::RUNS;
 use harness_core::verdict::{
@@ -92,7 +93,7 @@ impl Repeats {
         if !self.threaded {
             let mut runs = vec![first];
             // A run stopped at the time limit is not waited for twice.
-            while runs.len() < alone && !timed_out(&runs[0]) {
+            while runs.len() < alone && !cut_off(&runs[0]) {
                 runs.push(once()?);
             }
             return Ok(runs);
@@ -130,9 +131,9 @@ impl Repeats {
 }
 
 /// `first` and runs of `once` after it until there are `wanted`, or, once
-/// `out_of_time`, at least `fewest`. A run stopped at the time limit while
+/// `out_of_time`, at least `fewest`. A run cut off ([`cut_off`]) while
 /// others ran beside it may be the machine's doing: it is dropped and the
-/// runs go on one at a time. One stopped while alone counts, and one more
+/// runs go on one at a time. One cut off while alone counts, and one more
 /// run says whether it always is.
 fn repeat(
     first: Run,
@@ -143,7 +144,7 @@ fn repeat(
 ) -> Result<Vec<Run>, Error> {
     let mut at_once = pool::workers().min(AT_ONCE);
     let mut runs = vec![first];
-    if timed_out(&runs[0]) {
+    if cut_off(&runs[0]) {
         runs.push(once()?);
         return Ok(runs);
     }
@@ -160,7 +161,7 @@ fn repeat(
         );
         for result in results {
             let run = result?;
-            if timed_out(&run) {
+            if cut_off(&run) {
                 if batch > 1 {
                     at_once = 1;
                     continue;
@@ -174,8 +175,13 @@ fn repeat(
     Ok(runs)
 }
 
-fn timed_out(run: &Run) -> bool {
-    matches!(run, Err(RunFailure::TimedOut { .. }))
+/// Stopped at the time limit, or never started: what a busy machine does to
+/// a program that has nothing wrong with it.
+fn cut_off(run: &Run) -> bool {
+    matches!(
+        run,
+        Err(RunFailure::TimedOut { .. } | RunFailure::NotStarted(_))
+    )
 }
 
 /// A copy of `run`, as far as [`same`] and its words read it.
@@ -184,6 +190,33 @@ fn clone_of(run: &Run) -> Run {
         Ok(r) => Ok(r.clone()),
         Err(e) => Err(e.clone()),
     }
+}
+
+/// The runs of `check` that were cut off ([`cut_off`]), when nothing else is
+/// wrong with `runs`: every other one ended well, and those all gave the
+/// same. `None` when none was.
+pub(crate) fn did_not_end(check: &str, runs: &[Run]) -> Option<DidNotEnd> {
+    let mut seen = DidNotEnd {
+        check: check.to_string(),
+        of: runs.len(),
+        not_ended: 0,
+        secs: 0,
+        not_started: 0,
+    };
+    let mut ended: Option<&Run> = None;
+    for run in runs {
+        match run {
+            Err(RunFailure::TimedOut { secs, .. }) => {
+                seen.not_ended += 1;
+                seen.secs = *secs;
+            }
+            Err(RunFailure::NotStarted(_)) => seen.not_started += 1,
+            Err(RunFailure::Failed(_) | RunFailure::Exited { .. }) => return None,
+            Ok(_) if ended.is_some_and(|first| !same(first, run)) => return None,
+            Ok(_) => ended = ended.or(Some(run)),
+        }
+    }
+    (seen.not_ended + seen.not_started > 0).then_some(seen)
 }
 
 /// Two runs gave the same result: the same streams and the same files left
@@ -392,6 +425,50 @@ mod tests {
         assert_eq!(made.load(Ordering::SeqCst), 3);
     }
 
+    /// Runs cut off are told apart only when nothing else is wrong: the
+    /// others ended well and agree. A program that printed too much was not
+    /// cut off by the computer.
+    #[test]
+    fn only_runs_cut_off_are_told_apart() {
+        use harness_core::verdict::says_only_cut_off;
+        let seen = |runs: &[Run]| {
+            let seen = did_not_end("determinism", runs).map(|d| (d.not_ended, d.not_started, d.of));
+            // The words of a result that varies tell them apart too: a record
+            // an earlier harness made holds nothing else.
+            if let Some(words) = test_varies(runs, false) {
+                assert_eq!(says_only_cut_off(&words), seen.is_some(), "{words}");
+            }
+            seen
+        };
+        let unstarted = || Err(RunFailure::NotStarted("cannot spawn: busy".into()));
+        let too_much = || {
+            Err(RunFailure::Failed(
+                "`drv` produced more than 9 bytes of output".into(),
+            ))
+        };
+        let crashed = || {
+            Err(RunFailure::Exited {
+                words: "`drv` failed (signal: 9)".into(),
+                code: None,
+                stdout_len: 0,
+                stderr: Vec::new(),
+            })
+        };
+        let x = || printed("x\n");
+        assert_eq!(seen(&[stopped()]), Some((1, 0, 1)));
+        assert_eq!(seen(&[x(), stopped()]), Some((1, 0, 2)));
+        assert_eq!(seen(&[stopped(), x()]), Some((1, 0, 2)));
+        assert_eq!(seen(&[x(), x(), stopped()]), Some((1, 0, 3)));
+        assert_eq!(seen(&[x(), x(), unstarted()]), Some((0, 1, 3)));
+        assert_eq!(seen(&[unstarted(), x()]), Some((0, 1, 2)));
+        assert_eq!(seen(&[x(), printed("y\n")]), None);
+        assert_eq!(seen(&[x(), printed("y\n"), stopped()]), None);
+        for wrong in [crashed(), too_much()] {
+            assert_eq!(seen(&[x(), clone_of(&wrong)]), None);
+            assert_eq!(seen(&[stopped(), wrong]), None);
+        }
+    }
+
     /// Out of time, each kind of run is still made [`FEWEST`] times.
     #[test]
     fn a_spent_budget_leaves_the_fewest_runs() {
@@ -401,10 +478,15 @@ mod tests {
         assert!((FEWEST..FEWEST + AT_ONCE).contains(&runs.len()));
     }
 
-    /// A run stopped while others ran beside it is made again alone, and
-    /// only that one counts.
+    /// A run stopped, or never started, while others ran beside it is made
+    /// again alone, and only that one counts.
     #[test]
     fn a_time_out_among_others_is_the_machines_doing() {
+        cut_off_among_others(stopped);
+        cut_off_among_others(|| Err(RunFailure::NotStarted("cannot spawn: busy".into())));
+    }
+
+    fn cut_off_among_others(cut_off: fn() -> Run) {
         let n = AtomicUsize::new(0);
         let runs = repeat(
             printed("x\n"),
@@ -413,7 +495,7 @@ mod tests {
             &|| {
                 Ok(
                     if n.fetch_add(1, Ordering::SeqCst) == 0 && pool::workers() > 1 {
-                        stopped()
+                        cut_off()
                     } else {
                         printed("x\n")
                     },

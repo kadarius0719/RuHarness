@@ -64,7 +64,9 @@ pub(crate) fn check(
             (false, failure_words(code, &text, bin, &functions))
         }
         Err(timeout @ RunFailure::TimedOut { .. }) => (false, timeout.to_string()),
-        Err(other @ RunFailure::Failed(_)) => (false, format!("with the sanitizers on, {other}")),
+        Err(other @ (RunFailure::NotStarted(_) | RunFailure::Failed(_))) => {
+            (false, format!("with the sanitizers on, {other}"))
+        }
     };
     Ok(Check {
         name: "sanitizers".into(),

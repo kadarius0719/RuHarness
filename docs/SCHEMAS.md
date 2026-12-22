@@ -2532,6 +2532,40 @@ a green measure replaces it, a red one leaves it. Only `--missed`, `--rule-out` 
 `--take-back` read a measure from it, when it is fresh (else from the record); and the words of
 a record that rests on a decision taken back look whether it is red.
 
+### driver-not-measured.json (2026-12-22)
+
+`units/<id>/driver-not-measured.json`: the note that some runs of a measure of the test program in
+place did not end within the time limit, or could not be started. A busy machine does that to a
+program with nothing wrong, so once it says nothing certain. It is made by the measures of the text
+in place (`--measure-again`, `--rule-out`, `--take-back`, and `run` when it measures) when the check
+that did not pass has such runs and nothing else is wrong with it: every other run ended well, and
+all of those gave the same. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
+nothing else: `driver-validation.json`, `driver-measure.json` and `found-to-vary.jsonl` stay as they
+are. When the note is there already, of the same files, the measure is the result it is: stored as
+any other, and a finding of varying goes on the list with `seen_twice`. A measure that passes moves
+the note to `withdrawn/`. A run ended by a signal, or that printed too much, is a result at once; so
+is every run of a text a model has just handed over, and of a planted bug.
+
+```json
+{"unit_source":"blake3:…","driver":"blake3:…","dependencies":[…],"check":"determinism","of":20,"not_ended":1,"secs":60,"when":"2026-12-22T18:04:05Z","measure":"blake3:…"}
+```
+`unit_source`, `driver`, `dependencies`, `memory_checker`: the files, as in `found-to-vary.jsonl`,
+compared the same way. `check`; `of`: how many runs it made; `not_ended`: how many of them did not
+end within `secs` seconds (the run limit, or the shorter limit on a test program's own time);
+`not_started` (when not 0): how many could not be started. `measure`: the hash of
+`driver-measure.json` then (left out when there was none); once another measure is stored the note is
+no longer shown, and still counts as the first time. A file that cannot be read is no note.
+
+It is never a pass and holds nothing up. While it is the newest thing said of these files:
+- a test program whose check counts goes on counting. `state status` adds
+  `test-program=measure-did-not-end(…)` (`--json`: `test_program_not_ended`), `run` names it with
+  the pieces in Rust, the cockpit's card and menu offer the measure, and the chat reads
+  `driver_measure_did_not_end`;
+- one whose check does not count is out of date as before, its reason ending `and in its last
+  measure (<when>) 1 of 20 runs did not end within 60 seconds, which a busy machine does too`, and
+  the measure comes first, whatever an earlier measure said. Not where a measure can clear nothing:
+  known to vary, a rule that asks for a new one, or a print the memory checker changes.
+
 ### found-to-vary.jsonl (2026-12-22)
 
 `units/<id>/found-to-vary.jsonl`: every set of files a test program of the piece was found not to
@@ -2549,7 +2583,12 @@ they are replaced.
 was linked with, as `driver-validation.json`'s `inputs` give them (`dependencies` left out when
 empty; compared without regard to order). `memory_checker`: only for a finding of the `sanitizers`
 check, what those builds were given, as `inputs.toolchain` says it; such a finding counts only under
-the same. `check`, `detail`: the check that found it and its words. `on`: the day (UTC). The reader
+the same. `check`, `detail`: the check that found it and its words. `seen_twice` (when true): it was
+seen in two measures of these files. `on`: the day (UTC). A finding whose words show only a run that
+timed out or could not be started, beside runs that ended well, holds only with `seen_twice`
+(`Finding::holds`): without it the line, or an earlier harness's record that says so, is no finding.
+Such a record is not copied to the list, such a line stays where it is and nobody goes by it, and
+the test program is measured again. The reader
 (`harness_core::found_to_vary::load`) is strict: a link, a file over 4 MiB, an unknown key or a
 malformed line is an error that names the file and the line, and the piece's test program then does
 not count until the file is put back.
@@ -2779,6 +2818,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 | `migration/build/<unit>/layouts/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (the C compiler's sizes and offsets) |
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |
+| `units/<id>/driver-not-measured.json` | `gen-driver` (`--measure-again`, `--rule-out`, `--take-back`; a pass moves it to `withdrawn/`) |
 | `units/<id>/found-to-vary.jsonl` | `gen-driver` (every check of a test program that finds it varies; append only) |
 | `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |

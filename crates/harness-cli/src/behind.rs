@@ -27,7 +27,8 @@ pub(crate) struct Behind {
     pub left: Vec<(String, String)>,
     /// Those that ask for nothing and are still named: how strong their test
     /// program is could not be measured, or not for all their code, and why
-    /// ([`UnitReport::test_program_unmeasured`]).
+    /// ([`UnitReport::test_program_unmeasured`]), or that the runs of its
+    /// newest measure did not end ([`UnitReport::test_program_not_ended`]).
     pub unmeasured: Vec<(String, String)>,
     /// Those whose last verdict is green and of the program as it stands, and
     /// whose newest check ended with none: `harness export` hands them over,
@@ -134,6 +135,10 @@ impl Behind {
         let in_rust = harness_core::allowed::in_rust(unit);
         if let Some(why) = report.test_program_unmeasured.as_ref().filter(|_| in_rust) {
             self.unmeasured.push((unit.id.clone(), why.words()));
+        }
+        if let Some(why) = report.test_program_not_ended.as_ref().filter(|_| in_rust) {
+            let words = format!("its test program is in use as it was: {why}");
+            self.unmeasured.push((unit.id.clone(), words));
         }
         if !due && needs.is_empty() {
             return false;

@@ -484,6 +484,57 @@ fn a_piece_that_could_not_be_measured_asks_for_attention_and_holds_nothing_up() 
     show("its dialog", &text(&render(&mut app, 80, 24)));
 }
 
+/// The runs of its newest measure did not end in time: its card says so, with
+/// the command that measures again, its menu has it, and the piece stays as it
+/// was, in Rust and with every act.
+#[test]
+fn a_measure_that_did_not_end_is_said_and_holds_nothing_up() {
+    use crate::app::{Act, Mode};
+    let first = app("measure-not-ended");
+    let ledger = Ledger::new(&first.config.target);
+    let record = DriverValidation::load(&ledger.driver_validation_path(PIECE)).unwrap();
+    let seen = harness_core::did_not_end::DidNotEnd {
+        check: "determinism".into(),
+        of: 2,
+        not_ended: 1,
+        secs: 60,
+        not_started: 0,
+    };
+    let before = (
+        first.files.units[0].state.clone(),
+        first.next_step(),
+        first.snapshot.units[0].no_new_rust(),
+    );
+    harness_core::did_not_end::Note::keep(&ledger, PIECE, &record.inputs, &seen).unwrap();
+    let mut app = app_of_path(&first.config.target);
+    let after = (
+        app.files.units[0].state.clone(),
+        app.next_step(),
+        app.snapshot.units[0].no_new_rust(),
+    );
+    assert_eq!(after, before);
+    let card = words(&card_at_80(&mut app));
+    assert!(
+        card.contains("About its test program in its last measure (")
+            && card
+                .contains("1 of 2 runs did not end within 60 seconds, which a busy machine does")
+            && card.contains("its earlier check still counts; measure it again:")
+            && card.contains("--measure-again"),
+        "{card}"
+    );
+    app.select(Selection::Unit(PIECE.into()));
+    app.open_menu();
+    let Mode::Menu(menu) = &app.mode else {
+        panic!("{:?}", app.mode);
+    };
+    assert!(
+        (menu.items.iter())
+            .any(|i| i.label.contains(Act::MeasureTestProgram.label()) && i.greyed.is_none()),
+        "{:?}",
+        menu.items
+    );
+}
+
 /// That record is a note, never a pass: no act that makes, accepts or
 /// changes the piece's Rust is offered on it, and each says why; a real
 /// measure that did not pass, made since, takes the note's place.

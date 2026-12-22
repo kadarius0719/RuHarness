@@ -75,7 +75,9 @@ pub(crate) enum End {
     },
     /// It was stopped at the time limit.
     TimedOut,
-    /// It could not be started, or printed past the output cap.
+    /// It could not be started.
+    NotStarted,
+    /// It printed past the output cap.
     Failed,
 }
 
@@ -91,6 +93,7 @@ impl End {
                 stdout_len: *stdout_len,
             },
             Err(RunFailure::TimedOut { .. }) => End::TimedOut,
+            Err(RunFailure::NotStarted(_)) => End::NotStarted,
             Err(RunFailure::Failed(_)) => End::Failed,
         }
     }
@@ -104,18 +107,21 @@ impl End {
             } => format!("exited {code}"),
             End::Exited { code: None, .. } => "was ended by a signal".into(),
             End::TimedOut => "timed out".into(),
+            End::NotStarted => "could not be started".into(),
             End::Failed => "could not run to its end".into(),
         }
     }
 
     /// Two ends are the same: both clean (streams compared apart), or the
-    /// same exit code with as much printed, or both timed out, or both
-    /// failed to run.
+    /// same exit code with as much printed, or both timed out, or
+    /// neither could be started, or both printed too much.
     pub(crate) fn same_as(&self, other: &End) -> bool {
         match (self, other) {
             (End::Clean(_), End::Clean(_)) => true,
             (a @ End::Exited { .. }, b @ End::Exited { .. }) => a == b,
-            (End::TimedOut, End::TimedOut) | (End::Failed, End::Failed) => true,
+            (End::TimedOut, End::TimedOut)
+            | (End::NotStarted, End::NotStarted)
+            | (End::Failed, End::Failed) => true,
             _ => false,
         }
     }
@@ -262,7 +268,11 @@ fn red_words(
             san_end.words(),
             c_end.words(),
             match san {
-                Err(e @ (RunFailure::Exited { .. } | RunFailure::Failed(_))) => format!(": {e}"),
+                Err(
+                    e @ (RunFailure::Exited { .. }
+                    | RunFailure::NotStarted(_)
+                    | RunFailure::Failed(_)),
+                ) => format!(": {e}"),
                 _ => String::new(),
             }
         ));

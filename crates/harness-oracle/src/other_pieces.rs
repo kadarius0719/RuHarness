@@ -165,7 +165,7 @@ impl OtherPieces for Relinked<'_> {
     }
 
     fn again(&self, program: &Path) -> Result<Ran, Error> {
-        let (check, run) =
+        let (check, run, _) =
             crate::sanitizer_check(self.runner, self.confined, program, self.repeats)?;
         Ok(Ran {
             check,

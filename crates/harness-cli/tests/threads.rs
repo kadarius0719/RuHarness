@@ -624,6 +624,194 @@ fn a_text_that_varied_once_is_not_taken_from_a_model_either() {
     assert!(user.contains("The first difference: at line"), "{user}");
 }
 
+/// A project whose runs may take [`TIME_LIMIT`], with a test program that
+/// counts, and a file outside it: while that file is there, `in_sum` runs
+/// once at the start of `work_sum`, `built` saying when its program was
+/// built. No digest knows of the file: it stands in for a busy machine.
+fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
+    let tmp = with_a_test_program(tag);
+    let root = tmp.path();
+    let busy = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
+    let toml = root.join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
+    let c = format!(
+        "#if __has_include(\"{0}\")\n#include <sys/stat.h>\n#include <time.h>\n#include <unistd.h>\n\
+         #ifdef __APPLE__\n#include <mach-o/dyld.h>\n#endif\n\
+         static void busy(void) {{\n  static int once;\n  if (once) return;\n  once = 1;\n  \
+         char path[4096] = \"/proc/self/exe\";\n\
+         #ifdef __APPLE__\n  unsigned int size = sizeof path;\n  \
+         _NSGetExecutablePath(path, &size);\n#endif\n  struct stat built;\n  \
+         if (stat(path, &built) != 0) return;\n  \
+         {in_sum}\n}}\n#else\nstatic void busy(void) {{}}\n#endif\n{1}",
+        busy.display(),
+        WORK_C.replace("  pthread_t worker;\n", "  pthread_t worker;\n  busy();\n"),
+    );
+    common::write(&root.join("src/work.c"), &c);
+    ok(root, &["scan", "--target", "."]);
+    ok(root, &["plan", "--target", "."]);
+    let r = measured_again(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    (tmp, busy)
+}
+
+/// The time limit of one run in these tests, in seconds.
+const TIME_LIMIT: u32 = 8;
+const NEVER_ENDS: &str = "for (;;) sleep(1);";
+
+fn measured_again(root: &Path) -> Run {
+    harness(
+        root,
+        &["gen-driver", "u-work", "--measure-again", "--target", "."],
+    )
+}
+
+/// What the records of the piece hold: its check, its newest measure, and
+/// what was found to vary.
+fn records(unit: &Path) -> [Option<Vec<u8>>; 3] {
+    [
+        "driver-validation.json",
+        "driver-measure.json",
+        "found-to-vary.jsonl",
+    ]
+    .map(|name| std::fs::read(unit.join(name)).ok())
+}
+
+/// The first measure whose runs do not end: a note, said as one, and every
+/// record as it was.
+fn first_time_a_note(root: &Path, count: &str) {
+    let unit = root.join("migration/units/u-work");
+    let before = records(&unit);
+    let r = measured_again(root);
+    assert_eq!(r.code, 1, "{}", r.said);
+    let seen = format!("{count} did not end within {TIME_LIMIT} seconds");
+    for words in [
+        "the test program of `u-work` could not be measured: ",
+        &seen,
+        "A busy machine does that too",
+        "`harness gen-driver u-work --measure-again` measures it again and asks no model",
+        "a second time it counts as a result",
+    ] {
+        assert!(r.said.contains(words), "{words}: {}", r.said);
+    }
+    assert!(records(&unit) == before, "nothing else is stored");
+    assert!(unit.join("driver-not-measured.json").exists());
+    let said = ok(root, &["state", "status", "--target", "."]);
+    assert!(
+        said.contains("test-program=measure-did-not-end(in its last measure (")
+            && said.contains("its earlier check still counts; measure it again: `harness"),
+        "{said}"
+    );
+}
+
+/// Runs that do not end say nothing certain of a test program in place, since
+/// a busy machine does that too: a note the first time. A measure that passes
+/// takes it away.
+#[test]
+fn runs_that_do_not_end_are_a_note_the_first_time() {
+    let (tmp, busy) = busy_when_told("cli-threads-busy", NEVER_ENDS);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    std::fs::write(&busy, "").unwrap();
+    first_time_a_note(root, "1 of 1 run");
+    std::fs::remove_file(&busy).unwrap();
+    let r = measured_again(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!unit.join("driver-not-measured.json").exists());
+    assert!(DriverValidation::load(&unit.join("driver-measure.json"))
+        .is_ok_and(|measure| measure.green));
+    let said = ok(root, &["state", "status", "--target", "."]);
+    assert!(!said.contains("test-program="), "{said}");
+}
+
+/// The second time, on the same files, it is the result it is.
+#[test]
+fn runs_that_never_end_are_a_result_the_second_time() {
+    let (tmp, busy) = busy_when_told("cli-threads-never", NEVER_ENDS);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    std::fs::write(&busy, "").unwrap();
+    first_time_a_note(root, "1 of 1 run");
+    let [record, ..] = records(&unit);
+    let r = measured_again(root);
+    std::fs::remove_file(&busy).unwrap();
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains("it counts as a result now")
+            && r.said
+                .contains("the test program did not pass: determinism"),
+        "{}",
+        r.said
+    );
+    let measure = DriverValidation::load(&unit.join("driver-measure.json")).unwrap();
+    assert!(!measure.green && measure.checks[3].detail.contains("timed out after"));
+    // Its runs all ended alike: nothing varied, and its earlier record is
+    // what it was, as after any measure that does not pass.
+    assert_eq!(records(&unit)[0], record);
+    assert_eq!(found(&unit), Vec::<String>::new());
+}
+
+/// Where threads run, one run that does not end beside others that do reads
+/// as a result that varies: that too is a note first, and goes on the list of
+/// what was found to vary only the second time.
+#[test]
+fn one_run_that_does_not_end_varies_only_the_second_time() {
+    // The first run ends at the fourth second since the program was built;
+    // every later one starts after it, and never ends.
+    let (tmp, busy) = busy_when_told(
+        "cli-threads-one-run",
+        "if (time(0) >= built.st_mtime + 4) for (;;) sleep(1);\n  \
+         while (time(0) < built.st_mtime + 4) usleep(10000);",
+    );
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    std::fs::write(&busy, "").unwrap();
+    first_time_a_note(root, "1 of 2 runs");
+    assert_eq!(found(&unit), Vec::<String>::new());
+    let r = measured_again(root);
+    std::fs::remove_file(&busy).unwrap();
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains("it counts as a result now")
+            && r.said
+                .contains("the test program does not give the same result on every run"),
+        "{}",
+        r.said
+    );
+    assert_eq!(found(&unit).len(), 1);
+    known_to_vary(root);
+}
+
+/// A text a model hands over that does not end is the model's to mend: a
+/// result at once.
+#[test]
+fn a_new_text_that_does_not_end_is_a_result_at_once() {
+    let tmp = with_a_test_program("cli-threads-new-text");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let toml = root.join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
+    let traces = unit.join("driver-traces");
+    let again = ["gen-driver", "u-work", "--promote", "--retry"];
+    assert!(ask(root, &again).said.contains("awaiting response"));
+    let endless = STEADY_DRIVER.replace("return 0;", "for (;;) work_sum(1);\n  return 0;");
+    let (asked, _) = question(&traces);
+    answer(&asked, &[("driver.c", "c", &endless)]);
+    let r = ask(root, &again);
+    assert!(
+        r.said.contains("awaiting response") && !r.said.contains("could not be measured"),
+        "{}",
+        r.said
+    );
+    let (next, user) = question(&traces);
+    assert!(
+        next != asked && user.contains("timed out after"),
+        "{next:?}: {user}"
+    );
+    assert!(!unit.join("driver-not-measured.json").exists());
+}
+
 /// What was found to vary was found of the files it was found on. Once a
 /// person mended the test program, or the piece's C, every command names the
 /// measure, which asks no model, and a pass counts. Of the same files it

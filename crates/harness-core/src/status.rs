@@ -271,6 +271,12 @@ pub struct UnitReport {
     /// for. Omitted for every other piece.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_program_unmeasured: Option<crate::test_program::Unmeasured>,
+    /// The check of its test program counts, and in its newest measure some
+    /// runs did not end in time ([`crate::test_program::Check::not_ended`]):
+    /// a note, with the command that measures again. Omitted for every other
+    /// piece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_program_not_ended: Option<String>,
     /// What its C does that its Rust may do only with the person's yes, one
     /// line each ([`crate::allowed::status_lines`]): what waits and the
     /// command that asks, or what was allowed and what the checks do not see
@@ -895,6 +901,10 @@ impl UnitReport {
             Some(u) => format!("{desc} test-program=not-measured({})", u.words()),
             None => desc,
         };
+        let desc = match &self.test_program_not_ended {
+            Some(words) => format!("{desc} test-program=measure-did-not-end({words})"),
+            None => desc,
+        };
         let accepted = matches!(self.status.as_str(), "verified" | "merged");
         let main = if self.holds_main && !accepted {
             format!(" {HOLDS_MAIN_WORDS}")
@@ -1260,9 +1270,10 @@ fn compute(
     let test_program = (source_fresh && !unit.holds_main())
         .then(|| crate::test_program::check_now(ctx, ledger, facts, lookup, unit).ok())
         .flatten();
-    let (test_program_leaning, test_program_unmeasured) = match test_program {
-        Some(check) => (check.out_of_date, check.unmeasured),
-        None => (None, None),
+    let (test_program_leaning, test_program_unmeasured, test_program_not_ended) = match test_program
+    {
+        Some(check) => (check.out_of_date, check.unmeasured, check.not_ended),
+        None => (None, None, None),
     };
 
     let records = attempts::load_unit_attempts(ledger, &unit.id)?;
@@ -1315,6 +1326,7 @@ fn compute(
         test_program_before_signals: test_program_before_signals(ledger, facts, unit),
         test_program_leaning,
         test_program_unmeasured,
+        test_program_not_ended,
         permissions: crate::allowed::status_lines(facts, unit, &recorded, |c| {
             crate::runtime_view::command_line(c, ctx.tool.as_deref())
         }),
@@ -1908,6 +1920,7 @@ mod tests {
             test_program_before_signals: false,
             test_program_leaning: None,
             test_program_unmeasured: None,
+            test_program_not_ended: None,
             permissions: Vec::new(),
         }
     }

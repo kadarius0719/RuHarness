@@ -1269,6 +1269,12 @@ fn unit(app: &App, id: &str) -> Explained {
         card.push(format!(
             "Its test program: {driver}, a small C program the judge runs on the C and the Rust."
         ));
+        if let Some(words) = &u.report.test_program_not_ended {
+            card.push(format!(
+                "About its test program: {}.",
+                harness_core::text::safe_line(words)
+            ));
+        }
         // How strong it is: the planted bugs it caught, from the record of
         // the test program in place only (the read model's rule).
         if let Some(line) = u.test_program_strength.as_ref().and_then(strength_words) {

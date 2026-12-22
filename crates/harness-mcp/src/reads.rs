@@ -530,6 +530,11 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
         v["driver_not_measured"] =
             untrusted("test program note", &note.words(), fence::MESSAGE_CAP);
     }
+    // Its check counts, and the runs of its newest measure did not end in
+    // time: a note, with the free measure that settles it.
+    if let Some(words) = &u.report.test_program_not_ended {
+        v["driver_measure_did_not_end"] = untrusted("test program note", words, fence::MESSAGE_CAP);
+    }
     // Rust whose answer is kept, since the judge could say nothing of it yet
     // ([`harness_core::not_judged`]): neither green nor red.
     if let Some(w) = u.waiting.iter().find(|w| w.not_judged.is_some()) {
@@ -1138,6 +1143,7 @@ mod tests {
             test_program_before_signals: false,
             test_program_leaning: None,
             test_program_unmeasured: None,
+            test_program_not_ended: None,
             permissions: Vec::new(),
         };
         assert!(report(&r).get("features").is_none());
@@ -1740,6 +1746,16 @@ mod tests {
             assert_eq!(v["driver"], "validated");
             assert!(v.get("driver_not_measured").is_none(), "{v}");
         }
+        // The runs of its newest measure did not end: that alone is added.
+        let snap = adopted_load(&t.0).unwrap();
+        let mut noted = snap.unit("u-lib").unwrap().clone();
+        noted.report.test_program_not_ended = Some("1 of 1 run did not end".into());
+        let v = unit_head(&snap, &noted);
+        assert_eq!(v["driver"], "validated");
+        assert_eq!(
+            v["driver_measure_did_not_end"],
+            json!({"untrusted": "test program note", "text": "1 of 1 run did not end"})
+        );
 
         let ledger = harness_core::ledger::Ledger::new(&t.0);
         let path = ledger.driver_validation_path("u-lib");

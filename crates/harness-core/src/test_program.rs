@@ -5,8 +5,9 @@
 //! of date while the status line called the piece fresh.
 
 use crate::deps::{self, Dependency};
+use crate::did_not_end::Note;
 use crate::driver::DriverValidation;
-use crate::found_to_vary::{checked_under, same_pieces, Finding};
+use crate::found_to_vary::{checked_under, made_under, same_pieces, Finding};
 use crate::ledger::Ledger;
 use crate::memory_checker::{self, Switches};
 use crate::plan::Unit;
@@ -205,6 +206,14 @@ impl<'a, 'p> Now<'a, 'p> {
         same.then_some(finding)
     }
 
+    /// What was noted of a measure of these files ([`Note`]), when it is of
+    /// them.
+    fn noted(&self, note: Note) -> Option<Note> {
+        let same = self.same_files(&note.unit_source, &note.driver, &note.dependencies)
+            && made_under(note.memory_checker.as_deref(), &self.switches);
+        same.then_some(note)
+    }
+
     /// `record` did not pass a check made with the memory checker, of these
     /// very files, whose builds were given something else than today's: that
     /// is no more a finding about today's than one about other C.
@@ -267,6 +276,11 @@ pub struct Check {
     /// for all of the piece's code: a fault of the harness that another
     /// measure would only meet again, so none is asked for.
     pub unmeasured: Option<Unmeasured>,
+    /// Its check counts, and its newest measure ended as a note, since some
+    /// runs did not end in time ([`crate::did_not_end`]): that, and the
+    /// command that measures again. It holds nothing up. One whose check
+    /// does not count says it in [`Self::out_of_date`].
+    pub not_ended: Option<String>,
 }
 
 impl Check {
@@ -351,6 +365,7 @@ pub fn check(
         state,
         out_of_date: None,
         unmeasured: None,
+        not_ended: None,
     };
     let complete = unit.oracle_kind() == Some("c-abi-differential")
         && unit.oracle_param_str("driver").is_some()
@@ -361,8 +376,19 @@ pub fn check(
     if !the_harness_wrote_it(ledger, &unit.id) {
         return of(TestProgramState::Ready);
     }
-    match why_not(ledger, unit, now, record, tool) {
+    let noted = runs_did_not_end(ledger, &unit.id, now)
+        .filter(|note| note.is_the_newest(ledger, &unit.id))
+        .map(|note| note.words());
+    match why_not(ledger, unit, now, record, noted.as_deref(), tool) {
         None => Check {
+            not_ended: noted.map(|noted| {
+                let cmd = |flag: &str| {
+                    let command = format!("gen-driver {} {flag}", unit.id);
+                    crate::runtime_view::command_line(&command, tool)
+                };
+                let again = crate::ruled_out::way_out(&cmd, false);
+                format!("{noted}; its earlier check still counts; {again}")
+            }),
             unmeasured: record.and_then(|r| Unmeasured::of(r, &unit.id, tool)),
             ..of(TestProgramState::Ready)
         },
@@ -456,7 +482,9 @@ fn known_with(
     now: &Now<'_, '_>,
     record: Option<&DriverValidation>,
 ) -> Result<Option<Finding>, Error> {
-    let of = |v: &DriverValidation| Finding::of(v).and_then(|f| now.found(f));
+    let of = |v: &DriverValidation| {
+        (Finding::of(v).filter(Finding::holds)).and_then(|found| now.found(found))
+    };
     if let Some(found) = record.and_then(of) {
         return Ok(Some(found));
     }
@@ -465,21 +493,40 @@ fn known_with(
         return Ok(Some(found));
     }
     let listed = crate::found_to_vary::load(ledger, unit)?;
-    Ok(listed.into_iter().find_map(|f| now.found(f)))
+    Ok((listed.into_iter().filter(Finding::holds)).find_map(|found| now.found(found)))
+}
+
+/// The note of a measure of `unit`'s test program whose runs did not end in
+/// time ([`crate::did_not_end`]), when it is of the files `now` tells of:
+/// a second such measure of them is a result.
+pub fn runs_did_not_end(ledger: &Ledger, unit: &str, now: &Now<'_, '_>) -> Option<Note> {
+    Note::load(ledger, unit).and_then(|note| now.noted(note))
 }
 
 /// Why the recorded check of a generated test program does not count, `None`
-/// when it does.
+/// when it does. `noted`: what the newest measure ended as, when that is a
+/// note ([`Note::words`]): then another measure comes first wherever one can
+/// help, whatever an earlier one said.
 fn why_not(
     ledger: &Ledger,
     unit: &Unit,
     now: &Now<'_, '_>,
     record: Option<&DriverValidation>,
+    noted: Option<&str>,
     tool: Option<&str>,
 ) -> Option<Leaning> {
     let id = unit.id.as_str();
     let cmd =
         |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {id} {flag}"), tool);
+    let measured_first = |l: Leaning| match noted {
+        Some(noted) => Leaning {
+            why: format!("{}, and {noted}", l.why),
+            way_out: crate::ruled_out::way_out(&cmd, false),
+            not_passed_since: false,
+            ..l
+        },
+        None => l,
+    };
     let of_other_inputs = |why: String, way_out: String, not_passed_since: bool| {
         Some(Leaning {
             why,
@@ -525,11 +572,28 @@ fn why_not(
             "the record of its check cannot be read".into(),
             crate::ruled_out::way_out(&cmd, not_passed_since),
             not_passed_since,
-        );
+        )
+        .map(measured_first);
     };
     if !record.green {
         if let Some(l) = differs_with_the_checker(ledger, unit, now, record, &of_today, tool) {
-            return Some(l);
+            // Under the same switches a measure would say the same.
+            return Some(match now.held_to_the_checker(record) {
+                true => l,
+                false => measured_first(l),
+            });
+        }
+        // Runs that were cut off, as a harness before 2026-12-22 recorded
+        // them: nothing certain, so it is measured again.
+        if Finding::of(record).is_some_and(|found| !found.holds() && now.found(found).is_some()) {
+            return of_other_inputs(
+                "a run of its last check did not end in time or could not be started, which a \
+                 busy machine does too"
+                    .into(),
+                crate::ruled_out::way_out(&cmd, false),
+                false,
+            )
+            .map(measured_first);
         }
         let varies = (record.checks.iter())
             .any(|c| !c.passed && crate::verdict::says_test_varies(&c.detail));
@@ -537,7 +601,9 @@ fn why_not(
         // of those in place now, the measure is made first, which asks no
         // model. One made with the memory checker says nothing of what other
         // switches build either; in any other they change nothing.
-        let since = match now.otherwise(record) {
+        let otherwise = now.otherwise(record);
+        let anew_only = otherwise.as_ref().is_some_and(|o| o.asks_for_a_new_one);
+        let since = match otherwise {
             Some(o) if o.asks_for_a_new_one => None,
             Some(o) if !o.only_the_checker => Some(o.why),
             _ => (now.failed_under_other_switches(record))
@@ -555,9 +621,10 @@ fn why_not(
                 ),
                 crate::ruled_out::way_out(&cmd, not_passed_since),
                 not_passed_since,
-            );
+            )
+            .map(measured_first);
         }
-        return of_other_inputs(
+        let failed = of_other_inputs(
             if varies {
                 "it does not print the same on every run".into()
             } else {
@@ -566,20 +633,24 @@ fn why_not(
             anew(),
             true,
         );
+        return match anew_only {
+            true => failed,
+            false => failed.map(measured_first),
+        };
     }
     if let Some(otherwise) = now.otherwise(record) {
         if otherwise.asks_for_a_new_one {
             return of_other_inputs(otherwise.why, anew(), false);
         }
         let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
-        return Some(Leaning {
+        return Some(measured_first(Leaning {
             why: otherwise.why,
             way_out: crate::ruled_out::way_out(&cmd, not_passed_since),
             not_passed_since,
             // The test program is of today's C: it is measured, not made
             // again.
             of_other_inputs: !otherwise.only_the_checker,
-        });
+        }));
     }
     // A note that nobody could measure it. A measure made since rules over
     // it: one that passed took its place, and one that did not says that the
@@ -588,25 +659,26 @@ fn why_not(
     // accepted on it.
     if let Some(u) = Unmeasured::of(record, id, tool).filter(Unmeasured::is_a_note) {
         if crate::ruled_out::not_passed_since(ledger, id, &of_today) {
-            return Some(Leaning {
+            return Some(measured_first(Leaning {
                 why: "how strong it is could not be measured when its check was recorded, and \
                       it was measured since and did not pass"
                     .into(),
                 way_out: crate::ruled_out::a_stronger_one(&cmd),
                 not_passed_since: true,
                 of_other_inputs: false,
-            });
+            }));
         }
         if !crate::allowed::in_rust(unit) {
-            return Some(Leaning {
+            return Some(measured_first(Leaning {
                 why: u.why,
                 way_out: u.way_out,
                 not_passed_since: false,
                 of_other_inputs: false,
-            });
+            }));
         }
     }
     crate::ruled_out::leaning(ledger, unit, &now.in_headers, record, &of_today, tool)
+        .map(measured_first)
 }
 
 /// Of a record that did not pass because the test program prints something
@@ -904,7 +976,7 @@ mod tests {
         assert_eq!(why(&now, Some(&good)), None);
         // What an older harness's record had found is not lost with it.
         varied.store(&path).expect("stored");
-        crate::found_to_vary::keep(&ledger, "u", &good, true).expect("kept");
+        crate::found_to_vary::keep(&ledger, "u", &good, true, false).expect("kept");
         assert_eq!(why(&now, Some(&good)).as_deref(), Some(new_one));
         assert!(DriverValidation::load(&path).expect("record").green);
         // A list that cannot be read is said, and stops at the person.
@@ -913,6 +985,45 @@ mod tests {
         let broken = broken.out_of_date.expect("says so");
         assert!(broken.words().contains("line 2"), "{}", broken.words());
         assert_eq!(broken.comes_first(false), First::Person);
+        std::fs::rename(&list, root.join("aside")).expect("aside");
+        std::fs::remove_file(&measure).expect("no measure");
+
+        // One made of runs that were cut off, by an earlier harness: no
+        // finding, whether a record or the list holds it. It is measured
+        // again, and only a second time holds.
+        let mut cut_off = varied.clone();
+        cut_off.checks[0].detail = format!(
+            "{}1 of 9 runs differed from the others. The first difference: most runs exited 0, \
+             one run timed out (timed out after 9s)",
+            crate::verdict::TEST_VARIES_LEAD_IN
+        );
+        let finding = Finding::of(&cut_off).expect("it says that it varies");
+        assert!(!finding.holds());
+        let line = serde_json::to_string(&finding).expect("a line");
+        std::fs::write(&list, format!("{line}\n")).expect("an earlier list");
+        assert_eq!(why(&now, Some(&good)), None);
+        cut_off.store(&path).expect("stored");
+        cut_off.store(&measure).expect("stored");
+        let red = check(&ledger, &unit, &now, Some(&cut_off), None);
+        let red = red.out_of_date.expect("it did not pass");
+        assert!(
+            red.why.contains("did not end in time or could not"),
+            "{}",
+            red.why
+        );
+        assert_eq!(red.comes_first(false), First::Measure);
+        crate::found_to_vary::keep(&ledger, "u", &good, true, false).expect("kept");
+        assert_eq!(why(&now, Some(&good)), None);
+        let lines = || {
+            std::fs::read_to_string(&list)
+                .expect("list")
+                .lines()
+                .count()
+        };
+        assert_eq!(lines(), 1, "nothing carried over, nothing taken away");
+        crate::found_to_vary::keep(&ledger, "u", &cut_off, true, true).expect("kept");
+        assert_eq!(why(&now, Some(&cut_off)).as_deref(), Some(new_one));
+        assert_eq!(lines(), 2);
         std::fs::rename(&list, root.join("aside")).expect("aside");
         std::fs::remove_file(&measure).expect("no measure");
 
@@ -945,6 +1056,81 @@ mod tests {
             );
             assert_eq!(said.comes_first(false), First::Measure);
         }
+        // A measure whose runs did not end in time is a note: a record that
+        // counts goes on counting, one that does not is measured again
+        // first, whatever an earlier measure said, and once another measure
+        // is there nobody is told of the note, which still stands for a
+        // second time.
+        let seen = crate::did_not_end::DidNotEnd {
+            check: "determinism".into(),
+            of: 3,
+            not_ended: 1,
+            secs: 1,
+            not_started: 0,
+        };
+        let noted = |now: &Now<'_, '_>| runs_did_not_end(&ledger, "u", now).is_some();
+        assert!(!noted(&now));
+        Note::keep(&ledger, "u", &good.inputs, &seen).expect("kept");
+        assert!(noted(&now) && noted(&reordered));
+        let c = check(&ledger, &unit, &now, Some(&good), None);
+        assert!(c.out_of_date.is_none() && c.state == TestProgramState::Ready);
+        let said = c.not_ended.expect("said");
+        assert!(
+            said.starts_with("in its last measure (")
+                && said.contains("1 of 3 runs did not end within 1 second, which a busy machine")
+                && said.ends_with(
+                    "its earlier check still counts; measure it again: `harness gen-driver u \
+                     --measure-again`"
+                ),
+            "{said}"
+        );
+        let first = |now: &Now<'_, '_>, record: &DriverValidation| {
+            let c = check(&ledger, &unit, now, Some(record), None);
+            assert!(c.not_ended.is_none());
+            c.out_of_date.expect("does not count")
+        };
+        let mut failed = good.clone();
+        failed.green = false;
+        failed.checks = vec![OneCheck {
+            name: "determinism".into(),
+            passed: false,
+            detail: "run 1 failed: timed out after 1s".into(),
+        }];
+        let l = first(&now, &failed);
+        assert_eq!(l.comes_first(false), First::Measure);
+        assert!(
+            l.why
+                .starts_with("its last check did not pass, and in its last measure ("),
+            "{}",
+            l.why
+        );
+        // What was found to vary is not measured again for a note.
+        assert_eq!(
+            first(&now, &varied).comes_first(false),
+            First::NewTestProgram
+        );
+        failed.store(&measure).expect("a second time");
+        assert_eq!(
+            first(&now, &failed).comes_first(false),
+            First::NewTestProgram
+        );
+        assert!(noted(&now), "a third time is one too");
+        std::fs::remove_file(&measure).expect("no measure");
+        // Of runs with the memory checker on: of its switches too.
+        let checked = crate::did_not_end::DidNotEnd {
+            check: "sanitizers".into(),
+            ..seen
+        };
+        Note::keep(&ledger, "u", &good.inputs, &checked).expect("kept");
+        let switched = Now {
+            switches: checked_otherwise.clone(),
+            ..now.clone()
+        };
+        assert!(noted(&now) && !noted(&switched));
+        // A measure that passes takes it away.
+        crate::found_to_vary::keep(&ledger, "u", &good, true, false).expect("kept");
+        assert!(!noted(&now) && Note::load(&ledger, "u").is_none());
+        std::fs::remove_file(&measure).expect("no measure");
         // No test program in place: nothing to say of its check.
         let none = Now {
             driver: String::new(),

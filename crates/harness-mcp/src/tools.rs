@@ -163,7 +163,8 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  migrated, its test program is asked for again only when the person wants \
                  to; `driver_not_measured`, only on a unit whose test program's strength could \
                  not be measured, says why and what tries again: its Rust stays as it is until \
-                 then); the effective migrate routing; \
+                 then; `driver_measure_did_not_end`: runs of its last measure did not end in \
+                 time, which holds nothing up; it names the command that measures again); the effective migrate routing; \
                  this server's own act in flight; and the C-vs-Rust speed (`speed`: the C \
                  alone's and the program as it stands's rows, each unit's worst row — closed \
                  answers and numbers, `current` with closed reasons; the computer and the \
@@ -533,7 +534,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
                      never ask to migrate it, and ask for its test program again only when the \
                      person wants to; `driver_not_measured`, only on a unit whose test \
                      program's strength could not be measured, says why and what tries again: \
-                     tell the person, and ask for no other Rust for it until then); the effective migrate routing. \
+                     tell the person, and ask for no other Rust for it until then; \
+                     `driver_measure_did_not_end`: runs of its last measure did not end in time, \
+                     which holds nothing up; it names the command that measures again); the effective migrate routing. \
                      Read-only. {untrusted}"
                 );
                 t.output.retain(|(name, _)| *name != "act_in_flight");

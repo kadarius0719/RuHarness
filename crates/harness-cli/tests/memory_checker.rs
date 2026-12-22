@@ -1186,6 +1186,7 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
         "no-measure",
         "#if __has_include(\"FLAG\") && !__has_include(\"notes.txt\")\n#error no notes\n#endif\n",
         "",
+        "",
     );
     assert!(!said.contains("doctor"), "{said}");
     for (i, name) in ["one", "three", "two"].iter().enumerate() {
@@ -1200,6 +1201,38 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
     }
 }
 
+/// The same when their runs do not end in time: a note of each, which stops
+/// no run, says nothing against the set-up, and leaves the measure as what
+/// comes next.
+#[test]
+fn a_measure_whose_runs_do_not_end_stops_no_run() {
+    let said = three_measured_then_one(
+        "not-ended",
+        "",
+        "#if __has_include(\"FLAG\")\n  for (volatile int on = 1; on;) {}\n#endif\n",
+        "timeout_secs = 5\n",
+    );
+    assert!(!said.contains("doctor"), "{said}");
+    for (i, name) in ["one", "three", "two"].iter().enumerate() {
+        has(
+            &said,
+            &[
+                &format!(
+                    "run: piece {} of 4, u-{name}: not moved — the test program of `u-{name}` could \
+                     not be measured: 1 of 1 run did not end within 5 seconds. A busy machine",
+                    i + 1
+                ),
+                &format!("LISTED run:   {}. u-{name} — its test program measured again", i + 1),
+            ],
+        );
+    }
+    assert_eq!(
+        said.matches("and in its last measure (").count(),
+        3,
+        "{said}"
+    );
+}
+
 /// The same when the measure is made and does not pass, as after a change in
 /// a header they share: a result, which says nothing against the set-up. What
 /// else it could be is said once.
@@ -1210,6 +1243,7 @@ fn three_measures_that_do_not_pass_stop_no_run() {
         "",
         "#if __has_include(\"FLAG\")\n  int two[2] = {1, 2};\n  volatile int third = 2;\n  \
          s += two[third] & 0;\n#endif\n",
+        "",
     );
     let line = "run: the test programs of 3 pieces in a row did not pass when measured again. A \
                 change in something they share, such as a header, explains that; if nothing they \
@@ -1231,8 +1265,10 @@ fn three_measures_that_do_not_pass_stop_no_run() {
 /// What a run says of three pieces in a row whose test programs are measured
 /// again, and of a fourth it must reach. The header of each of the three has
 /// `on_top` before its function and `inside` in it, which say something else
-/// once the file they name `FLAG` is there: it is, for the run alone.
-fn three_measured_then_one(tag: &str, on_top: &str, inside: &str) -> String {
+/// once the file they name `FLAG` is there: it is, for the run alone. With it
+/// what a run would take after that one, each line after `LISTED`. `set_too`:
+/// one more setting.
+fn three_measured_then_one(tag: &str, on_top: &str, inside: &str, set_too: &str) -> String {
     let flag = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
     let [on_top, inside] = [on_top, inside].map(|c| c.replace("FLAG", &flag.to_string_lossy()));
     let names = ["one", "three", "two"];
@@ -1279,6 +1315,7 @@ fn three_measured_then_one(tag: &str, on_top: &str, inside: &str) -> String {
         assert_eq!(r.code, 0, "{}", r.said);
         never_compared(root, &format!("u-{name}"));
     }
+    set(root, set_too);
     std::fs::write(&flag, "").unwrap();
     let r = ask(root, &["run"]);
     std::fs::remove_file(&flag).unwrap();
@@ -1290,7 +1327,9 @@ fn three_measured_then_one(tag: &str, on_top: &str, inside: &str) -> String {
             "awaiting response",
         ],
     );
-    r.said
+    let listed = ask(root, &["run", "--list"]).said;
+    let listed = listed.lines().map(|l| format!("LISTED {l}\n"));
+    r.said + &listed.collect::<String>()
 }
 
 /// The plan sets `unit` aside.

@@ -219,6 +219,12 @@ impl Ledger {
     pub fn driver_measure_path(&self, unit_id: &str) -> PathBuf {
         self.unit_dir(unit_id).join("driver-measure.json")
     }
+
+    /// `migration/units/<id>/driver-not-measured.json` — that the runs of the
+    /// newest measure did not end in time ([`crate::did_not_end`]).
+    pub fn driver_not_measured_path(&self, unit_id: &str) -> PathBuf {
+        self.unit_dir(unit_id).join("driver-not-measured.json")
+    }
     /// The planted bugs a person ruled out ([`crate::ruled_out`]).
     pub fn ruled_out_path(&self, unit_id: &str) -> PathBuf {
         self.unit_dir(unit_id).join("ruled-out.jsonl")

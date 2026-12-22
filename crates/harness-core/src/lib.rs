@@ -18,6 +18,7 @@ pub mod c_code;
 pub mod config;
 pub mod cut;
 pub mod deps;
+pub mod did_not_end;
 pub mod driver;
 pub mod driver_calls;
 pub mod error;
