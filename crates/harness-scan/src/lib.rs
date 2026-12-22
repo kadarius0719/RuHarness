@@ -35,6 +35,7 @@
 #![deny(missing_docs)]
 
 pub mod cut_file;
+pub mod header_code;
 pub mod in_build;
 mod interface;
 pub mod layouts;

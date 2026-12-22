@@ -469,7 +469,8 @@ pub struct RuledOutBug {
 /// Mutation-adequacy statistics recorded in the validation record.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MutationStats {
-    /// Mutation sites found in the unit's `.c` files.
+    /// Mutation sites found in the unit's `.c` files and, since 2026-12-21,
+    /// in its own functions that a header of the project's holds.
     pub sites: u32,
     /// Mutants tried: built, in [`draw_order`], until `max_mutants` of them
     /// changed the compiled code (at most `max_mutants` ×
@@ -508,6 +509,13 @@ pub struct MutationStats {
     /// ([`crate::test_program::check`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nothing_to_plant: bool,
+    /// No place was found, in the headers whose code is the unit's own
+    /// either. Absent in every record with a place, and in one made before
+    /// the harness looked there, whose word that there was none is not taken
+    /// where the facts find the unit's functions in a header
+    /// ([`crate::ruled_out::leaning`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headers_read: bool,
     /// The planted bugs, of every draw, the person ruled out and this test
     /// program catches: counted as caught, the decision not needed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -831,6 +839,7 @@ pub fn evaluate_mutation(
         // The caller asked the second reader first, and stops with an
         // error where it disagrees.
         nothing_to_plant: sites == 0,
+        headers_read: sites == 0,
         ruled_out_but_caught,
     };
     if sites == 0 {
@@ -1040,9 +1049,11 @@ fn not_needed_words(caught: &[RuledOutBug]) -> String {
 /// sorted by file and line), each where it was and what it changed, at
 /// most [`MISSED_DESCRIBED`], then how many more: `; missed: line 214 in f:
 /// the number 8 made 9; line 100 in g: `<` made `<=``. The file is named
-/// when the bugs sit in more than one.
+/// when the bugs sit in more than one, or in a header.
 fn missed_words(missed: &[&Mutant]) -> String {
-    let with_file = missed.iter().any(|m| m.file != missed[0].file);
+    let with_file = missed
+        .iter()
+        .any(|m| m.file != missed[0].file || !m.file.ends_with(".c"));
     let named: Vec<String> = missed
         .iter()
         .take(MISSED_DESCRIBED)

@@ -101,6 +101,7 @@ mod left;
 mod link_failure;
 mod objsyms;
 mod out_folder;
+mod own_headers;
 mod perf;
 mod pool;
 mod probebuild;

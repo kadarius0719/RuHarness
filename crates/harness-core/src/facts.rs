@@ -271,6 +271,38 @@ impl Facts {
             .collect()
     }
 
+    /// Where the functions `symbols` of a unit are written, when that is in
+    /// a header and not in one of its `files` (zstd's xxhash.c only includes
+    /// xxhash.h): each header and the lines of the function there.
+    pub fn written_in_headers(
+        &self,
+        files: &[String],
+        symbols: &[String],
+    ) -> Vec<(String, (u32, u32))> {
+        let wanted: BTreeSet<&str> = symbols.iter().map(String::as_str).collect();
+        let mut in_its_files: BTreeSet<&str> = BTreeSet::new();
+        let mut elsewhere: Vec<&SymbolRecord> = Vec::new();
+        for s in &self.symbols {
+            if s.kind != FUNCTION_KIND || !wanted.contains(s.name.as_str()) {
+                continue;
+            }
+            if files.contains(&s.file) {
+                in_its_files.insert(&s.name);
+            } else if !s.file.ends_with(".c") {
+                elsewhere.push(s);
+            }
+        }
+        elsewhere.retain(|s| !in_its_files.contains(s.name.as_str()));
+        if elsewhere.is_empty() {
+            return Vec::new();
+        }
+        let closure = self.include_closure(files);
+        (elsewhere.into_iter())
+            .filter(|s| closure.contains(&s.file))
+            .map(|s| (s.file.clone(), s.span))
+            .collect()
+    }
+
     /// Transitive project-local include closure of `start` files (paths are
     /// repo-relative). The result includes the start files themselves, sorted.
     pub fn include_closure(&self, start: &[String]) -> Vec<String> {

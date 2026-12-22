@@ -14,6 +14,7 @@
 use crate::confine::{Confinement, DriverRun};
 use crate::exec::{RunFailure, RunOutput, Runner};
 use crate::left::{self, Left};
+use crate::own_headers::{Copies, OwnHeader};
 use crate::repeat;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
@@ -600,16 +601,26 @@ pub fn directive_pass(target: &TargetContext, unit: &Unit) -> Result<Option<Vec<
 
 /// [`directive_pass`] of one C file `c` (canonical), `dir` a folder of the
 /// build's own: `None` when the compiler refuses it.
-fn directive_pass_of(
+pub(crate) fn directive_pass_of(
     base: &Base,
     runner: &Runner,
     dir: &Path,
     c: &Path,
 ) -> Result<Option<Vec<u8>>, Error> {
-    let cflags: Vec<String> = ["-E", "-fdirectives-only", "-C"]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
+    preprocessed(base, runner, dir, c, &["-E", "-fdirectives-only", "-C"])
+}
+
+/// What the preprocessor prints of the C file `c` (canonical), run with
+/// `flags` and the file's own arguments, `dir` a folder of the build's own;
+/// `None` when it refuses the file.
+pub(crate) fn preprocessed(
+    base: &Base,
+    runner: &Runner,
+    dir: &Path,
+    c: &Path,
+    flags: &[&str],
+) -> Result<Option<Vec<u8>>, Error> {
+    let cflags: Vec<String> = flags.iter().map(|s| (*s).to_string()).collect();
     let args = base.file_args(c)?;
     let asked = base.to_ask(c, dir)?;
     let inputs = [asked.clone()];
@@ -634,7 +645,10 @@ fn directive_pass_of(
 /// is printed empty, or jumped over by the next marker. `None` when no
 /// line of `file` was read (a marker spelled otherwise, an empty file):
 /// then nothing is known and nothing is put last.
-fn compiled_lines(output: &[u8], file: &Path) -> Option<std::collections::BTreeSet<u32>> {
+pub(crate) fn compiled_lines(
+    output: &[u8],
+    file: &Path,
+) -> Option<std::collections::BTreeSet<u32>> {
     let want = file.to_str()?;
     let text = String::from_utf8_lossy(output);
     let mut at: Option<u32> = None;
@@ -676,6 +690,23 @@ fn kept_lines(
 
 /// What [`kept_lines`] gives, by repo-relative path.
 type KeptLines = std::collections::BTreeMap<String, std::collections::BTreeSet<u32>>;
+
+/// The files bugs are planted in: `unit_c`, the unit's C files, then
+/// `headers`, those of the project's that are its own ([`own_headers`]).
+/// Of a header, `kept` says only the lines of the unit's own functions: the
+/// rest is never asked about.
+///
+/// [`own_headers`]: crate::own_headers::own_headers
+fn with_headers(
+    unit_c: &[(String, Vec<u8>)],
+    headers: &[OwnHeader],
+    kept: &mut KeptLines,
+) -> Vec<(String, Vec<u8>)> {
+    kept.extend(headers.iter().map(|h| (h.rel.clone(), h.lines.clone())));
+    (unit_c.iter().cloned())
+        .chain(headers.iter().map(|h| (h.rel.clone(), h.bytes.clone())))
+        .collect()
+}
 
 /// The first of `unit_c` (`(repo-relative, bytes)`) that `sites`, the places
 /// found in all of them, show the place-finder could not read
@@ -983,13 +1014,13 @@ fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, E
     match crate::perf::build::build_program(&compile, &prep.base, &[], &out, &inputs, &|c| {
         prep.base.file_args(c)
     })? {
-        Ok(()) => can_be_measured(&prep),
+        Ok(()) => can_be_measured(&prep, unit),
         Err(words) => Ok(read_link_failure(&words)),
     }
 }
 
 /// Whether the planted-bug check will be able to read the unit's C.
-fn can_be_measured(prep: &Prep) -> Result<TestLink, Error> {
+fn can_be_measured(prep: &Prep, unit: &Unit) -> Result<TestLink, Error> {
     let mut unit_c = Vec::with_capacity(prep.unit_c.len());
     let mut sites = Vec::new();
     for (rel, path) in &prep.unit_c {
@@ -997,16 +1028,35 @@ fn can_be_measured(prep: &Prep) -> Result<TestLink, Error> {
         sites.extend(harness_scan::mutants(rel, &bytes)?);
         unit_c.push((rel.clone(), bytes));
     }
-    let kept = kept_lines(&prep.base, &prep.runner, &prep.dir, &prep.unit_c)?;
+    let mut kept = kept_lines(&prep.base, &prep.runner, &prep.dir, &prep.unit_c)?;
     let own = Own::of(&prep.base, &prep.unit_c);
-    Ok(match unread_file(&unit_c, &sites, &kept, &own) {
+    let headers = crate::own_headers::own_headers(
+        &prep.base,
+        &prep.runner,
+        &prep.dir,
+        &prep.facts,
+        unit,
+        &prep.unit_c,
+    )?;
+    for header in &headers {
+        sites.extend(header_sites(header)?);
+    }
+    let read = with_headers(&unit_c, &headers, &mut kept);
+    Ok(match unread_file(&read, &sites, &kept, &own) {
         Some(words) => TestLink::CannotBeMeasured(words),
         None => TestLink::Links,
     })
 }
 
-/// Every mutation site of the unit's `.c` files (`(repo-relative, bytes)`),
-/// less those inside a constant table the harness carries out of the files
+/// The mutation sites of `header`: those in the unit's own functions.
+fn header_sites(header: &OwnHeader) -> Result<Vec<harness_core::driver::Mutant>, Error> {
+    let mut sites = harness_scan::mutants(&header.rel, &header.bytes)?;
+    sites.retain(|m| header.lines.contains(&m.line));
+    Ok(sites)
+}
+
+/// Every mutation site of the unit's `.c` files (`(repo-relative, bytes)`)
+/// and of its own functions in `headers`, less those inside a constant table the harness carries out of the files
 /// its requests show (`shown`, the include closure;
 /// [`harness_scan::carried_tables`]). Such a table is copied into the
 /// Rust by the harness, value for value, and its values are never shown to
@@ -1015,6 +1065,7 @@ fn can_be_measured(prep: &Prep) -> Result<TestLink, Error> {
 /// sites it always got.
 fn mutation_sites(
     unit_c: &[(String, Vec<u8>)],
+    headers: &[OwnHeader],
     shown: &[(String, Vec<u8>)],
 ) -> Result<Vec<harness_core::driver::Mutant>, Error> {
     let files: Vec<(&str, &[u8])> = shown
@@ -1025,6 +1076,9 @@ fn mutation_sites(
     let mut all = Vec::new();
     for (rel, bytes) in unit_c {
         all.extend(harness_scan::mutants(rel, bytes)?);
+    }
+    for header in headers {
+        all.extend(header_sites(header)?);
     }
     Ok(harness_scan::tables::outside_tables(all, &tables))
 }
@@ -1470,10 +1524,20 @@ impl Ctx<'_> {
                 harness_core::ledger::read_regular(&path, harness_core::sources::MAX_SOURCE_BYTES)?;
             shown.push((rel, bytes));
         }
+        // The code of the piece's own that a header holds counts as its C
+        // files' does.
+        let headers = crate::own_headers::own_headers(
+            self.base,
+            self.runner,
+            self.dv,
+            self.facts,
+            self.unit,
+            self.unit_c,
+        )?;
         // A part's bugs are its own code's: what it repeats from another
         // part is measured where it is that part's.
         let own = Own::of(self.base, self.unit_c);
-        let all = own.of_the_unit(mutation_sites(&unit_c, &shown)?);
+        let all = own.of_the_unit(mutation_sites(&unit_c, &headers, &shown)?);
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         // The order they are drawn in: the first `max` are the sample there
@@ -1481,11 +1545,12 @@ impl Ctx<'_> {
         // Bugs are planted in `#if` code too: the compiler's directive pass
         // says which lines this build drops, and those come last (they can
         // only compile to the original's code).
-        let kept = kept_lines(self.base, self.runner, self.dv, self.unit_c)?;
+        let mut kept = kept_lines(self.base, self.runner, self.dv, self.unit_c)?;
+        let read = with_headers(&unit_c, &headers, &mut kept);
         // A file the place-finder could not read is the harness's fault: an
         // error, as when no planted bug compiles, and never a pass, nor a
         // failed check a model would be asked to mend.
-        if let Some(words) = unread_file(&unit_c, &all, &kept, &own) {
+        if let Some(words) = unread_file(&read, &all, &kept, &own) {
             return Err(Error::Invariant(words));
         }
         let order = compiled_first(
@@ -1593,7 +1658,13 @@ impl Ctx<'_> {
                 bytes: std::fs::read(obj).map_err(|e| Error::io(obj, e))?,
                 object: obj.clone(),
                 maps_file: *maps_file,
+                headers: Vec::new(),
             });
+        }
+        for (i, header) in headers.into_iter().enumerate() {
+            let of = header.of;
+            let own = self.in_a_copy(i, header, &originals[of])?;
+            originals[of].headers.push(own);
         }
         let mut dep_objects: Vec<PathBuf> =
             objects[units..].iter().map(|(o, _)| o.clone()).collect();
@@ -1830,17 +1901,32 @@ impl Ctx<'_> {
     ) -> Result<Build, Error> {
         let original = originals
             .iter()
-            .find(|o| o.rel == mutant.file)
+            .find(|o| o.holds(&mutant.file))
             .ok_or_else(|| Error::Invariant(format!("mutant of unknown file {}", mutant.file)))?;
-        let bytes = std::fs::read(&original.path).map_err(|e| Error::io(&original.path, e))?;
-        let mutated = mutant.apply(&bytes).ok_or_else(|| {
-            Error::Invariant(format!(
-                "mutant span {}..{} does not fit {}",
-                mutant.start, mutant.end, mutant.file
-            ))
-        })?;
+        let mutated = |bytes: &[u8]| {
+            mutant.apply(bytes).ok_or_else(|| {
+                Error::Invariant(format!(
+                    "mutant span {}..{} does not fit {}",
+                    mutant.start, mutant.end, mutant.file
+                ))
+            })
+        };
         let dir = self.dv.join(format!("mut-{index}"));
         std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+        if let Some(own) = original
+            .headers
+            .iter()
+            .find(|h| h.header.rel == mutant.file)
+        {
+            let text = mutated(&own.header.bytes)?;
+            return Ok(match self.compile_copy(own, original, &dir, &text)? {
+                None => Build::Done(MutantOutcome::NotCompiled),
+                Some((_, object)) if object == own.object => Build::Done(MutantOutcome::Equivalent),
+                Some((path, _)) => Build::Object(path),
+            });
+        }
+        let bytes = std::fs::read(&original.path).map_err(|e| Error::io(&original.path, e))?;
+        let mutated = mutated(&bytes)?;
         let name = original
             .path
             .file_name()
@@ -1873,6 +1959,77 @@ impl Ctx<'_> {
         Ok(Build::Object(mutant_obj))
     }
 
+    /// `header`, one of the piece's own that `original` compiles, made ready
+    /// to be changed in a copy ([`crate::own_headers`]): the copy is tried
+    /// with nothing changed, and with a line that stops every compile, which
+    /// must stop this one.
+    fn in_a_copy(
+        &self,
+        i: usize,
+        header: OwnHeader,
+        original: &Original,
+    ) -> Result<InACopy, Error> {
+        let copies = Copies::of(&self.base.root, &original.rel, &header.read)?;
+        let mut own = InACopy {
+            header,
+            copies,
+            object: Vec::new(),
+        };
+        let shown = harness_core::text::safe_line(&own.header.rel);
+        let made = |name: &str, text: &[u8]| {
+            let dir = self.dv.join(format!("{name}-{i}"));
+            std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+            self.compile_copy(&own, original, &dir, text)
+        };
+        let Some((_, object)) = made("own", &own.header.bytes)? else {
+            return Err(Error::Invariant(format!(
+                "the harness could not build a copy of {} with the headers it includes, so it \
+                 cannot plant a bug in {shown}; this is a fault of the harness, not of the test \
+                 program",
+                harness_core::text::safe_line(&original.rel)
+            )));
+        };
+        let mut stopped = b"#error planted\n".to_vec();
+        stopped.extend_from_slice(&own.header.bytes);
+        if made("own-stopped", &stopped)?.is_some() {
+            return Err(Error::Invariant(format!(
+                "a copy of {} does not read the copy of {shown} beside it, so the harness cannot \
+                 plant a bug there; this is a fault of the harness, not of the test program",
+                harness_core::text::safe_line(&original.rel)
+            )));
+        }
+        own.object = object;
+        Ok(own)
+    }
+
+    /// Compile `original` in `dir` from a copy in which the header `own`
+    /// holds `text`: its object and the object's bytes; `None` when it does
+    /// not compile.
+    fn compile_copy(
+        &self,
+        own: &InACopy,
+        original: &Original,
+        dir: &Path,
+        text: &[u8],
+    ) -> Result<Option<(PathBuf, Vec<u8>)>, Error> {
+        let folder = dir.join("copy");
+        let c = own.copies.lay_out(&folder, &own.header.rel, text)?;
+        let args = own
+            .copies
+            .args(self.base, &self.base.file_args(&original.path)?, &folder)?;
+        let map: Vec<String> = original
+            .maps_file
+            .then(|| file_map_flag(&folder, &self.base.root))
+            .flatten()
+            .into_iter()
+            .collect();
+        let Some(object) = self.compile_object_with(&c, dir, &args, &map)? else {
+            return Ok(None);
+        };
+        let bytes = std::fs::read(&object).map_err(|e| Error::io(&object, e))?;
+        Ok(Some((object, bytes)))
+    }
+
     /// Link trial change `index` (`mutant`, built to `mutant_obj`) with the
     /// test program's object in `dv/mut-<index>/`, and run it under
     /// `confined`.
@@ -1895,7 +2052,7 @@ impl Ctx<'_> {
         inputs.extend(
             originals
                 .iter()
-                .filter(|o| o.rel != mutant.file)
+                .filter(|o| !o.holds(&mutant.file))
                 .map(|o| o.object.clone()),
         );
         inputs.extend(dep_objects.iter().cloned());
@@ -2136,6 +2293,26 @@ struct Original {
     /// then gets it too, its `__FILE__` the original's. An older compiler
     /// without the flag compiles every copy as before.
     maps_file: bool,
+    /// The headers of the piece's own it compiles, ready to be changed.
+    headers: Vec<InACopy>,
+}
+
+impl Original {
+    /// Whether a bug planted in `file` is in what this file compiles to.
+    fn holds(&self, file: &str) -> bool {
+        self.rel == file || self.headers.iter().any(|h| h.header.rel == file)
+    }
+}
+
+/// A header of the piece's own, with what a copy of the C file that
+/// compiles it is made of.
+struct InACopy {
+    /// The header.
+    header: OwnHeader,
+    /// The C file and what it includes.
+    copies: Copies,
+    /// The object's bytes when nothing is changed.
+    object: Vec<u8>,
 }
 
 /// What every run of a trial change shares: how many at a time, where they
@@ -2637,7 +2814,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         )
         .unwrap();
         let unit_c = vec![(rel.clone(), bytes)];
-        let got = mutation_sites(&unit_c, &unit_c).unwrap();
+        let got = mutation_sites(&unit_c, &[], &unit_c).unwrap();
         assert_eq!(got, harness_scan::mutants(&rel, &unit_c[0].1).unwrap());
         assert!(got.len() > 50);
     }
@@ -2661,7 +2838,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
             every.iter().any(|m| m.end <= body_end),
             "the table has sites"
         );
-        let got = mutation_sites(&unit_c, &unit_c).unwrap();
+        let got = mutation_sites(&unit_c, &[], &unit_c).unwrap();
         assert!(got.iter().all(|m| m.start > body_end), "{got:?}");
         let logic: Vec<_> = every.into_iter().filter(|m| m.start > body_end).collect();
         assert_eq!(got, logic);

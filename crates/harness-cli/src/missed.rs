@@ -407,9 +407,19 @@ fn short_keys(all: BTreeSet<String>) -> impl Fn(&str) -> String {
 /// The line of the piece's own C a missed bug sits on, as a terminal may
 /// show it, and the changed text's column in it (from 1); `None` when it
 /// cannot be read there (the record names the file: only one of the piece's
-/// own is opened).
+/// own, or a header in the project, is opened).
 fn c_line(root: &Path, unit: &Unit, bug: &Survivor) -> Option<(String, usize)> {
-    if !unit.files.contains(&bug.file) {
+    // One of its files, or a header its code is in: a path in the project,
+    // never one that leaves it.
+    let plain = Path::new(&bug.file)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+    let header = matches!(
+        Path::new(&bug.file).extension().and_then(|e| e.to_str()),
+        Some("h" | "inc" | "def")
+    );
+    let own = unit.files.contains(&bug.file) || (plain && header);
+    if !own {
         return None;
     }
     let bytes = harness_core::ledger::read_regular(

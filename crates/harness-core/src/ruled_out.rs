@@ -300,9 +300,42 @@ fn never_measured<'a>(
         .map(String::as_str)
 }
 
+/// The first header holding a function of the unit's (`in_headers`,
+/// [`crate::Facts::written_in_headers`]) that a bug can be planted in,
+/// though `record` says there was no place for one: a harness before
+/// 2026-12-21 looked in `.c` files only. `None` for a record that planted
+/// one, for one whose measure looked in headers too
+/// ([`crate::driver::MutationStats::headers_read`]), and for functions that
+/// truly hold no place.
+fn never_looked_in<'a>(
+    ledger: &Ledger,
+    in_headers: &'a [(String, (u32, u32))],
+    record: &DriverValidation,
+) -> Option<&'a str> {
+    let stats = record.mutation.as_ref()?;
+    if stats.sites > 0 || stats.headers_read {
+        return None;
+    }
+    let mut read: Option<(&str, std::collections::BTreeSet<u32>)> = None;
+    in_headers
+        .iter()
+        .find(|(file, (first, last))| {
+            if read.as_ref().is_none_or(|(f, _)| f != file) {
+                let path = ledger.root().join(file);
+                let lines = crate::ledger::read_regular(&path, crate::sources::MAX_SOURCE_BYTES)
+                    .map(|text| crate::c_code::plantable_lines(&text))
+                    .unwrap_or_default();
+                read = Some((file, lines));
+            }
+            (read.iter()).any(|(_, l)| l.range(*first..=(*last).max(*first)).next().is_some())
+        })
+        .map(|(file, _)| file.as_str())
+}
+
 /// Whether `record`, a check of `unit`'s test program, rests on something
 /// that no longer stands: that the C has no place for a bug, when it has
-/// ([`never_measured`]), or a decision of the person's.
+/// ([`never_measured`], [`never_looked_in`]), or a decision of the person's.
+/// `in_headers` are the unit's functions a header holds.
 ///
 /// `None` while every bug it left out of the count
 /// (ruled out and missed, [`crate::driver::MutationStats::all_ruled_out`])
@@ -317,20 +350,34 @@ fn never_measured<'a>(
 pub fn leaning(
     ledger: &Ledger,
     unit: &crate::Unit,
+    in_headers: &[(String, (u32, u32))],
     record: &DriverValidation,
     tool: Option<&str>,
 ) -> Option<Leaning> {
     let id = unit.id.as_str();
     let cmd =
         |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {id} {flag}"), tool);
-    if let Some(file) = never_measured(ledger, unit, record) {
+    let unread = |file: &str| {
+        format!(
+            "its strength was never measured: an earlier harness could not read {} and planted \
+             no bug in it",
+            crate::text::safe_line(file)
+        )
+    };
+    let elsewhere = |file: &str| {
+        format!(
+            "its strength was never measured: its code is in {}, and an earlier harness planted \
+             bugs in .c files only",
+            crate::text::safe_line(file)
+        )
+    };
+    if let Some(why) = never_measured(ledger, unit, record)
+        .map(unread)
+        .or_else(|| never_looked_in(ledger, in_headers, record).map(elsewhere))
+    {
         let not_passed_since = not_passed_since(ledger, id, record);
         return Some(Leaning {
-            why: format!(
-                "its strength was never measured: an earlier harness could not read {} and \
-                 planted no bug in it",
-                crate::text::safe_line(file)
-            ),
+            why,
             way_out: way_out(&cmd, not_passed_since),
             not_passed_since,
             of_other_inputs: false,
@@ -559,7 +606,7 @@ mod tests {
         v.mutation.as_mut().unwrap().sites = 0;
         let src = tmp.0.join("src/a.c");
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        let lean = |v: &DriverValidation| leaning(&ledger, &unit, v, Some("t-x"));
+        let lean = |v: &DriverValidation| leaning(&ledger, &unit, &[], v, Some("t-x"));
         assert_eq!(lean(&v), None, "a file that cannot be read says nothing");
         std::fs::write(
             &src,
@@ -586,6 +633,30 @@ mod tests {
         asked.mutation.as_mut().unwrap().nothing_to_plant = true;
         assert_eq!(lean(&asked), None);
         assert_eq!(lean(&record(&[], &[])), None, "one with places");
+
+        // The C file holds no code: all of it is in a header, where a
+        // harness that planted bugs in `.c` files only never looked, though
+        // it asked twice of the C file.
+        std::fs::write(&src, "#define OWN\n#include \"a.h\"\n").unwrap();
+        std::fs::write(
+            tmp.0.join("src/a.h"),
+            "int g(int x) { return x; }\nint f(int x)\n{\n    return x + 1;\n}\n",
+        )
+        .unwrap();
+        let at = |lines| [("src/a.h".to_string(), lines)];
+        let with = |lines, v: &DriverValidation| leaning(&ledger, &unit, &at(lines), v, None);
+        let said = with((2, 5), &asked).unwrap();
+        assert_eq!(
+            said.why,
+            "its strength was never measured: its code is in src/a.h, and an earlier harness \
+             planted bugs in .c files only"
+        );
+        assert!(said.not_passed_since, "the red measure above");
+        assert_eq!(with((1, 1), &asked), None, "nothing to plant in g");
+        assert_eq!(lean(&asked), None, "its functions are in its C file");
+        asked.mutation.as_mut().unwrap().headers_read = true;
+        assert_eq!(with((2, 5), &asked), None, "the measure looked there");
+        assert_eq!(with((2, 5), &record(&[], &[])), None, "one with places");
     }
 
     /// A record counts while every bug it left out is still ruled out on
@@ -604,7 +675,7 @@ mod tests {
         let c = rule('c', C_NOW, Action::RuleOut);
         let v = record(&[&a, &b], &[&c]);
         let unit = unit();
-        let lean = |v: &DriverValidation| leaning(&ledger, &unit, v, None);
+        let lean = |v: &DriverValidation| leaning(&ledger, &unit, &[], v, None);
         assert_eq!(lean(&v), None);
         rule('c', C_NOW, Action::TakeBack);
         assert_eq!(lean(&v), None, "one it caught mattered to nothing");

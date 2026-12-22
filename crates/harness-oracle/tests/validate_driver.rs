@@ -1439,9 +1439,96 @@ fn c_with_nothing_to_plant_in_still_passes_and_says_so() {
     let m = mutation(&v);
     assert!(v.green, "{}", describe(&v));
     assert_eq!((m.sites, m.nothing_to_plant), (0, true), "{m:?}");
+    assert!(m.headers_read, "{m:?}");
     assert_eq!(
         v.checks.last().unwrap().detail,
         "not measured: its C has no place a bug could be planted"
+    );
+}
+
+/// zstd's xxhash.c (the run of 2026-12-21): the C file only includes the
+/// header its code is in. The bugs are planted there: in the functions this
+/// piece compiles for the whole program and the ones they reach, and in a
+/// header nothing else includes; never in a helper no code reaches, nor in
+/// a header other files share. The header on disk is never touched.
+#[test]
+fn code_in_a_header_of_the_pieces_own_is_measured_in_a_copy() {
+    let shared = "static inline int unit_one(int x) { return x + 1; }\n";
+    let local = "static inline int unit_three(int x) { return x * 3; }\n";
+    let own = "static int lifted(int x) { return unit_three(x) - 2; }\n\
+               int unit_score(int x, int y)\n{\n    if (x > 7)\n        return lifted(x) - y;\n    \
+               return x * 3 - y;\n}\n\
+               int unit_twice(int x) { return unit_one(x * 2); }\n";
+    let declared = "int unit_score(int x, int y);\nint unit_twice(int x);\n";
+    let unused = "static int nobody(int x) { return x * 9 + 4; }\n";
+
+    // The same code in the C file: what there is to find.
+    let includes = "#include \"unit.h\"\n#include \"shared.h\"\n";
+    let source = format!("{includes}{local}{own}");
+    let (tmp, target, unit, path) = score_with("dv-own-c", &source);
+    write(&tmp.path().join("src/score/shared.h"), shared);
+    let in_c = validate_driver(&target, &unit, &path).expect("validation runs");
+    assert!(in_c.green, "{}", describe(&in_c));
+
+    let source = "#define UNIT_OWN\n#include \"unit.h\"\n";
+    let (tmp, target, unit, path) = score_with("dv-own-header", source);
+    let header = format!(
+        "{declared}#ifdef UNIT_OWN\n#include \"shared.h\"\n#include \"local.h\"\n\
+         {own}{unused}#endif\n"
+    );
+    let at = |name: &str| tmp.path().join("src/score").join(name);
+    write(&at("unit.h"), &header);
+    write(&at("shared.h"), shared);
+    write(&at("local.h"), local);
+    write(
+        &at("other.c"),
+        "#include \"unit.h\"\n#include \"shared.h\"\n",
+    );
+    let file = |path: &str, includes: &[&str]| FileRecord {
+        path: format!("src/score/{path}"),
+        hash: String::new(),
+        includes: includes.iter().map(|i| format!("src/score/{i}")).collect(),
+    };
+    let store = |other: &[&str]| {
+        Facts {
+            frontend: "test-inline".to_string(),
+            files: vec![
+                file("unit.c", &["unit.h", "shared.h", "local.h"]),
+                file("other.c", other),
+                file("unit.h", &[]),
+                file("shared.h", &[]),
+                file("local.h", &[]),
+            ],
+            ..Facts::default()
+        }
+        .store(&tmp.path().join("migration/facts.jsonl"))
+        .expect("facts stored");
+    };
+    store(&["unit.h", "shared.h"]);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    eprintln!("{}\n{:?}", describe(&v), v.mutation);
+    assert!(v.green, "{}", describe(&v));
+    let (m, c) = (mutation(&v), mutation(&in_c));
+    assert_eq!(m.sites, c.sites, "the places are those of the same code");
+    assert_eq!(
+        (m.sampled, m.compiled, m.equivalent),
+        (c.sampled, c.compiled, c.equivalent)
+    );
+    assert!(m.killed > 0 && !m.headers_read, "{m:?}");
+    assert_eq!(std::fs::read_to_string(at("unit.h")).unwrap(), header);
+
+    // Another file includes the helper's header too: shared, so left out.
+    store(&["unit.h", "shared.h", "local.h"]);
+    let fewer = validate_driver(&target, &unit, &path).expect("validation runs");
+    assert!(mutation(&fewer).sites < m.sites, "{:?}", fewer.mutation);
+
+    // A missed one is told with the header's name.
+    write(&path, WEAK_DRIVER);
+    let weak = validate_driver(&target, &unit, &path).expect("validation runs");
+    let detail = &weak.checks.last().unwrap().detail;
+    assert!(
+        !weak.green && detail.contains("src/score/unit.h line "),
+        "{detail}"
     );
 }
 

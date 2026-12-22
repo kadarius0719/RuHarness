@@ -49,6 +49,9 @@ pub struct Now<'a, 'p> {
     /// is the same today ([`deps::only_a_cut_since`]). `None`: no file is
     /// cut.
     pub project: Option<Project<'a, 'p>>,
+    /// Its functions that are written in a header
+    /// ([`Facts::written_in_headers`]).
+    pub in_headers: Vec<(String, (u32, u32))>,
 }
 
 /// The project a [`Now`] was read from.
@@ -82,6 +85,7 @@ impl<'a, 'p> Now<'a, 'p> {
             dependencies: deps::now_or_none_in(ctx, facts, lookup, unit, deps::Stand::OriginalC),
             under: grants::CheckedUnder::of(facts, unit),
             project: Some(Project { ctx, facts, lookup }),
+            in_headers: facts.written_in_headers(&unit.files, &unit.symbols),
         })
     }
 
@@ -259,7 +263,7 @@ fn why_not(
             not_passed_since,
         );
     }
-    crate::ruled_out::leaning(ledger, unit, record, tool)
+    crate::ruled_out::leaning(ledger, unit, &now.in_headers, record, tool)
 }
 
 /// The most pieces a line names.
@@ -316,6 +320,7 @@ mod tests {
             dependencies: Some(vec![dep("u-a", "blake3:1"), dep("u-b", "blake3:2")]),
             under: grants::CheckedUnder::default(),
             project: None,
+            in_headers: Vec::new(),
         };
         let good = DriverValidation::new(
             "u",

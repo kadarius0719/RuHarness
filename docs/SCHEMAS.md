@@ -2112,6 +2112,23 @@ is mended`. The check before a model is asked says it first, so no model is paid
 (`TestLink::CannotBeMeasured`). C with nothing to change in what the build compiles passes as
 before, and its record says that both readings agree: `mutation.nothing_to_plant: true`
 (additive, omitted otherwise).
+**Code in a header** (2026-12-21, `harness-oracle`'s `own_headers`): a piece's functions need
+not be in its `.c` file (zstd's xxhash.c only includes xxhash.h). `cc -E` of each `.c` file says
+which functions it compiles out of the project's headers and in which form
+(`harness_scan::header_code`). A header is the piece's own when the piece compiles one of its
+functions neither `static` nor `inline` (the linker takes one definition, so no other piece
+compiles it), or when no other C file of the facts includes it. In such a header, the places in
+the functions the build compiles and the piece's code reaches count as those of its `.c` files
+do: in `sites`, in the draw, in `survivors` (whose `file` is then the header), and for the rule
+on C the harness cannot read. Every other header is shared and gets no bug. **The header is
+never changed where it is:** each such mutant has a folder `dv/mut-N/copy/` with the `.c` file
+and every project file it includes, each at its own place, the header changed; the `.c` file is
+compiled there, that folder's copies of its include folders searched first, and only this
+piece's test program is linked with it. Before the first one, the copy must compile with nothing
+changed (its object is what an unchanged one is compared with) and must not compile with an
+`#error` in the header; otherwise the measure stops with a harness error. A record with no place
+says that headers were looked in too: `mutation.headers_read: true` (additive, omitted
+otherwise).
 **Drawing on in a function** (2026-12-19): a unit symbol the main draw left with ≥ 2
 counted and no kill (`harness_core::driver::uncaught_functions`) is drawn on in its own
 remaining places before the rule refuses it: `compiled_first` over its places alone (the
@@ -2213,6 +2230,11 @@ strength was never measured: an earlier harness could not read lib/dictBuilder/c
 planted no bug in it`, and the way out is `--measure-again`, which asks no model. Every other
 record made before stays exactly as good as it was, those of a file only part of which was read
 included (`sites` is then what was found).
+The same for code in a header: with `sites` 0 and no `headers_read`, a record stops counting when
+the facts find a function of the piece in a header it includes and in none of its files, on lines
+that hold something to change: `its strength was never measured: its code is in
+lib/common/xxhash.h, and an earlier harness planted bugs in .c files only`, with the same way
+out.
 
 ### driver-measure.json (2026-12-21)
 
