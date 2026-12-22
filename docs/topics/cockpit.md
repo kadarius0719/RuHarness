@@ -160,6 +160,10 @@ The screen and the command line use different words for the same things:
   and a piece it is checked with changed since its last check. The tool row's one
   **Re-check the N pieces not yet checked** brings every such piece up to date at
   once; a plan run does it by itself at its end.
+- `⚑ Rust kept, not judged yet`: the piece's test program already does something else
+  with the memory checker on before that Rust is part of it. Nothing is said against
+  the Rust, and no model is asked for it again: the card (`i`) says what stands in the
+  way and what judges it then ([the judge page](judge.md)).
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
   chat (`Tab`), or drop the waiting try from the piece's menu.
 - `✗ failing`: the judge's last check failed; `v` shows each check, the failed

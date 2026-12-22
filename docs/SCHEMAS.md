@@ -551,7 +551,8 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   comes back on the next verify, so a re-check would never clear it), or its verdict, green or
   red, is out of date only for reasons a re-check clears with no model
   (`harness_core::status::UnitReport::only_a_recheck_is_due`: `source` once planned again,
-  `driver`, `exports`, `configuration`, `dependencies`, `single-run`; a replaced test program
+  `driver`, `exports`, `configuration`, `dependencies`, `single-run`, `memory-checker`,
+  `not-judged`; a replaced test program
   since 2026-12-21; never `rust-crate`, which is the person's to settle). The second needs no
   features file, so `--behind` works in a project without one. Each piece's verify is exactly
   `harness verify <UNIT>`, preceded by `verify: <unit> (1 of 3)` and `verify: taken because its
@@ -1761,7 +1762,11 @@ spare bytes on each side of its working memory's blocks and marks them off-limit
   takes such pieces; one line after the units names them with the command. A test program's
   record without the first entry, or made under other switches, does not count for a piece that
   is not in Rust (`test-program=out-of-date(…)`), and `gen-driver <UNIT> --measure-again` makes
-  it again; for a piece whose Rust is in use it goes on counting.
+  it again; for a piece whose Rust is in use it goes on counting. `run`, the cockpit and the
+  chat's `harness_gen_driver` measure it before any model is asked for a new one. Such a measure
+  that ends red because the C prints something else with the checker on says so in the reason,
+  with the switch the C offers and its line, and counts only for the switches it was made with:
+  once they change, it is measured again.
 - **What `harness plan` says.** It reads every piece's own C files and the project's own headers
   they include for the checker's names (`__asan_`, `__msan_`, `__lsan_`, `__tsan_`,
   `__sanitizer_`, `__SANITIZE_…__`, `__has_feature(address_sanitizer)` and its like,
@@ -1769,9 +1774,11 @@ spare bytes on each side of its working memory's blocks and marks them off-limit
   itself defines where the checker is on, and says once per target where they are, which pieces
   read such C, the switch the C seems to offer, the line to add and what it may cost. A switch is
   a name asked not to be defined (`!defined(NAME)`) on the very `#if` line that asks for the
-  checker. When there is none, a name asked so by an `#if` around such a line is shown with that
-  line of C and no line to add: it may be something else, such as the name of a platform. Nothing
-  is stored, and the setting is never written.
+  checker, and that line is always shown beside it, to be read first: a name there can also be a
+  platform's (`… && !defined(WIN32)`), which is no such switch. When there is none, a name asked
+  so by an `#if` around such a line is shown with that line of C and no line to add: it may be
+  something else, such as the name of a platform. Nothing is stored, and the setting is never
+  written.
 
 **When a check with the memory checker fails at judging**, and every other check passed, the C is
 asked before the Rust is blamed. Two answers are no verdict (`Error::NotJudged`: exit 1,
@@ -1779,19 +1786,35 @@ asked before the Rust is blamed. Two answers are no verdict (`Error::NotJudged`:
 
 - the C side fails, or prints otherwise than in the plain build, and does not with every other
   piece linked as its C too (one more build, made only then): the Rust of another piece has a part
-  in it. **That piece is looked for**: each piece that run linked as Rust is linked alone as Rust,
-  every other one as its C, and run, in the plan's order (the C is compiled once for all of them);
-  no new one is started after 120 seconds, and how many were tried and how many not is said. Named
-  are the pieces whose Rust alone does it; when none does, that it takes several together, with all
-  that were linked. What may be behind it is said as far as it is known: when no C of the pieces in
-  that run names the checker, or every switch the plan offers is given already, that Rust probably
-  does something wrong with memory; when such C is there and a switch is not given, that both are
-  possible, with the line for the switch. The ways on are `verify <that piece>`, and a new try over
-  the one its Rust came from (`migrate … --from … --steer`);
+  in it. **That piece is looked for** ("The search", below). The ways on are `verify <that
+  piece>`, and a new try over the one its Rust came from (`migrate … --from … --steer …
+  --provider … --model …`);
 - it does with every piece as C: the test program prints what such a build changes, or something
   changed since it was accepted, or it does not happen on every run. The way on is `gen-driver
-  <UNIT> --measure-again`; for a test program written by hand (no `driver-validation.json`), which
-  no command measures or replaces, to edit it.
+  <UNIT> --measure-again`; for a test program written by hand (no `driver-validation.json` and no
+  `driver-attempts/`), which no command measures or replaces, to edit it; for one the harness
+  wrote whose record is gone, to put that file back
+  (`harness_core::test_program::record_gone`, which every command says it with).
+
+**The search.** Each piece that run linked as Rust is linked alone as Rust, every other one as
+its C, and run, in the plan's order (the C is compiled once for all of them, in a folder of the
+search's own that goes with it, however it ends). A piece found earlier in the same `verify
+--behind` is tried first, and one that does it again ends the search (`which was found earlier in
+this run too`). No new one is started after 120 seconds, so the last may pass that by one run's
+time limit. It says only what it saw:
+
+| said | only when |
+|---|---|
+| a piece is named (`The only one linked as Rust is …`, `It is …`, `Each of …`) | its program did it on two runs, and the one with every piece as C was clean on two |
+| `It does not happen on every run`, and no piece is named | one of those second runs, or of the failed program itself, did otherwise |
+| `None of them does it alone, so it takes several together` | every one was tried |
+| `N of the M pieces linked as Rust were tried`, and why the others were not | no time was left; or that piece's run was stopped at the time limit, or did not do the same twice (a stopped run counts only when the failure was one) |
+| `Whether it also does with every other piece as its C is not known`, and why | that program could not be built, was stopped at the time limit, or did not do the same twice; nothing is said of whose doing it is |
+| `… probably does something wrong with memory, which only the checker shows, or the C uses more of a block than that Rust gave it; the lines above say which function did it` | the checker itself reported a fault in memory in that piece's run, and either no C of the pieces in it names the checker, or that C offers at least one switch and every one it offers is given |
+| `Two things can be behind it`, with the switches and their lines of C | the C of a piece in the run names the checker, and not every switch it offers is given, or it offers none |
+| `The checker reported no fault in memory there: … the cause is not known` | the program ended otherwise, or printed something else, with no such report |
+
+`Error::NotJudged` names the pieces (`pieces`) for whoever shows it.
 
 What `sanitizers-rust` says of the piece's own Rust in the same check is passed on with either,
 unless its words are about the test program; the refusal then no longer says that nothing is said
@@ -1816,13 +1839,37 @@ between, so another attempt judged it); nothing reads it there.
 
 `withdrawn` is for a repair of the Rust that an earlier harness asked for after such a failure: when
 the attempt's `attempt-verdict.json` lacks `c_asked_first`, failed at these two checks alone and
-says the C alone failed or printed otherwise, and the question is unanswered, `migrate` moves it to
+says the C alone failed or printed otherwise, and the question is unanswered, `migrate`
+(and only there: every verdict made since says `c_asked_first`) moves it to
 `attempts/<id>/withdrawn/<key>.request.json`, takes the turn out of the record (it is kept in
-`withdrawn`), says so, and goes on. A question asked again after that stays. Nothing is deleted.
-`harness run` says the refusal whole,
-leaves the piece out as not moved and goes on with the next; the cockpit's next step for such a
-piece says that its Rust is kept, and for one whose test program is only to be measured again
-that this comes first and asks no model.
+`withdrawn`), says so, and goes on. A question asked again after that stays, and one whose taking
+back was cut short is finished by the next `migrate`. Nothing is deleted.
+
+Two things follow, and are meant: while a kept answer waits, `--retry` buys no fresh one; and a
+try whose result an older harness recorded as varying keeps that verdict, without
+`c_asked_first`, so its question can be taken back once and is asked again after a full judging.
+
+`harness run` says the refusal whole, leaves the piece out as not moved and goes on with the next.
+After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
+are, never that the set-up may be at fault: they do not count towards the three that stop it for
+that. `run --list` and `state status` say that the answer is kept, and the command that judges it
+(with `--retry` for a second or later sample, which no command goes on with otherwise); the
+report's attempt summary carries that command as `kept`. The cockpit's state of such a piece is
+`Rust kept, not judged yet`, and harness-mcp's `harness_status` and `harness_unit` give
+`kept_not_judged {attempt, means, why}`.
+
+**A re-check of Rust in use that ends so** is stored beside the verdict, which stays:
+`units/<id>/oracle-not-judged.json`, `{"unit", "when", "switches"?, "pieces"?: [<unit>], "why",
+"verdict": "<the hash of oracle-latest.json>"}`. While it is there, and is of that verdict,
+`state status` adds `not-judged` to the stale inputs and shows `[verified; not judged since]`
+with what to do; the report carries it as `not_judged`. The piece does not count as current
+anywhere: `run --list`, `build` and the cockpit name it as one that needs attention (never as
+`done · re-check due`, since a re-check alone may not help), and harness-mcp gives `not_judged
+{when, pieces_with_a_part_in_it, means, do}`. `export` goes ahead when nothing else about it is
+out of date, says it, and writes it into the README under Worth knowing; otherwise it refuses,
+with what stands in the way. `verify --behind` takes such a piece again, goes on with the others
+after one, names it at the end and exits 1. The next verdict on the piece moves the file to
+`units/<id>/withdrawn/`; one made by an older harness ends it too, by its hash.
 
 ## Oracle checks added to every `verify` (c-abi-differential)
 
@@ -2303,7 +2350,8 @@ the earlier Rust back or mend it and `harness verify` it. `state
 status` shows `test-program=not-measured(<why>; <the command that tries again>)`, `run`, `build`
 and `export` name the piece with those words, harness-mcp's `harness_status` and `harness_unit`
 carry them as its `driver_not_measured` (beside `driver`, which stays "validated"; fenced,
-absent for every other piece), and `run` and `verify --behind` end as if nothing
+absent for every other piece; one whose check does not count has `driver_out_of_date`, fenced,
+and `driver_needs`, what comes first), and `run` and `verify --behind` end as if nothing
 were due. The cockpit lists the piece as one that needs attention, and nothing waits for it. A
 check that counts and left a header out (`headers_left_out`) is said in the same places, as
 `test-program=measured-in-part(…)`, and not listed. Both are the report's
@@ -2791,7 +2839,7 @@ bump the version. Every value is the ledger's own, verbatim.
 |---|---|
 | `message` | `text` — every human line the command prints, but the line that says where a judge's time went (`verify: took …`, `migrate: took …`, `gen-driver: took …`), which is for a terminal only |
 | `facts` | `files`, `stale` (`state status`) |
-| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|driver-missing\|exports\|configuration\|dependencies\|single-run\|memory-checker]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
+| `unit` | `id`, `status`, `source_fresh`, `verdict {state: present\|missing\|unreadable, green (present only), stale: [source\|rust-crate\|driver\|driver-missing\|exports\|configuration\|dependencies\|single-run\|memory-checker\|not-judged]}`, `contradiction`, `write_in_flight {pid, command, started}` (only when a LIVE writer holds the ledger — `kill -0`; a dead holder's leftover line is ignored), `attempts [{id, provider_kind, outcome, bound}]` (`state status`, one per unit) |
 | `turn-start` | `unit`, `attempt`, `index` (1-based), `kind`, `request_key` (HEAD's rendering) |
 | `turn-end` | `unit`, `attempt`, `index`, and the Turn verbatim: `kind`, `result` (the closed set `green \| format \| check \| build \| oracle \| crash-timeout \| truncated \| blocked`, treated as open), `request_key`, `response_hash`, `input_tokens`, `output_tokens` |
 | `attempt` | `unit`, `id`, `outcome`, `provider`, `model`, `promoted`, `promotion` (the reason, courtesy) |
@@ -5480,7 +5528,9 @@ the new files written, the marker last; when a crate has something worth knowing
 cannot see); the README lists it under Worth knowing` (`N pieces have …`, `… lists
 them …`); a piece whose test program's own check does not count stops nothing: `export: <unit>: its test program is out
 of date: <why>; <what to do>`, and the README says under Worth knowing that how well its test
-program catches mistakes is not known today; the last line:
+program catches mistakes is not known today; so does one whose newest check ended with no verdict
+("The answer is kept", below "The builds with the memory checker"), while its last verdict is of
+the program as it stands; the last line:
 `export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
 cargo build --release`. Events (`--json`): `export-check` per sample (`name`, `passed`,
 `detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`, `attention [{unit,
@@ -5867,7 +5917,7 @@ The words are the cockpit's (piece, test program, the Rust, accepted). Durations
 |---|---|
 | `run-piece` | `unit`, `index` (1-based), `of`, `step` (`test-program` / `rust`: its first step) — a piece's turn begins |
 | `run-result` | `unit`, `result` (`moved` / `not-moved` / `left-for-later`), `why` (not when moved), `seconds` — a piece's turn ended |
-| `run-end` | `moved` and `not_moved` (unit ids), `left_out [{unit, why}]`, `stopped` (`waiting` / `locked` / `stale` / `provider` / `interrupted` / `not-moved-in-a-row`; absent at the end), `seconds` |
+| `run-end` | `moved` and `not_moved` (unit ids), `left_out [{unit, why}]`, `stopped` (`waiting` / `locked` / `stale` / `provider` / `interrupted` / `not-moved-in-a-row` / `not-judged-in-a-row`; absent at the end), `seconds` |
 
 **`harness demo [--to <dir>]`** (2026-12-18; additive) goes through the same path on a made-up
 four-piece program (`crates/harness-cli/demo/`, read through `src/demo_program.rs`; the tests of
