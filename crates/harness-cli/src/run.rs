@@ -102,7 +102,7 @@ struct LeftOutEvent {
 /// The step's kind for a `run-piece` event.
 fn step_kind(step: &Step) -> &'static str {
     match step {
-        Step::TestProgram { .. } => "test-program",
+        Step::TestProgram { .. } | Step::Measure { .. } => "test-program",
         Step::Rust { .. } | Step::Start { .. } => "rust",
     }
 }
@@ -212,6 +212,7 @@ fn again() -> String {
 pub(crate) fn one_piece(ctx: &TargetContext, id: &str, step: &Step) -> String {
     match step {
         Step::TestProgram { .. } => crate::model_hint(ctx, &format!("gen-driver {id}")),
+        Step::Measure { .. } => crate::hint(ctx, &format!("gen-driver {id} --measure-again")),
         Step::Rust { .. } | Step::Start { .. } => crate::model_hint(ctx, &format!("migrate {id}")),
     }
 }
@@ -254,17 +255,28 @@ fn say_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
 /// What a taken piece will go through, for `--list`. `why`: why its test
 /// program in place is out of date ([`harness_core::test_program::check`]).
 fn list_words(t: &Taken, why: Option<&str>) -> String {
+    let why = why.map(|w| format!(": {w}")).unwrap_or_default();
     let what = match t.step {
-        Step::TestProgram { again: true, .. } => format!(
-            "a new test program (the one in place is out of date{}), then its Rust",
-            why.map(|w| format!(": {w}")).unwrap_or_default()
-        ),
+        Step::TestProgram { again: true, .. } => {
+            format!("a new test program (the one in place is out of date{why}), then its Rust")
+        }
         Step::TestProgram { .. } => "its test program, then its Rust".into(),
+        Step::Measure { then_rust } => format!(
+            "its test program measured again, with no model (its check is out of date{why}){}",
+            match then_rust {
+                true => ", then its Rust",
+                false => "; its try waits for you after that",
+            }
+        ),
         Step::Rust { .. } => "its Rust".into(),
         Step::Start { .. } => "its Rust, judged as the whole program".into(),
     };
     if t.kept {
-        format!("{what} (its answer is kept, not judged yet: judged first, and no model is asked)")
+        let when = match t.step {
+            Step::Rust { .. } | Step::Start { .. } => "judged first",
+            _ => "judged then",
+        };
+        format!("{what} (its answer is kept, not judged yet: {when}, and no model is asked for it)")
     } else if t.waiting {
         format!("{what} (a try waits for its answer)")
     } else {
@@ -396,20 +408,23 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     for (i, t) in rp.taken.iter().enumerate() {
         let at = format!("run: piece {} of {n}, {}", i + 1, t.id);
         let piece_started = Instant::now();
+        let left_for_later = |why: &str| {
+            report::shown(format!("{at}: left for later — {why}"));
+            report::event(&ResultEvent {
+                k: "run-result",
+                unit: &t.id,
+                result: "left-for-later",
+                why: Some(why),
+                seconds: piece_started.elapsed().as_secs(),
+            });
+        };
         // The piece holding `main` moves only once every other piece is in
         // Rust: read again when its turn comes.
-        let step = if matches!(t.step, Step::Start { .. }) {
-            match start_step(&args.target, &t.id)? {
+        let mut step = if matches!(t.step, Step::Start { .. }) {
+            match step_now(&args.target, &t.id)? {
                 Ok(step) => step,
                 Err(why) => {
-                    report::shown(format!("{at}: left for later — {why}"));
-                    report::event(&ResultEvent {
-                        k: "run-result",
-                        unit: &t.id,
-                        result: "left-for-later",
-                        why: Some(&why),
-                        seconds: piece_started.elapsed().as_secs(),
-                    });
+                    left_for_later(&why);
                     continue;
                 }
             }
@@ -424,7 +439,30 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             step: step_kind(&step),
         });
         let mut ended = Ended::Done;
-        if let Step::TestProgram { again, .. } = step {
+        if let Step::Measure { .. } = step {
+            out(format!(
+                "{at}: its test program is measured again; no model is asked"
+            ));
+            ended = measure(&args, &t.id);
+            if matches!(ended, Ended::Done) {
+                // What comes next is read from what the measure left.
+                match step_now(&args.target, &t.id)? {
+                    Ok(Step::Measure { .. }) => {
+                        ended = Ended::NotMoved(
+                            "its test program was measured again, and its check still does not \
+                             count"
+                                .into(),
+                        )
+                    }
+                    Ok(next) => step = next,
+                    Err(why) => {
+                        left_for_later(&why);
+                        continue;
+                    }
+                }
+            }
+        }
+        if let (Step::TestProgram { again, .. }, Ended::Done) = (step, &ended) {
             out(format!("{at}: its test program"));
             ended = test_program(&args, &ledger, &t.id, again);
         }
@@ -481,7 +519,8 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                          test programs of {} already do something else with the memory checker \
                          on before it is part of them{}. Their answers are kept, and no model is \
                          asked for them again. Once what the lines above say is done, the same \
-                         command judges them and goes on",
+                         command measures their test programs again where that is due, judges \
+                         those answers and goes on",
                         plan_run::named(
                             &kept_in_a_row
                                 .iter()
@@ -664,8 +703,10 @@ fn needs_line(ctx: &TargetContext, after: &plan_run::RunPlan, id: &str) -> Optio
     ))
 }
 
-/// The step of the piece holding `main` now, or why it cannot move yet.
-fn start_step(target: &TargetArg, id: &str) -> Result<std::result::Result<Step, String>> {
+/// The step of piece `id` now, or why a run leaves it: of the piece holding
+/// `main` once its turn comes, and of a piece whose test program was just
+/// measured again.
+fn step_now(target: &TargetArg, id: &str) -> Result<std::result::Result<Step, String>> {
     let (ctx, ledger, plan, facts) = read(target)?;
     let pieces = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
     let Some(p) = pieces.iter().find(|p| p.id == id) else {
@@ -889,6 +930,24 @@ fn test_program(args: &RunArgs, ledger: &Ledger, id: &str, put_in_place: bool) -
         Ok(0) => Ended::Done,
         Ok(code) if code == EXIT_ORACLE_RED => Ended::NotMoved(why_not(ledger, id, true)),
         Ok(code) => Ended::NotMoved(format!("its test program ended with status {code}")),
+        Err(e) => sort_error(e, &again()),
+    }
+}
+
+/// The piece's test program in place, measured again: `harness gen-driver
+/// --measure-again`, which asks no model. One that does not pass is not moved,
+/// as one whose new test program did not; the next run asks for a new one.
+fn measure(args: &RunArgs, id: &str) -> Ended {
+    match gen_driver::cmd_measure_again(id, &args.target, args.allow_unsandboxed) {
+        Ok(0) => Ended::Done,
+        Ok(code) if code == EXIT_ORACLE_RED => Ended::NotMoved(
+            "its test program, measured again, did not pass the checks against the C (the lines \
+             above say which)"
+                .into(),
+        ),
+        Ok(code) => Ended::NotMoved(format!(
+            "measuring its test program ended with status {code}"
+        )),
         Err(e) => sort_error(e, &again()),
     }
 }

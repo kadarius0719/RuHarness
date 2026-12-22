@@ -2805,6 +2805,73 @@ fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
     let (title, body) = a.act_words(&p);
     assert_eq!(title, "Measure u-cache's test program again?");
     assert!(!body.join(" ").contains("A model call"), "{body:?}");
+
+    // The plan run takes it for that step first, as `harness run` does.
+    use harness_core::plan_run::{Now, Step, Why};
+    let measure = Step::Measure { then_rust: true };
+    let of = |a: &App| {
+        let i = (a.snapshot.units.iter())
+            .position(|u| u.unit.id == "u-cache")
+            .unwrap();
+        let state = a.files.units[i].state.clone();
+        let piece = crate::files::run_piece(&a.snapshot.units[i], &state);
+        (i, state, piece)
+    };
+    assert_eq!(of(&a).2.now, Now::Next(measure));
+    assert!(a.plan_run_pieces().contains(&"u-cache".to_string()));
+
+    // The same piece with an answer that is kept: its card names the measure
+    // first, and the chat may ask for it; the command that judges the answer
+    // is refused before that.
+    let id = "a-000000000001";
+    crate::view::tests::support::waiting_try(&a, "u-cache", id, false);
+    let unit_dir = ledger.unit_dir("u-cache");
+    std::fs::remove_file(unit_dir.join("traces/0badf00d.request.json")).unwrap();
+    let answer = harness_core::not_judged::Answer {
+        request: "0badf00d".into(),
+        response_hash: "blake3:answer".into(),
+    };
+    harness_core::not_judged::keep(&unit_dir.join("attempts").join(id), "seen", answer).unwrap();
+    a.reload(true);
+    let (i, state, piece) = of(&a);
+    assert_eq!(state, UnitState::Kept);
+    assert!(matches!(piece.now, Now::Kept(step, _) if step == measure));
+    let next = a.advice(&Selection::Unit("u-cache".into())).unwrap();
+    assert_eq!(
+        next.text,
+        "its test program is out of date — Measure its test program again first"
+    );
+    assert_eq!(
+        next.action,
+        Some(crate::menu::Action::Act(Act::MeasureTestProgram))
+    );
+    let card = next.card.unwrap();
+    assert!(
+        card.starts_with("Its Rust is kept, not judged yet, and its test program does not count")
+            && card.contains("--measure-again`. After that, `harness migrate u-cache")
+            && card.ends_with("in a terminal judges its Rust, and asks no model."),
+        "{card}"
+    );
+    let p = a.chat_gen_driver_argv("u-cache", MODEL).expect("allowed");
+    assert!(strs(&p.argv).iter().any(|x| x == "--measure-again"));
+
+    // Only what the person does would help: no run asks a model instead.
+    let mut unit = a.snapshot.units[i].clone();
+    unit.report.test_program_leaning = Some(harness_core::ruled_out::Leaning {
+        why: "it prints something else".into(),
+        way_out: "the C offers a switch".into(),
+        not_passed_since: false,
+        of_other_inputs: false,
+    });
+    let piece = crate::files::run_piece(&unit, &UnitState::TestProgramStale);
+    let plan = harness_core::plan_run::plan_run(&[piece], false);
+    assert_eq!(
+        plan.left_out[0].why,
+        Why::NeedsAttention(
+            "its test program is out of date: it prints something else; the C offers a switch"
+                .into()
+        )
+    );
 }
 
 /// A piece whose test program the model, asked, answered none can check

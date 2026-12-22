@@ -463,20 +463,36 @@ fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
     // Or the switch: every output says to measure it again, and the same
     // test program counts, with no model.
     set(root, SETTING);
+    let why = "it printed something else with the memory checker on, and memory_checker_defines \
+               was changed since";
     for said in [
         harness(root, &status).said,
-        harness(root, &list).said,
         ask(root, &["migrate", "u-area"]).said,
     ] {
-        has(
-            &said,
-            &["it printed something else with the memory checker on, and \
-                 memory_checker_defines was changed since; measure it again: `harness gen-driver \
-                 u-area --measure-again`"],
-        );
+        let way = "; measure it again: `harness gen-driver u-area --measure-again`";
+        has(&said, &[&format!("{why}{way}")]);
     }
-    let r = harness(root, &again);
-    assert_eq!(r.code, 0, "{}", r.said);
+    // A run makes that measure itself, leaves the question for a repair where
+    // it is, and goes on to the Rust.
+    let measured = format!(
+        "u-area — its test program measured again, with no model (its check is out of date: \
+         {why}), then its Rust"
+    );
+    has(&harness(root, &list).said, &[&measured]);
+    let r = ask(root, &["run"]);
+    has(
+        &r.said,
+        &[
+            "u-area: its test program is measured again; no model is asked",
+            "gen-driver: measured u-area's test program again",
+            "u-area: its Rust",
+            "u-area/traces/",
+        ],
+    );
+    assert_eq!(
+        question(&unit_dir(root, "u-area").join("driver-traces")).0,
+        repair
+    );
 }
 
 #[test]
@@ -760,7 +776,8 @@ fn a_recheck_that_ends_with_no_verdict_is_said_everywhere_until_there_is_one() {
 }
 
 /// Three answers in a row the judge can say nothing of: `run` says what
-/// they are, and blames no set-up. The same command judges them later.
+/// they are, and blames no set-up. Once the switch is set, the same command
+/// measures each test program again and judges each answer, and asks no model.
 #[test]
 fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
     let mut files: Vec<(String, String)> = Vec::new();
@@ -846,4 +863,122 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
             "--provider external --model fixture-model` judges it",
         ],
     );
+
+    // The switch they name is set, and nothing else is typed.
+    set(root, SETTING);
+    let r = harness(root, &["run", "--list", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "run: would move 3 pieces",
+            "its test program measured again, with no model (its check is out of date: ",
+            ", then its Rust (its answer is kept, not judged yet: judged then, and no model is \
+             asked for it)",
+        ],
+    );
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    for name in ["one", "two", "three"] {
+        has(
+            &r.said,
+            &[
+                &format!("u-{name}: its test program is measured again; no model is asked"),
+                &format!("gen-driver: measured u-{name}'s test program again"),
+                &format!("u-{name}: in Rust and accepted"),
+            ],
+        );
+        let traces = unit_dir(root, &format!("u-{name}")).join("traces");
+        assert_eq!(requests(&traces), 1, "one question ever");
+        assert_eq!(
+            requests(&unit_dir(root, &format!("u-{name}")).join("driver-traces")),
+            1
+        );
+    }
+    assert!(!r.said.contains("awaiting response"), "{}", r.said);
+    has(&r.said, &[": 3 pieces moved"]);
+}
+
+/// An answer is kept for the C it was given: the C changed, nothing of it is
+/// said to wait, and it does not hide what the judge said of the next one.
+#[test]
+fn an_answer_kept_for_c_that_changed_waits_for_nothing() {
+    let (tmp, _) = project("cli-checker-older-c");
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_rust(root, "u-area", AREA_LOGIC, AREA_FFI);
+    assert_eq!(r.code, 0, "{}", r.said);
+    set(root, "");
+    let r = give_test_program(root, "u-store", STORE_DRIVER);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_rust(root, "u-store", STORE_LOGIC, STORE_FFI);
+    assert_eq!(r.code, 1, "{}", r.said);
+    let said_of_it = || {
+        let status = harness(root, &["state", "status", "--target", "."]).said;
+        let list = harness(root, &["run", "--list", "--target", "."]).said;
+        let of = |said: &str| {
+            (said.lines())
+                .filter(|l| l.contains("u-store"))
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
+        };
+        (of(&status), of(&list))
+    };
+    let (status, list) = said_of_it();
+    has(&status, &["is kept, not judged yet"]);
+    has(&list, &["its answer is kept, not judged yet"]);
+
+    // Its C changes, and the switch is there from now on.
+    set(root, SETTING);
+    let config = root.join("harness.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text + "\n[llm.migrate]\nmax_repairs = 0\n").unwrap();
+    let c = STORE_C.replace("sum += area[PAD + i];", "sum += 2 * area[PAD + i];");
+    assert_ne!(c, STORE_C);
+    std::fs::write(root.join("src/store.c"), c).unwrap();
+    for command in [&["scan", "--target=."][..], &["plan", "--target=."]] {
+        let r = harness(root, command);
+        assert_eq!(r.code, 0, "{}", r.said);
+    }
+    let (status, list) = said_of_it();
+    for said in [&status, &list] {
+        assert!(!said.contains("kept"), "{said}");
+        assert!(!said.contains("waits"), "{said}");
+    }
+    has(&list, &["u-store — a new test program"]);
+
+    // A run asks for both anew, and the judge says no to the new Rust.
+    let r = ask(root, &["run"]);
+    has(&r.said, &["awaiting response"]);
+    let (asked, _) = question(&unit_dir(root, "u-store").join("driver-traces"));
+    answer(&asked, &[("driver.c", "c", STORE_DRIVER)]);
+    let r = ask(root, &["run"]);
+    has(&r.said, &["awaiting response"]);
+    let (asked, _) = question(&unit_dir(root, "u-store").join("traces"));
+    answer(
+        &asked,
+        &[
+            ("src/logic.rs", "rust", STORE_LOGIC),
+            ("src/ffi.rs", "rust", STORE_FFI),
+        ],
+    );
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 10, "{}", r.said);
+    let (status, list) = said_of_it();
+    assert!(!status.contains("kept"), "{status}");
+    has(
+        &list,
+        &["run: left out: u-store — the judge said no at its last check"],
+    );
+}
+
+/// How many questions were ever put in `traces`.
+fn requests(traces: &Path) -> usize {
+    std::fs::read_dir(traces)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".request.json"))
+        .count()
 }

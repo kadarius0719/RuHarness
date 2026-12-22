@@ -422,8 +422,8 @@ impl Stop {
                      part of them. It is kept, and nothing is wrong with your set-up"
                 ),
                 format!(
-                    "open one and press i: its card says what stands in the way; once that is \
-                     gone, {AGAIN}"
+                    "open one and press i: its card says what stands in the way and, once that is \
+                     gone, what judges it; {AGAIN}"
                 ),
             ),
             Stop::Esc => ("you pressed Esc".into(), again()),

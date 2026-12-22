@@ -10,6 +10,7 @@
 use crate::model::{DriverState, ProvenanceView, Snapshot, UnitView};
 use harness_core::config::Form;
 use harness_core::facts::Facts;
+use harness_core::ruled_out::First;
 use harness_core::status::VerdictState;
 use harness_core::walk::{self, Limits, Why};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1449,7 +1450,12 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
     } else {
         Step::Rust { earlier_try }
     };
-    let next = if unit.rust_next() { rust } else { test_program };
+    let first = (unit.comes_first()).filter(|_| !harness_core::allowed::in_rust(&unit.unit));
+    let next = match first {
+        Some(First::Measure) => Step::Measure { then_rust: true },
+        _ if unit.rust_next() => rust,
+        _ => test_program,
+    };
     let now = match state {
         UnitState::Blocked => Now::SetAside,
         UnitState::Busy(_) => Now::Busy,
@@ -1458,16 +1464,27 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
         UnitState::Migrated(_) | UnitState::OriginUnknown | UnitState::RecheckDue(_) => Now::InRust,
         UnitState::RustGreen => Now::GreenWaits(acceptable(unit).unwrap_or_default().to_string()),
         UnitState::Kept => Now::Kept(
-            rust,
+            next,
             (unit.waiting.first()).map_or_else(String::new, |w| w.goes_on_with(None)),
         ),
-        UnitState::Waiting | UnitState::ChatAnswering => Now::Waiting(if driver_waiting(unit) {
-            test_program
-        } else {
-            rust
+        UnitState::Waiting | UnitState::ChatAnswering => Now::Waiting(match first {
+            Some(First::Measure) => Step::Measure { then_rust: true },
+            _ if driver_waiting(unit) => test_program,
+            _ => next,
         }),
         UnitState::MovesLast => Now::MovesLast,
         UnitState::NoTestPossible => Now::StaysC,
+        // Only what the person does helps: no run asks a model instead.
+        UnitState::RustTried
+        | UnitState::LastReady
+        | UnitState::TestProgramReady
+        | UnitState::TestProgramStale
+        | UnitState::NoTestProgram
+            if first == Some(First::Person) =>
+        {
+            let words = unit.report.test_program_words();
+            Now::NeedsAttention(words.unwrap_or_else(|| state.word()))
+        }
         UnitState::RustTried
         | UnitState::LastReady
         | UnitState::TestProgramReady
@@ -1689,7 +1706,6 @@ mod tests {
     use harness_core::attempts::{attempt_dir, AttemptRecord};
     use harness_core::facts::{FileRecord, SymbolRecord};
     use harness_core::ledger::Ledger;
-    use harness_core::ruled_out::First;
     use std::path::PathBuf;
 
     /// A file-list tool's tree (docs/PROJECT-MAP-DESIGN.md §3.7): its listed

@@ -1136,6 +1136,9 @@ impl App {
                     Step::TestProgram { .. } => {
                         "a run makes its test program, then its Rust".into()
                     }
+                    Step::Measure { .. } => {
+                        "a run measures its test program again, then makes its Rust".into()
+                    }
                     Step::Rust { .. } => "a run makes its Rust".into(),
                     Step::Start { .. } => {
                         "a run makes its Rust, last: it holds the program's start".into()

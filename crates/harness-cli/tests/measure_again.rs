@@ -725,12 +725,38 @@ fn a_pass_that_rests_on_a_decision_taken_back_stops_counting() {
     std::fs::write(unit.join("driver-measure.json"), &green).unwrap();
     let again = "measure it again: `harness gen-driver u-lib --measure-again";
     assert!(status().contains(again), "{}", status());
-    let line = line_of(&t, &["run", "--list"], "run: left out: u-lib ");
+    let line = list();
     assert!(
-        line.contains("its test program is out of date: ") && line.contains(again),
+        line.contains(&format!(
+            "its test program measured again, with no model (its check is out of date: {rests}"
+        )) && line.ends_with("), then its Rust"),
         "{line}"
     );
     refused(&migrate(), rests, "--measure-again");
+    // A run makes that measure itself. It does not pass: that is a measure
+    // like any other, so the piece is not moved, no model is asked now, and
+    // what comes next is a new test program.
+    let r = harness(&[
+        "run",
+        "--target",
+        t.to_str().unwrap(),
+        "--provider",
+        "external",
+        "--model",
+        "m",
+    ]);
+    assert_eq!(r.code, 10, "{}\n{}", r.stdout, r.stderr);
+    for said in [
+        "run: piece 1 of 1, u-lib: its test program is measured again; no model is asked",
+        "u-lib: not moved — its test program, measured again, did not pass the checks against \
+         the C (the lines above say which)",
+        "run: u-lib: to try its test program again: `harness gen-driver u-lib",
+    ] {
+        assert!(r.stdout.contains(said), "{said}\n{}", r.stdout);
+    }
+    assert!(!r.stderr.contains("awaiting"), "{}", r.stderr);
+    assert!(list().contains("a new test program"), "{}", list());
+    std::fs::write(unit.join("driver-measure.json"), &green).unwrap();
     // And that bug can be ruled out again from there: it passes again.
     let r = on_missed(&t, &["--rule-out", &last, "--because", why]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);

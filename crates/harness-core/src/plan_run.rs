@@ -12,6 +12,7 @@ use crate::attempts::{self, AttemptRecord};
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::plan::{Plan, Unit};
+use crate::ruled_out::First;
 use crate::status::VerdictState;
 use crate::test_program::{TestProgramState, UNREADABLE_DIGEST};
 use crate::{deps, grants, program, status, Facts, TargetContext};
@@ -28,6 +29,14 @@ pub enum Step {
         again: bool,
         /// A finished try at its test program exists.
         earlier_try: bool,
+    },
+    /// Its test program in place, measured again (`harness gen-driver
+    /// --measure-again`): no model is asked. What comes after is read again
+    /// once the measure is made.
+    Measure {
+        /// Its Rust comes next. Else a try of it waits for the person, once
+        /// it can be accepted or made again.
+        then_rust: bool,
     },
     /// Its Rust (`harness migrate`). `earlier_try`: a finished try at its
     /// Rust exists (`--retry`).
@@ -47,7 +56,7 @@ impl Step {
     /// The step in the cockpit's words: `its test program` or `its Rust`.
     pub fn words(&self) -> &'static str {
         match self {
-            Step::TestProgram { .. } => "its test program",
+            Step::TestProgram { .. } | Step::Measure { .. } => "its test program",
             Step::Rust { .. } | Step::Start { .. } => "its Rust",
         }
     }
@@ -58,6 +67,7 @@ impl Step {
             Step::TestProgram { earlier_try, .. }
             | Step::Rust { earlier_try }
             | Step::Start { earlier_try } => earlier_try,
+            Step::Measure { .. } => false,
         }
     }
 }
@@ -76,7 +86,8 @@ pub enum Now {
     /// The judge said no at its last check: of its accepted Rust, or of
     /// its newest try, made for today's C and test program.
     Failing,
-    /// A try of `Step` waits for a hand-off answer.
+    /// A try waits for a hand-off answer, and `Step` comes next: that try's,
+    /// or first its test program's when that does not count today.
     Waiting(Step),
     /// A try passed the judge and waits to be accepted: its id.
     GreenWaits(String),
@@ -88,8 +99,9 @@ pub enum Now {
     MovesLast,
     /// It can take `Step` now.
     Next(Step),
-    /// A try of `Step` has its answer, kept because the judge could say
-    /// nothing of it ([`crate::not_judged`]): the command that judges it.
+    /// A try at its Rust has its answer, kept because the judge could say
+    /// nothing of it ([`crate::not_judged`]): the step that comes next (its
+    /// Rust, or first its test program's), and the command that judges it.
     Kept(Step, String),
 }
 
@@ -125,11 +137,11 @@ pub struct Taken {
     pub id: String,
     /// The step it needs next.
     pub step: Step,
-    /// A try of that step waits for a hand-off answer: running the step
-    /// again reads the answer (or waits again).
+    /// A try of it waits for a hand-off answer: running its step again reads
+    /// the answer (or waits again).
     pub waiting: bool,
-    /// That try has its answer, which the judge could say nothing of
-    /// ([`crate::not_judged`]): running the step judges it, and asks nobody.
+    /// A try at its Rust has its answer, which the judge could say nothing of
+    /// ([`crate::not_judged`]): its Rust's step judges it, and asks nobody.
     pub kept: bool,
 }
 
@@ -441,13 +453,14 @@ fn now_of(
     }
     let present = r.verdict.state == VerdictState::Present;
     // What its Rust was judged by comes before the judgement: Rust accepted
-    // on the word of a test program whose measure no longer stands. A
-    // measure nobody made again yet is made first too: it needs no model.
-    // Measured again and red, a piece still C goes on below, and its next
-    // step is a new test program.
+    // on the word of a test program whose measure no longer stands. Of a
+    // piece still C, a measure nobody made again yet is the run's own step,
+    // which asks no model; measured again and red, its next step is a new
+    // test program. Only what a person must do leaves it out.
     let done = matches!(st, "verified" | "merged");
-    let leaning = r.test_program_leaning.as_ref();
-    if leaning.is_some_and(|l| l.comes_first(done) != crate::ruled_out::First::NewTestProgram) {
+    let first = (r.test_program_leaning.as_ref()).map(|l| l.comes_first(done));
+    let measure = !done && first == Some(First::Measure);
+    if !measure && first.is_some_and(|f| f != First::NewTestProgram) {
         if let Some(words) = r.test_program_words() {
             return Ok(Now::NeedsAttention(words));
         }
@@ -507,7 +520,11 @@ fn now_of(
         )));
     }
     if present && r.verdict.green == Some(false) {
-        return Ok(Now::Failing);
+        // What its next Rust is judged by, before it is left to the person.
+        return Ok(match measure {
+            true => Now::Next(Step::Measure { then_rust: false }),
+            false => Now::Failing,
+        });
     }
     if done && r.fresh_green() {
         return Ok(Now::InRust);
@@ -538,20 +555,26 @@ fn now_of(
         Some(_) => Step::Start { earlier_try },
         None => Step::Rust { earlier_try },
     };
+    // Its test program first while that does not count: no Rust is judged by
+    // it, not even one that is answered already.
+    let first_step = |rust| match (start, test_program) {
+        _ if measure => Step::Measure { then_rust: true },
+        (Some(_), _) | (None, TestProgramState::Ready) => rust,
+        _ => test_step,
+    };
     // Its kept answer is judged before anything else is done with it.
     let waiting = crate::waiting::waiting_of(ledger, &records, &driver_records, &unit_source);
     if let Some(kept) = waiting.iter().find(|w| w.not_judged.is_some()) {
         return Ok(Now::Kept(
-            rust_step(finished(&records)),
+            first_step(rust_step(finished(&records))),
             kept.goes_on_with(ctx.tool.as_deref()),
         ));
     }
-    if !waiting.is_empty() {
-        return Ok(Now::Waiting(if waiting.iter().any(|w| w.is_driver()) {
-            test_step
-        } else {
-            rust_step(finished(&records))
-        }));
+    // A question about a test program that counts today (measured again since
+    // the question was asked, say) holds nothing up.
+    let needs_one = measure || test_program != TestProgramState::Ready;
+    if waiting.iter().any(|w| needs_one || !w.is_driver()) {
+        return Ok(Now::Waiting(first_step(rust_step(finished(&records)))));
     }
     // A green try that can be accepted (the cockpit's menu rule): made for
     // today's C and test program, judged under today's exported variables,
@@ -589,6 +612,11 @@ fn now_of(
     }
     if r.no_test_possible && test_program == TestProgramState::None && green.is_none() {
         return Ok(Now::StaysC);
+    }
+    // Before a green try is accepted or a refused one tried again, too.
+    if measure {
+        let then_rust = green.is_none() && !said_no;
+        return Ok(Now::Next(Step::Measure { then_rust }));
     }
     // A green try judged by such a test program cannot be accepted, and a
     // new test program would throw it away: the person says which.
@@ -781,6 +809,28 @@ mod tests {
                 ("u-main", &Why::MovesLast(vec!["u-a".to_string()])),
             ]
         );
+    }
+
+    /// A test program measured again is a step of the run's own, whatever
+    /// comes after it: the piece is taken, and one whose answer is kept is
+    /// still said to be.
+    #[test]
+    fn a_measure_is_a_step_and_names_no_model() {
+        let then_rust = Step::Measure { then_rust: true };
+        assert_eq!(then_rust.words(), "its test program");
+        assert!(!then_rust.earlier_try());
+        let pieces = vec![
+            piece("u-a", Now::Next(then_rust)),
+            piece(
+                "u-kept",
+                Now::Kept(then_rust, "harness migrate u-kept".into()),
+            ),
+            start(Now::MovesLast, &["u-a", "u-kept"], None),
+        ];
+        let plan = plan_run(&pieces, true);
+        assert_eq!(ids(&plan), ["u-a", "u-kept", "u-main"]);
+        assert_eq!(plan.taken[1].step, then_rust);
+        assert!(!plan.taken[0].kept && plan.taken[1].kept);
     }
 
     /// The piece holding `main` stays out while a piece still C is one the

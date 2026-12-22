@@ -822,7 +822,24 @@ impl App {
         if unit.waiting.iter().all(|w| !w.is_driver()) {
             if let Some(why) = unit.no_new_rust() {
                 let at = Selection::Unit(unit.unit.id.clone());
-                return advice(why, before_new_rust_action(unit)).at(at);
+                let first = advice(why, before_new_rust_action(unit)).at(at);
+                // An answer that is kept needs one command more, which would
+                // refuse now: the card says both, in order.
+                let kept = unit.waiting.iter().find(|w| w.not_judged.is_some());
+                let words = unit.report.test_program_leaning.as_ref();
+                return match kept.zip(words) {
+                    Some((kept, words)) => Advice {
+                        card: Some(format!(
+                            "Its Rust is kept, not judged yet, and its test program does not \
+                             count today: {}. After that, `{}` in a terminal judges its Rust, \
+                             and asks no model.",
+                            harness_core::text::safe_line(&words.words()),
+                            kept.goes_on_with(self.config.tool.as_deref())
+                        )),
+                        ..first
+                    },
+                    None => first,
+                };
             }
         }
         let ours = |id: &str| {

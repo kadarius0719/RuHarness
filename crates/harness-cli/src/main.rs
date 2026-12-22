@@ -3074,6 +3074,25 @@ struct MigrateArgs {
 }
 
 impl MigrateArgs {
+    /// `harness run` over the same project, with the same model: what goes on
+    /// with this try too. `None` for a try the chat asked for, which a run
+    /// does not go on with.
+    fn run_command(&self) -> Option<String> {
+        if self.requester.is_some() {
+            return None;
+        }
+        let mut cmd = format!("harness run{}", self.target.resume_args());
+        for (flag, value) in [("provider", &self.provider), ("model", &self.model)] {
+            if let Some(v) = value {
+                cmd.push_str(&format!(" --{flag}={}", report::shell_quote(v)));
+            }
+        }
+        if self.allow_unsandboxed {
+            cmd.push_str(" --allow-unsandboxed");
+        }
+        Some(cmd)
+    }
+
     /// The command line that resumes this run, as a human would type it:
     /// every value shell-quoted and ATTACHED (`--steer='- keep it'`: clap
     /// reads a separate word that starts with `-` as a flag, so a note like
@@ -3325,6 +3344,7 @@ fn take_back_wrong_questions(ledger: &Ledger, unit: &str) -> Result<()> {
 
 fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let resume = args.resume_command();
+    let run_command = args.run_command();
     let MigrateArgs {
         unit: unit_id,
         target,
@@ -3748,10 +3768,22 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             words,
             pieces,
         }) => {
+            let alone = format!(
+                "`{}` when its test program must be measured again first, then `{resume}`",
+                hint(&ctx, &format!("gen-driver {unit_id} --measure-again"))
+            );
+            // A run goes on with its own tries, never with one of the chat's.
+            let next = match &run_command {
+                Some(run) => format!(
+                    "`{run}` does the rest: it measures the test program again where that is due, \
+                     then judges this Rust. For this piece alone: {alone}"
+                ),
+                None => format!("judge it with {alone}"),
+            };
             let words = format!(
                 "{words}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
-                 and no model was asked to repair it. Once that is done, `{resume}` judges it \
-                 again, and asks no model for it."
+                 and no model was asked to repair it. Once that is done, {next}. No model is asked \
+                 for it again."
             );
             return Err(Error::NotJudged {
                 unit,

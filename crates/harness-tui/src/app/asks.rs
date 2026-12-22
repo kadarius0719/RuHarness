@@ -1186,7 +1186,8 @@ impl App {
         if !(state.before_rust()
             || state == UnitState::Failing
             || state == UnitState::NoTestPossible
-            || (state == UnitState::Waiting && waits_on_chat_tries(u, true)))
+            || (state == UnitState::Waiting && waits_on_chat_tries(u, true))
+            || (state == UnitState::Kept && u.comes_first().is_some()))
         {
             return Err(format!(
                 "piece {unit} is {} — a test program is made for a piece with no Rust accepted yet",
