@@ -2153,13 +2153,14 @@ impl Run<'_> {
         };
         let said = format!("{check}: {words}");
         if self.job.stage.texts().stage.is_none() && says_test_varies(words) {
-            return Err(Error::InvalidPlan(format!(
-                "{unit}'s test program does not give the same result on every run with the C \
-                 itself, so no Rust can be judged by it: the test program is what must be mended, \
-                 not the Rust, and the attempt was left as it was. `harness gen-driver {unit} \
-                 --promote` asks for a repair of it. The judge said: {said}",
-                unit = self.job.unit.id
-            )));
+            // How each is followed up, with the commands, is the caller's to
+            // say (`harness migrate`).
+            let unit = &self.job.unit.id;
+            return Err(if harness_core::verdict::says_only_cut_off(words) {
+                Error::CannotMeasure(harness_core::did_not_end::while_judging(unit, &said))
+            } else {
+                Error::InvalidPlan(harness_core::found_to_vary::while_judging(unit, &said))
+            });
         }
         match self.verifying.and_then(|rec| rec.turns.get(index)) {
             Some(was) if was.result == "green" => {

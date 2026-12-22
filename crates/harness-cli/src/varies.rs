@@ -179,6 +179,31 @@ pub(crate) fn how_to_mend(
     })
 }
 
+/// [`harness_core::found_to_vary::to_mend`] of `unit`, as `migrate` says it
+/// after the judge found it: by what is known of the test program now. With
+/// a linked piece in Rust that is nothing, since the fault may be that one's.
+pub(crate) fn to_mend(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    plan: &harness_core::Plan,
+    unit: &Unit,
+) -> Result<String> {
+    let lookup = harness_core::deps::Lookup::new(plan);
+    let now = Now::read(ctx, facts, &lookup, unit)?;
+    Ok(match known_to_vary(ledger, &unit.id, &now)? {
+        Some(_) => format!(
+            "The test program is what must be mended, not the Rust: {}",
+            how_to_mend(ctx, ledger, facts, unit, "varied")?
+        ),
+        None => format!(
+            "It was linked with Rust of other pieces: `{}` measures it with the C of every piece, \
+             and asks no model; if that passes, their Rust is the suspect",
+            crate::hint(ctx, &format!("gen-driver {} --measure-again", unit.id))
+        ),
+    })
+}
+
 /// Whether the finished try `r` made the text or the Rust of `digest`.
 fn made(r: &AttemptRecord, digest: &str) -> bool {
     r.outcome == "green" && r.candidate_digest == digest && !digest.is_empty()

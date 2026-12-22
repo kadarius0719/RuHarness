@@ -1,9 +1,10 @@
 //! A measure of a test program in place whose runs did not end within the
-//! time limit, or could not be started (docs/SCHEMAS.md "driver-not-measured.json"). That says
-//! nothing certain, since a busy machine does it too: the first time it is a
-//! note, `units/<piece>/driver-not-measured.json`, and nothing else is
-//! stored; only a second time, on the same files, is it a result. The note
-//! is never a pass and holds nothing up.
+//! time limit, or could not be started (docs/SCHEMAS.md
+//! "driver-not-measured.json"). That says nothing certain, since a busy
+//! machine does it too: the first time it is a note,
+//! `units/<piece>/driver-not-measured.json`, and nothing else is stored; only
+//! a second time, on the same files, is it a result. The note is never a
+//! pass and holds nothing up.
 
 use crate::deps::Dependency;
 use crate::driver::DriverValidationInputs;
@@ -132,6 +133,19 @@ impl Note {
             self.seen.words()
         )
     }
+}
+
+/// The refusal to go on with a try at the Rust of `unit` when the runs of its
+/// test program with the C were cut off, as `said`: nothing is said against
+/// the test program, and the answer is kept as it is.
+pub fn while_judging(unit: &str, said: &str) -> String {
+    format!(
+        "the Rust of `{unit}` could not be judged: a run of its test program with the C itself did \
+         not end in time or could not be started. A busy machine does that too, so it says nothing \
+         certain. The answer is kept: the same command judges it again, best when the machine has \
+         little else to do. If it happens again, `harness gen-driver {unit} --measure-again` \
+         settles whether it is the test program, and asks no model. The judge said: {said}"
+    )
 }
 
 /// A measure of `unit`'s test program passed: the note moves away.

@@ -3776,6 +3776,28 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             &params, &*oracle, &ctx, &facts, &plan_doc, unit, &hazards,
         );
     }
+    // The judge found that the test program varies, or its runs with the C
+    // were cut off: what comes next, for this target and tool.
+    let run = match run {
+        Err(Error::InvalidPlan(m)) => {
+            let to_mend = harness_core::found_to_vary::to_mend(&unit_id);
+            Err(Error::InvalidPlan(match m.contains(&to_mend) {
+                true => m.replace(
+                    &to_mend,
+                    &varies::to_mend(&ctx, &ledger, &facts, &plan_doc, unit)?,
+                ),
+                false => m,
+            }))
+        }
+        Err(Error::CannotMeasure(m)) => {
+            let measure = format!("gen-driver {unit_id} --measure-again");
+            Err(Error::CannotMeasure(m.replace(
+                &format!("`harness {measure}`"),
+                &format!("`{}`", hint(&ctx, &measure)),
+            )))
+        }
+        run => run,
+    };
     let run = run
         // The refusal names `harness gen-driver <unit>`: spelled for this
         // target and tool, so the command it gives runs as typed.

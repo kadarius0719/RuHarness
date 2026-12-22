@@ -148,6 +148,25 @@ pub fn as_the_test_program_is_checked(verdict: &Verdict) -> bool {
     (verdict.inputs.dependencies.iter()).all(|d| d.kind == DependencyKind::C)
 }
 
+/// The refusal to go on with a try at the Rust of `unit` when its test
+/// program varies with the C, as `said`. It ends in [`to_mend`], which a
+/// caller that knows how the test program was made can put in better words.
+pub fn while_judging(unit: &str, said: &str) -> String {
+    format!(
+        "{unit}'s test program does not give the same result on every run with the C itself, so \
+         no Rust can be judged by it, and the attempt was left as it was. {}. The judge said: {said}",
+        to_mend(unit)
+    )
+}
+
+/// The command [`while_judging`] names, in its words.
+pub fn to_mend(unit: &str) -> String {
+    format!(
+        "The test program is what must be mended, not the Rust: `harness gen-driver {unit} \
+         --promote`"
+    )
+}
+
 /// Whether runs whose builds with the memory checker were given `made`
 /// (`None`: plain builds) are runs of what `switches` build.
 pub(crate) fn made_under(made: Option<&str>, switches: &Switches) -> bool {

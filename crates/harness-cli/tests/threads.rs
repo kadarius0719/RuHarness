@@ -714,6 +714,19 @@ fn one_run_ends(busy: &Path) {
     std::thread::spawn(move || std::fs::write(turn, "x"));
 }
 
+/// Let every run end that asks from now on: the pipe stays open, with more in
+/// it than all of them take.
+fn every_run_ends(busy: &Path) {
+    let turn = turn(busy);
+    std::thread::spawn(move || {
+        let mut open = std::fs::File::create(turn).expect("the pipe");
+        std::io::Write::write_all(&mut open, &[b'x'; 4000]).expect("written");
+        loop {
+            std::thread::park();
+        }
+    });
+}
+
 /// The machine is no longer busy.
 fn calm(busy: &Path) {
     for file in [busy, &turn(busy)] {
@@ -868,6 +881,50 @@ fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
     assert!(!unit.join("driver-not-measured.json").exists());
 }
 
+/// While the Rust is judged, a run of the test program with the C that does
+/// not end says nothing against the test program: `migrate` keeps the answer,
+/// the same command judges it again, and no repair is asked for. A run takes
+/// it as a measure that could not be made, and goes on.
+#[test]
+fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
+    let (tmp, busy) = busy_when_told("cli-threads-judged-busy", ONE_RUN_ENDS);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    std::fs::write(&busy, "").unwrap();
+    one_run_ends(&busy);
+    let r = rust_given(root);
+    assert_eq!(r.code, 1, "{}", r.said);
+    for words in [
+        "the Rust of `u-work` could not be judged: a run of its test program with the C itself did \
+         not end in time or could not be started. A busy machine does that too",
+        "the same command judges it again",
+        "gen-driver u-work --measure-again",
+        "settles whether it is the test program, and asks no model",
+    ] {
+        assert!(r.said.contains(words), "{words}: {}", r.said);
+    }
+    assert!(
+        !r.said.contains("must be mended") && !r.said.contains("--promote"),
+        "{}",
+        r.said
+    );
+    assert_eq!(found(&unit), Vec::<String>::new());
+    one_run_ends(&busy);
+    let r = ask(root, &["run"]);
+    assert!(
+        r.said
+            .contains("not moved — the Rust of `u-work` could not be judged"),
+        "{}",
+        r.said
+    );
+    // The file stays, since the question says which files the C opens.
+    every_run_ends(&busy);
+    let r = ask(root, &["migrate", "u-work"]);
+    calm(&busy);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!r.said.contains("awaiting response"), "{}", r.said);
+}
+
 /// A text a model hands over that does not end is the model's to mend: a
 /// result at once.
 #[test]
@@ -999,7 +1056,7 @@ fn what_the_judge_finds_of_a_test_program_is_mended_first() {
     assert!(
         r.code == 1
             && r.said.contains("so no Rust can be judged by it")
-            && r.said.contains("asks for a repair of it"),
+            && r.said.contains("asks for a repair of it, told what varied"),
         "{}",
         r.said
     );
@@ -1013,6 +1070,23 @@ fn what_the_judge_finds_of_a_test_program_is_mended_first() {
         before
     );
     known_to_vary(root);
+    // Written by hand, no try made it: then no repair of it is promised.
+    let by_hand = varying.replace("int seen", "int  seen");
+    std::fs::write(unit.join("driver.c"), &by_hand).unwrap();
+    edit_json(&unit.join("driver-validation.json"), |v| {
+        v["inputs"]["driver"] = harness_core::hash::bytes_hash(by_hand.as_bytes()).into();
+    });
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(
+        r.said.contains("so no Rust can be judged by it")
+            && r.said
+                .contains("asks for a new one; no try of the harness made the text in place")
+            && !r.said.contains("asks for a repair of it"),
+        "{}",
+        r.said
+    );
+    std::fs::write(unit.join("driver.c"), &varying).unwrap();
+    std::fs::write(unit.join("driver-validation.json"), &before).unwrap();
     let r = ask(root, &["gen-driver", "u-work", "--promote"]);
     assert!(r.said.contains("awaiting response"), "{}", r.said);
     let (_, user) = question(&unit.join("driver-traces"));
