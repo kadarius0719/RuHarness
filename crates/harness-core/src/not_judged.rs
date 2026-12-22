@@ -303,10 +303,10 @@ pub struct Taken {
 /// answer and was asked after a failure that is not the Rust's
 /// ([`blames_the_rust_wrongly`]), by a judge that did not ask the C first
 /// ([`Verdict::c_asked_first`]). A question that was taken back once and is
-/// asked again stays: the answer was judged again since. The question moves to the try's
-/// `withdrawn/`, the turn it was asked after leaves the record (it is kept
-/// in [`NOT_JUDGED_FILE`]), and the next run judges that answer again.
-/// Nothing is deleted. The caller holds the writer lock.
+/// asked again stays: the answer was judged again since. The question moves
+/// to the try's `withdrawn/`, the turn it was asked after leaves the record
+/// (it is kept in [`NOT_JUDGED_FILE`]), and the next run judges that answer
+/// again. Nothing is deleted. The caller holds the writer lock.
 pub fn withdraw(ledger: &Ledger, unit: &str) -> Result<Vec<Taken>, Error> {
     let mut taken = Vec::new();
     for waiting in crate::waiting::waiting_tries(ledger, unit)? {
