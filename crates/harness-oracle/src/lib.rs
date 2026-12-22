@@ -2329,13 +2329,21 @@ pub(crate) fn link_program_with(
         .map_err(|words| link_failure::detail(&words, &sources)))
 }
 
+/// Runs that did not end, while nothing else was wrong with any beside them.
+pub(crate) struct Stopped {
+    /// How many, of how many.
+    pub(crate) seen: harness_core::did_not_end::DidNotEnd,
+    /// One that did end.
+    pub(crate) ended: Option<repeat::Run>,
+}
+
 /// The `sanitizers` check: run `bin`, the test program built with the
 /// sanitizers and linked with the C, and judge it by their report
 /// ([`sanitizer_words`]). What it prints is compared here only with itself,
 /// where the test program may run threads: then it is run many times
 /// (`repeats`), every run must end well, and all must give the same. The run
 /// the check speaks of comes with it ([`checked_build`] holds it to the
-/// plain build's), and those that did not end, when nothing else was wrong.
+/// plain build's), and those that did not end ([`Stopped`]).
 ///
 /// This instruments the C baseline and driver ONLY. Stable Rust has no
 /// AddressSanitizer, so the candidate crate's `ffi.rs` shim is not
@@ -2346,14 +2354,7 @@ pub(crate) fn sanitizer_check(
     confined: &confine::Confinement<'_>,
     bin: &Path,
     repeats: &repeat::Repeats,
-) -> Result<
-    (
-        Check,
-        repeat::Run,
-        Option<harness_core::did_not_end::DidNotEnd>,
-    ),
-    Error,
-> {
+) -> Result<(Check, repeat::Run, Option<Stopped>), Error> {
     let env: Vec<(&str, &std::ffi::OsStr)> = sanitizer_words::ENV
         .iter()
         .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
@@ -2363,7 +2364,11 @@ pub(crate) fn sanitizer_check(
         collect: None,
     };
     let mut runs = repeats.runs(1, &|| Ok(confined.run_driver_with(bin, &[], &extras)?.0))?;
-    let not_ended = repeat::did_not_end(harness_core::verdict::SANITIZERS_CHECK, &runs);
+    let not_ended =
+        repeat::did_not_end(harness_core::verdict::SANITIZERS_CHECK, &runs).map(|seen| Stopped {
+            seen,
+            ended: runs.iter().find(|r| r.is_ok()).cloned(),
+        });
     let of = runs.len();
     let bad = runs.iter().filter(|r| r.is_err()).count();
     // A sanitizer's report says more than a difference between two runs.

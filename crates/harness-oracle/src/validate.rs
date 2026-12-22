@@ -1395,13 +1395,17 @@ impl Ctx<'_> {
         // driver with a 14 s busy loop went 7/22 -> 22/22). The bound is far
         // from real drivers (all 91 TRACTOR drivers run in < 0.4 s).
         if slowest > MAX_DRIVER_RUN {
-            not_ended = Some(DidNotEnd {
-                check: "determinism".into(),
-                of: DETERMINISM_RUNS,
-                not_ended: slow,
-                secs: MAX_DRIVER_RUN.as_secs(),
-                not_started: 0,
-            });
+            not_ended = repeat::took_too_long("determinism", &ended, slow, MAX_DRIVER_RUN);
+            if not_ended.is_none() {
+                // Two that ended gave different things: said as that.
+                if let Some(words) = repeat::test_varies(&ended, false).filter(|_| self.threaded) {
+                    gate!(fail("determinism", words));
+                }
+                let differs = determinism_check(&outputs);
+                if !differs.passed {
+                    gate!(differs);
+                }
+            }
             gate!(fail(
                 "determinism",
                 // No measured time in the text: evidence must be deterministic.
@@ -1458,12 +1462,19 @@ impl Ctx<'_> {
                 watch.part("run");
                 let mut runs = repeats.runs(1, &|| self.confined.run_driver(&o0))?;
                 let of = runs.len();
-                // One that printed something else says so for certain.
-                let as_plain = (runs.iter().flatten())
-                    .all(|r| r.out == pinned.out && r.left.same_but_time(&pinned.left));
-                not_ended = repeat::did_not_end("opt-levels", &runs).filter(|_| as_plain);
-                let varies = repeat::test_varies(&runs, false);
-                match runs.swap_remove(0) {
+                // One that ended and gave something else says so for certain,
+                // whatever became of the others.
+                let stopped = repeat::did_not_end("opt-levels", &runs);
+                let otherwise = (runs.iter())
+                    .position(|r| {
+                        r.as_ref().is_ok_and(|r| {
+                            r.out != pinned.out || !r.left.same_but_time(&pinned.left)
+                        })
+                    })
+                    .filter(|_| stopped.is_some());
+                not_ended = stopped.filter(|_| otherwise.is_none());
+                let varies = repeat::test_varies(&runs, false).filter(|_| otherwise.is_none());
+                match runs.swap_remove(otherwise.unwrap_or(0)) {
                     _ if varies.is_some() => fail("opt-levels", varies.unwrap_or_default()),
                     Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
                     Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => {
@@ -1513,21 +1524,35 @@ impl Ctx<'_> {
                 watch.part("run");
                 let (check, run, stopped) =
                     crate::sanitizer_check(self.runner, &self.confined, &san, &repeats)?;
-                not_ended = stopped;
                 // And the same as without the checker: what the judge's
                 // checked builds run must be the program itself.
                 watch.part("compare with the run without the checker");
-                checked_build::held_to_plain(
-                    check,
-                    &run,
-                    &End::Clean(pinned.out.clone()),
-                    &checked_build::Builds {
-                        confined: &self.confined,
-                        plain: &o2,
-                        checked: &san,
-                        signals: self.base.signals,
-                    },
-                )?
+                let plain = End::Clean(pinned.out.clone());
+                let builds = checked_build::Builds {
+                    confined: &self.confined,
+                    plain: &o2,
+                    checked: &san,
+                    signals: self.base.signals,
+                };
+                let held = |check: Check, run: &repeat::Run| {
+                    checked_build::held_to_plain(check, run, &plain, &builds)
+                };
+                // One that ended and gave something else says so for certain,
+                // whatever became of the others.
+                let ended = stopped.as_ref().and_then(|s| s.ended.as_ref());
+                let sure = match ended {
+                    Some(one) => {
+                        Some(held(pass("sanitizers", String::new()), one)?).filter(|c| !c.passed)
+                    }
+                    None => None,
+                };
+                match sure {
+                    Some(differs) => differs,
+                    None => {
+                        not_ended = stopped.map(|s| s.seen);
+                        held(check, &run)?
+                    }
+                }
             }
         });
 

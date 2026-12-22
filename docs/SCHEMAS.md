@@ -2542,7 +2542,8 @@ place did not end within the time limit, or could not be started. A busy machine
 program with nothing wrong, so once it says nothing certain. It is made by the measures of the text
 in place (`--measure-again`, `--rule-out`, `--take-back`, and `run` when it measures) when the check
 that did not pass has such runs and nothing else is wrong with it: every other run ended well, and
-all of those gave the same. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
+all of those gave the same, which is also what the build without the checker or with optimisation
+gave. One that gave something else is a result at once, said as that difference. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
 nothing else: `driver-validation.json`, `driver-measure.json` and `found-to-vary.jsonl` stay as they
 are. When the note is there already, of the same files, the measure is the result it is: stored as
 any other, and a finding of varying goes on the list with `seen_twice`. A measure that passes moves

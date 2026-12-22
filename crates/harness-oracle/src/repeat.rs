@@ -235,6 +235,26 @@ pub(crate) fn did_not_end(check: &str, runs: &[Run]) -> Option<DidNotEnd> {
     (seen.not_ended + seen.not_started > 0).then_some(seen)
 }
 
+/// The same of `runs`, which all ended well, when `slow` of them took longer
+/// than `limit`; `None` when they did not all give the same, which no busy
+/// machine does.
+pub(crate) fn took_too_long(
+    check: &str,
+    runs: &[Run],
+    slow: usize,
+    limit: Duration,
+) -> Option<DidNotEnd> {
+    runs.windows(2)
+        .all(|two| same(&two[0], &two[1]))
+        .then(|| DidNotEnd {
+            check: check.to_string(),
+            of: runs.len(),
+            not_ended: slow,
+            secs: limit.as_secs(),
+            not_started: 0,
+        })
+}
+
 /// Two runs gave the same result: the same streams and the same files left
 /// (times aside), or the same bad end.
 pub(crate) fn same(a: &Run, b: &Run) -> bool {
@@ -507,6 +527,19 @@ mod tests {
         assert!(!blamed(&[x(), stopped()], &[true, false]));
         // The C itself gave two results: no Rust is to blame.
         assert!(on_the_c(&[x(), printed("y\n")], false, true).is_some());
+    }
+
+    /// Runs that took too long are a note only when they all gave the same.
+    #[test]
+    fn slow_runs_that_differ_are_a_result_at_once() {
+        let limit = Duration::from_secs(60);
+        let x = || printed("x\n");
+        let seen = |runs: &[Run]| took_too_long("determinism", runs, 1, limit);
+        assert_eq!(
+            seen(&[x(), x(), x()]).map(|n| n.words()).as_deref(),
+            Some("1 of 3 runs did not end within 60 seconds")
+        );
+        assert_eq!(seen(&[x(), printed("y\n"), x()]), None);
     }
 
     /// Out of time, each kind of run is still made [`FEWEST`] times.
