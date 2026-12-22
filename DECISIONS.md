@@ -141,6 +141,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-21, the evening — **zstd at 35 of 38: a result counts only when it is the same on every run** — the compression with several threads was turned back because its test program gave different results on the C itself; test programs that run threads are now run up to 20 times; the piece accepted with a new test program and a new Rust; three larger input files and how little they show; two questions corrected (what the C does in this build, what stands for a C lock); a trial that cuts one large C file into parts, its proof, its price and the design decided from it; what is being built and what is next
 - 2026-12-21, the night — **zstd at 39 of 46: a file too large for one question is cut, and the memory checker turns out to judge a different C** — `harness plan` cuts a C file above 110,000 bytes into parts, with four checks and what they do not show; a clean gate on a version with a real fault, and the rule that came from it (an independent review before the gate); zstd's main compression file in nine parts, four of them in Rust; three Rust answers no judge could accept, why, and the fix designed; permissions and four small gaps built and in review; what is next
 - 2026-12-22 — **Permissions a person gives, one answer on whether a test program counts, and a third answer that took four rounds** — `harness allow` for the environment and for signals, what a yes covers and what independent reviews found after our own tests had passed; a test that passed or failed by luck; the four gaps closed and the hashing piece measured at last (24 of 24); the rule "a note is never a pass" and the working rule from it: a change that adds a state many places read gets its rule and a list of its readers in the first brief; the memory-checker fix built and tried on a copy, not on `main`; what waits for the person
+- 2026-12-22, the morning — **The memory-checker fix is on `main`: a check with no verdict is neither green nor red, and a line that promises "no model" keeps it everywhere** — the C is asked before the Rust is blamed; an answer that was paid for is kept and judged later; the search for the piece behind a failure says only what it saw; `harness run` measures test programs again by itself; five readings by a reviewer and the rule from them; 42 of 46 on a copy, 39 on the real run; known limits; clock pieces to be judged on many runs; what is in review and why its programs must not reach the trial yet; the order of what is left
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -8798,3 +8799,114 @@ zstd. The kickoff has the order.
 
 **Revisit when** a piece allowed signals or the environment is judged for the first time: then it is known
 whether what the tool says it did not compare is enough for the person to decide by.
+
+## 2026-12-22, the morning — The memory-checker fix is on `main`: a check with no verdict is neither green nor red, and a line that promises "no model" keeps it everywhere
+
+The fix that the last two entries describe as designed, and then as in review, went onto `main` at 08:39
+(32 commits, gate `q40`). zstd's real run has the new programs and stands where it stood: 39 of 46 pieces
+in Rust, all 39 verified and current. The seven left are held until the person answers.
+
+**What the tool does now.** The memory checker is a special build of the C that catches misuse of memory.
+Some C notices that it is being checked and does something else. Then the judge was comparing the Rust
+with a different program.
+- *A setting for those builds alone.* `memory_checker_defines`, under `[oracle]` in `harness.toml`, gives
+  switches to the builds with the memory checker and to no others. `harness plan` says when the C names
+  the checker, where, which pieces read it, the switch the C seems to offer, and what it may cost. The tool
+  never sets it.
+- *A test program is accepted only if the C prints the same in the plain and in the checked build.*
+- *The C is asked before the Rust is blamed.* When a check with the memory checker fails and all the others
+  pass, there are three cases. The C is clean there: the failure is the Rust's. The C fails, but not when
+  every other piece is C too: the Rust of another piece has a part in it. The C fails even then: the cause
+  is the test program, or something that changed since it was accepted, or it does not happen on every run.
+- *In the last two cases there is no verdict,* and the tool never makes one up. It is stored, and every
+  place that shows the piece says it. An accepted piece keeps its Rust and its last result, and no longer
+  counts as current. `verify --behind` goes on with the others, names it at the end and exits 1.
+- *An answer that was paid for is kept,* and judged once the cause is gone. It is kept for the C it was
+  given; when that C changes, the next try asks anew.
+- *A repair that an older version asked of the wrong writer is taken back,* once, and moved, not deleted.
+- *The search for the piece behind a failure* tries each piece alone as Rust, with all the others as C. It
+  names one only when it happens twice, and says only what it saw. When the checker reported no fault in
+  memory, it says that the cause is not known.
+- *`harness run` does more by itself.* For a piece still in C it measures an outdated test program again,
+  which asks no model, and goes on to the Rust. It judges only the kept answers that are its own: one that
+  the cockpit's chat asked for, or that another model gave, it leaves out, and names the command. It says
+  how many pieces in Rust are behind, and that `harness verify --behind` checks them.
+- *A test program once seen to vary is never cleared by the same text passing once.* A new one is needed.
+- *A checker's report shows a Rust function as Rust writes it.*
+
+**Five readings by an independent reviewer,** by the session's account; the order of the commits fits it.
+- *The first two* found that "no model can repair that" explained a possible real fault away; that an
+  accepted piece kept its old green when its re-check could not be judged; and that the search's words
+  claimed more than it had seen, in four situations.
+- *The third:* `harness run` promised to measure test programs again by itself, and did not. The cockpit did.
+- *The fourth:* `harness run` promised that no model is asked for a kept answer, and then asked one, when
+  the cockpit's chat had asked for that answer. Three of its findings were this one promise, broken in
+  different places. The builder found a fourth, in the main session's own wording.
+- *The fifth* found nothing to fix first.
+
+The words are now the same everywhere, from one place in the code: it "asks a model only if the judge says
+no to it or its question has changed since".
+
+**Decided: a line that promises no model, no cost or no call is true on every path that prints it, or it is
+not printed.** The brief that repairs such a line orders the list of every place that prints it. *Why.* The
+person decides by these lines whether to press the key, and a promise that holds on most paths is found out
+on the one where it costs money.
+
+**The gate.** `q40` on `1ae0a498`, from 08:14:59 to 08:38:46: clean. Tests passed: core 531, llm 429, oracle
+788, cli 308, tui 1001, mcp 102; `harness-scan` 157.
+
+**The proof, on a COPY of the zstd run, with zstd's switch set. It does not count for the real run.**
+- `harness run --list` said that 39 pieces in Rust were behind. (A copy moved to a new folder has to be
+  checked again in any case.)
+- One `harness run`, 235 seconds: it measured the test programs of parts 4, 1 and 2 again (23, 24 and 23 of
+  24 planted bugs caught), judged their three kept answers with no question to a model, and accepted them.
+  It measured part 3 (23 of 24) and stopped at the question for its Rust. It did not reach part 6.
+- `harness verify --behind`, 468 seconds: "41 pieces re-checked on the program as it stands — all green".
+- The copy then stood at 42 of 46, all 42 verified and current.
+
+**On the real run** the test programs of parts 1, 2, 3, 4 and 6 now read "measure it again": they were
+accepted before this comparison existed. The next `harness run` does that itself. It waits for the switch.
+
+**Known limits.**
+- A measure that cannot be made is tried again on every run. It costs time, never a model.
+- When the only sign that a test program varies is in the judge's last verdict on the Rust, a new measure
+  does not ask about it. It reads the test program's own records.
+- The cockpit and `harness run` differ in two cases: a try that passed and waits for the person, and a last
+  check that was red. `run` measures the test program first; the cockpit leaves the piece out. Neither
+  accepts anything there.
+- A kept answer whose question changed, while its C did not, is never judged, and the tool does not put it
+  away by itself (`harness drop-try` does). Being mended with the questions, below.
+- `run --list` reads the pieces twice, about a quarter of a second more on zstd. Being mended.
+- The clock piece `u-timefn` can read a time of exactly 0. On copies it was checked again six times: red
+  once, at 01:50, for exactly this ("getTime nonzero=1" from the C, "getTime nonzero=0" from the Rust), and
+  green five times.
+
+**Decided, not built: a piece that reads the clock is judged on twenty runs,** as one with threads is.
+*Why.* `u-timefn` shows that one run can be luck there too. It makes meeting a rare difference likelier. It
+does not make it certain.
+
+**In review, NOT on `main`: what the writers of zstd's Rust met in the tool's questions.** Thirteen commits
+so far.
+- A refusal of a test program shows the first line that differed, not only a position.
+- A handed-off answer has no reply limit, and the request file itself says how to answer.
+- A part of a cut file keeps the comment above a neighbouring part's function, which often says what a
+  caller must see to.
+- The questions say what they had left unsaid: on types private to a file, `assert`, aligned memory,
+  allocators that take an extra argument, and function pointers.
+- What a try has seen fail stays seen when it is run again.
+- *Its last round is being built:* a kept answer survives changed question words.
+
+**Decided: programs with that work do not replace the trial's until a copy proves it.** An answer is found
+by the exact bytes of its question. New words give every question a new key, so the three kept answers would
+not be found, and they would be paid for again.
+
+**Also being built,** the reviewer's smaller points on the memory-checker fix: lines that say "at no cost"
+where that holds only for the hand-off; the free measure offered after the C was mended; three red measures
+in a row no longer sending the person to `harness doctor`; an open question in the cockpit that shows no
+answer file; and the double reading above.
+
+**Next, in this order:** the question work, with gate `q41`; the real zstd run, once the person has answered;
+the clock pieces. The kickoff has the detail.
+
+**Revisit when** the person has answered about the switch: then the three kept answers are judged on the real
+run, and it is known whether what the copy showed holds there.

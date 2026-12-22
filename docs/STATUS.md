@@ -53,8 +53,8 @@ file (`zstd_compress.c`), into nine parts, so one piece became nine.
 | | Pieces | |
 |---|---|---|
 | In Rust and accepted | **39** | 34,458 lines of C became 36,277 lines of Rust (the helper modules the tool writes itself are not counted; of a part of the cut file, only its own functions are), with no `unsafe` in any piece's logic. 23 went in on 2026-12-19, fifteen on 2026-12-21, one just after midnight. 37 of the 39 passed the judge on the first answer of the try that was accepted. All of zstd's decompression is in Rust, its compression with several threads, and four of the nine parts of the main compression file |
-| Refused, through a fault of the tool | 3 | Parts 1, 2 and 4 of the main compression file. A Rust was written for each and turned back at the memory checker. zstd's C is a different program when it is built with that checker, and the tool did not allow for it (told below; the repair is built and in review, not in the tool yet) |
-| Held back | 2 | Parts 3 and 6 of the same file. Their test programs are accepted; their Rust was not asked for, so as not to pay for more answers no judge could accept |
+| Refused, through a fault of the tool | 3 | Parts 1, 2 and 4 of the main compression file. A Rust was written for each and turned back at the memory checker. zstd's C is a different program when it is built with that checker, and the tool did not allow for it (told below). Since 2026-12-22 it does. The three answers are kept and wait to be judged again |
+| Held back | 2 | Parts 3 and 6 of the same file. Their test programs were accepted; their Rust was not asked for, so as not to pay for more answers no judge could accept. The repair is in the tool now, and they wait for the same decision as the three above |
 | Wait for the person's yes | 2 | The file handling (`fileio.c`) re-sends a signal, a message from the system such as "stop". The piece holding the program's start reads the environment (settings given from outside), and it moves last. Since 2026-12-22 the tool can move such C once the person running it says yes to each; they were asked and have not answered. No piece has yet been moved this way. Until both are in Rust, zstd cannot be finished whole |
 
 **The piece whose result varied, and what it changed.** The Rust for compression with several
@@ -85,11 +85,19 @@ of its own.
 on each side of the blocks of its working memory, and marks memory as off-limits through the
 checker itself. So sizes change, and Rust written from the normal build does not fit. In part 1
 the C alone prints "made=1" in the plain build and "made=0" in the checked one, and no Rust can
-match both. The tool had asked for them without comparing the two builds of the C first. The repair
-is built and in review; it is not in the tool yet. On a copy of this run, with the repair and a
-switch that zstd itself offers, the three answers were judged again and accepted, 42 of 46 there.
-That is a trial on a copy. It is not counted here, and the switch is the person's to decide: with
-it the checker may no longer see what zstd marks for it.
+match both. The tool had asked for them without comparing the two builds of the C first.
+
+Since 2026-12-22 the tool makes that comparison. A test program is accepted only if the C prints
+the same in both builds, and the C is asked before the Rust is blamed. So the test programs of the
+five parts still in C now read "measure it again", which asks no model. zstd offers a switch that
+stops its C from doing something else under the checker. Setting it is the person's to decide, since
+the checker may then no longer see what zstd marks for it; they were asked and have not answered.
+
+On a copy of this run, with the switch set, one `harness run` measured the test programs of parts 1,
+2 and 4 again (24, 23 and 23 of 24 planted bugs), judged the three kept answers with no model, and
+accepted them. It then stopped, as it should, at part 3, which has no Rust yet. A re-check of the
+41 pieces then behind was all green, which makes 42 of 46 there. That is a trial on a copy, and it is
+not counted here.
 
 **What proves the 39**
 
@@ -156,9 +164,11 @@ it the checker may no longer see what zstd marks for it.
   long-distance matching (`--long`), nor the ready-made decompression dictionary (`-D`). The
   tracing piece is called and does nothing in this build.
 - **zstd's own tests were never run** against the program as it stands.
-- **One piece's Rust can differ from the C in a way no check has met.** The clock piece
+- **One piece's Rust can differ from the C, and no check of this run has met it.** The clock piece
   (`u-timefn`) counts time from its own first call, so it can read a time of exactly 0, which the
-  C never does. It was accepted on runs where that did not happen. A re-check may turn it red.
+  C never does. It was accepted on runs where that did not happen. On copies of this run it was
+  checked again six times: once it turned red for this, five times it passed. So the green it has
+  here is partly luck. Judging such a piece on many runs is decided and not built.
 - **Speed was never measured,** neither of the program nor of what cutting a file costs: calls
   that stayed inside one file now cross from one part to another.
 - **One machine.** macOS on Apple silicon; nothing here was built on Linux.
@@ -216,9 +226,8 @@ told above. The record is the entries of 2026-12-19 to 2026-12-22 in
 - **A project's own tests as a step** of the journey: twice by hand (cJSON, cmark), never by the
   tool.
 - **Several pieces at once**: the judge takes one piece at a time.
-- **A whole large program**: zstd stops at 39 of 46. Five of the seven left wait for a judge that
-  allows for C that changes under the memory checker (built, in review). The other two wait for
-  the person's yes to the environment and to signals.
+- **A whole large program**: zstd stops at 39 of 46. All seven left wait for the person: five for
+  the switch told above, two for a yes to the environment and to signals.
 - **C that handles signals or reads the environment, moved to Rust in a real program.** The tool
   can do it since 2026-12-22, and has done it only in its own tests. No check ever sends a
   signal, so what the Rust does when one arrives will stay uncompared.

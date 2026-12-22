@@ -6,46 +6,45 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Where things stand (2026-12-22)
 
-- **The journey runs end to end, in the cockpit and on the command line:** from the map to
-  the judge, the piece holding `main` last, real inputs and `harness export`; `harness run` takes
-  the whole plan, `harness demo` shows a first minute with no model.
+- **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
+  export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count** of what was run and what never was: keep it
   current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 39 of 46.
-- **zstd** (`DECISIONS.md`, 2026-12-19, the four of 2026-12-21, 2026-12-22): its largest file is
-  cut into nine parts by `harness plan`; all nine have a test program, 5, 7, 8 and 9 are in Rust.
+- **zstd** (`DECISIONS.md`, 2026-12-19 to 2026-12-22): its largest file is cut into nine parts by
+  `harness plan`; all nine have a test program, 5, 7, 8 and 9 are in Rust.
   All green and current; the same result as the all-C program on 5,784 runs with 39 pieces.
-  Still in C: parts 1, 2, 4 (refused through a fault of ours, parked: hand out none of their
-  repair questions), 3 and 6 (held), `u-fileio` (signals), `u-zstdcli` (`main`, environment): the
-  last two wait for the person's yes, which the tool can now record (`harness allow`).
-- **Built and in review, NOT on main, so not done:** the memory-checker fix. Tried on a COPY of the
-  zstd run only (42 of 46 there); the real run stands at 39.
+  Still in C: parts 1, 2, 4 (each has a kept answer, not judged yet: hand out none of their old
+  repair questions), 3 and 6 (no Rust yet), `u-fileio` (signals), `u-zstdcli` (`main`,
+  environment). The tool can now move all seven; they are held until the person answers.
+- **The memory-checker fix is on main** and its programs are the trial's. On a COPY, with zstd's
+  switch, one `harness run` took it to 42 of 46; that does not count, the real run stands at 39.
+- **In review, NOT on main, so not done:** the work on the questions the writers get (Next, 1).
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Tests on main (gate `q39`, clean): core 511, llm 424, oracle 769, cli 294, tui 996, mcp 101;
+- Tests on main (gate `q40`, clean): core 531, llm 429, oracle 788, cli 308, tui 1001, mcp 102;
   harness-scan 157 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
-1. **Land the memory-checker fix:** the review of its second round (the join with what is on main
-   now), the gate (next tag `q40`), the push. `DECISIONS.md`: 2026-12-21, the night; 2026-12-22.
-2. **The real zstd run, ONLY after the person answers** (the two questions below), in this order:
-   the switch; `verify --behind`; measure the test programs of parts 1, 2, 3, 4 and 6 again;
-   `migrate` on parts 1, 2 and 4 (their kept answers, no model); writers for parts 3 and 6; the
-   two permissions; `u-fileio`; `u-zstdcli` last.
-3. **`u-timefn`'s repair:** its Rust can read a time of exactly 0, the C never does. A re-check may
-   turn it red; the tool then writes the repair question: hand that one out.
-4. **What the writers of the parts met**, one task: the 16,384-token reply limit is tight; the
-   question for a part does not say what sibling parts' functions require, nor whether a test
-   program may repeat a struct defined only in the `.c`; it says asserts are live (off here);
-   "-O0 against -O2" shows no line; no way to align a buffer to 64 bytes; no `opaque` allocator.
-   SWITCH POINT for the limit: it is design, ask the person for high effort.
-5. **Left of zstd:** `u-pool`'s Rust never drops its locks (a small leak); the cockpit's actions for
+1. **Land the question work** (what the writers of the parts met: `DECISIONS.md`, 2026-12-22, the
+   morning): the review of its last round (a kept answer survives changed question words), gate
+   `q41`, push. **Its programs must NOT replace the trial's** until a copy of the trial shows the
+   three kept answers are still found: new words move every question's key. With it or right after,
+   the reviewer's smaller points on the memory-checker fix (being built; same entry).
+2. **The real zstd run, ONLY after the person answers** (the two questions below): set the switch;
+   ONE `harness run` (it measures parts 1, 2, 3, 4 and 6 again and judges the kept answers of 1, 2
+   and 4 itself); `harness verify --behind`; writers for parts 3 and 6 (let the run reach part 6
+   before a writer answers it); the two permissions; `u-fileio`; `u-zstdcli` last.
+3. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built; the way to
+   `u-timefn`'s repair (its Rust can read a time of exactly 0). It makes meeting a rare difference
+   likelier, not certain. When it is red, hand out the repair question the tool writes.
+4. **Left of zstd:** `u-pool`'s Rust never drops its locks (a small leak); the cockpit's actions for
    missed bugs; `u-benchzstd`'s recorded answer refused when judged again.
-6. **`harness run` on a real program with a live model**: never done (zstd: the hand-off, one
+5. **`harness run` on a real program with a live model**: never done (zstd: the hand-off, one
    piece at a time). Its per-step lines still say unit, attempt and oracle.
-7. **Scale.** NOT measured again since the map compiles files side by side: the 3,000-file probe
+6. **Scale.** NOT measured again since the map compiles files side by side: the 3,000-file probe
    (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
-8. **Structure**, left: a few `view/tests/` remove their folders by hand; typed messages for the
+7. **Structure**, left: a few `view/tests/` remove their folders by hand; typed messages for the
    three lines the cockpit matches; advice chosen by an error's words (`view.rs`); a "to check"
    cell on the start screen. Left alone: see the review.
 
@@ -54,11 +53,11 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
   texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
   "macOS only, for now" in the README? May the cockpit or the command call a model itself?
-- **Asked 2026-12-22, not answered, RECORD NEITHER BEFORE THEY DO:** (a) their yes, on the zstd
-  trial, for `u-zstdcli` to read the environment and `u-fileio` to handle signals (`harness allow
-  <piece>` shows what each means); (b) zstd's switch `ZSTD_ASAN_DONT_POISON_WORKSPACE` in the
-  memory-checker builds. Its cost, in the tool's words: "the checker may no longer see what the C
-  marks for it itself, so a fault there may go unseen".
+- **Asked several times on 2026-12-22, not answered, RECORD NEITHER BEFORE THEY DO:** (a) their yes,
+  on the zstd trial, for `u-zstdcli` to read the environment and `u-fileio` to handle signals
+  (`harness allow <piece>` shows what each means); (b) zstd's switch
+  `ZSTD_ASAN_DONT_POISON_WORKSPACE` in the memory-checker builds. Its cost, in the tool's words:
+  "the checker may no longer see what the C marks for it itself, so a fault there may go unseen".
 - **Asked 2026-12-21, not answered:** should `CLAUDE.md`'s hand-off line name
   `claude-opus-5-6`, as the writers report, in place of `claude-opus-5-5`?
 - **Leftovers, not asked yet, so kept:** the builders' worktrees, four of another session, an empty
@@ -120,17 +119,18 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **Review before the gate:** a change to whether a verdict is current, what a piece is permitted,
   or what the person is told is first read by an independent reviewer; push when both clear it.
 - **A change that adds a state many places read** gets, in its FIRST brief, the rule in a sentence
-  and the order to list every reader of it (`DECISIONS.md`, 2026-12-22: four rounds without).
+  and the order to list every reader of it (`DECISIONS.md`, 2026-12-22). So does a line that
+  promises no model or no cost.
 - **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; about 23
   minutes for all six crates; in the background, under `nice`; never two at once in one checkout;
   read every line before pushing; `request_keep_awake` holds off the laptop's sleep). After a push,
   copy `harness`, `harness-tui` and `harness-mcp` from `target/debug/` to the downloads folder's
-  `ruharness-bin/`, never while a run uses them. Touch no crate source while it runs: a file newer
-  than the built program makes harness-mcp's tests refuse. Timed tests that fail under load are
-  re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`,
+  `ruharness-bin/`, never while a run uses them (NOT the question work: Next, 1). Touch no crate
+  source while it runs: a file newer than the built program makes harness-mcp's tests refuse. Timed
+  tests that fail under load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`,
   `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`; core
-  `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
-  `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
+  `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`,
+  `an_ignored_sighup_stays_ignored_when_detached`,
   `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`,
   `a_signal_during_a_map_leaves_no_scratch_folder`.
 - **Scratch copies** (all under `~/code/ruharness-test-downloads/`; a copied project needs
@@ -143,7 +143,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   scenes: run it after a change to the journey's words, or a scene breaks unseen.
 - **Hand-offs:** `--provider external --model <the model that answers>` (on 2026-12-21
   `claude-opus-5-6`); the tool writes `<key>.request.json` and waits for `<key>.response.json`
-  (check the name is free); an Opus subagent answers "from the request alone" (effort high). A writer
+  (check the name is free); an Opus subagent answers "from the request alone" (effort high). It
   is never told why an answer was refused; a piece refused by our fault waits; keep their notes.
 - **Once per checkout:** `harness state status --target targets/zopfli --adopt`. `bench check
   --replay` needs the gitignored `targets/tractor/.scorer-vendor/` and `.bench/` (the person
