@@ -16,7 +16,7 @@
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
 
-use common::TempDir;
+use common::{TempDir, Turns};
 use harness_core::driver::DriverValidation;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -663,14 +663,15 @@ fn a_text_that_varied_once_is_not_taken_from_a_model_either() {
 }
 
 /// A project whose runs may take [`TIME_LIMIT`], with a test program that
-/// counts, and a file outside it: while that file is there, `in_sum` runs
-/// once at the start of `work_sum`, with `TURN` for the path [`one_run_ends`]
-/// makes. No digest knows of the file: it stands in for a busy machine.
-fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
+/// counts, and a file outside it: while that file is there ([`busy`]),
+/// `in_sum` runs once at the start of `work_sum`, with `TURN;` for a wait for
+/// this run's turn. No digest knows of the file: it stands in for a busy
+/// machine.
+fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, Turns) {
     let tmp = with_a_test_program(tag);
     let root = tmp.path();
-    let busy = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
-    let in_sum = in_sum.replace("TURN", turn(&busy).to_str().unwrap());
+    let turns = Turns::new(tag);
+    let in_sum = in_sum.replace("TURN;", &turns.c());
     let toml = root.join("harness.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
     common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
@@ -678,7 +679,7 @@ fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
         "#if __has_include(\"{0}\")\n#include <fcntl.h>\n#include <stdio.h>\n#include <unistd.h>\n\
          static void busy(void) {{\n  static int once;\n  if (once) return;\n  once = 1;\n  \
          {in_sum}\n}}\n#else\nstatic void busy(void) {{}}\n#endif\n{1}",
-        busy.display(),
+        turns.dir().join("busy").display(),
         WORK_C.replace("  pthread_t worker;\n", "  pthread_t worker;\n  busy();\n"),
     );
     common::write(&root.join("src/work.c"), &c);
@@ -686,52 +687,28 @@ fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
     ok(root, &["plan", "--target", "."]);
     let r = measured_again(root);
     assert_eq!(r.code, 0, "{}", r.said);
-    (tmp, busy)
+    (tmp, turns)
 }
 
-/// The time limit of one run in these tests, in seconds.
-const TIME_LIMIT: u32 = 8;
+/// The time limit of one run in these tests, in seconds: what a run that is
+/// to end, or a compiler, has at the most, so a machine slower than that
+/// fails the test wrongly. It cannot be without one, since a run that never
+/// ends is what the tests are about, and each of those takes it whole.
+const TIME_LIMIT: u32 = 20;
 const NEVER_ENDS: &str = "for (;;) sleep(1);";
 
-/// C that goes on in the first run that asks ([`one_run_ends`]) and never in
-/// another: a pipe with a name, opened for reading, waits until it is opened
-/// for writing. No clock is asked, so a slow start changes nothing.
-const ONE_RUN_ENDS: &str = "char got = 0;\n  int turn = open(\"TURN\", O_RDONLY);\n  \
-     if (turn < 0 || read(turn, &got, 1) != 1) for (;;) sleep(1);\n  close(turn);";
+/// C that goes on in as many runs as were told to ([`Turns::say`]), whichever
+/// they are, and never in another.
+const WAITS_FOR_ITS_TURN: &str = "TURN;";
 
-/// Beside the file, since a run may not read the project.
-fn turn(busy: &Path) -> PathBuf {
-    busy.with_extension("turn")
-}
-
-/// Let one run of the next command end.
-fn one_run_ends(busy: &Path) {
-    let turn = turn(busy);
-    if !turn.exists() {
-        let made = Command::new("mkfifo").arg(&turn).status();
-        assert!(made.expect("mkfifo").success());
-    }
-    std::thread::spawn(move || std::fs::write(turn, "x"));
-}
-
-/// Let every run end that asks from now on: the pipe stays open, with more in
-/// it than all of them take.
-fn every_run_ends(busy: &Path) {
-    let turn = turn(busy);
-    std::thread::spawn(move || {
-        let mut open = std::fs::File::create(turn).expect("the pipe");
-        std::io::Write::write_all(&mut open, &[b'x'; 4000]).expect("written");
-        loop {
-            std::thread::park();
-        }
-    });
+/// The machine is busy from now on.
+fn busy(turns: &Turns) {
+    std::fs::write(turns.dir().join("busy"), "").unwrap();
 }
 
 /// The machine is no longer busy.
-fn calm(busy: &Path) {
-    for file in [busy, &turn(busy)] {
-        std::fs::remove_file(file).ok();
-    }
+fn calm(turns: &Turns) {
+    std::fs::remove_file(turns.dir().join("busy")).unwrap();
 }
 
 fn measured_again(root: &Path) -> Run {
@@ -784,12 +761,12 @@ fn first_time_a_note(root: &Path, count: &str) {
 /// takes it away.
 #[test]
 fn runs_that_do_not_end_are_a_note_the_first_time() {
-    let (tmp, busy) = busy_when_told("cli-threads-busy", NEVER_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-busy", NEVER_ENDS);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
+    busy(&turns);
     first_time_a_note(root, "1 of 1 run");
-    calm(&busy);
+    calm(&turns);
     let r = measured_again(root);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(!unit.join("driver-not-measured.json").exists());
@@ -802,14 +779,14 @@ fn runs_that_do_not_end_are_a_note_the_first_time() {
 /// The second time, on the same files, it is the result it is.
 #[test]
 fn runs_that_never_end_are_a_result_the_second_time() {
-    let (tmp, busy) = busy_when_told("cli-threads-never", NEVER_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-never", NEVER_ENDS);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
+    busy(&turns);
     first_time_a_note(root, "1 of 1 run");
     let [record, ..] = records(&unit);
     let r = measured_again(root);
-    calm(&busy);
+    calm(&turns);
     assert_eq!(r.code, 10, "{}", r.said);
     assert!(
         r.said.contains("it counts as a result now")
@@ -831,16 +808,16 @@ fn runs_that_never_end_are_a_result_the_second_time() {
 /// what was found to vary only the second time.
 #[test]
 fn one_run_that_does_not_end_varies_only_the_second_time() {
-    let (tmp, busy) = busy_when_told("cli-threads-one-run", ONE_RUN_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-one-run", WAITS_FOR_ITS_TURN);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
-    one_run_ends(&busy);
+    busy(&turns);
+    turns.say("x");
     first_time_a_note(root, "1 of 2 runs");
     assert_eq!(found(&unit), Vec::<String>::new());
-    one_run_ends(&busy);
+    turns.say("x");
     let r = measured_again(root);
-    calm(&busy);
+    calm(&turns);
     assert_eq!(r.code, 10, "{}", r.said);
     assert!(
         r.said.contains("it counts as a result now")
@@ -871,14 +848,15 @@ fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
             "did not pass: opt-levels",
         ),
     ] {
-        let in_sum = format!("{here}#ifdef HERE\n  {ONE_RUN_ENDS}\n  puts(\"other\");\n#endif\n");
-        let (tmp, busy) = busy_when_told(tag, &in_sum);
+        let in_sum =
+            format!("{here}#ifdef HERE\n  {WAITS_FOR_ITS_TURN}\n  puts(\"other\");\n#endif\n");
+        let (tmp, turns) = busy_when_told(tag, &in_sum);
         let root = tmp.path();
         let unit = root.join("migration/units/u-work");
-        std::fs::write(&busy, "").unwrap();
-        one_run_ends(&busy);
+        busy(&turns);
+        turns.say("x");
         let r = measured_again(root);
-        calm(&busy);
+        calm(&turns);
         assert_eq!(r.code, 10, "{}", r.said);
         assert!(
             r.said.contains(said)
@@ -897,11 +875,11 @@ fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
 /// it as a measure that could not be made, and goes on.
 #[test]
 fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
-    let (tmp, busy) = busy_when_told("cli-threads-judged-busy", ONE_RUN_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-judged-busy", WAITS_FOR_ITS_TURN);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
-    one_run_ends(&busy);
+    busy(&turns);
+    turns.say("x");
     let r = rust_given(root);
     assert_eq!(r.code, 1, "{}", r.said);
     for words in [
@@ -919,7 +897,7 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
         r.said
     );
     assert_eq!(found(&unit), Vec::<String>::new());
-    one_run_ends(&busy);
+    turns.say("x");
     let r = ask(root, &["run"]);
     assert!(
         r.said
@@ -928,9 +906,9 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
         r.said
     );
     // The file stays, since the question says which files the C opens.
-    every_run_ends(&busy);
+    turns.say(&"x".repeat(4000));
     let r = ask(root, &["migrate", "u-work"]);
-    calm(&busy);
+    calm(&turns);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
 }
