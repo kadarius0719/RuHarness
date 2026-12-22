@@ -220,7 +220,8 @@ fn report_lines(lines: &[&str], bin: &Path, functions: &[(u64, String)]) -> Vec<
 }
 
 /// The functions of one stack that belong to the program `bin`, innermost
-/// first, as one line; `None` when no frame could be named.
+/// first, as one line, a Rust function as Rust writes it; `None` when no
+/// frame could be named.
 fn stack_words(frames: &[&str], bin: &Path, functions: &[(u64, String)]) -> Option<String> {
     let bin = bin.file_name()?.to_str()?;
     let names: Vec<Option<&str>> = frames
@@ -229,7 +230,10 @@ fn stack_words(frames: &[&str], bin: &Path, functions: &[(u64, String)]) -> Opti
         .collect();
     let first = names.iter().position(Option::is_some)?;
     let named: Vec<&str> = names[first..].iter().flatten().copied().collect();
-    let shown = named[..named.len().min(MAX_FRAMES)].join(", called from ");
+    let shown: Vec<String> = (named.iter().take(MAX_FRAMES))
+        .map(|name| crate::rust_names::readable(name).unwrap_or_else(|| name.to_string()))
+        .collect();
+    let shown = shown.join(", called from ");
     Some(format!(
         "  {}{shown}{}",
         if first == 0 {
@@ -415,6 +419,22 @@ Shadow bytes around the buggy address:\n  0x602000000680: fa fa 00 00\n";
             .replace("0x6020", "0x6120")
             .replace("0x00010051c", "0x000104f1c");
         assert_eq!(words(&again), said);
+    }
+
+    /// A Rust function in a stack reads as Rust writes it; one whose name
+    /// cannot be read, and C's, stay as they are.
+    #[test]
+    fn a_rust_function_in_a_stack_reads_as_rust_writes_it() {
+        let functions = parse_nm(
+            "0000000100000950 T __ZN9u_hash_rs5logic5start17h0123456789abcdefE\n\
+             0000000100000800 t __ZN3foo3barEv\n",
+            true,
+        );
+        let said = failure_words(Some(1), HEAP, Path::new("/x/dv/drv_san"), &functions);
+        assert!(
+            said.contains("  in u_hash_rs::logic::start, called from _ZN3foo3barEv\n"),
+            "{said}"
+        );
     }
 
     #[test]

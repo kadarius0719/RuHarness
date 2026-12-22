@@ -1968,7 +1968,8 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   one says what the sanitizer said: `sanitizer reported errors:`, then up to eight lines of
   the report's own (the kind of fault, the access, the block or variable, a runtime error's
   file and line), addresses as `<address>` and a thread other than the first as `T<n>`, so
-  the words are the same on every run, and for each stack one line `in f, called from g`. The
+  the words are the same on every run, and for each stack one line `in f, called from g`
+  (a Rust function as Rust writes it, `u_hash_rs::logic::start`). The
   run has `ASAN_OPTIONS=symbolize=0` and `UBSAN_OPTIONS=symbolize=0` (no symbolizer is ever
   started); the function names are the harness's own reading of the program's symbol table
   (`nm`). A run that ends badly with no report says so: `with the sanitizers on the program

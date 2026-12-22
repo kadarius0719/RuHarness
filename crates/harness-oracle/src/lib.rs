@@ -111,6 +111,7 @@ mod probecopy;
 mod program;
 pub mod projectmap;
 mod repeat;
+mod rust_names;
 mod sandbox;
 mod sanitizer_words;
 mod sanitizers_rust;
