@@ -316,15 +316,16 @@ fn behind_passes_over_a_piece_that_waits_for_a_yes_and_checks_the_rest() {
         "\nextern \"C\" {\n    #[allow(dead_code)]\n    \
          fn getenv(name: *const core::ffi::c_char) -> *mut core::ffi::c_char;\n}\n",
     );
-    std::fs::write(&lib, text).unwrap();
+    std::fs::write(&lib, &text).unwrap();
+    let at = 1 + text.lines().position(|l| l.contains("fn getenv(")).unwrap();
     write_features(&t, FEATURES);
     let before = status_line(target, "u001-katajainen");
 
     let passed_over = format!(
         "verify: passed over: u001-katajainen was not checked, and its Rust stays in use: its \
-         Rust reads the program's environment, as its C does (getenv), and you have not allowed \
-         it. `harness allow u001-katajainen environment --target {target}` shows what that means \
-         and what the checks see of it\n"
+         Rust reads the program's environment (`getenv` at lib.rs:{at}), as its C does (getenv), and \
+         you have not allowed it. `harness allow u001-katajainen environment --target {target}` \
+         shows what that means and what the checks see of it\n"
     );
     let r = harness(&["verify", "--behind", "--target", target]);
     assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);

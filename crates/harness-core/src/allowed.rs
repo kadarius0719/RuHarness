@@ -186,16 +186,44 @@ pub fn does_without_a_yes(
     if waiting.is_empty() {
         return None;
     }
-    let uses = crate::worth_knowing::needs_a_yes(dir);
-    let (p, names) = waiting.iter().find(|(p, _)| uses.contains(p))?;
+    let uses = crate::worth_knowing::needs_a_yes(dir, true);
+    let (p, names, places) = waiting.iter().find_map(|(p, names)| {
+        let (_, places) = uses.iter().find(|(used, _)| used == p)?;
+        Some((p, names, places))
+    })?;
     Some(format!(
-        "its Rust {}, as its C does ({}), and {}. `{}` shows what that means and what the checks \
-         see of it",
+        "its Rust {} ({}), as its C does ({}), and {}. `{}` shows what that means and what the \
+         checks see of it",
         p.does(),
+        crate::worth_knowing::places_words(places),
         names.join(", "),
         why_it_waits(unit, *p),
         command(&format!("allow {} {}", unit.id, p.word()))
     ))
+}
+
+/// What the Rust of the crate at `dir` does that needs a yes and that the
+/// unit's C does not do at all, in a sentence: no yes would help, so it is a
+/// red of the judge's, for whoever wrote the Rust to put right. `None` when
+/// it does nothing of the kind. Read from the text as
+/// [`does_without_a_yes`] is.
+pub fn beyond_its_c(facts: &Facts, unit: &Unit, dir: &Path) -> Option<String> {
+    let needed = needed(facts, unit);
+    let holds_sys = crate::program::has_sys_module(dir);
+    let more: Vec<String> = crate::worth_knowing::needs_a_yes(dir, holds_sys)
+        .iter()
+        .filter(|(p, _)| needed.iter().all(|(n, _)| n != p))
+        .map(|(p, places)| {
+            let places = crate::worth_knowing::places_words(places);
+            format!("{} ({places})", p.does())
+        })
+        .collect();
+    (!more.is_empty()).then(|| {
+        format!(
+            "its Rust {}, and its C does not: a piece's Rust may do only what its C does",
+            more.join(" and ")
+        )
+    })
 }
 
 /// Where the person's yes to `permission` stands for the unit.

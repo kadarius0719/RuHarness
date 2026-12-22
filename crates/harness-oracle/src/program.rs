@@ -106,9 +106,8 @@ pub(crate) struct ProgramCrate {
     pub target_dir: PathBuf,
     /// The binary's name ([`harness_core::features::program_name`]).
     pub name: String,
-    /// What its Rust does through the harness's functions over C's library
-    /// that its C does not do, in a sentence: the judge's red, for whoever
-    /// wrote the Rust to put right. `None` for an accepted crate.
+    /// What its Rust does that needs a yes and that its C does not do, in a
+    /// sentence ([`harness_core::allowed::beyond_its_c`]): the judge's red.
     pub beyond_its_c: Option<String>,
 }
 
@@ -131,12 +130,17 @@ fn refused(words: String) -> Error {
 /// ([`crate::unit_crate::check_unit_crate`]); the harness's files written
 /// fresh for where the crate stands; the crate checked
 /// ([`crate::unit_crate::check_program_crate`]). Runs nothing.
+///
+/// `judging`: for the judge, which does not build an accepted crate whose
+/// Rust does what its C never does ([`ProgramCrate::beyond_its_c`]), so
+/// nothing of that crate is written either.
 pub(crate) fn prepare_crate(
     target: &TargetContext,
     root: &Path,
     facts: &Facts,
     plan: &Plan,
     unit: &Unit,
+    judging: bool,
 ) -> Result<ProgramCrate, Error> {
     let ledger = Ledger::of_under(target, root.to_path_buf());
     let still = core_program::still_c(&ledger, plan, unit)?;
@@ -198,7 +202,6 @@ pub(crate) fn prepare_crate(
     // The module holds every function whichever of them was allowed, so what
     // is asked is what this Rust calls, one permission at a time: a yes to
     // one is none to the other.
-    let mut beyond_its_c = None;
     if !accepted {
         let command = |c: &str| harness_core::runtime_view::command_line(c, target.tool.as_deref());
         if let Some(why) =
@@ -209,21 +212,10 @@ pub(crate) fn prepare_crate(
                 unit.id
             )));
         }
-        // None of these waits, so its C has no need of one that is not held.
-        let more = harness_core::worth_knowing::needs_a_yes(&crate_dir)
-            .into_iter()
-            .filter(|p| holds && !harness_core::allowed::holds(facts, unit, *p))
-            .map(|p| p.does())
-            .collect::<Vec<_>>();
-        beyond_its_c = (!more.is_empty()).then(|| {
-            format!(
-                "its Rust {}, through {}, and its C does not: a piece's Rust may do only what \
-                 its C does",
-                more.join(" and "),
-                core_program::SYS_PATH
-            )
-        });
     }
+    // The accepted crate is asked this too: a hand edit can bring in what
+    // its C never does.
+    let beyond_its_c = harness_core::allowed::beyond_its_c(facts, unit, &crate_dir);
     let sys = allowed || holds;
     // Every piece's crate is compiled by this cargo run: each is held to
     // the rule every piece's crate is held to before any cargo run.
@@ -258,13 +250,15 @@ pub(crate) fn prepare_crate(
         .unwrap_or(crate_name);
     let manifest = core_program::manifest_text(&crate_dir, package, &name, &pieces)?;
     let root_rs = core_program::root_text(&pieces, holds, tables.is_some())?;
-    core_program::write_harness_files(
-        &unit.id,
-        &crate_dir,
-        &manifest,
-        &root_rs,
-        tables.as_deref(),
-    )?;
+    if !(judging && accepted && beyond_its_c.is_some()) {
+        core_program::write_harness_files(
+            &unit.id,
+            &crate_dir,
+            &manifest,
+            &root_rs,
+            tables.as_deref(),
+        )?;
+    }
     crate::unit_crate::check_program_crate(&unit.id, &crate_dir, sys, tables.is_some())?;
     let target_dir = prepare_target_dir(&crate_dir)?;
     Ok(ProgramCrate {
@@ -389,7 +383,7 @@ fn run_verify(
     let facts = load_facts(target)?;
     let root = prep.base.root.clone();
     let plan = Plan::load(&Ledger::of_under(target, root.clone()).plan_path())?;
-    let program = prepare_crate(target, &root, &facts, &plan, unit)?;
+    let program = prepare_crate(target, &root, &facts, &plan, unit, true)?;
 
     // 2. The sandbox: tools write the unit's build folder and the program
     // crate's `target/` and `Cargo.lock`; they read the pieces' crates.
@@ -435,7 +429,11 @@ fn run_verify(
 
     // 3. The program, by cargo alone.
     watch.check("rust-build");
-    let built = build_program(&runner, &program);
+    // One whose Rust does what its C never does is red without being built.
+    let built = match &program.beyond_its_c {
+        None => build_program(&runner, &program).map(Ok),
+        Some(why) => Ok(Err(why)),
+    };
     watch.check(crate::SET_UP);
     watch.part("digest what is tested");
     // Digests of the tree tested, after the build (a fresh Cargo.lock is in
@@ -471,7 +469,15 @@ fn run_verify(
         )
     };
     let bin = match built {
-        Ok(bin) => bin,
+        Ok(Ok(bin)) => bin,
+        Ok(Err(why)) => {
+            let checks = vec![Check {
+                name: "capabilities".into(),
+                passed: false,
+                detail: why.clone(),
+            }];
+            return Ok(finish(inputs, checks));
+        }
         Err(Error::Interrupted) => return Err(Error::Interrupted),
         Err(e) => {
             let checks = vec![Check {
@@ -482,15 +488,6 @@ fn run_verify(
             return Ok(finish(inputs, checks));
         }
     };
-
-    if let Some(why) = &program.beyond_its_c {
-        let checks = vec![Check {
-            name: "capabilities".into(),
-            passed: false,
-            detail: why.clone(),
-        }];
-        return Ok(finish(inputs, checks));
-    }
 
     // 4. The all-C program; the cargo-built one placed beside it, as the
     // whole-program check places its mixed program.

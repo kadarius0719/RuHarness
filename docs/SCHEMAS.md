@@ -886,8 +886,12 @@ shadowing forging green — all fixed below).
   refused, naming the yes, before anything is written. What is asked of such a crate is what its own
   Rust calls, one permission at a time (`worth_knowing::needs_a_yes`), never which functions the file
   holds: a yes to the environment is none to signals. Where its C does not do that either, no yes
-  would help, and the judge's verdict is red with the one check `capabilities` ("its Rust …, through
-  src/sys.rs, and its C does not: …"). A try whose Rust does what waits for a yes is not accepted, by
+  would help, and the judge's verdict is red with the one check `capabilities` ("its Rust … (`set_signal`
+  at ffi.rs:12), and its C does not: …"), the crate not built; `verify` asks the accepted crate that
+  too, and writes nothing of it. For the piece holding `main` this reads the Rust's text and nothing
+  reads the compiled program after it, so it errs on the side of asking: the names count and not the
+  calls (`env_var`, `set_signal`; `raise` through `sys` or another name for it; `use crate::sys::*`
+  is both), in every file but the harness's own. A try whose Rust does what waits for a yes is not accepted, by
   `promote` (`--replace` too) or by `migrate`: "try <attempt> of <unit> was not accepted, and nothing
   changed: its Rust …", exit 1; the cockpit greys its Accept or Go back with that reason. Only that key of
   that unit changes: no map, scan or plan is made again, no verdict and no other unit moves.

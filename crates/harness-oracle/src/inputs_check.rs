@@ -195,7 +195,7 @@ pub(crate) fn build_two(
     // crates checked here, before anything is built).
     let program = match accepted_main(target, &root)? {
         Some((plan_doc, main)) => Some((
-            crate::program::prepare_crate(target, &root, &facts, &plan_doc, &main)?,
+            crate::program::prepare_crate(target, &root, &facts, &plan_doc, &main, false)?,
             main,
         )),
         None => None,

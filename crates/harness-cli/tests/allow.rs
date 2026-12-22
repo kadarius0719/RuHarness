@@ -318,7 +318,9 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     assert!(
         r.stderr.contains(
             "u-main was not checked, and its Rust stays in use: its Rust reads the program's \
-             environment, as its C does (getenv), and you have not allowed it. `harness allow \
+             environment (`env_var` at ffi.rs:"
+        ) && r.stderr.contains(
+            "), as its C does (getenv), and you have not allowed it. `harness allow \
              u-main environment"
         ),
         "{}",
@@ -344,8 +346,10 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     assert!(
         r.stderr.contains(&format!(
             "try {earlier} of u-main was not accepted, and nothing changed: its Rust reads the \
-             program's environment, as its C does (getenv), and you have not allowed it. `{ask}` \
-             shows what that means and what the checks see of it"
+             program's environment (`env_var` at ffi.rs:"
+        )) && r.stderr.contains(&format!(
+            "), as its C does (getenv), and you have not allowed it. `{ask}` shows what that means \
+             and what the checks see of it"
         )),
         "{}",
         r.stderr
@@ -389,6 +393,121 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     let r = harness(root, &["promote", "u-main", &earlier, "--replace"]);
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(r.stdout.contains("promoted and verified"), "{}", r.stdout);
+
+    // A hand edit of the accepted Rust brings in what its C never does, in
+    // its own file or in the harness's: no yes would help, so the check is
+    // red, and nothing of the crate is written.
+    let handles = "\n#[allow(dead_code)]\nfn on() {\n    \
+                   let _ = crate::sys::set_signal(2, crate::sys::SignalAction::Ignore);\n}\n";
+    for file in ["ffi.rs", "main.rs"] {
+        let path = crate_dir.join("src").join(file);
+        let was = std::fs::read_to_string(&path).unwrap();
+        let edited = format!("{was}{handles}");
+        let at = edited.lines().count() - 1;
+        common::write(&path, &edited);
+        let files = files_under(&crate_dir);
+        let r = harness(root, &["verify", "u-main"]);
+        assert_eq!(r.code, 10, "{}", r.all());
+        let said = format!(
+            "its Rust says what happens when a signal arrives, or raises one (`set_signal` at \
+             {file}:{at}), and its C does not: a piece's Rust may do only what its C does"
+        );
+        assert!(r.stdout.contains(&said), "{said}: {}", r.stdout);
+        assert!(files_under(&crate_dir) == files, "{file}: written again");
+        common::write(&path, &was);
+        let r = harness(root, &["verify", "u-main"]);
+        assert_eq!(r.code, 0, "{}", r.all());
+    }
+}
+
+/// The piece holding `main` is asked by the names in its text, not by its
+/// calls: a function handed on as a value, one imported under another name,
+/// the module under another name, and everything of it taken at once. Each
+/// such try is refused without the yes before anything moves, and so is a
+/// check of the one in use.
+#[test]
+fn every_spelling_of_what_needs_a_yes_is_asked_about() {
+    let tmp = TempDir::new("cli-allow-spellings");
+    let root = tmp.path();
+    lay_out(root);
+    let facts_path = root.join("migration/facts.jsonl");
+    let mut facts = harness_core::Facts::load(&facts_path).unwrap();
+    facts.refs.push(harness_core::facts::RefRecord {
+        from: "main".into(),
+        file: "src/two/main.c".into(),
+        to: "raise".into(),
+        refkind: "call".into(),
+        resolved: false,
+    });
+    facts.store(&facts_path).unwrap();
+    let words = ["environment", "signals"];
+    for word in words {
+        let r = harness(root, &["allow", "u-main", word, "--yes"]);
+        assert_eq!(r.code, 0, "{}", r.all());
+    }
+    let line = "let mut out = std::io::stdout().lock();\n";
+    let empty = "is_some_and(|v| v.as_bytes().is_empty()) {\n        return 1;\n    }\n";
+    let never = "    if std::thread::panicking() {\n";
+    let spellings = [
+        (
+            format!("    if Some(c\"TWO_LEVEL\").and_then(crate::sys::env_var).{empty}"),
+            "reads the program's environment (`env_var` at ffi.rs:",
+        ),
+        (
+            format!("    use crate::sys::env_var as read;\n    if read(c\"TWO_LEVEL\").{empty}"),
+            "reads the program's environment (`env_var` at ffi.rs:",
+        ),
+        (
+            format!("    use crate::sys as s;\n{never}        let _ = s::raise(2);\n    }}\n"),
+            "says what happens when a signal arrives, or raises one (`raise` at ffi.rs:",
+        ),
+        (
+            format!("    use crate::sys::*;\n{never}        let _ = raise(2);\n    }}\n"),
+            "reads the program's environment (`sys::*` at ffi.rs:",
+        ),
+    ];
+    let attempts = root.join("migration/units/u-main/attempts");
+    let made = || -> std::collections::BTreeSet<String> {
+        (std::fs::read_dir(&attempts).into_iter().flatten())
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    let mut tries = Vec::new();
+    for (n, (rust, said)) in spellings.iter().enumerate() {
+        let edit = root.join(format!("edit-{n}"));
+        let ffi = two::main_ffi_rs().replace(line, &format!("{line}{rust}"));
+        common::write(&edit.join("src/logic.rs"), two::MAIN_LOGIC_RS);
+        common::write(&edit.join("src/ffi.rs"), &ffi);
+        let before = made();
+        let r = harness(root, &["override", "u-main", edit.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{rust}: {}", r.all());
+        let id = made().difference(&before).next().expect("a try").clone();
+        tries.push((id, *said));
+    }
+    let r = harness(root, &["promote", "u-main", &tries[3].0]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    for word in words {
+        let r = harness(root, &["allow", "u-main", word, "--take-back"]);
+        assert_eq!(r.code, 0, "{}", r.all());
+    }
+    let unit_dir = root.join("migration/units/u-main");
+    let files = files_under(&unit_dir);
+    let plan = std::fs::read(root.join("migration/plan.toml")).unwrap();
+    for (id, said) in &tries {
+        let r = harness(root, &["promote", "u-main", id, "--replace"]);
+        assert_eq!(r.code, 1, "{said}: {}", r.all());
+        let said =
+            format!("try {id} of u-main was not accepted, and nothing changed: its Rust {said}");
+        assert!(r.stderr.contains(&said), "{said}: {}", r.stderr);
+    }
+    let r = harness(root, &["verify", "u-main"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(r.stderr.contains("(`sys::*` at ffi.rs:"), "{}", r.stderr);
+    assert!(files_under(&unit_dir) == files, "something of it moved");
+    assert_eq!(
+        std::fs::read(root.join("migration/plan.toml")).unwrap(),
+        plan
+    );
 }
 
 /// Every file under `dir`, build folders aside, with its bytes.
@@ -454,10 +573,14 @@ fn a_yes_to_one_thing_is_none_to_another() {
     let failed: Vec<_> = verdict.checks.iter().filter(|c| !c.passed).collect();
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert_eq!(failed[0].name, "capabilities");
+    let at = 1 + both.lines().position(|l| l.contains("set_signal")).unwrap();
+    let place = format!("(`set_signal` at ffi.rs:{at})");
     assert_eq!(
         failed[0].detail,
-        "its Rust says what happens when a signal arrives, or raises one, through src/sys.rs, \
-         and its C does not: a piece's Rust may do only what its C does"
+        format!(
+            "its Rust says what happens when a signal arrives, or raises one {place}, and its C \
+             does not: a piece's Rust may do only what its C does"
+        )
     );
 
     // Its C handles signals too: that yes is the person's to give.
@@ -475,11 +598,11 @@ fn a_yes_to_one_thing_is_none_to_another() {
     std::fs::remove_file(&manifest).unwrap();
     let refused = judge().expect_err("not built").to_string();
     assert!(
-        refused.contains(
+        refused.contains(&format!(
             "u-main's program was not built: its Rust says what happens when a signal arrives, \
-             or raises one, as its C does (signal), and you have not allowed it. `harness allow \
-             u-main signals` shows what that means"
-        ),
+             or raises one {place}, as its C does (signal), and you have not allowed it. \
+             `harness allow u-main signals` shows what that means"
+        )),
         "{refused}"
     );
     assert!(!manifest.exists(), "refused before anything is written");

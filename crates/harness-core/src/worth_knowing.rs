@@ -1016,51 +1016,177 @@ fn called_alone(words: &[(String, usize)], at: usize) -> bool {
 }
 
 /// What the Rust of the crate at `dir` does that needs the person's yes
-/// ([`crate::allowed`]): by the harness's functions it calls (`env_var`,
-/// `set_signal`, `raise`), or, in Rust written by hand, by C's own, declared
-/// in an `extern` block or named through `libc`, and `std::env`'s variables.
-/// What `harness verify` asks before it judges a piece whose yes is not here
-/// ([`crate::allowed::stops_a_check`]).
-pub fn needs_a_yes(dir: &Path) -> Vec<crate::allowed::Permission> {
-    use crate::allowed::Permission;
-    let files: Vec<Vec<(String, usize)>> = files_of(dir)
-        .iter()
-        .filter(|(name, _)| !HARNESS_MODULES.contains(&name.as_str()))
-        .map(|(_, text)| words_of(&code_only(text)))
+/// ([`crate::allowed`]), each with every place that says so. Read from its
+/// text, by names and not by calls: a function handed on as a value or
+/// imported under another name is one it can call. For the piece holding
+/// `main` nothing reads the compiled program after it, so this errs on the
+/// side of asking.
+///
+/// By the harness's functions: `env_var` and `set_signal` wherever the word
+/// stands; `raise`, a word any Rust may use for something of its own, where
+/// it is reached through `sys` or another name given to that module; and
+/// everything of it taken at once (`use crate::sys::*`) is both. With
+/// `through_sys` false these are not looked for: a crate without that module
+/// ([`crate::program::SYS_PATH`]) has functions of its own by those names.
+///
+/// And in Rust written by hand: C's own functions, declared in an `extern`
+/// block or named through `libc`, and `std::env`'s variables.
+pub fn needs_a_yes(dir: &Path, through_sys: bool) -> Vec<(crate::allowed::Permission, Vec<Place>)> {
+    needs_in(files_of(dir), through_sys)
+}
+
+/// [`needs_a_yes`] of the crate's files, each a (relative name, text) pair.
+fn needs_in(
+    files: Vec<(String, String)>,
+    through_sys: bool,
+) -> Vec<(crate::allowed::Permission, Vec<Place>)> {
+    use crate::allowed::{Permission, PERMISSIONS};
+    let not_the_pieces = |name: &str| HARNESS_MODULES.contains(&name) || name == "tables.rs";
+    let files: Vec<(String, Vec<(String, usize)>)> = (files.into_iter())
+        .filter(|(name, _)| !not_the_pieces(name))
+        .map(|(name, text)| (name, words_of(&code_only(&text))))
         .collect();
-    let pair = |first: &str, then: &[&str]| {
-        files.iter().any(|words| {
-            (words.windows(2)).any(|w| w[0].0 == first && then.contains(&w[1].0.as_str()))
-        })
-    };
-    let of_c = |p: Permission| {
-        let names = p.covers();
-        files.iter().any(|words| {
-            words.windows(3).enumerate().any(|(at, w)| {
-                let named = names.contains(&w[2].0.as_str());
-                let through = w[0].0 == "libc" && w[1].0 == "::" && named;
-                let declared = w[0].0 == "fn" && names.contains(&w[1].0.as_str());
+    let texts = || files.iter().map(|(_, words)| words.as_slice());
+    let sys = names_of_module(texts(), "sys");
+    let env = names_of_module(texts(), "env");
+    let mut found: Vec<(Permission, Place)> = Vec::new();
+    for (file, words) in &files {
+        let mut add = |permission: Permission, line: usize, what: &str| {
+            let place = Place {
+                file: file.clone(),
+                line,
+                what: what.to_string(),
+            };
+            found.push((permission, place));
+        };
+        for (at, (word, line)) in words.iter().enumerate() {
+            match word.as_str() {
+                "env_var" if through_sys => add(Permission::Environment, *line, word),
+                "set_signal" if through_sys => add(Permission::Signals, *line, word),
+                _ => {}
+            }
+            let before = |back: usize| at.checked_sub(back).map(|b| words[b].0.as_str());
+            if let Some(p) = crate::allowed::covered(word) {
+                let through = before(1) == Some("::") && before(2) == Some("libc");
                 // `fn signal(…) -> …;`: no body, so C's own.
                 let ends =
                     || (words[at..].iter()).find(|(word, _)| matches!(word.as_str(), "{" | ";"));
-                through || declared && ends().is_some_and(|(word, _)| word == ";")
-            })
-        })
-    };
-    let env = ["var", "var_os", "vars", "vars_os"];
-    let std_env = files.iter().any(|words| {
-        words
-            .windows(3)
-            .any(|w| w[0].0 == "env" && w[1].0 == "::" && env.contains(&w[2].0.as_str()))
-    });
-    let mut out = Vec::new();
-    if pair("env_var", &["("]) || std_env || of_c(Permission::Environment) {
-        out.push(Permission::Environment);
+                let declared =
+                    before(1) == Some("fn") && ends().is_some_and(|(word, _)| word == ";");
+                if through || declared {
+                    add(p, *line, word);
+                }
+            }
+        }
+        for (word, line) in taken_from(words, &sys).iter().filter(|_| through_sys) {
+            match word.as_str() {
+                "raise" => add(Permission::Signals, *line, "raise"),
+                // `use crate::sys::*`, or a name a macro is given.
+                "*" | "$" => {
+                    for p in PERMISSIONS {
+                        add(p, *line, &format!("sys::{word}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (word, line) in taken_from(words, &env) {
+            if matches!(word.as_str(), "var" | "var_os" | "vars" | "vars_os" | "*") {
+                add(Permission::Environment, line, &format!("env::{word}"));
+            }
+        }
     }
-    if of_c(Permission::Signals)
-        || (notes_in_crate(dir).iter()).any(|n| n.kind == Kind::HandlesSignals)
-    {
-        out.push(Permission::Signals);
+    found.sort();
+    found.dedup();
+    (PERMISSIONS.into_iter())
+        .filter_map(|p| {
+            let places: Vec<Place> = (found.iter())
+                .filter(|(of, _)| *of == p)
+                .map(|(_, place)| place.clone())
+                .collect();
+            (!places.is_empty()).then_some((p, places))
+        })
+        .collect()
+}
+
+/// `module`, and every other name a file of the crate gives it (`use
+/// crate::sys as s;`, `use crate::sys::{self as s};`), one renamed again too.
+fn names_of_module<'a>(
+    files: impl Iterator<Item = &'a [(String, usize)]> + Clone,
+    module: &str,
+) -> Vec<String> {
+    let mut names = vec![module.to_string()];
+    loop {
+        let known = names.len();
+        for words in files.clone() {
+            for w in words.windows(3) {
+                if w[1].0 == "as" && names.contains(&w[0].0) && !names.contains(&w[2].0) {
+                    names.push(w[2].0.clone());
+                }
+            }
+            for (at, _) in places_through(words, &names) {
+                let renamed = words[at].0 == "self"
+                    && words.get(at + 1).is_some_and(|(word, _)| word == "as");
+                if let Some((name, _)) = words.get(at + 2).filter(|_| renamed) {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+            }
+        }
+        if names.len() == known {
+            return names;
+        }
+    }
+}
+
+/// The words `words` reaches through a module known as one of `names`, with
+/// their lines.
+fn taken_from(words: &[(String, usize)], names: &[String]) -> Vec<(String, usize)> {
+    (places_through(words, names).into_iter())
+        .map(|(at, line)| (words[at].0.clone(), line))
+        .collect()
+}
+
+/// Where each word stands that is reached through a module known as one of
+/// `names`: after it in a path (`sys::raise`), or anywhere under it in a
+/// `use`, its groups included (`use crate::{logic::*, sys::{self, raise}};`
+/// reaches `self` and `raise`, and not that `*`).
+fn places_through(words: &[(String, usize)], names: &[String]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut in_use = false;
+    // Whether the path being read has passed the module, and the same for
+    // each group it stands in.
+    let mut through = false;
+    let mut groups: Vec<bool> = Vec::new();
+    for (at, (word, line)) in words.iter().enumerate() {
+        if word == "use" {
+            (in_use, through) = (true, false);
+            groups.clear();
+            continue;
+        }
+        if !in_use {
+            let after = at
+                .checked_sub(2)
+                .map(|b| (&words[b].0, words[b + 1].0.as_str()));
+            if after.is_some_and(|(module, then)| then == "::" && names.contains(module)) {
+                out.push((at, *line));
+            }
+            continue;
+        }
+        match word.as_str() {
+            "{" => groups.push(through),
+            "}" => through = groups.pop().unwrap_or(false),
+            "," => through = groups.last().copied().unwrap_or(false),
+            ";" => in_use = false,
+            "::" => {}
+            _ => {
+                if through {
+                    out.push((at, *line));
+                }
+                through |= names.contains(word);
+            }
+        }
     }
     out
 }
@@ -1266,6 +1392,92 @@ mod tests {
 
     fn one(name: &str, text: &str) -> Vec<Note> {
         notes(&[(name.to_string(), text.to_string())])
+    }
+
+    /// What needs a yes is found by its names, however it is reached, with
+    /// the line; a word that is something else's is not, nor one in a
+    /// comment or a text.
+    #[test]
+    fn what_needs_a_yes_is_found_by_name_however_it_is_reached() {
+        use crate::allowed::Permission;
+        let found = |files: &[(&str, &str)], through_sys: bool| -> String {
+            let files = files.iter().map(|(n, t)| (n.to_string(), t.to_string()));
+            let said = needs_in(files.collect(), through_sys)
+                .into_iter()
+                .map(|(p, places)| {
+                    let word = match p {
+                        Permission::Environment => "env",
+                        Permission::Signals => "signals",
+                    };
+                    let at: Vec<String> = (places.iter())
+                        .map(|p| format!("{} {}:{}", p.what, p.file, p.line))
+                        .collect();
+                    format!("{word}: {}", at.join(", "))
+                });
+            said.collect::<Vec<_>>().join("; ")
+        };
+        for (text, said) in [
+            ("n.and_then(sys::env_var)", "env: env_var ffi.rs:1"),
+            (
+                "use crate::sys::env_var as read;\nread(n);",
+                "env: env_var ffi.rs:1",
+            ),
+            (
+                "use crate::sys::{SignalAction, set_signal as on};",
+                "signals: set_signal ffi.rs:1",
+            ),
+            ("sys::raise(6);", "signals: raise ffi.rs:1"),
+            ("let r = crate::sys::raise;", "signals: raise ffi.rs:1"),
+            (
+                "use crate::sys as s;\ns::raise(2);",
+                "signals: raise ffi.rs:2",
+            ),
+            (
+                "use crate::sys as s;\nuse s as t;\nt::raise(2);",
+                "signals: raise ffi.rs:3",
+            ),
+            (
+                "use crate::{logic, sys::{self as s, exit}};\ns::raise(2);",
+                "signals: raise ffi.rs:2",
+            ),
+            (
+                "use crate::sys::*;",
+                "env: sys::* ffi.rs:1; signals: sys::* ffi.rs:1",
+            ),
+            (
+                "use crate::{logic, sys::{*}};",
+                "env: sys::* ffi.rs:1; signals: sys::* ffi.rs:1",
+            ),
+            (
+                "crate::sys::$name(2)",
+                "env: sys::$ ffi.rs:1; signals: sys::$ ffi.rs:1",
+            ),
+            ("std::env::var_os(n);", "env: env::var_os ffi.rs:1"),
+            (
+                "use std::env::{self as e, args};\ne::var(n);",
+                "env: env::var ffi.rs:2",
+            ),
+            (
+                "extern \"C\" {\n fn signal(s: i32, h: usize) -> usize;\n}",
+                "signals: signal ffi.rs:2",
+            ),
+            // Its own, or the harness's for something else.
+            ("use crate::{logic::*, sys::{self, exit}, tables::*};", ""),
+            ("fn raise(n: i32) {}\nraise(2); self.raise(3);", ""),
+            ("// sys::raise, env_var\nlet s = \"set_signal\";", ""),
+            ("std::env::args_os();", ""),
+        ] {
+            assert_eq!(found(&[("ffi.rs", text)], true), said, "{text}");
+        }
+        // A name given to the module in one file counts in the others.
+        let two = [
+            ("logic.rs", "pub use crate::sys as c;"),
+            ("ffi.rs", "crate::logic::c::raise(2);"),
+        ];
+        assert_eq!(found(&two, true), "signals: raise ffi.rs:1");
+        // Without the harness's module those names are the crate's own.
+        let own = [("ffi.rs", "env_var(n); set_signal(2); std::env::vars();")];
+        assert_eq!(found(&own, false), "env: env::vars ffi.rs:1");
     }
 
     /// (kind, file:line what) for each place.

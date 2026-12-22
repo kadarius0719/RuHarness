@@ -249,8 +249,8 @@ fn a_rust_that_waits_for_a_yes_is_not_gone_back_to() {
         let short = crate::model::short_id(faster);
         assert!(
             why.starts_with(&format!(
-                "try {short} cannot be accepted: its Rust reads the program's environment, as \
-                 its C does (getenv), and you have not allowed it. `harness allow {U} environment"
+                "try {short} cannot be accepted: its Rust reads the program's environment \
+                 (`getenv` at reads.rs:2), as its C does (getenv), and you have not allowed it. `harness allow {U} environment"
             )),
             "{why}"
         );
