@@ -98,12 +98,29 @@ const MEMORY_FAULTS: [&str; 14] = [
     "BUS",
 ];
 
+/// The same of UndefinedBehaviorSanitizer, which stops a program for much
+/// that is no use of memory at all: only its words for a read or a write
+/// where there is no such object.
+const UNDEFINED_MEMORY_FAULTS: [&str; 5] = [
+    "load of null pointer",
+    "store to null pointer",
+    "within null pointer",
+    "with insufficient space",
+    "out of bounds",
+];
+
 /// Whether `stderr` holds a report of a wrong use of memory: the one thing
 /// that lets the judge's words speak of a fault in memory.
 pub(crate) fn memory_fault(stderr: &[u8]) -> bool {
-    (String::from_utf8_lossy(stderr).lines())
-        .filter_map(|l| Some(l.split_once("ERROR: AddressSanitizer: ")?.1))
-        .any(|what| MEMORY_FAULTS.iter().any(|f| what.contains(f)))
+    let kinds: [(&str, &[&str]); 2] = [
+        ("ERROR: AddressSanitizer: ", &MEMORY_FAULTS),
+        (": runtime error: ", &UNDEFINED_MEMORY_FAULTS),
+    ];
+    String::from_utf8_lossy(stderr).lines().any(|line| {
+        kinds.iter().any(|(lead, faults)| {
+            (line.split_once(lead)).is_some_and(|(_, what)| faults.iter().any(|f| what.contains(f)))
+        })
+    })
 }
 
 /// The words of a run that ended badly: the report, or, when no sanitizer
@@ -358,6 +375,25 @@ Shadow bytes around the buggy address:\n  0x602000000680: fa fa 00 00\n";
 
     fn words(stderr: &str) -> String {
         failure_words(Some(1), stderr, Path::new("/x/dv/drv_san"), &functions())
+    }
+
+    #[test]
+    fn only_a_report_of_a_wrong_use_of_memory_is_a_fault_in_memory() {
+        let undefined = |what: &str| format!("lib/a.c:26:9: runtime error: {what}\n");
+        for (text, is) in [
+            (HEAP.to_string(), true),
+            (undefined("store to null pointer of type 'BYTE'"), true),
+            (undefined("index 9 out of bounds for type 'int[4]'"), true),
+            (undefined("signed integer overflow: 1 + 2147483647"), false),
+            (undefined("applying zero offset to null pointer"), false),
+            (
+                "==1==ERROR: AddressSanitizer: stack-overflow on address 0x1".to_string(),
+                false,
+            ),
+            ("no report\n".to_string(), false),
+        ] {
+            assert_eq!(memory_fault(text.as_bytes()), is, "{text}");
+        }
     }
 
     #[test]

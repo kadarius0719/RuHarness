@@ -352,7 +352,7 @@ fn an_end_the_checker_says_nothing_of_has_no_known_cause() {
         &[
             "the program ended with exit status 3, and no sanitizer said why",
             "It is u-room: ",
-            "The checker reported no fault in memory there: with u-room's Rust the test program \
+            "With u-room's Rust alone the checker reported no fault in memory: the test program \
              ends otherwise, and the cause is not known.",
             "Two things can be behind it.",
             "or u-room's Rust does something else than its C there.",

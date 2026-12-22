@@ -1812,7 +1812,10 @@ time limit. It says only what it saw:
 | `Whether it also does with every other piece as its C is not known`, and why | that program could not be built, was stopped at the time limit, or did not do the same twice; nothing is said of whose doing it is |
 | `… probably does something wrong with memory, which only the checker shows, or the C uses more of a block than that Rust gave it; the lines above say which function did it` | the checker itself reported a fault in memory in that piece's run, and either no C of the pieces in it names the checker, or that C offers at least one switch and every one it offers is given |
 | `Two things can be behind it`, with the switches and their lines of C | the C of a piece in the run names the checker, and not every switch it offers is given, or it offers none |
-| `The checker reported no fault in memory there: … the cause is not known` | the program ended otherwise, or printed something else, with no such report |
+| `The checker reported no fault in memory there: … the cause is not known` (`With …'s Rust alone …` when each was tried; of several pieces, which had such a report and that the others had none) | the program ended otherwise, or printed something else, with no such report |
+
+A fault in memory is what AddressSanitizer reports as one, and of UndefinedBehaviorSanitizer's
+reports those of a read or a write through a null pointer or outside an object.
 
 `Error::NotJudged` names the pieces (`pieces`) for whoever shows it.
 

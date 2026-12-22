@@ -714,6 +714,11 @@ fn other_rust_words(
         true => found.fault,
         false => found.alone.iter().all(|f| f.fault),
     };
+    // Those with whose Rust one was reported, when it is not all of them.
+    let faulty: Vec<String> = (found.alone.iter())
+        .filter(|f| f.fault)
+        .map(|f| f.piece.clone())
+        .collect();
     let (whose_rust, more_than_one) = match alone.as_slice() {
         [one] if found.linked.len() == 1 => {
             said.push_str(&format!("The only one linked as Rust is {one}."));
@@ -764,14 +769,31 @@ fn other_rust_words(
         true => (format!("{whose_rust} {wrong}"), String::new()),
         false => (
             format!("{whose_rust} does something else than its C there"),
-            format!(
-                "\nThe checker reported no fault in memory there: with {whose_rust} the test \
-                 program {}, and the cause is not known.",
-                match found.only_prints {
+            {
+                let ends = match found.only_prints {
                     true => "prints something else",
                     false => "ends otherwise",
+                };
+                // The run quoted above is another one than those of the
+                // pieces alone, and may hold a report.
+                let its_own = !found.alone.is_empty() && found.linked.len() > 1;
+                match (faulty.is_empty(), its_own) {
+                    (true, false) => format!(
+                        "\nThe checker reported no fault in memory there: with {whose_rust} the \
+                         test program {ends}, and the cause is not known."
+                    ),
+                    (true, true) => format!(
+                        "\nWith {whose_rust} alone the checker reported no fault in memory: the \
+                         test program {ends}, and the cause is not known."
+                    ),
+                    (false, _) => format!(
+                        "\nWith {}'s Rust alone the checker reported a fault in memory; with that \
+                         of the others it reported none: the test program {ends}, and the cause \
+                         is not known.",
+                        all_of(&faulty)
+                    ),
                 }
-            ),
+            },
         ),
     };
     let both = |places: &str| {
@@ -1089,6 +1111,34 @@ mod tests {
         assert!(
             two.contains("Each of u-b and u-c does it alone") && !two.contains("tried"),
             "{two}"
+        );
+
+        // One had a fault in memory reported with it alone, one had not: each
+        // is said, and no more.
+        let mixed = Search {
+            linked: ["u-a", "u-b"].map(String::from).into(),
+            alone: vec![found("u-a", true), found("u-b", false)],
+            fault: true,
+            ..Search::default()
+        };
+        let says = words_of(&mixed, &the_c);
+        assert!(
+            says.contains(
+                "With u-a's Rust alone the checker reported a fault in memory; with that of the \
+                 others it reported none: the test program ends otherwise, and the cause is not \
+                 known."
+            ) && !says.contains("probably")
+                && !says.contains("reported no fault"),
+            "{says}"
+        );
+        let mixed = Search {
+            alone: vec![found("u-b", false)],
+            ..mixed
+        };
+        let says = words_of(&mixed, &the_c);
+        assert!(
+            says.contains("With u-b's Rust alone the checker reported no fault in memory: "),
+            "{says}"
         );
 
         // What is said of the cause needs the checker's own report of a
