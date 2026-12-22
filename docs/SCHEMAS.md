@@ -2578,8 +2578,8 @@ no longer shown, and still counts as the first time. A file that cannot be read 
 
 It is never a pass and holds nothing up. While it is the newest thing said of these files:
 - a test program whose check counts goes on counting. `state status` adds
-  `test-program=measure-did-not-end(…)` (`--json`: `test_program_not_ended`), `run` names it with
-  the pieces in Rust, the cockpit's card and menu offer the measure, and the chat reads
+  `test-program=measure-did-not-end(…)` (`--json`: `test_program_not_ended`), `run` and `run --list`
+  name it once no piece is left to move, the cockpit's card and menu offer the measure, and the chat reads
   `driver_measure_did_not_end`;
 - one whose check does not count is out of date as before, its reason ending `and in its last
   measure (<when>) 1 of 20 runs did not end within 60 seconds, which a busy machine does too`, and
