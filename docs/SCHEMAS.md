@@ -1131,10 +1131,11 @@ shadowing forging green — all fixed below).
   refuses the word `unsafe` anywhere in that file, a string and a longer name included, and
   the prompt now says so); only `src/ffi.rs` calls it, through a closure or a safe function
   handed to the logic. In `[MEMORY]`: the rule of one `cmem::Allocator` for the whole process
-  is for functions installed for the whole process; an allocator handed over with each object,
-  whose functions take an address of the caller's as well (zstd's `customAlloc(opaque,
-  size)`), is not served by `cmem`, so its types are mirrored and called in `src/ffi.rs`, and
-  the order of the releases and the paths without memory are written by hand; and
+  is for functions that take what `malloc` and `free` take and no more; an allocator whose
+  functions take an address of the caller's as well (zstd's `customAlloc(opaque, size)`),
+  handed over with each object or installed for the whole process, is not served by `cmem`, so
+  its types are mirrored and called in `src/ffi.rs`, and the order of the releases and the
+  paths without memory are written by hand; and
   `cmem::Block` and `cmem::place` are lined up as C's `malloc` lines a block up and no more,
   with the lines to use for more (`harness_llm::ALIGNED_BLOCK_FORM`). Rust written that way is
   built, screened and judged in harness-oracle's `tests/caller_functions.rs`. Every request's
@@ -2305,12 +2306,13 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
 - *Since 2026-12-22:* the contract also says that a type only a `.c` file of the piece defines
   may be written again in the test program, exactly as it stands there, for an object the test
   program makes or whose fields it prints; that an object the piece makes for its own functions
-  is not looked into, because the Rust may lay it out in another way; and that the bans hold
-  inside such a type. No check changed: the source lint always accepted it
+  is not looked into, because the Rust may lay it out in another way, while one whose fields
+  other pieces (or the other parts of a cut file) read as well is no such object and is printed;
+  and that the bans hold inside such a type. No check changed: the source lint always accepted it
   (`driver_contract.rs`). `[DRIVER MEMORY]` gains a line for an allocator whose functions take
-  an address of the caller's: the test program hands over the address of a variable of its own
-  and prints how often that address came back and how often another did. Every `driver-…`
-  prompt fixture changed.
+  an address of the caller's, however it is installed: the test program hands over the address
+  of a variable of its own and prints how often that address came back and how often another
+  did. Every `driver-…` prompt fixture changed.
 - **Turn results** from the first failed validation check: `driver-build` → `build`;
   `driver-shape`/`symbols-called` → `check`; `determinism`/`opt-levels`/
   `sanitizers`/`mutation` → `oracle`; a timed-out run → `crash-timeout`.

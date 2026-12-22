@@ -81,7 +81,10 @@ the one exception to the line above.
 exactly as [C SOURCE] has it, with the types and constants it is made of. Do it for an object \
 that the driver makes, or whose fields it prints, because a function under [ABI CONTRACT] takes \
 that type. Never look inside an object the unit makes and hands out only for its own functions to \
-use: the Rust may lay that one out in another way. Every ban below holds inside such a type too; \
+use: the Rust may lay that one out in another way. An object whose fields other code of the \
+program reads as well (another unit or, where the unit is a part of a larger .c file, the other \
+parts of that file) is not such an object: print its fields, they are part of what the unit does. \
+Every ban below holds inside such a type too; \
 one that cannot be written without a banned name or word (an attribute, uintptr_t) is not copied.
 - Call EVERY symbol listed under [ABI CONTRACT], many times, with deterministic inputs: fixed \
 input vectors and/or an in-file pseudo-random generator with a fixed seed (write your own, for \
@@ -462,8 +465,9 @@ source does not check. Put C's own allocator back (the way the header says, or t
 source shows) before the cases that follow. The functions installed are the driver's own: the \
 rule that unit symbols are never passed as callbacks stays.
 - Where those functions take one argument more, an address the caller chooses and gets back at \
-each call (often named opaque), and are handed over with each object: run the same cases, and \
-hand over as that address a static variable of the driver's own, never a null pointer. In both \
+each call (often named opaque), however they are installed, for the whole process or handed over \
+with each object: run the same cases, and give as that address the address of a static variable \
+of the driver's own, never a null pointer. In both \
 functions count how often the address that came back was that one and how often it was another, \
 and print the two counts after each such case, so that a copy of the unit that loses the address \
 or passes another prints something else.
@@ -2793,21 +2797,28 @@ return 0;\n}\n";
          make its input streams in memory with fmemopen"
     }
 
-    /// The prompt digest of `driver-generate.txt`'s request, as the plain unit asks it
-    /// since the contract says that a type of the unit's own `.c` file may be written
-    /// again, and the build's words begin with an `assert` the C defines itself
-    /// (2026-12-22; before, the same day, when it said that the driver is held to
-    /// what it prints with the memory checker on: `blake3:e48e7c99…`; from 2026-12-21, when it said what the driver
-    /// may name, that the error stream is compared and how to wait for threads:
-    /// `blake3:03e5802d…`; before, from 2026-12-19,
-    /// the build's words speaking of `<assert.h>`'s assert only: `blake3:51fc68f4…`; the
-    /// same day, with the limit on one run stated: `blake3:fbdab49d…`;
-    /// with the standard streams named: `blake3:87b6c0cf…`;
-    /// the build and the machine stated, the same day: `blake3:35e9bb9b…`; from
-    /// 2026-12-16, when the contract was sent once: `blake3:562e61b8…`; before,
-    /// from 3e125c3: `blake3:c2c5890e…`).
+    /// The prompt digest of `driver-generate.txt`'s request, as the plain
+    /// unit asks it since the contract says that an object other code of the
+    /// program reads as well is printed (2026-12-22). Before:
+    ///
+    /// - the same day, when it said that a type of the unit's own `.c` file
+    ///   may be written again, and the build's words began with an `assert`
+    ///   the C defines itself: `blake3:d542e758…`;
+    /// - the same day, when it said that the driver is held to what it
+    ///   prints with the memory checker on: `blake3:e48e7c99…`;
+    /// - from 2026-12-21, when it said what the driver may name, that the
+    ///   error stream is compared and how to wait for threads:
+    ///   `blake3:03e5802d…`;
+    /// - from 2026-12-19, the build's words speaking of `<assert.h>`'s
+    ///   assert only: `blake3:51fc68f4…`; the same day, with the limit on
+    ///   one run stated: `blake3:fbdab49d…`; with the standard streams
+    ///   named: `blake3:87b6c0cf…`; the build and the machine stated:
+    ///   `blake3:35e9bb9b…`;
+    /// - from 2026-12-16, when the contract was sent once:
+    ///   `blake3:562e61b8…`;
+    /// - from 3e125c3: `blake3:c2c5890e…`.
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:d542e7580bf2f980e486715d95f5612ae0a7ed0d1ac7c2fccbf3f72980b7691e";
+        "blake3:f61931ad88718a41781ab2c867bf9cb0f16fb36b12d5a75eb1ddfd0c3d30dd97";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]
