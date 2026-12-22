@@ -12,41 +12,41 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   `main` last, real inputs, `harness export`; `harness run` takes the whole plan, `harness
   demo` shows a first minute with no model, the cockpit opens on a start screen.
 - **`docs/STATUS.md` is the honest count** of what was run and what never was: keep it
-  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 34 of 38.
-- **zstd** (`DECISIONS.md`, 2026-12-19 and both entries of 2026-12-21): all 34 re-checked
-  green, the same result as the all-C program on 5,752 runs. Still in C: `u-zstdmt_compress`
-  (accepted, then turned back: its result varies from run to run); `u-zstd_compress` (too large
-  for one answer); `u-fileio` (signals); `u-zstdcli` (holds `main`, reads the environment).
-- **In flight when this was written, not done:** runs repeated for a piece that uses threads
-  (item 2, first point); a trial of cutting a large C file into several that are the same
-  program (second point); the test-program question following the build, and the Rust question
-  saying what to do with a C lock.
+  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 35 of 38.
+- **zstd** (`DECISIONS.md`, 2026-12-19 and the three entries of 2026-12-21): all 35 re-checked
+  green, the same result as the all-C program on 5,776 runs. Test programs that run threads are
+  run 20 times. Still in C: `u-zstd_compress` (too large for one answer); `u-fileio` (signals);
+  `u-zstdcli` (holds `main`, reads the environment).
+- **Being built when this was written, NOT on main, so not done:** (a) a file too large for one
+  answer is cut into parts, in the plan and the builds; (b) four small gaps the day's run
+  showed; (c) permissions to read the environment and to use signals.
 - **The plans behind the list below** (both in `docs/reviews/`): the review of 2026-12-16
   (`…-where-we-stand.md`) and the outside assessment of 2026-12-18
   (`…-ours-against-rust-anything.md`: a larger program, done; five to borrow; the licence).
-- Tests on main (gate `q30`): core 483, llm 398, oracle 731, cli 259, tui 981, mcp 99;
+- Tests on main (gate `q32`, clean): core 485, llm 411, oracle 743, cli 264, tui 981, mcp 99;
   harness-scan 135 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/`, never while a run is using them.
-2. **What zstd needs next** (`DECISIONS.md`, 2026-12-21, the later part, "Next"), in this
-   order. SWITCH POINT: from the second point on this is design, ask the person for high effort.
-   - *A piece whose result varies:* the work in flight lands (green only if every run agrees).
-     Check `u-pool`, `u-fileio_asyncio`, `u-cover`, `u-fastcover` again with the repeats, then
-     repair `u-zstdmt_compress` through the tool. Not before: one lucky run would pass it.
-   - *A file too large for one answer* (`u-zstd_compress`, about 235,000 tokens against a limit
-     of 180,000): the trial decides how.
-   - *Signals and the environment* in the tool's own module, for `u-fileio` and `main`'s piece.
-   - *Planted bugs for code in a header:* `u-xxhash`'s test program was never measured.
+2. **What zstd needs next** (`DECISIONS.md`, 2026-12-21, the evening), in this order.
+   - *Take (a), (b) and (c) onto main*, each reviewed, through the gate (next tag `q33`).
+     (a): the design is decided there; `fileio.c` stayed whole in the builder's first plan (a
+     name already taken), look at why. (b): the question for a stronger test program shows the
+     old one and every miss; `verify --behind` and the status line agree after a new test program;
+     so do the status line and `migrate`; planted bugs for code in a header (`u-xxhash`).
+   - *Then on the real run:* `harness plan`, and the parts of `zstd_compress.c` piece by piece.
+   - *Ask the person* for the environment and signal permissions on the real run, then move
+     `u-fileio`, and `u-zstdcli` last.
    - *The reply limit* (16,384 tokens): both large pieces came close, no room for a repair.
+     SWITCH POINT: from here on it is design, ask the person for high effort.
    - *The memory module's functions* lack the `opaque` argument zstd's custom allocators take.
-   - *The cockpit's actions for missed bugs* (measure again, ask for a stronger test program,
-     see them); the question for a stronger one shows every miss.
-   - *Owed to the person:* `u-dibio`'s missed bugs, each with its line of C, for their ruling.
-   - Smaller: `u-zstd_common`, `u-dibio`, `u-benchzstd` are refused when their recorded answers
-     are judged again (being looked into); the questions' faults still open (both entries of
+   - *`u-pool`'s accepted Rust* never drops its locks when a pool is freed (a small leak).
+   - *The cockpit's actions for missed bugs*: measure again, ask for a stronger test program,
+     see them.
+   - Smaller: `u-benchzstd`'s recorded answer was refused when judged again (test program's check
+     out of date), not looked at since; the questions' faults still open (the entries of
      2026-12-21); benchmark and training modes cannot be named; stderr lines on a timer.
 3. **`harness run` on a real program with a live model**: never done (zstd: the hand-off, one
    piece at a time). Its per-step lines still say unit, attempt and oracle.

@@ -138,6 +138,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-19 — **zstd: the first program over a hundred files, and what it made us fix** — 150 C files, 30 pieces, 23 in Rust with nothing written by hand; the same result as the all-C program on 5,752 runs over 719 real files; the walls it met in the tool (reading a large project, questions too large, threads, the planted-bug measure, the memory-checker comparison, what the questions said) and what was decided at each; what is left to design before a program this size can be finished whole
 - 2026-12-21 — **zstd again: a large circle of files is cut, a piece's Rust reaches what its C calls, and the person rules out a planted bug** — 32 of zstd's 38 pieces in Rust, nine more in one day, each on its first Rust answer; the three changes behind it, their limits, and a fault of our own design caught before the push; what the writers showed about the questions; naming the model that really answers; the rule for deleting builders' build folders; what is left, in order
 - 2026-12-21, the later part — **zstd at 34 of 38: the tool stops taking its own blindness for a pass, and a piece whose result varies is not counted** — two more pieces in Rust (`cover.c` and the frame decompressor), a third accepted and turned back because its result depends on timing between threads; bugs planted in code the tool had skipped; the C compiler's sizes and positions given to the model and checked; two questions that now say what they held back; what was decided about varying results and about a test program calling other pieces; what is being built and what is next
+- 2026-12-21, the evening — **zstd at 35 of 38: a result counts only when it is the same on every run** — the compression with several threads was turned back because its test program gave different results on the C itself; test programs that run threads are now run up to 20 times; the piece accepted with a new test program and a new Rust; three larger input files and how little they show; two questions corrected (what the C does in this build, what stands for a C lock); a trial that cuts one large C file into parts, its proof, its price and the design decided from it; what is being built and what is next
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -8298,3 +8299,170 @@ their ruling.
 
 **Revisit when** the repeated runs are in: `docs/STATUS.md` then says whether the four accepted
 pieces that use threads held.
+
+## 2026-12-21, the evening — zstd at 35 of 38: a result counts only when it is the same on every run
+
+**Why.** The entry above ended with a piece that had been accepted and then turned back, because
+its result was not the same from run to run, and with a first point to do: make the tool able to
+tell. The evening did that, moved the piece, corrected two questions, and tried out how a file
+too large for one answer can be cut. As before, Opus agents built each change from a written
+brief and the main session reviewed it before it was pushed.
+
+**The result.** zstd stands at 35 of 38 pieces in Rust, all verified on the program as it
+stands. The 35 are 31,343 lines of C, 69 in every 100 of the program's 45,395, and 30,783 lines
+of Rust, counted as in the entries above (the modules the tool writes itself are not counted),
+with no `unsafe` in any `logic.rs`. Nothing was written by hand.
+
+**What was wrong with `u-zstdmt_compress`: its test program.** This piece compresses with
+several threads (parts of a program that work at the same time). The entry above did not know
+whether the fault was in the Rust or in the test program. The builder who looked into it ran the
+test program again and again on the C alone. It printed how many times the code had asked for
+memory, and that depends on which thread runs first. The builder counted a different result in 6
+of 40 runs alone, and in 17 of 40 with four running at once. A test program that does not agree
+with itself on the C cannot judge any Rust. The piece had been accepted on two checks that
+happened to pass.
+
+**Decided: a result counts only when it is the same on every run** (01ace186).
+- *Which pieces.* A piece "runs threads" when its C calls `pthread_create` (C's way to start a
+  thread), or when a function it calls does, however far down. In zstd these are eight.
+- *How many runs.* Each build of such a piece's test program is run up to 20 times, four at
+  once: with the C and with the Rust, plainly and under the memory checker. After a minute of
+  repeats the tool stops early, but never before 8 runs. Nothing is built twice.
+- *Before a Rust is blamed*, the C is run up to 40 more times. If the C varies after all, the
+  test program is at fault and the tool says so.
+- *A planted bug counts as caught* only if two further runs show it too. This can only lower
+  what a test program is credited with.
+- *A piece without threads* has its Rust run twice instead of once.
+- *The words.* A test program that varies on the C is refused with "the test program does not
+  give the same result on every run with the C itself", how many of how many runs differed, and
+  the first difference. The tool can then ask for a repair that tells the writer what varied.
+  Before, it said only "does not reproduce from its traces".
+- *A lucky check does not undo it.* A result once seen to vary stays refused until the test
+  program or the Rust changes.
+- *Older passes.* A threaded piece accepted on single runs reads as out of date, and `harness
+  verify --behind` makes the check again without a model.
+- *Its limit.* Twenty runs miss a fault that shows one time in twenty about one time in three.
+- *An older puzzle, answered.* The recorded answer of `u-zstd_common` was refused when judged
+  again because a rule that had once turned down one of its replies has since been loosened. The
+  tool now adds that to its message, and that it says nothing against the piece's Rust.
+
+**What the rule showed on zstd.**
+- *The seven threaded pieces already accepted* (`u-pool`, `u-fileio_asyncio`, `u-dibio`,
+  `u-benchzstd`, `u-zdict`, `u-cover`, `u-fastcover`) were checked again under it: all green,
+  the same on each of 20 runs. The entry above spoke of four; three more reach a thread through
+  a function they call.
+- *`u-zstdmt_compress`.* Its new test program gives the same on every run and catches 19 of 24
+  planted bugs. The old one had been credited with 22. The two numbers are of two different
+  programs, and the old one's catches were counted on one run each, so some may have been its
+  own wobble. Nobody measured how many. The lower number is the one to trust.
+- *It was not a repair.* The question for that test program was asked from scratch. It held
+  neither the old program nor what had varied. So the repair question this change adds has not
+  yet been used on a real piece.
+- *The Rust was asked for afresh too*, because the question had changed that afternoon
+  (8b94e45e) and an answer belongs to its question. The new Rust was green on its first answer.
+  The first Rust was never tried with the new test program: whether it was right is not known.
+- *Checked again.* The 34 other pieces: all green. The piece itself, three more times: green.
+  The check on real files with 35 pieces: the same result as the all-C program on 5,752 runs.
+
+**Three larger input files, and what they show.** None of the 719 files was above 512 KB, and by
+zstd's own C the program hands its work to worker threads only above that size. So the
+real-files check had never gone through this piece's main work. Three files were made from
+zstd's own source files, with nothing downloaded: 700,000, 3,000,000 and 4,000,000 bytes. The
+check then agreed on 5,776 runs (722 files, 8 ways); 1,358 of them ended with an error on both
+sides. Two things must be said beside that number:
+- That the 18 runs which compress these files go through the worker threads is a reading of the
+  source. The tool does not report it.
+- By the same reading only two of the 18 (the two largest files at level 1) are cut into more
+  than one job. In the other 16 a single worker does everything. A file above 8 MB would give
+  several jobs at the usual level too.
+
+**`u-dibio` got a stronger test program.** Its test program caught 14 of 24 planted bugs, one
+short of the rule. The entry above left its missed bugs to the person, to rule out one by one.
+Instead a stronger test program was asked for and accepted at 15 of 24, exactly the rule, and
+the Rust is green against it. No planted bug had to be ruled out.
+
+**Decided: the question for a test program follows the build too** (87568d20). C source holds
+code that a given build switches off. Since the afternoon the question for a piece's Rust has
+told only what this build compiles. The question for its test program still read the whole
+source: a piece whose file code is switched off was told that its C reads and writes files, and
+seven pieces were told that functions they do compile are "not compiled". Both questions now
+read the same answer from the C compiler, so they cannot contradict each other. What a test
+program is allowed did not change, and no accepted one has to be asked for again.
+
+**Decided: the question for a piece's Rust says what stands for a C lock** (2a5cd43f). A lock
+keeps two threads from changing the same thing at once. Rust may not call C's lock functions
+here, and the question gave no approved replacement, so each writer had to invent one. The
+question now has a section on it, for a piece whose C uses a lock: which of Rust's own locks to
+use, where it may live, how it is made and dropped, and what order between the threads must
+stay. When code outside the piece takes the same lock, a Rust lock would keep nobody out; the
+writer is told how to see that and to answer that the piece cannot be moved. The judge would
+most likely not find that case by itself. No rule of judgement changed. The question for
+`u-zstdmt_compress` was asked before this section was on `main`, so no real piece has been
+written with it yet.
+
+**Proved in a trial, not on `main`: a file too large for one answer can be cut into parts.**
+- *What was tried.* A cutter, a fixed method and not a model, cuts one C file between its
+  functions into several C files that together are the same program. With parts of up to 60,000
+  bytes of functions it cut `zstd_compress.c` into 6, `fileio.c` into 3 and `zstd_decompress.c`
+  into 2.
+- *What proves it.* The cut program compiled with no new warnings. With all three files cut it
+  gave the same results as the uncut one on 2,532 pairs of whole-program runs. The builder also
+  reported 2,844 pairs with only `zstd_compress.c` cut. No difference was seen.
+- *How widely it works.* Of 52 other files of zstd, lz4 and cJSON, 47 could be cut and passed the
+  checks of the compiled parts (two of them came out as a single part). Of the other five, four
+  were refused with a reason before anything was compiled, and one failed a check: private data
+  would have stood in two parts.
+- *The price.* Functions that were private to the file can now be called between its parts; in
+  `zstd_compress.c` 56 of them. And each part becomes a Rust crate (a package of its own), so
+  the finished Rust keeps the seams of the cut.
+
+**Decided: how the tool will use the cut.**
+- A file above 110,000 bytes is cut into parts of about 40,000 bytes. The parts are kept beside
+  the plan, and the person's source is never written over.
+- A cut is used only if it passes four checks: it compiles, the exported names match, the private
+  data match, and the whole-program runs match. Otherwise the file stays whole, with one line
+  saying why.
+- The piece holding `main` is never cut, and a file already moved whole stays whole.
+
+**The full checks.** Two runs, both clean. `q31`, on the first change: core 485, llm 401, oracle
+741, cli 264, tui 981, mcp 99. `q32`, on all three, from 19:38 to 20:03: core 485, llm 411,
+oracle 743, cli 264, tui 981, mcp 99. The scan tests, run beside them: 135 both times.
+
+**What the evening's run showed wrong in the tool, not fixed yet.**
+1. The question for a stronger test program starts from scratch. It shows neither the old program
+   nor the bugs it missed.
+2. When a stronger test program replaces the old one of a verified piece, `harness verify
+   --behind` says "nothing to do" while `harness state status` prints that status and evidence
+   disagree. Checking the piece by name clears it.
+3. The status line and `harness migrate` can disagree about whether the check of a test program
+   is out of date.
+4. No bug can be planted in code that lives in a header, so `u-xxhash`'s test program is still
+   unmeasured.
+5. `u-pool`'s accepted Rust never drops its locks when a pool is freed: a small leak that no
+   check reports.
+
+**Still in C, and why.**
+- `u-zstd_compress` (8,404 lines): too large for one answer.
+- `u-fileio`: its C sends itself a signal (a message from the system, such as "stop").
+- `u-zstdcli`: it holds `main` and reads the environment (settings given from outside). It moves
+  last.
+
+**Being built when this was written, not on `main`, so not done:**
+- (a) The cut, wired into the plan and the builds. The builder's first plan on a copy of the zstd
+  run cut `zstd_compress.c` into 9 parts, the same on 3,722 runs. It left `fileio.c` whole,
+  because one of its private functions has a name already in use elsewhere and prints that name.
+- (b) The first four faults in the list above.
+- (c) Two new permissions the person can give a piece: reading the environment, and signals, with
+  words that say no test sends a signal.
+
+**Next, in this order:**
+1. (a), (b) and (c) onto `main`, each reviewed and through the full checks.
+2. `harness plan` on the real zstd run, then the parts of `zstd_compress.c`, piece by piece.
+3. Ask the person for the two permissions on the real run, then `u-fileio`, and `u-zstdcli` last.
+4. The reply limit of 16,384 tokens, which the writers of the two largest pieces nearly reached.
+5. The memory module's functions with zstd's extra `opaque` argument.
+6. `u-pool`'s leak.
+7. The cockpit's actions for missed planted bugs.
+
+**Revisit when** a varying result slips past the 20 runs, or the first parts of `zstd_compress.c`
+have been moved: then it is known whether parts of 40,000 bytes suit a writer.
