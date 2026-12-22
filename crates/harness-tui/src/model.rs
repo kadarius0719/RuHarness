@@ -486,6 +486,13 @@ impl UnitView {
         self.report.no_test_possible && self.driver == DriverState::None
     }
 
+    /// The unfinished try `a` goes on: it waits for an answer, or its answer
+    /// for the judge. One whose kept answer is of C that was changed since
+    /// does not ([`harness_core::waiting::waiting_of`]).
+    pub fn goes_on(&self, a: &AttemptView) -> bool {
+        a.record.outcome == "in-progress" && self.waiting.iter().any(|w| w.record.id == a.record.id)
+    }
+
     /// Its Rust came from a steered try whose note the harness wrote from
     /// the Speed measurement ([`harness_core::attempts::speed_note_by`]):
     /// its words read "(made faster)" where a hand-noted try's read
@@ -1177,7 +1184,8 @@ fn unit_view(
     // superseded.jsonl is not: `bench check` reports it.
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     let records: Vec<AttemptRecord> = views.iter().map(|a| a.record.clone()).collect();
-    let waiting = harness_core::waiting::waiting_of(ledger, &records, &driver_attempts);
+    let waiting =
+        harness_core::waiting::waiting_of(ledger, &records, &driver_attempts, &unit_source);
     let no_test_reason = report
         .no_test_possible
         .then(|| harness_core::status::no_test_possible_reason(ledger, unit))

@@ -1267,7 +1267,7 @@ fn compute(
 
     let records = attempts::load_unit_attempts(ledger, &unit.id)?;
     let kept: std::collections::BTreeMap<String, String> =
-        crate::waiting::waiting_of(ledger, &records, &[])
+        crate::waiting::waiting_of(ledger, &records, &[], &source_now)
             .into_iter()
             .filter(|w| w.not_judged.is_some())
             .map(|w| (w.record.id.clone(), w.goes_on_with(ctx.tool.as_deref())))

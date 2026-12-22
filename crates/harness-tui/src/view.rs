@@ -1637,6 +1637,9 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 {
                     "kept, not judged yet".to_string()
                 }
+                "in-progress" if !unit.goes_on(a) => {
+                    "not judged, and its C changed since".to_string()
+                }
                 "in-progress" => "waiting for your answer".to_string(),
                 other => other.to_string(),
             };
@@ -8211,7 +8214,7 @@ pub(crate) mod tests {
     /// (2026-12-18).
     mod start_screen;
     /// The helpers the test files share.
-    mod support;
+    pub(crate) mod support;
     /// How strong a piece's test program is, on its card.
     mod test_program_strength;
     /// A project of tools.

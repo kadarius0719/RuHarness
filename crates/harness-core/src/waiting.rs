@@ -218,7 +218,24 @@ fn written(dir: &Path) -> Option<SystemTime> {
 /// then its test program's), each with the request it waits on — from
 /// records already read (`attempts`: migrate's, `driver`: driver
 /// generation's).
+///
+/// A try whose answer was kept without a verdict ([`crate::not_judged`]) is
+/// not among them once the piece's C (`c_now`, its digest) is not the C it
+/// was answered for: it waits for nothing, and the next try asks anew.
 pub fn waiting_of(
+    ledger: &Ledger,
+    attempts: &[AttemptRecord],
+    driver: &[AttemptRecord],
+    c_now: &str,
+) -> Vec<WaitingTry> {
+    let mut waiting = in_progress_of(ledger, attempts, driver);
+    waiting.retain(|w| w.not_judged.is_none() || w.record.unit_source == c_now);
+    waiting
+}
+
+/// Every try in progress of these records, those among them too whose kept
+/// answer is of other C ([`waiting_of`]).
+fn in_progress_of(
     ledger: &Ledger,
     attempts: &[AttemptRecord],
     driver: &[AttemptRecord],
@@ -255,11 +272,12 @@ pub fn waiting_of(
         .collect()
 }
 
-/// The tries of `unit` in progress, both stages, read from the ledger.
+/// The tries of `unit` in progress, both stages, read from the ledger: every
+/// one, whatever C it was made for ([`waiting_of`] leaves some out).
 pub fn waiting_tries(ledger: &Ledger, unit: &str) -> Result<Vec<WaitingTry>, Error> {
     let attempts = attempts::load_unit_attempts(ledger, unit)?;
     let driver = attempts::load_unit_driver_attempts(ledger, unit)?;
-    Ok(waiting_of(ledger, &attempts, &driver))
+    Ok(in_progress_of(ledger, &attempts, &driver))
 }
 
 /// What setting a try aside did.
@@ -463,6 +481,53 @@ mod tests {
         done.outcome = "red".into();
         done.store(&dir).unwrap();
         assert!(waiting_tries(&ledger, "u").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// An answer kept without a verdict waits only for the C it was given
+    /// for; a try that waits for an answer is named whatever its C, and both
+    /// can be dropped.
+    #[test]
+    fn a_kept_answer_waits_only_for_its_own_c() {
+        let t = scratch("older-c");
+        let ledger = Ledger::new(&t);
+        let traces = ledger.unit_dir("u").join("traces");
+        std::fs::create_dir_all(&traces).unwrap();
+        let first = "0123abcd";
+        let asked = attempts::attempt_id("u", "s", "d", "external", "m", first);
+        let records: Vec<AttemptRecord> = ["a-kept", &asked]
+            .iter()
+            .map(|id| {
+                let rec = record(id, "u", "in-progress");
+                let dir = attempts::attempt_dir(&ledger, "u", id);
+                std::fs::create_dir_all(&dir).unwrap();
+                rec.store(&dir).unwrap();
+                rec
+            })
+            .collect();
+        std::fs::write(
+            attempts::attempt_dir(&ledger, "u", "a-kept").join("not-judged.json"),
+            "{\"why\": \"seen\"}",
+        )
+        .unwrap();
+        // The question is the second try's, and no other waits.
+        std::fs::write(traces.join(format!("{first}.request.json")), "{}").unwrap();
+        let of = |c_now: &str| {
+            let waiting = waiting_of(&ledger, &records, &[], c_now);
+            waiting
+                .into_iter()
+                .map(|w| (w.record.id, w.not_judged))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of("s"),
+            [
+                ("a-kept".to_string(), Some("seen".to_string())),
+                (asked.clone(), None)
+            ]
+        );
+        assert_eq!(of("s2"), [(asked, None)]);
+        assert_eq!(waiting_tries(&ledger, "u").unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&t);
     }
 

@@ -1382,12 +1382,7 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         }
         // An attempt stopped at a hand-off waits for its answer, not a new
         // attempt (fix pass, item 3).
-        if unit
-            .attempts
-            .iter()
-            .any(|a| a.record.outcome == "in-progress")
-            || driver_waiting(unit)
-        {
+        if unit.attempts.iter().any(|a| unit.goes_on(a)) || driver_waiting(unit) {
             return UnitState::Waiting;
         }
         // The piece holding `main` moves last: while another piece is
@@ -2061,6 +2056,16 @@ mod tests {
             a.record.outcome = outcome.into();
             if let Some(t) = a.record.turns.last_mut() {
                 t.result = result.into();
+            }
+            if outcome == "in-progress" {
+                u.waiting = vec![harness_core::waiting::WaitingTry {
+                    record: a.record.clone(),
+                    dir: Default::default(),
+                    traces: Default::default(),
+                    request: None,
+                    written: None,
+                    not_judged: None,
+                }];
             }
             u.attempts = vec![a];
             u

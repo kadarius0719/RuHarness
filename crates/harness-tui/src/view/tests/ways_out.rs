@@ -219,6 +219,28 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
          terminal judges it, and asks no model"
     );
     assert_eq!(kept.card.as_deref(), Some("the C alone prints otherwise"));
+    // Of C that was changed since, it waits for nothing: the piece reads as
+    // one whose next try asks anew.
+    let mut record = harness_core::attempts::AttemptRecord::load(&dir).unwrap();
+    let today = std::mem::replace(&mut record.unit_source, "blake3:older".into());
+    record.store(&dir).unwrap();
+    assert!(app.reload(true));
+    let of_u_cache = |app: &App| {
+        let i = (app.snapshot.units.iter()).position(|u| u.unit.id == "u-cache");
+        app.files.units[i.unwrap()].state.clone()
+    };
+    assert_eq!(of_u_cache(&app), crate::files::UnitState::RustTried);
+    app.select(at.clone());
+    let screen = text(&render(&mut app, 120, 40));
+    assert!(
+        screen.contains("not judged, and its C changed since"),
+        "{screen}"
+    );
+    app.select(unit.clone());
+    record.unit_source = today;
+    record.store(&dir).unwrap();
+    assert!(app.reload(true));
+    assert_eq!(of_u_cache(&app), crate::files::UnitState::Kept);
     // Judged since: the note is moved away, and no screen shows its reason.
     let ledger = app.config.ledger();
     harness_core::not_judged::settle(&ledger, "u-cache", &dir, &answer, false).unwrap();

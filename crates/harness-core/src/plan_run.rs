@@ -520,7 +520,6 @@ fn now_of(
     }
     let driver_records = attempts::load_unit_driver_attempts(ledger, id)?;
     let finished = |rs: &[AttemptRecord]| rs.iter().any(|a| a.outcome != "in-progress");
-    let in_progress = |rs: &[AttemptRecord]| rs.iter().any(|a| a.outcome == "in-progress");
     let (unit_source, driver) = match attempts::current_binding_in(ctx, lookup, facts, unit) {
         Ok(binding) => binding,
         Err(e) if e.is_not_found() => (UNREADABLE_DIGEST.into(), UNREADABLE_DIGEST.into()),
@@ -540,15 +539,15 @@ fn now_of(
         None => Step::Rust { earlier_try },
     };
     // Its kept answer is judged before anything else is done with it.
-    let waiting = crate::waiting::waiting_of(ledger, &records, &[]);
+    let waiting = crate::waiting::waiting_of(ledger, &records, &driver_records, &unit_source);
     if let Some(kept) = waiting.iter().find(|w| w.not_judged.is_some()) {
         return Ok(Now::Kept(
             rust_step(finished(&records)),
             kept.goes_on_with(ctx.tool.as_deref()),
         ));
     }
-    if in_progress(&records) || in_progress(&driver_records) {
-        return Ok(Now::Waiting(if in_progress(&driver_records) {
+    if !waiting.is_empty() {
+        return Ok(Now::Waiting(if waiting.iter().any(|w| w.is_driver()) {
             test_step
         } else {
             rust_step(finished(&records))

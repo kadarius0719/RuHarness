@@ -1088,9 +1088,11 @@ pub(crate) fn waiting_try(app: &App, unit: &str, id: &str, driver: bool) {
         .expect("u001's try")
         .record
         .clone();
+    let c_now = app.snapshot.unit(unit).expect("the piece");
     let record = harness_core::attempts::AttemptRecord {
         id: id.into(),
         unit: unit.into(),
+        unit_source: c_now.unit.source_hash.clone(),
         stage: driver.then(|| "driver".to_string()),
         outcome: "in-progress".into(),
         turns: vec![],
