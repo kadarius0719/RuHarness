@@ -491,6 +491,14 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
     // Its test program (docs/COCKPIT-WRAPPER-DESIGN.md §9.4): none,
     // validated or stale — the chat asks for one before a migrate.
     v["driver"] = json!(u.driver.word());
+    // Its check counts, and how strong it is could not be measured: what
+    // `state status` says of it, word for word (absent for every other
+    // piece). It names the project's files and quotes the compiler.
+    let note = u.report.test_program_unmeasured.as_ref();
+    if let Some(note) = note.filter(|n| n.is_a_note()) {
+        v["driver_not_measured"] =
+            untrusted("test program note", &note.words(), fence::MESSAGE_CAP);
+    }
     v["blind_hand_off_pending"] = Value::Bool(blind_pending(snapshot, u) > 0);
     // The exported variables the piece owns (the plan's `variables`): its
     // Rust must export each under its C name. Absent for a piece with none.
@@ -1560,7 +1568,8 @@ mod tests {
         }
     }
 
-    fn speed_target(tag: &str, workloads: &[&str]) -> SpeedTarget {
+    /// A copy of the committed target `from`, gone when dropped.
+    fn copied(tag: &str, from: &str) -> SpeedTarget {
         fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
             std::fs::create_dir_all(dst).unwrap();
             for e in std::fs::read_dir(src).unwrap().flatten() {
@@ -1578,10 +1587,15 @@ mod tests {
         }
         let root = std::env::temp_dir().join(format!("mcp-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        copy_dir(&repo().join("targets/zopfli"), &root);
-        let root = root.canonicalize().unwrap();
+        copy_dir(&repo().join(from), &root);
+        SpeedTarget(root.canonicalize().unwrap())
+    }
+
+    fn speed_target(tag: &str, workloads: &[&str]) -> SpeedTarget {
+        let copy = copied(tag, "targets/zopfli");
+        let root = &copy.0;
         let _ = std::fs::remove_dir_all(root.join("migration/perf"));
-        let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&root));
+        let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(root));
         std::fs::create_dir_all(perf.join(harness_core::perf::results::UNITS_DIR)).unwrap();
         std::fs::create_dir_all(root.join("bench")).unwrap();
         let mut toml = String::from("schema_version = 1\n");
@@ -1597,7 +1611,7 @@ mod tests {
             ));
         }
         std::fs::write(perf.join("workloads.toml"), toml).unwrap();
-        SpeedTarget(root)
+        copy
     }
 
     const U001: &str = "u001-katajainen";
@@ -1632,6 +1646,49 @@ mod tests {
         );
         let v = unit_head(&snap, snap.unit("u-hash").unwrap());
         assert!(v.get("stays_c").is_none(), "{v}");
+    }
+
+    /// A piece whose test program could not be measured keeps `driver` as it
+    /// was and says so beside it, in `state status`'s own words, fenced;
+    /// every other piece carries no such field.
+    #[test]
+    fn a_test_program_that_could_not_be_measured_is_said() {
+        use harness_core::driver::{not_measurable, DriverValidation};
+        let case = "targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib";
+        let t = copied("not-measured", case);
+        let replies = || {
+            let snap = adopted_load(&t.0).unwrap();
+            let status = status(&snap, json!({}), Value::Null, None).unwrap();
+            let one = unit(&snap, "u-lib", None, None).unwrap();
+            let said = snap.unit("u-lib").unwrap().report.test_program_attention();
+            ([status["units"][0].clone(), one["unit"].clone()], said)
+        };
+        let (heads, said) = replies();
+        assert_eq!(said, None);
+        for v in heads {
+            assert_eq!(v["driver"], "validated");
+            assert!(v.get("driver_not_measured").is_none(), "{v}");
+        }
+
+        let ledger = harness_core::ledger::Ledger::new(&t.0);
+        let path = ledger.driver_validation_path("u-lib");
+        let mut record = DriverValidation::load(&path).unwrap();
+        let why = "the strength of its test program could not be measured: a header";
+        record.mutation = Some(not_measurable(why).0);
+        record.store(&path).unwrap();
+        let (heads, said) = replies();
+        let said = said.expect("said by `state status`");
+        assert!(
+            said.starts_with(why) && said.contains("--measure-again"),
+            "{said}"
+        );
+        for v in heads {
+            assert_eq!(v["driver"], "validated");
+            assert_eq!(
+                v["driver_not_measured"],
+                json!({"untrusted": "test program note", "text": said})
+            );
+        }
     }
 
     /// A piece that waits for the person's yes says whose yes it is; one that

@@ -2189,7 +2189,9 @@ that stops before measuring says how to go on: of a piece in Rust whose record d
 `harness verify` and `harness export`; of one that is C again with Rust in its folder, to put
 the earlier Rust back or mend it and `harness verify` it. `state
 status` shows `test-program=not-measured(<why>; <the command that tries again>)`, `run`, `build`
-and `export` name the piece with those words, and `run` and `verify --behind` end as if nothing
+and `export` name the piece with those words, harness-mcp's `harness_status` and `harness_unit`
+carry them as its `driver_not_measured` (beside `driver`, which stays "validated"; fenced,
+absent for every other piece), and `run` and `verify --behind` end as if nothing
 were due. The cockpit lists the piece as one that needs attention, and nothing waits for it. A
 check that counts and left a header out (`headers_left_out`) is said in the same places, as
 `test-program=measured-in-part(…)`, and not listed. Both are the report's
