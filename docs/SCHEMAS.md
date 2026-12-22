@@ -1103,6 +1103,21 @@ shadowing forging green — all fixed below).
   first text's digest is kept in `PAST_CMEM_RS_DIGESTS` (an attempt recorded with it is
   replayed on it), and `harness_llm::is_harness_cmem_rs` counts either text as the
   harness's own: a hand edit holding the first text is not noted as an edited copy.
+- *Since 2026-12-22:* **the Rust question says what holds for functions the caller hands
+  over** (words only: no check, no file of the crate and no version changed). In the system
+  prompt: a function pointer the C is handed is an `Option<unsafe extern "C" fn(...)>` with a
+  `pub type` name in `src/ffi.rs`, which `src/logic.rs` writes by that name (the screen
+  refuses the word `unsafe` anywhere in that file, a string and a longer name included, and
+  the prompt now says so); only `src/ffi.rs` calls it, through a closure or a safe function
+  handed to the logic. In `[MEMORY]`: the rule of one `cmem::Allocator` for the whole process
+  is for functions installed for the whole process; an allocator handed over with each object,
+  whose functions take an address of the caller's as well (zstd's `customAlloc(opaque,
+  size)`), is not served by `cmem`, so its types are mirrored and called in `src/ffi.rs`, and
+  the order of the releases and the paths without memory are written by hand; and
+  `cmem::Block` and `cmem::place` are lined up as C's `malloc` lines a block up and no more,
+  with the lines to use for more (`harness_llm::ALIGNED_BLOCK_FORM`). Rust written that way is
+  built, screened and judged in harness-oracle's `tests/caller_functions.rs`. Every request's
+  text, so its key, changed (every `migrate-…` prompt fixture).
 - **A piece whose C has constant tables the harness carries** (2026-12-11) has one
   more harness-owned file, `src/tables.rs` (`harness_llm::TABLES_PATH`), and one more
   last `lib.rs` line, `#[forbid(unsafe_code)] mod tables;` (after `mod sys;` when both).
@@ -1204,7 +1219,10 @@ shadowing forging green — all fixed below).
   `[C SOURCE]` (`harness_llm::build_words`): the configuration's flags that change what the
   C means, in order (`-D`, `-U`, `-std=`, `-pthread`, the `-f` flags, `-include`; never a
   folder), or "no -D or -U settings of its own" for a folder target; whether `NDEBUG` ends
-  up defined (the last `-D`/`-U` of it), so whether `assert()` checks; that the optimisation
+  up defined (the last `-D`/`-U` of it), so whether the `assert()` of `<assert.h>` checks,
+  after the sentence that comes first since 2026-12-22: where the C or a header of its own
+  defines `assert` itself, only that definition counts, and it may check nothing (zstd's does
+  at its usual debug level; the harness does not look for such a definition); that the optimisation
   level is the harness's own (the build's `-O` named as not used) with `-ffp-contract=off`;
   and the machine: the project map's `toolchain.target` without its system's version
   (`arm64-apple-darwin27.0.0` reads `arm64-apple-darwin`,
@@ -2259,6 +2277,15 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   not print what such a build changes. A driver refused for it gets an explanation of its own
   (fixture `driver-repair-checked-differs.txt`). The system prompt changed, so a driver question
   an earlier harness left unanswered is asked anew.
+- *Since 2026-12-22:* the contract also says that a type only a `.c` file of the piece defines
+  may be written again in the test program, exactly as it stands there, for an object the test
+  program makes or whose fields it prints; that an object the piece makes for its own functions
+  is not looked into, because the Rust may lay it out in another way; and that the bans hold
+  inside such a type. No check changed: the source lint always accepted it
+  (`driver_contract.rs`). `[DRIVER MEMORY]` gains a line for an allocator whose functions take
+  an address of the caller's: the test program hands over the address of a variable of its own
+  and prints how often that address came back and how often another did. Every `driver-…`
+  prompt fixture changed.
 - **Turn results** from the first failed validation check: `driver-build` → `build`;
   `driver-shape`/`symbols-called` → `check`; `determinism`/`opt-levels`/
   `sanitizers`/`mutation` → `oracle`; a timed-out run → `crash-timeout`.

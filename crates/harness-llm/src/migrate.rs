@@ -373,6 +373,14 @@ and converts the result back; logic of its own belongs in src/logic.rs, the one 
 compiler holds to safe Rust. A C function that is static in the unit and handed out by address \
 (a callback, an entry in a table of functions) becomes a private unsafe extern \"C\" fn in \
 src/ffi.rs, without #[no_mangle]: it is not an exported symbol, and it is kept thin the same way.
+- A function pointer the C is handed (an argument of the caller's, a field of a struct) is an \
+Option<unsafe extern \"C\" fn(...)>, None standing for C's null. Give each such type a name in \
+src/ffi.rs, as in `pub type Callback = Option<unsafe extern \"C\" fn(*mut c_void, i32)>;`. \
+src/logic.rs may hold one and pass it on, in a struct or an argument, and writes only that name \
+(crate::ffi::Callback), because the type itself holds a word it may not. Only src/ffi.rs calls \
+it: where the logic must call it in the middle of its work, src/ffi.rs hands src/logic.rs a \
+closure that makes the call (an argument such as `call: &mut dyn FnMut(i32)`), or a safe fn of \
+its own.
 - The harness owns Cargo.toml and src/lib.rs (which declares `mod logic;` with unsafe code \
 forbidden, and `mod ffi;`). Never emit them. Edition 2021. No dependencies: only `core` and \
 `std` exist.
@@ -380,7 +388,8 @@ forbidden, and `mod ffi;`). Never emit them. Edition 2021. No dependencies: only
 extra or missing exported symbol fails the oracle.
 
 PROHIBITED (a reply using any of these is rejected before it is built)
-- the word `unsafe` anywhere in src/logic.rs, comments included;
+- the word `unsafe` anywhere in src/logic.rs: not in a comment, not in a string, and not inside \
+a longer name either (the check looks for its six letters);
 - foreign `extern { ... }` / `extern \"C\" { ... }` blocks (declaring C functions or variables), \
 with one exception: where a section of this request names C functions or variables your Rust \
 may declare, src/ffi.rs may declare exactly those in such blocks and nothing else; with no such \
@@ -451,8 +460,8 @@ pub static mut NAME: CType = INITIAL;";
 const VARIABLES_PARAGRAPH: &str = "\
 This piece also owns exported variables: the C declarations below (a bare name means: read its \
 declaration in [C SOURCE]). Other files of the program use them by name, some through macros \
-in the headers, and may compare their address. They are exported symbols too — the ONE \
-exception to src/ffi.rs holding only functions: define each in src/ffi.rs, beside the exported \
+in the headers, and may compare their address. They are exported symbols too, the only \
+ones that are no functions: define each in src/ffi.rs, beside the exported \
 functions, as an exported static under exactly its C name, with the same size and layout as \
 its C type and the C's initial value (all zero when the C gives none), in this form:
 #[allow(non_upper_case_globals)]
@@ -668,6 +677,23 @@ macro_rules! rust_allocator_rule {
 /// ([`asked_with_rust_allocator_rule`]); one asked before it never is.
 const RUST_ALLOCATOR_RULE: &str = rust_allocator_rule!();
 
+/// How `src/logic.rs` uses a part of a [`CMEM_RS`] block that starts at a
+/// multiple of 64, as a literal for [`MEMORY_RULES`] and
+/// [`ALIGNED_BLOCK_FORM`] alike, so the two cannot drift apart.
+macro_rules! aligned_block_form {
+    () => {
+        "\
+let mut block = cmem::Block::new(len + 63, allocator)?;
+let at = block.bytes().as_ptr().align_offset(64);
+let part = &mut block.bytes_mut()[at..at + len];"
+    };
+}
+
+/// The lines the `[MEMORY]` section gives for memory that must start at a
+/// larger multiple than C's `malloc` promises (here 64): compiled and run in
+/// a `src/logic.rs` by harness-oracle's `tests/caller_functions.rs`.
+pub const ALIGNED_BLOCK_FORM: &str = aligned_block_form!();
+
 /// The fixed close of the `[MEMORY]` section, after the module's items.
 const MEMORY_RULES: &str = concat!(
     "\
@@ -702,8 +728,28 @@ cmem::release_text(&field, allocator) at that place.
 - Never list a block twice. Never list one the C side still holds afterwards (null the field \
 or unlink the item first, as the C does). Never list memory the C does not free (a string the \
 caller still owns).
-- Where the caller can replace the allocator, keep it as one cmem::Allocator for the whole \
-process, in a static behind std::sync::RwLock, never thread_local!.
+- Where the caller installs its own functions for the whole process, keep them as one \
+cmem::Allocator, in a static behind std::sync::RwLock, never thread_local!.
+- Where the caller hands an allocator over with each object, as functions that take an address of \
+its own as well (often named opaque: customAlloc(opaque, size), customFree(opaque, address)), \
+cmem does not serve that memory, whatever the lines above say: Allocator, Block, place and \
+Released have no such argument. Mirror the C's function types and the struct that holds them in \
+src/ffi.rs, keep that struct where the C keeps it, and call the two functions only in src/ffi.rs, \
+in small functions of its own, each time with the address that came with them. What cmem would \
+see to is then yours to write by hand as the C has it: the order in which the blocks are given \
+back, and, when a block cannot be had, which blocks go back and what the C then returns. Where \
+the caller gave no functions and the C falls back to malloc and free, that memory does go \
+through cmem, with Allocator::C.
+- cmem::Block and cmem::place take their block from C's malloc (or the caller's function), which \
+lines it up for C's basic types and promises no more. For a type that asks for more, such as \
+#[repr(align(64))], place gives None whenever the block happens not to be lined up, which reads \
+like no memory. Where the C lines a block up itself, or a type or an instruction needs it, take \
+the block larger (by as much as the C does, where the C does it) and use the part of it that \
+starts at the right address, here a multiple of 64:
+",
+    aligned_block_form!(),
+    "
+The block is what is given back or handed out, never the part.
 ",
     rust_allocator_rule!(),
     "

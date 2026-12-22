@@ -195,6 +195,43 @@ fn place_hands_a_value_to_the_c_side() {
     assert_eq!(given(), [address]);
 }
 
+/// `place` asks for no more than C's `malloc` does, so a type that must start
+/// at a multiple of 64 is refused on a block that does not, as if there were
+/// no memory, and the block goes back; the way the question gives instead
+/// works on the same block.
+#[test]
+fn place_gives_nothing_for_a_type_the_block_is_not_lined_up_for() {
+    let _one = start();
+    #[repr(align(64))]
+    struct Line([u8; 64]);
+    /// Room whose first multiple of 64 is known: blocks start 16 past it.
+    static ROOM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    unsafe extern "C" fn sixteen_past(size: usize) -> *mut c_void {
+        assert!(size <= 256);
+        let room = ROOM.load(std::sync::atomic::Ordering::Relaxed);
+        SEEN.lock().unwrap().taken.push((room + 16, size));
+        (room + 16) as *mut c_void
+    }
+    unsafe extern "C" fn keep(block: *mut c_void) {
+        SEEN.lock().unwrap().given.push(block as usize);
+    }
+    let room = Box::leak(Box::new([const { Line([0; 64]) }; 5]));
+    ROOM.store(
+        room.as_mut_ptr().expose_provenance(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let allocator = Allocator::new(Some(sixteen_past as AllocFn), Some(keep as FreeFn));
+    assert!(cmem::place(Line([1; 64]), allocator).is_none());
+    assert_eq!(given(), [taken()[0].0], "taken and given back");
+    assert_eq!(room[1].0, [0; 64], "nothing written");
+
+    let mut block = Block::new(100 + 63, allocator).expect("there is room");
+    let at = block.bytes().as_ptr().align_offset(64);
+    assert_eq!(at, 48);
+    let part = &mut block.bytes_mut()[at..at + 100];
+    assert_eq!(part.as_ptr() as usize % 64, 0);
+}
+
 #[test]
 fn a_c_string_is_read_and_overwritten_in_place() {
     let _one = start();

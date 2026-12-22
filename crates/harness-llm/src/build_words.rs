@@ -74,12 +74,14 @@ fn section(flags: &[String], compiler_target: Option<&str>) -> String {
         ));
     }
     out.push_str(if ndebug {
-        " NDEBUG is defined, so an assert() taken from <assert.h> checks nothing; an assert \
-         the C defines itself does what that definition says."
+        " Where the C or one of its headers defines assert itself in this build, only that \
+         definition counts: read it, it may check nothing. Every other assert() is that of \
+         <assert.h>, and checks nothing, because NDEBUG is defined."
     } else {
-        " NDEBUG is not defined, so an assert() taken from <assert.h> checks its condition and \
-         a failed one ends the run; an assert the C defines itself does what that definition \
-         says."
+        " Where the C or one of its headers defines assert itself in this build, only that \
+         definition counts: read it, it may check nothing. Every other assert() is that of \
+         <assert.h>, and checks its condition, a failed one ending the run, because NDEBUG is \
+         not defined."
     });
     out.push_str(
         " The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or \
@@ -181,9 +183,10 @@ mod tests {
                  the project's build, in this order: -DXXH_NAMESPACE=ZSTD_ -DDEBUGLEVEL=0 \
                  -DZSTD_MULTITHREAD -DZSTD_LEGACY_SUPPORT=0 -pthread. Read every #if and #ifdef \
                  of [C SOURCE] with them: a name set neither here, nor by the C itself, nor by \
-                 the compiler for the machine below is not defined. NDEBUG is not defined, so an \
-                 assert() taken from <assert.h> checks its condition and a failed one ends the \
-                 run; an assert the C defines itself does what that definition says. The \
+                 the compiler for the machine below is not defined. Where the C or one of its \
+                 headers defines assert itself in this build, only that definition counts: read \
+                 it, it may check nothing. Every other assert() is that of <assert.h>, and checks \
+                 its condition, a failed one ending the run, because NDEBUG is not defined. The \
                  optimisation level is the harness's own (mostly -O2; \
                  some checks build at -O0 or -O1): the build's -O3 is not used; every compile adds \
                  -ffp-contract=off (no fused multiply-add).\nThe checks run on one machine, and \
@@ -264,7 +267,7 @@ mod tests {
         assert!(sizes().ends_with("-endian byte order"), "{}", sizes());
         let on = section(&flags(&["-DNDEBUG"]), Some("x86_64-pc-linux-gnu"));
         assert!(
-            on.contains("NDEBUG is defined, so an assert() taken from <assert.h> checks nothing;"),
+            on.contains("is that of <assert.h>, and checks nothing, because NDEBUG is defined."),
             "{on}"
         );
         let off = section(&flags(&["-DNDEBUG=1", "-UNDEBUG"]), None);

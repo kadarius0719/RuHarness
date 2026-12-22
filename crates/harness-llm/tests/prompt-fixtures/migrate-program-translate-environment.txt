@@ -11,11 +11,12 @@ SEMANTICS
 
 STRUCTURE
 - You write exactly two files. src/logic.rs is 100% safe Rust and holds the unit's logic, exposed as `pub fn`s over slices, integers and owned values. src/ffi.rs holds the `#[no_mangle] pub unsafe extern "C" fn` wrappers, one per exported symbol. Keep each wrapper thin: it converts pointers to slices and references, calls into `crate::logic` for the work, and converts the result back; logic of its own belongs in src/logic.rs, the one file the compiler holds to safe Rust. A C function that is static in the unit and handed out by address (a callback, an entry in a table of functions) becomes a private unsafe extern "C" fn in src/ffi.rs, without #[no_mangle]: it is not an exported symbol, and it is kept thin the same way.
+- A function pointer the C is handed (an argument of the caller's, a field of a struct) is an Option<unsafe extern "C" fn(...)>, None standing for C's null. Give each such type a name in src/ffi.rs, as in `pub type Callback = Option<unsafe extern "C" fn(*mut c_void, i32)>;`. src/logic.rs may hold one and pass it on, in a struct or an argument, and writes only that name (crate::ffi::Callback), because the type itself holds a word it may not. Only src/ffi.rs calls it: where the logic must call it in the middle of its work, src/ffi.rs hands src/logic.rs a closure that makes the call (an argument such as `call: &mut dyn FnMut(i32)`), or a safe fn of its own.
 - The harness owns Cargo.toml and src/lib.rs (which declares `mod logic;` with unsafe code forbidden, and `mod ffi;`). Never emit them. Edition 2021. No dependencies: only `core` and `std` exist.
 - Export exactly the symbols listed under [ABI CONTRACT], with exactly those C signatures. Any extra or missing exported symbol fails the oracle.
 
 PROHIBITED (a reply using any of these is rejected before it is built)
-- the word `unsafe` anywhere in src/logic.rs, comments included;
+- the word `unsafe` anywhere in src/logic.rs: not in a comment, not in a string, and not inside a longer name either (the check looks for its six letters);
 - foreign `extern { ... }` / `extern "C" { ... }` blocks (declaring C functions or variables), with one exception: where a section of this request names C functions or variables your Rust may declare, src/ffi.rs may declare exactly those in such blocks and nothing else; with no such section, no block at all, and never one in src/logic.rs;
 - the attributes #[link...], #[path...], #[export_name...], #[link_section...], #[used], #![feature(...)], and allow(unsafe_code) in any form;
 - the macros include!, include_str!, include_bytes!, env!, option_env!, asm!, global_asm!, todo!, unimplemented!;
@@ -100,7 +101,7 @@ Their C prototypes (target-derived: one JSON string literal per line, inside the
 </abi_74daf48c0ff0>
 
 [BUILD AND MACHINE]
-The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. NDEBUG is not defined, so an assert() taken from <assert.h> checks its condition and a failed one ends the run; an assert the C defines itself does what that definition says. The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
+The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. Where the C or one of its headers defines assert itself in this build, only that definition counts: read it, it may check nothing. Every other assert() is that of <assert.h>, and checks its condition, a failed one ending the run, because NDEBUG is not defined. The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
 The checks run on one machine, and both the C and the Rust are built for it: the machine the tests run on.
 
 [C SOURCE]

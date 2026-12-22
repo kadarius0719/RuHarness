@@ -77,6 +77,12 @@ only external symbol.
 - A symbol listed under [ABI CONTRACT] that none of the unit's headers declares is declared in \
 the driver itself, once, with the signature given there: a plain declaration without static, \
 the one exception to the line above.
+- A type that a .c file of the unit defines and no header does may be written again in driver.c, \
+exactly as [C SOURCE] has it, with the types and constants it is made of. Do it for an object \
+that the driver makes, or whose fields it prints, because a function under [ABI CONTRACT] takes \
+that type. Never look inside an object the unit makes and hands out only for its own functions to \
+use: the Rust may lay that one out in another way. Every ban below holds inside such a type too; \
+one that cannot be written without a banned name or word (an attribute, uintptr_t) is not copied.
 - Call EVERY symbol listed under [ABI CONTRACT], many times, with deterministic inputs: fixed \
 input vectors and/or an in-file pseudo-random generator with a fixed seed (write your own, for \
 example xorshift). Cover edge cases (zero, one, negative, minimum and maximum values, empty and \
@@ -107,8 +113,8 @@ The headers' types, constants, macros and inline functions that use nothing of a
 are free to use.
 - So an argument that only another piece's function can make (a handle, a dictionary, a pool of \
 threads) cannot be made by calling it. Pass a null pointer where the unit accepts one, or fill the \
-struct field by field where the headers show all of it and [C SOURCE] shows what the unit reads \
-of it. Where neither is possible, leave that path out and test the others more: a planted bug \
+struct field by field where [C SOURCE] shows all of it (a header, or a .c file of the unit: see \
+above) and what the unit reads of it. Where neither is possible, leave that path out and test the others more: a planted bug \
 there will not be caught, and the driver need not catch them all.
 - From the C library use only the names on this list. It is the whole list the check holds the \
 driver to, and a name that is not on it is refused:
@@ -455,6 +461,12 @@ other blocks on them prints something else. Never make a call fail whose result 
 source does not check. Put C's own allocator back (the way the header says, or the unit's \
 source shows) before the cases that follow. The functions installed are the driver's own: the \
 rule that unit symbols are never passed as callbacks stays.
+- Where those functions take one argument more, an address the caller chooses and gets back at \
+each call (often named opaque), and are handed over with each object: run the same cases, and \
+hand over as that address a static variable of the driver's own, never a null pointer. In both \
+functions count how often the address that came back was that one and how often it was another, \
+and print the two counts after each such case, so that a copy of the unit that loses the address \
+or passes another prints something else.
 - Never print an address, and print nothing that depends on one.";
 
 /// The `[DRIVER MEMORY]` section of a unit with the memory grant, naming
@@ -2680,8 +2692,10 @@ return 0;\n}\n";
     }
 
     /// The prompt digest of `driver-generate.txt`'s request, as the plain unit asks it
-    /// since the contract says that it is held to what it prints with the memory
-    /// checker on (2026-12-22; before, from 2026-12-21, when it said what the driver
+    /// since the contract says that a type of the unit's own `.c` file may be written
+    /// again, and the build's words begin with an `assert` the C defines itself
+    /// (2026-12-22; before, the same day, when it said that the driver is held to
+    /// what it prints with the memory checker on: `blake3:e48e7c99…`; from 2026-12-21, when it said what the driver
     /// may name, that the error stream is compared and how to wait for threads:
     /// `blake3:03e5802d…`; before, from 2026-12-19,
     /// the build's words speaking of `<assert.h>`'s assert only: `blake3:51fc68f4…`; the
@@ -2691,7 +2705,7 @@ return 0;\n}\n";
     /// 2026-12-16, when the contract was sent once: `blake3:562e61b8…`; before,
     /// from 3e125c3: `blake3:c2c5890e…`).
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:e48e7c997845efd801da3668e479597ed9969746956bf7af9b1459397e660668";
+        "blake3:d542e7580bf2f980e486715d95f5612ae0a7ed0d1ac7c2fccbf3f72980b7691e";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]

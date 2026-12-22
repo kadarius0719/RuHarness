@@ -248,6 +248,54 @@ fn a_function_of_a_linked_piece_is_refused_by_name() {
     );
 }
 
+/// A type only the piece's `.c` file defines, written again in the test
+/// program: accepted, and the planted bugs in what the piece does with it are
+/// caught. The bans hold inside it, and so a type that needs a banned word is
+/// not to be copied.
+#[test]
+fn a_type_only_the_c_file_defines_may_be_written_again() {
+    let types = "enum edge { FLAT = 2, ROUND };\nstruct box { int width, height; enum edge edge; \
+                 union { char tag[4]; int number; } mark; struct box *next; };\n";
+    let c = format!(
+        "#include \"unit.h\"\n{types}int box_area(const struct box *b) {{\n  int n = 0;\n  \
+         for (; b; b = b->next) n += b->width * b->height + (b->edge == ROUND) + b->mark.number;\n  \
+         return n;\n}}\nvoid box_turn(struct box *b) {{ int w = b->width; b->width = b->height; \
+         b->height = w; }}\n"
+    );
+    let h = "struct box;\nint box_area(const struct box *b);\nvoid box_turn(struct box *b);\n";
+    let driver = |types: &str| {
+        format!(
+            "#include <stdio.h>\n#include \"unit.h\"\n{types}int main(void) {{\n  \
+             struct box last = {{ 3, 4, ROUND, {{ .number = 9 }}, NULL }};\n  \
+             struct box first = {{ 5, 7, FLAT, {{ .number = 1 }}, &last }};\n  \
+             for (int i = 0; i < 3; i++) {{\n    first.width += i;\n    box_turn(&first);\n    \
+             printf(\"%d %d %d %d\\n\", box_area(&first), box_area(&last), first.width, \
+             first.height);\n  }}\n  printf(\"%d\\n\", box_area(NULL));\n  return 0;\n}}\n"
+        )
+    };
+    let symbols = "\"box_area\", \"box_turn\"";
+    let (_tmp, v) = validated("contract-own-type", symbols, &c, h, &driver(types));
+    assert!(v.green, "{}", describe(&v.checks));
+    for (from, to, words) in [
+        (
+            "struct box *next; }",
+            "struct box *next; uintptr_t at; }",
+            "uintptr_t",
+        ),
+        (
+            "struct box *next; }",
+            "struct box *next; } __attribute__((packed))",
+            "__attribute__",
+        ),
+    ] {
+        let banned = types.replace(from, to);
+        assert_ne!(banned, types);
+        let (_tmp, v) = validated("contract-banned-type", symbols, &c, h, &driver(&banned));
+        let said = describe(&v.checks);
+        assert!(!v.green && said.contains(words), "{said}");
+    }
+}
+
 /// The contract's way to wait for a thread of the piece's: `_Atomic`
 /// integers shared with a function the piece calls back, and a loop.
 #[test]

@@ -2728,6 +2728,14 @@ mod tests {
 
     #[test]
     fn deny_scan_flags_unsafe_anywhere_in_logic_only() {
+        // In a string and inside a longer name too, as the question says.
+        for line in [
+            "pub fn said() -> &'static str { \"unsafe\" }\n",
+            "pub fn unsafely() {}\n",
+        ] {
+            let violations = deny_scan(&format!("{LOGIC}{line}"), FFI);
+            assert_eq!(violations.len(), 1, "{line}: {violations:?}");
+        }
         let logic = format!("{LOGIC}// this is not unsafe at all\n");
         let violations = deny_scan(&logic, FFI);
         assert_eq!(violations.len(), 1, "{violations:?}");
