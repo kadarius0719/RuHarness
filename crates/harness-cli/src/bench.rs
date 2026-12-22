@@ -441,10 +441,11 @@ pub fn driver_state(
     if !path.exists() {
         return Ok("missing".into());
     }
-    if !DriverValidation::load(&path)?.green {
+    let check = test_program_check(ctx, facts, unit)?;
+    let measured_first = (check.out_of_date.as_ref()).is_some_and(|l| l.measuring_clears());
+    if !DriverValidation::load(&path)?.green && !measured_first {
         return Ok("failed".into());
     }
-    let check = test_program_check(ctx, facts, unit)?;
     Ok(match check.state {
         TestProgramState::Ready if check.judges_no_new_rust().is_some() => "not-measured".into(),
         TestProgramState::Ready => "validated".into(),
