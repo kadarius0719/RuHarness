@@ -2547,7 +2547,8 @@ gave. One that gave something else is a result at once, said as that difference.
 nothing else: `driver-validation.json`, `driver-measure.json` and `found-to-vary.jsonl` stay as they
 are. When the note is there already, of the same files, the measure is the result it is: stored as
 any other, and a finding of varying goes on the list with `seen_twice`. A measure that passes moves
-the note to `withdrawn/`. A run ended by a signal, or that printed too much, is a result at once; so
+the note to `withdrawn/`, and with it the first time: a test program that hangs once in very many
+runs may never be seen to twice in a row, and counts (known and accepted, 2026-12-22). A run ended by a signal, or that printed too much, is a result at once; so
 is every run of a text a model has just handed over, and of a planted bug.
 
 ```json
