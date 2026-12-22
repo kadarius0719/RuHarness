@@ -96,8 +96,9 @@ the checker may then no longer see what zstd marks for it; they were asked and h
 On a copy of this run, with the switch set, one `harness run` measured the test programs of parts 1,
 2 and 4 again (24, 23 and 23 of 24 planted bugs), judged the three kept answers with no model, and
 accepted them. It then stopped, as it should, at part 3, which has no Rust yet. A re-check of the
-41 pieces then behind was all green, which makes 42 of 46 there. That is a trial on a copy, and it is
-not counted here.
+41 pieces then behind was all green, which makes 42 of 46 there. The same was done
+again on fresh copies with later versions of the tool, with the same end. These are trials on copies,
+and they are not counted here.
 
 **What proves the 39**
 
@@ -167,8 +168,11 @@ not counted here.
 - **One piece's Rust can differ from the C, and no check of this run has met it.** The clock piece
   (`u-timefn`) counts time from its own first call, so it can read a time of exactly 0, which the
   C never does. It was accepted on runs where that did not happen. On copies of this run it was
-  checked again six times: once it turned red for this, five times it passed. So the green it has
+  checked again nine times: once it turned red for this, eight times it passed. So the green it has
   here is partly luck. Judging such a piece on many runs is decided and not built.
+- **A test program that hangs once in very many runs could count as good.** A run that does not end
+  is first only noted, because a busy machine does that too. It is held against the test program
+  when it happens in two measures in a row.
 - **Speed was never measured,** neither of the program nor of what cutting a file costs: calls
   that stayed inside one file now cross from one part to another.
 - **One machine.** macOS on Apple silicon; nothing here was built on Linux.
