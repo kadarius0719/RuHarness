@@ -484,6 +484,11 @@ A verdict is bound to what was tested — digests, not timestamps:
   them atomically with the result. On green it also writes `oracle-last-green.json`
   and sets plan `status = "verified"`. On red it writes the red verdict, demotes
   `status` `verified → in-progress`, and leaves `oracle-last-green.json` intact.
+- **`"c_asked_first": true`** (since 2026-12-22, at the end of the record; absent, never `false`,
+  in an older one): this judge asks the C before it blames the Rust for a failure with the memory
+  checker on ("The builds with the memory checker", below), so such a failure is the Rust's. Every
+  verdict of a piece judged by a test program carries it, `attempt-verdict.json` too; the piece
+  holding `main` has no such checks and never does.
 - `verify` refuses to run (exit 1) when the unit's plan `source_hash` no longer
   matches the working tree — re-plan first.
 - Verdict files are authoritative over the plan `status` field; `harness state
@@ -1738,8 +1743,11 @@ spare bytes on each side of its working memory's blocks and marks them off-limit
 - **`[oracle] memory_checker_defines`**: a list of at most 32 entries, each `NAME` or
   `NAME=<whole number>` (a C identifier; the number decimal, with a sign if wanted, or `0x…`) of
   at most 200 characters. Anything else is refused when the file is read, with what is allowed:
-  no compiler option and no renaming of a function gets through it. The same name with two
-  values is refused. They are given as `-D` to every build made with the sanitizers (the C, the
+  no compiler option and no renaming of a function gets through it. Refused too, each with its
+  reason: `NDEBUG` (it would turn the C's own assertions off in these builds alone) and any name
+  that begins with an underscore (the compiler's and the C library's, the checker's own among
+  them). The same name with two values is refused. A name the project's C `#define`s itself, or
+  its flags give already, is taken, and `harness plan` says so in a line. They are given as `-D` to every build made with the sanitizers (the C, the
   test program, the pieces linked as C; for `sanitizers` and `sanitizers-rust`, at a test
   program's acceptance and at judging) and to no other build. `project accept` leaves the
   setting as it is; `--adopt` names it among what a project came with.
@@ -1759,18 +1767,35 @@ spare bytes on each side of its working memory's blocks and marks them off-limit
   `__sanitizer_`, `__SANITIZE_…__`, `__has_feature(address_sanitizer)` and its like,
   `#include <sanitizer/…>`, `ASAN_POISON_MEMORY_REGION` and its pair) and for names the project
   itself defines where the checker is on, and says once per target where they are, which pieces
-  read them, the switch the C seems to offer (a `!defined(NAME)` or `#ifndef NAME` around them),
-  the line to add and what it costs. Nothing is stored, and the setting is never written.
+  read such C, the switch the C seems to offer, the line to add and what it may cost. A switch is
+  a name asked not to be defined (`!defined(NAME)`) on the very `#if` line that asks for the
+  checker. When there is none, a name asked so by an `#if` around such a line is shown with that
+  line of C and no line to add: it may be something else, such as the name of a platform. Nothing
+  is stored, and the setting is never written.
 
 **When a check with the memory checker fails at judging**, and every other check passed, the C is
 asked before the Rust is blamed. Two answers are no verdict (`Error::NotJudged`: exit 1,
 `oracle-latest.json` untouched, no model asked):
 
 - the C side fails, or prints otherwise than in the plain build, and does not with every other
-  piece linked as its C too (one more build, made only then): another piece's Rust meets C that
-  does something else when it is checked;
-- it does with every piece as C: the test program prints what such a build changes, or it or the
-  C changed since it was accepted. The way on is `gen-driver <UNIT> --measure-again`.
+  piece linked as its C too (one more build, made only then): the Rust of another piece has a part
+  in it. **That piece is looked for**: each piece that run linked as Rust is linked alone as Rust,
+  every other one as its C, and run, in the plan's order (the C is compiled once for all of them);
+  no new one is started after 120 seconds, and how many were tried and how many not is said. Named
+  are the pieces whose Rust alone does it; when none does, that it takes several together, with all
+  that were linked. What may be behind it is said as far as it is known: when no C of the pieces in
+  that run names the checker, or every switch the plan offers is given already, that Rust probably
+  does something wrong with memory; when such C is there and a switch is not given, that both are
+  possible, with the line for the switch. The ways on are `verify <that piece>`, and a new try over
+  the one its Rust came from (`migrate … --from … --steer`);
+- it does with every piece as C: the test program prints what such a build changes, or something
+  changed since it was accepted, or it does not happen on every run. The way on is `gen-driver
+  <UNIT> --measure-again`; for a test program written by hand (no `driver-validation.json`), which
+  no command measures or replaces, to edit it.
+
+What `sanitizers-rust` says of the piece's own Rust in the same check is passed on with either,
+unless its words are about the test program; the refusal then no longer says that nothing is said
+against the Rust.
 
 Only when the C side is clean and prints the same is the failure the Rust's. A
 `use-after-poison` then reads `memory was used that the C itself marks as off-limits when it is
@@ -1778,14 +1803,23 @@ built with the memory checker (…); the C does that in <file> (line N)` when th
 C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-marked-by-the-c.txt`).
 
 **The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
-`attempts/<id>/not-judged.json`: `{"why": "<the words said>", "withdrawn"?: [{"request": "<key>",
-"turn": {…}}]}`. The next `migrate` judges the same answer again: from the traces for a hand-off,
-and for a live provider from the kept attempt's own traces (same provider and model; never with
-`--retry`). `withdrawn` is for a repair of the Rust that an earlier harness asked for after such
-a failure: when the attempt's `attempt-verdict.json` failed at these two checks alone and says
-the C alone failed or printed otherwise, and the question is unanswered, `migrate` moves it to
+`attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
+"response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}]}`. The next `migrate`
+judges the same answer again: from the traces for a hand-off, and for a live provider from the kept
+attempt's own traces (same provider and model). `--retry` asks for a new sample only once that
+answer is judged: while the newest sample is the one whose answer waits, it goes on with it (and
+`harness run`, which passes `--retry` as soon as a piece has a finished attempt, asks no model for
+it either). **Once the answer is judged, green or red**, the file moves to the attempt's
+`withdrawn/not-judged.json` (`not-judged-2.json`, … when there is one), and so does the file of any
+other attempt of the piece that waited with the same `answer` (the test program changed in
+between, so another attempt judged it); nothing reads it there.
+
+`withdrawn` is for a repair of the Rust that an earlier harness asked for after such a failure: when
+the attempt's `attempt-verdict.json` lacks `c_asked_first`, failed at these two checks alone and
+says the C alone failed or printed otherwise, and the question is unanswered, `migrate` moves it to
 `attempts/<id>/withdrawn/<key>.request.json`, takes the turn out of the record (it is kept in
-`withdrawn`), says so, and goes on. Nothing is deleted. `harness run` says the refusal whole,
+`withdrawn`), says so, and goes on. A question asked again after that stays. Nothing is deleted.
+`harness run` says the refusal whole,
 leaves the piece out as not moved and goes on with the next; the cockpit's next step for such a
 piece says that its Rust is kept, and for one whose test program is only to be measured again
 that this comes first and asks no model.
