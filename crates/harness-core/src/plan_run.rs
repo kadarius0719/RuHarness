@@ -489,6 +489,20 @@ pub fn pieces_now(
     plan: &Plan,
     facts: &Facts,
 ) -> Result<Vec<Piece>, Error> {
+    Ok(pieces_and_reports(ctx, ledger, plan, facts)?.0)
+}
+
+/// What [`status::unit_report`] says of each piece, by its id.
+pub type Reports = std::collections::BTreeMap<String, status::UnitReport>;
+
+/// [`pieces_now`] with the reports the pieces were read from, for whoever
+/// asks more of them: the reading is the dear part.
+pub fn pieces_and_reports(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    plan: &Plan,
+    facts: &Facts,
+) -> Result<(Vec<Piece>, Reports), Error> {
     let order = plan.execution_order()?;
     let lookup = deps::Lookup::new(plan);
     let features = crate::features::FeaturesNow::compute(
@@ -498,8 +512,11 @@ pub fn pieces_now(
     );
     let mut pieces = Vec::new();
     let mut starts = Vec::new();
+    let mut reports = Reports::new();
     for unit in order {
-        let piece = piece_now(ctx, ledger, facts, &lookup, unit, features.as_ref())?;
+        let r = status::unit_report_in(ctx, ledger, facts, &lookup, unit, features.as_ref())?;
+        let piece = piece_now(ctx, ledger, facts, &lookup, unit, &r)?;
+        reports.insert(unit.id.clone(), r);
         if piece.start.is_some() {
             starts.push(piece);
         } else {
@@ -507,7 +524,7 @@ pub fn pieces_now(
         }
     }
     pieces.extend(starts);
-    Ok(pieces)
+    Ok((pieces, reports))
 }
 
 /// One piece as the rule reads it (see [`pieces_now`]).
@@ -517,7 +534,7 @@ fn piece_now(
     facts: &Facts,
     lookup: &deps::Lookup<'_>,
     unit: &Unit,
-    features: Option<&crate::features::FeaturesNow>,
+    r: &status::UnitReport,
 ) -> Result<Piece, Error> {
     let plan = lookup.plan();
     let start = if unit.holds_main() {
@@ -528,7 +545,7 @@ fn piece_now(
     } else {
         None
     };
-    let now = now_of(ctx, ledger, facts, lookup, unit, features, start.as_ref())?;
+    let now = now_of(ctx, ledger, facts, lookup, unit, r, start.as_ref())?;
     Ok(Piece {
         id: unit.id.clone(),
         now,
@@ -545,12 +562,11 @@ fn now_of(
     facts: &Facts,
     lookup: &deps::Lookup<'_>,
     unit: &Unit,
-    features: Option<&crate::features::FeaturesNow>,
+    r: &status::UnitReport,
     start: Option<&Start>,
 ) -> Result<Now, Error> {
     let cmd = |c: &str| crate::runtime_view::command_line(c, ctx.tool.as_deref());
     let id = &unit.id;
-    let r = status::unit_report_in(ctx, ledger, facts, lookup, unit, features)?;
     let st = r.status.as_str();
     if st == "blocked" {
         return Ok(Now::SetAside);

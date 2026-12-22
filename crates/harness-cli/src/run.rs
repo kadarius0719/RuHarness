@@ -324,7 +324,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         args.provider.as_deref(),
         args.model.as_deref(),
     );
-    let pieces_now = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
+    // One reading of the pieces: what the run takes, and which in Rust are
+    // behind.
+    let (pieces_now, reports) = plan_run::pieces_and_reports(&ctx, &ledger, &plan, &facts)?;
+    let read_behind = || crate::behind::of(&ctx, &ledger, &facts, &plan, &reports);
     let rp = plan_run::plan_run(&pieces_now, Some(&asks));
     let n = rp.taken.len();
     let left_events = || {
@@ -362,7 +365,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         for line in left_out_lines(&ctx, &rp.left_out) {
             out(line);
         }
-        let behind = crate::behind::read(&args.target)?;
+        let behind = read_behind();
         if n == 0 {
             if behind.nothing_to_check() && rp.left_out.is_empty() {
                 out("run: every piece is in Rust and accepted".into());
@@ -375,7 +378,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         return Ok(0);
     }
     crate::require_sandbox(args.allow_unsandboxed, "harness run")?;
-    let behind = crate::behind::read(&args.target)?;
+    let behind = read_behind();
     if n == 0 {
         if rp.left_out.is_empty() {
             out(if behind.nothing_to_check() {
@@ -632,13 +635,11 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     end(&moved, &not_moved, None);
     // What comes next, from the records as the run leaves them.
     let (ctx, ledger, plan, facts) = read(&args.target)?;
-    let after = plan_run::plan_run(
-        &plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?,
-        Some(&asks),
-    );
+    let (pieces_now, reports) = plan_run::pieces_and_reports(&ctx, &ledger, &plan, &facts)?;
+    let after = plan_run::plan_run(&pieces_now, Some(&asks));
     // The pieces moved now may have changed what an earlier one was checked
     // with.
-    let behind = crate::behind::read(&args.target)?;
+    let behind = crate::behind::of(&ctx, &ledger, &facts, &plan, &reports);
     if after.taken.is_empty() && after.left_out.is_empty() {
         say_behind(ctx.tool.as_deref(), &behind);
         if !args.then_finish {

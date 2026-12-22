@@ -9,7 +9,7 @@ use crate::{
 use anyhow::Result;
 use harness_core::ledger::Ledger;
 use harness_core::status::{self, UnitReport};
-use harness_core::{hash, Error, Facts, TargetContext, Unit};
+use harness_core::{hash, Error, Facts, Plan, TargetContext, Unit};
 
 /// The pieces in Rust that ask for something, in the plan's order.
 #[derive(Default)]
@@ -96,39 +96,69 @@ pub(crate) fn read(target: &TargetArg) -> Result<Behind> {
     let ledger = Ledger::of(&ctx);
     let facts = crate::load_facts(&ctx, &ledger)?;
     pieces_where(target, |ledger, unit, report: &UnitReport| {
+        found.borrow_mut().take(&ctx, ledger, &facts, unit, report)
+    })?;
+    Ok(found.into_inner())
+}
+
+/// The same from `reports`, each piece's read a moment ago.
+pub(crate) fn of(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    plan: &Plan,
+    reports: &harness_core::plan_run::Reports,
+) -> Behind {
+    let mut found = Behind::default();
+    for unit in &plan.units {
+        if let Some(report) = reports.get(&unit.id) {
+            found.take(ctx, ledger, facts, unit, report);
+        }
+    }
+    found
+}
+
+impl Behind {
+    /// Add `unit` where it belongs, by its `report`; whether a re-check is
+    /// due.
+    fn take(
+        &mut self,
+        ctx: &TargetContext,
+        ledger: &Ledger,
+        facts: &Facts,
+        unit: &Unit,
+        report: &UnitReport,
+    ) -> bool {
         let due = status::needs_recheck(ledger, unit, report);
         let needs = report.needs_a_person(ctx.tool.as_deref());
         let in_rust = harness_core::allowed::in_rust(unit);
         if let Some(why) = report.test_program_unmeasured.as_ref().filter(|_| in_rust) {
-            let mut found = found.borrow_mut();
-            found.unmeasured.push((unit.id.clone(), why.words()));
+            self.unmeasured.push((unit.id.clone(), why.words()));
         }
         if !due && needs.is_empty() {
             return false;
         }
-        let mut found = found.borrow_mut();
         if in_rust
             && report.only_not_judged()
             && !status::needs_features_recheck(ledger, unit, report)
         {
-            found.not_judged.push(unit.id.clone());
+            self.not_judged.push(unit.id.clone());
         }
-        if let Some(stops) = allow::stops_a_check(&ctx, ledger, &facts, unit) {
+        if let Some(stops) = allow::stops_a_check(ctx, ledger, facts, unit) {
             let said = stops.for_its_test_program;
-            let more = beside(&ctx, &facts, unit, report, said, needs);
-            found.passed_over.push((unit.id.clone(), stops.why + &more));
+            let more = beside(ctx, facts, unit, report, said, needs);
+            self.passed_over.push((unit.id.clone(), stops.why + &more));
         } else if due {
-            found.due.push(Due {
+            self.due.push(Due {
                 unit: unit.id.clone(),
                 why: report.recheck_words(),
                 test_program: report.test_program_words(),
             });
         } else {
-            found.left.push((unit.id.clone(), needs.join("; ")));
+            self.left.push((unit.id.clone(), needs.join("; ")));
         }
         due
-    })?;
-    Ok(found.into_inner())
+    }
 }
 
 /// What a piece passed over waits for beside the reason given, so that this
