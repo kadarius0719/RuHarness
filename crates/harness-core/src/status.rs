@@ -295,8 +295,8 @@ pub struct UnitReport {
     /// piece.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_program_not_ended: Option<String>,
-    /// Its tries that nothing waits for and that never finished: a first
-    /// question nobody answered, once another try took its place
+    /// Its tries that nothing waits for and that never finished: one nobody
+    /// answered, once another try took its place
     /// ([`crate::waiting::left_of`]), and, while the piece is not in Rust, an
     /// answer nobody judged that a later try went past
     /// ([`crate::waiting::passed_over`]), with the command that judges it.
@@ -1338,7 +1338,10 @@ fn compute(
             .collect();
     let driver_records = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     let left = crate::waiting::left_of(ledger, &records, &driver_records);
+    // Of a try at the test program nothing is said here while it is in
+    // progress, nor once another one was accepted.
     let mut tries_left: Vec<TryLeft> = (left.iter())
+        .filter(|(w, left)| !w.is_driver() || *left == crate::waiting::Left::Replaced)
         .map(|(w, left)| TryLeft {
             attempt: w.record.id.clone(),
             words: left.words().to_string(),

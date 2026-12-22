@@ -88,7 +88,11 @@ fn a_unit_whose_try_waits_says_so_and_names_its_answer_file() {
         "migration/units/u-lib/attempts/{PROVENANCE}/attempt.json"
     ));
     edit(&rec.to_string_lossy(), &|s| {
-        s.replace("\"outcome\": \"green\"", "\"outcome\": \"in-progress\"")
+        // Asked after the try that was accepted once.
+        s.replace(
+            "\"outcome\": \"green\"",
+            "\"outcome\": \"in-progress\", \"step\": 2",
+        )
     });
     let traces = target.join("migration/units/u-lib/traces");
     std::fs::create_dir_all(&traces).unwrap();

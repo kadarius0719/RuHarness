@@ -59,16 +59,18 @@ pub struct WaitingTry {
     pub unjudged: bool,
 }
 
-/// What became of a try's first question that nobody answered, once another
-/// try for the same C took its place ([`left`]). Nothing waits for it any
-/// more; the question stays where it is.
+/// What became of a try that never finished, once another try for the same C
+/// took its place ([`left`]). Nothing waits for it any more; its files stay
+/// where they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Left {
     /// The same was asked again in other words. An answer to the older one
     /// would still be judged.
     Replaced,
-    /// Another try's result was accepted.
+    /// Another try's result was accepted, and nobody answered its question.
     Unanswered,
+    /// The same of a try that was cut short before it asked one.
+    Unfinished,
 }
 
 impl Left {
@@ -77,6 +79,7 @@ impl Left {
         match self {
             Left::Replaced => "replaced",
             Left::Unanswered => "left unanswered",
+            Left::Unfinished => "left unfinished",
         }
     }
 
@@ -90,30 +93,37 @@ impl Left {
                 "its question was left unanswered: another try was accepted, and nothing waits \
                  for it"
             }
+            Left::Unfinished => {
+                "it was left unfinished: another try was accepted, and nothing waits for it"
+            }
         }
     }
 }
 
-/// What became of the first question of `w`, a try with no turn, when nobody
-/// answered it and a try of `others` (its piece's) for the same C came after
-/// it, by the numbers both records hold ([`AttemptRecord::step`]): one that
-/// was accepted, or one asked for in the same way, by the same model, in
-/// other words. Of two from before those numbers were kept, only an accepted
-/// one is known to have taken its place, and not that of a question to
-/// change what is in use.
+/// What became of `w`, a try with no answer to judge, once a try of `others`
+/// (its piece's) for the same C came after it, by the numbers both records
+/// hold ([`AttemptRecord::step`]): one that was accepted, or, for a first
+/// question, one asked for in the same way, by the same model, in other
+/// words. Of two from before those numbers were kept, only an accepted one is
+/// known to have taken its place, and not that of a question to change what
+/// is in use.
 fn left<'a>(w: &WaitingTry, others: impl Iterator<Item = &'a AttemptRecord>) -> Option<Left> {
     let r = &w.record;
-    let key = (w.request.as_deref())
-        .filter(|key| r.turns.is_empty() && attempts::first_request_of(r, key))?;
+    if w.unjudged || w.not_judged.is_some() {
+        return None;
+    }
+    let of_its_question = attempts::sample_base(&r.id);
     let same_c = |o: &&AttemptRecord| {
-        attempts::sample_base(&o.id) != attempts::sample_base(&r.id)
+        let same_question = attempts::sample_base(&o.id) == of_its_question;
+        (!same_question || attempts::sample_of(&o.id) > attempts::sample_of(&r.id))
             && o.stage == r.stage
             && o.unit_source == r.unit_source
     };
     let changes_what_is_in_use = || {
         r.seeded_from.is_some()
-            || crate::traces::load_pending(&w.traces, key)
-                .is_ok_and(|asked| asked.user.contains(DRIVER_IN_USE_HEADER))
+            || (w.request.as_deref())
+                .and_then(|key| crate::traces::load_pending(&w.traces, key).ok())
+                .is_some_and(|asked| asked.user.contains(DRIVER_IN_USE_HEADER))
     };
     let asked_the_same_way = |o: &AttemptRecord| {
         (&o.provider, &o.model, &o.requester) == (&r.provider, &r.model, &r.requester)
@@ -124,14 +134,18 @@ fn left<'a>(w: &WaitingTry, others: impl Iterator<Item = &'a AttemptRecord>) -> 
         o.promoted && (o.step > r.step || r.step == 0 && !changes_what_is_in_use())
     };
     if others.iter().any(accepted) {
-        return Some(Left::Unanswered);
+        return Some(match w.request {
+            Some(_) => Left::Unanswered,
+            None => Left::Unfinished,
+        });
     }
-    (others.iter())
-        .any(|o| asked_the_same_way(o) && o.began > r.step)
+    let first_question = (w.request.as_deref())
+        .is_some_and(|key| r.turns.is_empty() && attempts::first_request_of(r, key));
+    (first_question && (others.iter()).any(|o| asked_the_same_way(o) && o.began > r.step))
         .then_some(Left::Replaced)
 }
 
-/// The tries of a piece whose question was left where it is ([`Left`]), by
+/// The tries of a piece that never finished and that nothing waits for ([`Left`]), by
 /// id, from its records of both stages.
 pub fn left_of(
     ledger: &Ledger,
@@ -1231,6 +1245,30 @@ mod tests {
         };
         assert_eq!(left(&old(None), &[]), one(&older, Left::Unanswered));
         assert_eq!(left(&old(Some("a-0")), &[]), []);
+        // Of an accepted piece, one that waited on a repair too, and one that
+        // was cut short before it asked; a repair is no question that another
+        // first one replaces.
+        let turn = attempts::Turn {
+            kind: "translate".into(),
+            result: "check".into(),
+            request_key: "00000003".into(),
+            response_hash: String::new(),
+            input_tokens: None,
+            output_tokens: None,
+        };
+        for (asks, then) in [(true, Left::Unanswered), (false, Left::Unfinished)] {
+            let mut both = old(None);
+            both[0].turns.push(turn.clone());
+            if !asks {
+                let own = traces.join("00000001.request.json");
+                std::fs::remove_file(own).unwrap();
+                std::fs::remove_file(traces.join("00000002.request.json")).unwrap();
+            }
+            assert_eq!(left(&both, &[]), one(&older, then));
+            let mut both = with(&|_| ());
+            both[0].turns.push(turn.clone());
+            assert_eq!(left(&both, &[]), []);
+        }
         let _ = std::fs::remove_dir_all(&t);
     }
 

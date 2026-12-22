@@ -1925,15 +1925,17 @@ answer to the question for a stronger test program too when it would put the ord
 today; the other way round it does not, so that an answer that was to be a first test program
 never takes the place of the one in use.
 
-**A first question nobody answered** (2026-12-22) stays where it is when its words change, and an
-answer to it is still judged. It no longer counts as waiting, in any reading, once another try for
-the same C was asked for in the same way after it (by the same provider and model, with the same
-requester and note), nor once another try for that C was accepted since. Of two records without a
-`step` only an accepted one is known to have taken its place, and not that of a question to change
-what is in use. `state status` then says `replaced` or `left unanswered` in place of `in-progress`,
-and a line for the try: `its question was replaced by a newer one; an answer to it would still be
-judged`, or `its question was left unanswered: another try was accepted, and nothing waits for it`;
-`run --list` says it for a piece that is not in Rust, and the cockpit on the try. The `unit` event
+**A question nobody answered** (2026-12-22) stays where it is when another try takes its place. It no
+longer counts as waiting, in any reading, once another try for that C was accepted since; and a
+first question whose words changed does not either once another try for the same C was asked for in
+the same way after it (by the same provider and model, with the same requester and note): an answer
+to it is still judged. Of two records without a `step` only an accepted one is known to have taken
+its place, and not that of a question to change what is in use. `state status` then says `left
+unanswered` or `replaced` in place of `in-progress` (`left unfinished` for a try cut short before it
+asked), and a line for the try: `its question was replaced by a newer one; an answer to it would
+still be judged`, or `its question was left unanswered: another try was accepted, and nothing waits
+for it`; `run --list` says it for a piece that is not in Rust, and the cockpit on the try. A try at
+the test program is named only when it was replaced. The `unit` event
 carries them as `tries_left [{attempt, words}]`.
 
 `withdrawn` is for a repair of the Rust that an earlier harness asked for after such a failure: when
