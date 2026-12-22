@@ -1363,6 +1363,22 @@ pub struct DriverValidation {
     pub mutation: Option<MutationStats>,
 }
 
+/// Where the test program of `unit` is, as the plan or the ledger names it,
+/// when a person wrote it: one the harness wrote has its record beside it.
+/// `None` for the harness's own, and when there is none.
+pub fn written_by_hand(ledger: &crate::ledger::Ledger, unit: &crate::Unit) -> Option<String> {
+    let place = ledger.driver_path(&unit.id);
+    let shown = |path: &Path| {
+        let path = path.strip_prefix(ledger.root()).unwrap_or(path);
+        path.display().to_string()
+    };
+    match unit.oracle_param_str("driver") {
+        Some(configured) if ledger.root().join(configured) != place => Some(configured.to_string()),
+        _ => (place.exists() && !ledger.driver_validation_path(&unit.id).exists())
+            .then(|| shown(&place)),
+    }
+}
+
 impl DriverValidation {
     /// Build a record; `green` is derived (non-empty, all passed).
     pub fn new(

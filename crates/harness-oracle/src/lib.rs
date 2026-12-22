@@ -101,6 +101,7 @@ mod layouts;
 mod left;
 mod link_failure;
 mod objsyms;
+mod other_pieces;
 mod out_folder;
 mod own_headers;
 mod perf;
@@ -1720,52 +1721,44 @@ impl CAbiDifferential {
             watch.check("sanitizers");
             watch.part("ask the C before blaming the Rust");
             let plain_end = sanitizers_rust::End::of(&c_run);
-            let seen = (checks.iter())
-                .find(|c| c.name == "sanitizers")
-                .map(|check| checked_build::Seen {
-                    check,
-                    checked: &c_san_end,
-                    plain: &plain_end,
-                });
+            let named = |name: &str| checks.iter().find(|c| c.name == name);
+            let seen = named("sanitizers").map(|check| checked_build::Seen {
+                check,
+                checked: &c_san_end,
+                plain: &plain_end,
+                with_the_rust: named(harness_core::verdict::SANITIZERS_RUST_CHECK),
+            });
             let builds = checked_build::Builds {
                 confined: &confined,
                 plain: &drv_c,
                 checked: &san_bin,
                 signals: prep.base.signals,
             };
-            let every_piece_as_c = || {
-                if !(dep_inputs.iter())
-                    .any(|i| i.dependency.kind == harness_core::deps::DependencyKind::Rust)
-                {
-                    return Ok(None);
-                }
-                let (others, _) = validate::original_c_deps(target, root, &facts, unit, &runner)?;
-                let mut inputs = vec![driver.clone()];
-                inputs.extend(replace_paths.iter().cloned());
-                inputs.extend(deps::link_paths(&others));
-                let bin = build.join("drv_c_san_all");
-                if let Err(words) = cc_outcome_of(&bin, &inputs, &san_flags)? {
-                    let check = Check {
-                        name: "sanitizers".into(),
-                        passed: false,
-                        detail: format!("sanitizer build failed: {words}"),
-                    };
-                    return Ok(Some((check, sanitizers_rust::End::Failed, bin)));
-                }
-                let (check, run) = sanitizer_check(&runner, &confined, &bin, &repeats)?;
-                Ok(Some((check, sanitizers_rust::End::of(&run), bin)))
+            let as_c =
+                || validate::original_c_deps(target, root, &facts, unit, &runner).map(|(c, _)| c);
+            let others = other_pieces::Relinked {
+                runner: &runner,
+                confined: &confined,
+                base: &prep.base,
+                repeats: &repeats,
+                driver: &driver,
+                driver_args: &driver_args,
+                own_c: &replace_paths,
+                as_they_stand: &dep_inputs,
+                as_c: &as_c,
+                cflags: &san_flags,
+                build,
+                kept: Default::default(),
             };
-            if let Some(seen) = seen {
-                if let Some(refusal) = checked_build::not_the_rust(
-                    target,
-                    &facts,
-                    unit,
-                    &seen,
-                    &builds,
-                    &every_piece_as_c,
-                )? {
-                    return Err(refusal);
+            let refusal = match &seen {
+                Some(seen) => {
+                    checked_build::not_the_rust(target, &facts, unit, seen, &builds, &others)?
                 }
+                None => None,
+            };
+            others.done()?;
+            if let Some(refusal) = refusal {
+                return Err(refusal);
             }
             // The Rust's then. Where it used memory the C marks for the
             // checker itself, the check says so.
@@ -2119,16 +2112,37 @@ pub(crate) fn build_driver(
     out: &Path,
     inputs: &[PathBuf],
 ) -> Result<Result<(), String>, Error> {
+    let how = perf::build::How {
+        prebuilt: &|_| None,
+        workers: pool::build_workers(),
+        objects_after: perf::build::AfterLink::Remove,
+    };
+    let built = build_driver_with(compile, base, driver, driver_args, out, inputs, &how)?;
+    Ok(built.map(|_| ()))
+}
+
+/// [`build_driver`] with its objects got as `how` says; one per C file of
+/// `inputs`, in their order, then [`stdout_by_line`]'s.
+pub(crate) fn build_driver_with(
+    compile: &perf::build::Compile<'_>,
+    base: &Base,
+    driver: &Path,
+    driver_args: &FileArgs,
+    out: &Path,
+    inputs: &[PathBuf],
+    how: &perf::build::How<'_>,
+) -> Result<Result<Vec<perf::build::Hashed>, String>, Error> {
     let by_line = stdout_by_line::write_into(&perf::build::object_folder(out)?, base.signals)?;
     let mut all = inputs.to_vec();
     all.push(by_line.clone());
-    perf::build::build_program(compile, base, &[], out, &all, &|c| {
+    let args_of = |c: &Path| {
         if c == driver || c == by_line {
             Ok(driver_args.clone())
         } else {
             base.file_args(c)
         }
-    })
+    };
+    perf::build::build_program_with(compile, base, &[], out, &all, &args_of, how)
 }
 
 /// The first of `c_files` that is not a regular file — a FIFO or a folder
@@ -3091,6 +3105,51 @@ mod tests {
             check_screen_line(&check("symbol-set", false, "missing f"), None),
             "[FAIL] symbol-set — missing f"
         );
+    }
+
+    /// The memory checker's switch is on the compiler's lines of the builds
+    /// with the checker, and on no other's.
+    #[test]
+    fn the_checkers_switch_is_on_no_other_compiler_line() {
+        let tmp = crate::testutil::TempDir::new("checker-switch");
+        let root = tmp.path();
+        let c = root.join("src/a.c");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        write_file(&c, b"int a(void) { return 1; }\n").unwrap();
+        let config = toml::from_str(
+            "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n[oracle]\n\
+             allowlist = [\"cc\"]\nmemory_checker_defines = [\"NO_MARKS\", \"DEPTH=2\"]\n",
+        )
+        .unwrap();
+        let target = TargetContext::folder_form(root.to_path_buf(), config);
+        let base = Base::resolve(&target, "t", &["cc"]).unwrap();
+        let line = |args: &FileArgs, cflags: &[String]| {
+            let inputs = [c.clone()];
+            cc_argv(&CcInvocation {
+                args,
+                cflags,
+                quiet: true,
+                out: Path::new("out"),
+                inputs: &inputs,
+                libs: &[],
+            })
+            .unwrap()
+            .join(" ")
+        };
+        let level = ["-O0".to_string()];
+        for args in [base.file_args(&c).unwrap(), base.link_file_args()] {
+            for plain in [line(&args, &[]), line(&args, &level)] {
+                assert!(
+                    !plain.contains("-DNO_MARKS") && !plain.contains("-DDEPTH"),
+                    "{plain}"
+                );
+            }
+            let checked = line(&args, &base.sanitizer_flags());
+            assert!(
+                checked.contains("-fsanitize=") && checked.contains(" -DDEPTH=2 -DNO_MARKS "),
+                "{checked}"
+            );
+        }
     }
 
     /// Fix check O3: without the sandbox a candidate run can rewrite the

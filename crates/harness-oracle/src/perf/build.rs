@@ -414,7 +414,7 @@ fn split_staticlibs(inputs: Vec<PathBuf>) -> Result<(Vec<PathBuf>, Vec<String>),
 }
 
 /// A C source the build compiles to an object first.
-fn is_c_source(p: &Path) -> bool {
+pub(crate) fn is_c_source(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()) == Some("c")
 }
 

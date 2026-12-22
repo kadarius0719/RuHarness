@@ -635,6 +635,21 @@ impl Piece {
         {
             return Ok(());
         }
+        // One a person wrote: `gen-driver` never replaces it, so it is no
+        // way out.
+        let unit = self.plan.unit(unit_id)?;
+        if let Some(path) = harness_core::driver::written_by_hand(&self.ledger, unit) {
+            let judges = match harness_core::deps::accepted_crate(&self.ledger, unit) {
+                Some(_) => crate::hint(&self.ctx, &format!("verify {unit_id}")),
+                None => crate::model_hint(&self.ctx, &format!("migrate {unit_id}")),
+            };
+            bail!(
+                "`{unit_id}`'s test program was written by hand ({}), and the harness keeps no \
+                 record of its own for one: there is nothing to measure again. The judge takes it \
+                 as it is: edit it there, and `{judges}` judges the piece's Rust by it",
+                harness_core::text::safe_line(&path)
+            );
+        }
         bail!(no_test_program_to_measure(
             unit_id,
             &crate::model_hint(&self.ctx, &format!("gen-driver {unit_id}"))

@@ -62,10 +62,15 @@ fn has(said: &str, words: &[&str]) {
     }
 }
 
+/// The last lines hold every other build to not being given the switch: a
+/// build without the checker that is does not compile.
 const PAD_H: &str = "#ifndef PAD_H\n#define PAD_H\n\
-#if defined(__has_feature) && !defined(WORK_NO_SPARE_BYTES)\n\
-#  if __has_feature(address_sanitizer)\n#    define PAD 64\n#  endif\n#endif\n\
-#ifndef PAD\n#  define PAD 0\n#endif\n#endif\n";
+#if defined(__has_feature)\n#  if __has_feature(address_sanitizer)\n\
+#    define PAD_CHECKED 1\n#  endif\n#endif\n\
+#if defined(PAD_CHECKED) && !defined(WORK_NO_SPARE_BYTES)\n#  define PAD 64\n#else\n\
+#  define PAD 0\n#endif\n\
+#if defined(WORK_NO_SPARE_BYTES) && !defined(PAD_CHECKED)\n\
+#  error \"a build without the memory checker was given its switch\"\n#endif\n#endif\n";
 
 const AREA_C: &str = "#include \"pad.h\"\n#include \"work.h\"\n\
 int area_need(int n) {\n  int need = n * 8;\n  if (n > 5) need += n - 5;\n\
@@ -250,13 +255,13 @@ fn the_plan_says_where_the_c_names_the_checker_and_which_switch_it_offers() {
             "plan: this C names the memory checker the judge builds it with, itself or through a \
              name of its own for it, so it may do \
              something else in that build",
-            "src/pad.h (lines 4 and 8)",
-            "read by 2 pieces: u-area and u-store",
-            "it seems to offer a switch against that: WORK_NO_SPARE_BYTES (src/pad.h line 3)",
+            "src/pad.h (lines 4, 8 and 13)",
+            "the C there that seems to do more than ask is read by 2 pieces: u-area and u-store",
+            "it seems to offer a switch against that: WORK_NO_SPARE_BYTES (src/pad.h line 8)",
             "add this line under [oracle] in harness.toml: memory_checker_defines = \
              [\"WORK_NO_SPARE_BYTES\"]",
-            "what that costs: the checker no longer sees what the C marked for it itself. The \
-             harness never sets it: it is yours to decide",
+            "what that may cost: the checker may no longer see what the C marks for it itself, so \
+             a fault there may go unseen. The harness never sets it: it is yours to decide",
         ],
     );
     assert_eq!(
@@ -280,6 +285,24 @@ fn the_plan_says_where_the_c_names_the_checker_and_which_switch_it_offers() {
             &["memory_checker_defines holds `", "no compiler option"],
         );
     }
+    set(root, "memory_checker_defines = [\"NDEBUG\"]\n");
+    let r = harness(root, &["plan", "--target", "."]);
+    assert_ne!(r.code, 0, "{}", r.said);
+    has(
+        &r.said,
+        &["turns the C's own assertions off", "leave it out"],
+    );
+    // A name the project's C defines itself is taken, and said.
+    set(root, "memory_checker_defines = [\"PAD=8\"]\n");
+    let r = harness(root, &["plan", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "plan: PAD, given to the builds with the memory checker, is a name the project's C \
+           defines itself (src/pad.h line 9)",
+        ],
+    );
 }
 
 #[test]
@@ -307,16 +330,46 @@ fn a_test_program_that_prints_what_the_checked_build_changes_is_refused() {
         ],
     );
 
-    // The switch set, the first answer passes as it is, with no model.
-    std::fs::write(
-        unit_dir(root, "u-area").join("driver.c"),
-        AREA_PRINTS_THE_SIZE,
-    )
-    .unwrap();
+    // The switch set, the first answer passes as it is, with no model: the
+    // question for its repair is still there, and nobody answered it.
     set(root, SETTING);
-    let r = ask(root, &["gen-driver", "u-area", "--retry"]);
-    let (first, _) = question(&traces);
-    assert_eq!(first, repair, "{}", r.said);
+    let r = ask(root, &["gen-driver", "u-area"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert_eq!(unanswered(&traces), [repair]);
+    assert_eq!(
+        std::fs::read_to_string(unit_dir(root, "u-area").join("driver.c")).unwrap(),
+        AREA_PRINTS_THE_SIZE
+    );
+    // Without it again, the same record says that it no longer counts.
+    set(root, "");
+    let r = ask(root, &["migrate", "u-area"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &["harness gen-driver u-area --measure-again"]);
+}
+
+/// A test program a person wrote is no try of the harness's: the commands
+/// that measure or write one say so, and none names another that refuses.
+#[test]
+fn a_test_program_written_by_hand_is_the_persons_to_edit() {
+    let (tmp, _) = project("cli-checker-by-hand");
+    let root = tmp.path();
+    common::write(
+        &unit_dir(root, "u-area").join("driver.c"),
+        AREA_PRINTS_THE_SIZE,
+    );
+    let r = harness(
+        root,
+        &["gen-driver", "u-area", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "test program was written by hand (migration/units/u-area/driver.c)",
+            "edit it there, and `harness migrate u-area",
+        ],
+    );
+    assert!(!r.said.contains("gen-driver u-area"), "{}", r.said);
 }
 
 #[test]
@@ -347,7 +400,7 @@ fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
         &r.said,
         &[
             "so no Rust can be judged by it, and its earlier record no longer counts",
-            "it seems to offer a switch against that: add memory_checker_defines = \
+            "it seems to offer a switch against that: have memory_checker_defines = \
              [\"WORK_NO_SPARE_BYTES\"]",
         ],
     );
@@ -435,9 +488,12 @@ fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be()
         &[
             "u-store's Rust was not judged, and nothing is said against it",
             "heap-buffer-overflow",
-            "the cause is the Rust of another piece meeting C that does something else when it \
-             is built with the memory checker; no model can repair that",
-            "add memory_checker_defines = [\"WORK_NO_SPARE_BYTES\"]",
+            "The only one linked as Rust is u-area.",
+            "Two things can be behind it. The C names the checker (src/store.c (lines",
+            "or u-area's Rust does something wrong with memory",
+            "`harness verify u-area` checks it by itself",
+            "harness migrate u-area --from ",
+            "have memory_checker_defines = [\"WORK_NO_SPARE_BYTES\"]",
             "This Rust is kept as it was answered",
         ],
     );
@@ -457,6 +513,7 @@ fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be()
         json["turns"].as_array().unwrap().len()
     };
     assert_eq!(turns(), 0, "the answer is no failed turn");
+    assert!(!r.said.contains("no model can"), "{}", r.said);
 
     // As an earlier harness left it: a failed turn, and a repair of the
     // Rust that waits for an answer.
@@ -523,4 +580,20 @@ fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be()
     assert_eq!(r.code, 0, "{}", r.said);
     has(&r.said, &["promoted and verified"]);
     assert_eq!(unanswered(&traces), Vec::<PathBuf>::new());
+    // The program itself, built with both pieces' Rust and with the setting
+    // in place: given the switch, its C would not compile ([`PAD_H`]).
+    set(
+        root,
+        &format!("{SETTING}\n[oracle.whole_program]\nargs = [\"-c\"]\n"),
+    );
+    let outside = TempDir::new("cli-checker-built");
+    let to = outside.path().join("built");
+    let r = harness(
+        root,
+        &["build", "--target", ".", "--to", to.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 0, "{}", r.said);
+    // Judged: what was said while it could not be is put away.
+    assert!(!tries[0].join("not-judged.json").exists());
+    assert!(tries[0].join("withdrawn/not-judged.json").exists());
 }

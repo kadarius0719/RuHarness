@@ -202,10 +202,26 @@ fn traces(t: &Path) -> Vec<String> {
 #[test]
 fn a_piece_without_a_recorded_test_program_is_refused_with_the_way_out() {
     let t = case("none");
+    let target = t.to_str().unwrap();
+    // A test program with no record beside it counts as one written by hand:
+    // `gen-driver` would not replace it, so it is not what is offered.
     std::fs::remove_file(t.join("migration/units/u-lib/driver-validation.json")).unwrap();
     let r = measure_again(&t);
     assert_ne!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
-    let target = t.to_str().unwrap();
+    assert!(
+        r.stderr.contains(
+            "`u-lib`'s test program was written by hand (migration/units/u-lib/driver.c)"
+        ) && r.stderr.contains(&format!(
+            "edit it there, and `harness verify u-lib --target {target}` judges the piece's Rust \
+             by it"
+        )) && !r.stderr.contains("gen-driver u-lib"),
+        "{}",
+        r.stderr
+    );
+    // None at all: one is asked for.
+    std::fs::remove_file(t.join("migration/units/u-lib/driver.c")).unwrap();
+    let r = measure_again(&t);
+    assert_ne!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
         r.stderr.contains(&format!(
             "`u-lib` has no test program the harness wrote and recorded, so there is nothing to \

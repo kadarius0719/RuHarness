@@ -464,6 +464,8 @@ fn a_difference_the_pieces_own_c_makes_under_the_checker_is_the_test_programs() 
         )
         .replace("return p[0];", "return p[0] + OWN_GUARD;");
     assert!(unit_c.contains("p[0] + OWN_GUARD"));
+    // Written by hand, the test program is the person's to edit: no command
+    // of the harness's measures it again, or writes another.
     let words = not_judged("cmem-own-guard", FFI_RS, &[("src/mem/unit.c", &unit_c)]);
     assert!(
         words.starts_with("u-mem's Rust was not judged, and nothing is said against it")
@@ -471,7 +473,51 @@ fn a_difference_the_pieces_own_c_makes_under_the_checker_is_the_test_programs() 
                 "stdout at line 2, after \"hello\"\nplain: \"peek 104\"\nwith the memory \
                  checker: \"peek 168\""
             )
-            && words.contains("the test program is what must change"),
+            && words.contains(
+                "the test program is what must change. It was written by hand \
+                 (migration/units/u-mem/driver.c), so it is yours to edit: take out what it \
+                 prints that such a build changes"
+            )
+            && !words.contains("gen-driver"),
+        "{words}"
+    );
+    // The harness's own has its record beside it, and is measured again.
+    let own = [("src/mem/unit.c", unit_c.as_str()), RECORDED];
+    let words = not_judged("cmem-own-guard-recorded", FFI_RS, &own);
+    assert!(
+        words.contains("what must change: run `harness gen-driver u-mem --measure-again`")
+            && !words.contains("by hand"),
+        "{words}"
+    );
+}
+
+/// What says that the harness wrote the test program.
+const RECORDED: (&str, &str) = ("migration/units/u-mem/driver-validation.json", "{}\n");
+
+/// A test program that fails with the C alone: what is said does not claim
+/// that a file changed, and one written by hand is sent to no command.
+#[test]
+fn a_test_program_that_fails_with_the_c_alone_is_said_to() {
+    let driver = DRIVER_C.replace(
+        "printf(\"done",
+        "char* c = malloc(8);\n  volatile int nine = 9;\n  c[nine] = 1;\n  free(c);\n  \
+         printf(\"done",
+    );
+    assert_ne!(driver, DRIVER_C);
+    let file = ("migration/units/u-mem/driver.c", driver.as_str());
+    let words = not_judged("cmem-c-fails", FFI_RS, &[file]);
+    assert!(
+        words.contains("fails with every piece as C, so with no Rust at all")
+            && words.contains("written by hand (migration/units/u-mem/driver.c), so it is yours")
+            && !words.contains("gen-driver"),
+        "{words}"
+    );
+    let words = not_judged("cmem-c-fails-recorded", FFI_RS, &[file, RECORDED]);
+    assert!(
+        words.contains(
+            "It did not when it was accepted: something changed since, or it does not happen on \
+             every run. Run `harness gen-driver u-mem --measure-again`."
+        ),
         "{words}"
     );
 }
