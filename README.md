@@ -136,7 +136,7 @@ On zstd (150 C files; the `zstd` program is about 45,000 lines) 39 of its 46 pie
 
 [What has been run, and what never was](docs/STATUS.md) keeps the honest count: every program tried, how far it got, and what the numbers do not say.
 
-It is young. The programs it has finished whole are small command-line tools. zstd showed what it cannot move yet (C that changes under a memory checker, signals, the environment), and it is built to say so rather than guess.
+It is young. The programs it has finished whole are small command-line tools. zstd showed what it cannot move yet (C that changes under a memory checker) and what it moves only once you say yes (signals, the environment: not yet done on a real program), and it is built to say so rather than guess.
 
 </details>
 
