@@ -288,7 +288,10 @@ fn a_file_over_the_limit_is_cut_into_pieces_and_the_plan_says_so() {
         "{question}"
     );
     assert!(
-        question.contains("The other parts read those types too, so an object of such a type is"),
+        question.contains(
+            "The other parts may read those types too, so any object of such a type that leaves \
+             this part's functions, or is handed to them, is laid out as the C has it"
+        ),
         "{question}"
     );
     // The original's text is not shown beside it.

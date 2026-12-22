@@ -903,9 +903,10 @@ pub fn words(ctx: &TargetContext, unit: &Unit) -> Option<String> {
         "This file is part {} of {} of a larger file, `{}`, that the harness cut into parts, each \
          moved on its own. A function that stands here with a prototype and no body lives in \
          another part, or in another file of the program; the types, macros and declarations \
-         before this part's functions are those of the whole file. The other parts read those \
-         types too, so an object of such a type is laid out as the C has it, in the Rust of this \
-         part as well, and a test program may fill it and print its fields.",
+         before this part's functions are those of the whole file. The other parts may read those \
+         types too, so any object of such a type that leaves this part's functions, or is handed \
+         to them, is laid out as the C has it, in the Rust of this part as well, and a test \
+         program may fill it and print its fields.",
         part.number,
         part.of,
         crate::text::safe_line(&part.original)

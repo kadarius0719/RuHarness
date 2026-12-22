@@ -728,11 +728,11 @@ cmem::release_text(&field, allocator) at that place.
 - Never list a block twice. Never list one the C side still holds afterwards (null the field \
 or unlink the item first, as the C does). Never list memory the C does not free (a string the \
 caller still owns).
-- Where the caller installs its own functions for the whole process, and they take what malloc and \
-free take and no more, keep them as one cmem::Allocator, in a static behind std::sync::RwLock, \
+- Where the caller installs its own functions for the whole process, and the two that take and \
+give back a block take what malloc and free take and no more, keep them as one cmem::Allocator, in a static behind std::sync::RwLock, \
 never thread_local!.
-- Where the functions of the caller's allocator do not take exactly what malloc and free take (an \
-address of the caller's as well, often named opaque: customAlloc(opaque, size), \
+- Where the functions of the caller's allocator that take and give back a block do not take \
+exactly what malloc and free take (an address of the caller's as well, often named opaque: customAlloc(opaque, size), \
 customFree(opaque, address); a count and a size; a file and a line for each call; anything else), \
 however they are installed, for the whole process or handed over with each object, cmem does not \
 serve that memory, whatever the lines above say: Allocator, Block, place and Released call them \
