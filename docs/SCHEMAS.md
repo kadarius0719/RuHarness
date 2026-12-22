@@ -1762,8 +1762,9 @@ spare bytes on each side of its working memory's blocks and marks them off-limit
   takes such pieces; one line after the units names them with the command. A test program's
   record without the first entry, or made under other switches, does not count for a piece that
   is not in Rust (`test-program=out-of-date(…)`), and `gen-driver <UNIT> --measure-again` makes
-  it again; for a piece whose Rust is in use it goes on counting. `run`, the cockpit and the
-  chat's `harness_gen_driver` measure it before any model is asked for a new one. Such a measure
+  it again; for a piece whose Rust is in use it goes on counting. For a piece
+  still C, `run`, the cockpit's plan run and the chat's `harness_gen_driver` make that measure
+  themselves, and ask a model for a new one only when it did not pass. Such a measure
   that ends red because the C prints something else with the checker on says so in the reason,
   with the switch the C offers and its line, and counts only for the switches it was made with:
   once they change, it is measured again.
@@ -1852,7 +1853,14 @@ Two things follow, and are meant: while a kept answer waits, `--retry` buys no f
 try whose result an older harness recorded as varying keeps that verdict, without
 `c_asked_first`, so its question can be taken back once and is asked again after a full judging.
 
+**Only for its own C** (2026-12-22): a kept answer counts while the attempt's `unit_source` is the
+piece's C as it is now. Once that changed, no command or screen says that it waits, the next
+`migrate` asks anew, and how that ends is what is shown; the attempt stays where it is, and
+`harness drop-try` sets it aside.
+
 `harness run` says the refusal whole, leaves the piece out as not moved and goes on with the next.
+Run again, it measures the piece's test program first when that is due (a switch was set), then
+judges the answer.
 After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
 are, never that the set-up may be at fault: they do not count towards the three that stop it for
 that. `run --list` and `state status` say that the answer is kept, and the command that judges it
@@ -2433,9 +2441,13 @@ plan gives today (each named: `the pieces it is linked with changed since it was
 u-b`), or when it rests on what no longer stands (below). `state status` then adds
 `test-program=out-of-date(<why>; <what to do>)` with the command that clears it: `gen-driver
 <unit> --measure-again` (no model), or `--promote` when the test program itself must change.
-`migrate` refuses with the same words. `harness run` goes on to a new test program for a piece
-still C; it leaves out a piece in Rust, or one with a green try waiting, as needing attention.
-Nothing is said while the C changed since the plan: that comes first.
+`migrate` refuses with the same words. What comes first is one answer too
+(`Leaning::comes_first`), and of a piece still C `harness run` does it: `--measure-again` when
+that may be enough, else a new test program; it leaves the piece out as needing attention only
+when what helps is the person's to do (a switch its C offers), or when a green try waits that a
+new test program would throw away. A piece in Rust it leaves out. When the new test program is the
+one in place, byte for byte, its new check is recorded in place of the one that did not count
+(`gen-driver`, with or without `--promote`). Nothing is said while the C changed since the plan: that comes first.
 
 **A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The
 bugs a record left out are the ones in its `ruled_out` lists (the main draw's and each
@@ -2449,9 +2461,9 @@ cockpit read it as out of date, `bench` as `stale`, and `state status` adds
 (line 243 in f: the number 21 made 22); <what to do>)` (the report's `test_program_leaning`:
 `why`, `way_out`, `not_passed_since`; omitted otherwise). What to do: `--measure-again`, or,
 when `driver-measure.json` holds a red measure of the same inputs (`not_passed_since`), a
-stronger test program. `harness run` asks for that one itself for a piece still C; it leaves the
-piece out as needing attention first when its Rust is accepted, when a green try waits, or while
-only a measure is missing. Ruled out again, the record counts again with no new measure: the
+stronger test program. For a piece still C `harness run` makes the measure itself, or asks for
+that stronger one; it leaves the piece out as needing attention first when its Rust is accepted,
+or when a green try waits and only a stronger one would do. Ruled out again, the record counts again with no new measure: the
 same bugs of the same C are left out, so a measure would find the same. A record that left no
 bug out never reads the decisions.
 **A record that planted nothing** (2026-12-21) is held to the same question: with `sites` 0 and
@@ -5845,7 +5857,8 @@ harness run [--target … | --tool …] [--provider <name>] [--model <model>] [-
 ```
 
 Moves every piece the plan can move now, one after another, by calling the commands that exist:
-for each, its test program when it needs one (`gen-driver`, with `--promote` when the one in
+for each, its test program when it needs one (`gen-driver --measure-again` when measuring the one
+in place may be enough, which asks no model; else `gen-driver`, with `--promote` when the one in
 place is out of date and `--retry` when a finished try of it exists), then its Rust (`migrate`,
 which judges it, checks it again in place and accepts it when green; `--retry` when a finished
 try exists). `--provider` and `--model` are given to every step, as the cockpit gives them; the
@@ -5864,6 +5877,13 @@ again, and left for later (`run-result` `left-for-later`) unless every other pie
 "Failing" is the judge's no at the last check: of accepted Rust at a re-check, or of the newest
 Rust try made for today's C and test program — a run leaves such a piece out (trying again is
 the person's call, with `migrate <UNIT> --retry`); the cockpit's run tries it again.
+
+**A test program measured again** (2026-12-22) is a step of the run's own. After it the piece is
+read again, and the run does what it needs then: its Rust, where a kept answer is judged and no
+model asked. When a try of it waits for the person (one that passed, or one the judge said no
+to), it is `left-for-later` with that reason. A measure that does not pass leaves the piece not
+moved, as a new test program that does not, and the next run asks for a new one. A question
+about a test program that counts today holds nothing up: the piece goes on to its Rust.
 
 Each piece left out is named with its reason, one line each (`run: left out: <UNIT> — <why>`):
 stays C; set aside; another harness command is working on it; cannot move (the plan's own
@@ -5903,7 +5923,9 @@ done: at its start with nothing to move (`run: every piece is in Rust — nothin
 on the program as it stands: `harness verify --behind` checks it`, then `run:   u-mix — its test
 program was replaced since it was last checked`. One that needs something else first is left
 out, with its own `run: left out:` line. While a piece is behind, the end names that command in place of the export:
-`run: re-check first, then the program can be written: …`.
+`run: re-check first, then the program can be written: …`. While the newest check of a piece ended
+with no verdict (and nothing else is missing), the run writes no program either, and its last
+line says that `harness export` does, and says so of those pieces on the screen and in the README.
 
 **Exit.** 0 when every piece taken is in Rust and accepted (or nothing was taken), and the check
 and the export, when they ran, agreed; 10 at the end when a piece was not moved, or the check or
@@ -5918,7 +5940,7 @@ The words are the cockpit's (piece, test program, the Rust, accepted). Durations
 
 | `k` | fields |
 |---|---|
-| `run-piece` | `unit`, `index` (1-based), `of`, `step` (`test-program` / `rust`: its first step) — a piece's turn begins |
+| `run-piece` | `unit`, `index` (1-based), `of`, `step` (`test-program` / `rust`: its first step; a test program measured again is `test-program`) — a piece's turn begins |
 | `run-result` | `unit`, `result` (`moved` / `not-moved` / `left-for-later`), `why` (not when moved), `seconds` — a piece's turn ended |
 | `run-end` | `moved` and `not_moved` (unit ids), `left_out [{unit, why}]`, `stopped` (`waiting` / `locked` / `stale` / `provider` / `interrupted` / `not-moved-in-a-row` / `not-judged-in-a-row`; absent at the end), `seconds` |
 
