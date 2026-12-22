@@ -4083,7 +4083,7 @@ impl App {
                 ),
             ]
             .into_iter()
-            .chain(w.map(|w| dropped_turns_words(w)))
+            .chain(w.map(dropped_turns_words))
             .collect(),
         )
     }
