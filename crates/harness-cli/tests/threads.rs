@@ -1120,6 +1120,61 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
 }
 
+/// The piece's list holds an accepted Rust and its repair, which was green
+/// too: one command goes on from the first to a repair of the second, and
+/// asks one question, with `--retry` as without it.
+#[test]
+fn rust_on_the_list_and_its_repair_are_repaired_with_one_question() {
+    for retry in [false, true] {
+        let tmp = with_a_test_program(&format!("cli-threads-rust-chain-{retry}"));
+        let root = tmp.path();
+        let unit = root.join("migration/units/u-work");
+        let traces = unit.join("traces");
+        let r = rust_given(root);
+        assert_eq!(r.code, 0, "{}", r.said);
+        let inputs = harness_core::Verdict::load(&unit.join("oracle-latest.json"))
+            .unwrap()
+            .inputs
+            .judged_by();
+        let mended = LOGIC.replace("/// The sum", "/// The very sum");
+        let list = |texts: &[&str]| {
+            let lines: String = (texts.iter())
+                .map(|logic| {
+                    let line = serde_json::json!({
+                        "files": harness_core::rust_varied::files_digest(logic, FFI),
+                        "inputs": inputs,
+                        "check": "differential-driver",
+                        "detail": format!("{RUST_VARIES}1 of 20 runs did not match the C"),
+                        "on": "2026-12-22",
+                    });
+                    format!("{line}\n")
+                })
+                .collect();
+            std::fs::write(unit.join("rust-found-to-vary.jsonl"), lines).unwrap();
+        };
+        list(&[LOGIC]);
+        let r = ask(root, &["migrate", "u-work"]);
+        assert!(r.said.contains("awaiting response"), "{}", r.said);
+        answer_rust(&question(&traces).0, &mended);
+        let r = ask(root, &["migrate", "u-work"]);
+        assert_eq!(r.code, 0, "{}", r.said);
+
+        list(&[LOGIC, &mended]);
+        let mut command = vec!["migrate", "u-work"];
+        command.extend(retry.then_some("--retry"));
+        let r = ask(root, &command);
+        // `question` finds one, so one was asked.
+        let (_, user) = question(&traces);
+        assert!(
+            r.said.contains("awaiting response")
+                && r.said.contains("so a repair is asked for")
+                && user.contains("The very sum"),
+            "{}\n{user}",
+            r.said
+        );
+    }
+}
+
 /// A text a model hands over that does not end is the model's to mend: a
 /// result at once.
 #[test]

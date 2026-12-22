@@ -7977,6 +7977,36 @@ int add(int a, int b) { return a + b; }\n";
         );
     }
 
+    /// The C itself was cut off while a connected model's answer was judged:
+    /// the answer was paid for, and the same command judges it again, with no
+    /// new question, as it does with a hand-off's.
+    #[test]
+    fn an_answer_the_c_was_cut_off_under_is_judged_again() {
+        let c_cut_off = verdict(&[(
+            "differential-driver",
+            false,
+            &format!(
+                "{}1 of 9 runs differed from the others. The first difference: most runs exited \
+                 0, one run timed out (timed out after 9s)",
+                harness_core::verdict::TEST_VARIES_LEAD_IN
+            ),
+        )]);
+        let fx = fixture("c-cut-off-live");
+        let (provider, asked) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![c_cut_off.clone()]);
+        let err = run_with(&fx, &provider, &judge, 0, &[]).unwrap_err();
+        assert!(err.to_string().contains("judges it again"), "{err}");
+        let done = run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert_eq!(asked.borrow().len(), 1, "asked again");
+
+        let (fx, external) = answered_once("c-cut-off-handed-off");
+        let run = |verdict| run_with(&fx, &external, &oracle(vec![verdict]), 0, &[]);
+        assert!(run(c_cut_off).is_err());
+        assert_eq!(run(green()).unwrap().record.outcome, "green");
+        assert!(unanswered_keys(&fx.traces).is_empty());
+    }
+
     /// The entry of what varied is there, and holds for the inputs it is of:
     /// a replay under the same ones reproduces on a lucky day, and under
     /// others the turn is judged anew, so passing is a divergence.
