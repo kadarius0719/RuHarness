@@ -132,12 +132,18 @@ pub(crate) struct Probe {
     /// placed in.
     inline_only: BTreeSet<(String, String)>,
     gcc: bool,
+    /// The renamed functions of each part of a cut file, by the part's path
+    /// ([`ProbeOptions::renamed`]).
+    renamed: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Probe {
-    pub(crate) fn new(gcc: bool) -> Probe {
+    pub(crate) fn new(gcc: bool, target: &harness_core::TargetContext) -> Probe {
         Probe {
             gcc,
+            renamed: harness_core::cut::parts(target)
+                .map(|p| (p.part.path.clone(), p.renamed.clone()))
+                .collect(),
             ..Probe::default()
         }
     }
@@ -217,6 +223,7 @@ impl Probe {
                     skip: &skip,
                     gcc: self.gcc,
                     end_tokens,
+                    renamed: self.renamed.get(rel),
                 },
             )?;
             for (id, rule) in &probed.unwatched {

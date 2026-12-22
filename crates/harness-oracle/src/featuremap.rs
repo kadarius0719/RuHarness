@@ -205,7 +205,7 @@ fn map_inner(
     });
     let index = PairIndex::from_facts(facts);
     let mirror = build.join("mirror");
-    let mut probe = Probe::new(gcc);
+    let mut probe = Probe::new(gcc, target);
     let times = write_mirror(target, &base, facts, &index, &mirror, &mut probe)?;
     // What the scratch copy holds, in the refusals below.
     let copied_what = match base.source_dir() {

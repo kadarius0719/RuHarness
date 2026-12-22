@@ -216,8 +216,17 @@ fn a_file_over_the_limit_is_cut_into_pieces_and_the_plan_says_so() {
     }
     // Each function has one body in the parts, and one part has it.
     let parts: Vec<String> = (1..=3).map(|n| read(&part(root, n))).collect();
-    for name in ["count_calls(void)", "static int step", "fold(int a, int b)"] {
-        assert!(parts.iter().any(|p| p.contains(name)) || name.starts_with("static"));
+    for head in [
+        "int count_calls(void)",
+        "int step(int n)",
+        "int sum_bytes(const unsigned char *p, int n)",
+        "int fold(int a, int b)",
+        "int longest_run(const unsigned char *p, int n)",
+        "int mixed(const unsigned char *p, int n)",
+    ] {
+        let body = format!("{head}\n{{");
+        let bodies: usize = parts.iter().map(|p| p.matches(&body).count()).sum();
+        assert_eq!(bodies, 1, "{head}");
     }
 
     // The pieces: each records its file, and a call to a part that moves
@@ -548,4 +557,402 @@ fn the_file_holding_the_start_is_never_cut() {
     let said = line(&said, "and stays one piece");
     assert!(said.ends_with("it holds the program's start"), "{said}");
     assert_eq!(ids(root), ["u-big"]);
+}
+
+/// A record that cannot be used stops every command with the way out, and
+/// the way out works: the parts someone worked on are made again as they
+/// were, and nothing is planned when they cannot be.
+#[test]
+fn a_lost_record_brings_the_same_parts_back_or_stops_the_plan() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-lost");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    let units = ids(root);
+    let parts: Vec<String> = (1..=3).map(|n| read(&part(root, n))).collect();
+    common::write(
+        &root.join("migration/units/u-big-2/driver.c"),
+        "int main(void) { return 0; }\n",
+    );
+
+    let cuts = root.join("migration/cut");
+    common::write(&cuts.join("cuts.json"), "{ not a record");
+    for args in [&["plan"][..], &["state", "status"], &["scan"]] {
+        let refused = harness_in(root, &[args, &["--target", "."]].concat());
+        assert_ne!(refused.code, 0);
+        assert!(
+            refused
+                .stderr
+                .contains("the record of the C files cut into parts cannot be used")
+                && refused
+                    .stderr
+                    .contains("move that folder away, then run `harness scan`"),
+            "{args:?}: {}",
+            refused.stderr
+        );
+    }
+
+    // The way out, with the limit raised since: the work decides, not it.
+    let away = root.join("kept-cut");
+    std::fs::rename(&cuts, &away).unwrap();
+    settings(root, "cut_files_above_bytes = 0\ncut_part_bytes = 5_000\n");
+    ok(root, &["scan", "--target", "."]);
+    line(&plan(root), "cut into 3 parts");
+    assert_eq!(ids(root), units);
+    let again: Vec<String> = (1..=3).map(|n| read(&part(root, n))).collect();
+    assert_eq!(again, parts);
+    assert_eq!(
+        read(&root.join("migration/units/u-big-2/driver.c")).len(),
+        29
+    );
+
+    // The file changed too: the same parts cannot be made, and the plan is
+    // left as it is.
+    std::fs::rename(&cuts, root.join("kept-cut-2")).unwrap();
+    common::write(
+        &root.join("src/big.c"),
+        &big("int old(a) int a; { return a; }\n"),
+    );
+    ok(root, &["scan", "--target", "."]);
+    let was = read(&root.join("migration/plan.toml"));
+    let refused = harness_in(root, &["plan", "--target", "."]);
+    assert_ne!(refused.code, 0);
+    assert!(
+        refused
+            .stderr
+            .contains("the record of how src/big.c was cut into parts is gone")
+            && refused
+                .stderr
+                .contains("Put that folder back as it was; nothing was planned"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(read(&root.join("migration/plan.toml")), was);
+}
+
+/// A private name another file of the program has too: the parts give the
+/// function the built name, and the plan, the calls and the question know it
+/// by that one, never as the other file's.
+#[test]
+fn a_private_name_that_is_taken_reaches_the_plan_under_its_built_name() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-renamed");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    let listed = "  { path = \"src/main.c\", include_dirs = [\"include\"] },\n";
+    let toml = read(&root.join("harness.toml")).replace(
+        listed,
+        &format!(
+            "{listed}{}{}",
+            listed.replace("main.c", "other.c"),
+            listed.replace("main.c", "user.c")
+        ),
+    );
+    common::write(&root.join("harness.toml"), &toml);
+    common::write(
+        &root.join("src/other.c"),
+        "int calls;\nint step(int n)\n{\n    return n - calls;\n}\n",
+    );
+    common::write(
+        &root.join("src/user.c"),
+        "int step(int n);\nint user(int n)\n{\n    return step(n) + 2;\n}\n",
+    );
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    line(&plan(root), "cut into 3 parts");
+
+    let held = load(root);
+    let holder = |name: &str| -> Vec<&str> {
+        held.units
+            .iter()
+            .filter(|u| u.symbols.iter().chain(&u.variables).any(|s| s == name))
+            .map(|u| u.id.as_str())
+            .collect()
+    };
+    assert_eq!(holder("step"), ["u-other"]);
+    assert_eq!(holder("calls"), ["u-other"]);
+    assert_eq!(holder("big__step"), ["u-big-1"]);
+    assert_eq!(holder("big__calls"), ["u-big-1"]);
+    let first = held.unit("u-big-1").unwrap();
+    assert!(
+        first.interface.iter().any(|l| l == "int big__step(int n)")
+            || first
+                .interface
+                .iter()
+                .any(|l| l.contains("big__step(int n)")),
+        "{:?}",
+        first.interface
+    );
+    // Each caller depends on the one it calls.
+    assert_eq!(held.unit("u-user").unwrap().depends_on, ["u-other"]);
+    let caller = held.unit("u-big-2").unwrap();
+    assert!(!caller.depends_on.iter().any(|d| d == "u-other"));
+    assert!(
+        caller
+            .depends_on
+            .iter()
+            .chain(&caller.needs)
+            .any(|d| d == "u-big-1"),
+        "{caller:?}"
+    );
+
+    let asked = harness_in(
+        root,
+        &[
+            "gen-driver",
+            "u-big-1",
+            "--target",
+            ".",
+            "--provider",
+            "external",
+            "--model",
+            "fixture-model",
+        ],
+    );
+    assert!(
+        asked.stderr.contains("awaiting response"),
+        "{}",
+        asked.stderr
+    );
+    let question = question(root, "u-big-1");
+    assert!(
+        question.contains("`calls` is `big__calls`, `step` is `big__step`"),
+        "{question}"
+    );
+    // A test program that calls it by its built name is measured.
+    let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+    let driver = root.join("migration/units/u-big-1/attempts/driver.c");
+    common::write(
+        &driver,
+        "#include <stdio.h>\n#include \"tool.h\"\nint big__step(int n);\n\
+         int main(void)\n{\n    \
+         for (int n = 0; n < 300; n++) printf(\"%d %d\\n\", big__step(n), count_calls());\n    \
+         return 0;\n}\n",
+    );
+    let measured =
+        harness_oracle::validate_driver(&ctx, first, &driver).expect("the part is measured");
+    let failed: Vec<_> = measured.checks.iter().filter(|c| !c.passed).collect();
+    assert!(measured.green, "{failed:#?}");
+
+    // One that never looks at what it gives back is refused, the missed bugs
+    // under the name the plan has: a bug in a function the piece does not
+    // answer for would be let through.
+    let weak = read(&driver).replace(
+        "big__step(n), count_calls()",
+        "big__step(n) > -1000, count_calls() > -9",
+    );
+    common::write(&driver, &weak);
+    let measured =
+        harness_oracle::validate_driver(&ctx, first, &driver).expect("the part is measured");
+    assert!(!measured.green);
+    let checks = format!("{:#?}", measured.checks);
+    let missed = measured.mutation.expect(&checks).survivors;
+    assert!(
+        !missed.is_empty() && missed.iter().all(|m| m.function != "step"),
+        "{missed:?}"
+    );
+    assert!(
+        missed.iter().any(|m| m.function == "big__step"),
+        "{missed:?}"
+    );
+
+    // What each feature runs is known by that name too.
+    common::write(
+        &root.join("migration/features/features.toml"),
+        "schema_version = 1\n\n[[feature]]\nid = \"sum\"\nname = \"Add up\"\n\n\
+         [[scenario]]\nfeature = \"sum\"\nid = \"plain\"\nargs = [\"{input}\"]\n\
+         input = \"sample:text\"\n",
+    );
+    ok(root, &["features", "map", "--target", "."]);
+    let map = read(&root.join("migration/features/map.json"));
+    assert!(
+        map.contains("\"big__step\"") && !map.contains("\"step\","),
+        "{map}"
+    );
+}
+
+/// What `--cut-again` is told when there is nothing to cut.
+#[test]
+fn asking_for_a_new_cut_is_always_answered() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-asked");
+    let root = tmp.path();
+    lay_out(root, "cut_files_above_bytes = 200_000\n");
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    let again = |root: &Path| ok(root, &["plan", "--target", ".", "--cut-again", "src/big.c"]);
+    let said = again(root);
+    let said = line(&said, "src/big.c is not cut");
+    assert!(
+        said.contains("only a file above 200,000 is") && said.contains("cut_files_above_bytes"),
+        "{said}"
+    );
+    settings(root, "cut_files_above_bytes = 0\n");
+    line(&again(root), "means that no file is");
+
+    // A piece somebody only set aside was not worked on.
+    settings(root, CUT);
+    let path = root.join("migration/plan.toml");
+    let text = read(&path);
+    common::write(
+        &path,
+        &text.replacen("status = \"pending\"", "status = \"blocked\"", 1),
+    );
+    assert!(
+        read(&path).contains("id = \"u-big\"\nstatus = \"blocked\""),
+        "{text}"
+    );
+    let said = plan(root);
+    let said = line(&said, "and stays one piece");
+    assert!(
+        said.ends_with(
+            "u-big is set aside in the plan (`blocked`); make it `pending` in plan.toml to have \
+             its file cut"
+        ),
+        "{said}"
+    );
+}
+
+/// The program with a third file, `src/top.c`, whose one function calls two
+/// of the large file's, and a Rust for it verified here with the large file
+/// whole and in C.
+fn with_a_verified_caller(root: &Path) {
+    lay_out(root, "cut_files_above_bytes = 0\n");
+    let listed = "  { path = \"src/main.c\", include_dirs = [\"include\"] },\n";
+    let toml = read(&root.join("harness.toml")).replace(
+        listed,
+        &format!("{listed}{}", listed.replace("main.c", "top.c")),
+    );
+    common::write(&root.join("harness.toml"), &toml);
+    let header = read(&root.join("include/tool.h"));
+    common::write(
+        &root.join("include/tool.h"),
+        &format!("{header}int top(const unsigned char *p, int n);\n"),
+    );
+    common::write(
+        &root.join("src/top.c"),
+        "#include \"tool.h\"\nint top(const unsigned char *p, int n)\n{\n    \
+         return sum_bytes(p, n) + longest_run(p, n);\n}\n",
+    );
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    assert_eq!(ids(root), ["u-big", "u-main", "u-top"]);
+    let unit = root.join("migration/units/u-top");
+    common::write(
+        &unit.join("driver.c"),
+        "#include <stdio.h>\n#include \"tool.h\"\nint main(void)\n{\n    \
+         unsigned char text[200];\n    \
+         for (int i = 0; i < 200; i++) text[i] = (unsigned char)(i / 3);\n    \
+         for (int n = 0; n <= 200; n++) printf(\"%d\\n\", top(text, n));\n    return 0;\n}\n",
+    );
+    common::write(
+        &unit.join("top_rs/Cargo.toml"),
+        "[package]\nname = \"top_rs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [lib]\ncrate-type = [\"staticlib\"]\n\n[workspace]\n\n[profile.release]\npanic = \
+         \"abort\"\n",
+    );
+    common::write(&unit.join("top_rs/src/lib.rs"), TOP_RS);
+    let path = root.join("migration/plan.toml");
+    // `u-top` is the plan's last block.
+    let text = read(&path);
+    common::write(
+        &path,
+        &format!(
+            "{text}\n[unit.oracle]\nkind = \"c-abi-differential\"\n\
+             driver = \"migration/units/u-top/driver.c\"\nrust_crate = \"top_rs\"\n\
+             replaces = [\"src/top.c\"]\n"
+        ),
+    );
+    ok(root, &["verify", "u-top", "--target", "."]);
+}
+
+const TOP_RS: &str = "extern \"C\" {\n    fn sum_bytes(p: *const u8, n: i32) -> i32;\n    \
+    fn longest_run(p: *const u8, n: i32) -> i32;\n}\n\n\
+    /// # Safety\n/// `p` points at `n` bytes.\n#[no_mangle]\n\
+    pub unsafe extern \"C\" fn top(p: *const u8, n: i32) -> i32 {\n    \
+    sum_bytes(p, n).wrapping_add(longest_run(p, n))\n}\n";
+
+/// The words of `unit`'s line of `state status`, after its verdict's colour.
+fn verdict_of(root: &Path, unit: &str) -> String {
+    let status = ok(root, &["state", "status", "--target", "."]);
+    let said = line(&status, &format!("status: {unit} ["));
+    said.split("verdict=").nth(1).expect(said).to_string()
+}
+
+/// What a test-program check of `u-top` recorded with the large file whole
+/// (`recorded`) reads as current today: the one rule of its five readers.
+fn a_test_check_stands(root: &Path, recorded: &[harness_core::deps::Dependency]) -> bool {
+    let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+    let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
+    let unit = load(root).unit("u-top").unwrap().clone();
+    harness_core::deps::as_recorded_or_none(
+        &ctx,
+        &facts,
+        &unit,
+        harness_core::deps::Stand::OriginalC,
+        recorded,
+    )
+    .as_deref()
+        == Some(recorded)
+}
+
+/// A verdict made with the file whole stands for its parts only as long as
+/// the file is the one it was made with: an edit puts the caller out of date,
+/// before the next plan and after it, and a re-check clears it.
+#[test]
+fn an_edit_of_a_cut_file_puts_what_was_judged_with_it_out_of_date() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-caller");
+    let root = tmp.path();
+    with_a_verified_caller(root);
+    assert_eq!(verdict_of(root, "u-top"), "green (fresh)");
+    let recorded = {
+        let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
+        let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
+        let unit = load(root).unit("u-top").unwrap().clone();
+        let stand = harness_core::deps::Stand::OriginalC;
+        harness_core::deps::now_or_none(&ctx, &facts, &unit, stand).expect("what it calls")
+    };
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+
+    // The cut alone changes nothing for it.
+    let toml = read(&root.join("harness.toml"));
+    common::write(
+        &root.join("harness.toml"),
+        &toml.replace("cut_files_above_bytes = 0\n", CUT),
+    );
+    line(
+        &plan(root),
+        "unit u-big: replaced by u-big-1, u-big-2, u-big-3",
+    );
+    assert_eq!(verdict_of(root, "u-top"), "green (fresh)");
+    assert!(a_test_check_stands(root, &recorded));
+
+    // A comment is enough: the C it was judged with is no more.
+    let was = read(&root.join("src/big.c"));
+    common::write(&root.join("src/big.c"), &format!("{was}/* later */\n"));
+    let stale = "green (out of date: a piece it is checked with changed";
+    let before = verdict_of(root, "u-top");
+    assert!(before.starts_with(stale), "before the next plan: {before}");
+    assert!(!a_test_check_stands(root, &recorded));
+    line(
+        &plan(root),
+        "src/big.c changed and is cut again, into 3 parts",
+    );
+    let after = verdict_of(root, "u-top");
+    assert!(after.starts_with(stale), "after the next plan: {after}");
+    assert!(!a_test_check_stands(root, &recorded));
+
+    // `verify --behind` takes it, and the check made with the parts counts.
+    let again = ok(root, &["verify", "--behind", "--target", "."]);
+    line(&again, "u-top GREEN");
+    assert_eq!(verdict_of(root, "u-top"), "green (fresh)");
 }

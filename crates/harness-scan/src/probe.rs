@@ -19,6 +19,10 @@ pub struct ProbeOptions<'a> {
     /// The listing copy: each noted body also carries `__ruharness_end_N`
     /// before its closing `}` (§3.2) — never compiled.
     pub end_tokens: bool,
+    /// The functions the file's first lines give another name, with that
+    /// name, which is the one the facts hold (a part of a cut file whose
+    /// private name is taken, `harness_core::cut::PartOf::renamed`).
+    pub renamed: Option<&'a std::collections::BTreeMap<String, String>>,
 }
 
 /// One note the probe placed.
@@ -74,6 +78,13 @@ pub fn probe_source(
         .ok_or_else(|| Error::parse(rel_path, "tree-sitter parse failed"))?;
     let mut defs: Vec<FnDef> = Vec::new();
     collect_functions(tree.root_node(), source, rel_path, &mut defs);
+    if let Some(renamed) = options.renamed {
+        for def in defs.iter_mut().filter(|d| !d.is_static) {
+            if let Some(name) = renamed.get(&def.name) {
+                def.name = name.clone();
+            }
+        }
+    }
     // The scan decides some functions are file-private project-wide (a
     // specifier macro every definition spells as `static`,
     // docs/HEADER-FUNCTIONS-DESIGN.md §2), which one file's parse cannot

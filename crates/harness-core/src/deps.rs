@@ -125,6 +125,9 @@ pub struct Lookup<'p> {
     linked: std::cell::RefCell<std::collections::HashMap<String, Option<PathBuf>>>,
     /// [`c_digest`] by unit id.
     c_digests: std::cell::RefCell<std::collections::HashMap<String, String>>,
+    /// Whether each cut file is still the one its record knew, by path
+    /// ([`Lookup::stands_whole`]).
+    whole: std::cell::RefCell<std::collections::HashMap<String, bool>>,
     /// [`rust_digest`] by crate folder.
     rust_digests: std::cell::RefCell<std::collections::HashMap<PathBuf, String>>,
     /// What leads to a thread ([`crate::threads::ToThreads`]), found on
@@ -149,6 +152,7 @@ impl<'p> Lookup<'p> {
             order: std::cell::OnceCell::new(),
             linked: Default::default(),
             c_digests: Default::default(),
+            whole: Default::default(),
             rust_digests: Default::default(),
             to_threads: std::cell::OnceCell::new(),
         }
@@ -329,6 +333,32 @@ impl<'p> Lookup<'p> {
             .borrow_mut()
             .insert(dep.id.clone(), d.clone());
         d
+    }
+
+    /// Whether what was judged with `cut`'s file whole was judged with the
+    /// program as it is today: the file and what it includes, read from disk
+    /// now, have the digest the record holds, and the parts are as the
+    /// harness wrote them.
+    pub fn stands_whole(
+        &self,
+        ctx: &TargetContext,
+        facts: &Facts,
+        cut: &crate::cut::CutFile,
+    ) -> bool {
+        if cut.whole.is_empty() {
+            return false;
+        }
+        if let Some(known) = self.whole.borrow().get(&cut.file) {
+            return *known;
+        }
+        let whole = crate::cut::uncut(ctx);
+        let files = [cut.file.clone()];
+        let closure = crate::sources::unit_closure(&whole, facts, &files);
+        let stands = hash::file_set_hash_on_disk(&ctx.root, &closure)
+            .is_ok_and(|now| now == cut.whole)
+            && crate::cut::intact(&ctx.root, cut);
+        self.whole.borrow_mut().insert(cut.file.clone(), stands);
+        stands
     }
 
     /// [`rust_digest`] of `crate_dir`, hashed once.
@@ -539,7 +569,8 @@ pub fn as_recorded_or_none(
 /// recorded one itself when all that changed is that a file it was linked
 /// with whole was cut into parts since ([`crate::cut`]). The parts were
 /// proven to be the same program as the file, so what was judged with the
-/// file was judged with its parts.
+/// file was judged with its parts, as long as the file is still that one:
+/// one edited since is no longer what anything was judged with.
 pub fn as_recorded(
     ctx: &TargetContext,
     facts: &Facts,
@@ -555,6 +586,11 @@ pub fn as_recorded(
     let Ok(cuts) = crate::cut::read(&ctx.ledger) else {
         return Some(now);
     };
+    let cuts: Vec<_> = cuts
+        .files
+        .into_iter()
+        .filter(|cut| lookup.stands_whole(ctx, facts, cut))
+        .collect();
     let ledger = Ledger::of(ctx);
     let digest_now = |id: &str| {
         let dep = lookup.unit(id).ok()?;

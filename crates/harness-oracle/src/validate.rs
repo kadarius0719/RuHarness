@@ -705,29 +705,46 @@ fn unread_file(
 /// a bug planted there would be measured once for every part that holds it,
 /// and in the copy of a function whose test is another part's.
 #[derive(Default)]
-struct Own(std::collections::BTreeMap<String, Vec<[usize; 2]>>);
+struct Own(std::collections::BTreeMap<String, crate::ListedPart>);
 
 impl Own {
     fn of(base: &Base, unit_c: &[(String, PathBuf)]) -> Own {
         Own(unit_c
             .iter()
-            .filter_map(|(rel, path)| Some((rel.clone(), base.part(path)?.own.clone())))
+            .filter_map(|(rel, path)| Some((rel.clone(), base.part(path)?.clone())))
             .collect())
     }
 
     /// Whether `site` may be planted.
     fn holds(&self, site: &harness_core::driver::Mutant) -> bool {
-        let Some(ranges) = self.0.get(&site.file) else {
+        let Some(ranges) = self.0.get(&site.file).map(|p| &p.own) else {
             return true;
         };
         let after = ranges.partition_point(|r| r[0] <= site.start);
         after > 0 && site.end <= ranges[after - 1][1]
     }
 
+    /// The places of `all` that may be planted, each named after its
+    /// function as the plan knows it: a private name that was taken has
+    /// another one in the build than in the part's text.
+    fn of_the_unit(
+        &self,
+        mut all: Vec<harness_core::driver::Mutant>,
+    ) -> Vec<harness_core::driver::Mutant> {
+        all.retain(|site| self.holds(site));
+        for site in &mut all {
+            let part = self.0.get(&site.file);
+            if let Some(built) = part.and_then(|p| p.renamed.get(&site.function)) {
+                site.function = built.clone();
+            }
+        }
+        all
+    }
+
     /// The 1-based lines of the file `rel` (its text `bytes`) that are its
     /// own; `None` for a file that is all its own.
     fn lines(&self, rel: &str, bytes: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
-        let ranges = self.0.get(rel)?;
+        let ranges = &self.0.get(rel)?.own;
         let mut lines = std::collections::BTreeSet::new();
         let mut at = 0usize;
         for (n, line) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
@@ -1452,8 +1469,7 @@ impl Ctx<'_> {
         // A part's bugs are its own code's: what it repeats from another
         // part is measured where it is that part's.
         let own = Own::of(self.base, self.unit_c);
-        let mut all = mutation_sites(&unit_c, &shown)?;
-        all.retain(|site| own.holds(site));
+        let all = own.of_the_unit(mutation_sites(&unit_c, &shown)?);
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         // The order they are drawn in: the first `max` are the sample there

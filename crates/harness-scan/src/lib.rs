@@ -493,6 +493,29 @@ impl CFrontend {
                 includes: file.includes.into_iter().collect(),
             });
         }
+        // A part whose first lines rename a private name of its file, taken
+        // elsewhere in the program (`harness_core::cut`): the facts hold the
+        // name the build has. Under its short name it would be the other
+        // file's function, for every call in the program.
+        for part in harness_core::cut::parts(target).filter(|p| !p.renamed.is_empty()) {
+            let path = &part.part.path;
+            for d in defs.iter_mut().filter(|d| d.file == *path) {
+                d.calls = std::mem::take(&mut d.calls)
+                    .into_iter()
+                    .map(|call| part.renamed.get(&call).cloned().unwrap_or(call))
+                    .collect();
+                if let Some(to) = part.renamed.get(&d.name).filter(|_| !d.is_static) {
+                    d.signature = harness_core::cut::with_name(&d.signature, &d.name, to);
+                    d.name = to.clone();
+                }
+            }
+            for g in globals.iter_mut().filter(|g| g.file == *path) {
+                if let Some(to) = part.renamed.get(&g.name) {
+                    g.signature = harness_core::cut::with_name(&g.signature, &g.name, to);
+                    g.name = to.clone();
+                }
+            }
+        }
         for d in &mut defs {
             if !d.is_static
                 && d.signature

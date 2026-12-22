@@ -7,8 +7,17 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Version of the plan schema this build understands.
+/// Version of the plan schema written for a plan that holds no part of a cut
+/// file: what every earlier harness reads.
 pub const PLAN_SCHEMA_VERSION: u64 = 1;
+/// Version written for a plan some of whose pieces are parts of a file the
+/// harness cut ([`crate::cut`]). A harness from before the cuts takes the
+/// parts for files that are gone and would set their pieces aside, accepted
+/// ones too, so it must refuse the plan instead: a newer version is what it
+/// refuses.
+pub const PLAN_SCHEMA_VERSION_CUT: u64 = 2;
+/// Newest version of the plan schema this build understands.
+pub const PLAN_SCHEMA_MAX_READ: u64 = PLAN_SCHEMA_VERSION_CUT;
 
 /// Migration status of a unit. This enum is CLOSED (docs/SCHEMAS.md): adding
 /// a value is a breaking schema change.
@@ -258,11 +267,11 @@ impl Plan {
     /// Parse plan content (version-checked); `path` is for error messages.
     pub fn parse(path: &Path, text: &str) -> Result<Plan, Error> {
         let plan: Plan = toml::from_str(text).map_err(|e| Error::parse(path, e.to_string()))?;
-        if plan.schema_version > PLAN_SCHEMA_VERSION {
+        if plan.schema_version > PLAN_SCHEMA_MAX_READ {
             return Err(Error::SchemaTooNew {
                 path: path.into(),
                 found: plan.schema_version,
-                supported: PLAN_SCHEMA_VERSION,
+                supported: PLAN_SCHEMA_MAX_READ,
             });
         }
         plan.validate_paths()?;
@@ -1175,11 +1184,11 @@ pub fn reconcile_to_string(
             .get("schema_version")
             .and_then(|v| v.as_integer())
             .unwrap_or(1) as u64;
-        if version > PLAN_SCHEMA_VERSION {
+        if version > PLAN_SCHEMA_MAX_READ {
             return Err(Error::SchemaTooNew {
                 path: path.into(),
                 found: version,
-                supported: PLAN_SCHEMA_VERSION,
+                supported: PLAN_SCHEMA_MAX_READ,
             });
         }
         doc
@@ -1302,6 +1311,29 @@ pub fn reconcile_to_string(
                 changes.push(format!("unit {id}: {words}"));
             }
         }
+    }
+
+    // The version last: it says whether an older harness may read what was
+    // just written ([`PLAN_SCHEMA_VERSION_CUT`]). A person's own lines around
+    // it stay.
+    let holds_parts = doc["unit"]
+        .as_array_of_tables()
+        .is_some_and(|units| units.iter().any(|t| !str_in(t, "cut_from").is_empty()));
+    let wanted = match holds_parts {
+        true => PLAN_SCHEMA_VERSION_CUT,
+        false => PLAN_SCHEMA_VERSION,
+    } as i64;
+    let held = doc.get("schema_version").and_then(|v| v.as_integer());
+    if held.unwrap_or(PLAN_SCHEMA_VERSION as i64) != wanted {
+        let decor = doc
+            .get("schema_version")
+            .and_then(|v| v.as_value())
+            .map(|v| v.decor().clone());
+        let mut value = toml_edit::Value::from(wanted);
+        if let Some(decor) = decor {
+            *value.decor_mut() = decor;
+        }
+        doc["schema_version"] = toml_edit::Item::Value(value);
     }
 
     Ok((doc.to_string(), changes))
@@ -1483,6 +1515,50 @@ mod tests {
         let bad = text.replace("variables = [\"initbuf\"]", "variables = [\"a b\"]");
         let err = Plan::parse(path, &bad).expect_err("refused").to_string();
         assert!(err.contains("is not a C name"), "{err}");
+    }
+
+    /// A plan that holds a part of a cut file is written in a version an
+    /// older harness refuses (it takes the parts for files that are gone and
+    /// would set their pieces aside); without one the version is the old one
+    /// again, and the person's own words beside it stay.
+    #[test]
+    fn a_plan_with_parts_of_a_cut_file_is_one_an_older_harness_refuses() {
+        let path = Path::new("plan.toml");
+        let mut cu = ComputedUnit {
+            id: "u-a-1".into(),
+            files: vec!["migration/cut/a.c/a-1.c".into()],
+            symbols: vec!["a_get".into()],
+            interface: vec!["int a_get(int x)".into()],
+            not_built: Vec::new(),
+            build_only: Vec::new(),
+            link_names: BTreeMap::new(),
+            variables: Vec::new(),
+            variable_interface: Vec::new(),
+            depends_on: Vec::new(),
+            needs: Vec::new(),
+            uses_variables: Vec::new(),
+            uses_functions: Vec::new(),
+            built_calls: Vec::new(),
+            cut: None,
+            cut_from: None,
+            source_hash: "blake3:00".into(),
+        };
+        let (plain, _) = reconcile_to_string(path, None, "t", &[cu.clone()]).unwrap();
+        assert!(plain.starts_with("schema_version = 1\n"), "{plain}");
+        let own = plain.replacen("version = 1\n", "version = 1 # mine\n", 1);
+        cu.cut_from = Some("a.c".into());
+        let (cut, _) = reconcile_to_string(path, Some(&own), "t", &[cu.clone()]).unwrap();
+        assert!(cut.starts_with("schema_version = 2 # mine\n"), "{cut}");
+        assert_eq!(Plan::parse(path, &cut).unwrap().units[0].cut_from, "a.c");
+        let (same, _) = reconcile_to_string(path, Some(&cut), "t", &[cu.clone()]).unwrap();
+        assert_eq!(same, cut);
+        cu.cut_from = None;
+        let (back, _) = reconcile_to_string(path, Some(&cut), "t", &[cu]).unwrap();
+        assert_eq!(back, own);
+        // One newer still is refused here as well.
+        let newer = cut.replacen("version = 2", "version = 3", 1);
+        let err = Plan::parse(path, &newer).expect_err("refused").to_string();
+        assert!(err.contains("upgrade the harness"), "{err}");
     }
 
     /// An old plan (no `needs`, no `uses_variables`, no `uses_functions`)

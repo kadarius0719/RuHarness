@@ -735,6 +735,23 @@ pub(crate) fn run_all(
     progress: &mut dyn InputsProgress,
     mut take: impl FnMut(usize, Outcome),
 ) -> Result<(), Error> {
+    run_until(runs, jobs, None, progress, |i, outcome| {
+        // Without a time limit every job is run.
+        if let Some(outcome) = outcome {
+            take(i, outcome);
+        }
+    })
+}
+
+/// [`run_all`], no job started once `until` has passed: `take` gets `None`
+/// for each of those. A job started before then goes on to its own end.
+pub(crate) fn run_until(
+    runs: &Runs<'_>,
+    jobs: usize,
+    until: Option<Instant>,
+    progress: &mut dyn InputsProgress,
+    mut take: impl FnMut(usize, Option<Outcome>),
+) -> Result<(), Error> {
     let mut failed: Option<Error> = None;
     progress.runs(0, jobs as u64);
     let mut done = 0u64;
@@ -742,7 +759,10 @@ pub(crate) fn run_all(
     crate::pool::run(
         jobs,
         ic::WORKERS,
-        &|i| runs.one(i),
+        &|i| match until {
+            Some(until) if Instant::now() >= until => Ok(None),
+            _ => runs.one(i).map(Some),
+        },
         &|outcome| outcome.is_err(),
         crate::pool::StopAt::Taken,
         |i, outcome| {
@@ -778,6 +798,14 @@ fn c_unusable(c: &ScenarioRun) -> Option<Skip> {
         ScenarioEnd::Overflow => Some(Skip::COverflow),
         ScenarioEnd::ExecFailed => Some(Skip::CExecFailed),
     }
+}
+
+/// Whether what differed is that the second program ended as `end` where the
+/// C did not: a time-out or a failed start says little on a busy computer.
+pub(crate) fn ended_as(d: &Difference, end: &ScenarioEnd) -> bool {
+    d.parts
+        .iter()
+        .any(|p| p.what == "end" && p.rust == end_words(end))
 }
 
 /// How a run ended, in words that follow "it ended with".

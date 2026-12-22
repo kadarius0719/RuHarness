@@ -123,6 +123,8 @@ mod validate;
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
 pub use cut::{keep_cuts, CutsKept};
+#[doc(hidden)]
+pub use cut::{with_spoiled_cuts, Spoiled as SpoiledCuts};
 pub use diff_lines::source_line_shown;
 pub use doctor::{
     check_computer, CheckUp, Companion, CompanionState, DoctorCheck, DoctorOptions, Finding, Found,
@@ -402,13 +404,15 @@ pub(crate) struct Listed {
 }
 
 /// What a listed file that is a part of a larger one adds.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ListedPart {
     /// The original's folder (canonical): the first its quoted includes
     /// search, as the original's do.
     pub folder: PathBuf,
     /// The byte ranges of its text that are its own.
     pub own: Vec<[usize; 2]>,
+    /// The names its first lines replace, with those they have in the build.
+    pub renamed: std::collections::BTreeMap<String, String>,
 }
 
 /// One configuration flag, resolved: a path flag keeps its prefix (`-I`,
@@ -521,8 +525,14 @@ impl Base {
                             let original = project("listed file", &part.original)?;
                             let folder = original.parent().unwrap_or(&root).to_path_buf();
                             let own = part.part.own.clone();
+                            let renamed = part.renamed.clone();
                             let path = inside(who, "part", &root.join(&file.path), &ledger)?;
-                            (path, Some(ListedPart { folder, own }))
+                            let part = ListedPart {
+                                folder,
+                                own,
+                                renamed,
+                            };
+                            (path, Some(part))
                         }
                     };
                     let mut includes = Vec::with_capacity(file.include_dirs.len());

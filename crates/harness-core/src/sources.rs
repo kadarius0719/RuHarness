@@ -375,9 +375,10 @@ impl Confine {
                         &at,
                         format!(
                             "part {} of {} is missing, or is not the file the harness wrote; run \
-                             `harness plan` to have it written again",
+                             `{}` to have it written again",
                             part.number,
-                            crate::text::safe_line(&part.original)
+                            crate::text::safe_line(&part.original),
+                            crate::cut::command_in(&self.ledger, "plan")
                         ),
                     ));
                 }

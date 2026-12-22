@@ -11,7 +11,11 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   version refuses with a message naming the needed harness version. A reader meeting
   an *older* version: `facts.jsonl` → regenerate via `harness scan` (rescan IS the
   migration); `plan.toml` and verdicts → an explicit migration command producing a
-  reviewable diff (to be shipped with the first v2).
+  reviewable diff (to be shipped with the first v2). `plan.toml` 2 (2026-12-21) needs none:
+  a plan holding a part of a cut file is written as 2 and any other as 1, nothing else
+  differs, and every harness since reads both. It is there to be refused: a harness from
+  before the cuts takes the parts for files that are gone, and its `plan` would set their
+  pieces aside, accepted ones too.
 - **Unknown-field policy.** Readers of all ledger files ignore unknown fields (no
   `deny_unknown_fields`); writers must preserve them. `plan.toml` is therefore never
   round-tripped through typed structs for mutation — it is edited surgically with
@@ -117,7 +121,7 @@ Records (sorted by the per-kind keys, kinds in this order: `file`, `symbol`, `re
 ## plan.toml (committed; multi-writer, reconciled — never regenerated)
 
 ```toml
-schema_version = 1
+schema_version = 1        # 2 when a unit has `cut_from`: what an older harness refuses
 target = "zopfli"
 
 [[unit]]
@@ -212,16 +216,30 @@ replaces = ["src/zopfli/katajainen.c"]
   they give other files the file's names, plus the private ones other parts name, each once
   and known to no other file; no private variable that can change is in two parts; and the
   whole program, all in C, built with the parts gives the same result as with the file on
-  every scenario and on the inputs of `harness inputs check`, for at most 120 s of them. A
-  file that fails, or that the cutter refuses, stays one unit, and every plan says why in one
-  line. **Never cut**: a file whose unit holds `main`, has a status other than `pending`, a
-  test program or an attempt, and every file of a folder target (it lists none). A cut that
-  exists stays, whatever the settings say later. It is made again when the file, a header it
-  reads or its arguments change and nobody worked on a part; once someone did, the parts stay
-  as they are, every build and question refuses them, and `harness plan --cut-again <file>`
-  is the way to cut the file as it is now. Verdicts made with the file whole stand: a unit
-  whose only recorded difference is that file, linked as C and with the digest it had when it
-  was cut, is not out of date.
+  every run made of the scenarios and of the inputs of `harness inputs check`. No scenario is
+  started 120 s after the first, and no run on an input file 120 s after the first of those;
+  a run already started goes on to its own time limit. At least one run must have ended with
+  exit status 0: runs on which both programs only complain show nothing of the C that was
+  cut, and how many ended with an error is on record and in the plan's line, with what was
+  not run and why. A file that fails, or that the cutter refuses, stays one unit, every plan
+  says why in one line, and it is tried again when what it is made from changes or with
+  `--cut-again`. **What could not be checked is no failure**: a time-out, a fault of the
+  computer's, no sandbox, a features file that cannot be read, a program that does not build
+  or never ends well. Nothing is recorded, the plan goes on, says why in one line, and the
+  next one tries again. **Never cut**: a file whose unit holds `main`, has a status other than
+  `pending`, a test program, an attempt or records that cannot be read, and every file of a
+  folder target (it lists none). A cut that exists stays, whatever the settings say later. It
+  is made again when the file, a header it reads, its arguments or the harness's own rules for
+  cutting change and nobody worked on a part; once someone did, the parts stay as they are,
+  and when the file changed every build and question refuses them until it is as it was or
+  `harness plan --cut-again <file>` cuts it as it is now. A new cut that fails, also one that
+  was asked for, never takes the place of parts someone worked on. Verdicts made with the file
+  whole stand: a unit whose only recorded difference is that file, linked as C and with the
+  digest it had when it was cut, is not out of date, as long as the file on disk still has
+  that digest: an edit of the file, or of a header it reads, puts the unit out of date, before
+  the next plan and after it. A record that is lost while the plan has parts: the file is cut
+  again whatever the limit, and when the parts someone worked on would not come back the same,
+  nothing is planned and the refusal says to put the folder back.
 - **A call circle that is too large (2026-12-21).** Files that call each other in a circle are
   one unit while their sizes on disk add up to at most `[plan] cut_cycles_above_bytes` of
   `harness.toml` (default 100,000 bytes; `0` = never cut; 1 to 9,999 is refused when the file
@@ -391,32 +409,42 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
   "files": [{
     "file": "lib/compress/zstd_compress.c", "bytes": 370532,
     "piece": "u-zstd_compress", "whole": "blake3:…",
-    "part_bytes": 40000,
+    "rules": 1, "part_bytes": 40000,
     "made_from": { "file": "blake3:…", "headers": { "lib/zstd.h": "blake3:…" },
                    "arguments": "blake3:…" },
     "parts": [{ "path": "migration/cut/lib/compress/zstd_compress.c/zstd_compress-1.c",
       "digest": "blake3:…", "functions": ["…"], "own": [[312, 40111]], "repeated": ["…"],
       "shared": ["…"], "uses": ["…"], "defines": ["…"], "variables": [], "needs": ["…"] }],
     "checked": { "at": "…", "names_before": 176, "names_after": 230,
-      "functions_shared": 54, "variables_shared": 0, "renamed": {}, "runs": 1200,
-      "scenarios": 12, "inputs": 150, "inputs_left": 0, "ways": 8,
-      "skipped": 0 }
+      "functions_shared": 54, "variables_shared": 0, "renamed": { "step": "a__step" },
+      "runs": 1212, "both_error": 300,
+      "scenarios": 12, "scenarios_all": 12, "scenarios_left": 0, "scenarios_unreadable": 0,
+      "inputs": 150, "inputs_left": 0, "inputs_unreadable": 0, "inputs_too_large": 0,
+      "ways": 8, "ways_left": 0, "skipped": 0 }
   }],
-  "refused": [{ "file": "…", "made_from": { }, "part_bytes": 40000, "why": "…" }]
+  "refused": [{ "file": "…", "made_from": { }, "part_bytes": 40000, "rules": 1, "why": "…" }]
 }
 ```
 
 - `piece` and `whole` are the unit that held the file whole and its C digest at the cut
-  (empty when the plan had none): what a verdict made before the cut names.
-- `made_from.arguments` holds the harness's own rules for cutting too: when they change, a
-  file once refused is tried again. A refusal whose `made_from` and `part_bytes` are the same
-  today is repeated and not tried again.
+  (empty when the plan had none): what a verdict made before the cut names. Kept by a later
+  cut only when nothing in `made_from` changed.
+- `rules` is the number of the harness's own rules for cutting (`cut::RULES`), beside
+  `made_from` and no part of it: when it grows, a file once refused is tried again and a cut
+  nobody worked on is made again; parts someone worked on stay. A refusal whose `made_from`,
+  `part_bytes` and `rules` are the same today is repeated and not tried again.
+- `renamed`: the private names another file of the program has too, with the name each has in
+  the build. The first lines of a part define the one as the other; the facts, the plan, the
+  planted bugs and the features map hold the built name, so its unit's `symbols` do too.
 - `own` is the byte ranges of a part that are its own functions and variables; what lies
   outside them is repeated from other parts. Bugs are planted in `own` only.
 - `shared` and `uses`: the names that were private to the file and that a part defines for,
   or takes from, another. `defines`, `variables`, `needs`: what its object says.
-- `runs` counts comparisons that gave the same result; `inputs_left`, the input files not run,
-  for time; `skipped`, runs the original itself does not repeat.
+- `runs` counts comparisons that gave the same result, and `both_error` those of them where
+  both programs ended with an error. `scenarios_left` and `inputs_left`: not run, for time;
+  `scenarios_unreadable`, `inputs_unreadable` (runs) and `inputs_too_large`: not run because
+  of the file; `ways_left`: the ways to run the program past those the check takes; `skipped`:
+  runs the original itself does not repeat, crashes on or does not finish.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 

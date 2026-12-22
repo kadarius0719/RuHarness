@@ -52,9 +52,11 @@ pub const SCHEMA_NAME: &str = "ruharness-cuts";
 pub const SCHEMA_VERSION: u64 = 1;
 /// Largest record read.
 const MAX_RECORD_BYTES: u64 = 16 << 20;
-/// What a change of the cutter or of the checks raises: part of the digest
-/// of what a cut was made from, so a file once refused is tried again.
-const RULES: &str = "1";
+/// The number a change of the cutter or of the checks raises. Kept beside
+/// what a cut was made from, never in it: a file once refused is tried again
+/// and a cut nobody worked on is made again under the new rules, while the
+/// parts someone worked on are as good as they were when they were checked.
+pub const RULES: u64 = 1;
 
 /// Every cut of one target, and every file that could not be cut.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,14 +82,20 @@ pub struct CutFile {
     pub file: String,
     /// Its size in bytes when it was cut.
     pub bytes: u64,
-    /// The piece that held it whole, when the plan had one: verdicts made
-    /// before the cut name it among the pieces they were judged with.
+    /// The piece that held it, and nothing else, whole, when the plan had
+    /// one: verdicts made before the cut name it among the pieces they were
+    /// judged with. Empty once the parts are made from another C than those
+    /// verdicts knew.
     #[serde(default)]
     pub piece: String,
     /// That piece's C digest ([`crate::deps::c_digest`]) at the cut: such a
-    /// verdict still stands as long as it recorded this one.
+    /// verdict still stands as long as it recorded this one, and as long as
+    /// the file on disk still has it ([`crate::deps::Lookup::stands_whole`]).
     #[serde(default)]
     pub whole: String,
+    /// The [`RULES`] it was made under.
+    #[serde(default)]
+    pub rules: u64,
     /// How many bytes of functions a part was allowed
     /// (`[plan] cut_part_bytes`).
     pub part_bytes: u64,
@@ -107,8 +115,7 @@ pub struct MadeFrom {
     pub file: String,
     /// Each project header it reads, with its digest.
     pub headers: BTreeMap<String, String>,
-    /// The digest of the arguments it is compiled with, and of the
-    /// harness's own rules for cutting.
+    /// The digest of the arguments it is compiled with.
     pub arguments: String,
 }
 
@@ -161,15 +168,38 @@ pub struct Checked {
     pub runs: u64,
     /// How many of those were the tool's own scenarios.
     pub scenarios: u64,
-    /// The input files the others ran on, and in how many ways.
+    /// How many scenarios the tool has.
+    #[serde(default)]
+    pub scenarios_all: u64,
+    /// The scenarios not run, for time.
+    #[serde(default)]
+    pub scenarios_left: u64,
+    /// The scenarios whose input file could not be read.
+    #[serde(default)]
+    pub scenarios_unreadable: u64,
+    /// The input files the others ran on, each in every way below.
     pub inputs: usize,
     /// The input files there were beside them: not run, for time.
     #[serde(default)]
     pub inputs_left: usize,
+    /// The runs not made because their input file could not be read.
+    #[serde(default)]
+    pub inputs_unreadable: u64,
+    /// The input files left out because they are too large.
+    #[serde(default)]
+    pub inputs_too_large: usize,
     /// The ways the program was run on each input file.
     pub ways: usize,
+    /// The ways left out: past the number of ways the check takes.
+    #[serde(default)]
+    pub ways_left: usize,
+    /// How many of `runs` ended with an error, the same on both sides: they
+    /// show that much and no more of the C between the program's start and
+    /// its complaint.
+    #[serde(default)]
+    pub both_error: u64,
     /// The runs that could not be compared (the original itself does not
-    /// give the same result twice, or does not finish).
+    /// give the same result twice, crashes or does not finish).
     pub skipped: u64,
 }
 
@@ -183,6 +213,9 @@ pub struct Refused {
     pub made_from: MadeFrom,
     /// The part size it was tried with.
     pub part_bytes: u64,
+    /// The [`RULES`] it was tried under.
+    #[serde(default)]
+    pub rules: u64,
     /// Why, in words.
     pub why: String,
 }
@@ -197,6 +230,11 @@ pub struct PartOf {
     pub number: usize,
     /// How many parts there are.
     pub of: usize,
+    /// The private names of the file that were taken elsewhere in the
+    /// program, each with the name it has in the build
+    /// ([`Checked::renamed`]): the part's first lines define the one as the
+    /// other, so its text says the first and the program knows the second.
+    pub renamed: BTreeMap<String, String>,
     /// Its own record.
     pub part: CutPart,
 }
@@ -216,6 +254,20 @@ pub fn part_path(file: &str, number: usize) -> String {
     format!("{CUT_DIR}/{file}/{stem}-{number}.c")
 }
 
+/// The way out of a record that cannot be used, every command's refusal
+/// until then: what a plan does without one ([`parts_without_a_record`]).
+fn way_out(ledger: &Path) -> String {
+    let dir = cut_dir(ledger);
+    let dir = dir.display();
+    format!(
+        "put {dir} back as the harness wrote it (from version control, if it is kept there); or \
+         move that folder away, then run `{}` and `{}`: the file is cut again, and into the same \
+         parts when nothing it was made from changed",
+        command_in(ledger, "scan"),
+        command_in(ledger, "plan")
+    )
+}
+
 /// The record of `ledger`; an empty one when there is none.
 pub fn read(ledger: &Path) -> Result<Cuts, Error> {
     let path = cut_dir(ledger).join(RECORD_FILE);
@@ -223,21 +275,31 @@ pub fn read(ledger: &Path) -> Result<Cuts, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Cuts::default()),
         _ => {}
     }
-    let bytes = crate::ledger::read_regular(&path, MAX_RECORD_BYTES)?;
-    let cuts: Cuts =
-        serde_json::from_slice(&bytes).map_err(|e| Error::parse(&path, e.to_string()))?;
-    if cuts.schema != SCHEMA_NAME {
-        return Err(Error::parse(
+    let unusable = |why: String| {
+        Error::parse(
             &path,
-            format!("it is no record of cut files (schema {:?})", cuts.schema),
-        ));
-    }
-    if cuts.schema_version > SCHEMA_VERSION {
+            format!(
+                "the record of the C files cut into parts cannot be used ({why}): {}",
+                way_out(ledger)
+            ),
+        )
+    };
+    let bytes = crate::ledger::read_regular(&path, MAX_RECORD_BYTES)
+        .map_err(|e| unusable(e.to_string()))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| unusable(e.to_string()))?;
+    // The version first: a newer record may have another shape.
+    let version = value["schema_version"].as_u64().unwrap_or_default();
+    if version > SCHEMA_VERSION {
         return Err(Error::SchemaTooNew {
             path,
-            found: cuts.schema_version,
+            found: version,
             supported: SCHEMA_VERSION,
         });
+    }
+    let cuts: Cuts = serde_json::from_value(value).map_err(|e| unusable(e.to_string()))?;
+    if cuts.schema != SCHEMA_NAME {
+        return Err(unusable(format!("its schema is {:?}", cuts.schema)));
     }
     Ok(cuts)
 }
@@ -278,9 +340,10 @@ pub fn apply(ctx: &mut TargetContext) -> Result<(), Error> {
                 return Err(Error::parse(
                     cut_dir(&ctx.ledger).join(RECORD_FILE),
                     format!(
-                        "part {} of {} is not where the harness writes it",
+                        "part {} of {} is not where the harness writes it: {}",
                         i + 1,
-                        crate::text::safe_line(&cut.file)
+                        crate::text::safe_line(&cut.file),
+                        way_out(&ctx.ledger)
                     ),
                 ));
             }
@@ -297,6 +360,16 @@ pub fn apply(ctx: &mut TargetContext) -> Result<(), Error> {
                         original: cut.file.clone(),
                         number: i + 1,
                         of,
+                        renamed: cut
+                            .checked
+                            .renamed
+                            .iter()
+                            .filter(|(from, to)| {
+                                let is_name = crate::config::flags::is_identifier;
+                                is_name(from) && is_name(to)
+                            })
+                            .map(|(from, to)| (from.clone(), to.clone()))
+                            .collect(),
                         part: part.clone(),
                     })),
                 },
@@ -324,6 +397,24 @@ pub fn uncut(ctx: &TargetContext) -> TargetContext {
             .collect();
     }
     ctx
+}
+
+/// A declaration with every whole word `from` of it written `to`.
+pub fn with_name(declaration: &str, from: &str, to: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(declaration.len());
+    let mut rest = declaration;
+    while let Some(start) = rest.find(word) {
+        let end = rest[start..]
+            .find(|c| !word(c))
+            .map_or(rest.len(), |n| start + n);
+        let found = &rest[start..end];
+        out.push_str(&rest[..start]);
+        out.push_str(if found == from { to } else { found });
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The parts among `ctx`'s listed files, in order.
@@ -380,7 +471,6 @@ pub fn made_from(
         arguments.extend_from_slice(s.as_bytes());
         arguments.push(0);
     };
-    field(RULES);
     for listed in resolver.listed().iter().filter(|l| l.path == file) {
         listed.include_dirs.iter().for_each(|d| field(d));
     }
@@ -439,18 +529,73 @@ pub fn out_of_date(ctx: &TargetContext) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
-/// Whether someone worked on `unit`: its status says so, it has a test
-/// program, or a model was asked about it. A cut is not made of a file whose
-/// piece was worked on, and not made again once a part was.
+/// What was done on a piece before now ([`work_on`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    /// Nothing: its file may be cut, and its cut made again.
+    None,
+    /// It has a test program, a model was asked about it, or its status says
+    /// that someone is at it.
+    Done,
+    /// The person (or a plan) set it aside: `blocked`.
+    SetAside,
+    /// Its folder holds records that cannot be read: there may be work in it.
+    Unreadable,
+}
+
+/// What was done on `unit`. A cut is not made of a file whose piece has
+/// anything but [`Work::None`], and not made again once a part has.
+pub fn work_on(ledger: &Ledger, unit: &Unit) -> Work {
+    let there = |path: &Path| match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(()),
+    };
+    let tried = [
+        there(&ledger.driver_path(&unit.id)),
+        crate::attempts::load_unit_attempts(ledger, &unit.id)
+            .map(|a| !a.is_empty())
+            .map_err(|_| ()),
+        crate::attempts::load_unit_driver_attempts(ledger, &unit.id)
+            .map(|a| !a.is_empty())
+            .map_err(|_| ()),
+    ];
+    if !matches!(unit.status, UnitStatus::Pending | UnitStatus::Blocked)
+        || tried.contains(&Ok(true))
+    {
+        Work::Done
+    } else if tried.contains(&Err(())) {
+        Work::Unreadable
+    } else if unit.status == UnitStatus::Blocked {
+        Work::SetAside
+    } else {
+        Work::None
+    }
+}
+
+/// Whether [`work_on`] found any.
 pub fn worked_on(ledger: &Ledger, unit: &Unit) -> bool {
-    unit.status != UnitStatus::Pending
-        || ledger.driver_path(&unit.id).exists()
-        || !crate::attempts::load_unit_attempts(ledger, &unit.id)
-            .unwrap_or_default()
-            .is_empty()
-        || !crate::attempts::load_unit_driver_attempts(ledger, &unit.id)
-            .unwrap_or_default()
-            .is_empty()
+    work_on(ledger, unit) != Work::None
+}
+
+/// Whether a ledger that has no plan may hold work all the same: its pieces'
+/// folder has something in it, or cannot be read. Without the plan nobody
+/// can say whose it is.
+pub fn work_without_a_plan(ledger: &Ledger) -> bool {
+    match std::fs::read_dir(ledger.dir().join("units")) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The pieces of `plan` that are parts of `file`, for a file the record does
+/// not have as cut: the record was lost, and what was done on them hangs on
+/// the same parts being made again.
+pub fn parts_without_a_record<'p>(plan: &'p Plan, cuts: &Cuts, file: &str) -> Vec<&'p Unit> {
+    if cuts.files.iter().any(|c| c.file == file) {
+        return Vec::new();
+    }
+    plan.units.iter().filter(|u| u.cut_from == file).collect()
 }
 
 /// The pieces of `plan` that hold a part of `cut`, in the order of the file.
@@ -467,9 +612,11 @@ pub fn pieces<'p>(plan: &'p Plan, cut: &CutFile) -> Vec<&'p Unit> {
 /// one it had when it was cut, and every piece of it linked today is C still.
 /// What it alone needed is no longer linked for every part, so an entry of
 /// `recorded` that `now` lacks is held to its own digest today
-/// (`digest_now`).
+/// (`digest_now`). `cuts` are those whose file is today the one the verdicts
+/// knew ([`crate::deps::Lookup::stands_whole`]): the record alone compares
+/// two things of the past.
 pub(crate) fn stands(
-    cuts: &Cuts,
+    cuts: &[CutFile],
     plan: &Plan,
     recorded: &[crate::deps::Dependency],
     now: &[crate::deps::Dependency],
@@ -478,7 +625,7 @@ pub(crate) fn stands(
     use crate::deps::DependencyKind;
     let mut parts: BTreeSet<&str> = BTreeSet::new();
     let mut whole: BTreeSet<&str> = BTreeSet::new();
-    for cut in &cuts.files {
+    for cut in cuts {
         let named = recorded.iter().any(|d| {
             d.kind == DependencyKind::C
                 && !cut.whole.is_empty()
@@ -509,9 +656,25 @@ pub(crate) fn stands(
             .all(|d| digest_now(&d.unit).as_ref() == Some(d))
 }
 
+/// [`command`] for the target whose ledger is `ledger`, for a reader that
+/// holds no more of it: a mapped tool's is `migration/tools/<id>`.
+pub(crate) fn command_in(ledger: &Path, what: &str) -> String {
+    let tools = Path::new(crate::ledger::MIGRATION_DIR).join(crate::config::TOOLS_DIR);
+    let tool = ledger
+        .parent()
+        .filter(|above| above.ends_with(tools))
+        .and_then(|_| ledger.file_name())
+        .map(|tool| tool.to_string_lossy().into_owned());
+    command_for(tool.as_ref(), what)
+}
+
 /// A `harness` command for `ctx`, its tool named when it has one.
 pub fn command(ctx: &TargetContext, what: &str) -> String {
-    match &ctx.tool {
+    command_for(ctx.tool.as_ref(), what)
+}
+
+fn command_for(tool: Option<&String>, what: &str) -> String {
+    match tool {
         Some(tool) => format!("harness {what} --tool {tool}"),
         None => format!("harness {what}"),
     }
@@ -588,11 +751,28 @@ pub fn words(ctx: &TargetContext, unit: &Unit) -> Option<String> {
             out.push('.');
         }
     }
+    // Only the names this part has to do with.
+    let known = |to: &String| part.part.shared.contains(to) || part.part.uses.contains(to);
+    let renamed: Vec<String> = part
+        .renamed
+        .iter()
+        .filter(|(_, to)| known(to))
+        .map(|(from, to)| format!("`{from}` is `{to}`"))
+        .collect();
+    if !renamed.is_empty() {
+        out.push_str(&format!(
+            " Another file of the program has a function or variable of the same name, so in the \
+             built program: {} (the `#define` lines at the top of this part do it; its text keeps \
+             the short name).",
+            renamed.join(", ")
+        ));
+    }
     Some(out)
 }
 
 /// One line per cut file: its pieces, and what the cut costs. Printed by
-/// `harness state status` and shown wherever the plan is.
+/// `harness state status`; the cockpit lists the parts as pieces, each named
+/// after its file, and says there only that the file itself was cut.
 pub fn status_lines(ctx: &TargetContext, plan: &Plan) -> Vec<String> {
     if parts(ctx).next().is_none() {
         return Vec::new();
@@ -630,7 +810,9 @@ pub fn status_lines(ctx: &TargetContext, plan: &Plan) -> Vec<String> {
 }
 
 /// The whole-file piece's C digest today, for the record of a cut: `None`
-/// when the plan has no such piece.
+/// when the plan has no such piece, or one that holds other files too (its
+/// digest then says more than the file's, and could not be worked out again
+/// from the file).
 pub fn whole_piece(
     ctx: &TargetContext,
     facts: &Facts,
@@ -641,6 +823,140 @@ pub fn whole_piece(
         .units
         .iter()
         .find(|u| u.files.iter().any(|f| f == file))?;
+    if unit.files.iter().any(|f| f != file) {
+        return None;
+    }
     let digest = Lookup::new(plan).c_digest(ctx, facts, unit);
     Some((unit.id.clone(), digest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deps::{Dependency, DependencyKind};
+
+    fn dep(unit: &str, kind: DependencyKind, digest: &str) -> Dependency {
+        Dependency {
+            unit: unit.into(),
+            kind,
+            digest: digest.into(),
+        }
+    }
+
+    fn part(path: &str) -> CutPart {
+        CutPart {
+            path: path.into(),
+            digest: String::new(),
+            functions: Vec::new(),
+            own: Vec::new(),
+            repeated: Vec::new(),
+            shared: Vec::new(),
+            uses: Vec::new(),
+            defines: Vec::new(),
+            variables: Vec::new(),
+            needs: Vec::new(),
+        }
+    }
+
+    /// A verdict made with a file whole stands for its parts, and for
+    /// nothing else that changed.
+    #[test]
+    fn a_record_made_with_the_file_whole_stands_for_its_parts_only() {
+        let plan = Plan::parse(
+            Path::new("plan.toml"),
+            "schema_version = 2\n\n\
+             [[unit]]\nid = \"u-a-1\"\nstatus = \"pending\"\nfiles = [\"cut/a-1.c\"]\n\n\
+             [[unit]]\nid = \"u-a-2\"\nstatus = \"pending\"\nfiles = [\"cut/a-2.c\"]\n\n\
+             [[unit]]\nid = \"u-b\"\nstatus = \"pending\"\nfiles = [\"b.c\"]\n",
+        )
+        .expect("loads");
+        let cut = CutFile {
+            file: "a.c".into(),
+            bytes: 0,
+            piece: "u-a".into(),
+            whole: "whole".into(),
+            rules: RULES,
+            part_bytes: 0,
+            made_from: MadeFrom::default(),
+            parts: vec![part("cut/a-1.c"), part("cut/a-2.c")],
+            checked: Checked::default(),
+        };
+        use DependencyKind::{Rust, C};
+        let now = [dep("u-a-1", C, "one"), dep("u-b", C, "b")];
+        let recorded = [dep("u-a", C, "whole"), dep("u-b", C, "b")];
+        let today = |id: &str| (id == "u-b").then(|| dep("u-b", C, "b"));
+        let holds = |cuts: &[CutFile], recorded: &[Dependency], now: &[Dependency]| {
+            stands(cuts, &plan, recorded, now, &today)
+        };
+        let cuts = std::slice::from_ref(&cut);
+        assert!(holds(cuts, &recorded, &now));
+        // What only the whole file needed is held to its own digest.
+        assert!(holds(cuts, &recorded, &now[..1]));
+        let gone = [dep("u-a", C, "whole"), dep("u-c", C, "c")];
+        assert!(!holds(cuts, &gone, &now[..1]));
+
+        // The file is no longer that one: the caller keeps such cuts out.
+        assert!(!holds(&[], &recorded, &now));
+        // Judged with the file as it was before, or with its Rust.
+        assert!(!holds(
+            cuts,
+            &[dep("u-a", C, "older"), recorded[1].clone()],
+            &now
+        ));
+        assert!(!holds(
+            cuts,
+            &[dep("u-a", Rust, "whole"), recorded[1].clone()],
+            &now
+        ));
+        // A cut that holds for no older verdict.
+        let mut later = cut.clone();
+        later.whole = String::new();
+        assert!(!holds(
+            &[later],
+            &[dep("u-a", C, ""), recorded[1].clone()],
+            &now
+        ));
+        // A part in Rust, another piece changed, or one more of them.
+        assert!(!holds(
+            cuts,
+            &recorded,
+            &[dep("u-a-1", Rust, "one"), now[1].clone()]
+        ));
+        assert!(!holds(
+            cuts,
+            &recorded,
+            &[now[0].clone(), dep("u-b", C, "new")]
+        ));
+        assert!(!holds(
+            cuts,
+            &recorded,
+            &[now[0].clone(), now[1].clone(), dep("u-c", C, "c")]
+        ));
+    }
+
+    #[test]
+    fn a_name_is_replaced_as_a_whole_word_wherever_it_stands() {
+        assert_eq!(
+            with_name("static int step(int n, int steps)", "step", "a__step"),
+            "static int a__step(int n, int steps)"
+        );
+        assert_eq!(
+            with_name("int size[3]", "size", "a__size"),
+            "int a__size[3]"
+        );
+        assert_eq!(with_name("int my_size", "size", "a__size"), "int my_size");
+    }
+
+    /// The tool a command is for is read off its ledger's place.
+    #[test]
+    fn a_command_names_the_tool_of_its_ledger() {
+        assert_eq!(
+            command_in(Path::new("/p/migration/tools/t-a"), "plan"),
+            "harness plan --tool t-a"
+        );
+        assert_eq!(
+            command_in(Path::new("/p/migration"), "plan"),
+            "harness plan"
+        );
+    }
 }
