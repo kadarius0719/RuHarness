@@ -399,6 +399,7 @@ fn on_a_piece(act: Act) -> bool {
     matches!(
         act,
         Act::Verify
+            | Act::MeasureTestProgram
             | Act::Accept
             | Act::Modify
             | Act::HandEdit
@@ -923,6 +924,21 @@ impl App {
                 recheck.greyed = self.recheck_gate(u);
             }
             items.push(recheck);
+        }
+        // Its Rust was accepted by a test program whose check does not count
+        // today, and measuring that again is what clears it.
+        if self.files.units.get(u).is_some_and(|i| {
+            matches!(
+                i.state,
+                UnitState::Attention(crate::files::Cause::TestProgramCheck { measure: true, .. })
+            )
+        }) {
+            items.push(self.act_item(
+                of(Act::MeasureTestProgram.label()),
+                Act::MeasureTestProgram,
+                Some(unit),
+                None,
+            ));
         }
         // The tries that can be accepted: not accepted yet, or an earlier
         // Rust of the piece (accepted, then replaced) — the faster or

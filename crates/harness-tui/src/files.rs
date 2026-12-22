@@ -157,13 +157,15 @@ pub enum Cause {
     StaleVerdict,
     /// The recorded check of its test program does not count today
     /// ([`harness_core::test_program::check`]), though its Rust was accepted
-    /// by it: why, and the commands that clear it (no act of the cockpit
-    /// does).
+    /// by it: why, and what clears it ("Measure its test program again", or
+    /// commands only a terminal has).
     TestProgramCheck {
         /// Why it does not count.
         why: String,
-        /// What to do about it.
+        /// What to do about it, with the commands.
         way_out: String,
+        /// Measuring it again is what to do.
+        measure: bool,
     },
     /// The verdict is out of date only because a piece the unit calls
     /// changed — its Rust was accepted, or its code changed since
@@ -230,8 +232,13 @@ impl Cause {
             }
             Cause::SourceChanged => "its C changed since the plan — Refresh the plan".into(),
             Cause::StaleVerdict => "its last check is out of date — Re-check with the judge".into(),
-            Cause::TestProgramCheck { why, way_out } => {
-                format!("its test program is out of date: {why} — in a terminal, {way_out}")
+            // Its reason is on the piece's own line and card: here it would
+            // push what to do off the row.
+            Cause::TestProgramCheck { measure: true, .. } => {
+                "its test program is out of date — Measure it again".into()
+            }
+            Cause::TestProgramCheck { .. } => {
+                "its test program is out of date — press i: its card says what to do".into()
             }
             Cause::CalleeChanged(changed) => format!(
                 "out of date ({}) — Re-check with the judge",
@@ -281,8 +288,12 @@ impl Cause {
                     .into()
             }
             Cause::StaleVerdict => "its last check is out of date — Re-check it".into(),
-            Cause::TestProgramCheck { why, way_out } => {
-                format!("its test program is out of date: {why} — in a terminal, {way_out}")
+            // Its reason is the line above it.
+            Cause::TestProgramCheck { measure: true, .. } => {
+                "Measure its test program again — no model is asked".into()
+            }
+            Cause::TestProgramCheck { .. } => {
+                "press i: its card says what to do about its test program".into()
             }
             Cause::CalleeChanged(changed) => format!(
                 "its last check is out of date ({}) — Re-check it",
@@ -536,6 +547,9 @@ pub enum Busy {
     },
     /// `verify <this piece>`: its Re-check.
     Rechecking,
+    /// `gen-driver <this piece> --measure-again`: its test program run on
+    /// copies of the C with bugs planted in them.
+    Measuring,
     /// Any other command that names this piece: a harness command is
     /// writing its records.
     Writing,
@@ -560,6 +574,7 @@ impl Busy {
                 attempt: (*attempt).to_string(),
             }),
             ["verify", u] if *u == unit => Some(Busy::Rechecking),
+            ["gen-driver", u, "--measure-again"] if *u == unit => Some(Busy::Measuring),
             [_, u, ..] if *u == unit => Some(Busy::Writing),
             _ => None,
         }
@@ -591,6 +606,9 @@ impl Busy {
             ["migrate" | "override", u] if an_id(u) => {
                 format!("a try is being made for {u}")
             }
+            ["gen-driver", u, "--measure-again"] if an_id(u) => {
+                format!("measuring the test program of {u}")
+            }
             ["gen-driver", u] if an_id(u) => format!("a test program is being made for {u}"),
             ["drop-try", u] if an_id(u) => format!("a waiting try of {u} is being dropped"),
             ["scan"] => "scanning the project".into(),
@@ -614,6 +632,7 @@ impl Busy {
         match self {
             Busy::Accepting { .. } => "being accepted",
             Busy::Rechecking => "being re-checked",
+            Busy::Measuring => "being measured",
             Busy::Writing => "busy",
         }
     }
@@ -623,6 +642,7 @@ impl Busy {
         match self {
             Busy::Accepting { .. } => "accepting",
             Busy::Rechecking => "re-checking",
+            Busy::Measuring => "measuring",
             Busy::Writing => "busy",
         }
     }
@@ -635,6 +655,7 @@ impl Busy {
                 crate::model::short_id(attempt)
             ),
             Busy::Rechecking => "being re-checked".into(),
+            Busy::Measuring => "its test program is being measured again".into(),
             Busy::Writing => "busy — a harness command is writing its records".into(),
         }
     }
@@ -650,6 +671,10 @@ impl Busy {
                 "it is being re-checked — the judge is checking its Rust and its result is being \
                  written; this takes a few seconds"
             }
+            Busy::Measuring => {
+                "its test program is being measured again, on copies of the C with small bugs \
+                 planted in them; this can take a few minutes"
+            }
             Busy::Writing => "a harness command is writing its records — this takes a few seconds",
         }
     }
@@ -659,6 +684,7 @@ impl Busy {
         match self {
             Busy::Accepting { .. } => "it is being accepted — wait for that to finish",
             Busy::Rechecking => "it is being re-checked — wait for that to finish",
+            Busy::Measuring => "its test program is being measured — wait for that to finish",
             Busy::Writing => "a harness command is writing its records — wait for that to finish",
         }
     }
@@ -668,6 +694,9 @@ impl Busy {
         match self {
             Busy::Accepting { .. } => format!("{unit} is being accepted — nothing to do"),
             Busy::Rechecking => format!("{unit} is being re-checked — nothing to do"),
+            Busy::Measuring => {
+                format!("the test program of {unit} is being measured — nothing to do")
+            }
             Busy::Writing => {
                 format!("a harness command is writing {unit}'s records — nothing to do")
             }
@@ -1185,6 +1214,7 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         return UnitState::Attention(Cause::TestProgramCheck {
             why: l.why.clone(),
             way_out: l.way_out.clone(),
+            measure: l.measuring_clears(),
         });
     }
     // A verdict that came with an adopted folder is a claim until it is
@@ -2530,7 +2560,7 @@ mod tests {
 
     /// A piece in Rust whose test program's check does not count any more:
     /// the cockpit says what the status line and the commands say, with the
-    /// command that clears it, and never "done".
+    /// act that clears it, and never "done".
     #[test]
     fn a_test_program_check_that_no_longer_counts_is_said_as_everywhere() {
         let t = Copy::of(CASE, "test-program-check");
@@ -2551,16 +2581,17 @@ mod tests {
             crate::model::DriverState::Stale
         );
         let state = t.unit("u-lib").state;
-        let UnitState::Attention(cause @ Cause::TestProgramCheck { .. }) = state else {
+        let UnitState::Attention(cause @ Cause::TestProgramCheck { measure: true, .. }) = state
+        else {
             panic!("{state:?}");
         };
-        assert!(
-            cause.short().starts_with(
-                "its test program is out of date: it was checked on other C than the piece has \
-                 now — in a terminal, measure it again: `harness gen-driver u-lib --measure-again"
-            ),
-            "{}",
-            cause.short()
+        assert_eq!(
+            cause.lead(),
+            "its test program is out of date: it was checked on other C than the piece has now"
+        );
+        assert_eq!(
+            cause.short(),
+            "its test program is out of date — Measure it again"
         );
     }
 
@@ -2671,6 +2702,11 @@ mod tests {
             ("promote u-lib u-other", "a harness command is running"),
             ("verify `rm -rf`", "a harness command is running"),
             ("verify u-lib extra", "a harness command is running"),
+            (
+                "gen-driver u-lib --measure-again",
+                "measuring the test program of u-lib",
+            ),
+            ("gen-driver u-lib --missed", "a harness command is running"),
             ("observe", "a harness command is running"),
             ("bench boundary", "a harness command is running"),
             ("", "a harness command is running"),

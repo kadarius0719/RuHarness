@@ -223,6 +223,9 @@ pub enum Act {
     /// `verify --behind`: Re-check, one after the other, every piece in
     /// Rust not yet checked on the program as it stands.
     RecheckBehind,
+    /// `gen-driver <unit> --measure-again`: the test program a piece in Rust
+    /// was accepted by, measured again where it lives; no model asked.
+    MeasureTestProgram,
     /// `a`: promote a green attempt.
     Accept,
     /// `m`: a steer attempt seeded from an attempt.
@@ -310,12 +313,13 @@ pub enum Act {
 
 impl Act {
     /// Every act, for the checks that each has its words.
-    pub const ALL: [Act; 33] = [
+    pub const ALL: [Act; 34] = [
         Act::Scan,
         Act::Plan,
         Act::Detect,
         Act::Verify,
         Act::RecheckBehind,
+        Act::MeasureTestProgram,
         Act::Accept,
         Act::Modify,
         Act::HandEdit,
@@ -354,6 +358,7 @@ impl Act {
             Act::Detect => "Find risky patterns",
             Act::Verify => "Re-check with the judge",
             Act::RecheckBehind => "Re-check the pieces not yet checked",
+            Act::MeasureTestProgram => "Measure its test program again",
             Act::Accept => "Accept",
             Act::Modify => "Modify",
             Act::HandEdit => "Hand edit",
@@ -398,6 +403,9 @@ impl Act {
             }
             Act::RecheckBehind => {
                 "Runs the judge on each piece in Rust not yet checked with the others."
+            }
+            Act::MeasureTestProgram => {
+                "Counts the small bugs its test program catches now; asks no model."
             }
             Act::Accept => "Makes this try the piece's Rust; the judge checks it once more first.",
             Act::Modify => "Asks a model for a new try from this one, with a note you write.",
@@ -461,6 +469,7 @@ impl Act {
             | Act::Detect
             | Act::Verify
             | Act::RecheckBehind
+            | Act::MeasureTestProgram
             | Act::Migrate
             | Act::GenDriver
             | Act::Continue
@@ -3334,6 +3343,21 @@ impl App {
                     None,
                 ))
             }
+            Act::MeasureTestProgram => {
+                let u = find_unit()?;
+                let argv = self.with_sandbox_flag(self.harness_argv(&[
+                    os("gen-driver"),
+                    os(&u.unit.id),
+                    os("--measure-again"),
+                    self.target_arg(),
+                ])?);
+                Ok(pending(
+                    argv,
+                    format!("Measure {}'s test program", u.unit.id),
+                    Some(&u.unit.id),
+                    None,
+                ))
+            }
             Act::Verify => {
                 let u = find_unit()?;
                 if let Some(why) = &u.stops_a_check {
@@ -3831,6 +3855,10 @@ impl App {
             .into_iter()
             .chain(self.passes_over_words())
             .collect(),
+            Act::MeasureTestProgram => vec![
+                full.first().cloned().unwrap_or_default(),
+                "Writes: the record of that check; asks no model and changes no code.".into(),
+            ],
             Act::Verify => vec![
                 full.first().cloned().unwrap_or_default(),
                 format!(
@@ -4162,6 +4190,24 @@ impl App {
                     lines,
                 )
             }
+            Act::MeasureTestProgram => (
+                format!("Measure {unit}'s test program again?"),
+                vec![
+                    format!(
+                        "Runs {unit}'s test program on the C, then on copies of it with one small \
+                         bug planted in each{}; it can take a few minutes.",
+                        if self.config.allow_unsandboxed {
+                            ""
+                        } else {
+                            ", all in the sandbox"
+                        }
+                    ),
+                    "If it passes, its check counts again. If it does not, the piece's card \
+                     says what to do."
+                        .into(),
+                    "Writes the record of that check; asks no model and changes no code.".into(),
+                ],
+            ),
             Act::Verify => (
                 format!("Re-check {unit} with the judge?"),
                 vec![
@@ -8939,6 +8985,7 @@ pub(crate) mod tests {
             Act::Detect,
             Act::Verify,
             Act::RecheckBehind,
+            Act::MeasureTestProgram,
             Act::Accept,
             Act::Modify,
             Act::HandEdit,
@@ -8976,6 +9023,7 @@ pub(crate) mod tests {
                 | Act::Detect
                 | Act::Verify
                 | Act::RecheckBehind
+                | Act::MeasureTestProgram
                 | Act::Accept
                 | Act::Modify
                 | Act::HandEdit

@@ -1,7 +1,8 @@
 //! How strong a piece's test program is, on its card (`i`): how many small
 //! bugs planted in copies of its C it caught, the ones it missed by file and
 //! line, or why that could not be measured — read from the record of the
-//! test program in place only. Drawn at 80 columns; set
+//! test program in place only; and the way to have it measured again, once
+//! its check no longer counts. Drawn at 80 columns; set
 //! `RUHARNESS_SHOW_DRAWINGS=1` to print the drawings.
 
 use crate::app::tests::{app, app_of_path, code, key};
@@ -313,4 +314,86 @@ fn a_count_made_the_old_way_is_said_as_such() {
     let all = words(&card_at_80(&mut new));
     assert!(all.contains("Its test program caught all 23"), "{all}");
     assert!(!all.contains("#if"), "{all}");
+}
+
+/// A piece in Rust whose test program's check does not count any more, and
+/// measuring it again is what clears it: the piece's Next line and the tool
+/// row say so whole at 80 columns, Space opens the act's dialog, and the
+/// command asks no model.
+#[test]
+fn a_check_that_no_longer_counts_is_measured_again_from_here() {
+    use crate::app::{Act, Mode, Purpose};
+    use crate::menu::Action;
+    let mut app = record_changed(&app("strength-again"), |v| {
+        v.inputs.unit_source = "blake3:other".into()
+    });
+    app.select(Selection::Unit(PIECE.into()));
+    let next = app.unit_advice(0).expect("a Next line");
+    assert_eq!(
+        next.text,
+        "Measure its test program again — no model is asked"
+    );
+    assert_eq!(next.action, Some(Action::Act(Act::MeasureTestProgram)));
+    let screen = text(&render(&mut app, 80, 24));
+    show("the piece's row, its test program out of date", &screen);
+    let all = words(&screen);
+    assert!(all.contains("needs attention"), "{screen}");
+    for line in screen.lines() {
+        assert!(!line.contains("--measure-again"), "{screen}");
+    }
+    app.select(Selection::Project);
+    let tool = app.next_step().expect("a Next step");
+    assert_eq!(
+        tool.text,
+        "u-lib needs attention: its test program is out of date — Measure it again"
+    );
+    let screen = text(&render(&mut app, 80, 24));
+    show("the tool row, one test program out of date", &screen);
+    // Space on the piece asks once, saying what it runs and writes.
+    app.select(Selection::Unit(PIECE.into()));
+    render(&mut app, 80, 24);
+    key(&mut app, ' ');
+    let Mode::Dialog(c) = &app.mode else {
+        panic!("{:?}", app.mode);
+    };
+    let Purpose::Act(p) = &c.purpose else {
+        panic!("{:?}", c.purpose);
+    };
+    assert_eq!(p.act, Act::MeasureTestProgram);
+    assert!(!p.act.model());
+    let argv: Vec<String> = (p.argv.iter())
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(argv[2..5], ["gen-driver", PIECE, "--measure-again"]);
+    let screen = text(&render(&mut app, 80, 24));
+    show("its dialog", &screen);
+    let all = words(&screen);
+    assert!(all.contains("Measure u-lib's test program again?"), "{all}");
+    assert!(all.contains("asks no model and changes no code"), "{all}");
+    code(&mut app, KeyCode::Esc);
+}
+
+/// Measured again and not passed: no act of the cockpit clears it, so the
+/// line sends to the card, and the card says the commands whole.
+#[test]
+fn a_test_program_only_a_terminal_mends_says_so_on_the_card() {
+    let mut app = record_changed(&app("strength-terminal"), |v| v.green = false);
+    app.select(Selection::Unit(PIECE.into()));
+    let next = app.unit_advice(0).expect("a Next line");
+    assert_eq!(
+        next.text,
+        "press i: its card says what to do about its test program"
+    );
+    assert_eq!(next.action, None);
+    let screen = text(&render(&mut app, 80, 24));
+    show("the piece's row, a terminal only", &screen);
+    let screen = card_at_80(&mut app);
+    show("card, a terminal only", &screen);
+    let all = words(&screen);
+    assert!(
+        all.contains("its test program is out of date: its last check did not pass")
+            && all.contains("What to do, in a terminal: `harness gen-driver u-lib --promote")
+            && all.contains("asks for a new one."),
+        "{all}"
+    );
 }

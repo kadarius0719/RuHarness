@@ -869,7 +869,7 @@ fn cause_words(c: &Cause) -> String {
         Cause::SourceChanged => "its C changed since it was planned".into(),
         Cause::StaleVerdict => "the judge's check is out of date".into(),
         Cause::TestProgramCheck { why, .. } => {
-            format!("the check of its test program is out of date: {why}")
+            format!("its test program is out of date: {why}")
         }
         Cause::CalleeChanged(changed) => format!(
             "the judge's check is out of date: {}",
@@ -1062,6 +1062,15 @@ fn unit(app: &App, id: &str) -> Explained {
         ),
         format!("Now: {state_clause}."),
     ];
+    // Only a terminal clears it: its own line says how, whole.
+    if let UnitState::Attention(Cause::TestProgramCheck {
+        way_out,
+        measure: false,
+        ..
+    }) = &state
+    {
+        card.push(format!("What to do, in a terminal: {way_out}."));
+    }
     // The Now line already says it holds the program's start: the card
     // adds only what is in its way, or that it has no test program.
     card.extend(

@@ -173,6 +173,7 @@ fn starting(action: &Action) -> bool {
         action,
         Action::Act(
             Act::Verify
+                | Act::MeasureTestProgram
                 | Act::Accept
                 | Act::Modify
                 | Act::HandEdit
@@ -238,6 +239,7 @@ fn acts_on_the_piece_the_chat_answers_wait() {
     // for that reason on u001-katajainen.
     for act in [
         Act::Verify,
+        Act::MeasureTestProgram,
         Act::Accept,
         Act::Modify,
         Act::HandEdit,

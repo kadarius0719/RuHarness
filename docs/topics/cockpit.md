@@ -150,7 +150,8 @@ The screen and the command line use different words for the same things:
 
 ## When something needs you
 
-- `⚠ needs attention`: the middle pane says why in one line; Space does the fix.
+- `⚠ needs attention`: the middle pane says why in one line; Space does the fix. The
+  few that only a terminal mends say `press i`: the card has the command.
 - `✓ done · re-check due` is not one of them: the piece is in Rust and accepted,
   and a piece it is checked with changed since its last check. The tool row's one
   **Re-check the N pieces not yet checked** brings every such piece up to date at

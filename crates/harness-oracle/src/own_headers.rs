@@ -9,15 +9,21 @@
 //! a C file compiles out of a header, and in which form
 //! ([`harness_scan::header_code`]). A header is the piece's when
 //! - the piece compiles one of its functions in the form the rest of the
-//!   program calls (neither `static` nor `inline`): the linker takes one
-//!   definition of it, so no other piece compiles it too; or
+//!   program calls (neither `static` nor `inline`): the program has that
+//!   function from this piece. Another piece can own the same header: one
+//!   included several times, the functions' names pasted together from
+//!   macros, gives each file functions of its own from the same lines, and
+//!   a weak function may be defined in many files, of which the linker
+//!   keeps one; or
 //! - no other C file of the program includes it, by the facts (a header they
 //!   do not find this piece including says nothing: it counts as shared).
 //!
-//! Every other header is shared: its `static inline` helpers are copied
-//! into each file that calls them, and a bug there would be in all of them.
-//! Of its own header, only the functions the piece's build compiles and its
-//! code reaches count: the rest are not in the program.
+//! Every other header is shared and gets no bug: its `static inline` helpers
+//! are copied into each file that calls them, and are nobody's code in
+//! particular. Of its own header, every function the piece's build compiles
+//! and its code reaches counts, a `static inline` helper that other pieces
+//! copy too among them: the piece is measured on all it takes from there.
+//! The rest are not in the program.
 //!
 //! **A header is never changed where it is.** A bug in one is planted in a
 //! copy: a folder under the piece's own build folder holds its C file and

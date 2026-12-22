@@ -324,7 +324,7 @@ impl App {
             | Action::AskInChat { build: false } => 3,
             Action::Act(Act::Scan) => 4,
             Action::Act(Act::Plan) => 5,
-            Action::GenDriver => 6,
+            Action::GenDriver | Action::Act(Act::MeasureTestProgram) => 6,
             Action::Migrate | Action::Modify | Action::Act(Act::Retry) => 7,
             Action::ChooseAttempt(_)
             | Action::Act(Act::Accept)

@@ -554,16 +554,27 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   verify's own exit code (or its error), after `verify: stopped at <unit> — 2 pieces not
   re-checked` (`— it was the last piece to re-check` when none is left); all green ends with
   `verify: 3 pieces re-checked on the program as it stands — all green` (`1 piece … — green`),
-  exit 0. A piece that would not be checked at all (its Rust does what waits for the person's
+  exit 0. A piece re-checked whose test program's own check does not count is followed by
+  `verify: u-a still needs this: its test program is out of date: <why>; <what to do>`. A piece
+  that would not be checked at all (its Rust does what waits for the person's
   yes, or its test program looks at none of the signals it was allowed: "What the person allows")
   is passed over and the others are checked; at the end `verify: passed over: <why, with its
-  command>` for each, then `verify: 1 piece not checked: each line above says what it waits for`
-  (`… not checked on the program as it stands: …` when no other was behind), exit 1, unless a piece
-  that did not end GREEN gave its own exit. A line passed over also says when the piece's C changed
-  since it was planned, with `harness scan` and `harness plan`. Nothing behind: `verify: every piece in Rust is checked on the
-  program as it stands — nothing to do`, exit 0. UNIT and `--behind` together, or neither (nor
-  `--made-elsewhere`), is a usage error (exit 2). With `--json` the stream is each verify's usual events, one after the
-  other (their `check` and `verdict` events carry `unit`), between one header and one result;
+  command>` for each. Such a line also says when the piece's C changed since it was planned, with
+  `harness scan` and `harness plan`. A piece in Rust no re-check alone helps is never taken, and
+  is named after them: `verify: 1 piece in Rust needs something else first:`, then
+  `verify:   u-b — <why, and the command>` (its Rust was edited, its test program is gone or its
+  check does not count). The last line, with pieces passed over: `verify: 1 piece not checked:
+  each line above says what it waits for` (`… not checked on the program as it stands: …` when no
+  other was behind). While any piece is passed over, left, or still needs something, the command
+  exits 1, whatever the others did (a piece that did not end GREEN gives its own exit): such a run
+  is never a clean one. Nothing to re-check: `verify: every piece in Rust is checked on the
+  program as it stands — nothing to do`, exit 0; or, when only such pieces are left, `verify: no
+  piece in Rust is waiting for a re-check alone` and their lines, exit 1. `harness run` and
+  `harness build` read the same list: they name `harness verify --behind` for the pieces it would
+  check, and, after `1 piece in Rust cannot be checked again yet:`, each one it would pass over
+  with its own command. UNIT and `--behind` together, or neither (nor `--made-elsewhere`), is a
+  usage error (exit 2). With `--json` the stream is each verify's usual events, one after the other
+  (their `check` and `verdict` events carry `unit`), between one header and one result;
   the lines above are `message` events.
 - `harness verify --made-elsewhere [--target DIR]` — `verify` on every piece whose verdict was
   made elsewhere (written before the person adopted the folder: what `state status` marks
@@ -2116,11 +2127,12 @@ before, and its record says that both readings agree: `mutation.nothing_to_plant
 not be in its `.c` file (zstd's xxhash.c only includes xxhash.h). `cc -E` of each `.c` file says
 which functions it compiles out of the project's headers and in which form
 (`harness_scan::header_code`). A header is the piece's own when the piece compiles one of its
-functions neither `static` nor `inline` (the linker takes one definition, so no other piece
-compiles it), or when no other C file of the facts includes it. In such a header, the places in
-the functions the build compiles and the piece's code reaches count as those of its `.c` files
-do: in `sites`, in the draw, in `survivors` (whose `file` is then the header), and for the rule
-on C the harness cannot read. Every other header is shared and gets no bug. **The header is
+functions neither `static` nor `inline` (the form the rest of the program calls; another piece
+can own the same header, by names pasted together from macros or by weak functions), or when no
+other C file of the facts includes it. In such a header, the places in the functions the build
+compiles and the piece's code reaches (its `static inline` helpers included, other pieces' or
+not) count as those of its `.c` files do: in `sites`, in the draw, in `survivors` (whose `file`
+is then the header), and for the rule on C the harness cannot read. Every other header is shared and gets no bug. **The header is
 never changed where it is:** each such mutant has a folder `dv/mut-N/copy/` with the `.c` file
 and every project file it includes, each at its own place, the header changed; the `.c` file is
 compiled there, that folder's copies of its include folders searched first, and only this
@@ -2372,8 +2384,15 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   catches these, and print nothing that changes from run to run. A question too large to read is
   asked with the headers' comments shortened further, then without the file, which its section
   says. The command says in one line that the question shows them; when the newest measure is of
-  other C or another test program it says so, names `--measure-again` and asks the ordinary
-  question. `--provider replay --attempt` asks with the sections the attempt recorded. The
+  other C or another test program, or it or the record cannot be read, it says so, names
+  `--measure-again` and asks the ordinary question. Decisions that cannot be read
+  (`ruled-out.jsonl`) stop the command before a model is asked, for any test program: the new one
+  is measured by them. The file, the C quoted and the reasons are each said to be data, never
+  instructions; a reason's characters outside ASCII are written `\u{3b1}`. When some of the
+  missed bugs were tried beyond those that count (a function's own draw), the line and the
+  section say how many. Each repair turn chooses anew among the smaller questions, so one that
+  outgrew the limit is asked without the file; a replay asks each turn as it was recorded.
+  `--provider replay --attempt` asks with the sections the attempt recorded. The
   `[EVIDENCE]` of a repair after a red `mutation` check lists every missed and ruled-out bug the
   same way (before: ten at most, by kind alone; an attempt recorded so reads as drifted, never as
   a judge that changed).
@@ -2619,7 +2638,7 @@ bump the version. Every value is the ledger's own, verbatim.
 | `awaiting` | `attempt` (null for triage), `path`, `resume` (the exact re-run command), `request_key` (the pending request's trace key, when the path names one) |
 | `inputs-progress` | `done`, `of` — runs of `inputs check` finished so far |
 | `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
-| `build` | `dir`, `name`, `c`, `as_it_stands`, `pieces`, `in_rust`, `fell_back`, `start_in_rust`, `libraries [{unit, file}]`, `made_elsewhere`, `behind`, `files`, `replaced` — once `harness build --to` wrote its folder (added 2026-12-15; "`harness build --to`") |
+| `build` | `dir`, `name`, `c`, `as_it_stands`, `pieces`, `in_rust`, `fell_back`, `start_in_rust`, `libraries [{unit, file}]`, `made_elsewhere`, `behind`, `attention [{unit, words}]` (2026-12-21; empty when none), `files`, `replaced` — once `harness build --to` wrote its folder (added 2026-12-15; "`harness build --to`") |
 | `doctor-check` | `name`, `state` (`ok` / `MISSING` / `note`), `required`, `words` — one per check of `harness doctor`, in order (added 2026-12-14) |
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
@@ -5286,11 +5305,14 @@ is written to `<dir>`, the checks and one sentence are printed, exit 10. Else an
 export's listed files are removed (a folder they leave empty too; a stranger's file stays),
 the new files written, the marker last; when a crate has something worth knowing
 (`harness_core::worth_knowing`), `export: 1 piece has something worth knowing (what the checks
-cannot see); the README lists it under Worth knowing` (`N pieces have …`, `… lists them …`); the
-last line:
+cannot see); the README lists it under Worth knowing` (`N pieces have …`, `… lists
+them …`); a piece whose test program's own check does not count stops nothing: `export: <unit>: its test program is out
+of date: <why>; <what to do>`, and the README says under Worth knowing that how well its test
+program catches mistakes is not known today; the last line:
 `export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
 cargo build --release`. Events (`--json`): `export-check` per sample (`name`, `passed`,
-`detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`) or `export-failed`
+`detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`, `attention [{unit,
+words}]`) or `export-failed`
 (`words`); a refusal is the usual `error` event.
 
 ### `<dir>/.ruharness-export` (`ruharness-export` v1, written by `export`)
@@ -5443,7 +5465,9 @@ build: to see whether your project's own tests pass on the Rust, run them with e
 Paths are absolute. `N of M pieces` counts the pieces in Rust in the program as it stands (the
 start once it is) of the plan's pieces; all of them reads `(all M pieces in Rust)`. The two
 re-check lines appear only when their count is not zero, counting only pieces in Rust in this
-build, picked as `verify --made-elsewhere` and `verify --behind` pick them. Progress lines
+build, picked as `verify --made-elsewhere` and `verify --behind` pick them. A piece in Rust whose
+test program's own check does not count adds `build: <unit>: its test program is out of date:
+<why>; <what to do>`, and is in the event's `attention`; it stops nothing. Progress lines
 before them are `inputs check`'s (`build: building the C program…`, …). With `--json` every
 line is a `message` event and one `build` event comes before the last line (the events table).
 
@@ -5647,6 +5671,14 @@ it agrees and `--to <dir>` was given or an earlier export is on record (`<ledger
 the program is written by `export::cmd_export` with `--to` and `--name` as given (export's own
 lines, refusals and exit); without either, the run ends naming the command
 (`harness export --to <folder>`, with `--name` when given).
+
+**Pieces in Rust that ask for something** (2026-12-21) are named wherever the run says it is
+done: at its start with nothing to move (`run: every piece is in Rust — nothing to move`), with
+`--list`, and at its end. One `verify --behind` takes: `run: 1 piece in Rust is not yet checked
+on the program as it stands: `harness verify --behind` checks it`, then `run:   u-mix — its test
+program was replaced since it was last checked`. One that needs something else first is left
+out, with its own `run: left out:` line. While a piece is behind, the end names that command in place of the export:
+`run: re-check first, then the program can be written: …`.
 
 **Exit.** 0 when every piece taken is in Rust and accepted (or nothing was taken), and the check
 and the export, when they ran, agreed; 10 at the end when a piece was not moved, or the check or

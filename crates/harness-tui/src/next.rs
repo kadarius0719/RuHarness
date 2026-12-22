@@ -175,6 +175,7 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
         | Cause::ExportsChanged { .. }
         | Cause::MadeElsewhere { .. } => Some(Action::Act(Act::Verify)),
         Cause::SourceChanged => Some(Action::Act(Act::Plan)),
+        Cause::TestProgramCheck { measure: true, .. } => Some(Action::Act(Act::MeasureTestProgram)),
         Cause::ChangedOutside | Cause::NoEvidence | Cause::TestProgramCheck { .. } => None,
     }
 }

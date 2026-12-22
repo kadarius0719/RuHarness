@@ -244,6 +244,12 @@ impl Leaning {
     pub fn words(&self) -> String {
         format!("{}; {}", self.why, self.way_out)
     }
+
+    /// Measuring the test program again is what to do ([`Leaning::way_out`]
+    /// names no other way): no model is asked, so the cockpit offers it.
+    pub fn measuring_clears(&self) -> bool {
+        self.way_out.contains("--measure-again")
+    }
 }
 
 /// Whether the test program was measured again since `record` was made, on

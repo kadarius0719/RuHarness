@@ -18,9 +18,10 @@ pub struct HeaderFunction {
     pub file: String,
     /// Its lines there, 1-based.
     pub lines: RangeInclusive<u32>,
-    /// It is neither `static` nor `inline` here: the one compiled form the
-    /// rest of the program calls. The linker takes one definition of such a
-    /// function, so no other file compiles it too.
+    /// It is neither `static` nor `inline` here: the form the rest of the
+    /// program calls. Another file may compile the same lines all the same:
+    /// under another name, pasted together from macros, or as a weak
+    /// function, of which the linker keeps one.
     pub exported: bool,
 }
 

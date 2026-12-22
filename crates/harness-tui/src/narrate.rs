@@ -190,6 +190,8 @@ pub struct Narrator {
     perf_on: Option<crate::speed::InProgress>,
     /// A `verify --behind` run: one verdict per piece it re-checks.
     sweep: bool,
+    /// A `gen-driver --measure-again` run: a test program measured, not made.
+    measures_test: bool,
     /// The piece a `verify --behind` run is on (its "(1 of 3)" line), and
     /// the one whose verdict was red.
     sweep_on: Option<String>,
@@ -306,6 +308,7 @@ impl Narrator {
             perf_rows: 0,
             perf_on: None,
             sweep: subcommand == "verify" && argv.iter().any(|a| a == "--behind"),
+            measures_test: argv.iter().any(|a| a == "--measure-again"),
             sweep_on: None,
             inputs: None,
             export: ExportSeen::default(),
@@ -397,6 +400,10 @@ impl Narrator {
                     "inputs" => crate::inputs::message_words(text),
                     "export" => crate::rust_program::message_words(text),
                     "build" => crate::both_programs::message_words(text),
+                    "gen-driver" if self.measures_test => text
+                        .strip_prefix("gen-driver: ")
+                        .unwrap_or(text)
+                        .to_string(),
                     _ => text.clone(),
                 };
                 self.step = text.clone();
@@ -729,6 +736,10 @@ impl Narrator {
             return words;
         }
         match ending {
+            Ending::Done if self.measures_test => "its test program passed again".into(),
+            Ending::Red if self.measures_test => {
+                "its test program did not pass — its card (i) says what to do".into()
+            }
             Ending::Done => match (&self.verdict, self.subcommand.as_str()) {
                 (Some(v), _) => v.clone(),
                 // docs/PERF-DESIGN.md §3.11: "Measured 4 rows — see Speed".
