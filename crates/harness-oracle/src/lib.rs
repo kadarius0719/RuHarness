@@ -1612,8 +1612,7 @@ impl CAbiDifferential {
         let san_bin = build.join("drv_c_san");
         watch.check("sanitizers");
         watch.part("build");
-        // Whether the C-linked build ended there, with one result on every
-        // run.
+        // Whether the C-linked build gave one result there on every run.
         let mut c_san_steady = true;
         // How it ended there; nothing when it did not build.
         let mut c_san_end = sanitizers_rust::End::Failed;
@@ -1624,9 +1623,11 @@ impl CAbiDifferential {
                 let (check, run, _) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
                 c_san_end = sanitizers_rust::End::of(&run);
                 c_san_fault = other_pieces::memory_fault(&run);
-                c_san_steady = !harness_core::verdict::says_test_varies(&check.detail)
-                    && repeat::c_cut_off(&run).is_none();
-                checks.push(check);
+                c_san_steady = !harness_core::verdict::says_test_varies(&check.detail);
+                checks.push(match repeat::c_cut_off(&run).filter(|_| c_san_steady) {
+                    Some(_) => the_c_did_not_end(target, &inputs, unit, &checks, check)?,
+                    None => check,
+                });
                 true
             }
             Err(e) => {
@@ -1647,9 +1648,8 @@ impl CAbiDifferential {
         // Rust side with step 7's flags, run as step 5 runs it, and held to
         // step 7's C-linked build run the same way (the C can print
         // differently under the sanitizers: `sanitizers_rust`'s docs).
-        // Skipped when that build does not end, or not with one result on
-        // every run: there is nothing to hold the Rust to, and the check
-        // above is red.
+        // Skipped when that build does not give one result on every run:
+        // there is nothing to hold the Rust to, and the check above is red.
         let san_plain = san_plain.filter(|_| c_san_steady);
         let mut env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
             .iter()
@@ -1699,12 +1699,10 @@ impl CAbiDifferential {
                         let (name, value) = signals::OFF;
                         let mut off = env.clone();
                         off.push((name, std::ffi::OsStr::new(value)));
-                        let quiet = repeat::to_hold_to(&|| run_with(&off, &san_bin))?;
-                        let ended = repeat::c_cut_off(&quiet).is_none();
-                        let quiet = Some(quiet);
+                        let quiet = Some(repeat::to_hold_to(&|| run_with(&off, &san_bin))?);
                         let again = repeats.runs(1, &|| run_with(&off, &san_rs_bin))?;
                         let silent = judge(&quiet, &again);
-                        if ended && silent.iter().all(|check| check.passed) {
+                        if quiet.as_ref().is_some_and(|c| repeat::all_held(c, &silent)) {
                             held = silent
                                 .into_iter()
                                 .map(sanitizers_rust::not_compared)

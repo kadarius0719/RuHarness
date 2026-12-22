@@ -24,7 +24,7 @@ use harness_core::did_not_end::DidNotEnd;
 use harness_core::error::Error;
 use harness_core::threads::RUNS;
 use harness_core::verdict::{
-    FAULT_ON_SOME_RUNS, RUST_VARIES_LEAD_IN, SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
+    Check, FAULT_ON_SOME_RUNS, RUST_VARIES_LEAD_IN, SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
 };
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -162,6 +162,12 @@ pub(crate) fn c_cut_off(c: &Run) -> Option<String> {
         .err()
         .filter(|_| cut_off(c))
         .map(|e| format!("{C_SIDE_FAILED}{e}"))
+}
+
+/// Whether every one of `held`, the checks of runs held to the C's run `c`,
+/// passed, and `c` ended: runs that were all cut off match one another.
+pub(crate) fn all_held(c: &Run, held: &[Check]) -> bool {
+    c_cut_off(c).is_none() && held.iter().all(|check| check.passed)
 }
 
 /// Whether one of `runs` that did not pass was not merely cut off: it gave
@@ -579,6 +585,16 @@ mod tests {
             let c = to_hold_to(&|| Ok(cut_off())).unwrap();
             let words = c_cut_off(&c).expect("cut off both times");
             assert!(words.starts_with(C_SIDE_FAILED), "{words}");
+            // A Rust that was cut off too matches it, and has not passed.
+            let passed = |c: &Run| {
+                let check = Check {
+                    name: "d".into(),
+                    passed: true,
+                    detail: String::new(),
+                };
+                all_held(c, &[check])
+            };
+            assert!(passed(&printed("x\n")) && !passed(&c));
         }
         let made = AtomicUsize::new(0);
         let steady = || {

@@ -1834,7 +1834,7 @@ at the time limit, or not started) is nothing to hold a Rust to, with the memory
 good Rust would differ from it, and one that was cut off too would match. The one run of the C that
 `sanitizers-rust` compares with is made once more when it was cut off. When no run of the C ends (the
 one run of a piece without threads, two in a row of one with threads, both runs of
-`sanitizers-rust`), the check ends as `Error::NotJudged` as well, for every command that judges,
+`sanitizers-rust`; of the plain build or of the one with the checker), the check ends as `Error::NotJudged` as well, for every command that judges,
 unless an earlier check already says that the Rust is wrong
 (`harness_core::did_not_end::not_judged`): `the Rust of `<UNIT>` could not be judged: a run of its
 test program with the C itself did not end in time or could not be started. A busy machine does that

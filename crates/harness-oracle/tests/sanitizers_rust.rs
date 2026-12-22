@@ -623,14 +623,15 @@ fn a_good_rust_is_not_blamed_for_a_run_of_the_c_that_was_cut_off() {
     let checked = "#ifdef CHECKED";
     let verdict = verify_in_turns("cmem-busy-once", checked, "xhx").expect("oracle runs");
     assert!(verdict.green, "{}", describe(&verdict));
-    let the_c = "C-side run failed: timed out after 20s";
-    for (tag, when, turns, name) in [
-        ("cmem-busy-twice", checked, "xhh", "sanitizers-rust"),
+    let by_the_c = "sanitizers-rust: C-side run failed: ";
+    for (tag, when, turns, judge) in [
+        ("cmem-busy-first", checked, "h", "sanitizers: "),
+        ("cmem-busy-twice", checked, "xhh", by_the_c),
         (
             "cmem-busy-plain",
             "#ifndef CHECKED",
             "h",
-            "differential-driver",
+            "differential-driver: C-side run failed: ",
         ),
     ] {
         let said = match verify_in_turns(tag, when, turns) {
@@ -639,7 +640,7 @@ fn a_good_rust_is_not_blamed_for_a_run_of_the_c_that_was_cut_off() {
         };
         assert!(
             harness_core::did_not_end::says_so(&said)
-                && said.contains(&format!("The judge said: {name}: {the_c}")),
+                && said.contains(&format!("The judge said: {judge}timed out after 20s")),
             "{said}"
         );
     }
