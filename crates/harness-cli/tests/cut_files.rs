@@ -287,6 +287,10 @@ fn a_file_over_the_limit_is_cut_into_pieces_and_the_plan_says_so() {
         question.contains("This file is part 2 of 3 of a larger file, `src/big.c`"),
         "{question}"
     );
+    assert!(
+        question.contains("The other parts read those types too, so an object of such a type is"),
+        "{question}"
+    );
     // The original's text is not shown beside it.
     assert_eq!(
         question

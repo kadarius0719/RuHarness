@@ -97,7 +97,7 @@ pub fn last_answer(
 /// theirs, and says the new one when a text changes.
 pub const RULES_TODAY: [&str; 2] = [
     "blake3:272e253e3d942384f2a44fa655107ac8d68c682288c4ba49b9b8e0c05b0acb5d",
-    "blake3:0dac8a70306304b9888b3223f0c3307a5be63576a9a6bc2f37623b7b32529edb",
+    "blake3:8bedea8b72f56680705beaf0855effa9890953ea4fc2b9578cae82c6b42b1697",
 ];
 
 /// Whether `request`, a question of `record`, begins with the text such a

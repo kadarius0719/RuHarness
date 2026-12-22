@@ -81,11 +81,8 @@ the one exception to the line above.
 exactly as [C SOURCE] has it, with the types and constants it is made of. Do it for an object \
 that the driver makes, or whose fields it prints, because a function under [ABI CONTRACT] takes \
 that type. Never look inside an object the unit makes and hands out only for its own functions to \
-use: the Rust may lay that one out in another way. An object whose fields other code of the \
-program reads as well (another unit or, where the unit is a part of a larger .c file, the other \
-parts of that file) is not such an object: print its fields, they are part of what the unit does. \
-Every ban below holds inside such a type too; \
-one that cannot be written without a banned name or word (an attribute, uintptr_t) is not copied.
+use: the Rust may lay that one out in another way. Every ban below holds inside such a type \
+too; one that cannot be written without a banned name or word (an attribute, uintptr_t) is not copied.
 - Call EVERY symbol listed under [ABI CONTRACT], many times, with deterministic inputs: fixed \
 input vectors and/or an in-file pseudo-random generator with a fixed seed (write your own, for \
 example xorshift). Cover edge cases (zero, one, negative, minimum and maximum values, empty and \
@@ -3060,12 +3057,13 @@ return 0;\n}\n";
     }
 
     /// The prompt digest of `driver-generate.txt`'s request, as the plain
-    /// unit asks it since the contract says that an object other code of the
-    /// program reads as well is printed (2026-12-22). Before:
+    /// unit asks it since the contract says that a type of the unit's own
+    /// `.c` file may be written again, and the build's words begin with an
+    /// `assert` the C defines itself (2026-12-22). Between two such texts of
+    /// that day it also said that an object other code of the program reads
+    /// is printed: `blake3:f61931ad…` (a cut file's part says that now, where
+    /// it is introduced). Before:
     ///
-    /// - the same day, when it said that a type of the unit's own `.c` file
-    ///   may be written again, and the build's words began with an `assert`
-    ///   the C defines itself: `blake3:d542e758…`;
     /// - the same day, when it said that the driver is held to what it
     ///   prints with the memory checker on: `blake3:e48e7c99…`;
     /// - from 2026-12-21, when it said what the driver may name, that the
@@ -3080,7 +3078,7 @@ return 0;\n}\n";
     ///   `blake3:562e61b8…`;
     /// - from 3e125c3: `blake3:c2c5890e…`.
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:f61931ad88718a41781ab2c867bf9cb0f16fb36b12d5a75eb1ddfd0c3d30dd97";
+        "blake3:d542e7580bf2f980e486715d95f5612ae0a7ed0d1ac7c2fccbf3f72980b7691e";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]

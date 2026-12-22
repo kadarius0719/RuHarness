@@ -731,14 +731,16 @@ caller still owns).
 - Where the caller installs its own functions for the whole process, and they take what malloc and \
 free take and no more, keep them as one cmem::Allocator, in a static behind std::sync::RwLock, \
 never thread_local!.
-- Where the functions of the caller's allocator take an address of the caller's as well (often \
-named opaque: customAlloc(opaque, size), customFree(opaque, address)), however they are \
-installed, for the whole process or handed over with each object, cmem does not serve that \
-memory, whatever the lines above say: Allocator, Block, place and Released have no such argument. \
+- Where the functions of the caller's allocator do not take exactly what malloc and free take (an \
+address of the caller's as well, often named opaque: customAlloc(opaque, size), \
+customFree(opaque, address); a count and a size; a file and a line for each call; anything else), \
+however they are installed, for the whole process or handed over with each object, cmem does not \
+serve that memory, whatever the lines above say: Allocator, Block, place and Released call them \
+with a size, or with the block, alone. \
 Mirror the C's function types and the struct that holds them in src/ffi.rs, keep that struct \
 where the C keeps it (one for the whole process: in a static of src/ffi.rs behind \
 std::sync::RwLock, never thread_local!), and call the two functions only in src/ffi.rs, in small \
-functions of its own, each time with the address that came with them. What cmem would \
+functions of its own, each time with what the C passes them. What cmem would \
 see to is then yours to write by hand as the C has it: the order in which the blocks are given \
 back, and, when a block cannot be had, which blocks go back and what the C then returns. Where \
 the caller gave no functions and the C falls back to malloc and free, that memory does go \
