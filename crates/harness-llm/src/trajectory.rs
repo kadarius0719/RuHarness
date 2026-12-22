@@ -1148,7 +1148,7 @@ impl<'a> Job<'a> {
             max_turns,
         );
         run.asked = asked;
-        run.judged_before = judged_before;
+        run.judged_before = std::cell::RefCell::new(judged_before);
         run.store(&record)?;
         let (wrote_candidate, verdict) = run.drive(&mut record, first)?;
 
@@ -1515,7 +1515,7 @@ impl<'a> Job<'a> {
             record_traces,
             max_turns,
             asked: Vec::new(),
-            judged_before: Vec::new(),
+            judged_before: std::cell::RefCell::new(Vec::new()),
             scrub: {
                 let mut scrub = scrub_list(
                     &work_dir.join("candidate"),
@@ -2573,7 +2573,7 @@ struct Run<'a> {
     /// The turns of the try gone on with, as they were judged before. One stays
     /// in the record until it is judged again, so that a run cut short
     /// between two of them loses no answer.
-    judged_before: Vec<Turn>,
+    judged_before: std::cell::RefCell<Vec<Turn>>,
     /// Absolute paths replaced in quoted tool output ([`scrub_list`]).
     scrub: Vec<(String, String)>,
     /// The features this run judges under.
@@ -2655,6 +2655,14 @@ impl Run<'_> {
                 }
             }
             let head_key = TraceAdapter::request_key(&request)?;
+            // Another question than the one judged before stands here: what
+            // was judged after it is of another way.
+            let other_way = (self.judged_before.borrow().get(index))
+                .is_some_and(|before| before.request_key != head_key);
+            if other_way {
+                self.judged_before.borrow_mut().truncate(index);
+                self.store(record)?;
+            }
             let kind = if index == 0 {
                 self.job.first_kind()
             } else {
@@ -2957,8 +2965,8 @@ impl Run<'_> {
         }
     }
 
-    /// The failure of turn `index`, which is `reply`, judged `under` these inputs to be `failure`, as it is asked about and
-    /// kept:
+    /// The failure of turn `index`, which is `reply`, judged `under` these
+    /// inputs to be `failure`, as it is asked about and kept:
     ///
     /// - a turn found to vary before under the same inputs (`varied`) stays
     ///   the failure it was, in the same words, whatever this check said: one
@@ -3261,7 +3269,8 @@ impl Run<'_> {
         if self.verifying.is_some() {
             return Ok(());
         }
-        let later = self.judged_before.iter().skip(record.turns.len());
+        let before = self.judged_before.borrow();
+        let later = before.iter().skip(record.turns.len());
         if record.outcome != IN_PROGRESS || later.len() == 0 {
             return record.store(self.work_dir);
         }

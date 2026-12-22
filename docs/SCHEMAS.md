@@ -87,8 +87,8 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   file that holds another answer by then (the whole one, written over it) stays and is judged.
   So is the answer of a try an earlier harness cut off for its count: it is whole, so it stays
   where it is and `--retry` has it judged, whatever the question's words are by now, while the
-  piece's C is the same: a model is asked only if the judge says no to it. No setting is part of this: `max_tokens` is in every
-  piece's request, so another number would leave every other waiting question and kept answer
+  piece's C is the same: a model is asked only if the judge says no to it. No setting is part of
+  this: `max_tokens` is in every piece's request, so another number would leave every other waiting question and kept answer
   behind. A triage or a `project ask` call makes no try and has no `--retry`: there the whole
   reply goes into the same response file and the same command reads it.
 
@@ -1958,7 +1958,7 @@ piece and judge that answer.
 After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
 are, never that the set-up may be at fault: they do not count towards the three that stop it for
 that. `run --list` and `state status` say that the answer is kept, and the command that judges it
-(with `--retry` for a second or later sample, which no command goes on with otherwise); the
+(with `--retry` for a second or later sample); the
 report's attempt summary carries that command as `kept` (the `drop-try` one where no command judges
 it). The cockpit's state of such a piece is
 `Rust kept, not judged yet`, and harness-mcp's `harness_status` and `harness_unit` give
@@ -3315,11 +3315,11 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
     switch or another linked piece the turn is judged anew, and can pass; the entry stays, for the
     inputs it is of. Other features change nothing: they have no part in whether a result varies
     (they, and `beside`, are for the words of a `seen` entry). A turn recorded green that an entry
-    holds is `Error::Varies`; one recorded red reproduces, and `migrate` and `gen-driver` then say in one
-    line that this reply is not judged again, and what asks for something new (`--from=<id>
-    --steer=…`; another model for a test program). The entries of every sample of the attempt are read when one is
-    verified, for an earlier sample never learns what a later one saw. `harness promote` reads
-    them too, before it accepts a try on one more check.
+    holds is `Error::Varies`; one recorded red reproduces, and `migrate` and `gen-driver` then say
+    in one line that this reply is not judged again, and what asks for something new (`--from=<id>
+    --steer=…`; another model for a test program). The entries of every sample of the attempt are
+    read when one is verified, for an earlier sample never learns what a later one saw. `harness
+    promote` reads them too, before it accepts a try on one more check.
   - **`seen` gives words, never a result.** A turn that passes now passes. One that fails is asked
     about in the first words only while they describe it (the same result, explanation and failed
     checks, and all three of the above the same), or when the question made from them already has

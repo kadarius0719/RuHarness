@@ -7629,6 +7629,29 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(unanswered_keys(&fx.traces), question, "today's words");
     }
 
+    /// A try with two judged turns that goes another way when it is resumed
+    /// (an older harness kept no first words): its record holds the turns of
+    /// the way it is on, not the later one of the way before.
+    #[test]
+    fn a_resumed_try_that_goes_another_way_drops_the_later_turns() {
+        let (fx, external) = answered_once("other-way");
+        run_with(&fx, &external, &oracle(vec![diff_failure()]), 2, &[]).unwrap_err();
+        answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+        let judge = oracle(vec![diff_failure(), diff_failure()]);
+        let err = run_with(&fx, &external, &judge, 2, &[]).unwrap_err();
+        let Error::Awaiting { attempt, .. } = &err else {
+            panic!("{err}")
+        };
+        let ledger = Ledger::new(fx.target.root.clone());
+        let dir = attempts::attempt_dir(&ledger, UNIT, attempt.as_deref().unwrap());
+        assert_eq!(AttemptRecord::load(&dir).unwrap().turns.len(), 2);
+        std::fs::remove_file(dir.join("varied.json")).unwrap();
+        let judge = oracle(vec![build_failure("error: something else")]);
+        run_with(&fx, &external, &judge, 2, &[]).unwrap_err();
+        let record = AttemptRecord::load(&dir).unwrap();
+        assert_eq!(results(&record), [("translate", "build")]);
+    }
+
     /// The first check timed out on a busy machine and a later one did not;
     /// the finished try, checked again with nothing changed, is what it was,
     /// and `--retry` finds nothing to do.
