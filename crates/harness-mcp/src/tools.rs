@@ -585,7 +585,7 @@ pub fn cockpit_tools() -> Vec<Tool> {
              needs one before it can be migrated (never one with `holds_main`: it has no test \
              program, and is migrated directly); one whose `stays_c` says the model answered \
              that none can check it is asked again only when the person wants to (the same \
-             question to the same model gets the recorded answer back)",
+             question to the same model gets the recorded answer back when a chat asked it)",
             vec![p(
                 "unit",
                 Kind::Str,

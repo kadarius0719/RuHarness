@@ -4051,7 +4051,8 @@ impl App {
                      {unit}/dropped/, and {unit} no longer waits.",
                     self.snapshot.ledger_rel()
                 ),
-                "Its answered turns stay: asking the same question again replays them at no cost."
+                "Its answered turns stay: the same question, asked again the way this try was (in \
+                 the chat or on the command line), replays them at no cost."
                     .into(),
             ],
         )
@@ -5741,9 +5742,9 @@ impl App {
                  so Scan, Refresh the plan and a new try are free again. Its record, its turns \
                  and the question stay readable in the dropped/ folder."
                     .into(),
-                "Asking again later poses the same question if nothing changed (the turns \
-                 already answered are replayed, at no cost), or a new one if the C or the plan \
-                 changed since."
+                "Asking again later the same way (in the chat or on the command line) poses the \
+                 same question if nothing changed (the turns already answered are replayed, at no \
+                 cost), or a new one if the C or the plan changed since."
                     .into(),
             ],
             Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),

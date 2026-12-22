@@ -290,7 +290,7 @@ fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
         let next = a.advice(&Selection::Unit(unit.to_string())).unwrap();
         assert!(
             next.text.contains(&format!("`harness migrate {unit} "))
-                && next.text.contains("asks no model"),
+                && next.text.contains("asks a model only if the judge says no"),
             "{}",
             next.text
         );

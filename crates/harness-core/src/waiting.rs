@@ -19,6 +19,13 @@ use std::time::SystemTime;
 pub const DROPPED_DIR: &str = "dropped";
 /// `dropped/<id>/unanswered/`: the request file(s) the try waited on.
 pub const UNANSWERED_DIR: &str = "unanswered";
+/// When a command that goes on with a kept answer ([`crate::not_judged`])
+/// asks a model, for after "`…` judges it, and": the judge's no is followed
+/// by a repair, and an answer is found again by its question, which holds
+/// more than the piece's C (its settings, what it uses of other pieces). The
+/// one way every line says it.
+pub const KEPT_ASKS_ONLY: &str =
+    "asks a model only if the judge says no to it or its question has changed since";
 /// How many entries of a traces folder are looked at.
 const MAX_SCAN: usize = 65_536;
 
@@ -49,6 +56,15 @@ impl WaitingTry {
         self.record.stage.as_deref() == Some(attempts::DRIVER_STAGE)
     }
 
+    /// Whether the piece goes no further before this try does. One at its
+    /// Rust: always. One at its test program: only while a new test program
+    /// is what comes next; the one in place that counts today (measured
+    /// again since the question was asked, say), or that is measured again
+    /// first, waits for no other. The one rule of `run` and the cockpit.
+    pub fn holds_up(&self, new_test_program_next: bool) -> bool {
+        !self.is_driver() || new_test_program_next
+    }
+
     /// `<traces>/<key>.request.json` of the request it waits on.
     pub fn request_path(&self) -> Option<PathBuf> {
         self.request
@@ -67,8 +83,10 @@ impl WaitingTry {
     /// provider and the model it was made with, and the note of a try that
     /// began from one, since each is part of which try it is; and with
     /// `--retry` when it is a second or later sample of its question, which
-    /// no command goes on with otherwise. For a kept answer
-    /// ([`Self::not_judged`]) that is a check of it, and no call.
+    /// no command goes on with otherwise. A repair of files accepted once
+    /// ([`attempts::repair_note_by`]) is gone on with by the plain command.
+    /// For a kept answer ([`Self::not_judged`]) it is judged first
+    /// ([`KEPT_ASKS_ONLY`]).
     pub fn goes_on_with(&self, tool: Option<&str>) -> String {
         use crate::runtime_view::shell_quote as q;
         let r = &self.record;
@@ -79,7 +97,8 @@ impl WaitingTry {
         let mut cmd = crate::runtime_view::command_line(&format!("{what} {}", q(&r.unit)), tool);
         match (r.note_by.as_deref(), &r.seeded_from, &r.steer_note) {
             (Some(attempts::NOTE_BY_SPEED), ..) => cmd.push_str(" --steer-speed"),
-            (Some(_), ..) => cmd.push_str(" --steer-worth-knowing"),
+            (Some(attempts::NOTE_BY_WORTH_KNOWING), ..) => cmd.push_str(" --steer-worth-knowing"),
+            (Some(_), ..) => {}
             (None, Some(from), Some(note)) => {
                 cmd.push_str(&format!(" --from={} --steer={}", q(from), q(note)));
             }
@@ -442,11 +461,29 @@ mod tests {
             of(AttemptRecord {
                 seeded_from: Some("a-0001".into()),
                 steer_note: Some("it's short".into()),
-                ..first
+                ..first.clone()
             }),
             "harness migrate u-a --tool t-x --from=a-0001 --steer='it'\\''s short' --provider \
              external --model m"
         );
+        // A note of the harness's own is named by the flag that writes it; a
+        // repair is asked for by the plain command.
+        for (by, flag) in [
+            (attempts::NOTE_BY_SPEED, " --steer-speed"),
+            (attempts::NOTE_BY_WORTH_KNOWING, " --steer-worth-knowing"),
+            (attempts::NOTE_BY_VARIES, ""),
+            (attempts::NOTE_BY_MEMORY_CHECKER, ""),
+        ] {
+            assert_eq!(
+                of(AttemptRecord {
+                    seeded_from: Some("a-0001".into()),
+                    steer_note: Some("n".into()),
+                    note_by: Some(by.into()),
+                    ..first.clone()
+                }),
+                format!("harness migrate u-a --tool t-x{flag} --provider external --model m")
+            );
+        }
     }
 
     #[test]

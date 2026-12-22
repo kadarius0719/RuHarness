@@ -493,6 +493,20 @@ impl UnitView {
         a.record.outcome == "in-progress" && self.waiting.iter().any(|w| w.record.id == a.record.id)
     }
 
+    /// A new test program is what it needs next, not the one in place
+    /// measured again.
+    fn new_test_program_next(&self) -> bool {
+        self.driver != DriverState::Validated && self.comes_first() != Some(First::Measure)
+    }
+
+    /// The waiting tries it goes no further before
+    /// ([`harness_core::waiting::WaitingTry::holds_up`], the rule `harness
+    /// run` goes by): not a question about a test program that counts today.
+    pub fn held_up_by(&self) -> impl Iterator<Item = &harness_core::waiting::WaitingTry> {
+        let new_one = self.new_test_program_next();
+        self.waiting.iter().filter(move |w| w.holds_up(new_one))
+    }
+
     /// Its Rust came from a steered try whose note the harness wrote from
     /// the Speed measurement ([`harness_core::attempts::speed_note_by`]):
     /// its words read "(made faster)" where a hand-noted try's read

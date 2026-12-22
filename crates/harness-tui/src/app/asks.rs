@@ -1187,7 +1187,10 @@ impl App {
             || state == UnitState::Failing
             || state == UnitState::NoTestPossible
             || (state == UnitState::Waiting && waits_on_chat_tries(u, true))
-            || (state == UnitState::Kept && u.comes_first().is_some()))
+            || (state == UnitState::Kept && u.comes_first().is_some())
+            // A measure waits for nobody's answer.
+            || (state == UnitState::Waiting
+                && u.comes_first() == Some(harness_core::ruled_out::First::Measure)))
         {
             return Err(format!(
                 "piece {unit} is {} — a test program is made for a piece with no Rust accepted yet",
@@ -2665,8 +2668,8 @@ fn chat_shape(argv: &mut Vec<OsString>, model: &str, external: bool) {
 /// after the usage limit's pause. A try asked for by hand waits for the
 /// person's answer instead.
 fn waits_on_chat_tries(u: &crate::model::UnitView, driver: bool) -> bool {
-    !u.waiting.is_empty()
-        && u.waiting.iter().all(|w| {
+    u.held_up_by().next().is_some()
+        && u.held_up_by().all(|w| {
             w.is_driver() == driver
                 && w.record.requester.as_deref() == Some(harness_core::attempts::REQUESTER_CHAT)
         })

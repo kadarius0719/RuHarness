@@ -72,6 +72,80 @@ impl Step {
     }
 }
 
+/// Who a run asks for a piece's Rust: the provider and the model of its
+/// `migrate` steps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asks {
+    /// The provider's name.
+    pub provider: String,
+    /// The model.
+    pub model: String,
+}
+
+impl Asks {
+    /// As `migrate` resolves it: the flags given, then `[llm.migrate]`, then
+    /// `[llm]`.
+    pub fn resolve(
+        llm: &crate::config::LlmSection,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> Asks {
+        let stage = llm.migrate.as_ref();
+        let of = |flag: Option<&str>, stage: Option<&String>, all: &String| {
+            flag.map_or_else(|| stage.unwrap_or(all).clone(), str::to_string)
+        };
+        Asks {
+            provider: of(
+                provider,
+                stage.and_then(|s| s.provider.as_ref()),
+                &llm.provider,
+            ),
+            model: of(model, stage.and_then(|s| s.model.as_ref()), &llm.model),
+        }
+    }
+}
+
+/// A try at a piece's Rust whose answer is kept ([`crate::not_judged`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptTry {
+    /// The command that judges it ([`crate::waiting::WaitingTry::goes_on_with`]).
+    pub again: String,
+    /// Whom it was asked of, when a run that asks the same goes on with it;
+    /// else why none does. A run's `migrate` gives no note and no requester,
+    /// and each of the two makes another try, which would ask anew and leave
+    /// this answer unjudged.
+    pub asked_of: Result<Asks, &'static str>,
+}
+
+impl KeptTry {
+    /// `w`, of a piece whose test program is `driver` now (its digest).
+    pub fn of(w: &crate::waiting::WaitingTry, driver: &str, tool: Option<&str>) -> KeptTry {
+        let r = &w.record;
+        // The harness goes on with a repair it asked for by itself, while it
+        // is of the test program in place.
+        let by_itself = attempts::repair_note_by(r) && r.driver == driver;
+        let asked_of = if r.requester.is_some() {
+            Err("this one was asked for in the cockpit's chat")
+        } else if r.seeded_from.is_some() && !by_itself {
+            Err("this one began from an earlier try, with a note")
+        } else {
+            Ok(Asks {
+                provider: r.provider.clone(),
+                model: r.model.clone(),
+            })
+        };
+        KeptTry {
+            again: w.goes_on_with(tool),
+            asked_of,
+        }
+    }
+
+    /// Whether a run that asks `asks` goes on with it.
+    fn is_of(&self, asks: &Asks) -> bool {
+        self.asked_of.as_ref() == Ok(asks)
+    }
+}
+
 /// What a piece is now, as the rule reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Now {
@@ -101,8 +175,8 @@ pub enum Now {
     Next(Step),
     /// A try at its Rust has its answer, kept because the judge could say
     /// nothing of it ([`crate::not_judged`]): the step that comes next (its
-    /// Rust, or first its test program's), and the command that judges it.
-    Kept(Step, String),
+    /// Rust, or first its test program's), and each such try, one at least.
+    Kept(Step, Vec<KeptTry>),
 }
 
 /// What is in the way of the piece holding `main`.
@@ -141,7 +215,8 @@ pub struct Taken {
     /// the answer (or waits again).
     pub waiting: bool,
     /// A try at its Rust has its answer, which the judge could say nothing of
-    /// ([`crate::not_judged`]): its Rust's step judges it, and asks nobody.
+    /// ([`crate::not_judged`]), and is one this run goes on with: its Rust's
+    /// step judges it first ([`crate::waiting::KEPT_ASKS_ONLY`]).
     pub kept: bool,
 }
 
@@ -167,8 +242,15 @@ pub enum Why {
     /// piece, as the cockpit's does not).
     Waiting,
     /// Its Rust is kept, not judged yet ([`crate::not_judged`]), in the same
-    /// case: the command that judges it.
-    Kept(String),
+    /// case, or because the try is not one the run goes on with.
+    Kept {
+        /// The step that comes next: its Rust's, or its test program's first.
+        step: Step,
+        /// The command that judges it.
+        again: String,
+        /// Why the run does not, when it goes on with its own.
+        not_the_runs: Option<String>,
+    },
     /// The piece holding `main`: it moves last, and these pieces stay C
     /// after this run.
     MovesLast(Vec<String>),
@@ -200,10 +282,31 @@ impl Why {
                 cmd(&format!("promote {id} {attempt}"))
             ),
             Why::Waiting => "waits for an answer".into(),
-            Why::Kept(again) => format!(
-                "its Rust is kept, not judged yet: `{again}` judges it, asks no model, and says \
-                 what stands in the way if it still cannot"
-            ),
+            Why::Kept {
+                step,
+                again,
+                not_the_runs,
+            } => {
+                let whose = not_the_runs.as_ref().map_or_else(String::new, |why| {
+                    format!("; a run goes on with its own tries only, and {why}")
+                });
+                let first = match step {
+                    Step::Measure { .. } => " --measure-again",
+                    Step::TestProgram { again: true, .. } => " --promote",
+                    _ => "",
+                };
+                let first = match step {
+                    Step::Rust { .. } | Step::Start { .. } => String::new(),
+                    _ => format!(
+                        "its test program comes first (`{}`), then ",
+                        cmd(&format!("gen-driver {id}{first}"))
+                    ),
+                };
+                format!(
+                    "its Rust is kept, not judged yet{whose}: {first}`{again}` judges it, and {}",
+                    crate::waiting::KEPT_ASKS_ONLY
+                )
+            }
             Why::MovesLast(still) => format!(
                 "it holds the program's start and moves last, but {} {} C",
                 named(still),
@@ -255,12 +358,14 @@ pub struct RunPlan {
 /// The rule. `pieces` are the plan's pieces in its execution order. A run
 /// takes a piece that is still C, can move, is not set aside, does not stay
 /// C, is not failing and has no green try waiting to be accepted; a piece
-/// that waits on a hand-off answer only with `take_waiting` (the command
-/// line runs its step again: answered, it goes on; the cockpit's chat
-/// answers its own and leaves such a piece out). The piece holding `main`
+/// that waits on a hand-off answer, or whose answer is kept, only with
+/// `asks` (the command line runs its step again: answered, it goes on; the
+/// cockpit's chat answers its own and leaves such a piece out). A kept
+/// answer it takes only when it is of a try the run goes on with
+/// ([`KeptTry::asked_of`]): any other try would ask anew. The piece holding `main`
 /// comes last, and only when every other piece still C is one the run
 /// takes and its judge is on.
-pub fn plan_run(pieces: &[Piece], take_waiting: bool) -> RunPlan {
+pub fn plan_run(pieces: &[Piece], asks: Option<&Asks>) -> RunPlan {
     let mut plan = RunPlan::default();
     let mut starts: Vec<&Piece> = Vec::new();
     for p in pieces {
@@ -268,7 +373,7 @@ pub fn plan_run(pieces: &[Piece], take_waiting: bool) -> RunPlan {
             starts.push(p);
             continue;
         }
-        match decide(p, take_waiting) {
+        match decide(p, asks) {
             Decision::InRust => plan.in_rust += 1,
             Decision::Take(step, waiting) => plan.taken.push(Taken {
                 id: p.id.clone(),
@@ -302,7 +407,7 @@ pub fn plan_run(pieces: &[Piece], take_waiting: bool) -> RunPlan {
                 Decision::Leave(Why::MovesLast(stays))
             }
         };
-        let decision = match decide(p, take_waiting) {
+        let decision = match decide(p, asks) {
             Decision::Take(step, waiting) => gate(step, waiting),
             // Its step once the others are in Rust: read again then.
             Decision::Leave(Why::MovesLast(_)) => gate(Step::Start { earlier_try: false }, false),
@@ -334,7 +439,7 @@ enum Decision {
 /// One piece on its own: in Rust, taken with its step, or left out. The
 /// piece holding `main` while it waits for the others reads as left out
 /// with an empty list, which [`plan_run`] fills in.
-fn decide(p: &Piece, take_waiting: bool) -> Decision {
+fn decide(p: &Piece, asks: Option<&Asks>) -> Decision {
     match &p.now {
         Now::InRust => return Decision::InRust,
         Now::SetAside => return Decision::Leave(Why::SetAside),
@@ -349,10 +454,28 @@ fn decide(p: &Piece, take_waiting: bool) -> Decision {
         return Decision::Leave(Why::CannotMove(why.clone()));
     }
     match &p.now {
-        Now::Waiting(_) if !take_waiting => Decision::Leave(Why::Waiting),
-        Now::Kept(_, again) if !take_waiting => Decision::Leave(Why::Kept(again.clone())),
+        Now::Waiting(_) if asks.is_none() => Decision::Leave(Why::Waiting),
         Now::Waiting(step) => Decision::Take(*step, true),
-        Now::Kept(step, _) | Now::Next(step) => Decision::Take(*step, false),
+        Now::Kept(step, tries) => {
+            if asks.is_some_and(|a| tries.iter().any(|t| t.is_of(a))) {
+                return Decision::Take(*step, false);
+            }
+            let first = tries.first();
+            let not_the_runs = asks.and(first).map(|t| match &t.asked_of {
+                Err(why) => (*why).to_string(),
+                Ok(of) => format!(
+                    "this one was asked of {} through {}",
+                    crate::text::safe_line(&of.model),
+                    crate::text::safe_line(&of.provider)
+                ),
+            });
+            Decision::Leave(Why::Kept {
+                step: *step,
+                again: first.map_or_else(String::new, |t| t.again.clone()),
+                not_the_runs,
+            })
+        }
+        Now::Next(step) => Decision::Take(*step, false),
         _ => Decision::Leave(Why::MovesLast(Vec::new())),
     }
 }
@@ -564,16 +687,15 @@ fn now_of(
     };
     // Its kept answer is judged before anything else is done with it.
     let waiting = crate::waiting::waiting_of(ledger, &records, &driver_records, &unit_source);
-    if let Some(kept) = waiting.iter().find(|w| w.not_judged.is_some()) {
-        return Ok(Now::Kept(
-            first_step(rust_step(finished(&records))),
-            kept.goes_on_with(ctx.tool.as_deref()),
-        ));
+    let kept: Vec<KeptTry> = (waiting.iter())
+        .filter(|w| w.not_judged.is_some())
+        .map(|w| KeptTry::of(w, &driver, ctx.tool.as_deref()))
+        .collect();
+    if !kept.is_empty() {
+        return Ok(Now::Kept(first_step(rust_step(finished(&records))), kept));
     }
-    // A question about a test program that counts today (measured again since
-    // the question was asked, say) holds nothing up.
-    let needs_one = measure || test_program != TestProgramState::Ready;
-    if waiting.iter().any(|w| needs_one || !w.is_driver()) {
+    let new_test_program_next = !measure && test_program != TestProgramState::Ready;
+    if waiting.iter().any(|w| w.holds_up(new_test_program_next)) {
         return Ok(Now::Waiting(first_step(rust_step(finished(&records)))));
     }
     // A green try that can be accepted (the cockpit's menu rule): made for
@@ -688,6 +810,20 @@ mod tests {
         plan.taken.iter().map(|t| t.id.as_str()).collect()
     }
 
+    fn asks() -> Asks {
+        Asks {
+            provider: "p".into(),
+            model: "m".into(),
+        }
+    }
+
+    fn kept(asked_of: Result<Asks, &'static str>) -> Vec<KeptTry> {
+        vec![KeptTry {
+            again: "harness migrate u-kept".into(),
+            asked_of,
+        }]
+    }
+
     fn left(plan: &RunPlan) -> Vec<(&str, &Why)> {
         plan.left_out
             .iter()
@@ -713,7 +849,7 @@ mod tests {
             ),
             piece("u-c", Now::Next(Step::Rust { earlier_try: true })),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-a", "u-b", "u-c", "u-main"]);
         assert_eq!(plan.taken[0].step, FIRST);
         assert_eq!(
@@ -745,7 +881,7 @@ mod tests {
             piece("u-odd", Now::NeedsAttention("its records disagree".into())),
             piece("u-ok", Now::Next(RUST)),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-ok"]);
         assert_eq!(
             left(&plan),
@@ -791,24 +927,114 @@ mod tests {
     fn a_waiting_piece_is_taken_only_when_asked() {
         let pieces = vec![
             piece("u-a", Now::Waiting(RUST)),
-            piece("u-kept", Now::Kept(RUST, "harness migrate u-kept".into())),
+            piece("u-kept", Now::Kept(RUST, kept(Ok(asks())))),
             start(Now::MovesLast, &["u-a"], None),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-a", "u-kept", "u-main"]);
         assert!(plan.taken[0].waiting && !plan.taken[0].kept);
         // An answer that is kept is judged: nobody is waited for.
         assert!(!plan.taken[1].waiting && plan.taken[1].kept);
-        let plan = plan_run(&pieces, false);
+        let plan = plan_run(&pieces, None);
         assert!(plan.taken.is_empty());
         assert_eq!(
             left(&plan),
             [
                 ("u-a", &Why::Waiting),
-                ("u-kept", &Why::Kept("harness migrate u-kept".into())),
+                (
+                    "u-kept",
+                    &Why::Kept {
+                        step: RUST,
+                        again: "harness migrate u-kept".into(),
+                        not_the_runs: None,
+                    }
+                ),
                 ("u-main", &Why::MovesLast(vec!["u-a".to_string()])),
             ]
         );
+    }
+
+    /// A run goes on with its own tries only: a kept answer the chat asked
+    /// for, one that began from a note, or one of another model is left out,
+    /// with the reason and the command that judges it, and its test program's
+    /// step before that when it comes first. With one of its own beside it,
+    /// the piece is taken.
+    #[test]
+    fn a_kept_answer_that_is_not_the_runs_is_left_out_with_its_command() {
+        let measure = Step::Measure { then_rust: true };
+        let chat = Err("this one was asked for in the cockpit's chat");
+        let other = Asks {
+            provider: "mine".into(),
+            ..asks()
+        };
+        let pieces = vec![
+            piece("u-chat", Now::Kept(RUST, kept(chat.clone()))),
+            piece("u-other", Now::Kept(measure, kept(Ok(other)))),
+            piece(
+                "u-both",
+                Now::Kept(RUST, [kept(chat), kept(Ok(asks()))].concat()),
+            ),
+            start(Now::MovesLast, &["u-chat", "u-other", "u-both"], None),
+        ];
+        let plan = plan_run(&pieces, Some(&asks()));
+        assert_eq!(ids(&plan), ["u-both"]);
+        assert!(plan.taken[0].kept);
+        let words: Vec<String> = (plan.left_out.iter())
+            .map(|l| l.why.words(&l.id, None))
+            .collect();
+        assert_eq!(
+            words[0],
+            "its Rust is kept, not judged yet; a run goes on with its own tries only, and this \
+             one was asked for in the cockpit's chat: `harness migrate u-kept` judges it, and \
+             asks a model only if the judge says no to it or its question has changed since"
+        );
+        assert_eq!(
+            words[1],
+            "its Rust is kept, not judged yet; a run goes on with its own tries only, and this \
+             one was asked of m through mine: its test program comes first (`harness gen-driver \
+             u-other --measure-again`), then `harness migrate u-kept` judges it, and asks a \
+             model only if the judge says no to it or its question has changed since"
+        );
+        assert!(words[2].contains("u-chat and u-other are still C"));
+    }
+
+    /// Whose a kept answer is, by its record: a repair the harness asks for
+    /// by itself is a run's while it is of the test program in place.
+    #[test]
+    fn whose_a_kept_answer_is() {
+        let of = |edit: &dyn Fn(&mut serde_json::Value), driver: &str| {
+            let mut v = serde_json::json!({
+                "schema": "attempt", "schema_version": 1, "id": "a-1", "unit": "u",
+                "provider": "p", "provider_kind": "external", "model": "m",
+                "prompt_digest": "", "unit_source": "c", "driver": "d", "toolchain": [],
+                "outcome": "in-progress", "turns": [], "candidate_digest": "",
+                "promoted": false,
+            });
+            edit(&mut v);
+            let w = crate::waiting::WaitingTry {
+                record: serde_json::from_value(v).unwrap(),
+                dir: Default::default(),
+                traces: Default::default(),
+                request: None,
+                written: None,
+                not_judged: Some("why".into()),
+            };
+            KeptTry::of(&w, driver, None).is_of(&asks())
+        };
+        let noted = |by: &'static str| {
+            move |v: &mut serde_json::Value| {
+                v["seeded_from"] = "a-0".into();
+                v["steer_note"] = "n".into();
+                v["note_by"] = by.into();
+            }
+        };
+        assert!(of(&|_| {}, "d"));
+        assert!(of(&|_| {}, "another"));
+        assert!(!of(&|v| v["requester"] = "chat".into(), "d"));
+        assert!(!of(&|v| v["model"] = "m2".into(), "d"));
+        assert!(!of(&noted(attempts::NOTE_BY_SPEED), "d"));
+        assert!(of(&noted(attempts::NOTE_BY_VARIES), "d"));
+        assert!(!of(&noted(attempts::NOTE_BY_VARIES), "another"));
     }
 
     /// A test program measured again is a step of the run's own, whatever
@@ -821,13 +1047,10 @@ mod tests {
         assert!(!then_rust.earlier_try());
         let pieces = vec![
             piece("u-a", Now::Next(then_rust)),
-            piece(
-                "u-kept",
-                Now::Kept(then_rust, "harness migrate u-kept".into()),
-            ),
+            piece("u-kept", Now::Kept(then_rust, kept(Ok(asks())))),
             start(Now::MovesLast, &["u-a", "u-kept"], None),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-a", "u-kept", "u-main"]);
         assert_eq!(plan.taken[1].step, then_rust);
         assert!(!plan.taken[0].kept && plan.taken[1].kept);
@@ -843,7 +1066,7 @@ mod tests {
             piece("u-b", Now::StaysC),
             start(Now::MovesLast, &["u-a", "u-b"], None),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-a"]);
         assert_eq!(
             plan.left_out[1].why,
@@ -859,7 +1082,7 @@ mod tests {
             piece("u-a", Now::Next(FIRST)),
             start(Now::MovesLast, &["u-a"], Some(off)),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-a"]);
         assert_eq!(plan.left_out[0].why, Why::CannotMove(off.into()));
 
@@ -867,7 +1090,7 @@ mod tests {
             piece("u-a", Now::InRust),
             start(Now::Next(Step::Start { earlier_try: true }), &[], None),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-main"]);
         assert_eq!(plan.taken[0].step, Step::Start { earlier_try: true });
 
@@ -875,12 +1098,12 @@ mod tests {
             piece("u-a", Now::InRust),
             start(Now::GreenWaits("a-9".into()), &[], None),
         ];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert!(plan.taken.is_empty());
         assert_eq!(plan.left_out[0].why, Why::GreenWaits("a-9".into()));
 
         let pieces = vec![piece("u-a", Now::InRust), start(Now::InRust, &[], None)];
-        let plan = plan_run(&pieces, true);
+        let plan = plan_run(&pieces, Some(&asks()));
         assert!(plan.taken.is_empty() && plan.left_out.is_empty());
         assert_eq!(plan.in_rust, 2);
     }

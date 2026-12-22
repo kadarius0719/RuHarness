@@ -297,6 +297,9 @@ pub struct Taken {
     pub to: PathBuf,
     /// What the judge had said, on one line.
     pub said: String,
+    /// The try as it waited: whose C it is of, and the command that goes on
+    /// with it.
+    pub waited: crate::waiting::WaitingTry,
 }
 
 /// Take back every question for a repair of `unit`'s Rust that waits for an
@@ -371,6 +374,7 @@ pub fn withdraw(ledger: &Ledger, unit: &str) -> Result<Vec<Taken>, Error> {
             attempt: record.id,
             to,
             said: crate::text::safe_line(&said.replace('\n', " ")),
+            waited: waiting,
         });
     }
     Ok(taken)

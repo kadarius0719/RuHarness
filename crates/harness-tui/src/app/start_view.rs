@@ -186,7 +186,7 @@ fn left_kind(why: &Why) -> Left {
         | Why::GreenWaits(_)
         | Why::NeedsAttention(_)
         | Why::Waiting
-        | Why::Kept(_) => Left::NeedsYou,
+        | Why::Kept { .. } => Left::NeedsYou,
         Why::MovesLast(_) => Left::Waits,
         Why::StaysC | Why::SetAside | Why::Busy | Why::CannotMove(_) => Left::StaysC,
     }
@@ -405,7 +405,7 @@ impl App {
                 Some(crate::files::run_piece(u, s))
             })
             .collect();
-        harness_core::plan_run::plan_run(&pieces, false)
+        harness_core::plan_run::plan_run(&pieces, None)
     }
 
     /// Which screen the state calls for.
@@ -476,7 +476,7 @@ impl App {
             Why::Failing => "the judge said no at its last check".into(),
             Why::GreenWaits(_) => "a try passed and waits for your Accept".into(),
             Why::Waiting => "a try waits for your answer".into(),
-            Why::Kept(_) => {
+            Why::Kept { .. } => {
                 "its Rust is kept, not judged yet — press i on it: its card says what to do".into()
             }
             Why::NeedsAttention(_) => match self.start_state_of(id) {

@@ -1256,11 +1256,10 @@ pub fn acceptable(unit: &UnitView) -> Option<&str> {
 
 /// A try at the unit's test program stopped at a hand-off: the piece
 /// waits for an answer, as for a try at its Rust (the whole-journey check,
-/// item 7).
+/// item 7), while a new test program is what it needs
+/// ([`UnitView::held_up_by`]).
 pub fn driver_waiting(unit: &UnitView) -> bool {
-    unit.driver_attempts
-        .iter()
-        .any(|a| a.outcome == "in-progress")
+    unit.held_up_by().any(|w| w.is_driver())
 }
 
 /// A unit's state (§2.3, first match wins).
@@ -1378,7 +1377,8 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     if status == "pending" {
         // One whose answer is kept is judged before anything is asked.
         let kept = |w: &harness_core::waiting::WaitingTry| w.not_judged.is_some();
-        if !unit.waiting.is_empty() && unit.waiting.iter().all(kept) {
+        let mut waiting = unit.held_up_by().peekable();
+        if waiting.peek().is_some() && waiting.all(kept) {
             return UnitState::Kept;
         }
         // An attempt stopped at a hand-off waits for its answer, not a new
@@ -1465,7 +1465,10 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
         UnitState::RustGreen => Now::GreenWaits(acceptable(unit).unwrap_or_default().to_string()),
         UnitState::Kept => Now::Kept(
             next,
-            (unit.waiting.first()).map_or_else(String::new, |w| w.goes_on_with(None)),
+            (unit.waiting.iter())
+                .filter(|w| w.not_judged.is_some())
+                .map(|w| harness_core::plan_run::KeptTry::of(w, "", None))
+                .collect(),
         ),
         UnitState::Waiting | UnitState::ChatAnswering => Now::Waiting(match first {
             Some(First::Measure) => Step::Measure { then_rust: true },
@@ -2341,13 +2344,14 @@ mod tests {
         assert_eq!(snap.units[0].driver, DriverState::Validated);
         assert_eq!(files.units[0].state, UnitState::TestProgramReady);
         assert_eq!(files.units[0].state.word(), "test program ready");
-        // The driver changed since its validation: out of date.
+        // The driver changed since its validation: out of date, and measured
+        // again first, as the words say, since that asks no model.
         let driver = t.0.join("migration/units/u-lib/driver.c");
         let text = std::fs::read_to_string(&driver).unwrap();
         std::fs::write(&driver, format!("{text}\n/* changed */\n")).unwrap();
         let unit = &t.read().0.units[0];
         assert_eq!(unit.driver, DriverState::Stale);
-        assert_eq!(unit.comes_first(), Some(First::NewTestProgram));
+        assert_eq!(unit.comes_first(), Some(First::Measure));
         assert_eq!(t.unit("u-lib").state, UnitState::TestProgramStale);
         // No driver file: none.
         std::fs::remove_file(&driver).unwrap();

@@ -708,9 +708,10 @@ const NO_TEST_POSSIBLE_NOW: &str = "it stays in C — asked for its test program
 /// The card's way out for it: asking again replays the recorded answer
 /// while the question and the chat's model are what they were (a try at
 /// the test program asked in chat is re-verified from its traces first).
-const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — the same model \
-                                      gives its recorded answer back at no cost; another \
-                                      model, or a changed piece, is asked anew.";
+const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — the same model, \
+                                      asked in the chat before, gives its recorded answer back \
+                                      at no cost; another model, a changed piece, or a question \
+                                      first put on the command line is asked anew.";
 
 fn units(app: &App) -> Explained {
     let (_, _, stay) = piece_counts(app);

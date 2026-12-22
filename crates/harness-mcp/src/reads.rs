@@ -535,8 +535,11 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
     if let Some(w) = u.waiting.iter().find(|w| w.not_judged.is_some()) {
         v["kept_not_judged"] = json!({
             "attempt": attempt_id(&w.record.id),
-            "means": "its answer is kept: the judge could say nothing of it yet, neither green \
-                      nor red, and it is judged before any model is asked for this piece again",
+            "means": format!(
+                "its answer is kept: the judge could say nothing of it yet, neither green nor \
+                 red. The command on its card judges it, and {}",
+                harness_core::waiting::KEPT_ASKS_ONLY
+            ),
             "why": untrusted(
                 "judge's words",
                 w.not_judged.as_deref().unwrap_or_default(),
@@ -1795,6 +1798,11 @@ mod tests {
             v["kept_not_judged"]["why"],
             json!({"untrusted": "judge's words", "text": "in work_sum"})
         );
+        // What going on with it asks, as every other place says it.
+        assert!(v["kept_not_judged"]["means"]
+            .as_str()
+            .unwrap()
+            .ends_with(harness_core::waiting::KEPT_ASKS_ONLY));
     }
 
     /// A piece that waits for the person's yes says whose yes it is; one that

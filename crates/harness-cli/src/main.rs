@@ -1848,7 +1848,8 @@ fn say_memory_checker_note(ctx: &TargetContext, facts: &Facts, plan_doc: &Plan) 
 fn plan_next_step(ctx: &TargetContext, plan_doc: &Plan, facts: &Facts) -> Option<String> {
     use harness_core::plan_run::{self, Step};
     let pieces = plan_run::pieces_now(ctx, &Ledger::of(ctx), plan_doc, facts).ok()?;
-    let run = plan_run::plan_run(&pieces, true);
+    let asks = plan_run::Asks::resolve(&ctx.config.llm, None, None);
+    let run = plan_run::plan_run(&pieces, Some(&asks));
     let Some(first) = run.taken.first() else {
         // Nothing can move: the first piece left out, and why.
         let left = run.left_out.first()?;
@@ -3075,12 +3076,9 @@ struct MigrateArgs {
 
 impl MigrateArgs {
     /// `harness run` over the same project, with the same model: what goes on
-    /// with this try too. `None` for a try the chat asked for, which a run
-    /// does not go on with.
-    fn run_command(&self) -> Option<String> {
-        if self.requester.is_some() {
-            return None;
-        }
+    /// with this try too, when the run takes the piece for it
+    /// ([`run::judges_the_kept_answer`]).
+    fn run_command(&self) -> String {
         let mut cmd = format!("harness run{}", self.target.resume_args());
         for (flag, value) in [("provider", &self.provider), ("model", &self.model)] {
             if let Some(v) = value {
@@ -3090,7 +3088,7 @@ impl MigrateArgs {
         if self.allow_unsandboxed {
             cmd.push_str(" --allow-unsandboxed");
         }
-        Some(cmd)
+        cmd
     }
 
     /// The command line that resumes this run, as a human would type it:
@@ -3322,20 +3320,44 @@ pub(crate) fn oracle_for(unit: &harness_core::Unit) -> &'static dyn OracleStrate
 /// Before a try goes on: a question for a repair of the Rust that waits,
 /// asked by an earlier harness after a failure the C shares, is taken back,
 /// and said ([`harness_core::not_judged::withdraw`]).
-fn take_back_wrong_questions(ledger: &Ledger, unit: &str) -> Result<()> {
-    for taken in harness_core::not_judged::withdraw(ledger, unit)? {
+fn take_back_wrong_questions(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &harness_core::Facts,
+    unit: &harness_core::Unit,
+) -> Result<()> {
+    let taken = harness_core::not_judged::withdraw(ledger, &unit.id)?;
+    if taken.is_empty() {
+        return Ok(());
+    }
+    let c_now = hash::file_set_hash_on_disk(&ctx.root, &facts.include_closure(&unit.files))?;
+    for taken in taken {
+        // An answer to other C is judged by nothing: the next try asks anew.
+        let then = if taken.waited.record.unit_source == c_now {
+            format!(
+                "the answer {} holds is kept: once the piece can be judged, `{}` judges it, and \
+                 {}",
+                taken.attempt,
+                taken.waited.goes_on_with(ctx.tool.as_deref()),
+                harness_core::waiting::KEPT_ASKS_ONLY
+            )
+        } else {
+            format!(
+                "the answer {} holds is not judged again, since the piece's C changed after it \
+                 was asked for",
+                taken.attempt
+            )
+        };
         out(format!(
             "migrate: {} waits for a repair of the Rust that should not have been asked for: with \
              the memory checker on, the C alone already failed or printed something else. The \
-             question is taken back (it is now {}), and the answer {} holds is judged again, with \
-             no model, once the piece can be judged. The judge had said: {}",
+             question is taken back (it is now {}), and {then}. The judge had said: {}",
             taken.attempt,
             taken
                 .to
                 .strip_prefix(ledger.root())
                 .unwrap_or(&taken.to)
                 .display(),
-            taken.attempt,
             taken.said
         ));
     }
@@ -3389,7 +3411,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let facts = crate::load_facts(&ctx, &ledger)?;
     cannot_move_first(&ctx, &facts, unit)?;
     if provider_flag.as_deref() != Some("replay") {
-        take_back_wrong_questions(&ledger, &unit_id)?;
+        take_back_wrong_questions(&ctx, &ledger, &facts, unit)?;
     }
     // A test program seen to vary judges no Rust: said before the plain
     // "its test program's check is `failed`".
@@ -3772,18 +3794,27 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 "`{}` when its test program must be measured again first, then `{resume}`",
                 hint(&ctx, &format!("gen-driver {unit_id} --measure-again"))
             );
-            // A run goes on with its own tries, never with one of the chat's.
-            let next = match &run_command {
-                Some(run) => format!(
-                    "`{run}` does the rest: it measures the test program again where that is due, \
+            // A run goes on with its own tries, never with one of the chat's,
+            // and leaves out a piece whose last check said no.
+            let asks = harness_core::plan_run::Asks {
+                provider: provider_name.clone(),
+                model: model.clone(),
+            };
+            let own = requester.is_none()
+                && params.steer.as_ref().is_none_or(|s| {
+                    (s.note_by).is_some_and(|by| attempts::NOTE_BY_REPAIR.contains(&by))
+                });
+            let next = match own && run::judges_the_kept_answer(&target, &unit_id, &asks) {
+                true => format!(
+                    "`{run_command}` does the rest: it measures the test program again where that is due, \
                      then judges this Rust. For this piece alone: {alone}"
                 ),
-                None => format!("judge it with {alone}"),
+                false => format!("judge it with {alone}"),
             };
             let words = format!(
                 "{words}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
-                 and no model was asked to repair it. Once that is done, {next}. No model is asked \
-                 for it again."
+                 and no model was asked to repair it. Once that is done, {next}. That {}.",
+                harness_core::waiting::KEPT_ASKS_ONLY
             );
             return Err(Error::NotJudged {
                 unit,

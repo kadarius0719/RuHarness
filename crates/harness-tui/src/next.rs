@@ -800,8 +800,7 @@ impl App {
         &self,
         unit: &'u crate::model::UnitView,
     ) -> Option<(&'u harness_core::waiting::WaitingTry, std::path::PathBuf)> {
-        unit.waiting
-            .iter()
+        unit.held_up_by()
             .filter_map(|w| w.response_path().map(|p| (w, p)))
             .max_by_key(|(w, _)| w.written)
     }
@@ -819,7 +818,7 @@ impl App {
         }
         // A try at its Rust cannot go on while its test program judges none;
         // one at the test program is what is asked for.
-        if unit.waiting.iter().all(|w| !w.is_driver()) {
+        if unit.held_up_by().all(|w| !w.is_driver()) {
             if let Some(why) = unit.no_new_rust() {
                 let at = Selection::Unit(unit.unit.id.clone());
                 let first = advice(why, before_new_rust_action(unit)).at(at);
@@ -832,9 +831,10 @@ impl App {
                         card: Some(format!(
                             "Its Rust is kept, not judged yet, and its test program does not \
                              count today: {}. After that, `{}` in a terminal judges its Rust, \
-                             and asks no model.",
+                             and {}.",
                             harness_core::text::safe_line(&words.words()),
-                            kept.goes_on_with(self.config.tool.as_deref())
+                            kept.goes_on_with(self.config.tool.as_deref()),
+                            harness_core::waiting::KEPT_ASKS_ONLY
                         )),
                         ..first
                     },
@@ -917,8 +917,8 @@ impl App {
                     ..advice(
                         format!(
                             "its Rust is kept, not judged yet: `i` says what stands in the way; \
-                             once that is done, `{again}` in a terminal judges it, and asks no \
-                             model"
+                             once that is done, `{again}` in a terminal judges it, and {}",
+                            harness_core::waiting::KEPT_ASKS_ONLY
                         ),
                         None,
                     )

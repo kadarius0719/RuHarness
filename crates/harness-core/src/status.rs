@@ -920,16 +920,16 @@ impl UnitReport {
     }
 
     /// One line for each try whose answer is kept and not judged yet: that
-    /// it is, and the command that judges it. Nothing is asked of a model
-    /// for the piece before.
+    /// it is, and the command that judges it.
     pub fn render_kept_lines(&self) -> Vec<String> {
         (self.attempts.iter())
             .filter_map(|a| {
                 let again = a.kept.as_ref()?;
                 Some(format!(
                     "status:   the answer of {} is kept, not judged yet: `{again}` judges it, \
-                     asks no model, and says what stands in the way if it still cannot",
-                    a.id
+                     and {}",
+                    a.id,
+                    crate::waiting::KEPT_ASKS_ONLY
                 ))
             })
             .collect()

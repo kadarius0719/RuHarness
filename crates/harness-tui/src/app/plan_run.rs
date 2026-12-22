@@ -772,7 +772,7 @@ impl App {
                 Some(files::run_piece(u, s))
             })
             .collect();
-        harness_core::plan_run::plan_run(&pieces, false)
+        harness_core::plan_run::plan_run(&pieces, None)
             .taken
             .into_iter()
             .map(|t| t.id)
@@ -1761,7 +1761,7 @@ impl App {
             && self
                 .snapshot
                 .unit(id)
-                .is_some_and(|u| !u.waiting.is_empty() && files::acceptable(u).is_none());
+                .is_some_and(|u| u.held_up_by().next().is_some() && files::acceptable(u).is_none());
         // The program's start, its turn come while a piece before it is
         // still C: passed over, as the piece that moves last — no failure.
         if let Some(words) = self.plan_run_start_waits(id) {
@@ -1940,7 +1940,7 @@ impl App {
     fn plan_run_green_try(&self, id: &str) -> Option<String> {
         let run = self.plan_run.as_ref()?;
         let u = self.snapshot.unit(id)?;
-        if !u.waiting.is_empty() || !u.rust_next() {
+        if u.held_up_by().next().is_some() || !u.rust_next() {
             return None;
         }
         files::acceptable(u)
@@ -2204,7 +2204,7 @@ impl App {
         if self.rust_kept(id) {
             return KEPT_REASON.into();
         }
-        if !u.waiting.is_empty() {
+        if u.held_up_by().next().is_some() {
             return format!("{UNANSWERED_REASON}{}", quote());
         }
         if u.no_test_possible() {
@@ -2359,7 +2359,7 @@ impl App {
         let waits = self
             .snapshot
             .unit(id)
-            .is_some_and(|u| !u.waiting.is_empty());
+            .is_some_and(|u| u.held_up_by().next().is_some());
         let why = if waits {
             why.to_string()
         } else {

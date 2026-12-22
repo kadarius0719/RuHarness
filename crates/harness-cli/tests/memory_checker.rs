@@ -828,15 +828,7 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
         );
     }
     // u-store comes in between with no test program: set it aside.
-    let plan = root.join("migration/plan.toml");
-    let mut text: String = std::fs::read_to_string(&plan).unwrap();
-    let at = text.find("id = \"u-store\"").unwrap();
-    let status = at + text[at..].find("status = \"pending\"").unwrap();
-    text.replace_range(
-        status..status + "status = \"pending\"".len(),
-        "status = \"blocked\"",
-    );
-    std::fs::write(&plan, text).unwrap();
+    set_aside(root, "u-store");
     let r = ask(root, &["run"]);
     assert_eq!(r.code, 1, "{}", r.said);
     has(
@@ -845,15 +837,19 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
             "run: stopped after the Rust of 3 pieces in a row could not be judged",
             "the set-up is not the cause, and this is no verdict on that Rust",
             "the Rust of u-area has a part in that",
-            "Their answers are kept, and no model is asked for them again",
+            "Their answers are kept. Once what the lines above say is done",
+            "judges those answers, which asks a model only if the judge says no",
         ],
     );
     assert!(!r.said.contains("doctor"), "{}", r.said);
     // What is kept is said, with the command that judges it.
-    let r = harness(root, &["run", "--list", "--target", "."]);
+    let r = ask(root, &["run", "--list"]);
     has(
         &r.said,
-        &["its answer is kept, not judged yet: judged first, and no model is asked"],
+        &[
+            "its answer is kept, not judged yet: judged first, which asks a model only if the \
+             judge says no to it or its question has changed since",
+        ],
     );
     let r = harness(root, &["state", "status", "--target", "."]);
     has(
@@ -866,15 +862,15 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
 
     // The switch they name is set, and nothing else is typed.
     set(root, SETTING);
-    let r = harness(root, &["run", "--list", "--target", "."]);
+    let r = ask(root, &["run", "--list"]);
     assert_eq!(r.code, 0, "{}", r.said);
     has(
         &r.said,
         &[
             "run: would move 3 pieces",
             "its test program measured again, with no model (its check is out of date: ",
-            ", then its Rust (its answer is kept, not judged yet: judged then, and no model is \
-             asked for it)",
+            ", then its Rust (its answer is kept, not judged yet: judged then, which asks a \
+             model only if the judge says no to it or its question has changed since)",
         ],
     );
     let r = ask(root, &["run"]);
@@ -917,7 +913,7 @@ fn an_answer_kept_for_c_that_changed_waits_for_nothing() {
     assert_eq!(r.code, 1, "{}", r.said);
     let said_of_it = || {
         let status = harness(root, &["state", "status", "--target", "."]).said;
-        let list = harness(root, &["run", "--list", "--target", "."]).said;
+        let list = ask(root, &["run", "--list"]).said;
         let of = |said: &str| {
             (said.lines())
                 .filter(|l| l.contains("u-store"))
@@ -947,15 +943,29 @@ fn an_answer_kept_for_c_that_changed_waits_for_nothing() {
         assert!(!said.contains("kept"), "{said}");
         assert!(!said.contains("waits"), "{said}");
     }
-    has(&list, &["u-store — a new test program"]);
+    // The test program was of the other C: measured again first, as the
+    // words say, since that asks no model.
+    has(
+        &list,
+        &[
+            "u-store — its test program measured again, with no model (its check is out of date: \
+             it was checked on other C than the piece has now), then its Rust",
+        ],
+    );
 
-    // A run asks for both anew, and the judge says no to the new Rust.
+    // A run measures it, asks for the Rust anew, and the judge says no.
     let r = ask(root, &["run"]);
-    has(&r.said, &["awaiting response"]);
-    let (asked, _) = question(&unit_dir(root, "u-store").join("driver-traces"));
-    answer(&asked, &[("driver.c", "c", STORE_DRIVER)]);
-    let r = ask(root, &["run"]);
-    has(&r.said, &["awaiting response"]);
+    has(
+        &r.said,
+        &[
+            "gen-driver: measured u-store's test program again",
+            "awaiting response",
+        ],
+    );
+    assert_eq!(
+        requests(&unit_dir(root, "u-store").join("driver-traces")),
+        1
+    );
     let (asked, _) = question(&unit_dir(root, "u-store").join("traces"));
     answer(
         &asked,
@@ -972,6 +982,288 @@ fn an_answer_kept_for_c_that_changed_waits_for_nothing() {
         &list,
         &["run: left out: u-store — the judge said no at its last check"],
     );
+}
+
+/// `u-area` in Rust, and `u-store`'s Rust answered beside it and kept: the
+/// judge can say nothing of it without the switch, which is not set. `who`
+/// goes on the commands that ask for `u-store`'s Rust; what the last said.
+fn one_kept_answer(tag: &str, who: &[&str]) -> (TempDir, String) {
+    let (tmp, _) = project(tag);
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_rust(root, "u-area", AREA_LOGIC, AREA_FFI);
+    assert_eq!(r.code, 0, "{}", r.said);
+    set(root, "");
+    let r = give_test_program(root, "u-store", STORE_DRIVER);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let migrate = [&["migrate", "u-store"][..], who].concat();
+    let r = ask(root, &migrate);
+    has(&r.said, &["awaiting response"]);
+    let traces = unit_dir(root, "u-store").join("traces");
+    let chat = traces.join("chat");
+    let (asked, _) = question(if chat.is_dir() { &chat } else { &traces });
+    answer(
+        &asked,
+        &[
+            ("src/logic.rs", "rust", STORE_LOGIC),
+            ("src/ffi.rs", "rust", STORE_FFI),
+        ],
+    );
+    let r = ask(root, &migrate);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &["This Rust is kept as it was answered"]);
+    (tmp, r.said)
+}
+
+/// The command `said` names between backticks that starts with `start`, typed
+/// as it stands.
+#[track_caller]
+fn type_it(root: &Path, said: &str, start: &str) -> Run {
+    let from = said.find(&format!("`{start}")).unwrap_or_else(|| {
+        panic!("no command {start:?} in:\n{said}");
+    }) + 1;
+    let words = &said[from..from + said[from..].find('`').unwrap()];
+    let args: Vec<&str> = words.split(' ').skip(1).collect();
+    harness(root, &args)
+}
+
+/// An answer the cockpit's chat asked for is no try of a run's: its question
+/// would be put again, or paid for again. The run leaves the piece out, names
+/// the reason and the command that judges it, and asks nothing; that command
+/// judges the answer. The same for one of another model.
+#[test]
+fn a_run_leaves_a_kept_answer_of_the_chats_to_its_own_command() {
+    let (tmp, said) = one_kept_answer("cli-checker-chat", &["--requester=chat"]);
+    let root = tmp.path();
+    let traces = unit_dir(root, "u-store").join("traces");
+    // No run judges it, so none is named.
+    assert!(!said.contains("harness run"), "{said}");
+    has(&said, &["Once that is done, judge it with "]);
+
+    let command = "`harness migrate u-store --requester=chat --provider external --model \
+                   fixture-model` judges it, and asks a model only if the judge says no to it or \
+                   its question has changed since";
+    let left = format!(
+        "run: left out: u-store — its Rust is kept, not judged yet; a run goes on with its own \
+         tries only, and this one was asked for in the cockpit's chat: {command}"
+    );
+    let list = ask(root, &["run", "--list"]);
+    assert_eq!(list.code, 0, "{}", list.said);
+    has(&list.said, &["run: nothing to move now", &left]);
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(&r.said, &["run: nothing to move now", &left]);
+    let status = harness(root, &["state", "status", "--target", "."]);
+    has(&status.said, &[command]);
+    // The chat's question is the only one ever put.
+    assert_eq!((requests(&traces), requests(&traces.join("chat"))), (0, 1));
+
+    // The switch is set: its test program comes first, and both commands do
+    // as the line says.
+    set(root, SETTING);
+    let r = ask(root, &["run"]);
+    has(
+        &r.said,
+        &[
+            "in the cockpit's chat: its test program comes first (`harness gen-driver u-store \
+             --measure-again`), then `harness migrate u-store --requester=chat",
+        ],
+    );
+    let measured = type_it(root, &r.said, "harness gen-driver u-store");
+    assert_eq!(measured.code, 0, "{}", measured.said);
+    let judged = type_it(root, &r.said, "harness migrate u-store");
+    assert_eq!(judged.code, 0, "{}", judged.said);
+    has(&judged.said, &["promoted and verified"]);
+    assert_eq!((requests(&traces), requests(&traces.join("chat"))), (0, 1));
+}
+
+/// What is said of a kept answer is true of the run that would go on: not of
+/// one that asks another model, nor of a piece whose last check said no. And
+/// an answer to C that changed since is not said to be judged again.
+#[test]
+fn what_a_kept_answer_promises_holds_for_whoever_goes_on() {
+    let (tmp, said) = one_kept_answer("cli-checker-promise", &[]);
+    let root = tmp.path();
+    has(
+        &said,
+        &[
+            "`harness run --target=. --provider=external --model=fixture-model` does the rest",
+            "That asks a model only if the judge says no to it or its question has changed since.",
+        ],
+    );
+    let r = harness(
+        root,
+        &[
+            "run",
+            "--target=.",
+            "--provider=external",
+            "--model=another",
+        ],
+    );
+    has(
+        &r.said,
+        &["and this one was asked of fixture-model through external: `harness migrate u-store "],
+    );
+    let unit = unit_dir(root, "u-store");
+    let traces = unit.join("traces");
+    assert_eq!(requests(&traces), 1);
+
+    // Its last check said no, of Rust that was taken back since: a run leaves
+    // the piece out for that, and is not said to do the rest.
+    let red = harness_core::Verdict::new(
+        "u-store",
+        harness_core::verdict::VerdictInputs::default(),
+        vec![harness_core::verdict::Check {
+            name: "sanitizers".into(),
+            passed: false,
+            detail: "sanitizer reported errors:\nERROR: AddressSanitizer: heap-buffer-overflow"
+                .into(),
+        }],
+    );
+    red.store(&unit.join("oracle-latest.json")).unwrap();
+    let r = ask(root, &["migrate", "u-store"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &["Once that is done, judge it with "]);
+    assert!(!r.said.contains("harness run"), "{}", r.said);
+    has(
+        &ask(root, &["run", "--list"]).said,
+        &["run: left out: u-store — "],
+    );
+    std::fs::remove_file(unit.join("oracle-latest.json")).unwrap();
+
+    // An earlier harness's question for a repair, taken back: what becomes of
+    // the answer is said by whose C it is.
+    let (asked, key) = (std::fs::read_dir(&traces).unwrap().flatten())
+        .map(|e| e.path())
+        .find_map(|p| {
+            let name = p.file_name()?.to_str()?.to_string();
+            Some((p, name.strip_suffix(".request.json")?.to_string()))
+        })
+        .unwrap();
+    let try_dir = (std::fs::read_dir(unit.join("attempts")).unwrap().flatten())
+        .next()
+        .unwrap()
+        .path();
+    for (name, same_c, says) in [
+        (
+            "deadbeef",
+            true,
+            "holds is kept: once the piece can be judged, `harness migrate u-store --provider \
+             external --model fixture-model` judges it, and asks a model only if",
+        ),
+        (
+            "deadbee5",
+            false,
+            "holds is not judged again, since the piece's C changed after it was asked for",
+        ),
+    ] {
+        edit_json(&try_dir.join("attempt.json"), |a| {
+            if !same_c {
+                a["unit_source"] = "blake3:other".into();
+            }
+            a["turns"] = serde_json::json!([{
+                "kind": "translate", "request_key": key, "response_hash": "blake3:x",
+                "input_tokens": 0, "output_tokens": 0, "result": "oracle",
+            }]);
+        });
+        red.store(&try_dir.join("attempt-verdict.json")).unwrap();
+        let wrong = traces.join(format!("{name}.request.json"));
+        std::fs::write(wrong, std::fs::read(&asked).unwrap()).unwrap();
+        let r = ask(root, &["migrate", "u-store"]);
+        has(&r.said, &["The question is taken back", says]);
+        assert_eq!(r.said.contains("judges it"), same_c, "{}", r.said);
+    }
+}
+
+/// Three pieces in a row whose test program cannot be measured, for a reason
+/// that is each piece's own: no fault of the set-up, so the run goes on to
+/// the piece after them.
+#[test]
+fn a_measure_that_cannot_be_made_stops_no_run() {
+    let flag = std::env::temp_dir().join(format!("ruharness-no-notes-{}", std::process::id()));
+    let names = ["one", "three", "two"];
+    let mut files: Vec<(String, String)> = vec![
+        ("src/deep/notes.txt".into(), String::new()),
+        (
+            "src/goes.h".into(),
+            "int one_go(int n);\nint three_go(int n);\nint two_go(int n);\nint z_go(int n);\n"
+                .into(),
+        ),
+        (
+            "src/z.c".into(),
+            "#include \"goes.h\"\nint z_go(int n) { return n > 3 ? n * 2 : n + 1; }\n".into(),
+        ),
+    ];
+    for name in names {
+        files.push((
+            format!("src/deep/{name}.h"),
+            format!(
+                "#if __has_include(\"{}\") && !__has_include(\"notes.txt\")\n#error no notes\n\
+                 #endif\nstatic int {name}_in(int n) {{\n  int s = n * 3;\n  if (n > 4) s += 7;\n  \
+                 return s;\n}}\n",
+                flag.display()
+            ),
+        ));
+        files.push((
+            format!("src/{name}.c"),
+            format!(
+                "#include \"goes.h\"\n#include \"deep/{name}.h\"\n\
+                 int {name}_go(int n) {{ return {name}_in(n); }}\n"
+            ),
+        ));
+    }
+    let files: Vec<(&str, &str)> = (files.iter())
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let (tmp, _) = project_with("cli-checker-no-measure", &files);
+    let root = tmp.path();
+    set_aside(root, "u-area");
+    set_aside(root, "u-store");
+    for name in names {
+        let driver = STORE_DRIVER
+            .replace("work.h", "goes.h")
+            .replace("store_sum", &format!("{name}_go"));
+        let r = give_test_program(root, &format!("u-{name}"), &driver);
+        assert_eq!(r.code, 0, "{}", r.said);
+        never_compared(root, &format!("u-{name}"));
+    }
+    std::fs::write(&flag, "").unwrap();
+    let r = ask(root, &["run"]);
+    std::fs::remove_file(&flag).unwrap();
+    assert_eq!(r.code, 1, "{}", r.said);
+    for (i, name) in names.iter().enumerate() {
+        has(
+            &r.said,
+            &[&format!(
+                "run: piece {} of 4, u-{name}: not moved — `u-{name}` cannot be tested yet: the \
+                 strength of its test program could not be measured",
+                i + 1
+            )],
+        );
+    }
+    assert!(!r.said.contains("doctor"), "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "run: piece 4 of 4, u-z: its test program",
+            "awaiting response",
+        ],
+    );
+}
+
+/// The plan sets `unit` aside.
+fn set_aside(root: &Path, unit: &str) {
+    let plan = root.join("migration/plan.toml");
+    let mut text: String = std::fs::read_to_string(&plan).unwrap();
+    let at = text.find(&format!("id = \"{unit}\"")).unwrap();
+    let status = at + text[at..].find("status = \"pending\"").unwrap();
+    text.replace_range(
+        status..status + "status = \"pending\"".len(),
+        "status = \"blocked\"",
+    );
+    std::fs::write(&plan, text).unwrap();
 }
 
 /// How many questions were ever put in `traces`.

@@ -595,6 +595,12 @@ fn a_waiting_try_can_be_dropped_when_nobody_answers_it() {
             && body[1].contains("/units/u-cache/dropped/"),
         "{body:#?}"
     );
+    // An answer of the chat's is found again by the chat only.
+    assert_eq!(
+        body[2],
+        "Its answered turns stay: the same question, asked again the way this try was (in the \
+         chat or on the command line), replays them at no cost."
+    );
     assert_eq!(buttons, vec!["Keep it", "Drop it"]);
     assert_eq!(focus, 0);
     arm(&mut app);

@@ -2219,7 +2219,9 @@ impl Run<'_> {
     /// at the piece's Rust. A new sample of a question another try answered
     /// is a new call, but one whose own answer waits for a verdict has been
     /// answered: going on with it (`--retry` again, as `harness run` passes
-    /// it) asks for nothing new.
+    /// it) asks for nothing new. Neither does one that waits since it was
+    /// asked for with another test program in place: no command would go on
+    /// with it otherwise.
     fn kept_answer(
         &self,
         record: &AttemptRecord,
@@ -2234,7 +2236,7 @@ impl Run<'_> {
         Ok(kept
             .iter()
             .filter(|(r, _)| r.provider == record.provider && r.model == record.model)
-            .filter(|(r, _)| !new_sample || r.id == record.id)
+            .filter(|(r, _)| !new_sample || r.id == record.id || r.driver != record.driver)
             .find_map(|(r, _)| {
                 let dir = params.traces_dir.join(&r.id);
                 TraceAdapter::load_recorded(&dir, key).ok()

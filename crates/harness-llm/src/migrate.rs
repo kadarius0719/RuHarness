@@ -5924,6 +5924,30 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(seen.borrow().len(), 1);
     }
 
+    /// The answer kept with another test program in place is judged, also when
+    /// a try with this one had finished: `--retry` buys no fresh one while an
+    /// answer waits.
+    #[test]
+    fn an_answer_kept_under_another_test_program_is_judged_before_a_new_sample() {
+        let fx = fixture("not-judged-two-programs");
+        let ledger = Ledger::new(fx.target.root.clone());
+        let driver = ledger.unit_dir(UNIT).join("driver.c");
+        let this_one = std::fs::read_to_string(&driver).unwrap();
+        let (provider, _) = scripted("anthropic", true, vec![reply("<blocked>no</blocked>")]);
+        let first = run_with(&fx, &provider, &oracle(vec![]), 0, &[]).unwrap();
+        std::fs::write(&driver, "int main(void) { return 0; } /* another */\n").unwrap();
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![]);
+        judge.not_judged.set(true);
+        run_with(&fx, &provider, &judge, 0, &[]).unwrap_err();
+        std::fs::write(&driver, this_one).unwrap();
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        let done = run_opts(&fx, &provider, &oracle(vec![green()]), 0, &[], true, None).unwrap();
+        assert!(seen.borrow().is_empty(), "no model is asked");
+        assert_eq!(done.record.id, format!("{}.r2", first.record.id));
+        assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), []);
+    }
+
     #[test]
     fn retry_is_a_plain_run_while_the_attempt_never_finished() {
         let fx = fixture("live-retry-fresh");

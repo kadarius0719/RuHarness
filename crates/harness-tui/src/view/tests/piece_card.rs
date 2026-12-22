@@ -552,7 +552,9 @@ fn a_piece_no_test_program_can_check_stays_c() {
         "{card:#?}"
     );
     assert!(
-        card[3].starts_with("To ask again: Make the test program"),
+        card[3].starts_with("To ask again: Make the test program")
+            && card[3].contains("asked in the chat before, gives its recorded answer back at no")
+            && card[3].contains("first put on the command line is asked anew"),
         "{card:#?}"
     );
     // With the model's recorded reason read, the card gives it, in the

@@ -11,7 +11,8 @@
 use anyhow::{Context, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
-use harness_core::plan_run::{self, Step, Taken};
+use harness_core::plan_run::{self, Asks, Step, Taken};
+use harness_core::waiting::KEPT_ASKS_ONLY;
 use harness_core::{Error, Facts, Plan, TargetContext};
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -49,6 +50,10 @@ enum Ended {
     /// whose Rust was found to have a part in that. No fault of the set-up,
     /// which made that Rust and judged it as far as it goes.
     NotJudged(Vec<String>),
+    /// Its test program could not be measured, for a reason of its own C's:
+    /// why, in a sentence. Neither the set-up's fault nor a piece moved, so
+    /// it counts for nothing in [`NOT_MOVED_IN_A_ROW`].
+    NotMeasured(String),
     /// The run stops here, for a reason that is not the piece's: what to
     /// say, its kind for a script, and the step's own error.
     Stop(String, &'static str, anyhow::Error),
@@ -292,7 +297,7 @@ fn list_words(t: &Taken, why: Option<&str>) -> String {
             Step::Rust { .. } | Step::Start { .. } => "judged first",
             _ => "judged then",
         };
-        format!("{what} (its answer is kept, not judged yet: {when}, and no model is asked for it)")
+        format!("{what} (its answer is kept, not judged yet: {when}, which {KEPT_ASKS_ONLY})")
     } else if t.waiting {
         format!("{what} (a try waits for its answer)")
     } else {
@@ -313,8 +318,13 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         read(&args.target)?
     };
     let tool = ctx.tool.as_deref();
+    let asks = Asks::resolve(
+        &ctx.config.llm,
+        args.provider.as_deref(),
+        args.model.as_deref(),
+    );
     let pieces_now = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
-    let rp = plan_run::plan_run(&pieces_now, true);
+    let rp = plan_run::plan_run(&pieces_now, Some(&asks));
     let n = rp.taken.len();
     let left_events = || {
         rp.left_out
@@ -443,7 +453,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         // The piece holding `main` moves only once every other piece is in
         // Rust: read again when its turn comes.
         let mut step = if matches!(t.step, Step::Start { .. }) {
-            match step_now(&args.target, &t.id)? {
+            match step_now(&args.target, &t.id, &asks)? {
                 Ok(step) => step,
                 Err(why) => {
                     left_for_later(&why);
@@ -468,7 +478,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             ended = measure(&args, &t.id);
             if matches!(ended, Ended::Done) {
                 // What comes next is read from what the measure left.
-                match step_now(&args.target, &t.id)? {
+                match step_now(&args.target, &t.id, &asks)? {
                     Ok(Step::Measure { .. }) => {
                         ended = Ended::NotMoved(
                             "its test program was measured again, and its check still does not \
@@ -493,6 +503,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             ended = rust(&args, &t.id);
         }
         let took = spoken(piece_started.elapsed());
+        let set_up_in_doubt = !matches!(ended, Ended::NotMeasured(_));
         match ended {
             Ended::Done => {
                 in_a_row = 0;
@@ -540,10 +551,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     anyhow::bail!(
                         "the set-up is not the cause, and this is no verdict on that Rust: the \
                          test programs of {} already do something else with the memory checker \
-                         on before it is part of them{}. Their answers are kept, and no model is \
-                         asked for them again. Once what the lines above say is done, the same \
-                         command measures their test programs again where that is due, judges \
-                         those answers and goes on",
+                         on before it is part of them{}. Their answers are kept. Once what the \
+                         lines above say is done, the same command measures their test programs \
+                         again where that is due, judges those answers, which {KEPT_ASKS_ONLY}, \
+                         and goes on",
                         plan_run::named(
                             &kept_in_a_row
                                 .iter()
@@ -560,9 +571,11 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     );
                 }
             }
-            Ended::NotMoved(why) => {
-                in_a_row += 1;
-                kept_in_a_row.clear();
+            Ended::NotMoved(why) | Ended::NotMeasured(why) => {
+                if set_up_in_doubt {
+                    in_a_row += 1;
+                    kept_in_a_row.clear();
+                }
                 not_moved.push(t.id.clone());
                 report::shown(format!("{at}: not moved — {why} ({took})"));
                 report::event(&ResultEvent {
@@ -572,7 +585,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     why: Some(&why),
                     seconds: piece_started.elapsed().as_secs(),
                 });
-                if in_a_row == NOT_MOVED_IN_A_ROW {
+                if set_up_in_doubt && in_a_row == NOT_MOVED_IN_A_ROW {
                     out(format!(
                         "run: stopped after {NOT_MOVED_IN_A_ROW} pieces in a row were not moved"
                     ));
@@ -618,7 +631,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     end(&moved, &not_moved, None);
     // What comes next, from the records as the run leaves them.
     let (ctx, ledger, plan, facts) = read(&args.target)?;
-    let after = plan_run::plan_run(&plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?, true);
+    let after = plan_run::plan_run(
+        &plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?,
+        Some(&asks),
+    );
     // The pieces moved now may have changed what an earlier one was checked
     // with.
     let behind = crate::behind::read(&args.target)?;
@@ -695,14 +711,9 @@ fn finish(
         return Ok(0);
     }
     if args.to.is_none() && harness_core::export::load_record(ledger).is_none() {
-        let name = args
-            .name
-            .as_deref()
-            .map(|n| format!(" --name {}", report::shell_quote(n)))
-            .unwrap_or_default();
         out(format!(
             "run: every check agrees — next, write the program: `{}`",
-            crate::hint(ctx, &format!("export --to <folder>{name}"))
+            export_command(ctx, ledger, args)
         ));
         return Ok(0);
     }
@@ -713,6 +724,27 @@ fn finish(
         args.name.as_deref(),
         args.allow_unsandboxed,
     )
+}
+
+/// The export this run would end with, as a command: the folder and the name
+/// it was given, `<folder>` for the person to fill in when neither it nor an
+/// earlier export names one.
+fn export_command(ctx: &TargetContext, ledger: &Ledger, args: &RunArgs) -> String {
+    let mut cmd = "export".to_string();
+    match &args.to {
+        Some(to) => cmd.push_str(&format!(
+            " --to {}",
+            report::shell_quote(&to.to_string_lossy())
+        )),
+        None if harness_core::export::load_record(ledger).is_none() => {
+            cmd.push_str(" --to <folder>");
+        }
+        None => {}
+    }
+    if let Some(name) = &args.name {
+        cmd.push_str(&format!(" --name {}", report::shell_quote(name)));
+    }
+    crate::hint(ctx, &cmd)
 }
 
 /// When all a run leaves out is in Rust and only its newest check ended with
@@ -732,16 +764,12 @@ fn export_goes_on(
     if left.is_empty() || !only_those || !args.then_finish {
         return None;
     }
-    let command = match harness_core::export::load_record(ledger) {
-        Some(_) => "export",
-        None => "export --to <folder>",
-    };
     let ids: Vec<String> = left.iter().map(|l| l.id.clone()).collect();
     Some(format!(
         "run: every piece is in Rust, but a run writes no program while the newest check of one \
          ended with no verdict; `{}` writes it all the same, and says that of {} on the screen \
          and in its README",
-        crate::hint(ctx, command),
+        export_command(ctx, ledger, args),
         plan_run::named(&ids)
     ))
 }
@@ -768,7 +796,11 @@ fn needs_line(ctx: &TargetContext, after: &plan_run::RunPlan, id: &str) -> Optio
 /// The step of piece `id` now, or why a run leaves it: of the piece holding
 /// `main` once its turn comes, and of a piece whose test program was just
 /// measured again.
-fn step_now(target: &TargetArg, id: &str) -> Result<std::result::Result<Step, String>> {
+fn step_now(
+    target: &TargetArg,
+    id: &str,
+    asks: &Asks,
+) -> Result<std::result::Result<Step, String>> {
     let (ctx, ledger, plan, facts) = read(target)?;
     let pieces = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
     let Some(p) = pieces.iter().find(|p| p.id == id) else {
@@ -776,7 +808,7 @@ fn step_now(target: &TargetArg, id: &str) -> Result<std::result::Result<Step, St
     };
     // The rule, asked about this piece alone: every other piece is either
     // in Rust by now or still C, and a piece still C keeps it out.
-    let alone = plan_run::plan_run(std::slice::from_ref(p), true);
+    let alone = plan_run::plan_run(std::slice::from_ref(p), Some(asks));
     Ok(if let Some(t) = alone.taken.first() {
         Ok(t.step)
     } else if let Some(l) = alone.left_out.first() {
@@ -784,6 +816,20 @@ fn step_now(target: &TargetArg, id: &str) -> Result<std::result::Result<Step, St
     } else {
         Err("it is in Rust already".into())
     })
+}
+
+/// Whether a run that asks `asks` goes on with the kept answer of `id`: only
+/// then may a refusal say that `harness run` judges it. What cannot be read
+/// promises nothing.
+pub(crate) fn judges_the_kept_answer(target: &TargetArg, id: &str, asks: &Asks) -> bool {
+    let Ok((ctx, ledger, plan, facts)) = read(target) else {
+        return false;
+    };
+    let Ok(pieces) = plan_run::pieces_now(&ctx, &ledger, &plan, &facts) else {
+        return false;
+    };
+    let run = plan_run::plan_run(&pieces, Some(asks));
+    run.taken.iter().any(|t| t.id == id && t.kept)
 }
 
 /// The step's error, sorted: a reason the run stops (with its words and
@@ -820,6 +866,7 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             }
             Ended::NotJudged(pieces.clone())
         }
+        Some(Error::CannotMeasure(why)) => Ended::NotMeasured(first_line(why)),
         Some(Error::Interrupted) => Ended::Stop("stopped".into(), "interrupted", e),
         Some(err) if harness_llm::providers::is_provider_failure(err) => Ended::Stop(
             "stopped: the model provider failed, not the piece (its own words are below); \

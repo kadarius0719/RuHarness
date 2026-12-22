@@ -351,6 +351,15 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
          ended with no verdict; `harness export --to <folder>` writes it all the same, and says that of u-mix \
          on the screen and in its README"
     );
+    // With the folder and the name that were typed.
+    let named = run(root, &["--to", "out of/it", "--name", "mine"]);
+    assert!(
+        named
+            .stdout
+            .contains("`harness export --to 'out of/it' --name mine` writes it all the same"),
+        "{}",
+        named.stdout
+    );
     let verdict = harness_core::Verdict::load(&ledger.verdict_latest_path("u-mix")).unwrap();
     harness_core::not_judged::store_verdict(&ledger, "u-mix", &verdict).unwrap();
 

@@ -2849,7 +2849,10 @@ fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
     assert!(
         card.starts_with("Its Rust is kept, not judged yet, and its test program does not count")
             && card.contains("--measure-again`. After that, `harness migrate u-cache")
-            && card.ends_with("in a terminal judges its Rust, and asks no model."),
+            && card.ends_with(
+                "in a terminal judges its Rust, and asks a model only if the judge says no to it \
+                 or its question has changed since."
+            ),
         "{card}"
     );
     let p = a.chat_gen_driver_argv("u-cache", MODEL).expect("allowed");
@@ -2864,7 +2867,7 @@ fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
         of_other_inputs: false,
     });
     let piece = crate::files::run_piece(&unit, &UnitState::TestProgramStale);
-    let plan = harness_core::plan_run::plan_run(&[piece], false);
+    let plan = harness_core::plan_run::plan_run(&[piece], None);
     assert_eq!(
         plan.left_out[0].why,
         Why::NeedsAttention(
@@ -2872,6 +2875,75 @@ fn the_chat_measures_a_test_program_again_before_a_model_writes_another() {
                 .into()
         )
     );
+}
+
+/// A question about a test program, put on the command line and never
+/// answered, whose test program counts today (measured again since) or is
+/// measured again first: it holds the piece up no more, as for `harness run`.
+/// The plan run takes it, its Next line goes on, and the chat's tools do.
+#[test]
+fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
+    use harness_core::plan_run::{Now, Step};
+    let mut a = app_of("targets/zopfli", "chat-open-driver-question");
+    stream_piece_with_old_test_program(&mut a, "u-cache");
+    record_streams_in_memory(&mut a, "u-cache");
+    crate::view::tests::support::waiting_try(&a, "u-cache", "d-000000000001", true);
+    a.reload(true);
+    let of = |a: &App| {
+        let i = (a.snapshot.units.iter())
+            .position(|u| u.unit.id == "u-cache")
+            .unwrap();
+        assert_eq!(a.snapshot.units[i].waiting.len(), 1, "the question is open");
+        let state = a.files.units[i].state.clone();
+        let piece = crate::files::run_piece(&a.snapshot.units[i], &state);
+        let next = a.advice(&Selection::Unit("u-cache".into())).unwrap();
+        (state, piece.now, next)
+    };
+    let (state, now, next) = of(&a);
+    assert_eq!(state, UnitState::TestProgramReady);
+    assert_eq!(now, Now::Next(Step::Rust { earlier_try: false }));
+    assert!(a.plan_run_pieces().contains(&"u-cache".to_string()));
+    assert_ne!(next.text, crate::next::COMMAND_LINE_WAITS_NEXT);
+    assert_ne!(
+        next.action,
+        Some(crate::menu::Action::Act(Act::DropTry)),
+        "{}",
+        next.text
+    );
+    a.chat_migrate_argv("u-cache", MODEL).expect("allowed");
+
+    // Its check out of date in a way a measure clears: the measure waits for
+    // nobody's answer either.
+    let path = Ledger::new(&a.config.target).driver_validation_path("u-cache");
+    let mut v = harness_core::driver::DriverValidation::load(&path).unwrap();
+    v.inputs
+        .toolchain
+        .retain(|t| t != harness_core::memory_checker::COMPARED_ENTRY);
+    v.store(&path).unwrap();
+    a.reload(true);
+    let (state, now, next) = of(&a);
+    assert_eq!(state, UnitState::TestProgramStale);
+    assert_eq!(now, Now::Next(Step::Measure { then_rust: true }));
+    assert!(a.plan_run_pieces().contains(&"u-cache".to_string()));
+    assert_eq!(
+        next.action,
+        Some(crate::menu::Action::Act(Act::MeasureTestProgram))
+    );
+    let p = a.chat_gen_driver_argv("u-cache", MODEL).expect("allowed");
+    assert!(strs(&p.argv).iter().any(|x| x == "--measure-again"));
+
+    // Only a new test program helps: the question is about that one, and the
+    // piece waits for its answer.
+    v.green = false;
+    v.store(&path).unwrap();
+    a.reload(true);
+    let (state, now, next) = of(&a);
+    assert_eq!(state, UnitState::Waiting);
+    assert!(
+        matches!(now, Now::Waiting(Step::TestProgram { .. })),
+        "{now:?}"
+    );
+    assert_eq!(next.text, crate::next::COMMAND_LINE_WAITS_NEXT);
 }
 
 /// A piece whose test program the model, asked, answered none can check
