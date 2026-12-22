@@ -14,7 +14,7 @@
 use crate::confine::{Confinement, DriverRun};
 use crate::exec::{RunFailure, RunOutput, Runner};
 use crate::left::{self, Left};
-use crate::own_headers::{Copies, OwnHeader};
+use crate::own_headers::{InACopy, OwnHeader};
 use crate::repeat;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
@@ -1014,38 +1014,107 @@ fn link_empty_program(target: &TargetContext, unit: &Unit) -> Result<TestLink, E
     match crate::perf::build::build_program(&compile, &prep.base, &[], &out, &inputs, &|c| {
         prep.base.file_args(c)
     })? {
-        Ok(()) => can_be_measured(&prep, unit),
+        Ok(()) => can_be_measured(target, &prep, unit),
         Err(words) => Ok(read_link_failure(&words)),
     }
 }
 
-/// Whether the planted-bug check will be able to read the unit's C.
-fn can_be_measured(prep: &Prep, unit: &Unit) -> Result<TestLink, Error> {
-    let mut unit_c = Vec::with_capacity(prep.unit_c.len());
-    let mut sites = Vec::new();
-    for (rel, path) in &prep.unit_c {
-        let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-        sites.extend(harness_scan::mutants(rel, &bytes)?);
-        unit_c.push((rel.clone(), bytes));
-    }
-    let mut kept = kept_lines(&prep.base, &prep.runner, &prep.dir, &prep.unit_c)?;
-    let own = Own::of(&prep.base, &prep.unit_c);
-    let headers = crate::own_headers::own_headers(
+/// Whether the planted-bug check will be able to measure the unit, asked
+/// exactly as that check asks it ([`places_for_bugs`]).
+fn can_be_measured(target: &TargetContext, prep: &Prep, unit: &Unit) -> Result<TestLink, Error> {
+    let places = places_for_bugs(
+        target,
         &prep.base,
         &prep.runner,
-        &prep.dir,
         &prep.facts,
         unit,
         &prep.unit_c,
+        &prep.dir,
     )?;
-    for header in &headers {
-        sites.extend(header_sites(header)?);
-    }
-    let read = with_headers(&unit_c, &headers, &mut kept);
-    Ok(match unread_file(&read, &sites, &kept, &own) {
-        Some(words) => TestLink::CannotBeMeasured(words),
-        None => TestLink::Links,
+    Ok(match places {
+        Ok(_) => TestLink::Links,
+        Err(words) => TestLink::CannotBeMeasured(words),
     })
+}
+
+/// Where bugs can be planted in a unit, read and tried before the first one.
+struct Places {
+    /// Every place ([`mutation_sites`]).
+    all: Vec<harness_core::driver::Mutant>,
+    /// The lines this build compiles ([`kept_lines`]).
+    kept: KeptLines,
+    /// The headers of the unit's own, each tried in a copy, and those left
+    /// out.
+    headers: crate::own_headers::Tried,
+}
+
+/// Where bugs can be planted in `unit`, whose `.c` files are `unit_c`: they
+/// and the headers that are its own, each of those tried in a copy under
+/// `dir`. `Err` words when it cannot be measured at all: C the place-finder
+/// could not read, or code that is all in headers no copy could be made of.
+/// Asked before a model is paid for a test program, and again by the check
+/// itself: one function, so that the two never differ.
+fn places_for_bugs(
+    target: &TargetContext,
+    base: &Base,
+    runner: &Runner,
+    facts: &harness_core::Facts,
+    unit: &Unit,
+    unit_c: &[(String, PathBuf)],
+    dir: &Path,
+) -> Result<Result<Places, String>, Error> {
+    let mut c = Vec::with_capacity(unit_c.len());
+    for (rel, path) in unit_c {
+        let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+        c.push((rel.clone(), bytes));
+    }
+    // The files the unit's requests show (its include closure, as
+    // `unit_source` reads them): the tables the harness carries are
+    // judged over exactly these, as the request judges them.
+    let mut shown = Vec::new();
+    let closure = facts.include_closure(&unit.files);
+    for rel in harness_core::cut::without_originals(target, closure) {
+        let bytes = harness_core::ledger::read_regular(
+            &base.root.join(&rel),
+            harness_core::sources::MAX_SOURCE_BYTES,
+        )?;
+        shown.push((rel, bytes));
+    }
+    // The code of the piece's own that a header holds counts as its C
+    // files' does; one with no place in it needs no copy.
+    let own = crate::own_headers::own_headers(base, runner, dir, facts, unit, unit_c)?;
+    let mut to_try = Vec::new();
+    let mut without = Vec::new();
+    for header in own {
+        if mutation_sites(&[], std::slice::from_ref(&header), &shown)?.is_empty() {
+            without.push(header);
+        } else {
+            to_try.push(header);
+        }
+    }
+    let headers = crate::own_headers::try_copies(base, runner, dir, to_try, unit_c)?;
+    let read: Vec<OwnHeader> = (headers.ready.iter().map(|h| h.header.clone()))
+        .chain(without)
+        .collect();
+    // A part's bugs are its own code's: what it repeats from another part is
+    // measured where it is that part's.
+    let its_own = Own::of(base, unit_c);
+    let all = its_own.of_the_unit(mutation_sites(&c, &read, &shown)?);
+    // Bugs are planted in `#if` code too: the compiler's directive pass
+    // says which lines this build drops.
+    let mut kept = kept_lines(base, runner, dir, unit_c)?;
+    let files = with_headers(&c, &read, &mut kept);
+    // A file the place-finder could not read is the harness's fault: never
+    // a pass, nor a failed check a model would be asked to mend.
+    if let Some(words) = unread_file(&files, &all, &kept, &its_own) {
+        return Ok(Err(words));
+    }
+    if all.is_empty() && !headers.left_out.is_empty() {
+        return Ok(Err(harness_core::driver::nothing_can_be_measured(
+            &headers.left_out,
+        )));
+    }
+    Ok(Ok(Places { all, kept, headers }))
 }
 
 /// The mutation sites of `header`: those in the unit's own functions.
@@ -1507,52 +1576,24 @@ impl Ctx<'_> {
         watch: &mut Stopwatch,
     ) -> Result<(MutationStats, Check), Error> {
         watch.part("compile the original C once");
-        let mut unit_c = Vec::with_capacity(self.unit_c.len());
-        for (rel, path) in self.unit_c {
-            let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-            unit_c.push((rel.clone(), bytes));
-        }
-        // The files the unit's requests show (its include closure, as
-        // `unit_source` reads them): the tables the harness carries are
-        // judged over exactly these, as the request judges them.
-        let root = self.confined.target_root;
-        let mut shown = Vec::new();
-        let closure = self.facts.include_closure(&self.unit.files);
-        for rel in harness_core::cut::without_originals(self.target, closure) {
-            let path = root.join(&rel);
-            let bytes =
-                harness_core::ledger::read_regular(&path, harness_core::sources::MAX_SOURCE_BYTES)?;
-            shown.push((rel, bytes));
-        }
-        // The code of the piece's own that a header holds counts as its C
-        // files' does.
-        let headers = crate::own_headers::own_headers(
+        // A piece that cannot be measured is the harness's fault: an error,
+        // as when no planted bug compiles, and never a pass.
+        let Places { all, kept, headers } = places_for_bugs(
+            self.target,
             self.base,
             self.runner,
-            self.dv,
             self.facts,
             self.unit,
             self.unit_c,
-        )?;
-        // A part's bugs are its own code's: what it repeats from another
-        // part is measured where it is that part's.
-        let own = Own::of(self.base, self.unit_c);
-        let all = own.of_the_unit(mutation_sites(&unit_c, &headers, &shown)?);
+            self.dv,
+        )?
+        .map_err(Error::Invariant)?;
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         // The order they are drawn in: the first `max` are the sample there
         // always was; more are drawn while too few change the compiled code.
-        // Bugs are planted in `#if` code too: the compiler's directive pass
-        // says which lines this build drops, and those come last (they can
-        // only compile to the original's code).
-        let mut kept = kept_lines(self.base, self.runner, self.dv, self.unit_c)?;
-        let read = with_headers(&unit_c, &headers, &mut kept);
-        // A file the place-finder could not read is the harness's fault: an
-        // error, as when no planted bug compiles, and never a pass, nor a
-        // failed check a model would be asked to mend.
-        if let Some(words) = unread_file(&read, &all, &kept, &own) {
-            return Err(Error::Invariant(words));
-        }
+        // The lines this build drops come last (they can only compile to the
+        // original's code).
         let order = compiled_first(
             &all,
             &self.unit.symbols,
@@ -1661,10 +1702,8 @@ impl Ctx<'_> {
                 headers: Vec::new(),
             });
         }
-        for (i, header) in headers.into_iter().enumerate() {
-            let of = header.of;
-            let own = self.in_a_copy(i, header, &originals[of])?;
-            originals[of].headers.push(own);
+        for own in headers.ready {
+            originals[own.header.of].headers.push(own);
         }
         let mut dep_objects: Vec<PathBuf> =
             objects[units..].iter().map(|(o, _)| o.clone()).collect();
@@ -1786,14 +1825,16 @@ impl Ctx<'_> {
                 results,
             });
         }
-        evaluate_mutation(
+        let (mut stats, mut check) = evaluate_mutation(
             sites,
             &results,
             &drawn_on,
             &self.unit.symbols,
             policy,
             self.rulings,
-        )
+        )?;
+        harness_core::driver::say_left_out(&mut stats, &mut check, headers.left_out);
+        Ok((stats, check))
     }
 
     /// The outcomes of `built`, the trial changes `order[..built.len()]`
@@ -1919,10 +1960,10 @@ impl Ctx<'_> {
             .find(|h| h.header.rel == mutant.file)
         {
             let text = mutated(&own.header.bytes)?;
-            return Ok(match self.compile_copy(own, original, &dir, &text)? {
-                None => Build::Done(MutantOutcome::NotCompiled),
-                Some((_, object)) if object == own.object => Build::Done(MutantOutcome::Equivalent),
-                Some((path, _)) => Build::Object(path),
+            return Ok(match own.compile(self.base, self.runner, &dir, &text)? {
+                Err(_) => Build::Done(MutantOutcome::NotCompiled),
+                Ok((_, object)) if object == own.object => Build::Done(MutantOutcome::Equivalent),
+                Ok((path, _)) => Build::Object(path),
             });
         }
         let bytes = std::fs::read(&original.path).map_err(|e| Error::io(&original.path, e))?;
@@ -1957,77 +1998,6 @@ impl Ctx<'_> {
             return Ok(Build::Done(MutantOutcome::Equivalent));
         }
         Ok(Build::Object(mutant_obj))
-    }
-
-    /// `header`, one of the piece's own that `original` compiles, made ready
-    /// to be changed in a copy ([`crate::own_headers`]): the copy is tried
-    /// with nothing changed, and with a line that stops every compile, which
-    /// must stop this one.
-    fn in_a_copy(
-        &self,
-        i: usize,
-        header: OwnHeader,
-        original: &Original,
-    ) -> Result<InACopy, Error> {
-        let copies = Copies::of(&self.base.root, &original.rel, &header.read)?;
-        let mut own = InACopy {
-            header,
-            copies,
-            object: Vec::new(),
-        };
-        let shown = harness_core::text::safe_line(&own.header.rel);
-        let made = |name: &str, text: &[u8]| {
-            let dir = self.dv.join(format!("{name}-{i}"));
-            std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-            self.compile_copy(&own, original, &dir, text)
-        };
-        let Some((_, object)) = made("own", &own.header.bytes)? else {
-            return Err(Error::Invariant(format!(
-                "the harness could not build a copy of {} with the headers it includes, so it \
-                 cannot plant a bug in {shown}; this is a fault of the harness, not of the test \
-                 program",
-                harness_core::text::safe_line(&original.rel)
-            )));
-        };
-        let mut stopped = b"#error planted\n".to_vec();
-        stopped.extend_from_slice(&own.header.bytes);
-        if made("own-stopped", &stopped)?.is_some() {
-            return Err(Error::Invariant(format!(
-                "a copy of {} does not read the copy of {shown} beside it, so the harness cannot \
-                 plant a bug there; this is a fault of the harness, not of the test program",
-                harness_core::text::safe_line(&original.rel)
-            )));
-        }
-        own.object = object;
-        Ok(own)
-    }
-
-    /// Compile `original` in `dir` from a copy in which the header `own`
-    /// holds `text`: its object and the object's bytes; `None` when it does
-    /// not compile.
-    fn compile_copy(
-        &self,
-        own: &InACopy,
-        original: &Original,
-        dir: &Path,
-        text: &[u8],
-    ) -> Result<Option<(PathBuf, Vec<u8>)>, Error> {
-        let folder = dir.join("copy");
-        let c = own.copies.lay_out(&folder, &own.header.rel, text)?;
-        let args = own
-            .copies
-            .args(self.base, &self.base.file_args(&original.path)?, &folder)?;
-        let map: Vec<String> = original
-            .maps_file
-            .then(|| file_map_flag(&folder, &self.base.root))
-            .flatten()
-            .into_iter()
-            .collect();
-        let Some(object) = self.compile_object_with(&c, dir, &args, &map)? else {
-            return Ok(None);
-        };
-        let bytes = std::fs::read(&object).map_err(|e| Error::io(&object, e))?;
-        Ok(Some((object, bytes)))
     }
 
     /// Link trial change `index` (`mutant`, built to `mutant_obj`) with the
@@ -2255,28 +2225,40 @@ impl Ctx<'_> {
         args: &FileArgs,
         extra: &[String],
     ) -> Result<Option<PathBuf>, Error> {
-        let stem = source
-            .file_stem()
-            .ok_or_else(|| Error::Invariant(format!("{} has no file stem", source.display())))?;
-        let mut name = stem.to_os_string();
-        name.push(".o");
-        let obj = dir.join(name);
-        let cflags: Vec<String> = std::iter::once("-c".to_string())
-            .chain(extra.iter().cloned())
-            .collect();
-        let built = crate::cc_outcome(
-            self.runner,
-            &CcInvocation {
-                args,
-                cflags: &cflags,
-                quiet: true,
-                out: &obj,
-                inputs: &[source.to_path_buf()],
-                libs: &[],
-            },
-        )?;
-        Ok(built.is_ok().then_some(obj))
+        Ok(compile_object_in(self.runner, source, dir, args, extra)?.ok())
     }
+}
+
+/// `cc -c` of `source` into `<dir>/<stem>.o` with `args` and `extra`; the
+/// compiler's words when it does not compile.
+pub(crate) fn compile_object_in(
+    runner: &Runner,
+    source: &Path,
+    dir: &Path,
+    args: &FileArgs,
+    extra: &[String],
+) -> Result<Result<PathBuf, String>, Error> {
+    let stem = source
+        .file_stem()
+        .ok_or_else(|| Error::Invariant(format!("{} has no file stem", source.display())))?;
+    let mut name = stem.to_os_string();
+    name.push(".o");
+    let obj = dir.join(name);
+    let cflags: Vec<String> = std::iter::once("-c".to_string())
+        .chain(extra.iter().cloned())
+        .collect();
+    let built = crate::cc_outcome(
+        runner,
+        &CcInvocation {
+            args,
+            cflags: &cflags,
+            quiet: true,
+            out: &obj,
+            inputs: &[source.to_path_buf()],
+            libs: &[],
+        },
+    )?;
+    Ok(built.map(|()| obj))
 }
 
 /// An original unit file compiled once with the mutants' flags.
@@ -2302,17 +2284,6 @@ impl Original {
     fn holds(&self, file: &str) -> bool {
         self.rel == file || self.headers.iter().any(|h| h.header.rel == file)
     }
-}
-
-/// A header of the piece's own, with what a copy of the C file that
-/// compiles it is made of.
-struct InACopy {
-    /// The header.
-    header: OwnHeader,
-    /// The C file and what it includes.
-    copies: Copies,
-    /// The object's bytes when nothing is changed.
-    object: Vec<u8>,
 }
 
 /// What every run of a trial change shares: how many at a time, where they
@@ -2352,7 +2323,7 @@ enum Build {
 /// zstd's fileio_asyncio.c, the run of 2026-12-19, counted 24 of 24, five
 /// of its survivors a cast removed that changes nothing. `None` when a
 /// folder holds `=` (the flag could not be read back) or is not UTF-8.
-fn file_map_flag(from: &Path, to: &Path) -> Option<String> {
+pub(crate) fn file_map_flag(from: &Path, to: &Path) -> Option<String> {
     let (from, to) = (from.to_str()?, to.to_str()?);
     (!from.contains('=') && !to.contains('=')).then(|| format!("-fmacro-prefix-map={from}={to}"))
 }

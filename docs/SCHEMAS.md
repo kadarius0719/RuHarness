@@ -2124,11 +2124,17 @@ on C the harness cannot read. Every other header is shared and gets no bug. **Th
 never changed where it is:** each such mutant has a folder `dv/mut-N/copy/` with the `.c` file
 and every project file it includes, each at its own place, the header changed; the `.c` file is
 compiled there, that folder's copies of its include folders searched first, and only this
-piece's test program is linked with it. Before the first one, the copy must compile with nothing
-changed (its object is what an unchanged one is compared with) and must not compile with an
-`#error` in the header; otherwise the measure stops with a harness error. A record with no place
-says that headers were looked in too: `mutation.headers_read: true` (additive, omitted
-otherwise).
+piece's test program is linked with it. A header reached through a link is laid out at both
+paths. Before the first one, the copy must compile with nothing changed (its object is what an
+unchanged one is compared with) and must not compile with an `#error` in the header. A header
+that does not pass is left out: `mutation.headers_left_out`, a list of
+`{"file":"src/a.h","why":"a copy of src/a.c with the files it includes does not compile (…)"}`
+(additive, omitted when empty), and the check's line says `; no bug was planted in its code in
+src/a.h (<why>), so nothing is known of how well that code is tested`. Only a piece left with no
+place at all stops the measure, with a harness error; the check before a model is asked tries the
+same copies (`places_for_bugs`) and says it first, so no model is paid
+(`TestLink::CannotBeMeasured`). A record with no place says that headers were looked in too:
+`mutation.headers_read: true` (additive, omitted otherwise).
 **Drawing on in a function** (2026-12-19): a unit symbol the main draw left with ≥ 2
 counted and no kill (`harness_core::driver::uncaught_functions`) is drawn on in its own
 remaining places before the rule refuses it: `compiled_first` over its places alone (the

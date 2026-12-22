@@ -1515,7 +1515,18 @@ fn code_in_a_header_of_the_pieces_own_is_measured_in_a_copy() {
         (c.sampled, c.compiled, c.equivalent)
     );
     assert!(m.killed > 0 && !m.headers_read, "{m:?}");
-    assert_eq!(std::fs::read_to_string(at("unit.h")).unwrap(), header);
+    // No file of the project is touched, whichever header the bug went in.
+    for (name, text) in [
+        ("unit.h", header.as_str()),
+        ("shared.h", shared),
+        ("local.h", local),
+        ("unit.c", source),
+        ("other.c", "#include \"unit.h\"\n#include \"shared.h\"\n"),
+    ] {
+        let now = std::fs::read_to_string(at(name)).unwrap();
+        assert_eq!(now, text, "{name}");
+    }
+    assert!(m.headers_left_out.is_empty(), "{m:?}");
 
     // Another file includes the helper's header too: shared, so left out.
     store(&["unit.h", "shared.h", "local.h"]);
@@ -1530,6 +1541,208 @@ fn code_in_a_header_of_the_pieces_own_is_measured_in_a_copy() {
         !weak.green && detail.contains("src/score/unit.h line "),
         "{detail}"
     );
+}
+
+/// The two functions as a header holds them, with ten places for a bug.
+const OWN_CODE: &str = "int unit_score(int x, int y) { return x * 3 - y; }\n\
+                        int unit_twice(int x) { return x * 2 + 1; }\n";
+
+/// A piece whose `.c` file is `source`, with `files` beside it under
+/// `src/score`: what the measure says, and what the check before a model is
+/// asked says.
+fn measured_with(
+    tag: &str,
+    source: &str,
+    files: &[(&str, String)],
+) -> (TempDir, Result<DriverValidation, String>, Option<String>) {
+    let (tmp, target, unit, path) = score_with(tag, source);
+    for (name, text) in files {
+        write(&tmp.path().join("src/score").join(name), text);
+    }
+    let link = harness_oracle::test_link(&target, &unit).expect("it links");
+    let v = validate_driver(&target, &unit, &path).map_err(|e| e.to_string());
+    (tmp, v, link.refusal("u-score"))
+}
+
+/// A header reached through a link, or by a path that climbs out of a
+/// folder: the copy has it where it was asked for, so it is measured.
+#[test]
+fn a_header_reached_through_a_link_is_measured() {
+    let tmp = TempDir::new("dv-link");
+    let (target, unit) = score_target(tmp.path());
+    let path = tmp.path().join(CANDIDATE);
+    write(&path, GOOD_DRIVER);
+    let src = tmp.path().join("src/score");
+    write(
+        &src.join("unit.c"),
+        "#define UNIT_OWN\n#include \"unit.h\"\n#include \"by/../deep/linked.h\"\n",
+    );
+    write(&src.join("by/note.txt"), "here so that by/.. is a folder\n");
+    write(&src.join("real/code.h"), OWN_CODE);
+    std::fs::create_dir_all(src.join("deep")).unwrap();
+    std::os::unix::fs::symlink("../real/code.h", src.join("deep/linked.h")).unwrap();
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = mutation(&v);
+    assert!(v.green && m.headers_left_out.is_empty(), "{}", describe(&v));
+    assert_eq!(m.sites, 10, "{m:?}");
+}
+
+/// A header whose copy does not build, or is not the one that is read: its
+/// code gets no bug, the line and the record say so and why, and the rest
+/// of the piece is measured. The check before a model is asked says that
+/// the piece can be tested.
+#[test]
+fn a_header_no_copy_can_be_made_of_is_left_out_and_said() {
+    let twice = "int unit_twice(int x) { return x * 2 + 1; }\n";
+    let score = "int unit_score(int x, int y) { return x * 3 - y; }\n";
+    let in_c = format!("#include \"unit.h\"\n{score}#include \"deep/code.h\"\n");
+    // Its own copy misses a file it only asks about.
+    let asks = format!("#if !__has_include(\"notes.txt\")\n#error no notes\n#endif\n{twice}");
+    let (_tmp, v, refused) = measured_with(
+        "dv-copy-fails",
+        &in_c,
+        &[("deep/code.h", asks), ("deep/notes.txt", String::new())],
+    );
+    let v = v.expect("validation runs");
+    let (m, detail) = (mutation(&v), &v.checks.last().unwrap().detail);
+    assert_eq!(refused, None);
+    assert!(v.green, "{}", describe(&v));
+    assert_eq!(m.headers_left_out.len(), 1, "{m:?}");
+    assert_eq!(m.headers_left_out[0].file, "src/score/deep/code.h");
+    assert!(m.sites > 0 && m.killed > 0, "{m:?}");
+    assert!(
+        detail.contains(
+            "; no bug was planted in its code in src/score/deep/code.h (a copy of \
+             src/score/unit.c with the files it includes does not compile (no notes)), so nothing \
+             is known of how well that code is tested"
+        ),
+        "{detail}"
+    );
+
+    // An `#error` in the copy does not stop the compile: the C file names
+    // the header by its whole path, so the one in place is read.
+    let (tmp, target, unit, path) = score_with("dv-copy-unread", "");
+    let src = tmp.path().canonicalize().unwrap().join("src/score");
+    write(&src.join("code.h"), twice);
+    write(
+        &src.join("unit.c"),
+        &format!(
+            "#include \"unit.h\"\n{score}#include \"{}\"\n",
+            src.join("code.h").display()
+        ),
+    );
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = mutation(&v);
+    assert!(v.green && m.sites > 0, "{}", describe(&v));
+    assert!(
+        m.headers_left_out[0]
+            .why
+            .ends_with("still reads the header itself, not the one beside it"),
+        "{m:?}"
+    );
+    assert_eq!(std::fs::read_to_string(src.join("code.h")).unwrap(), twice);
+    let link = harness_oracle::test_link(&target, &unit).expect("it links");
+    assert_eq!(link.refusal("u-score"), None);
+}
+
+/// All of a piece's code in a header no copy can be made of: nothing at all
+/// can be measured, and that is said before a model is asked, in the words
+/// the check itself would stop with.
+#[test]
+fn a_piece_with_nothing_left_to_measure_is_refused_before_a_model_is_asked() {
+    let asks = format!("#if !__has_include(\"notes.txt\")\n#error no notes\n#endif\n{OWN_CODE}");
+    let (_tmp, v, refused) = measured_with(
+        "dv-copy-all",
+        "#include \"deep/code.h\"\n",
+        &[("deep/code.h", asks), ("deep/notes.txt", String::new())],
+    );
+    let words = "the strength of its test program could not be measured: the only code of the \
+                 piece a bug can be planted in is in src/score/deep/code.h (a copy of \
+                 src/score/unit.c with the files it includes does not compile (no notes)), where \
+                 the harness could not plant one; this is a fault of the harness, not of the \
+                 test program, and the piece can stay C until it is mended";
+    assert_eq!(v.expect_err("not a verdict"), words);
+    assert_eq!(
+        refused,
+        Some(format!("`u-score` cannot be tested yet: {words}"))
+    );
+}
+
+/// The same in a project given as a list of files, with a folder flag and a
+/// file read in before the C (`-include`): the header's code is measured in
+/// a copy there too, and no file of the project changes.
+#[test]
+fn a_header_is_measured_in_a_project_given_as_a_list_of_files() {
+    let tmp = TempDir::new("dv-own-list");
+    let root = tmp.path();
+    let ledger = "migration/tools/t-score";
+    write(
+        &root.join(ledger).join("harness.toml"),
+        "schema_version = 2\n\n[target]\nname = \"score\"\n\
+         files = [{ path = \"lib/unit.c\", include_dirs = [\"inc\"] }]\n\
+         configuration = { name = \"make\", from = \"stated\", flags = [\"-DTWO=2\", \"-Imore\", \
+         \"-includemore/first.h\"] }\n\n[oracle]\nallowlist = [\"cc\", \"nm\"]\n",
+    );
+    let files = [
+        ("lib/unit.c", "#include \"code.h\"\n"),
+        (
+            "inc/code.h",
+            "#include \"unit.h\"\n#include \"more.h\"\n\
+             int unit_score(int x, int y) { return more(x) * FIRST - y; }\n\
+             int unit_twice(int x) { return x * TWO + 1; }\n",
+        ),
+        (
+            "inc/unit.h",
+            "int unit_score(int x, int y);\nint unit_twice(int x);\n",
+        ),
+        (
+            "more/more.h",
+            "static inline int more(int x) { return x + 5; }\n",
+        ),
+        ("more/first.h", "#define FIRST 3\n"),
+    ];
+    for (name, text) in files {
+        write(&root.join(name), text);
+    }
+    let file = |path: &str, includes: &[&str]| FileRecord {
+        path: path.into(),
+        hash: String::new(),
+        includes: includes.iter().map(|s| (*s).to_string()).collect(),
+    };
+    Facts {
+        frontend: "test-inline".into(),
+        files: vec![
+            file("lib/unit.c", &["inc/code.h"]),
+            file("inc/code.h", &["inc/unit.h", "more/more.h"]),
+            file("inc/unit.h", &[]),
+            file("more/more.h", &[]),
+        ],
+        ..Facts::default()
+    }
+    .store(&root.join(ledger).join("facts.jsonl"))
+    .expect("facts stored");
+    let unit: Unit = toml::from_str(
+        "id = \"u-score\"\nstatus = \"pending\"\nfiles = [\"lib/unit.c\"]\n\
+         symbols = [\"unit_score\", \"unit_twice\"]\n",
+    )
+    .expect("unit parses");
+    harness_core::adopt::testing::adopt(root);
+    let target = TargetContext::open(root, Some("t-score")).expect("tool loads");
+    let path = root
+        .join(ledger)
+        .join("units/u-score/driver-attempts/d-000000000000/candidate/driver.c");
+    write(&path, GOOD_DRIVER);
+    let link = harness_oracle::test_link(&target, &unit).expect("it links");
+    assert_eq!(link.refusal("u-score"), None);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    let m = mutation(&v);
+    assert!(v.green && m.headers_left_out.is_empty(), "{}", describe(&v));
+    // In code.h and, through it, in more.h.
+    assert!(m.sites >= 8 && m.killed >= 6, "{m:?}");
+    for (name, text) in files {
+        let now = std::fs::read_to_string(root.join(name)).unwrap();
+        assert_eq!(now, text, "{name}");
+    }
 }
 
 /// Code this build compiles, with a place for a bug the finder does not

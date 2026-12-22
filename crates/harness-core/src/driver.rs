@@ -520,6 +520,59 @@ pub struct MutationStats {
     /// program catches: counted as caught, the decision not needed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ruled_out_but_caught: Vec<RuledOutBug>,
+    /// The headers that hold code of the unit's own in which no bug was
+    /// planted, because the harness could not change them in a copy: what
+    /// the counts above say nothing of. Absent when there are none, and in
+    /// records written before 2026-12-21.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers_left_out: Vec<HeaderLeftOut>,
+}
+
+/// A header with code of the unit's own that got no planted bug.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderLeftOut {
+    /// Its repo-relative path.
+    pub file: String,
+    /// Why no copy of it could be used, in plain words.
+    pub why: String,
+}
+
+/// `src/a.h (a copy of src/a.c with the files it includes does not
+/// compile)`, each of `left_out`.
+fn left_out_names(left_out: &[HeaderLeftOut]) -> String {
+    let named: Vec<String> = left_out
+        .iter()
+        .map(|h| format!("{} ({})", crate::text::safe_line(&h.file), h.why))
+        .collect();
+    named.join(", ")
+}
+
+/// Record in `stats` the headers `left_out` of a measure, and say in its
+/// `check`'s line that the counts say nothing of the code there.
+pub fn say_left_out(stats: &mut MutationStats, check: &mut Check, left_out: Vec<HeaderLeftOut>) {
+    if left_out.is_empty() {
+        return;
+    }
+    let said = format!(
+        "; no bug was planted in its code in {}, so nothing is known of how well that code is \
+         tested",
+        left_out_names(&left_out)
+    );
+    // Before the list of missed bugs, which some places cut away.
+    let at = check.detail.find(MISSED_LEAD).unwrap_or(check.detail.len());
+    check.detail.insert_str(at, &said);
+    stats.headers_left_out = left_out;
+}
+
+/// The words for a unit whose code is all in headers that had to be left
+/// out: its test program could never be measured.
+pub fn nothing_can_be_measured(left_out: &[HeaderLeftOut]) -> String {
+    format!(
+        "the strength of its test program could not be measured: the only code of the piece a \
+         bug can be planted in is in {}, where the harness could not plant one; this is a fault of the harness, not of the test \
+         program, and the piece can stay C until it is mended",
+        left_out_names(left_out)
+    )
 }
 
 impl MutationStats {
@@ -841,6 +894,7 @@ pub fn evaluate_mutation(
         nothing_to_plant: sites == 0,
         headers_read: sites == 0,
         ruled_out_but_caught,
+        headers_left_out: Vec::new(),
     };
     if sites == 0 {
         return Ok((

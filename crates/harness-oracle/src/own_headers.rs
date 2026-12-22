@@ -24,12 +24,16 @@
 //! every project file that one includes, each at its own place, the header
 //! changed; the C file is compiled there, its include folders looked up in
 //! that folder first. No other piece's build looks there. The folder is
-//! tried before any bug is planted: with the files unchanged it must
-//! compile, and with a line that stops every compile (`#error`) in the
-//! header it must not, or some other copy of the header is the one read.
+//! tried before any bug is planted ([`try_copies`]), and before a model is
+//! asked for a test program: with the files unchanged it must compile, and
+//! with a line that stops every compile (`#error`) in the header it must
+//! not, or some other copy of the header is the one read. A header whose
+//! copy does not pass is left out, with the reason: its code gets no bug,
+//! and the rest of the piece is measured without it.
 
 use crate::exec::Runner;
 use crate::{Base, FileArgs};
+use harness_core::driver::HeaderLeftOut;
 use harness_core::error::Error;
 use harness_core::plan::Unit;
 use harness_core::Facts;
@@ -48,9 +52,20 @@ pub(crate) struct OwnHeader {
     /// Which of the piece's `.c` files compiles it, by its place among them:
     /// the one that compiles the exported form, else the first.
     pub of: usize,
-    /// Every project file (repo-relative) the compiler reads for that `.c`
-    /// file, itself and this header among them.
-    pub read: Vec<String>,
+    /// Every project file the compiler reads for that `.c` file, itself and
+    /// this header among them.
+    pub read: Vec<ReadFile>,
+}
+
+/// A project file the compiler read.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ReadFile {
+    /// Its repo-relative path.
+    pub rel: String,
+    /// Where it was asked for, under the project's root: another path than
+    /// `rel` for a file reached through a link, and with the `..` it was
+    /// asked with.
+    pub asked: PathBuf,
 }
 
 /// What one of the piece's files compiles out of one header.
@@ -73,7 +88,7 @@ pub(crate) fn own_headers(
     unit_c: &[(String, PathBuf)],
 ) -> Result<Vec<OwnHeader>, Error> {
     let mut found: BTreeMap<String, Found> = BTreeMap::new();
-    let mut read: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut read: BTreeMap<usize, Vec<ReadFile>> = BTreeMap::new();
     // A file as the compiler names it, repo-relative; `None` for one that is
     // not the project's.
     let rel_of = |file: &str| -> Option<String> {
@@ -95,9 +110,14 @@ pub(crate) fn own_headers(
         if functions.is_empty() {
             continue;
         }
-        let files: BTreeSet<String> = harness_scan::header_code::files_read(&text)
+        let files: BTreeSet<ReadFile> = harness_scan::header_code::files_read(&text)
             .iter()
-            .filter_map(|f| rel_of(f))
+            .filter_map(|f| {
+                Some(ReadFile {
+                    rel: rel_of(f)?,
+                    asked: Path::new(f).strip_prefix(&base.root).ok()?.to_path_buf(),
+                })
+            })
             .collect();
         read.insert(of, files.into_iter().collect());
         // The lines the build keeps, as for a `.c` file.
@@ -164,27 +184,193 @@ fn only_this_piece_includes(facts: &Facts, unit: &Unit, header: &str) -> bool {
             .any(|f| includes(std::slice::from_ref(&f.path)))
 }
 
+/// The headers bugs can be planted in, and those left out.
+pub(crate) struct Tried {
+    /// Each ready to be changed in a copy.
+    pub ready: Vec<InACopy>,
+    /// Each whose copy could not be made, or could not be shown to be the
+    /// one read.
+    pub left_out: Vec<HeaderLeftOut>,
+}
+
+/// Try a copy of each of `headers` in a folder of its own under `dir`, for
+/// the piece's files `unit_c`. `Err` only when the compiler could not be
+/// run at all.
+pub(crate) fn try_copies(
+    base: &Base,
+    runner: &Runner,
+    dir: &Path,
+    headers: Vec<OwnHeader>,
+    unit_c: &[(String, PathBuf)],
+) -> Result<Tried, Error> {
+    let mut tried = Tried {
+        ready: Vec::new(),
+        left_out: Vec::new(),
+    };
+    for (i, header) in headers.into_iter().enumerate() {
+        let (c_rel, c) = &unit_c[header.of];
+        let file = header.rel.clone();
+        match try_copy(
+            base,
+            runner,
+            &dir.join(format!("own-{i}")),
+            header,
+            c_rel,
+            c,
+        )? {
+            Ok(own) => tried.ready.push(own),
+            Err(why) => tried.left_out.push(HeaderLeftOut { file, why }),
+        }
+    }
+    Ok(tried)
+}
+
+/// `header`, made ready to be changed in a copy, or why it cannot be.
+fn try_copy(
+    base: &Base,
+    runner: &Runner,
+    dir: &Path,
+    header: OwnHeader,
+    c_rel: &str,
+    c: &Path,
+) -> Result<Result<InACopy, String>, Error> {
+    let copy_of = format!(
+        "a copy of {} with the files it includes",
+        harness_core::text::safe_line(c_rel)
+    );
+    let copies = match Copies::of(&base.root, c_rel, &header.read) {
+        Ok(copies) => copies,
+        Err(Error::Interrupted) => return Err(Error::Interrupted),
+        Err(_) => return Ok(Err(format!("{copy_of} could not be made"))),
+    };
+    let mut own = InACopy {
+        header,
+        copies,
+        c: c.to_path_buf(),
+        // A compiler that does not know the flag refuses it: then without.
+        maps_file: true,
+        object: Vec::new(),
+    };
+    let unchanged = own.header.bytes.clone();
+    let mut built = own.compile(base, runner, &dir.join("unchanged"), &unchanged)?;
+    if built.is_err() {
+        own.maps_file = false;
+        built = own.compile(base, runner, &dir.join("unmapped"), &unchanged)?;
+    }
+    match built {
+        Ok((_, object)) => own.object = object,
+        Err(why) => return Ok(Err(format!("{copy_of} {why}"))),
+    }
+    let mut stopped = b"#error planted\n".to_vec();
+    stopped.extend_from_slice(&unchanged);
+    if own
+        .compile(base, runner, &dir.join("stopped"), &stopped)?
+        .is_ok()
+    {
+        return Ok(Err(format!(
+            "{copy_of} still reads the header itself, not the one beside it"
+        )));
+    }
+    Ok(Ok(own))
+}
+
+/// A header of the piece's own, with what a copy of the C file that
+/// compiles it is made of.
+pub(crate) struct InACopy {
+    /// The header.
+    pub header: OwnHeader,
+    /// The C file and what it includes.
+    copies: Copies,
+    /// The C file (canonical), whose own arguments its copy is compiled
+    /// with.
+    c: PathBuf,
+    /// Whether the copy is compiled with its folder named as the project's
+    /// in `__FILE__` ([`crate::validate::file_map_flag`]): an older compiler
+    /// does not take the flag.
+    maps_file: bool,
+    /// The object's bytes when nothing is changed.
+    pub object: Vec<u8>,
+}
+
+impl InACopy {
+    /// Compile the C file in `dir` from a copy in which the header holds
+    /// `text`: its object and the object's bytes, or why there is none, in
+    /// words that follow "a copy of the file".
+    pub(crate) fn compile(
+        &self,
+        base: &Base,
+        runner: &Runner,
+        dir: &Path,
+        text: &[u8],
+    ) -> Result<Result<(PathBuf, Vec<u8>), String>, Error> {
+        let folder = dir.join("copy");
+        let laid_out = std::fs::create_dir_all(&folder)
+            .map_err(|e| Error::io(&folder, e))
+            .and_then(|()| self.copies.lay_out(&folder, &self.header.rel, text));
+        let c = match laid_out {
+            Ok(c) => c,
+            Err(Error::Interrupted) => return Err(Error::Interrupted),
+            Err(_) => return Ok(Err("could not be written".to_string())),
+        };
+        let args = (self.copies).args(base, &base.file_args(&self.c)?, &folder)?;
+        let map: Vec<String> = self
+            .maps_file
+            .then(|| crate::validate::file_map_flag(&folder, &base.root))
+            .flatten()
+            .into_iter()
+            .collect();
+        let object = match crate::validate::compile_object_in(runner, &c, dir, &args, &map)? {
+            Ok(object) => object,
+            Err(words) => return Ok(Err(does_not_compile(&words))),
+        };
+        let bytes = std::fs::read(&object).map_err(|e| Error::io(&object, e))?;
+        Ok(Ok((object, bytes)))
+    }
+}
+
+/// `does not compile`, with the compiler's first error where it names one
+/// (without the path before it, which is a folder of the harness's).
+fn does_not_compile(words: &str) -> String {
+    let error = words
+        .lines()
+        .find_map(|l| l.split_once("error:").map(|(_, said)| said.trim()))
+        .filter(|said| !said.is_empty());
+    match error {
+        Some(said) => {
+            let said: String = said.chars().take(ERROR_CHARS).collect();
+            format!(
+                "does not compile ({})",
+                harness_core::text::safe_line(&said)
+            )
+        }
+        None => "does not compile".to_string(),
+    }
+}
+
+/// How much of the compiler's error is said.
+const ERROR_CHARS: usize = 120;
+
 /// A C file and every project file it reads, to lay out in a folder of
 /// its own, with the arguments that compile it there.
 pub(crate) struct Copies {
     /// The C file's repo-relative path.
     c: String,
-    /// `(repo-relative, bytes)` of each file, the C file included.
-    files: Vec<(String, Vec<u8>)>,
+    /// Each file with its bytes, the C file included.
+    files: Vec<(ReadFile, Vec<u8>)>,
     /// The project's root, canonical.
     root: PathBuf,
 }
 
 impl Copies {
-    /// The copies for the C file `c`, which reads `read` (repo-relative).
-    pub(crate) fn of(root: &Path, c: &str, read: &[String]) -> Result<Copies, Error> {
+    /// The copies for the C file `c`, which reads `read`.
+    fn of(root: &Path, c: &str, read: &[ReadFile]) -> Result<Copies, Error> {
         let mut files = Vec::new();
-        for rel in read {
+        for file in read {
             let bytes = harness_core::ledger::read_regular(
-                &root.join(rel),
+                &root.join(&file.rel),
                 harness_core::sources::MAX_SOURCE_BYTES,
             )?;
-            files.push((rel.clone(), bytes));
+            files.push((file.clone(), bytes));
         }
         Ok(Copies {
             c: c.to_string(),
@@ -194,20 +380,20 @@ impl Copies {
     }
 
     /// Lay the files out in `folder`, `header` holding `text` in place of
-    /// its own; the C file's path there.
-    pub(crate) fn lay_out(
-        &self,
-        folder: &Path,
-        header: &str,
-        text: &[u8],
-    ) -> Result<PathBuf, Error> {
-        for (rel, bytes) in &self.files {
-            let to = folder.join(rel);
-            if let Some(parent) = to.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+    /// its own; the C file's path there. A file is written at its own place
+    /// and where the compiler asked for it, so that one reached through a
+    /// link is found again.
+    fn lay_out(&self, folder: &Path, header: &str, text: &[u8]) -> Result<PathBuf, Error> {
+        for (file, bytes) in &self.files {
+            let bytes = if file.rel == header { text } else { bytes };
+            let mut places = vec![folder.join(&file.rel)];
+            places.extend(asked_in(folder, &file.asked)?);
+            for to in places {
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+                }
+                std::fs::write(&to, bytes).map_err(|e| Error::io(&to, e))?;
             }
-            let bytes = if rel == header { text } else { bytes };
-            std::fs::write(&to, bytes).map_err(|e| Error::io(&to, e))?;
         }
         Ok(folder.join(&self.c))
     }
@@ -215,12 +401,7 @@ impl Copies {
     /// The C file's own arguments `args`, every folder and configuration
     /// path under the project's root looked up in `folder` first and then
     /// where it is.
-    pub(crate) fn args(
-        &self,
-        base: &Base,
-        args: &FileArgs,
-        folder: &Path,
-    ) -> Result<FileArgs, Error> {
+    fn args(&self, base: &Base, args: &FileArgs, folder: &Path) -> Result<FileArgs, Error> {
         let there = |p: &Path| p.strip_prefix(&self.root).ok().map(|rel| folder.join(rel));
         let mut includes = Vec::new();
         for dir in &args.includes {
@@ -250,4 +431,32 @@ impl Copies {
             includes,
         })
     }
+}
+
+/// Where `asked`, a path under the project's root as the compiler asked for
+/// it, is in `folder`, every folder on the way made: `src/../lib/a.h` needs
+/// `src` to be there too. `None` when it leads out of the folder.
+fn asked_in(folder: &Path, asked: &Path) -> Result<Option<PathBuf>, Error> {
+    use std::path::Component;
+    let Some(name) = asked.file_name() else {
+        return Ok(None);
+    };
+    let mut at = folder.to_path_buf();
+    let mut depth = 0usize;
+    for part in asked.parent().into_iter().flat_map(Path::components) {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(dir) => {
+                at.push(dir);
+                depth += 1;
+                std::fs::create_dir_all(&at).map_err(|e| Error::io(&at, e))?;
+            }
+            Component::ParentDir if depth > 0 => {
+                at.pop();
+                depth -= 1;
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(at.join(name)))
 }
