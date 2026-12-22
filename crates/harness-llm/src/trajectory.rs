@@ -107,7 +107,8 @@ use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
 use harness_core::verdict::{
-    says_it_varies, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS,
+    says_checked_differs, says_it_varies, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS,
+    TIMED_OUT_SOME_ENDS,
 };
 use std::path::{Path, PathBuf};
 
@@ -150,6 +151,23 @@ const TEST_VARIES_EXPLANATION: &str =
 /// varied: the judge's words are the note's, shown once.
 const VARIES_SEED_EVIDENCE: &str =
     "the judge's words on what was not the same are under [GUIDANCE]\n";
+/// The explanation of a test program that prints something else when the C
+/// is built with the memory checker
+/// ([`harness_core::verdict::CHECKED_DIFFERS_LEAD_IN`]).
+pub(crate) const CHECKED_DIFFERS_EXPLANATION: &str =
+    "the driver built and ran, but linked with the unit's own C built with the memory checker \
+     (AddressSanitizer) it does not print, or does not end, as it does in the plain build. C can \
+     know that it is built with the checker and do something else then (it puts spare bytes \
+     around its blocks, for one), so what such a build changes says nothing about the unit, and \
+     no Rust could match both. Do not print what such a build changes: the sizes of contexts and \
+     of working memory, whether a size was enough, addresses, thresholds worked out from them. \
+     Print what the unit works out instead. And leave no field unset that the C reads: a struct \
+     or a buffer whose bytes the driver never wrote holds other bytes in the other build";
+/// The `[TASK]` of the first turn of a repair of such a test program.
+const CHECKED_DIFFERS_STEER_TASK: &str = "\
+Fix the driver as the [GUIDANCE] says, so that it prints the same with the unit's own C built with \
+the memory checker as in the plain build. Reply with the whole file in the emission contract \
+layout (or <blocked>reason</blocked>). Keep every input and every other printed value.";
 
 /// What an attempt keeps of its turns whose result varied, beside
 /// `attempt.json` ([`Varied`]).
@@ -258,6 +276,33 @@ fn varying_words(evidence: &str) -> Option<(&str, &str)> {
         }
     }
     None
+}
+
+/// `<check>: <words>` of the failed check in `evidence` that says the test
+/// program does not do with the memory checker on what it does without it,
+/// every line of it (both sides of the difference are on lines of their own).
+fn checked_differs_words(evidence: &str) -> Option<String> {
+    let mut check = None;
+    let mut words: Vec<&str> = Vec::new();
+    for line in evidence.lines() {
+        let quoted = line.strip_prefix("| ");
+        if words.is_empty() {
+            match quoted {
+                Some(first) if check.is_some() && says_checked_differs(first) => words.push(first),
+                Some(_) => {}
+                None => {
+                    check = line
+                        .strip_prefix("check `")
+                        .and_then(|l| l.strip_suffix("` failed:"));
+                }
+            }
+        } else if let Some(more) = quoted {
+            words.push(more);
+        } else {
+            break;
+        }
+    }
+    (!words.is_empty()).then(|| format!("{}: {}", check.unwrap_or_default(), words.join("\n")))
 }
 
 /// `class` as the one of the closed set of turn results it is, for a
@@ -509,9 +554,14 @@ impl<'a> Job<'a> {
         let Some(seed) = self.steer() else {
             return Ok(self.request(format!("{}\n[TASK]\n{}\n", self.pinned, texts.first_task)));
         };
-        let task = texts.steer_task.ok_or_else(|| {
+        let mut task = texts.steer_task.ok_or_else(|| {
             Error::Invariant("internal: this stage cannot be steered".to_string())
         })?;
+        let checked =
+            seed.note_by.as_deref() == Some(harness_core::attempts::NOTE_BY_MEMORY_CHECKER);
+        if checked {
+            task = CHECKED_DIFFERS_STEER_TASK;
+        }
         let current = emission::render_spec(texts.spec, &seed.files);
         let varies = seed.note_by.as_deref() == Some(harness_core::attempts::NOTE_BY_VARIES);
         let (class, explanation, evidence) = match &seed.failure {
@@ -520,6 +570,11 @@ impl<'a> Job<'a> {
             _ if varies => (
                 "oracle",
                 self.varies_explanation(),
+                VARIES_SEED_EVIDENCE.to_string(),
+            ),
+            _ if checked => (
+                "oracle",
+                CHECKED_DIFFERS_EXPLANATION,
                 VARIES_SEED_EVIDENCE.to_string(),
             ),
             Some(f) => (f.class, f.explanation, f.evidence.clone()),
@@ -1885,9 +1940,12 @@ impl Run<'_> {
                     )
                 }
                 None => {
-                    let response = match checked_complete(provider, &request) {
-                        Ok(response) => response,
-                        Err(e) => return Err(self.call_failed(record, index, e)),
+                    let response = match self.kept_answer(record, &head_key)? {
+                        Some(response) => response,
+                        None => match checked_complete(provider, &request) {
+                            Ok(response) => response,
+                            Err(e) => return Err(self.call_failed(record, index, e)),
+                        },
                     };
                     // Only a call that passed the context guards is ever
                     // recorded: a truncated one must not leave a normal
@@ -1954,7 +2012,15 @@ impl Run<'_> {
                             None => Some(first_system.as_str()),
                         },
                     };
-                    let judged = stage.judge(&ctx, &files, record)?;
+                    let judged = match stage.judge(&ctx, &files, record) {
+                        Err(e @ Error::NotJudged { .. }) if self.verifying.is_none() => {
+                            // Not a turn: the answer is kept, and judged
+                            // again by the next run.
+                            harness_core::not_judged::keep(self.work_dir, &e.to_string())?;
+                            return Err(e);
+                        }
+                        judged => judged?,
+                    };
                     wrote_candidate |= judged.wrote_candidate;
                     last_verdict = judged.verdict;
                     let failure = judged.failure.map(|mut failure| {
@@ -2059,6 +2125,18 @@ impl Run<'_> {
         let Some(mut failure) = failure else {
             return Ok(None);
         };
+        // A test program accepted before it was held to what it prints with
+        // the memory checker on.
+        let was_green = (self.verifying.and_then(|rec| rec.turns.get(index)))
+            .is_some_and(|was| was.result == "green");
+        if was_green && self.job.stage.texts().stage.is_some() {
+            if let Some(words) = checked_differs_words(&failure.evidence) {
+                return Err(Error::CheckedDiffers {
+                    attempt: record.id.clone(),
+                    words,
+                });
+            }
+        }
         let Some((check, words)) = varying_words(&failure.evidence) else {
             return Ok(Some(failure));
         };
@@ -2096,6 +2174,31 @@ impl Run<'_> {
         }
         failure.explanation = explanation;
         Ok(Some(failure))
+    }
+
+    /// The answer to the question `key` that an earlier try of the piece
+    /// paid for and the judge could say nothing of
+    /// ([`harness_core::not_judged`]): used in place of a new call. Only for
+    /// a live provider (another reads its answers from the traces anyway),
+    /// at the piece's Rust, and never when a new sample is asked for.
+    fn kept_answer(
+        &self,
+        record: &AttemptRecord,
+        key: &str,
+    ) -> Result<Option<harness_core::traits::CompletionResponse>, Error> {
+        let params = self.job.params;
+        if !self.provider.live || params.retry || self.job.stage.texts().stage.is_some() {
+            return Ok(None);
+        }
+        let kept = harness_core::not_judged::kept(self.job.ledger, &record.unit)?;
+        Ok(kept
+            .iter()
+            .filter(|(r, _)| r.provider == record.provider && r.model == record.model)
+            .find_map(|(r, _)| {
+                let dir = params.traces_dir.join(&r.id);
+                TraceAdapter::load_recorded(&dir, key).ok()
+            })
+            .map(|(_, response)| response))
     }
 
     /// The error to return when the call of turn `index` failed.

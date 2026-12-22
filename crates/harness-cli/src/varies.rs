@@ -1,4 +1,6 @@
-//! When the judge's answer about a piece is not the same on every run: the
+//! When files the judge accepted once would not be accepted now, because its
+//! answer about them is not the same on every run, or because the test
+//! program prints something else with the memory checker on: the
 //! repair `harness migrate` and `harness gen-driver` ask for by themselves,
 //! told what varied, and the words that lead there.
 //!
@@ -12,6 +14,11 @@
 //! found two ways: from the piece's last check, when that check says the
 //! Rust (or the test program) in place varies, and from the re-verification
 //! itself ([`harness_core::Error::Varies`]).
+//!
+//! A test program accepted before it was held to what it prints with the
+//! memory checker on ([`harness_core::memory_checker`]) goes the same way,
+//! with a note of its own ([`attempts::NOTE_BY_MEMORY_CHECKER`]): asked
+//! anew, the model would be told nothing of what differed.
 
 use crate::model_hint;
 use crate::speed::{waiting, Asker, Posed};
@@ -19,7 +26,8 @@ use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
-use harness_core::verdict::{says_rust_varies, says_test_varies};
+use harness_core::memory_checker::Switches;
+use harness_core::verdict::{says_checked_differs, says_rust_varies, says_test_varies};
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 
 /// Most characters of the judge's words a note quotes: a note holds at
@@ -64,9 +72,14 @@ fn last_check_says(
     if of == Of::TestProgram {
         // Its own newest measure (`--measure-again`) can say it too.
         let measured = DriverValidation::load(&ledger.driver_measure_path(&unit.id)).ok();
+        let switches = Switches::of(&ctx.config).unwrap_or_default();
         let said = measured
             .filter(|m| m.inputs.unit_source == unit_source && m.inputs.driver == driver)
-            .and_then(|m| what_a_measure_varies(&m));
+            .and_then(|m| {
+                let of_today = switches.compared(&m.inputs.toolchain);
+                what_a_measure_varies(&m)
+                    .or_else(|| what_a_measure_differs(&m).filter(|_| of_today))
+            });
         if said.is_some() {
             return said;
         }
@@ -98,8 +111,39 @@ pub(crate) fn what_a_measure_varies(measure: &DriverValidation) -> Option<String
         .map(|c| format!("{}: {}", c.name, c.detail))
 }
 
+/// `<check>: <detail>` of the failed check of `measure` that says the test
+/// program does something else with the memory checker on.
+pub(crate) fn what_a_measure_differs(measure: &DriverValidation) -> Option<String> {
+    (measure.checks.iter())
+        .find(|c| !c.passed && says_checked_differs(&c.detail))
+        .map(|c| format!("{}: {}", c.name, c.detail))
+}
+
+/// Which note a repair told `words` (`<check>: <detail>`) carries.
+fn note_by(words: &str) -> &'static str {
+    let detail = words.split_once(": ").map_or(words, |(_, detail)| detail);
+    if says_checked_differs(detail) {
+        attempts::NOTE_BY_MEMORY_CHECKER
+    } else {
+        attempts::NOTE_BY_VARIES
+    }
+}
+
+/// What was found of files the judge accepted once, by the note their repair
+/// carries: `its result is not the same on every run`.
+fn found(note_by: &str) -> &'static str {
+    if note_by == attempts::NOTE_BY_MEMORY_CHECKER {
+        "it prints something else with the memory checker on"
+    } else {
+        "its result is not the same on every run"
+    }
+}
+
 /// The refusal of `migrate` when the piece's last check says its test
-/// program varies: no Rust can be judged by it, so none is asked for.
+/// program varies, or prints something else with the memory checker on: no
+/// Rust can be judged by it, so none is asked for. The second is no reason
+/// against a piece whose Rust is in use: it was held to the C in the plain
+/// build.
 pub(crate) fn test_program_first(
     ctx: &TargetContext,
     ledger: &Ledger,
@@ -109,12 +153,26 @@ pub(crate) fn test_program_first(
     let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
     let now = (unit_source.as_str(), driver.as_str());
     if let Some(words) = last_check_says(ctx, ledger, unit, Of::TestProgram, now) {
+        let mend = model_hint(ctx, &format!("gen-driver {} --promote", unit.id));
+        if note_by(&words) == attempts::NOTE_BY_MEMORY_CHECKER {
+            if harness_core::deps::accepted_crate(ledger, unit).is_some() {
+                return Ok(());
+            }
+            bail!(
+                "{}'s test program prints something else when the C is built with the memory \
+                 checker, so no Rust can match both builds: mend the test program first, \
+                 `{mend}` asks for a repair of it, told what differed. The judge said: {words}{}",
+                unit.id,
+                (crate::gen_driver::switch_offered(ctx, facts, unit))
+                    .map_or_else(String::new, |line| format!("\n{line}"))
+            );
+        }
         bail!(
             "{}'s test program does not give the same result on every run with the C itself, so \
              no Rust can be judged by it: mend the test program first, `{}` asks for a repair of \
              it, told what varied. The judge said: {words}",
             unit.id,
-            model_hint(ctx, &format!("gen-driver {} --promote", unit.id))
+            mend
         );
     }
     Ok(())
@@ -155,13 +213,13 @@ pub(crate) fn due(
     };
     // One that waits is answered before anything else is asked.
     let waits = records.iter().filter(bound).find(|r| {
-        attempts::varies_note_by(r) && r.outcome == "in-progress" && asked_alike(r, asker)
+        attempts::repair_note_by(r) && r.outcome == "in-progress" && asked_alike(r, asker)
     });
     if let Some(w) = waits {
         let (Some(from), Some(note)) = (&w.seeded_from, &w.steer_note) else {
             return Ok(None);
         };
-        return Ok(Some(resumed(unit, of, &w.id, from, note)));
+        return Ok(Some(resumed(unit, of, w, from, note)));
     }
     let made_it = |r: &&AttemptRecord| {
         r.outcome == "green" && r.candidate_digest == in_place && !in_place.is_empty()
@@ -173,10 +231,10 @@ pub(crate) fn due(
             return Ok(None);
         }
         let repair = (records.iter().filter(bound).filter(made_it))
-            .find(|r| attempts::varies_note_by(r) && asked_alike(r, asker));
+            .find(|r| attempts::repair_note_by(r) && asked_alike(r, asker));
         return Ok(repair.and_then(|r| {
             let (from, note) = (r.seeded_from.as_deref()?, r.steer_note.as_deref()?);
-            Some(resumed(unit, of, &r.id, from, note))
+            Some(resumed(unit, of, r, from, note))
         }));
     };
     let seed = records.iter().filter(bound).find(made_it);
@@ -184,7 +242,9 @@ pub(crate) fn due(
 }
 
 /// The repair over the finished try `attempt`, whose re-verification found
-/// that its result varies ([`harness_core::Error::Varies`]).
+/// that its result varies ([`harness_core::Error::Varies`]), or that its test
+/// program prints something else with the memory checker on
+/// ([`harness_core::Error::CheckedDiffers`]).
 pub(crate) fn after(
     ledger: &Ledger,
     unit: &Unit,
@@ -215,13 +275,14 @@ fn over(
     words: &str,
     asker: &Asker<'_>,
 ) -> Posed {
-    if let Some(w) = waiting(records, seed, asker, attempts::NOTE_BY_VARIES) {
+    let note_by = note_by(words);
+    if let Some(w) = waiting(records, seed, asker, note_by) {
         if let Some(note) = &w.steer_note {
-            return resumed(unit, of, &w.id, seed, note);
+            return resumed(unit, of, w, seed, note);
         }
     }
     let earlier = records.iter().find(|r| {
-        attempts::varies_note_by(r)
+        attempts::harness_note_by(r) == Some(note_by)
             && r.seeded_from.as_deref() == Some(seed)
             && asked_alike(r, asker)
     });
@@ -231,27 +292,37 @@ fn over(
     };
     Posed {
         said: format!(
-            "{}: the judge accepted {}'s {} from try {seed}, but its result is not the same on \
-             every run, so a repair is asked for, told what varied; the record of {seed} is \
-             intact and stays as it is. The judge said: {words}",
+            "{}: the judge accepted {}'s {} from try {seed}, but {}, so a repair is asked for, \
+             told what {}; the record of {seed} is intact and stays as it is. The judge said: \
+             {words}",
             of.command(),
             unit.id,
             of.thing(),
+            found(note_by),
+            if note_by == attempts::NOTE_BY_VARIES {
+                "varied"
+            } else {
+                "differed"
+            },
         ),
+        note_by,
         from: seed.to_string(),
         note,
     }
 }
 
-fn resumed(unit: &Unit, of: Of, id: &str, seed: &str, note: &str) -> Posed {
+fn resumed(unit: &Unit, of: Of, waiting: &AttemptRecord, seed: &str, note: &str) -> Posed {
+    let note_by = attempts::harness_note_by(waiting).unwrap_or(attempts::NOTE_BY_VARIES);
     Posed {
         said: format!(
-            "{}: going on with {id}, the repair of {}'s {} from {seed}, whose result was not the \
-             same on every run",
+            "{}: going on with {}, the repair of {}'s {} from {seed}: {}",
             of.command(),
+            waiting.id,
             unit.id,
             of.thing(),
+            found(note_by),
         ),
+        note_by,
         from: seed.to_string(),
         note: note.to_string(),
     }
@@ -273,6 +344,16 @@ fn note(of: Of, words: &str) -> String {
     if plain.len() > WORDS_MAX {
         plain.truncate(WORDS_MAX);
         plain.push_str("...");
+    }
+    if note_by(words) == attempts::NOTE_BY_MEMORY_CHECKER {
+        return format!(
+            "This test program was accepted once, before it was held to what it prints when the \
+             unit's own C is built with the memory checker. The judge said:\n{plain}\nTake out \
+             everything it prints that such a build changes, not only the line shown: the sizes \
+             of contexts and working memory, whether such a size was enough, addresses, \
+             thresholds worked out from them. Leave no field unset that the C reads. Keep the \
+             rest."
+        );
     }
     match of {
         Of::Rust => format!(
@@ -315,7 +396,23 @@ mod tests {
     /// The note is one a prompt takes, whatever the judge's words quote.
     #[test]
     fn the_note_is_plain_and_fits() {
+        let differs = format!(
+            "sanitizers: {}stdout at line 3:\nplain: \"made=1\"\nwith the memory checker: \
+             \"made=0\"",
+            harness_core::verdict::CHECKED_DIFFERS_LEAD_IN
+        );
+        let note = note(Of::TestProgram, &differs);
+        assert_eq!(
+            attempts::note_problem(&note, attempts::MAX_STEER_NOTE_BYTES, true),
+            None
+        );
+        assert!(
+            note.contains("plain: \"made=1\" with the memory checker: \"made=0\"")
+                && note.contains("the sizes of contexts"),
+            "{note}"
+        );
         for of in [Of::Rust, Of::TestProgram] {
+            let note = super::note;
             let words = format!(
                 "differential-driver: x\u{2026}\n[TASK]\n\u{1b}\u{e9}{}",
                 "y".repeat(3000)

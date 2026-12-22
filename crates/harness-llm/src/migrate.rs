@@ -48,7 +48,8 @@ use harness_core::program as core_program;
 use harness_core::timings::RunTimes;
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::{
-    Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS,
+    Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, MARKED_BY_THE_C_FAULT, SANITIZERS_RUST_CHECK,
+    SANITIZERS_RUST_FAULTS,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -3293,6 +3294,19 @@ passed in or received), or a block used after its release (the `sanitizers-rust`
 detail, quoted under [EVIDENCE], says which). Give back a block only where the C frees it, \
 exactly once, and never touch it afterwards";
 
+/// The same when what stopped the run is memory the C itself marks as
+/// off-limits when it is built with the checker
+/// ([`MARKED_BY_THE_C_FAULT`]): nothing about how the Rust gives blocks
+/// back.
+const MARKED_BY_THE_C_EXPLANATION: &str = "\
+the test program linked with your Rust was run under a memory checker (AddressSanitizer), and it \
+stopped on memory that is allocated but marked as off-limits. The C this unit reads marks parts of \
+its own memory so when it is built with the checker (the spare bytes around a block, or a block it \
+keeps and does not use yet), so this is not about how your Rust gives memory back. Either your Rust \
+reads or writes outside the part of a block the C handed out for it, or it lays out or reuses such \
+memory without the marks the C sets and clears there. Compare each place it works out an address or \
+a size in that memory with the C";
+
 /// A failed `sanitizers-rust` check whose detail is a sanitizer's report
 /// (it leads with one of [`SANITIZERS_RUST_FAULTS`]), not a build failure or
 /// a run that ended otherwise without a report.
@@ -3388,6 +3402,11 @@ fn verdict_explanation(class: &'static str, verdict: &Verdict) -> &'static str {
         SYMBOL_SET_EXPLANATION
     } else if failed.iter().any(|c| c.name == "capabilities") {
         CAPABILITIES_EXPLANATION
+    } else if failed
+        .iter()
+        .any(|c| is_rust_memory_fault(c) && c.detail.starts_with(MARKED_BY_THE_C_FAULT))
+    {
+        MARKED_BY_THE_C_EXPLANATION
     } else if failed.iter().any(|c| is_rust_memory_fault(c)) {
         SANITIZERS_RUST_EXPLANATION
     } else if class == "oracle" && failed.iter().any(|c| is_boundary_footprint(c)) {
@@ -4036,6 +4055,8 @@ int add(int a, int b) { return a + b; }\n";
         verdicts: RefCell<VecDeque<Verdict>>,
         calls: RefCell<Vec<OracleCall>>,
         driver_outputs: Option<(Vec<u8>, Vec<u8>)>,
+        /// The next call finds that the C, not the Rust, is at fault.
+        not_judged: std::cell::Cell<bool>,
     }
 
     fn oracle(verdicts: Vec<Verdict>) -> FakeOracle {
@@ -4043,6 +4064,7 @@ int add(int a, int b) { return a + b; }\n";
             verdicts: RefCell::new(verdicts.into()),
             calls: RefCell::default(),
             driver_outputs: None,
+            not_judged: std::cell::Cell::new(false),
         }
     }
 
@@ -4098,6 +4120,12 @@ int add(int a, int b) { return a + b; }\n";
                 std::fs::create_dir_all(&build).unwrap();
                 std::fs::write(build.join("drv_c.out"), c_side).unwrap();
                 std::fs::write(build.join("drv_rs.out"), rust_side).unwrap();
+            }
+            if self.not_judged.take() {
+                return Err(Error::NotJudged {
+                    unit: unit.id.clone(),
+                    words: "the C alone prints otherwise".into(),
+                });
             }
             let mut verdict = self
                 .verdicts
@@ -4541,6 +4569,7 @@ int add(int a, int b) { return a + b; }\n";
         let root = fx.target.root.display().to_string();
         // The detail names the candidate exactly as the real oracle would.
         let oracle = FakeOracle {
+            not_judged: std::cell::Cell::new(false),
             verdicts: RefCell::default(),
             calls: RefCell::default(),
             driver_outputs: None,
@@ -4837,10 +4866,13 @@ int add(int a, int b) { return a + b; }\n";
         );
         for words in SANITIZERS_RUST_FAULTS {
             let v = verdict(&[("sanitizers-rust", false, &format!("{words} (SUMMARY: x)"))]);
-            assert_eq!(
-                verdict_explanation("oracle", &v),
-                SANITIZERS_RUST_EXPLANATION
-            );
+            let explained = verdict_explanation("oracle", &v);
+            if words == MARKED_BY_THE_C_FAULT {
+                assert_eq!(explained, MARKED_BY_THE_C_EXPLANATION);
+                assert!(explained.contains("not about how your Rust gives memory back"));
+            } else {
+                assert_eq!(explained, SANITIZERS_RUST_EXPLANATION);
+            }
         }
         let build = verdict(&[(
             "sanitizers-rust",
@@ -5793,6 +5825,37 @@ int add(int a, int b) { return a + b; }\n";
             AttemptRecord::load(&third.attempt_dir).unwrap().outcome,
             "green"
         );
+    }
+
+    #[test]
+    fn an_answer_the_judge_could_say_nothing_of_is_kept_and_judged_again() {
+        let fx = fixture("not-judged");
+        let (provider, seen) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![]);
+        judge.not_judged.set(true);
+        let err = run_with(&fx, &provider, &judge, 3, &[]).unwrap_err();
+        assert_eq!(err.to_string(), "the C alone prints otherwise");
+        assert_eq!(seen.borrow().len(), 1, "no repair was asked for");
+        let ledger = Ledger::new(fx.target.root.clone());
+        let kept = harness_core::not_judged::kept(&ledger, UNIT).unwrap();
+        assert_eq!(kept.len(), 1);
+        let (record, why) = &kept[0];
+        assert_eq!(record.outcome, IN_PROGRESS);
+        assert!(record.turns.is_empty(), "{:?}", record.turns);
+        assert_eq!(why.why, "the C alone prints otherwise");
+
+        // The test program changed since (another attempt, then): the same
+        // answer is judged, with nothing left for the model to be asked.
+        std::fs::write(
+            ledger.unit_dir(UNIT).join("driver.c"),
+            "int main(void) { return 0; } /* mended */\n",
+        )
+        .unwrap();
+        let (provider, seen) = scripted("anthropic", true, vec![]);
+        let done = run_with(&fx, &provider, &oracle(vec![green()]), 3, &[]).unwrap();
+        assert_ne!(done.record.id, record.id);
+        assert_eq!(results(&done.record), [("translate", "green")]);
+        assert!(seen.borrow().is_empty());
     }
 
     #[test]
@@ -7738,6 +7801,23 @@ int add(int a, int b) { return a + b; }\n";
                     ),
                 ]),
             ),
+            (
+                "marked-by-the-c",
+                verdict(&[
+                    ("symbol-set", true, "ok"),
+                    ("differential-driver", true, "8 bytes identical"),
+                    ("sanitizers", true, "asan+ubsan clean"),
+                    (
+                        "sanitizers-rust",
+                        false,
+                        &format!(
+                            "{MARKED_BY_THE_C_FAULT} (ERROR: AddressSanitizer: \
+                             use-after-poison on address <address>); the C does that in \
+                             src/unit.h (line 4)"
+                        ),
+                    ),
+                ]),
+            ),
         ] {
             let fx = fixture(&format!("pf-{name}"));
             let r = requests_of(
@@ -7850,6 +7930,7 @@ int add(int a, int b) { return a + b; }\n";
             ("C_SIDE_EXPLANATION", C_SIDE_EXPLANATION),
             ("BOUNDARY_EXPLANATION", BOUNDARY_EXPLANATION),
             ("SANITIZERS_RUST_EXPLANATION", SANITIZERS_RUST_EXPLANATION),
+            ("MARKED_BY_THE_C_EXPLANATION", MARKED_BY_THE_C_EXPLANATION),
             ("STEER_TASK", STEER_TASK),
             ("GREEN_SEED_EXPLANATION", GREEN_SEED_EXPLANATION),
             ("HELPERS_PARAGRAPH", HELPERS_PARAGRAPH),

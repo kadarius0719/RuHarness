@@ -40,6 +40,7 @@ pub(crate) fn seed_and_note(
     if let Some(w) = speed::waiting(&records, &seed.id, &asker, attempts::NOTE_BY_WORTH_KNOWING) {
         let note = w.steer_note.clone().unwrap_or_default();
         return Ok(Posed {
+            note_by: attempts::NOTE_BY_WORTH_KNOWING,
             said: format!(
                 "migrate: resuming {}, waiting to revise {id}'s Rust from {} (its note, written \
                  from what is worth knowing, is kept)",
@@ -55,6 +56,7 @@ pub(crate) fn seed_and_note(
         bail!("{}", worth_knowing::no_revision(id, &notes, memory_grant));
     };
     Ok(Posed {
+        note_by: attempts::NOTE_BY_WORTH_KNOWING,
         said: format!(
             "migrate: revising {id}'s Rust from {} with a note written from what is worth \
              knowing ({} bytes)",

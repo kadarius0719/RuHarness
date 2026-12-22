@@ -373,7 +373,10 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     let mut run = ask(&params);
     // Or the finished try this command re-verified is found to vary.
     let repair = match &run {
-        Err(harness_core::Error::Varies { attempt, words }) if resolved.kind != "replay" => {
+        Err(
+            harness_core::Error::Varies { attempt, words }
+            | harness_core::Error::CheckedDiffers { attempt, words },
+        ) if resolved.kind != "replay" => {
             Some(varies::after(&ledger, unit, of, attempt, words, &asker)?)
         }
         _ => None,
@@ -800,6 +803,29 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         ));
         return Ok(EXIT_ORACLE_RED);
     }
+    // One that prints something else with the memory checker on can judge no
+    // Rust. The record of a piece already in Rust stays: that Rust was held
+    // to the C in the plain build.
+    if let Some(words) = varies::what_a_measure_differs(&v) {
+        out(format!("gen-driver: {words}"));
+        if harness_core::deps::accepted_crate(ledger, unit).is_some() {
+            out(format!(
+                "gen-driver: {unit_id} is in Rust, and stays so: its Rust was held to the C byte \
+                 for byte without the memory checker, and its earlier record is kept; `{ask}` \
+                 asks for a repair of the test program, told what differed"
+            ));
+            return Ok(EXIT_ORACLE_RED);
+        }
+        v.store(&validation_path)?;
+        out(format!(
+            "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
+             counts; `{ask}` asks for a repair of it, told what differed"
+        ));
+        if let Some(line) = switch_offered(&piece.ctx, &piece.facts, unit) {
+            out(format!("gen-driver: {line}"));
+        }
+        return Ok(EXIT_ORACLE_RED);
+    }
     // The record made before counts only while it is of the piece as it is
     // and what it rests on stands.
     let kept = harness_core::test_program::check(
@@ -814,6 +840,29 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         None => kept_record_line(&ask),
     });
     Ok(EXIT_ORACLE_RED)
+}
+
+/// The other way on when a test program prints something else with the memory
+/// checker on: the switch the C this piece reads seems to offer against
+/// that, when none is set.
+pub(crate) fn switch_offered(
+    ctx: &harness_core::TargetContext,
+    facts: &harness_core::Facts,
+    unit: &harness_core::Unit,
+) -> Option<String> {
+    use harness_core::memory_checker::{config_rel, notice_of_unit, Switches};
+    if !Switches::of(&ctx.config).ok()?.is_empty() {
+        return None;
+    }
+    let line = notice_of_unit(ctx, facts, unit)?.setting_line()?;
+    Some(format!(
+        "or, when it is the C that does something else there, it seems to offer a switch against \
+         that: add {line} under [oracle] in {} (`{}` says where it was read, and what it costs), \
+         then measure again with `{}`; no model is asked",
+        config_rel(ctx),
+        crate::hint(ctx, "plan"),
+        crate::hint(ctx, &format!("gen-driver {} --measure-again", unit.id))
+    ))
 }
 
 /// [`kept_record_line`] for a record that does not count today (`why`): it

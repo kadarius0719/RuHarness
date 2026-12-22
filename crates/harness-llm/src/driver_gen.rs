@@ -43,7 +43,7 @@ use harness_core::grants::DriverGrant;
 use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
-use harness_core::verdict::Check;
+use harness_core::verdict::{says_checked_differs, Check};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -135,8 +135,12 @@ on another thread, and print nothing that depends on which thread came first: co
 print from main.
 - Never violate a precondition the unit states or implies, and never trigger undefined \
 behavior: pass only valid pointers and correctly sized buffers, and free what the unit's API \
-says the caller frees. The driver is also run under AddressSanitizer and \
-UndefinedBehaviorSanitizer and must be clean.
+says the caller frees. The driver is also run linked with the unit's C built with AddressSanitizer and \
+UndefinedBehaviorSanitizer. It must run clean there, and print the same as in the plain build. C \
+can know that it is built with the checker and do something else then (it puts spare bytes around \
+its blocks, for one), so do not print what such a build changes: the sizes of contexts and of \
+working memory, whether such a size was enough, addresses, thresholds worked out from them. And \
+leave no field unset that the C reads.
 - The driver prints at most {output} KiB to stdout.
 - One run of the driver may take at most {secs} seconds, \
 because it is run again for every mutated copy of the unit and a copy that runs too long \
@@ -147,10 +151,11 @@ conversions, incompatible pointer types, format strings, return types and uninit
 variables are errors) and runs it to pin what is compared everywhere below: what it wrote to \
 stdout, what it wrote to stderr, and that it exits with 0. It then checks that the driver \
 follows the shape rules above and calls every [ABI CONTRACT] symbol, that both streams are \
-identical across repeated runs and between -O0 and -O2 builds, that it is sanitizer-clean, and \
-that it detects deliberately mutated copies of the unit (mutation testing: operators swapped, \
-constants changed). A mutant that leaves both streams as they were survives; too many survivors \
-fail the driver, and surviving mutants are reported back to you by line and function.",
+identical across repeated runs and between -O0 and -O2 builds, that it is sanitizer-clean and \
+prints the same with the sanitizers as without, and that it detects deliberately mutated copies \
+of the unit (mutation testing: operators swapped, constants changed). A mutant that leaves both \
+streams as they were survives; too many survivors fail the driver, and surviving mutants are \
+reported back to you by line and function.",
         headers = headers.join(" "),
         flags = DRIVER_STRICT_FLAGS.join(" "),
         calls = harness_core::driver_calls::driver_calls_words(),
@@ -557,8 +562,8 @@ const STRONGER_TASK: &str = "\
 Write a stronger driver, to take the place of the one under [DRIVER IN USE]. Keep every input and \
 every printed value that one has, as far as it is shown; add inputs and printed observations that \
 change the output when any one of the bugs under [PLANTED BUGS IT MISSED] is in the unit; and \
-print nothing that can change from run to run. Reply in the emission contract layout, or with \
-<blocked>reason</blocked>.";
+print nothing that can change from run to run or with the memory checker on, though the one in \
+use may print it. Reply in the emission contract layout, or with <blocked>reason</blocked>.";
 
 /// The `[TASK]` lines of a repair turn.
 const DRIVER_REPAIR_TASK: &str = "\
@@ -633,8 +638,10 @@ pub struct DriverOutcome {
 /// `mutation`) → `oracle`.
 ///
 /// `params.steer` poses one kind of steer attempt here: a repair of a
-/// finished attempt's driver whose result varies from run to run (`note_by`
-/// [`attempts::NOTE_BY_VARIES`]). Any other is refused.
+/// finished attempt's driver that would not be accepted now, because its
+/// result varies from run to run or because it prints something else with
+/// the memory checker on (`note_by` one of [`attempts::NOTE_BY_REPAIR`]).
+/// Any other is refused.
 ///
 /// The unit needs no `[unit.oracle]` table and no existing driver — only a
 /// plan entry with `symbols`. Errors, journaling, re-run and verification
@@ -678,7 +685,7 @@ pub fn run_driver_generation_checked(
 ) -> Result<DriverOutcome, Error> {
     if params
         .steer
-        .is_some_and(|s| s.note_by != Some(attempts::NOTE_BY_VARIES))
+        .is_some_and(|s| !(s.note_by).is_some_and(|n| attempts::NOTE_BY_REPAIR.contains(&n)))
     {
         return Err(Error::Invariant(
             "internal: a driver-generation attempt cannot be steered".to_string(),
@@ -1138,6 +1145,8 @@ fn classify(validation: &DriverValidation) -> &'static str {
     };
     match first.name.as_str() {
         "driver-build" => "build",
+        // Its words quote what the program printed, whatever that says.
+        _ if says_checked_differs(&first.detail) => "oracle",
         _ if first.detail.contains("timed out") => "crash-timeout",
         "driver-shape" | "symbols-called" => "check",
         _ => "oracle",
@@ -1146,6 +1155,9 @@ fn classify(validation: &DriverValidation) -> &'static str {
 
 /// `[FAILURE CLASS]` explanation, chosen from the first failed check.
 fn explanation(class: &str, validation: &DriverValidation) -> &'static str {
+    if first_failed(validation).is_some_and(|c| says_checked_differs(&c.detail)) {
+        return crate::trajectory::CHECKED_DIFFERS_EXPLANATION;
+    }
     match (class, first_failed(validation).map(|c| c.name.as_str())) {
         ("build", _) => {
             "the driver failed to compile or link with the unit's C files (the warnings named \
@@ -1569,6 +1581,68 @@ return 0;\n}\n";
         )
     }
 
+    /// A test program that prints something else with the memory checker on.
+    fn differing() -> DriverValidation {
+        failing_at(
+            Some("sanitizers"),
+            &format!(
+                "{}stdout at line 3, after \"case 2\"\nplain: \"made=1\"\nwith the memory \
+                 checker: \"made=0, timed out\"",
+                harness_core::verdict::CHECKED_DIFFERS_LEAD_IN
+            ),
+        )
+    }
+
+    /// A driver recorded green before it was held to what it prints with the
+    /// memory checker on, judged again: said as that, with both lines, and
+    /// its repair is a question of its own.
+    #[test]
+    fn a_recorded_driver_that_differs_when_checked_leads_to_a_repair_told_so() {
+        use crate::trajectory::{check_prompt_fixture, fixture_text, CHECKED_DIFFERS_EXPLANATION};
+        assert_eq!(classify(&differing()), "oracle");
+        assert_eq!(
+            explanation("oracle", &differing()),
+            CHECKED_DIFFERS_EXPLANATION
+        );
+        let fx = fixture("differs-recorded");
+        let external = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, true)),
+            "external",
+            false,
+        );
+        run_with(&fx, &external, &FakeJudge::default(), 1).unwrap_err();
+        let asked = request_at(&unanswered(&fx)[0]);
+        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        let first = run_with(&fx, &external, &FakeJudge::with(vec![green()]), 1).unwrap();
+        let before = snapshot(&fx.unit_dir());
+
+        let err = run_with(&fx, &external, &FakeJudge::with(vec![differing()]), 1).unwrap_err();
+        let Error::CheckedDiffers { attempt, words } = &err else {
+            panic!("{err}")
+        };
+        assert_eq!(attempt, &first.record.id);
+        assert_eq!(
+            words,
+            "sanitizers: built with the memory checker, the C does not do what it does without \
+             it: stdout at line 3, after \"case 2\"\nplain: \"made=1\"\nwith the memory checker: \
+             \"made=0, timed out\""
+        );
+        assert_eq!(snapshot(&fx.unit_dir()), before, "nothing was rewritten");
+
+        let by = Some(attempts::NOTE_BY_MEMORY_CHECKER);
+        let judge = FakeJudge::default();
+        run_repair(&fx, &external, &judge, attempt, by).unwrap_err();
+        let asked = request_at(&unanswered(&fx)[0]);
+        assert!(section(&asked.user, "FAILURE CLASS").contains(CHECKED_DIFFERS_EXPLANATION));
+        assert!(section(&asked.user, "TASK").contains("as in the plain build"));
+        check_prompt_fixture("driver-steer-checked-differs.txt", &fixture_text(&asked));
+        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        let judge = FakeJudge::with(vec![green()]);
+        let done = run_repair(&fx, &external, &judge, attempt, by).unwrap();
+        assert!(attempts::repair_note_by(&done.record));
+        assert!(!attempts::varies_note_by(&done.record));
+    }
+
     const VARIES_NOTE: &str = "The judge said:\ndeterminism: 4 of 22 runs differed";
 
     /// [`run_with`] posing the repair of `from`, whose result varies.
@@ -1873,6 +1947,7 @@ return 0;\n}\n";
                      called from check_one, called from main",
                 ),
             ),
+            ("checked-differs", differing()),
             (
                 "crash-timeout",
                 failing_at(Some("determinism"), "run 1 failed: timed out after 10s"),
@@ -2605,8 +2680,10 @@ return 0;\n}\n";
     }
 
     /// The prompt digest of `driver-generate.txt`'s request, as the plain unit asks it
-    /// since the contract says what the driver may name, that the error stream is
-    /// compared and how to wait for threads (2026-12-21; before, from 2026-12-19,
+    /// since the contract says that it is held to what it prints with the memory
+    /// checker on (2026-12-22; before, from 2026-12-21, when it said what the driver
+    /// may name, that the error stream is compared and how to wait for threads:
+    /// `blake3:03e5802d…`; before, from 2026-12-19,
     /// the build's words speaking of `<assert.h>`'s assert only: `blake3:51fc68f4…`; the
     /// same day, with the limit on one run stated: `blake3:fbdab49d…`;
     /// with the standard streams named: `blake3:87b6c0cf…`;
@@ -2614,7 +2691,7 @@ return 0;\n}\n";
     /// 2026-12-16, when the contract was sent once: `blake3:562e61b8…`; before,
     /// from 3e125c3: `blake3:c2c5890e…`).
     const PINNED_GENERATE_DIGEST: &str =
-        "blake3:03e5802d2ed5f3330f4a5a4bba0c15c973763d01da21f1f68bffb7f35b869799";
+        "blake3:e48e7c997845efd801da3668e479597ed9969746956bf7af9b1459397e660668";
 
     /// R-8 guard: every driver prompt constant occurs in some fixture.
     #[test]

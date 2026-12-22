@@ -3228,6 +3228,29 @@ pub(crate) fn oracle_for(unit: &harness_core::Unit) -> &'static dyn OracleStrate
     }
 }
 
+/// Before a try goes on: a question for a repair of the Rust that waits,
+/// asked by an earlier harness after a failure the C shares, is taken back,
+/// and said ([`harness_core::not_judged::withdraw`]).
+fn take_back_wrong_questions(ledger: &Ledger, unit: &str) -> Result<()> {
+    for taken in harness_core::not_judged::withdraw(ledger, unit)? {
+        out(format!(
+            "migrate: {} waits for a repair of the Rust that should not have been asked for: with \
+             the memory checker on, the C alone already failed or printed something else. The \
+             question is taken back (it is now {}), and the answer {} holds is judged again, with \
+             no model, once the piece can be judged. The judge had said: {}",
+            taken.attempt,
+            taken
+                .to
+                .strip_prefix(ledger.root())
+                .unwrap_or(&taken.to)
+                .display(),
+            taken.attempt,
+            taken.said
+        ));
+    }
+    Ok(())
+}
+
 fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let resume = args.resume_command();
     let MigrateArgs {
@@ -3273,6 +3296,9 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
 
     let facts = crate::load_facts(&ctx, &ledger)?;
     cannot_move_first(&ctx, &facts, unit)?;
+    if provider_flag.as_deref() != Some("replay") {
+        take_back_wrong_questions(&ledger, &unit_id)?;
+    }
     // A test program seen to vary judges no Rust: said before the plain
     // "its test program's check is `failed`".
     varies::test_program_first(&ctx, &ledger, &facts, unit)?;
@@ -3644,6 +3670,13 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             if m.starts_with(&format!("{unit_id} ")) || m.starts_with(&format!("{unit_id}'s ")) =>
         {
             return Err(anyhow::anyhow!(m))
+        }
+        Err(e @ Error::NotJudged { .. }) => {
+            return Err(anyhow::anyhow!(
+                "{e}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
+                 and no model was asked to repair it. Once that is done, `{resume}` judges it \
+                 again, and asks no model for it."
+            ));
         }
         Err(e) => return Err(e.into()),
     };

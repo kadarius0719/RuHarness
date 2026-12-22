@@ -31,15 +31,17 @@ pub(crate) struct Posed {
     pub(crate) note: String,
     /// What the command says before it runs.
     pub(crate) said: String,
+    /// Which note of the harness's it is ([`attempts::NOTE_BY`]).
+    pub(crate) note_by: &'static str,
 }
 
 impl Posed {
-    /// The steer of a repair of files whose result varies (`varies.rs`).
+    /// The steer it is posed with (`varies.rs`).
     pub(crate) fn steer(&self) -> harness_llm::SteerArgs<'_> {
         harness_llm::SteerArgs {
             from: &self.from,
             note: &self.note,
-            note_by: Some(attempts::NOTE_BY_VARIES),
+            note_by: Some(self.note_by),
         }
     }
 }
@@ -78,6 +80,7 @@ pub(crate) fn seed_and_note(
     if let Some(w) = waiting(&records, &seed.id, &asker, attempts::NOTE_BY_SPEED) {
         let note = w.steer_note.clone().unwrap_or_default();
         return Ok(Posed {
+            note_by: attempts::NOTE_BY_SPEED,
             said: format!(
                 "migrate: resuming {}, waiting to make {id} faster from {} (its note, written \
                  from the Speed measurement, is kept)",
@@ -93,6 +96,7 @@ pub(crate) fn seed_and_note(
         Err(why) => bail!(why),
     };
     Ok(Posed {
+        note_by: attempts::NOTE_BY_SPEED,
         said: format!(
             "migrate: making {id} faster from {} with a note written from the Speed measurement \
              ({} bytes)",

@@ -1,0 +1,526 @@
+//! C that does something else when it is built with the memory checker, from
+//! the plan to accepted Rust (the zstd run of 2026-12-21: its C adds spare
+//! bytes around its working memory there, and three Rust answers were paid
+//! for that no judge could accept). Two small pieces: `u-area` works out how
+//! many bytes a work area needs, spare bytes and all, and `u-store` fills
+//! one it asks that size for.
+//!
+//! - `harness plan` says where the C names the checker, and the switch it
+//!   seems to offer;
+//! - a test program that prints such a size is refused, both lines shown,
+//!   and its repair question says what to leave out; with the switch set it
+//!   is accepted as it is;
+//! - a Rust judged beside another piece's Rust, whose plain size the checked
+//!   C cannot live with, is not judged, and nobody is asked; with the switch
+//!   set, the same answer is judged again and accepted;
+//! - what an earlier harness left (a test program never held to this, a turn
+//!   counted as failed, a repair of the Rust asked for) is recognised;
+//! - changing the setting puts results out of date by name, and `harness
+//!   verify --behind` takes them.
+
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::TempDir;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Run {
+    code: i32,
+    said: String,
+}
+
+fn harness(root: &Path, args: &[&str]) -> Run {
+    harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .current_dir(root)
+        .args(args)
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        said: format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+/// [`harness`] with the target and who answers after `command`.
+fn ask(root: &Path, command: &[&str]) -> Run {
+    let mut args = command.to_vec();
+    args.extend(["--target=.", "--provider=external", "--model=fixture-model"]);
+    harness(root, &args)
+}
+
+#[track_caller]
+fn has(said: &str, words: &[&str]) {
+    for w in words {
+        assert!(said.contains(w), "no {w:?} in:\n{said}");
+    }
+}
+
+const PAD_H: &str = "#ifndef PAD_H\n#define PAD_H\n\
+#if defined(__has_feature) && !defined(WORK_NO_SPARE_BYTES)\n\
+#  if __has_feature(address_sanitizer)\n#    define PAD 64\n#  endif\n#endif\n\
+#ifndef PAD\n#  define PAD 0\n#endif\n#endif\n";
+
+const AREA_C: &str = "#include \"pad.h\"\n#include \"work.h\"\n\
+int area_need(int n) {\n  int need = n * 8;\n  if (n > 5) need += n - 5;\n\
+  if (n < 0) need = 1;\n  return need + 2 * PAD;\n}\n";
+
+const STORE_C: &str = "#include <stdlib.h>\n#include <string.h>\n#include \"pad.h\"\n\
+#include \"work.h\"\nint store_sum(int n) {\n  int size = area_need(n);\n  int sum = 0;\n\
+  unsigned char* area = malloc((size_t)size);\n  if (!area) return -1;\n\
+  memset(area, 1, PAD);\n\
+  for (int i = 0; i < n * 8; i++) area[PAD + i] = (unsigned char)(i * 3 + n);\n\
+  memset(area + PAD + n * 8, 1, PAD);\n\
+  for (int i = 0; i < n * 8; i++) sum += area[PAD + i];\n\
+  free(area);\n  return sum;\n}\n";
+
+const AREA_PRINTS_THE_SIZE: &str = "#include <stdio.h>\n#include \"work.h\"\nint main(void) {\n\
+  printf(\"sizes\\n\");\n\
+  for (int i = -3; i < 12; i++) printf(\"need %d = %d\\n\", i, area_need(i));\n\
+  return 0;\n}\n";
+
+const STORE_DRIVER: &str = "#include <stdio.h>\n#include \"work.h\"\nint main(void) {\n\
+  for (int i = 1; i < 14; i++) printf(\"sum %d = %d\\n\", i, store_sum(i));\n  return 0;\n}\n";
+
+const AREA_LOGIC: &str = "/// The bytes an area for `n` needs.\n\
+pub fn need(n: i32) -> i32 {\n    if n < 0 {\n        1\n    } else if n > 5 {\n        \
+n * 8 + n - 5\n    } else {\n        n * 8\n    }\n}\n";
+const AREA_FFI: &str = "use crate::logic;\n\n\
+#[no_mangle]\npub extern \"C\" fn area_need(n: i32) -> i32 {\n    logic::need(n)\n}\n";
+
+const STORE_LOGIC: &str = "/// The sum of what an area for `n` is filled with.\n\
+pub fn sum(n: i32) -> i32 {\n    (0..n * 8).map(|i| (i * 3 + n) & 0xff).sum()\n}\n";
+const STORE_FFI: &str = "use crate::logic;\n\n\
+#[no_mangle]\npub extern \"C\" fn store_sum(n: i32) -> i32 {\n    logic::sum(n)\n}\n";
+
+const SETTING: &str = "memory_checker_defines = [\"WORK_NO_SPARE_BYTES\"]\n";
+
+/// The project, scanned and planned.
+fn project(tag: &str) -> (TempDir, String) {
+    let tmp = TempDir::new(tag);
+    let root = tmp.path();
+    for (rel, text) in [
+        (
+            "harness.toml",
+            "schema_version = 1\n\n[target]\nname = \"work\"\nsource_dir = \"src\"\n\n\
+             [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+        ),
+        ("src/pad.h", PAD_H),
+        (
+            "src/work.h",
+            "int area_need(int n);\nint store_sum(int n);\n",
+        ),
+        ("src/area.c", AREA_C),
+        ("src/store.c", STORE_C),
+        (
+            "src/main.c",
+            "#include <stdio.h>\n#include \"work.h\"\n\
+             int main(void) { printf(\"%d\\n\", store_sum(3)); return 0; }\n",
+        ),
+    ] {
+        common::write(&root.join(rel), text);
+    }
+    let r = harness(root, &["--adopt", "scan", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = harness(root, &["plan", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    (tmp, r.said)
+}
+
+fn set(root: &Path, line: &str) {
+    let path = root.join("harness.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text: String = text
+        .lines()
+        .filter(|l| !l.starts_with("memory_checker_defines"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&path, text + line).unwrap();
+}
+
+/// The unanswered questions in `dir`.
+fn unanswered(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".request.json"))
+        .filter(|p| !Path::new(&p.to_string_lossy().replace(".request.", ".response.")).exists())
+        .collect()
+}
+
+/// The one unanswered question in `dir`.
+#[track_caller]
+fn question(dir: &Path) -> (PathBuf, serde_json::Value) {
+    let mut waiting = unanswered(dir);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    let path = waiting.remove(0);
+    let json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    (path, json)
+}
+
+/// Answer `question` with `files` (path, language, text).
+fn answer(question: &Path, files: &[(&str, &str, &str)]) {
+    let mut text = String::new();
+    for (path, lang, body) in files {
+        text.push_str(&format!("{path}\n```{lang}\n{body}```\n"));
+    }
+    text.push_str("RUHARNESS_END_OF_OUTPUT\n");
+    let body = serde_json::json!({
+        "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    let to = question
+        .to_string_lossy()
+        .replace(".request.", ".response.");
+    std::fs::write(to, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+}
+
+fn unit_dir(root: &Path, unit: &str) -> PathBuf {
+    root.join("migration/units").join(unit)
+}
+
+/// Ask for `unit`'s test program and answer it; the answer's run.
+fn give_test_program(root: &Path, unit: &str, driver: &str) -> Run {
+    let r = ask(root, &["gen-driver", unit]);
+    has(&r.said, &["awaiting response"]);
+    let (asked, _) = question(&unit_dir(root, unit).join("driver-traces"));
+    answer(&asked, &[("driver.c", "c", driver)]);
+    ask(root, &["gen-driver", unit])
+}
+
+/// Ask for `unit`'s Rust and answer it; the answer's run.
+fn give_rust(root: &Path, unit: &str, logic: &str, ffi: &str) -> Run {
+    let r = ask(root, &["migrate", unit, "--promote"]);
+    has(&r.said, &["awaiting response"]);
+    let (asked, _) = question(&unit_dir(root, unit).join("traces"));
+    answer(
+        &asked,
+        &[("src/logic.rs", "rust", logic), ("src/ffi.rs", "rust", ffi)],
+    );
+    ask(root, &["migrate", unit, "--promote"])
+}
+
+fn edit_json(path: &Path, change: impl Fn(&mut serde_json::Value)) {
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    change(&mut json);
+    std::fs::write(path, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();
+}
+
+/// Take what the record of a test program says of the memory checker away:
+/// as an earlier harness left it.
+fn never_compared(root: &Path, unit: &str) {
+    for name in ["driver-validation.json", "driver-measure.json"] {
+        let path = unit_dir(root, unit).join(name);
+        if path.exists() {
+            edit_json(&path, |v| {
+                let kept: Vec<serde_json::Value> = v["inputs"]["toolchain"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|t| !t.as_str().unwrap().starts_with("memory checker: "))
+                    .cloned()
+                    .collect();
+                v["inputs"]["toolchain"] = kept.into();
+            });
+        }
+    }
+}
+
+const PLAIN_AND_CHECKED: [&str; 3] = [
+    "built with the memory checker, the C does not do what it does without it: stdout at line 2",
+    "plain: \"need -3 = 1\"",
+    "with the memory checker: \"need -3 = 129\"",
+];
+
+#[test]
+fn the_plan_says_where_the_c_names_the_checker_and_which_switch_it_offers() {
+    let (tmp, said) = project("cli-checker-plan");
+    let root = tmp.path();
+    has(
+        &said,
+        &[
+            "plan: this C names the memory checker the judge builds it with, itself or through a \
+             name of its own for it, so it may do \
+             something else in that build",
+            "src/pad.h (lines 4 and 8)",
+            "read by 2 pieces: u-area and u-store",
+            "it seems to offer a switch against that: WORK_NO_SPARE_BYTES (src/pad.h line 3)",
+            "add this line under [oracle] in harness.toml: memory_checker_defines = \
+             [\"WORK_NO_SPARE_BYTES\"]",
+            "what that costs: the checker no longer sees what the C marked for it itself. The \
+             harness never sets it: it is yours to decide",
+        ],
+    );
+    assert_eq!(
+        said.matches("names the memory checker").count(),
+        1,
+        "{said}"
+    );
+
+    set(root, SETTING);
+    let r = harness(root, &["plan", "--target", "."]);
+    has(&r.said, &["WORK_NO_SPARE_BYTES", "memory_checker_defines"]);
+    assert!(!r.said.contains("seems to offer"), "{}", r.said);
+
+    // Nothing but a name, or a name with a whole number, gets through.
+    for bad in ["-fno-sanitize=all", "A B", "malloc=mine", "=1", "1A"] {
+        set(root, &format!("memory_checker_defines = [{bad:?}]\n"));
+        let r = harness(root, &["plan", "--target", "."]);
+        assert_ne!(r.code, 0, "{bad}: {}", r.said);
+        has(
+            &r.said,
+            &["memory_checker_defines holds `", "no compiler option"],
+        );
+    }
+}
+
+#[test]
+fn a_test_program_that_prints_what_the_checked_build_changes_is_refused() {
+    let (tmp, _) = project("cli-checker-driver");
+    let root = tmp.path();
+    let traces = unit_dir(root, "u-area").join("driver-traces");
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    has(&r.said, &["awaiting response"]);
+    // The question it is asked with first says the rule; the repair says
+    // what differed and what to leave out.
+    let (repair, asked) = question(&traces);
+    let system = asked["system"].as_str().unwrap();
+    has(
+        system,
+        &["It must run clean there, and print the same as in the plain build"],
+    );
+    let user = asked["user"].as_str().unwrap();
+    has(user, &PLAIN_AND_CHECKED);
+    has(
+        user,
+        &[
+            "Do not print what such a build changes: the sizes of contexts and of working memory",
+            "leave no field unset that the C reads",
+        ],
+    );
+
+    // The switch set, the first answer passes as it is, with no model.
+    std::fs::write(
+        unit_dir(root, "u-area").join("driver.c"),
+        AREA_PRINTS_THE_SIZE,
+    )
+    .unwrap();
+    set(root, SETTING);
+    let r = ask(root, &["gen-driver", "u-area", "--retry"]);
+    let (first, _) = question(&traces);
+    assert_eq!(first, repair, "{}", r.said);
+}
+
+#[test]
+fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
+    let (tmp, _) = project("cli-checker-measure");
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    // As an earlier harness left it, without the setting.
+    set(root, "");
+    never_compared(root, "u-area");
+    let r = ask(root, &["migrate", "u-area"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "what it prints was never held to what it prints with the memory checker on",
+            "harness gen-driver u-area --measure-again",
+        ],
+    );
+
+    let again = ["gen-driver", "u-area", "--measure-again", "--target=."];
+    let r = harness(root, &again);
+    assert_eq!(r.code, 10, "{}", r.said);
+    has(&r.said, &PLAIN_AND_CHECKED);
+    has(
+        &r.said,
+        &[
+            "so no Rust can be judged by it, and its earlier record no longer counts",
+            "it seems to offer a switch against that: add memory_checker_defines = \
+             [\"WORK_NO_SPARE_BYTES\"]",
+        ],
+    );
+    let r = ask(root, &["migrate", "u-area"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &["mend the test program first"]);
+    has(&r.said, &PLAIN_AND_CHECKED);
+    assert!(!unit_dir(root, "u-area").join("traces").exists());
+
+    // Its repair is asked for by itself, told what differed.
+    let r = ask(root, &["gen-driver", "u-area", "--promote"]);
+    has(
+        &r.said,
+        &[
+            "it prints something else with the memory checker on, so a repair is asked for",
+            "awaiting response",
+        ],
+    );
+    let (repair, asked) = question(&unit_dir(root, "u-area").join("driver-traces"));
+    has(
+        asked["user"].as_str().unwrap(),
+        &[
+            "[GUIDANCE]",
+            "plain: \"need -3 = 1\" with the memory checker: \"need -3 = 129\"",
+            "whether such a size was enough",
+        ],
+    );
+    let r = ask(root, &["gen-driver", "u-area", "--promote"]);
+    has(&r.said, &["going on with d-", "awaiting response"]);
+    assert_eq!(
+        question(&unit_dir(root, "u-area").join("driver-traces")).0,
+        repair
+    );
+
+    // Or the switch: the same test program counts again, with no model.
+    set(root, SETTING);
+    let r = harness(root, &again);
+    assert_eq!(r.code, 0, "{}", r.said);
+}
+
+#[test]
+fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be() {
+    let (tmp, _) = project("cli-checker-judge");
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_rust(root, "u-area", AREA_LOGIC, AREA_FFI);
+    assert_eq!(r.code, 0, "{}", r.said);
+
+    // The setting changed: out of date by name, and `verify --behind` takes
+    // it. Without the switch the C prints otherwise when checked, and no
+    // memory module means no checked run of the Rust: green as before.
+    set(root, "");
+    let status = |unit: &str| {
+        let said = harness(root, &["state", "status", "--target", "."]).said;
+        let line = (said.lines()).find(|l| l.starts_with(&format!("status: {unit} ")));
+        (line.unwrap_or_default().to_string(), said)
+    };
+    let (line, said) = status("u-area");
+    has(&line, &["out of date: ", "(memory_checker_defines)"]);
+    has(&said, &["harness verify u-area", "no model is asked"]);
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(&r.said, &["u-area"]);
+    let (line, _) = status("u-area");
+    assert!(!line.contains("out of date"), "{line}");
+    // Measured again, its test program is refused; the piece stays in Rust.
+    let r = harness(
+        root,
+        &["gen-driver", "u-area", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 10, "{}", r.said);
+    has(&r.said, &["u-area is in Rust, and stays so"]);
+
+    // `u-store`: its own test program says nothing of the size, and passes.
+    let r = give_test_program(root, "u-store", STORE_DRIVER);
+    assert_eq!(r.code, 0, "{}", r.said);
+    // Its Rust is right, but beside u-area's Rust the checked C of u-store
+    // writes past the plain size.
+    let r = give_rust(root, "u-store", STORE_LOGIC, STORE_FFI);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "u-store's Rust was not judged, and nothing is said against it",
+            "heap-buffer-overflow",
+            "the cause is the Rust of another piece meeting C that does something else when it \
+             is built with the memory checker; no model can repair that",
+            "add memory_checker_defines = [\"WORK_NO_SPARE_BYTES\"]",
+            "This Rust is kept as it was answered",
+        ],
+    );
+    let unit = unit_dir(root, "u-store");
+    let traces = unit.join("traces");
+    assert_eq!(unanswered(&traces), Vec::<PathBuf>::new());
+    assert!(!unit.join("oracle-latest.json").exists());
+    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(tries.len(), 1, "{tries:?}");
+    let record = tries[0].join("attempt.json");
+    let turns = || {
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        json["turns"].as_array().unwrap().len()
+    };
+    assert_eq!(turns(), 0, "the answer is no failed turn");
+
+    // As an earlier harness left it: a failed turn, and a repair of the
+    // Rust that waits for an answer.
+    let asked = std::fs::read_dir(&traces)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with(".request.json"))
+        .unwrap();
+    let key = asked.file_name().unwrap().to_string_lossy()[..8].to_string();
+    let response = std::fs::read(traces.join(format!("{key}.response.json"))).unwrap();
+    edit_json(&record, |a| {
+        a["turns"] = serde_json::json!([{
+            "kind": "translate",
+            "request_key": key,
+            "response_hash": harness_core::hash::bytes_hash(&response),
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "result": "oracle",
+        }]);
+    });
+    let red = harness_core::Verdict::new(
+        "u-store",
+        harness_core::verdict::VerdictInputs::default(),
+        vec![harness_core::verdict::Check {
+            name: "sanitizers".into(),
+            passed: false,
+            detail: "sanitizer reported errors:\nERROR: AddressSanitizer: heap-buffer-overflow"
+                .into(),
+        }],
+    );
+    red.store(&tries[0].join("attempt-verdict.json")).unwrap();
+    let wrong = traces.join("deadbeef.request.json");
+    std::fs::write(&wrong, std::fs::read(&asked).unwrap()).unwrap();
+    let r = ask(root, &["migrate", "u-store", "--promote"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "waits for a repair of the Rust that should not have been asked for",
+            "withdrawn/deadbeef.request.json",
+            "nothing is said against it",
+        ],
+    );
+    assert!(!wrong.exists() && tries[0].join("withdrawn/deadbeef.request.json").exists());
+    let kept = std::fs::read_to_string(tries[0].join("not-judged.json")).unwrap();
+    has(
+        &kept,
+        &["\"request\": \"deadbeef\"", "\"result\": \"oracle\""],
+    );
+    assert_eq!(turns(), 0);
+    assert_eq!(unanswered(&traces), Vec::<PathBuf>::new());
+
+    // The switch set: both test programs are measured again (no model), and
+    // the same answer is judged, and accepted.
+    set(root, SETTING);
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = harness(
+        root,
+        &["gen-driver", "u-store", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = ask(root, &["migrate", "u-store", "--promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(&r.said, &["promoted and verified"]);
+    assert_eq!(unanswered(&traces), Vec::<PathBuf>::new());
+}
