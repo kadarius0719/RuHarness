@@ -601,6 +601,41 @@ fn a_waiting_try_can_be_dropped_when_nobody_answers_it() {
         "Its answered turns stay: the same question, asked again the way this try was (in the \
          chat or on the command line), replays them at no cost."
     );
+    let shown_card = |app: &App| {
+        let Mode::Dialog(c) = &app.mode else {
+            panic!("the confirm")
+        };
+        app.act_card(c).1.join("\n")
+    };
+    assert!(shown_card(&app).contains("are replayed, at no cost"));
+    // A model connected directly is called for each turn again, and an answer
+    // it was paid for is found no more.
+    app.mode = Mode::Normal;
+    let at = (app.snapshot.units.iter())
+        .position(|u| u.unit.id == "u-cache")
+        .unwrap();
+    let w = &mut app.snapshot.units[at].waiting[0];
+    w.record.provider_kind = "anthropic".into();
+    w.not_judged = Some("the C alone fails".into());
+    let model = w.record.model.clone();
+    app.ask(p.clone());
+    let (_, body, _, _) = shown(&app);
+    assert_eq!(
+        body[2],
+        format!(
+            "Its answered turns stay on file, and are not used again: {model} is connected \
+             directly, so asked again, every turn is a new call. The answer it keeps is not \
+             judged once it is dropped."
+        )
+    );
+    let card = shown_card(&app);
+    assert!(
+        card.contains("every turn is a new call to the model") && !card.contains("no cost"),
+        "{card}"
+    );
+    app.mode = Mode::Normal;
+    app.load_now();
+    app.ask(p.clone());
     assert_eq!(buttons, vec!["Keep it", "Drop it"]);
     assert_eq!(focus, 0);
     arm(&mut app);

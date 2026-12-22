@@ -1601,6 +1601,32 @@ impl App {
     }
 }
 
+/// Whether the try's turns are answered in files beside its questions, and so
+/// found again by the same question. A model connected directly is called
+/// for each turn anew.
+fn is_hand_off(w: &harness_core::waiting::WaitingTry) -> bool {
+    w.record.provider_kind == harness_core::attempts::EXTERNAL_KIND
+}
+
+/// What becomes of the turns of a try once it is dropped, when it is asked
+/// again.
+fn dropped_turns_words(w: &harness_core::waiting::WaitingTry) -> String {
+    if is_hand_off(w) {
+        return "Its answered turns stay: the same question, asked again the way this try was (in \
+                the chat or on the command line), replays them at no cost."
+            .into();
+    }
+    let kept = match w.not_judged {
+        Some(_) => " The answer it keeps is not judged once it is dropped.",
+        None => "",
+    };
+    format!(
+        "Its answered turns stay on file, and are not used again: {} is connected directly, so \
+         asked again, every turn is a new call.{kept}",
+        harness_core::text::safe_line(&w.record.model)
+    )
+}
+
 /// Why Retry refuses `r` under `providers`, if it does: a hand edit, an
 /// unfinished attempt, a half-seeded record (CHK-13), a blind hand-off
 /// (SAFE-3), a provider not on the list (SAFE-12).
@@ -4011,16 +4037,20 @@ impl App {
         }
     }
 
+    /// The waiting try `p` is about, when it still waits.
+    fn waiting_try(&self, p: &Pending) -> Option<&harness_core::waiting::WaitingTry> {
+        let unit = self.snapshot.unit(p.unit.as_deref()?)?;
+        let id = p.attempt.as_deref()?;
+        unit.waiting.iter().find(|w| w.record.id == id)
+    }
+
     /// Drop the waiting try's dialog: which piece, which try, how old, how
     /// many turns and what it cost when the record says, and what happens
     /// to it — set aside, not deleted.
     fn drop_try_words(&self, p: &Pending) -> (String, Vec<String>) {
         let unit = p.unit.as_deref().unwrap_or("the piece");
         let id = p.attempt.as_deref().unwrap_or_default();
-        let w = self
-            .snapshot
-            .unit(unit)
-            .and_then(|u| u.waiting.iter().find(|w| w.record.id == id));
+        let w = self.waiting_try(p);
         let what = if w.is_some_and(|w| w.is_driver()) {
             "test program"
         } else {
@@ -4051,10 +4081,10 @@ impl App {
                      {unit}/dropped/, and {unit} no longer waits.",
                     self.snapshot.ledger_rel()
                 ),
-                "Its answered turns stay: the same question, asked again the way this try was (in \
-                 the chat or on the command line), replays them at no cost."
-                    .into(),
-            ],
+            ]
+            .into_iter()
+            .chain(w.map(|w| dropped_turns_words(w)))
+            .collect(),
         )
     }
 
@@ -5735,17 +5765,27 @@ impl App {
                     .into(),
             ],
             Act::DropTry => vec![
-                "A try waits when it stopped to ask a model and the answer never came: the \
-                 piece then reads \"waiting for your answer\" until someone answers."
+                "A try waits when it stopped to ask a model and the answer never came. A piece \
+                 that needs the answer to go on reads \"waiting for your answer\" until someone \
+                 gives it."
                     .into(),
                 "Dropping it is the way out when nobody will: the harness moves the try aside, \
                  so Scan, Refresh the plan and a new try are free again. Its record, its turns \
                  and the question stay readable in the dropped/ folder."
                     .into(),
-                "Asking again later the same way (in the chat or on the command line) poses the \
-                 same question if nothing changed (the turns already answered are replayed, at no \
-                 cost), or a new one if the C or the plan changed since."
-                    .into(),
+                match self.waiting_try(p).map(is_hand_off) {
+                    Some(true) => {
+                        "Asking again later the same way (in the chat or on the command line) \
+                         poses the same question if nothing changed (the turns already answered \
+                         are replayed, at no cost), or a new one if the C or the plan changed \
+                         since."
+                    }
+                    _ => {
+                        "Asking again later is a try from the start: every turn is a new call to \
+                         the model."
+                    }
+                }
+                .into(),
             ],
             Act::SetBudget | Act::AcceptSpeed | Act::UnacceptSpeed => self.budget_card(p.act),
             Act::MakeFaster => self.faster_card(),

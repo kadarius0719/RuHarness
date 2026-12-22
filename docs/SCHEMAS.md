@@ -5292,8 +5292,10 @@ piece waits on it. A human try poses no request.
   `--attempt`, `drop-try: <unit> has no try <id> waiting — nothing to drop`; an unknown unit,
   as everywhere.
 - A new `migrate` (or `gen-driver`) of the same piece afterwards, with the same question, is
-  the same try (its id is derived from the question): its answered turns replay from the
-  traces at no cost and the question it waited on is posed again. A changed question (other C,
+  the same try (its id is derived from the question). Asked by hand-off, its answered turns
+  replay from the traces at no cost and the question it waited on is posed again. With a model
+  connected directly the try starts over and every turn is a new call, and an answer the
+  dropped try kept (`not-judged.json`) is not judged any more. A changed question (other C,
   plan, model) is a new try with a question of its own.
 
 # Many real inputs: `harness inputs check` (2026-12-13; additive)

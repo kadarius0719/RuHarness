@@ -584,8 +584,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
              model turns are answered by you, here. A unit whose `driver` is `none` or `stale` \
              needs one before it can be migrated (never one with `holds_main`: it has no test \
              program, and is migrated directly); one whose `stays_c` says the model answered \
-             that none can check it is asked again only when the person wants to (the same \
-             question to the same model gets the recorded answer back when a chat asked it)",
+             that none can check it is asked again only when the person wants to (with the \
+             hand-off provider, the same question to the same model gets the recorded answer back \
+             when a chat asked it that way; with a model connected directly it is a new call)",
             vec![p(
                 "unit",
                 Kind::Str,

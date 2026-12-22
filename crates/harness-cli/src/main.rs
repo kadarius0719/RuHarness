@@ -694,8 +694,10 @@ enum Cmd {
     /// Set aside a unit's tries waiting on a hand-off nobody answers (both
     /// stages): each record and its unanswered request move to
     /// migration/units/<UNIT>/dropped/, nothing is deleted, and the piece no
-    /// longer waits. A new try of the same question replays the answered
-    /// turns for free
+    /// longer waits. Of a try answered by hand-off (provider `external`), a
+    /// new try of the same question, asked the same way, replays the answered
+    /// turns for free; with a model connected directly, asked again, every
+    /// turn is a new call
     DropTry {
         /// Unit id from plan.toml
         unit: String,
