@@ -871,8 +871,7 @@ fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
 
 /// While the Rust is judged, a run of the test program with the C that does
 /// not end says nothing against the test program: `migrate` keeps the answer,
-/// the same command judges it again, and no repair is asked for. A run takes
-/// it as a measure that could not be made, and goes on.
+/// the same command judges it again, and no repair is asked for.
 #[test]
 fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
     let (tmp, turns) = busy_when_told("cli-threads-judged-busy", WAITS_FOR_ITS_TURN);
@@ -885,9 +884,10 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
     for words in [
         "the Rust of `u-work` could not be judged: a run of its test program with the C itself did \
          not end in time or could not be started. A busy machine does that too",
-        "the same command judges it again",
+        "The same command judges it again",
         "gen-driver u-work --measure-again",
         "settles whether it is the test program, and asks no model",
+        "no model was asked to repair it. `harness run ",
     ] {
         assert!(r.said.contains(words), "{words}: {}", r.said);
     }
@@ -901,7 +901,7 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
     let r = ask(root, &["run"]);
     assert!(
         r.said
-            .contains("not moved — the Rust of `u-work` could not be judged"),
+            .contains("not moved — its Rust could not be judged yet, and is kept"),
         "{}",
         r.said
     );
@@ -911,6 +911,60 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
     calm(&turns);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
+}
+
+/// When no run of the C ends, that is no failure of the Rust either: the
+/// answer is kept with that reason, no repair is asked for, and a check of
+/// Rust in use that ends so leaves its verdict as it is.
+#[test]
+fn a_c_that_never_ends_says_nothing_of_the_rust() {
+    let (tmp, turns) = busy_when_told("cli-threads-c-never", NEVER_ENDS);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    busy(&turns);
+    let r = rust_given(root);
+    assert_eq!(r.code, 1, "{}", r.said);
+    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let kept = std::fs::read_to_string(tries[0].join("not-judged.json")).unwrap();
+    for said in [&r.said, &kept] {
+        assert!(
+            said.contains("the Rust of `u-work` could not be judged: a run of its test program")
+                && said.contains("The judge said: differential-driver: C-side run failed: timed"),
+            "{said}"
+        );
+    }
+    let list = ask(root, &["run", "--list"]).said;
+    assert!(
+        list.contains("its answer is kept, not judged yet"),
+        "{list}"
+    );
+    // The machine has time again: the same answer is judged, and accepted.
+    calm(&turns);
+    let r = ask(root, &["migrate", "u-work", "--promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!r.said.contains("awaiting response"), "{}", r.said);
+    let verdict = unit.join("oracle-latest.json");
+    let before = std::fs::read(&verdict).unwrap();
+    busy(&turns);
+    let r = harness(root, &["verify", "u-work", "--target", "."]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    assert!(
+        r.said.contains("could not be judged") && r.said.contains("its last verdict stays"),
+        "{}",
+        r.said
+    );
+    assert!(std::fs::read(&verdict).unwrap() == before, "it stands");
+    let said = ok(root, &["state", "status", "--target", "."]);
+    assert!(
+        said.contains("[verified; not judged since]")
+            && said.contains("a run of its test program with the C itself did not end, which a"),
+        "{said}"
+    );
+    calm(&turns);
+    ok(root, &["verify", "u-work", "--target", "."]);
 }
 
 /// A text a model hands over that does not end is the model's to mend: a

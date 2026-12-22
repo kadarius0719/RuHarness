@@ -2153,14 +2153,12 @@ impl Run<'_> {
         };
         let said = format!("{check}: {words}");
         if self.job.stage.texts().stage.is_none() && says_test_varies(words) {
-            // How each is followed up, with the commands, is the caller's to
+            // How it is followed up, with the commands, is the caller's to
             // say (`harness migrate`).
             let unit = &self.job.unit.id;
-            return Err(if harness_core::verdict::says_only_cut_off(words) {
-                Error::CannotMeasure(harness_core::did_not_end::while_judging(unit, &said))
-            } else {
-                Error::InvalidPlan(harness_core::found_to_vary::while_judging(unit, &said))
-            });
+            return Err(Error::InvalidPlan(
+                harness_core::found_to_vary::while_judging(unit, &said),
+            ));
         }
         match self.verifying.and_then(|rec| rec.turns.get(index)) {
             Some(was) if was.result == "green" => {

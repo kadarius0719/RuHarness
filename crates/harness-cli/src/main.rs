@@ -3394,6 +3394,18 @@ impl OracleStrategy for TellsTheList<'_> {
     ) -> Result<(harness_core::Verdict, harness_core::timings::RunTimes), Error> {
         let judged = harness_oracle::CAbiDifferential.verify_timed(target, unit, features)?;
         harness_core::found_to_vary::add_judged(self.0, &unit.id, &judged.0, None)?;
+        // Once, that some runs of the C were cut off and the others were not
+        // says no more than that all of them were.
+        let cut_off = (judged.0.what_varies())
+            .filter(|check| harness_core::verdict::says_only_cut_off(&check.detail));
+        if let Some(check) = cut_off {
+            return Err(harness_core::did_not_end::not_judged(
+                target.tool.as_deref(),
+                &unit.id,
+                &format!("{}: {}", check.name, check.detail),
+                &judged.0.inputs.dependencies,
+            ));
+        }
         Ok(judged)
     }
 }
@@ -3776,8 +3788,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             &params, &*oracle, &ctx, &facts, &plan_doc, unit, &hazards,
         );
     }
-    // The judge found that the test program varies, or its runs with the C
-    // were cut off: what comes next, for this target and tool.
+    // The judge found that the test program varies: what comes next, for this
+    // target and tool.
     let run = match run {
         Err(Error::InvalidPlan(m)) => {
             let to_mend = harness_core::found_to_vary::to_mend(&unit_id);
@@ -3788,13 +3800,6 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 ),
                 false => m,
             }))
-        }
-        Err(Error::CannotMeasure(m)) => {
-            let measure = format!("gen-driver {unit_id} --measure-again");
-            Err(Error::CannotMeasure(m.replace(
-                &format!("`harness {measure}`"),
-                &format!("`{}`", hint(&ctx, &measure)),
-            )))
         }
         run => run,
     };
@@ -3908,7 +3913,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 && params.steer.as_ref().is_none_or(|s| {
                     (s.note_by).is_some_and(|by| attempts::NOTE_BY_REPAIR.contains(&by))
                 });
-            let next = match own && run::judges_the_kept_answer(&target, &unit_id, &asks) {
+            let by_a_run = own && run::judges_the_kept_answer(&target, &unit_id, &asks);
+            let cut_off = harness_core::did_not_end::says_so(&words);
+            let next = match by_a_run {
+                true if cut_off => format!("`{run_command}` judges it again, and so does `{resume}`"),
+                false if cut_off => format!("`{resume}` judges it again"),
                 true => format!(
                     "`{run_command}` does the rest: it measures the test program again where that is due, \
                      then judges this Rust. For this piece alone: {alone}"
@@ -3917,7 +3926,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             };
             let words = format!(
                 "{words}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
-                 and no model was asked to repair it. Once that is done, {next}. That {}.",
+                 and no model was asked to repair it. {}{next}. That {}.",
+                if cut_off { "" } else { "Once that is done, " },
                 harness_core::waiting::KEPT_ASKS_ONLY
             );
             return Err(Error::NotJudged {

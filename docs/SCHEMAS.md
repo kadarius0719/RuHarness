@@ -1829,6 +1829,21 @@ Only when the C side is clean and prints the same is the failure the Rust's. A
 built with the memory checker (…); the C does that in <file> (line N)` when this piece reads such
 C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-marked-by-the-c.txt`).
 
+**When the C does not end** (2026-12-22). A run of the test program with the C that is cut off (stopped
+at the time limit, or not started) is nothing to hold a Rust to, with the memory checker or without: a
+good Rust would differ from it, and one that was cut off too would match. The one run of the C that
+`sanitizers-rust` compares with is made once more when it was cut off. When no run of the C ends (the
+one run of a piece without threads, two in a row of one with threads, both runs of
+`sanitizers-rust`), the check ends as `Error::NotJudged` as well, for every command that judges,
+unless an earlier check already says that the Rust is wrong
+(`harness_core::did_not_end::not_judged`): `the Rust of `<UNIT>` could not be judged: a run of its
+test program with the C itself did not end in time or could not be started. A busy machine does that
+too, …`. It says that the same command judges it again, names `gen-driver <UNIT> --measure-again`,
+which settles whether it is the test program, and, when the Rust of other pieces was linked, that
+this Rust is the suspect if that measure passes, since it uses the C of every piece. `pieces` stays
+empty: nothing was found of them. `migrate`, `promote` and `override` say the same when only some
+runs of the C were cut off. What follows about a kept answer and a re-check holds for these too.
+
 **The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
 `attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
 "response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}]}`. The next `migrate`
@@ -2611,7 +2626,8 @@ check, and the finding goes on the list too: from `migrate`, `promote`, `overrid
 (`found_to_vary::add_judged`). With a linked piece in Rust it does not: the fault may be that piece's,
 and the list says what a test program does with C alone. Runs that were cut off are certain once two
 verdicts in a row on the same files had them; until then `verify` says to check again, not to mend,
-and `migrate` ends with `Error::CannotMeasure`, the answer kept to be judged again. With a linked
+and `migrate`, `promote` and `override` end with `Error::NotJudged` (**When the C does not end**,
+under the memory checker), the answer kept to be judged again. With a linked
 piece in Rust a second time still adds nothing here: `verify` then names `--measure-again`, which
 links nothing but C, and says that if that passes, the linked Rust is the suspect. In the
 same cases a verdict of `verify` that passes is held to the list: it is red, with the check and words

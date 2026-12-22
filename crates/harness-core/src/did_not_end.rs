@@ -6,7 +6,7 @@
 //! a second time, on the same files, is it a result. The note is never a
 //! pass and holds nothing up.
 
-use crate::deps::Dependency;
+use crate::deps::{Dependency, DependencyKind};
 use crate::driver::DriverValidationInputs;
 use crate::error::Error;
 use crate::found_to_vary::checked_under;
@@ -135,17 +135,49 @@ impl Note {
     }
 }
 
-/// The refusal to go on with a try at the Rust of `unit` when the runs of its
-/// test program with the C were cut off, as `said`: nothing is said against
-/// the test program, and the answer is kept as it is.
-pub fn while_judging(unit: &str, said: &str) -> String {
-    format!(
-        "the Rust of `{unit}` could not be judged: a run of its test program with the C itself did \
-         not end in time or could not be started. A busy machine does that too, so it says nothing \
-         certain. The answer is kept: the same command judges it again, best when the machine has \
-         little else to do. If it happens again, `harness gen-driver {unit} --measure-again` \
-         settles whether it is the test program, and asks no model. The judge said: {said}"
-    )
+/// What the words of [`not_judged`] say happened.
+const OF_THE_C: &str = "a run of its test program with the C itself did not end in time or could \
+                        not be started";
+
+/// The refusal to judge the Rust of `unit` when a run of its test program
+/// with the C was cut off, as the judge `said`: nothing is said against that
+/// Rust, nor against the test program. The Rust of other pieces that was
+/// `linked` there may be what does not end.
+pub fn not_judged(tool: Option<&str>, unit: &str, said: &str, linked: &[Dependency]) -> Error {
+    let measure = crate::runtime_view::command_line(
+        &format!(
+            "gen-driver {} --measure-again",
+            crate::text::safe_line(unit)
+        ),
+        tool,
+    );
+    let in_rust: Vec<String> = (linked.iter())
+        .filter(|d| d.kind == DependencyKind::Rust)
+        .map(|d| d.unit.clone())
+        .collect();
+    let suspect = match in_rust.as_slice() {
+        [] => String::new(),
+        pieces => format!(
+            ". It uses the C of every piece, and the Rust of {} was linked here: if it passes, \
+             that Rust is the suspect",
+            crate::plan_run::named(pieces)
+        ),
+    };
+    Error::NotJudged {
+        unit: unit.to_string(),
+        words: format!(
+            "the Rust of `{unit}` could not be judged: {OF_THE_C}. A busy machine does that too, \
+             so it says nothing certain. The same command judges it again, best when the machine \
+             has little else to do. If it happens again, `{measure}` settles whether it is the \
+             test program, and asks no model{suspect}. The judge said: {said}"
+        ),
+        pieces: Vec::new(),
+    }
+}
+
+/// Whether the words of a check with no verdict are those of [`not_judged`].
+pub fn says_so(words: &str) -> bool {
+    words.contains(OF_THE_C)
 }
 
 /// A measure of `unit`'s test program passed: the note moves away.
@@ -156,4 +188,48 @@ pub(crate) fn settle(ledger: &Ledger, unit: &str) -> Result<(), Error> {
 /// The hash of `unit`'s newest measure; empty when there is none.
 fn newest_measure(ledger: &Ledger, unit: &str) -> String {
     crate::hash::file_hash(&ledger.driver_measure_path(unit)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is said when the C did not end: where Rust of other pieces was
+    /// linked, that it is the suspect once the C alone passes.
+    #[test]
+    fn rust_of_other_pieces_is_the_suspect_when_the_c_alone_ends() {
+        let words = |kinds: &[(&str, DependencyKind)]| {
+            let linked: Vec<Dependency> = (kinds.iter())
+                .map(|(unit, kind)| Dependency {
+                    unit: unit.to_string(),
+                    kind: *kind,
+                    digest: String::new(),
+                })
+                .collect();
+            let said = "differential-driver: timed out after 9s";
+            let Error::NotJudged { words, pieces, .. } =
+                not_judged(Some("t-cli"), "u-a", said, &linked)
+            else {
+                panic!("no verdict")
+            };
+            assert!(says_so(&words) && pieces.is_empty() && words.ends_with(said));
+            words
+        };
+        let c = words(&[("u-c", DependencyKind::C)]);
+        assert!(
+            c.contains("`harness gen-driver u-a --measure-again --tool t-cli` settles")
+                && !c.contains("suspect"),
+            "{c}"
+        );
+        let rust = words(&[("u-c", DependencyKind::C), ("u-r", DependencyKind::Rust)]);
+        assert!(
+            rust.contains(
+                "the Rust of u-r was linked here: if it passes, that Rust is the suspect"
+            ),
+            "{rust}"
+        );
+        assert!(!says_so(
+            "With the memory checker on, its test program fails"
+        ));
+    }
 }

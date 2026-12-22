@@ -1,6 +1,7 @@
 //! Tries at a piece's Rust whose answer the judge could say nothing of
 //! ([`crate::Error::NotJudged`]): the checks with the memory checker on
-//! failed for a reason that is not the Rust's ([`crate::memory_checker`]).
+//! failed for a reason that is not the Rust's ([`crate::memory_checker`]), or
+//! a run of the C itself did not end ([`crate::did_not_end::not_judged`]).
 //!
 //! Such an answer was paid for and is kept: the turn is not counted, no
 //! repair is asked, and the next `harness migrate` of the piece judges it
@@ -208,9 +209,18 @@ impl Recheck {
                 crate::text::safe_line(&crate::memory_checker::some_of(pieces, 3))
             ),
         };
+        let why = match crate::did_not_end::says_so(&self.why) {
+            true => {
+                "a run of its test program with the C itself did not end, which a busy machine \
+                     does too"
+            }
+            false => {
+                "with the memory checker on, its test program already does something else \
+                      there before its Rust is linked"
+            }
+        };
         format!(
-            "{} ({}): with the memory checker on, its test program already does something else \
-             there before its Rust is linked{part}",
+            "{} ({}): {why}{part}",
             crate::status::NOT_JUDGED_WORDS,
             crate::text::safe_line(&self.when)
         )

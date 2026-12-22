@@ -1517,11 +1517,12 @@ impl CAbiDifferential {
         let steady_runs = c_runs.len();
         let c_run = c_runs.remove(0);
         if let Some(words) = repeat::c_cut_off(&c_run) {
-            checks.push(Check {
+            let check = Check {
                 name: "differential-driver".into(),
                 passed: false,
                 detail: words,
-            });
+            };
+            checks.push(the_c_did_not_end(target, &inputs, unit, &checks, check)?);
             return Ok(finish(inputs, checks));
         }
         watch.part("run the Rust side");
@@ -1665,11 +1666,12 @@ impl CAbiDifferential {
             reference = Some(repeat::to_hold_to(&|| run_with(&env, &san_bin))?);
         }
         if let Some(words) = reference.as_ref().and_then(repeat::c_cut_off) {
-            checks.push(Check {
+            let check = Check {
                 name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),
                 passed: false,
                 detail: words,
-            });
+            };
+            checks.push(the_c_did_not_end(target, &inputs, unit, &checks, check)?);
         } else if let Some(plain) = &san_plain {
             let san_rs_bin = build.join("drv_rs_san");
             watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
@@ -2414,6 +2416,27 @@ pub(crate) fn sanitizer_check(
         check.detail += &format!("\non {bad} of {of} runs; the others ended well");
     }
     Ok((check, run, not_ended))
+}
+
+/// `check`, which failed because a run of the C was cut off: no verdict on
+/// the Rust ([`harness_core::did_not_end::not_judged`]), unless one of the
+/// `checks` before it already says that it is wrong.
+fn the_c_did_not_end(
+    target: &TargetContext,
+    inputs: &VerdictInputs,
+    unit: &Unit,
+    checks: &[Check],
+    check: Check,
+) -> Result<Check, Error> {
+    if checks.iter().any(|c| !c.passed) {
+        return Ok(check);
+    }
+    Err(harness_core::did_not_end::not_judged(
+        target.tool.as_deref(),
+        &unit.id,
+        &format!("{}: {}", check.name, check.detail),
+        &inputs.dependencies,
+    ))
 }
 
 /// The check of one run of the test program linked with the Rust against
