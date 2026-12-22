@@ -477,7 +477,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     ));
                     end(&moved, &not_moved, Some("not-judged-in-a-row"));
                     anyhow::bail!(
-                        "the set-up is not the cause, and nothing is said against that Rust: the \
+                        "the set-up is not the cause, and this is no verdict on that Rust: the \
                          test programs of {} already do something else with the memory checker \
                          on before it is part of them{}. Their answers are kept, and no model is \
                          asked for them again. Once what the lines above say is done, the same \

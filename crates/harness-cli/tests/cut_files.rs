@@ -1358,8 +1358,9 @@ fn a_part_that_needed_a_yes_is_held_to_the_cut_and_to_the_yes() {
         let inputs = DriverValidationInputs {
             unit_source: unit.source_hash.clone(),
             driver: "blake3:driver".into(),
-            toolchain: (looked.then(|| SIGNALS_TOOLCHAIN_ENTRY.to_string()))
-                .into_iter()
+            toolchain: (looked.then_some(SIGNALS_TOOLCHAIN_ENTRY).into_iter())
+                .chain([harness_core::memory_checker::COMPARED_ENTRY])
+                .map(str::to_string)
                 .collect(),
             dependencies: linked.clone(),
         };

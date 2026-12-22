@@ -14,7 +14,6 @@
 //! question back: it moves beside the try, and the file says why. A result
 //! made since then says so ([`Verdict::c_asked_first`]), and its question is
 //! never taken back.
-
 //!
 //! A re-check of Rust that is in use can end the same way. Its last verdict
 //! stands, since nothing was proved against that Rust, but the piece is not

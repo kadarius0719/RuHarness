@@ -826,7 +826,7 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
         &r.said,
         &[
             "run: stopped after the Rust of 3 pieces in a row could not be judged",
-            "the set-up is not the cause, and nothing is said against that Rust",
+            "the set-up is not the cause, and this is no verdict on that Rust",
             "the Rust of u-area has a part in that",
             "Their answers are kept, and no model is asked for them again",
         ],

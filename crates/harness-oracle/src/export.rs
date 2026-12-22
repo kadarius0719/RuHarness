@@ -532,7 +532,7 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
             (n.when.clone(), words)
         });
         let features = harness_core::status::needs_features_recheck(&ledger, unit, &report);
-        let behind = !(report.only_not_judged() && !features)
+        let behind = (features || !report.only_not_judged())
             && (report.contradiction
                 || report.verdict.green != Some(true)
                 || !report.verdict.stale.is_empty()
