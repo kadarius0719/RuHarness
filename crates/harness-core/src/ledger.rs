@@ -234,6 +234,11 @@ impl Ledger {
     pub fn found_to_vary_path(&self, unit_id: &str) -> PathBuf {
         self.unit_dir(unit_id).join("found-to-vary.jsonl")
     }
+    /// What was seen of the piece's Rust that did not give the same result on
+    /// every run ([`crate::rust_varied`]).
+    pub fn rust_found_to_vary_path(&self, unit_id: &str) -> PathBuf {
+        self.unit_dir(unit_id).join("rust-found-to-vary.jsonl")
+    }
     /// Gitignored scratch/build directory for oracle runs.
     pub fn build_dir(&self) -> PathBuf {
         self.dir().join("build")

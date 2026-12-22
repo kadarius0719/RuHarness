@@ -44,6 +44,7 @@ pub mod program;
 pub mod risk;
 pub mod ruled_out;
 pub mod runtime_view;
+pub mod rust_varied;
 pub mod sources;
 pub mod status;
 #[doc(hidden)]

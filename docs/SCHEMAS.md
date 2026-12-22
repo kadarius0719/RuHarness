@@ -2717,6 +2717,34 @@ same cases a verdict of `verify` that passes is held to the list: it is red, wit
 of the finding, until the test program (or the C, or a linked piece) is another. A replay that
 `bench` makes writes nothing here.
 
+### rust-found-to-vary.jsonl (2026-12-22)
+
+`units/<id>/rust-found-to-vary.jsonl`: every time a check saw the piece's Rust give another result
+on some of its runs (`the Rust does not give the same result on every run: …`, or a memory fault on
+some runs only), one JSON object per line, only ever added to. Rust in this list is never accepted by
+a check that passes, whatever became of the try that saw it: finished, dropped, its repair dropped or
+refused as too large, its question asked in other words since.
+
+```json
+{"files":"blake3:…","inputs":"blake3:…","check":"differential-driver","detail":"the Rust does not give the same result on every run: 1 of 20 runs …","on":"2026-12-22","attempt":"a-…"}
+```
+`files`: the digest of the Rust's own two files, `src/logic.rs` and `src/ffi.rs`, whatever a reply
+says around them and whatever the harness puts beside them. `inputs`: the digest of what they were
+judged with (the C, the test program, the tools with the memory checker's switches, the linked
+pieces in any order: `harness_core::verdict::judged_by`). A line holds for the two together: with
+another compiler or another linked piece the Rust is judged anew. `check`, `detail`: the check that
+saw it and its words. `on`: the day (UTC). `attempt`: the try, where the check knew it. The same two
+digests are listed once.
+
+Written at the moment it is seen: by `migrate` for a reply it judges and for a finished try it
+checks again (one recorded green too: its record is never rewritten), by `verify` for the Rust in
+place, by `promote` for a try it puts in place, by `override` for a hand edit. Asked by the same four
+before they accept anything, through one function (`harness_core::rust_varied::known`). Where a
+try's own `varied.json` would answer the same question, the list answers; `varied.json` stays what
+the try's repair is asked with. `bench --recheck` accepts nothing and neither reads nor writes it. A
+project an earlier harness made has no list: there the tries' own files and the notes of their
+repairs are all that is known, as before. The reader is strict, as that of `found-to-vary.jsonl`.
+
 ### ruled-out.jsonl (2026-12-21)
 
 `units/<id>/ruled-out.jsonl`: the person's decisions on planted bugs, written only by
@@ -2938,6 +2966,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |
 | `units/<id>/driver-not-measured.json` | `gen-driver` (`--measure-again`, `--rule-out`, `--take-back`; a pass moves it to `withdrawn/`) |
 | `units/<id>/found-to-vary.jsonl` | `gen-driver` (every check of a test program that finds it varies), and `migrate`, `promote`, `override`, `verify` where every linked piece was C; append only |
+| `units/<id>/rust-found-to-vary.jsonl` | `migrate`, `verify`, `promote`, `override` (every check that sees the Rust vary; append only) |
 | `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |
 | `suite.toml` `[[case]]`/`[[excluded]]`, `corpus.lock` | `bench vendor` |
@@ -3322,7 +3351,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
     in one line that this reply is not judged again, and what asks for something new (`--from=<id>
     --steer=…`; another model for a test program). The entries of every sample of the attempt are
     read when one is verified, for an earlier sample never learns what a later one saw. `harness
-    promote` reads them too, before it accepts a try on one more check.
+    promote` reads them too, before it accepts a try on one more check: whichever check of the
+    evidence varied, the first that failed or a later one, the try is refused.
   - **`seen` gives words, never a result.** A turn that passes now passes. One that fails is asked
     about in the first words only while they describe it (the same result, explanation and failed
     checks, and all three of the above the same), or when the question made from them already has

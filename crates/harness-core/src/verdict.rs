@@ -412,48 +412,48 @@ impl Verdict {
         let (now, then) = (&self.inputs, &earlier.inputs);
         let same_test = now.judged_by() == then.judged_by();
         let same_rust = now.rust_crate == then.rust_crate;
-        self.holding((earlier.checks.iter()).filter(|c| {
+        let holds = |c: &&Check| {
             let of_the_test = says_test_varies(&c.detail) && !says_only_cut_off(&c.detail);
             !c.passed && same_test && (of_the_test || same_rust && says_rust_varies(&c.detail))
-        }))
+        };
+        let mut kept = self;
+        for old in earlier.checks.iter().filter(holds) {
+            kept = kept.with_what_an_earlier_check_saw(old.clone());
+        }
+        kept
     }
 
     /// This verdict, held to what an earlier check of its test program found
     /// ([`crate::found_to_vary`]), as [`Verdict::keeping_what_varied`] holds
     /// it to an earlier verdict.
     pub fn held_to(self, found: &crate::found_to_vary::Finding) -> Verdict {
-        self.holding(std::iter::once(&Check {
+        self.with_what_an_earlier_check_saw(Check {
             name: found.check.clone(),
             passed: false,
             detail: found.detail.clone(),
-        }))
+        })
     }
 
-    fn holding<'c>(self, earlier: impl Iterator<Item = &'c Check>) -> Verdict {
+    /// This verdict with `seen`, a failed check of an earlier check of the
+    /// same files on the same inputs, in the place of its own that passed:
+    /// red, in the earlier words. One that fails that check too, in whatever
+    /// words, comes back as it is.
+    pub fn with_what_an_earlier_check_saw(self, mut seen: Check) -> Verdict {
         /// Said after the earlier words, once.
         const SEEN_EARLIER: &str =
             " (an earlier check of these same files found this; the last one did not see it)";
-        let mut checks = self.checks;
-        let mut kept = false;
-        for old in earlier {
-            let mut old = old.clone();
-            if !old.detail.ends_with(SEEN_EARLIER) {
-                old.detail.push_str(SEEN_EARLIER);
-            }
-            match checks.iter_mut().find(|c| c.name == old.name) {
-                Some(new) if new.passed => *new = old,
-                Some(_) => continue,
-                None => checks.push(old),
-            }
-            kept = true;
+        if !seen.detail.ends_with(SEEN_EARLIER) {
+            seen.detail.push_str(SEEN_EARLIER);
         }
-        if kept {
-            Verdict {
-                c_asked_first: self.c_asked_first,
-                ..Verdict::new(self.unit, self.inputs, checks)
-            }
-        } else {
-            Verdict { checks, ..self }
+        let mut checks = self.checks;
+        match checks.iter_mut().find(|c| c.name == seen.name) {
+            Some(new) if new.passed => *new = seen,
+            Some(_) => return Verdict { checks, ..self },
+            None => checks.push(seen),
+        }
+        Verdict {
+            c_asked_first: self.c_asked_first,
+            ..Verdict::new(self.unit, self.inputs, checks)
         }
     }
 

@@ -2015,7 +2015,7 @@ pub fn record_human_attempt(
         first_system: None,
     };
     let files = [edit.logic.to_string(), edit.ffi.to_string()];
-    let judged = match stage.judge(&ctx, &files, &mut record) {
+    let mut judged = match stage.judge(&ctx, &files, &mut record) {
         Ok(judged) => judged,
         Err(e) => {
             // Not an outcome of the edit: nothing is recorded.
@@ -2023,6 +2023,26 @@ pub fn record_human_attempt(
             return Err(e);
         }
     };
+    // What a check once saw of these files stands, as for a model's reply.
+    let files = harness_core::rust_varied::files_digest(edit.logic, edit.ffi);
+    match (&judged.failure, &judged.under) {
+        (Some(failure), Some(under)) => {
+            crate::trajectory::list_what_varies(&ledger, &record, &files, failure, under)?;
+        }
+        (None, under) => {
+            let known =
+                crate::trajectory::known_to_vary(&ledger, &unit.id, &files, under.as_ref())?;
+            if let Some(found) = known {
+                judged.failure = Some(crate::trajectory::failure_found(&found));
+                if let Some(passed) = judged.verdict.take() {
+                    let red = found.stands_against(passed);
+                    red.store(&work_dir.join("attempt-verdict.json"))?;
+                    judged.verdict = Some(red);
+                }
+            }
+        }
+        _ => {}
+    }
     if !judged.wrote_candidate {
         write_edit(&work_dir, edit)?;
     }
@@ -7592,6 +7612,110 @@ int add(int a, int b) { return a + b; }\n";
         let ledger = Ledger::new(fx.target.root.clone());
         let words = crate::seen_to_vary(&ledger, &first.record, &green()).unwrap();
         assert!(words.is_some_and(|w| w.starts_with("differential-driver: ")));
+    }
+
+    /// Seen to vary once, never accepted on a lucky day, whatever became of
+    /// the try that saw it: its repair dropped before it was answered, or
+    /// refused as too large for the model, its question asked in other words
+    /// since, a red try dropped.
+    #[test]
+    fn what_was_seen_to_vary_outlives_the_try_that_saw_it() {
+        let varies_again = |fx: &Fx, attempt: &str| {
+            let (external, _) = handoff(fx, vec![good()]);
+            let err = run_with(fx, &external, &oracle(vec![green()]), 0, &[]).unwrap_err();
+            assert!(
+                matches!(&err, Error::Varies { attempt: of, words }
+                    if of == attempt && words.starts_with("differential-driver: ")),
+                "{err}"
+            );
+        };
+        for dropped in [true, false] {
+            let fx = fixture(&format!("varied-outlives-{dropped}"));
+            let ledger = Ledger::new(fx.target.root.clone());
+            let (external, _) = handoff(&fx, vec![good()]);
+            let seed = run_with(&fx, &external, &oracle(vec![green()]), 0, &[]).unwrap();
+            let id = seed.record.id.as_str();
+            let (external, _) = handoff(&fx, vec![good()]);
+            let judge = oracle(vec![rust_varies()]);
+            let err = run_with(&fx, &external, &judge, 0, &[]).unwrap_err();
+            assert!(matches!(err, Error::Varies { .. }), "{err}");
+            let steer = SteerArgs {
+                from: id,
+                note: "Its result varies.\nThe judge said:\ndifferential-driver: it varies\n",
+                note_by: Some(attempts::NOTE_BY_VARIES),
+            };
+            if dropped {
+                let asks = resolved(
+                    Box::new(TraceAdapter::new(&fx.traces, true)),
+                    "external",
+                    false,
+                );
+                let judge = oracle(vec![]);
+                let err = run_steer(&fx, &asks, &judge, 1, None, Some(steer)).unwrap_err();
+                assert!(matches!(err, Error::Awaiting { .. }), "{err}");
+                let waiting = harness_core::waiting::waiting_tries(&ledger, UNIT).unwrap();
+                assert_eq!(waiting.len(), 1);
+                harness_core::waiting::drop_try(&ledger, &waiting[0]).unwrap();
+            } else {
+                let refused = vec![Err("prompt truncated by server".to_string())];
+                let (provider, _) = scripted("openai-compat", true, refused);
+                let judge = oracle(vec![]);
+                let err = run_steer(&fx, &provider, &judge, 1, None, Some(steer)).unwrap_err();
+                assert!(err.to_string().contains("was removed again"), "{err}");
+            }
+            let left = attempts::load_unit_attempts(&ledger, UNIT).unwrap();
+            assert_eq!(left.len(), 1, "nothing is left of the repair");
+            varies_again(&fx, id);
+            // What puts a try in its place asks the same list.
+            let candidate = seed.attempt_dir.join("candidate");
+            let held = |verdict| {
+                harness_core::rust_varied::held_to_what_varied(
+                    &ledger, UNIT, &candidate, None, verdict,
+                )
+                .unwrap()
+            };
+            assert!(!held(green()).green);
+            let mut others = green();
+            others.inputs.toolchain[0] = "rustc 2".into();
+            assert!(held(others).green, "with other tools it is judged");
+        }
+
+        // The same files after the question's words changed, and once the red
+        // try that saw it is dropped.
+        let fx = fixture("varied-outlives-words");
+        let ledger = Ledger::new(fx.target.root.clone());
+        let ask = |judge, max_tokens, replies| {
+            let (provider, _) = scripted("anthropic", true, replies);
+            run_worded(&fx, &provider, &judge, max_tokens, false)
+        };
+        let twice = || vec![good(), good_and("As before.")];
+        let red = ask(oracle(vec![rust_varies(), rust_varies()]), 4096, twice()).unwrap();
+        assert_eq!(red.record.outcome, "red");
+        let again = ask(oracle(vec![green(), green()]), 8192, twice()).unwrap();
+        assert_ne!(again.record.id, red.record.id);
+        assert_eq!(again.record.outcome, "red");
+        assert!(again.verdict.is_some_and(|v| !v.green));
+        let stored = Verdict::load(&again.attempt_dir.join("attempt-verdict.json")).unwrap();
+        assert!(!stored.green && stored.what_varies().is_some());
+        for done in [&red.record, &again.record] {
+            let from = attempts::attempt_dir(&ledger, UNIT, &done.id);
+            let to = ledger.unit_dir(UNIT).join("dropped").join(&done.id);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::rename(from, to).unwrap();
+        }
+        let third = ask(oracle(vec![green(), green()]), 2048, twice()).unwrap();
+        assert_eq!(third.record.outcome, "red");
+        let list = std::fs::read_to_string(ledger.rust_found_to_vary_path(UNIT)).unwrap();
+        assert_eq!(list.lines().count(), 1, "{list}");
+        // Other files are judged.
+        let other = vec![reply(emit(LOGIC, &format!("{FFI}\n")))];
+        assert_eq!(
+            ask(oracle(vec![green()]), 1024, other)
+                .unwrap()
+                .record
+                .outcome,
+            "green"
+        );
     }
 
     /// The entry of what varied is there, and holds for the inputs it is of:

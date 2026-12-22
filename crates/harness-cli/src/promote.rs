@@ -476,20 +476,33 @@ pub(crate) fn promote_attempt(
                 Some(earlier) => verdict.keeping_what_varied(earlier),
                 None => verdict,
             }
+        })
+        // So does what any check ever saw of them, whatever became of the
+        // try that saw it.
+        .and_then(|verdict| {
+            let id = Some(record.id.as_str());
+            harness_core::rust_varied::held_to_what_varied(
+                ledger,
+                &unit.id,
+                &p.crate_dir,
+                id,
+                verdict,
+            )
         });
-    // So does what a check of the try, of another sample of its question, or
-    // the repair asked for because of it, keeps.
+    // And, from before there was a list of that, what a check of the try, of
+    // another sample of its question, or the repair asked for because of it,
+    // keeps: whatever it says, a try it speaks of is not accepted.
     let in_place = match in_place {
         Ok(v) if v.green => match harness_llm::seen_to_vary(ledger, record, &v) {
             Ok(Some(words)) => {
-                let mut seen = v.clone();
                 let (name, detail) = words.split_once(": ").unwrap_or(("", &words));
-                seen.checks = vec![harness_core::verdict::Check {
-                    name: name.into(),
-                    passed: false,
-                    detail: detail.into(),
-                }];
-                Ok(v.keeping_what_varied(&seen))
+                Ok(
+                    v.with_what_an_earlier_check_saw(harness_core::verdict::Check {
+                        name: name.into(),
+                        passed: false,
+                        detail: detail.into(),
+                    }),
+                )
             }
             Ok(None) => Ok(v),
             Err(e) => Err(e),

@@ -109,7 +109,7 @@ use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
 use harness_core::verdict::{
-    judged_by, says_another_run_differs, says_checked_differs, says_it_varies,
+    judged_by, says_another_run_differs, says_checked_differs, says_it_varies, says_rust_varies,
     says_test_prints_otherwise, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS,
     TIMED_OUT_SOME_ENDS,
 };
@@ -343,6 +343,10 @@ struct Reply<'a> {
 
 /// The digest of the files of a reply under `spec` ([`Reply::files`]).
 fn files_digest(spec: &emission::FileSpec, files: &[String]) -> String {
+    // A piece's Rust is known by one digest, whoever found out what of it.
+    if let (true, [logic, ffi]) = (spec.paths == emission::MIGRATE_SPEC.paths, files) {
+        return harness_core::rust_varied::files_digest(logic, ffi);
+    }
     hash::bytes_hash(emission::render_spec(spec, files).as_bytes())
 }
 
@@ -478,11 +482,13 @@ fn words_of_a_note(note: &str) -> &str {
         .map_or(note, |(_, said)| said.lines().next().unwrap_or(said))
 }
 
-/// What was seen to vary of the files `record`, a finished try at a piece's
-/// Rust, ended with, while what `verdict` rests on beside them is the same:
-/// `<check>: <words>`, as any sample of its question keeps it, or as the
-/// note of the repair asked for because of it does. A check that passes does
-/// not undo it, so nothing that accepts the try may.
+/// What the tries' own records hold of the files `record`, a finished try at
+/// a piece's Rust, ended with having been seen to vary, while what `verdict`
+/// rests on beside them is the same: `<check>: <words>`, as any sample of its
+/// question keeps it, or as the note of the repair asked for because of it
+/// does. A check that passes does not undo it, so nothing that accepts the
+/// try may. For what an earlier harness saw: since 2026-12-22 the piece's own
+/// list ([`harness_core::rust_varied`]) says it first.
 pub fn seen_to_vary(
     ledger: &Ledger,
     record: &AttemptRecord,
@@ -513,8 +519,8 @@ pub fn seen_to_vary(
         let attempts_dir = dir.parent().unwrap_or(&dir);
         let varied = Varied::load_with_samples(attempts_dir, &record.id)?;
         let kept = varied.of(reply, Some(&under));
-        if let Some((check, words)) = kept.and_then(|k| failed_check_that(&k.evidence, |_| true)) {
-            return Ok(Some(format!("{check}: {words}")));
+        if let Some(kept) = kept {
+            return Ok(Some(what_varied_in(&kept.evidence)));
         }
     }
     let records = harness_core::attempts::load_unit_attempts(ledger, &record.unit)?;
@@ -529,6 +535,61 @@ pub fn seen_to_vary(
 /// name before them.
 fn varying_words(evidence: &str) -> Option<(&str, &str)> {
     failed_check_that(evidence, says_it_varies)
+}
+
+/// The words of `evidence`, a failure kept because it varied, that say so,
+/// `<check>: <words>`: another check may have failed before that one. The
+/// first failed check's where the evidence quotes none that says it.
+fn what_varied_in(evidence: &str) -> String {
+    let (check, words) = varying_words(evidence)
+        .or_else(|| failed_check_that(evidence, says_test_prints_otherwise))
+        .or_else(|| failed_check_that(evidence, |_| true))
+        .unwrap_or_default();
+    format!("{check}: {words}")
+}
+
+/// `found`, what the piece's list says was seen of the files of a reply that
+/// passed, as the failure of the turn.
+pub(crate) fn failure_found(found: &harness_core::rust_varied::Finding) -> Failure {
+    Failure {
+        class: "oracle",
+        explanation: RUST_VARIES_EXPLANATION.into(),
+        evidence: format!(
+            "check `{}` failed:\n{}",
+            printable(&found.check, 64),
+            quote(&found.detail, DETAIL_MAX_BYTES)
+        ),
+    }
+}
+
+/// Add to the piece's list ([`harness_core::rust_varied`]) that `failure`,
+/// the judge's of the Rust `files` of the try `record`, says they vary.
+pub(crate) fn list_what_varies(
+    ledger: &Ledger,
+    record: &AttemptRecord,
+    files: &str,
+    failure: &Failure,
+    under: &JudgedUnder,
+) -> Result<(), Error> {
+    let Some(saw) = failed_check_that(&failure.evidence, says_rust_varies) else {
+        return Ok(());
+    };
+    let of = (files, under.inputs.as_str());
+    harness_core::rust_varied::add(ledger, &record.unit, of, saw, Some(&record.id))
+}
+
+/// What the piece's list knows of the Rust `files` of `unit` judged `under`
+/// these inputs ([`harness_core::rust_varied::known`]).
+pub(crate) fn known_to_vary(
+    ledger: &Ledger,
+    unit: &str,
+    files: &str,
+    under: Option<&JudgedUnder>,
+) -> Result<Option<harness_core::rust_varied::Finding>, Error> {
+    let Some(now) = under else {
+        return Ok(None);
+    };
+    harness_core::rust_varied::known(ledger, unit, files, &now.inputs)
 }
 
 /// Whether a failed check in `evidence` says that the test program printed
@@ -2971,7 +3032,9 @@ impl Run<'_> {
     ///
     /// - a turn found to vary before under the same inputs (`varied`) stays
     ///   the failure it was, in the same words, whatever this check said: one
-    ///   that passes on a lucky day proves nothing;
+    ///   that passes on a lucky day proves nothing. So does a turn of the
+    ///   Rust whose files any check of the piece saw vary
+    ///   ([`harness_core::rust_varied`], which this adds to);
     /// - any other turn that passes passes;
     /// - a failure seen before is asked about in the words it was first seen
     ///   in while they describe it ([`VariedTurn::describes`]), or when the
@@ -3010,9 +3073,20 @@ impl Run<'_> {
         };
         let was = self.verifying.and_then(|rec| rec.turns.get(index));
         let was_green = was.is_some_and(|was| was.result == "green");
+        let of_the_rust = self.job.stage.texts().stage.is_none();
+        let ledger = self.job.ledger;
+        let listed = match of_the_rust {
+            true => known_to_vary(ledger, &record.unit, reply.files, under)?,
+            false => None,
+        };
         if was_green {
-            // Its repair was asked for because it was seen to vary.
-            if let Some(words) = self.job.told_to_a_repair(record)? {
+            // The piece's list knows it; or, from before there was one, its
+            // repair was asked for because it was seen to vary.
+            let known = match &listed {
+                Some(found) => Some(found.words()),
+                None => self.job.told_to_a_repair(record)?,
+            };
+            if let Some(words) = known {
                 return Err(Error::Varies {
                     attempt: record.id.clone(),
                     words,
@@ -3027,11 +3101,9 @@ impl Run<'_> {
                         words,
                     });
                 }
-                let (check, words) =
-                    failed_check_that(&kept.evidence, |_| true).unwrap_or_default();
                 return Err(Error::Varies {
                     attempt: record.id.clone(),
-                    words: format!("{check}: {words}"),
+                    words: what_varied_in(&kept.evidence),
                 });
             }
             if let (None, None, Some((name, text))) = (self.verifying, &failure, &kept.record) {
@@ -3052,9 +3124,42 @@ impl Run<'_> {
             }
             return Ok(Some(failure));
         }
-        let Some(mut failure) = failure else {
-            return Ok(None);
+        let mut failure = match (failure, listed) {
+            (Some(failure), _) => failure,
+            (None, None) => return Ok(None),
+            // Another try saw these files vary: this one passes on a lucky
+            // day. It is asked about in the words it was asked about before,
+            // where that question has an answer.
+            (None, Some(found)) => {
+                self.held.set(true);
+                if let Some(passed) = verdict.take() {
+                    let red = found.stands_against(passed);
+                    red.store(&self.work_dir.join(JUDGE_RECORDS[0]))?;
+                    *verdict = Some(red);
+                }
+                let mut failure = failure_found(&found);
+                if let Some(first) = varied.first_seen(index, reply.response_hash) {
+                    let first = as_kept(first)?;
+                    if answered(&first)? {
+                        failure = first;
+                    }
+                }
+                if let Some(class) = was.and_then(|was| failed_class(&was.result)) {
+                    failure.class = class;
+                }
+                if self.verifying.is_none() {
+                    let under = under.cloned().unwrap_or_default();
+                    let mut kept = VariedTurn::new(reply, &failure, under);
+                    kept.record = self.judges_record();
+                    varied.turns.push(kept);
+                    varied.store(self.work_dir)?;
+                }
+                return Ok(Some(failure));
+            }
         };
+        if let (true, Some(under)) = (of_the_rust, under) {
+            list_what_varies(ledger, record, reply.files, &failure, under)?;
+        }
         // A test program accepted before it was held to what it prints with
         // the memory checker on.
         if was_green && self.job.stage.texts().stage.is_some() {

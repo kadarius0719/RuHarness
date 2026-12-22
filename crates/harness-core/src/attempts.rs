@@ -93,6 +93,16 @@ pub fn varies_note_by(r: &AttemptRecord) -> bool {
     r.seeded_from.is_some() && r.note_by.as_deref() == Some(NOTE_BY_VARIES)
 }
 
+/// The id of the try whose Rust is in place in `unit`'s crate, when one of
+/// its tries made it.
+pub fn made_what_is_in_place(ledger: &Ledger, unit: &crate::Unit) -> Option<String> {
+    let in_place = unit_crate_digest(ledger, unit).ok().flatten()?;
+    let records = load_unit_attempts(ledger, &unit.id).ok()?;
+    (records.into_iter())
+        .find(|r| r.promoted && r.candidate_digest == in_place)
+        .map(|r| r.id)
+}
+
 /// The repair of `record` asked for because a later check saw its result vary
 /// ([`varies_note_by`]), of the same C and test program and, as far as it was
 /// judged, by the same tools as `toolchain`: what was seen stays seen,

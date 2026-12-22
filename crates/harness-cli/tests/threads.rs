@@ -419,13 +419,17 @@ fn a_try_seen_to_vary_is_not_put_in_place_by_its_own_command() {
     let record: serde_json::Value = serde_json::from_str(&record).unwrap();
     let words = format!("{RUST_VARIES}1 of 20 runs did not match the C");
 
-    // As a check of the same files left it, then as the repair asked for
-    // because of one did.
+    // As a check of the same files left it, another one of whose checks
+    // failed before the one that varied; then as the repair asked for because
+    // of one did.
     let varied = attempt.join("varied.json");
     let kept = serde_json::json!({"turns": [{
         "response_hash": record["turns"][0]["response_hash"],
         "class": "oracle",
-        "evidence": format!("check `differential-driver` failed:\n| {words}\n"),
+        "evidence": format!(
+            "check `whole-program` failed:\n| timed out after 60s\n\
+             check `differential-driver` failed:\n| {words}\n"
+        ),
     }]});
     std::fs::write(&varied, kept.to_string()).unwrap();
     let repair = attempt.with_file_name("a-00000000000a");
@@ -452,10 +456,39 @@ fn a_try_seen_to_vary_is_not_put_in_place_by_its_own_command() {
             r.said
         );
     }
+    // Neither is left, as when that repair is dropped: the piece's own list
+    // of what was seen to vary refuses it, and so does a check of it once it
+    // is in place.
     std::fs::remove_file(repair.join("attempt.json")).unwrap();
     std::fs::remove_dir(&repair).unwrap();
+    let list = unit.join("rust-found-to-vary.jsonl");
+    let verdict = harness_core::Verdict::load(&attempt.join("attempt-verdict.json")).unwrap();
+    let line = serde_json::json!({
+        "files": harness_core::rust_varied::files_digest(LOGIC, FFI),
+        "inputs": verdict.inputs.judged_by(),
+        "check": "differential-driver",
+        "detail": words,
+        "on": "2026-12-22",
+    });
+    std::fs::write(&list, format!("{line}\n")).unwrap();
+    let r = harness(root, &promote);
+    assert!(
+        r.code != 0
+            && r.said.contains("1 of 20 runs did not match the C")
+            && r.said.contains("rolled back"),
+        "{}",
+        r.said
+    );
+    std::fs::remove_file(&list).unwrap();
     let r = harness(root, &promote);
     assert_eq!(r.code, 0, "{}", r.said);
+    std::fs::write(&list, format!("{line}\n")).unwrap();
+    let r = harness(root, &["verify", "u-work", "--target", "."]);
+    assert!(
+        r.code == 10 && r.said.contains("One steady check does not take that back"),
+        "{}",
+        r.said
+    );
 }
 
 /// A green check made on single runs is out of date by name, and one

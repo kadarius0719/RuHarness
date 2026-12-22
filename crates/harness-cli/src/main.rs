@@ -2371,12 +2371,24 @@ fn verify_outcome(
     // A result seen to vary is not taken back by a check that did not see
     // it: the same files stay red until one of them changes.
     let earlier = harness_core::Verdict::load(&ledger.verdict_latest_path(unit_id)).ok();
-    let mut held = (earlier.as_ref())
-        .filter(|_| verdict.green)
-        .and_then(|earlier| {
-            Some(verdict.clone().keeping_what_varied(earlier)).filter(|v| !v.green)
-        });
-    if held.is_some() {
+    let mut now = verdict.clone();
+    if let Some(krate) = unit.oracle_param_str("rust_crate") {
+        let dir = ledger.unit_dir(unit_id).join(krate);
+        let made_by = (!now.green)
+            .then(|| harness_core::attempts::made_what_is_in_place(ledger, unit))
+            .flatten();
+        now = harness_core::rust_varied::held_to_what_varied(
+            ledger,
+            unit_id,
+            &dir,
+            made_by.as_deref(),
+            now,
+        )?;
+    }
+    if let Some(earlier) = earlier.as_ref().filter(|_| now.green) {
+        now = now.keeping_what_varied(earlier);
+    }
+    if verdict.green && !now.green {
         out(format!(
             "verify: this time every run gave the same result, but an earlier check of these \
              same files found a result that is not the same on every run. One steady check does \
@@ -2384,15 +2396,16 @@ fn verify_outcome(
         ));
     }
     // What was found of the test program is held against it the same way,
-    // whatever verdict came in between.
+    // whatever verdict came in between. The list is told what the judge saw
+    // this time, not what an earlier check is quoted for above.
     let has_a_test_program = !harness_core::program::is_program_unit(unit);
     let mut seen_twice = false;
     if has_a_test_program {
         seen_twice =
             harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
-        if verdict.green && held.is_none() {
+        if now.green {
             if let Some(found) = known_of_the_test(ctx, ledger, plan_path, facts, unit, verdict)? {
-                held = Some(verdict.clone().held_to(&found));
+                now = now.held_to(&found);
                 out(format!(
                     "verify: this time every run gave the same result, but {unit_id}'s test \
                      program was found once not to print the same on every run with the C itself, \
@@ -2402,7 +2415,7 @@ fn verify_outcome(
             }
         }
     }
-    let verdict = held.as_ref().unwrap_or(verdict);
+    let verdict = &now;
     harness_core::not_judged::store_verdict(ledger, unit_id, verdict)?;
     harness_core::ledger::write_atomic(
         &ledger.verdict_md_path(unit_id),
