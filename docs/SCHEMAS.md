@@ -2059,7 +2059,11 @@ diffs after stdout's under `differential driver stderr, …`. Before any compari
 every occurrence of the run's own fresh `TMPDIR` path in either stream reads `$TMPDIR`
 (harness-injected per-run state, different for every compared run). Validation details
 (`determinism`, `opt-levels`) label the stream: none (stdout only, the pre-fix
-wording), ` on stderr`, or ` on stdout and stderr` (lens/first diff of stdout).
+wording), ` on stderr`, or ` on stdout and stderr` (lens/first diff of stdout). Since
+2026-12-22 they show the lines too, after the byte numbers: `the -O0 build prints something
+else than -O2 (lens 12 vs 12, first diff at byte 10) at line 2, after "x = 1": the -O0 build
+printed "y = 2", the -O2 build "y = 3" — undefined or unspecified behavior?`. A driver attempt
+recorded with the older words still replays: its question is said to have drifted.
 Migration note: before
 this, only stdout was compared — M4's `014_pow_subfunction` (reports on stderr)
 verified while wrong.

@@ -13,6 +13,7 @@
 
 use crate::checked_build;
 use crate::confine::{Confinement, DriverRun};
+use crate::diff_lines;
 use crate::exec::{RunFailure, RunOutput, Runner};
 use crate::left::{self, Left};
 use crate::own_headers::{InACopy, OwnHeader};
@@ -35,7 +36,7 @@ use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::ruled_out::{self, Standing};
 use harness_core::timings::{RunTimes, Stopwatch};
-use harness_core::verdict::Check;
+use harness_core::verdict::{Check, ANOTHER_RUN_PRINTS_OTHERWISE, O0_PRINTS_OTHERWISE};
 use harness_core::Unit;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -1500,12 +1501,12 @@ impl Ctx<'_> {
                         fail(
                             "opt-levels",
                             format!(
-                                "the -O0 build prints something else than -O2{stream} (lens {} \
-                                 vs {}, first diff at byte {}) — undefined or unspecified \
-                                 behavior?",
+                                "{O0_PRINTS_OTHERWISE}{stream} (lens {} vs {}, first diff at byte \
+                                 {}) {} — undefined or unspecified behavior?",
                                 a.len(),
                                 b.len(),
-                                first_diff(a, b)
+                                first_diff(a, b),
+                                diff_lines::words(a, b, O0_AND_O2)
                             ),
                         )
                     }
@@ -2439,6 +2440,12 @@ pub(crate) fn file_map_flag(from: &Path, to: &Path) -> Option<String> {
     (!from.contains('=') && !to.contains('=')).then(|| format!("-fmacro-prefix-map={from}={to}"))
 }
 
+/// The two builds the `opt-levels` check compares.
+const O0_AND_O2: diff_lines::Sides<'static> = diff_lines::Sides {
+    a: "the -O0 build",
+    b: "the -O2 build",
+};
+
 /// The `determinism` check over the collected runs.
 fn determinism_check(outputs: &[RunOutput]) -> Check {
     let Some(pinned) = outputs.first() else {
@@ -2451,16 +2458,23 @@ fn determinism_check(outputs: &[RunOutput]) -> Check {
         .find(|(_, o)| *o != pinned)
     {
         let (stream, a, b) = differing_stream(other, pinned);
+        let run = format!("run {}", i + 1);
         return fail(
             "determinism",
             format!(
-                "run {} printed something else than run 1{stream} (lens {} vs {}, first diff at \
-                 byte {}) — the output depends on addresses, uninitialized memory or other run \
-                 state",
-                i + 1,
+                "{run} {ANOTHER_RUN_PRINTS_OTHERWISE}{stream} (lens {} vs {}, first diff at byte \
+                 {}) {} — the output depends on addresses, uninitialized memory or other run state",
                 a.len(),
                 b.len(),
-                first_diff(a, b)
+                first_diff(a, b),
+                diff_lines::words(
+                    a,
+                    b,
+                    diff_lines::Sides {
+                        a: &run,
+                        b: "run 1"
+                    }
+                )
             ),
         );
     }
@@ -3048,6 +3062,14 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
             differs.detail.contains("first diff at byte 1"),
             "{}",
             differs.detail
+        );
+        // The lines themselves are shown, not only where they differ.
+        let lines = determinism_check(&outs(&[b"a\nx 1\n", b"a\nx 1\n", b"a\nx 2\n"]));
+        assert_eq!(
+            lines.detail,
+            "run 3 printed something else than run 1 (lens 6 vs 6, first diff at byte 4) at line \
+             2, after \"a\": run 3 printed \"x 2\", run 1 \"x 1\" — the output depends on \
+             addresses, uninitialized memory or other run state"
         );
         assert!(!determinism_check(&outs(&[b"", b"", b""])).passed);
         let big = vec![b'x'; MAX_DRIVER_OUTPUT + 1];

@@ -43,7 +43,7 @@ use harness_core::grants::DriverGrant;
 use harness_core::hash;
 use harness_core::ledger::Ledger;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
-use harness_core::verdict::{says_checked_differs, Check};
+use harness_core::verdict::{before_printed_lines, says_checked_differs, Check};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -1147,7 +1147,7 @@ fn classify(validation: &DriverValidation) -> &'static str {
         "driver-build" => "build",
         // Its words quote what the program printed, whatever that says.
         _ if says_checked_differs(&first.detail) => "oracle",
-        _ if first.detail.contains("timed out") => "crash-timeout",
+        _ if before_printed_lines(&first.detail).contains("timed out") => "crash-timeout",
         "driver-shape" | "symbols-called" => "check",
         _ => "oracle",
     }
@@ -3548,6 +3548,82 @@ return 0;\n}\n";
         let judge = FakeJudge::with(vec![weak(2), green()]);
         let verified = run_opts(&fx, &replay, &judge, 1, false, Some(&record.id)).unwrap();
         assert_eq!(verified.drifted, Some(vec![1]));
+    }
+
+    /// The check of the `-O0` build shows the lines since 2026-12-22. An
+    /// attempt recorded before holds byte numbers alone, and one whose lines
+    /// hold an address never quotes the same twice: its question is said to
+    /// have drifted, never the judge to have changed. Another check's words
+    /// that changed are still a changed judge.
+    #[test]
+    fn a_repair_recorded_without_the_printed_lines_still_verifies() {
+        const LINES: &str = " at line 1: the -O0 build printed \"x 1\", the -O2 build \"x 2\"";
+        let o0 = |lines: &str| {
+            format!(
+                "the -O0 build prints something else than -O2 (lens 4 vs 4, first diff at byte \
+                 2){lines} - undefined or unspecified behavior?"
+            )
+        };
+        let other = |n: u32| format!("no line was printed {n} times");
+        for (tag, check, recorded, now, verifies) in [
+            ("o0", "opt-levels", o0(""), o0(LINES), true),
+            ("o0-other", "sanitizers", other(1), other(2), false),
+        ] {
+            let fx = fixture(&format!("printed-lines-{tag}"));
+            let (provider, seen) = scripted("external", false, vec![good(), good()]);
+            let judge = FakeJudge::with(vec![failing_at(Some(check), &recorded), green()]);
+            let outcome = run_with(&fx, &provider, &judge, 1).unwrap();
+            let asked = seen.borrow().clone();
+            assert!(asked[1].user.contains(&recorded), "{}", asked[1].user);
+            for (request, response) in seen_pairs(&asked[0], &asked[1]) {
+                TraceAdapter::record(&fx.traces, &request, &response).unwrap();
+            }
+            let replay = resolved(
+                Box::new(TraceAdapter::new(&fx.traces, false)),
+                "replay",
+                false,
+            );
+            let judge = FakeJudge::with(vec![failing_at(Some(check), &now), green()]);
+            let id = outcome.record.id.as_str();
+            let verified = run_opts(&fx, &replay, &judge, 1, false, Some(id));
+            if verifies {
+                assert_eq!(verified.unwrap().drifted, Some(vec![1]));
+            } else {
+                let refused = verified.unwrap_err().to_string();
+                assert!(refused.contains("in its [EVIDENCE] only"), "{refused}");
+            }
+        }
+    }
+
+    /// A line the test program printed is its own text: whatever it says,
+    /// the program ran to its end. A run that did time out keeps its class.
+    #[test]
+    fn a_printed_line_is_never_read_as_a_time_out() {
+        for (check, detail, class) in [
+            (
+                "opt-levels",
+                "the -O0 build prints something else than -O2 (lens 12 vs 12, first diff at \
+                 byte 10) at line 1: the -O0 build printed \"timed out 1\", the -O2 build \
+                 \"timed out 2\" — undefined or unspecified behavior?",
+                "oracle",
+            ),
+            (
+                "determinism",
+                "run 2 printed something else than run 1 (lens 12 vs 12, first diff at byte 10) \
+                 at line 1: run 2 printed \"timed out 1\", run 1 \"timed out 2\"",
+                "oracle",
+            ),
+            (
+                "determinism",
+                "run 2 failed: timed out after 5s; 12 bytes of its output had arrived by then",
+                "crash-timeout",
+            ),
+        ] {
+            let v = failing_at(Some(check), detail);
+            assert_eq!(classify(&v), class, "{detail}");
+            let words = explanation(class, &v);
+            assert_eq!(words.contains("time limit"), class == "crash-timeout");
+        }
     }
 
     #[test]

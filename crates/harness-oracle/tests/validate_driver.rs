@@ -207,6 +207,55 @@ fn a_nondeterministic_driver_fails_determinism() {
     assert!(v.mutation.is_none());
 }
 
+/// A test program that prints otherwise at `-O0` is told on which line, with
+/// what each of the two builds printed there: a byte number alone tells
+/// nobody what to look for.
+#[test]
+fn a_driver_that_prints_otherwise_at_o0_is_shown_the_line() {
+    let tmp = TempDir::new("dv-o0-line");
+    let (target, unit) = score_target(tmp.path());
+    // The unit's own header gives another value without the optimizer.
+    let header = tmp.path().join("src/score/unit.h");
+    let declared = std::fs::read_to_string(&header).expect("the header");
+    write(
+        &header,
+        &format!(
+            "#ifdef __OPTIMIZE__\n#define UNIT_WAITS 2\n#else\n#define UNIT_WAITS 3\n#endif\n\
+             {declared}"
+        ),
+    );
+    let driver = "#include <stdio.h>\n#include \"unit.h\"\n\
+                  int main(void) {\n\
+                    printf(\"score %d\\n\", unit_score(3, 4));\n\
+                    printf(\"wait timed out: %d\\n\", unit_twice(UNIT_WAITS));\n\
+                    return 0;\n\
+                  }\n";
+    let path = tmp
+        .path()
+        .join("migration/units/u-score/driver-attempts/d-000000000000/candidate/driver.c");
+    write(&path, driver);
+    let v = validate_driver(&target, &unit, &path).expect("validation runs");
+    assert!(!v.green);
+    let check = v.checks.last().expect("a check");
+    assert_eq!(check.name, "opt-levels", "{}", describe(&v));
+    assert!(!check.passed);
+    assert!(
+        check
+            .detail
+            .starts_with("the -O0 build prints something else than -O2 (lens "),
+        "{}",
+        check.detail
+    );
+    assert!(
+        check.detail.contains(") at line 2, after \"score ")
+            && check.detail.contains(
+                "the -O0 build printed \"wait timed out: 7\", the -O2 build \"wait timed out: 5\""
+            ),
+        "{}",
+        check.detail
+    );
+}
+
 #[test]
 fn a_driver_that_skips_a_symbol_fails_symbols_called() {
     let driver = "#include <stdio.h>\n#include \"unit.h\"\n\

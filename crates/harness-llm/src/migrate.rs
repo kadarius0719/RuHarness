@@ -48,8 +48,8 @@ use harness_core::program as core_program;
 use harness_core::timings::RunTimes;
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::{
-    Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, MARKED_BY_THE_C_FAULT, SANITIZERS_RUST_CHECK,
-    SANITIZERS_RUST_FAULTS,
+    before_printed_lines, Check, Verdict, BOUNDARY_C_SIDE_LEAD_IN, MARKED_BY_THE_C_FAULT,
+    SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -3368,26 +3368,6 @@ fn classify(verdict: &Verdict) -> &'static str {
     }
 }
 
-/// A failed check's detail up to where the judge quotes what the program
-/// printed: since 2026-12-19 a compare shows the differing lines of both
-/// sides after `outputs differ (` or `stderr differs (`, and the
-/// memory-checker check shows the C's own after `prints differently with
-/// the memory checker on`. A printed line that happens to hold "timed out"
-/// or "run failed" is the program's text, not how a run ended, so
-/// [`classify`] reads only what comes before.
-fn before_printed_lines(detail: &str) -> &str {
-    let cut = [
-        "outputs differ (",
-        "stderr differs (",
-        "prints differently with the memory checker on",
-    ]
-    .iter()
-    .filter_map(|marker| detail.find(marker))
-    .min()
-    .unwrap_or(detail.len());
-    &detail[..cut]
-}
-
 /// The `[FAILURE CLASS]` explanation of a red verdict of class `class`,
 /// chosen from WHICH checks failed — the class alone would blame the
 /// candidate's behavior for a symbol-set mismatch (nothing ran) or for a
@@ -4825,10 +4805,6 @@ int add(int a, int b) { return a + b; }\n";
              built, not from the Rust",
         )]);
         assert_eq!(classify(&timed_out), "crash-timeout");
-        assert_eq!(
-            before_printed_lines("candidate run failed: `drv_rs` failed (exit 3)"),
-            "candidate run failed: `drv_rs` failed (exit 3)"
-        );
     }
 
     /// A failed `sanitizers-rust` check is evidence against the Rust, never

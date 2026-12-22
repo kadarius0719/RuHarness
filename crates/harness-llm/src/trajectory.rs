@@ -107,8 +107,8 @@ use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
 use harness_core::verdict::{
-    says_checked_differs, says_it_varies, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS,
-    TIMED_OUT_SOME_ENDS,
+    says_checked_differs, says_it_varies, says_test_prints_otherwise, says_test_varies,
+    TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS,
 };
 use std::path::{Path, PathBuf};
 
@@ -260,6 +260,18 @@ impl Varied {
 /// same on every run, as far as the evidence quotes them, with the check's
 /// name before them.
 fn varying_words(evidence: &str) -> Option<(&str, &str)> {
+    failed_check_that(evidence, says_it_varies)
+}
+
+/// Whether a failed check in `evidence` says that the test program printed
+/// otherwise on another run or in another build.
+fn prints_otherwise(evidence: &str) -> bool {
+    failed_check_that(evidence, says_test_prints_otherwise).is_some()
+}
+
+/// The first failed check in `evidence` whose detail, as far as it is
+/// quoted, answers `says`: its name and its words.
+fn failed_check_that(evidence: &str, says: fn(&str) -> bool) -> Option<(&str, &str)> {
     let mut lines = evidence.lines();
     while let Some(line) = lines.next() {
         let Some(name) = line
@@ -271,7 +283,7 @@ fn varying_words(evidence: &str) -> Option<(&str, &str)> {
         // Only the check's own first words: what follows may quote what a
         // program printed.
         let words = lines.next().and_then(|l| l.strip_prefix("| "));
-        if let Some(words) = words.filter(|w| says_it_varies(w)) {
+        if let Some(words) = words.filter(|w| says(w)) {
             return Some((name, words));
         }
     }
@@ -1930,7 +1942,15 @@ impl Run<'_> {
                             && state
 .failure
 .as_ref()
-.is_none_or(|f| varying_words(&f.evidence).is_none());
+.is_none_or(|f| varying_words(&f.evidence).is_none())
+                            // Nor are the lines of two runs, or two builds,
+                            // of a test program that prints otherwise: an
+                            // address is another one each time, and a record
+                            // from before 2026-12-22 has no lines at all.
+                            && !(state.failure.as_ref().is_some_and(|f| {
+                                prints_otherwise(&f.evidence)
+                            }) && evidence_range(&recorded_request.user)
+                                .is_some_and(|at| prints_otherwise(&recorded_request.user[at])));
                         self.drifted.borrow_mut().push((index, evidence_only));
                     }
                     (

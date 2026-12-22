@@ -125,6 +125,52 @@ pub fn says_only_cut_off(detail: &str) -> bool {
     }
 }
 
+/// What a failed `determinism` check's detail says after `run N ` when a
+/// later run of the test program printed otherwise. The lines the two runs
+/// printed follow.
+pub const ANOTHER_RUN_PRINTS_OTHERWISE: &str = "printed something else than run 1";
+
+/// How a failed `opt-levels` check's detail begins when the test program
+/// prints otherwise built at `-O0`. The lines the two builds printed follow.
+pub const O0_PRINTS_OTHERWISE: &str = "the -O0 build prints something else than -O2";
+
+/// A check's `detail` up to where it shows what the program printed: the
+/// compares show the differing lines of both sides after `outputs differ (`
+/// or `stderr differs (`, the memory-checker check shows the C's own after
+/// [`C_PRINTS_OTHERWISE_CHECKED`], and a test program's own check shows them
+/// after [`ANOTHER_RUN_PRINTS_OTHERWISE`] or [`O0_PRINTS_OTHERWISE`], or,
+/// where its runs do not agree ([`TEST_VARIES_LEAD_IN`]), after `The first
+/// difference: at line`. A printed line that happens to hold "timed out" or
+/// "run failed" is the program's text, not how a run ended: whoever asks how
+/// it ended reads only what comes before.
+pub fn before_printed_lines(detail: &str) -> &str {
+    let cut = [
+        "outputs differ (",
+        "stderr differs (",
+        C_PRINTS_OTHERWISE_CHECKED,
+        ANOTHER_RUN_PRINTS_OTHERWISE,
+        O0_PRINTS_OTHERWISE,
+        "The first difference: at line ",
+        "The first difference: on stderr, at line ",
+    ]
+    .iter()
+    .filter_map(|marker| detail.find(marker))
+    .min()
+    .unwrap_or(detail.len());
+    &detail[..cut]
+}
+
+/// Whether a check's `detail` says that the test program printed otherwise
+/// on another run or in another build of it, and shows the lines.
+pub fn says_test_prints_otherwise(detail: &str) -> bool {
+    detail.starts_with(O0_PRINTS_OTHERWISE)
+        || detail
+            .strip_prefix("run ")
+            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .and_then(|rest| rest.strip_prefix(' '))
+            .is_some_and(|rest| rest.starts_with(ANOTHER_RUN_PRINTS_OTHERWISE))
+}
+
 /// Whether a check's `detail` says a result that is not the same on every
 /// run of the same program.
 pub fn says_it_varies(detail: &str) -> bool {
@@ -552,5 +598,49 @@ mod varying_tests {
             "d1",
         );
         assert!(steady("r1", "d1").keeping_what_varied(&red).green);
+    }
+
+    /// What the program printed is cut off before anyone asks how a run
+    /// ended; a detail that shows no printed line is read whole.
+    #[test]
+    fn a_detail_is_read_up_to_the_lines_the_program_printed() {
+        let whole = "candidate run failed: `drv_rs` failed (exit 3)";
+        assert_eq!(before_printed_lines(whole), whole);
+        let lines = "at line 1: the one printed \"timed out\", the other \"run failed\"";
+        for detail in [
+            format!("{O0_PRINTS_OTHERWISE} (lens 9 vs 9) {lines}"),
+            format!("run 12 {ANOTHER_RUN_PRINTS_OTHERWISE} on stderr (lens 9 vs 9) {lines}"),
+            format!("{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: {lines}"),
+            format!("{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: on stderr, {lines}"),
+        ] {
+            let read = before_printed_lines(&detail);
+            assert!(
+                !read.contains("timed out") && !read.contains("run failed"),
+                "{read}"
+            );
+        }
+        // A run that did time out is still seen.
+        let ended = format!(
+            "{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: most runs exited 0, one \
+             run timed out (timed out after 5s)"
+        );
+        assert!(before_printed_lines(&ended).contains("timed out"));
+    }
+
+    #[test]
+    fn a_test_program_that_prints_otherwise_is_told_by_its_first_words() {
+        assert!(says_test_prints_otherwise(&format!(
+            "{O0_PRINTS_OTHERWISE} (lens 1 vs 1)"
+        )));
+        assert!(says_test_prints_otherwise(&format!(
+            "run 3 {ANOTHER_RUN_PRINTS_OTHERWISE} (lens 1 vs 1)"
+        )));
+        for other in [
+            "run 3 failed: timed out after 5s",
+            "the -O0 build failed: x.c:1: the -O0 build prints something else than -O2",
+            "run away: run 2 printed something else than run 1",
+        ] {
+            assert!(!says_test_prints_otherwise(other), "{other}");
+        }
     }
 }
