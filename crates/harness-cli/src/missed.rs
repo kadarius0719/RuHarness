@@ -12,6 +12,7 @@ use anyhow::{bail, Context, Result};
 use harness_core::driver::{DriverValidation, Survivor};
 use harness_core::ledger::Ledger;
 use harness_core::ruled_out::{self, Action, Ruling, Standing, KEY_CHARS};
+use harness_core::test_program::Otherwise;
 use harness_core::text::safe_line;
 use harness_core::{TargetContext, Unit};
 use std::collections::BTreeSet;
@@ -28,8 +29,8 @@ const SHORT_KEY: usize = 8;
 /// counts, whatever it describes.
 struct Newest {
     measure: DriverValidation,
-    /// It describes today's C and test program.
-    fresh: bool,
+    /// Why it does not describe today's inputs; `None` when it does.
+    otherwise: Option<Otherwise>,
 }
 
 impl Newest {
@@ -43,13 +44,13 @@ impl Newest {
             if now.describes(&measure) {
                 return Ok(Newest {
                     measure,
-                    fresh: true,
+                    otherwise: None,
                 });
             }
         }
         let measure = DriverValidation::load(&piece.ledger.driver_validation_path(&unit.id))?;
-        let fresh = now.describes(&measure);
-        Ok(Newest { measure, fresh })
+        let otherwise = now.otherwise(&measure);
+        Ok(Newest { measure, otherwise })
     }
 
     fn missed(&self) -> Vec<&Survivor> {
@@ -72,8 +73,8 @@ impl Newest {
 /// What the question for a stronger test program is asked with: the one
 /// `unit` has, whole, with its newest measure and the person's decisions.
 /// `None`, and the ordinary question, when the piece has none of the
-/// harness's, or its newest measure cannot be read, is of other C or another
-/// test program, stopped before any bug was planted, or missed none: the
+/// harness's, or its newest measure cannot be read, does not describe
+/// today's inputs, stopped before any bug was planted, or missed none: the
 /// lines said here tell which, and what would show more.
 pub(crate) fn in_use(
     ctx: &TargetContext,
@@ -101,11 +102,17 @@ pub(crate) fn in_use(
         }
         Err(e) => return Err(e),
     };
-    if !newest.fresh {
+    if let Some(otherwise) = &newest.otherwise {
         out(format!(
-            "gen-driver: the newest measure of {id}'s test program is of other C or another test \
-             program than today's, so the question cannot say what it missed; `{again}` first \
-             makes it say that"
+            "gen-driver: the newest measure of {id}'s test program does not count today ({}), so \
+             the question cannot say what it missed{}",
+            otherwise.why,
+            // Measuring the old one again would not bring its measure up to
+            // date: the new one asked for here does.
+            match otherwise.asks_for_a_new_one {
+                true => String::new(),
+                false => format!("; `{again}` first makes it say that"),
+            }
         ));
         return Ok(None);
     }
@@ -185,6 +192,7 @@ pub(crate) fn decisions_must_read(ledger: &Ledger, id: &str) -> Result<()> {
 struct Commands {
     missed: String,
     measure_again: String,
+    promote: String,
     rule_out: String,
     take_back: String,
 }
@@ -195,6 +203,7 @@ impl Commands {
         Commands {
             missed: hint("--missed"),
             measure_again: hint("--measure-again"),
+            promote: hint("--promote"),
             rule_out: hint("--rule-out <key> --because \"<why no test can see it>\""),
             take_back: hint("--take-back <key>"),
         }
@@ -230,14 +239,18 @@ fn missed_lines(
             stopped_words(&newest.measure)
         )),
     }
-    if !newest.fresh {
+    let anew = (newest.otherwise.as_ref()).is_some_and(|o| o.asks_for_a_new_one);
+    if let Some(otherwise) = &newest.otherwise {
         lines.push(format!(
-            "gen-driver: this measure is of other C or another test program than today's; `{}` \
-             measures today's",
-            commands.measure_again
+            "gen-driver: this measure does not count today: {}; {}",
+            otherwise.why,
+            match anew {
+                true => format!("`{}` asks for a new test program", commands.promote),
+                false => format!("`{}` measures today's", commands.measure_again),
+            }
         ));
     }
-    if !newest.changes_kept() {
+    if !newest.changes_kept() && !anew {
         lines.push(format!(
             "gen-driver: this measure was made before what each planted bug changed was kept, so \
              none can be ruled out yet; `{}` measures it again, with no model",
@@ -319,7 +332,12 @@ fn missed_lines(
             commands.measure_again
         ));
     }
-    lines.push(if !newest.fresh || !newest.changes_kept() {
+    lines.push(if anew {
+        format!(
+            "Next: `{}`: only a new test program brings this up to date.",
+            commands.promote
+        )
+    } else if newest.otherwise.is_some() || !newest.changes_kept() {
         format!(
             "Next: `{}`, then `{}`.",
             commands.measure_again, commands.missed
@@ -580,11 +598,15 @@ pub fn cmd_rule_out(
     let typed = key_typed(key, &commands)?;
     piece.must_be_planned_on_todays_c(unit)?;
     let newest = Newest::of(&piece, unit)?;
-    if !newest.fresh {
+    if let Some(otherwise) = &newest.otherwise {
         bail!(
-            "the newest measure of {unit_id}'s test program is of other C or another test \
-             program than today's, so no bug in it can be ruled out; `{}` measures today's",
-            commands.measure_again
+            "the newest measure of {unit_id}'s test program does not count today ({}), so no bug \
+             in it can be ruled out; {}",
+            otherwise.why,
+            match otherwise.asks_for_a_new_one {
+                true => format!("`{}` asks for a new test program", commands.promote),
+                false => format!("`{}` measures today's", commands.measure_again),
+            }
         );
     }
     if !newest.changes_kept() {
@@ -722,6 +744,7 @@ mod tests {
         Commands {
             missed: "MISSED".into(),
             measure_again: "AGAIN".into(),
+            promote: "PROMOTE".into(),
             rule_out: "RULE".into(),
             take_back: "BACK".into(),
         }

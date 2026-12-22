@@ -460,8 +460,10 @@ fn a_person_sees_every_missed_bug_and_rules_one_out() {
     let r = on_missed(&t, &["--missed"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(
-        r.stdout.contains("is of other C or another test program")
-            && r.stdout.contains("they count for nothing now (1):")
+        r.stdout.contains(
+            "this measure does not count today: it was checked on other C than the piece has now; \
+             `harness gen-driver"
+        ) && r.stdout.contains("they count for nothing now (1):")
             && !r.stdout.contains("not counted (1)"),
         "{}",
         r.stdout
@@ -531,8 +533,10 @@ fn the_question_for_a_stronger_test_program_shows_what_the_old_one_missed() {
     let r = ask();
     assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
     assert!(
-        r.stdout.contains("is of other C or another test program")
-            && r.stdout.contains("--measure-again"),
+        r.stdout.contains(
+            "does not count today (its check is of another test program than the one in place), so \
+             the question cannot say what it missed; `harness gen-driver"
+        ) && r.stdout.contains("--measure-again"),
         "{}\n{}",
         r.stdout,
         r.stderr

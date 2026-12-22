@@ -334,6 +334,12 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
     entries.retain(|t| t != harness_core::driver::SIGNALS_TOOLCHAIN_ENTRY);
     assert_eq!(entries.len() + 1, had);
     std::fs::write(&record, json.to_string()).unwrap();
+    // Its newest measure is that same check.
+    std::fs::write(
+        record.with_file_name("driver-measure.json"),
+        json.to_string(),
+    )
+    .unwrap();
     let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
     let r = harness(root, &["state", "status"]);
     assert!(
@@ -350,6 +356,18 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
             .matches("made before signals were compared")
             .count(),
         1,
+        "{}",
+        r.stdout
+    );
+    // The list of the bugs it missed says why too, and names what helps: a
+    // measure more would look at no signal either.
+    let r = harness(root, &["gen-driver", "u-save", "--missed"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        r.stdout.contains(
+            "gen-driver: this measure does not count today: made before signals were compared; \
+             `harness gen-driver u-save --promote"
+        ) && !r.stdout.contains("--measure-again"),
         "{}",
         r.stdout
     );

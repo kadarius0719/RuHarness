@@ -113,6 +113,43 @@ impl<'a, 'p> Now<'a, 'p> {
         }
     }
 
+    /// Why `record`, green or not, does not describe this; `None` when it
+    /// does ([`Now::describes`]). The one place that says so.
+    pub fn otherwise(&self, record: &DriverValidation) -> Option<Otherwise> {
+        // A measure more would be made by today's rules and look at no
+        // stream and no signal either: the test program itself has to ask
+        // for them.
+        let anew = |why: &str| {
+            Some(Otherwise {
+                why: why.to_string(),
+                asks_for_a_new_one: true,
+            })
+        };
+        if self.under.streams && !record.made_streams_in_memory() {
+            return anew(status::MADE_BEFORE_STREAMS);
+        }
+        // The person allowed the piece to handle signals after the check was
+        // made.
+        if self.under.signals && !record.looked_at_signals() {
+            return anew(status::MADE_BEFORE_SIGNALS);
+        }
+        let why = if record.inputs.unit_source != self.unit_source {
+            "it was checked on other C than the piece has now".to_string()
+        } else if record.inputs.driver != self.driver {
+            "its check is of another test program than the one in place".to_string()
+        } else {
+            match self.linked(&record.inputs.dependencies).as_deref() {
+                Some(linked) if linked == record.inputs.dependencies.as_slice() => return None,
+                Some(_) => linked_changed(&self.changed(&record.inputs.dependencies)),
+                None => "the pieces it is linked with cannot be worked out from the plan".into(),
+            }
+        };
+        Some(Otherwise {
+            why,
+            asks_for_a_new_one: false,
+        })
+    }
+
     /// Whether `record` was made on exactly this, green or not
     /// ([`DriverValidation::is_fresh`]).
     pub fn describes(&self, record: &DriverValidation) -> bool {
@@ -123,6 +160,15 @@ impl<'a, 'p> Now<'a, 'p> {
             self.under,
         )
     }
+}
+
+/// Why a record of a test program's check does not describe today's inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Otherwise {
+    /// In a few words, for after a colon.
+    pub why: String,
+    /// Only a new test program helps; else a measure of the one in place.
+    pub asks_for_a_new_one: bool,
 }
 
 /// What the recorded check of a unit's test program says today.
@@ -243,31 +289,14 @@ fn why_not(
             true,
         );
     }
-    if now.under.streams && !record.made_streams_in_memory() {
-        return of_other_inputs(status::MADE_BEFORE_STREAMS.into(), anew(), false);
-    }
-    // The person allowed the piece to handle signals after the check was
-    // made. A measure more would look at no signal either: the test program
-    // itself has to ask for them.
-    if now.under.signals && !record.looked_at_signals() {
-        return of_other_inputs(status::MADE_BEFORE_SIGNALS.into(), anew(), false);
-    }
-    let changed = if record.inputs.unit_source != now.unit_source {
-        Some("it was checked on other C than the piece has now".to_string())
-    } else if record.inputs.driver != now.driver {
-        Some("its check is of another test program than the one in place".to_string())
-    } else {
-        match now.linked(&record.inputs.dependencies).as_deref() {
-            Some(linked) if linked == record.inputs.dependencies.as_slice() => None,
-            Some(_) => Some(linked_changed(&now.changed(&record.inputs.dependencies))),
-            None => Some("the pieces it is linked with cannot be worked out from the plan".into()),
-        }
-    };
     let of_today = |v: &DriverValidation| now.describes(v);
-    if let Some(why) = changed {
+    if let Some(otherwise) = now.otherwise(record) {
+        if otherwise.asks_for_a_new_one {
+            return of_other_inputs(otherwise.why, anew(), false);
+        }
         let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
         return of_other_inputs(
-            why,
+            otherwise.why,
             crate::ruled_out::way_out(&cmd, not_passed_since),
             not_passed_since,
         );
@@ -431,6 +460,20 @@ mod tests {
         let mut looked = good.clone();
         (looked.inputs.toolchain).push(crate::driver::SIGNALS_TOOLCHAIN_ENTRY.into());
         assert_eq!(why(&after, Some(&looked)), None);
+        // Who asks of a record alone hears the same reason, and that a
+        // measure more would not help.
+        let streams = Now {
+            under: grants::CheckedUnder {
+                streams: true,
+                ..grants::CheckedUnder::default()
+            },
+            unit_source: "blake3:other".into(),
+            ..now.clone()
+        };
+        let said = streams.otherwise(&good).expect("does not describe it");
+        assert_eq!(said.why, "made before test programs could make streams");
+        assert!(said.asks_for_a_new_one);
+        assert_eq!(now.otherwise(&good), None);
         // The other way counts: a yes taken back asks nothing of the check.
         assert_eq!(why(&now, Some(&looked)), None);
         // Measured on today's inputs and red: a measure more helps nothing.
