@@ -671,7 +671,7 @@ fn case_ledgers(suite: &Path) -> Vec<PathBuf> {
 }
 
 /// [`case_ledgers`], and the first folder on the way that could not be
-/// listed.
+/// listed, whole or one thing in it.
 fn all_case_ledgers(suite: &Path) -> (Vec<PathBuf>, Option<Error>) {
     fn walk(dir: &Path, depth: usize, out: &mut (Vec<PathBuf>, Option<Error>)) {
         if has_ledger(dir) {
@@ -681,18 +681,22 @@ fn all_case_ledgers(suite: &Path) -> (Vec<PathBuf>, Option<Error>) {
         if depth == 0 {
             return;
         }
-        let entries = match std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(e) => {
-                out.1.get_or_insert(Error::io(dir, e));
-                return;
-            }
+        let mut dirs = Vec::new();
+        let mut failed = |e| {
+            out.1.get_or_insert(Error::io(dir, e));
         };
-        let mut dirs: Vec<PathBuf> = entries
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|e| e.path())
-            .collect();
+        match std::fs::read_dir(dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry.and_then(|e| Ok((e.file_type()?.is_dir(), e.path()))) {
+                        Ok((true, path)) => dirs.push(path),
+                        Ok(_) => {}
+                        Err(e) => failed(e),
+                    }
+                }
+            }
+            Err(e) => failed(e),
+        }
         dirs.sort();
         for d in dirs {
             walk(&d, depth - 1, out);
@@ -875,9 +879,26 @@ fn upsert(
 ) -> Result<(), Error> {
     // What came with one the person adopts: every verdict there is now is
     // shown as made elsewhere until `verify` runs it here.
-    let (adopted_ms, came_with) = match how {
-        How::Adopted => (Some(now_ms()), Some(came_with(root, scope)?)),
-        How::Created => (None, None),
+    let came = match how {
+        How::Adopted => Some(came_with(root, scope)?),
+        How::Created => None,
+    };
+    listed_as(file, root, token, scope, came);
+    Ok(())
+}
+
+/// List `root`, in the place of what was listed of it: adopted, with what
+/// `came_with` it, or made here.
+fn listed_as(
+    file: &mut AdoptedFile,
+    root: &Path,
+    token: String,
+    scope: Scope,
+    came_with: Option<BTreeMap<String, String>>,
+) {
+    let (how, adopted_ms) = match came_with {
+        Some(_) => (How::Adopted, Some(now_ms())),
+        None => (How::Created, None),
     };
     file.roots.retain(|e| e.path != root);
     file.roots.push(Entry {
@@ -894,7 +915,6 @@ fn upsert(
         came_with,
     });
     file.roots.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(())
 }
 
 // ---------- the person's yeses ----------
@@ -1254,6 +1274,19 @@ fn name_of(base: &Path, root: &Path, path: &Path) -> Option<String> {
     Some(spelt.strip_prefix(base).ok()?.to_str()?.to_string())
 }
 
+/// The first folder on the way from `root` to the file at `path` that is a
+/// link: what is checked behind one always reads as made elsewhere
+/// ([`made_before_adoption`]), for it is not only this project's.
+pub fn linked_folder(root: &Path, path: &Path) -> Option<PathBuf> {
+    let folders = path.parent()?.strip_prefix(root).ok()?;
+    let mut at = root.to_path_buf();
+    folders.components().find_map(|part| {
+        at.push(part);
+        let linked = std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_symlink());
+        linked.then(|| at.clone())
+    })
+}
+
 /// The entry of the root that covers `root` (the project itself, or a
 /// benchmark suite above it), listed with the token it holds.
 fn covering<'a>(file: &'a AdoptedFile, root: &Path) -> Option<&'a Entry> {
@@ -1447,6 +1480,8 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
                 });
             }
         }
+        // Before anything is deleted: a folder that cannot be read ends it.
+        let came = came_with(&root, scope)?;
         if delete {
             for ledger_root in &ledgers {
                 adoption
@@ -1455,7 +1490,7 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
             }
         }
         let token = token_for(&root, scope)?;
-        upsert(file, &root, token, scope, How::Adopted)?;
+        listed_as(file, &root, token, scope, Some(came));
         adoption.newly = true;
         adoption.asks_again = ledgers
             .iter()
@@ -2302,6 +2337,8 @@ mod tests {
             made_here(&root, &of(unit)).unwrap();
         }
         assert_eq!(read_as_ours(), ["u1", "u3"], "u2 is a linked folder's");
+        let linked = ["u1", "u2", "u3"].map(|u| linked_folder(&root, &of(u)));
+        assert_eq!(linked, [None, Some(units.join("u2")), None]);
         // The linked folder made a real one: its verdict came with it.
         std::fs::remove_file(units.join("u2")).unwrap();
         std::fs::create_dir(units.join("u2")).unwrap();
@@ -2338,6 +2375,30 @@ mod tests {
             "{:?}",
             done.deleted
         );
+    }
+
+    /// A folder that cannot be read ends the adoption before anything of it is
+    /// deleted, and it is not adopted.
+    #[test]
+    fn what_cannot_be_listed_stops_an_adoption_before_it_deletes() {
+        use std::os::unix::fs::PermissionsExt;
+        testing::adoption_file();
+        let root = tmp("unreadable-first");
+        shipped(&root);
+        let tool = root.join("migration/tools/t-a");
+        std::fs::create_dir_all(tool.join("units")).unwrap();
+        std::fs::write(tool.join("harness.toml"), "schema_version = 2\n").unwrap();
+        let mode = |mode: u32| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(tool.join("units"), mode).unwrap();
+        };
+        mode(0o000);
+        let refused = adopt(&root);
+        mode(0o755);
+        assert!(refused.unwrap_err().to_string().contains("units"));
+        assert!(root.join("migration/build").exists(), "nothing deleted");
+        assert!(check(&root).is_err(), "not adopted");
+        assert!(!adopt(&root).unwrap().deleted.is_empty());
     }
 
     /// Test processes racing on one fixture agree on one token.

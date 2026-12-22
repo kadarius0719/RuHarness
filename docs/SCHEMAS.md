@@ -4171,7 +4171,8 @@ the root, a fresh token and the time. It says, each only when it is true, "adopt
 build folder(s) made elsewhere; the harness builds what it needs again here" and "adopt: M
 verified unit(s) came with it, marked "made elsewhere" until you run `harness verify
 --made-elsewhere` here (`harness state status` lists them)" (both commands spelled with `--tool` when one is
-given). On a root already listed with its token it deletes nothing. `--adopt` is never carried
+given). What came with it is listed before anything is deleted: a folder of it that cannot be read
+is an error, and nothing was deleted then. On a root already listed with its token it deletes nothing. `--adopt` is never carried
 into a resume command. The cockpit asks the same question in a dialog before it takes the
 terminal (only a typed `y` adopts; declining names the way back: start the cockpit again).
 
@@ -4199,7 +4200,9 @@ one of a project that is neither listed nor being made by this very command, and
 adoption file cannot be read. A link is replaced by the file when `verify` stores a verdict in its
 place, and is made here then. A verdict under a linked piece folder (or a linked `units/`, `tools/`
 or `migration/`) stays made elsewhere whoever stored it, for that folder is not only this project's:
-put the folder itself in the place of the link, and check the piece again. Only an adoption an
+put the folder itself in the place of the link, and check the piece again. `state status` and
+`verify --made-elsewhere` say so in one line that names the folder, and `state status` does not count such a piece
+among those `verify --made-elsewhere` would settle. Only an adoption an
 earlier harness recorded without a list goes by the files' times, until the next change of the
 adoption file (any verdict stored here makes one) lists what they say then: made here is what was
 written after `adopted_ms`; a time still to come, one that cannot be read, and an adoption that

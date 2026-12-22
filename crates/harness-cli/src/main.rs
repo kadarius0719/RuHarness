@@ -2177,6 +2177,10 @@ fn cmd_verify_made_elsewhere(target: TargetArg, allow_unsandboxed: bool) -> Resu
     if n > not_judged.len() {
         out(made_elsewhere_summary(&ctx, n - not_judged.len(), &failed));
     }
+    let ledger = Ledger::of(&ctx);
+    for line in (picked.iter()).filter_map(|unit| linked_folder_line(&ctx, &ledger, unit)) {
+        out(format!("verify: {line}"));
+    }
     behind::say_not_judged(&ctx, &not_judged);
     Ok(exit)
 }
@@ -2615,6 +2619,7 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         &harness_core::features::FeatureSnapshot::load(&ctx),
     );
     let mut elsewhere: Vec<String> = Vec::new();
+    let mut linked: Vec<String> = Vec::new();
     let mut no_test: Vec<String> = Vec::new();
     let mut one_run: Vec<String> = Vec::new();
     let mut switches_changed: Vec<String> = Vec::new();
@@ -2641,7 +2646,10 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
             out(format!("status:   {line}"));
         }
         if r.made_elsewhere {
-            elsewhere.push(r.id.clone());
+            match linked_folder_line(&ctx, &ledger, &r.id) {
+                Some(line) => linked.push(format!("status: {line}")),
+                None => elsewhere.push(r.id.clone()),
+            }
         }
         if r.no_test_possible {
             no_test.push(r.id.clone());
@@ -2658,6 +2666,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         });
     }
     if let Some(line) = made_elsewhere_line(&ctx, &elsewhere) {
+        out(line);
+    }
+    for line in linked {
         out(line);
     }
     if let Some(line) = one_run_line(&ctx, &one_run) {
@@ -2687,6 +2698,19 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         out(format!("status: {line}"));
     }
     Ok(0)
+}
+
+/// Of a piece whose verdict is behind a linked folder, that no check of it
+/// here will read as made here, and the way out.
+fn linked_folder_line(ctx: &TargetContext, ledger: &Ledger, unit: &str) -> Option<String> {
+    let verdict = ledger.verdict_latest_path(unit);
+    let folder = harness_core::adopt::linked_folder(&ctx.root, &verdict)?;
+    let folder = folder.strip_prefix(&ctx.root).unwrap_or(&folder);
+    Some(format!(
+        "{} is a link, so every check of {unit} reads as made elsewhere: put the folder itself \
+         there",
+        harness_core::text::safe_line(&folder.display().to_string())
+    ))
 }
 
 /// The line under the units when some verdicts were made elsewhere (written

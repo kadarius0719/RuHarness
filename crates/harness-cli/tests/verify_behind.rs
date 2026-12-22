@@ -585,6 +585,35 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
         .filter_map(|e| e["unit"].as_str())
         .collect();
     assert_eq!(verdicts, ["u001-katajainen", "u-util"], "{}", r.stdout);
+
+    // A piece whose folder is a link reads as made elsewhere whatever is
+    // checked: that is said, and not to run the same again.
+    let copy = copy.with_file_name(format!("verify-elsewhere-linked-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&copy);
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_tree(&t, &copy);
+    let c = copy.canonicalize().unwrap();
+    let units = c.join("migration/units");
+    std::fs::rename(units.join("u-util"), c.join("kept-u-util")).unwrap();
+    std::os::unix::fs::symlink("../../kept-u-util", units.join("u-util")).unwrap();
+    let target = c.to_str().unwrap();
+    let why = "migration/units/u-util is a link, so every check of u-util reads as made \
+               elsewhere: put the folder itself there\n";
+    let r = harness(&["state", "status", "--target", target, "--adopt"]);
+    assert!(
+        r.stdout.contains(&format!("status: {why}"))
+            && r.stdout
+                .contains("status: 1 verdict (u001-katajainen) was made elsewhere"),
+        "{}",
+        r.stdout
+    );
+    let r = harness(&["verify", "--made-elsewhere", "--target", target]);
+    assert!(
+        r.stdout.ends_with(&format!("verify: {why}")),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
 }
 
 /// With NO features file: a piece in Rust whose check is out of date only
