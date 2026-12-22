@@ -101,7 +101,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 12. 2026-11-28. After Scan and "Refresh the plan" the status line lacks the command's own change
     line; `plan`'s last line can name a blocked piece; a piece says "waiting for your answer" while
     the chat's answer sits in the review dialog.
-13. 2026-11-27. Unverified: a fault in lz4's own C (`LZ4F_compressBegin` after a failed allocation).
+13. 2026-11-27. lz4's own C may have a fault (`LZ4F_compressBegin`, failed allocation): check, report.
 14. 2026-12-16. Answering a hand-off's second turn judges the first answer again: one that timed out
     costs its 120 seconds on every resume.
 15. 2026-12-16. A trial change that reads past an array is caught on one run and not on the next
