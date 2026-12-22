@@ -344,13 +344,14 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     let r = harness(root, &["verify", "u-main"]);
     assert_eq!(r.code, 1, "{}", r.all());
     assert!(
-        r.stderr
-            .contains("the plan says this was allowed, but nobody said yes on this computer"),
+        r.stderr.contains(
+            "the plan says this was allowed, but no yes of yours is recorded on this computer"
+        ),
         "{}",
         r.stderr
     );
     assert!(
-        status_line(root).contains("nobody said yes on this computer"),
+        status_line(root).contains("no yes of yours is recorded on this computer"),
         "{}",
         status_line(root)
     );
@@ -362,7 +363,7 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
 }
 
 /// A project whose plan came with a yes: adopting it names the piece, the
-/// plan, `migrate` and the card say that nobody said yes here, and the yes
+/// plan, `migrate` and the card say that no yes is recorded here, and the yes
 /// said here moves it on.
 #[test]
 fn a_yes_that_came_with_the_project_is_asked_again() {
@@ -387,7 +388,7 @@ fn a_yes_that_came_with_the_project_is_asked_again() {
     assert_eq!(r.code, 1, "{}", r.all());
     assert!(r.stderr.contains("`--adopt`"), "{}", r.stderr);
 
-    let said = "the plan says this was allowed, but nobody said yes on this computer";
+    let said = "the plan says this was allowed, but no yes of yours is recorded on this computer";
     let r = harness(root, &["state", "status", "--adopt"]);
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(
@@ -451,4 +452,126 @@ fn without_a_scenario_that_sets_it_a_variable_is_not_compared() {
         "{}",
         status_line(root)
     );
+
+    // The yes taken back, and the crate not the accepted one (the piece put
+    // back to work): it holds the harness's module with no yes for it, so
+    // it is refused in the yes's own words, and nothing is written.
+    let r = harness(root, &["allow", "u-main", "environment", "--take-back"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let ledger = harness_core::ledger::Ledger::new(root);
+    harness_core::plan::set_status(
+        &ledger.plan_path(),
+        "u-main",
+        harness_core::UnitStatus::InProgress,
+    )
+    .unwrap();
+    let crate_as = main_crate(root);
+    let r = harness(root, &["verify", "u-main"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(
+            "u-main's program was not built: its Rust may do what its C does (getenv: it reads \
+             the program's environment) through src/sys.rs, and you have not allowed it. \
+             `harness allow u-main environment"
+        ),
+        "{}",
+        r.stderr
+    );
+    assert!(main_crate(root) == crate_as, "a refusal wrote the crate");
+}
+
+/// The files of `u-main`'s accepted crate the judge reads, byte for byte.
+fn main_crate(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let dir = root.join("migration/units/u-main/u_main_rs");
+    [
+        "Cargo.toml",
+        "src/main.rs",
+        "src/logic.rs",
+        "src/ffi.rs",
+        "src/sys.rs",
+    ]
+    .map(|rel| (rel.to_string(), std::fs::read(dir.join(rel)).unwrap()))
+    .to_vec()
+}
+
+/// The `status:` line of `u-main`: its state, and whether its check stands.
+fn state_of(root: &Path) -> String {
+    let r = harness(root, &["state", "status"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    r.stdout
+        .lines()
+        .find(|l| l.starts_with("status: u-main ["))
+        .unwrap_or_else(|| panic!("{}", r.stdout))
+        .to_string()
+}
+
+/// The whole program is built and compared with the accepted Rust of the
+/// piece holding `main`, whatever is allowed now, and nothing of that Rust
+/// is written again.
+fn the_whole_program_still_runs(root: &Path, out: &Path, crate_as: &[(String, Vec<u8>)]) {
+    let stood = state_of(root);
+    let r = harness(root, &["build", "--to", out.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("(all 3 pieces in Rust)"), "{}", r.stdout);
+    assert!(main_crate(root) == crate_as, "build wrote the crate again");
+    let r = harness(root, &["inputs", "check", "--max-inputs", "2"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("agree on every one"), "{}", r.stdout);
+    assert!(
+        main_crate(root) == crate_as,
+        "inputs check wrote the crate again"
+    );
+    assert_eq!(state_of(root), stood);
+}
+
+/// The yes of the piece holding `main` gone after its Rust was accepted, by
+/// the person taking it back or by the project coming from elsewhere: its
+/// Rust stays in use, so the whole program still builds and is compared,
+/// and its files stay byte for byte what was accepted.
+#[test]
+fn the_program_still_builds_when_the_yes_of_its_start_is_gone() {
+    let tmp = TempDir::new("cli-allow-main-gone");
+    let out = TempDir::new("cli-allow-main-gone-out");
+    let root = tmp.path();
+    lay_out(root);
+    common::write(&root.join("migration/features/features.toml"), FEATURES);
+    // Built once, so the other two pieces' crates hold the `Cargo.lock` a
+    // piece the judge checked has: it counts as part of their Rust.
+    let first = out.path().join("first");
+    let r = harness(root, &["build", "--to", first.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let r = migrate(root);
+    assert_eq!(r.code, 1, "{}", r.all());
+    let (key, _) = question(root);
+    answer(root, &key, &answer_text(true));
+    let r = migrate(root);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let accepted = main_crate(root);
+    let current = state_of(root);
+    assert!(current.contains("verified"), "{current}");
+    the_whole_program_still_runs(root, &out.path().join("allowed"), &accepted);
+
+    let r = harness(root, &["allow", "u-main", "environment", "--take-back"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    the_whole_program_still_runs(root, &out.path().join("taken-back"), &accepted);
+    assert_eq!(state_of(root), current, "its check still stands");
+
+    // The same project as another computer's: its plan says yes, nobody
+    // said it here.
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    common::write(
+        &root.join("migration").join(harness_core::adopt::TOKEN_FILE),
+        &"0".repeat(32),
+    );
+    let r = harness(root, &["state", "status", "--adopt"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        status_line(root).contains("no yes of yours is recorded on this computer"),
+        "{}",
+        status_line(root)
+    );
+    the_whole_program_still_runs(root, &out.path().join("adopted"), &accepted);
 }

@@ -178,6 +178,20 @@ pub(crate) fn prepare_crate(
             )));
         }
     }
+    // The module over C's library (`src/sys.rs`), where the person allowed
+    // the piece something of it. An accepted crate that holds it keeps it,
+    // as the export does: its Rust is in use whatever is allowed today, and
+    // nothing of it is written again for lack of a yes. Any other crate that
+    // holds it without one is refused here, before anything is written.
+    let allowed = !harness_core::grants::program_library_calls(facts, unit).is_empty();
+    let holds = core_program::has_sys_module(&crate_dir);
+    let accepted = harness_core::deps::accepted_crate(&ledger, unit)
+        .and_then(|dir| dir.canonicalize().ok())
+        .is_some_and(|dir| dir == crate_dir && !in_a_try(crate_name));
+    if holds && !allowed && !accepted {
+        return Err(refused(without_the_yes(target, facts, unit)));
+    }
+    let sys = allowed || holds;
     // Every piece's crate is compiled by this cargo run: each is held to
     // the rule every piece's crate is held to before any cargo run.
     let mut pieces = core_program::pieces(&ledger, plan, unit)?;
@@ -210,14 +224,7 @@ pub(crate) fn prepare_crate(
         .filter(|planned| Path::new(planned).components().count() == 1)
         .unwrap_or(crate_name);
     let manifest = core_program::manifest_text(&crate_dir, package, &name, &pieces)?;
-    // The module over C's library, where the person allowed the piece
-    // something of it: without a yes that still holds it is not admitted.
-    let sys = !harness_core::grants::program_library_calls(facts, unit).is_empty();
-    let root_rs = core_program::root_text(
-        &pieces,
-        sys && core_program::has_sys_module(&crate_dir),
-        tables.is_some(),
-    )?;
+    let root_rs = core_program::root_text(&pieces, holds, tables.is_some())?;
     core_program::write_harness_files(
         &unit.id,
         &crate_dir,
@@ -232,6 +239,43 @@ pub(crate) fn prepare_crate(
         target_dir,
         name,
     })
+}
+
+/// Whether the plan's or a judge's `rust_crate` names a try's candidate
+/// (`attempts/<id>/candidate`), not the piece's own crate.
+fn in_a_try(rust_crate: &str) -> bool {
+    Path::new(rust_crate).components().count() != 1
+}
+
+/// The refusal of a program crate that holds the harness's module over C's
+/// library with no yes for it: what it waits for, and the command.
+fn without_the_yes(target: &TargetContext, facts: &Facts, unit: &Unit) -> String {
+    use harness_core::allowed::{self, Standing};
+    let id = &unit.id;
+    let sys = core_program::SYS_PATH;
+    match allowed::waiting(facts, unit).first() {
+        Some((p, names)) => {
+            let why = match allowed::standing(unit, *p) {
+                Standing::SaidElsewhere => allowed::SAID_ELSEWHERE_WORDS,
+                _ => "you have not allowed it",
+            };
+            format!(
+                "{id}'s program was not built: its Rust may do what its C does ({}: it {}) \
+                 through {sys}, and {why}. `{}` shows what that means",
+                names.join(", "),
+                p.does(),
+                harness_core::runtime_view::command_line(
+                    &format!("allow {id} {}", p.word()),
+                    target.tool.as_deref()
+                )
+            )
+        }
+        None => format!(
+            "{id}'s program was not built: its crate holds {sys}, the harness's functions for \
+             what you allow a piece, and its C does nothing now that needs them. Take that file \
+             out of the crate"
+        ),
+    }
 }
 
 /// The harness's `src/tables.rs` for `unit`, or `None`: the tables the

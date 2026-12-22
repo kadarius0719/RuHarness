@@ -12,7 +12,7 @@
 
 use crate::{hint, lock_ledger, model_hint, out, TargetArg};
 use anyhow::{bail, Result};
-use harness_core::allowed::{self, Permission, Standing, PERMISSIONS};
+use harness_core::allowed::{self, Permission, Recorded, Standing, TestProgram, PERMISSIONS};
 use harness_core::ledger::Ledger;
 use harness_core::text::safe_line;
 use harness_core::{adopt, plan, Facts, Plan, TargetContext, Unit, Verdict};
@@ -152,6 +152,16 @@ fn next(ctx: &TargetContext, ledger: &Ledger, unit: &Unit, p: Permission) -> Str
             ),
         };
     }
+    if let TestProgram::ByHand { path, looks } = TestProgram::of(&ctx.root, ledger, unit) {
+        let check = hint(ctx, &format!("verify {id}"));
+        return match looks || p != Permission::Signals {
+            true => format!("next: `{check}`"),
+            false => format!(
+                "next: its test program, {path}, was written by hand: {}, then run `{check}`",
+                allowed::HAND_WRITTEN_MUST
+            ),
+        };
+    }
     let checked =
         harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(id)).ok();
     // One that is replaced is said to be: it never is without `--promote`.
@@ -181,55 +191,22 @@ fn next(ctx: &TargetContext, ledger: &Ledger, unit: &Unit, p: Permission) -> Str
     }
 }
 
-/// Refuse to judge a piece whose Rust does something that needs the person's
-/// yes and has none on this computer, before anything is run: the verdict
-/// and the piece's status stay what they are. The judge itself refuses such
-/// Rust too (`capabilities`), and that red would take a piece that works out
-/// of the program.
-pub(crate) fn before_verify(
+/// Why `harness verify` does not check `unit` now, with the way out
+/// ([`allowed::stops_a_check`]); `None` when it does.
+pub(crate) fn stops_a_check(
     ctx: &TargetContext,
     ledger: &Ledger,
     facts: &Facts,
     unit: &Unit,
-) -> Result<()> {
-    let id = &unit.id;
-    let stays = if allowed::in_rust(unit) {
-        ", and its Rust stays in use"
-    } else {
-        ""
-    };
-    let crate_dir = (unit.oracle_param_str("rust_crate"))
-        .map(|name| ledger.unit_dir(id).join(name))
-        .filter(|dir| dir.is_dir());
-    let uses = crate_dir
-        .map(|dir| harness_core::worth_knowing::needs_a_yes(&dir))
-        .unwrap_or_default();
-    for (p, names) in allowed::waiting(facts, unit) {
-        if !uses.contains(&p) {
-            continue;
-        }
-        let why = match allowed::standing(unit, p) {
-            Standing::SaidElsewhere => allowed::SAID_ELSEWHERE_WORDS,
-            _ => "you have not allowed it",
-        };
-        bail!(
-            "{id} was not checked{stays}: its Rust {}, as its C does ({}), and {why}. `{}` shows \
-             what that means and what the checks see of it",
-            p.does(),
-            names.join(", "),
-            hint(ctx, &format!("allow {id} {}", p.word()))
-        );
-    }
-    let old = harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(id))
-        .is_ok_and(|v| !v.looked_at_signals());
-    if old && harness_core::grants::CheckedUnder::of(facts, unit).signals {
-        bail!(
-            "{id} was not checked{stays}: its test program was made before you allowed it to \
-             handle signals, and looks at none of them. Make it again first: `{}`",
-            model_hint(ctx, &format!("gen-driver {id} --promote"))
-        );
-    }
-    Ok(())
+) -> Option<String> {
+    allowed::stops_a_check(
+        &ctx.root,
+        ledger,
+        facts,
+        unit,
+        |c| hint(ctx, c),
+        |c| model_hint(ctx, c),
+    )
 }
 
 /// What `harness project accept` says of a tool whose compiled files `files`
@@ -327,7 +304,8 @@ pub(crate) fn waiting_lines(
                 && harness_core::grants::cannot_move_refusal(facts, unit).is_some()
         })
         .flat_map(|unit| {
-            allowed::status_lines(facts, unit, None, |c| hint(ctx, c))
+            let recorded = Recorded::of(&ctx.root, &Ledger::of(ctx), unit, None);
+            allowed::status_lines(facts, unit, &recorded, |c| hint(ctx, c))
                 .into_iter()
                 .map(|line| format!("{}: {line}", unit.id))
         })
@@ -344,7 +322,8 @@ fn list(
     let ledger = Ledger::of(ctx);
     for unit in &plan_doc.units {
         let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
-        for line in allowed::status_lines(facts, unit, verdict.as_ref(), |c| hint(ctx, c)) {
+        let recorded = Recorded::of(&ctx.root, &ledger, unit, verdict.as_ref());
+        for line in allowed::status_lines(facts, unit, &recorded, |c| hint(ctx, c)) {
             any = true;
             out(format!("allow: {}: {line}", unit.id));
         }

@@ -205,12 +205,17 @@ pub struct AsksAgain {
 }
 
 impl AsksAgain {
-    /// What the plan says, in words, with no command: "u-fileio: the plan
-    /// says this was allowed, but nobody said yes on this computer: its C
-    /// says what happens when a signal arrives, or raises one".
+    /// What the plan says, in words, with no command: "u-fileio: no test
+    /// ever sends a signal; the plan says this was allowed, but no yes of
+    /// yours is recorded on this computer: its C says what happens when a
+    /// signal arrives, or raises one".
     pub fn words(&self) -> String {
+        let unseen = match self.permission {
+            crate::allowed::Permission::Environment => "",
+            crate::allowed::Permission::Signals => "no test ever sends a signal; ",
+        };
         format!(
-            "{}: {}: its C {}",
+            "{}: {unseen}{}: its C {}",
             self.piece,
             crate::allowed::SAID_ELSEWHERE_WORDS,
             self.permission.does()
@@ -934,7 +939,9 @@ fn yeses_in_plans(root: &Path, case: bool) -> Vec<AsksAgain> {
             continue;
         };
         let tool = plan_place(&path).and_then(|(_, tool)| tool);
-        for unit in &plan.units {
+        // Not of a piece set aside: nothing is asked of it while it is.
+        let asked = |u: &&crate::Unit| u.status != crate::UnitStatus::Blocked;
+        for unit in plan.units.iter().filter(asked) {
             let said = unit.allowed.iter();
             out.extend(
                 said.filter_map(|w| crate::allowed::Permission::from_word(w))
@@ -2023,7 +2030,7 @@ mod tests {
         let said = done.describe(None);
         assert_eq!(
             said.last().unwrap(),
-            "adopt: u2: the plan says this was allowed, but nobody said yes on this computer: its \
+            "adopt: u2: no test ever sends a signal; the plan says this was allowed, but no yes of yours is recorded on this computer: its \
              C says what happens when a signal arrives, or raises one. It asks you again: \
              `harness allow u2 signals`"
         );

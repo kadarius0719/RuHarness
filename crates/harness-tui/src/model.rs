@@ -262,6 +262,9 @@ pub struct UnitView {
     /// All that keeps it from moving is the person's yes
     /// ([`harness_core::allowed::waiting`]).
     pub waits_for_a_yes: bool,
+    /// Why `harness verify` would not check it now, with the way out
+    /// ([`harness_core::allowed::stops_a_check`]).
+    pub stops_a_check: Option<String>,
     /// The try behind its Rust in use (verified or merged, with a crate):
     /// found, or why none can be continued. `None` when it has no Rust in
     /// use.
@@ -1201,6 +1204,14 @@ fn unit_view(
         file_grant: harness_core::grants::file_grant(facts, unit),
         test_program_files: validation.as_ref().is_some_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref()),
+        stops_a_check: harness_core::allowed::stops_a_check(
+            &ctx.root,
+            ledger,
+            facts,
+            unit,
+            |c| harness_core::runtime_view::command_line(c, ctx.tool.as_deref()),
+            |c| harness_core::runtime_view::command_line(c, ctx.tool.as_deref()),
+        ),
         waits_for_a_yes: !harness_core::allowed::waiting(facts, unit).is_empty()
             && harness_core::grants::held_whatever_is_allowed(facts, unit).is_none(),
         in_use,

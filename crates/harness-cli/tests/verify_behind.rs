@@ -4,7 +4,8 @@
 //! file; both behind after one is written, re-checked in plan order with
 //! their "(1 of 2)" lines; a red piece stops the sweep with verify's own
 //! exit code; without a features file, a piece whose partner changed is
-//! re-checked all the same; and a piece together with `--behind`, or
+//! re-checked all the same; a piece waiting for the person's yes passed over
+//! and named, the rest checked; and a piece together with `--behind`, or
 //! neither, refused. Beside it, its sibling `harness verify
 //! --made-elsewhere` on a copy of that project adopted for real.
 
@@ -288,6 +289,72 @@ fn behind_re_checks_every_piece_in_plan_order_and_stops_at_a_red_one() {
     );
     let line = status_line(target, "u-util");
     assert!(line.contains("features=behind(changed"), "{line}");
+}
+
+/// The first piece behind waits for the person's yes: it is passed over, the
+/// next one is checked all the same, and the first is named at the end with
+/// its reason and its command. Nothing of it changes.
+#[test]
+fn behind_passes_over_a_piece_that_waits_for_a_yes_and_checks_the_rest() {
+    let t = two_pieces("passed-over");
+    let target = t.to_str().unwrap();
+    // u001's C reads a variable, as a scan would record it, and so does its
+    // Rust.
+    let ledger = harness_core::ledger::Ledger::new(t.to_path_buf());
+    let mut facts = harness_core::Facts::load(&ledger.facts_path()).unwrap();
+    facts.refs.push(harness_core::facts::RefRecord {
+        from: "ZopfliLengthLimitedCodeLengths".into(),
+        file: "src/zopfli/katajainen.c".into(),
+        to: "getenv".into(),
+        refkind: "call".into(),
+        resolved: false,
+    });
+    facts.store(&ledger.facts_path()).unwrap();
+    let lib = t.join("migration/units/u001-katajainen/katajainen_rs/src/lib.rs");
+    let mut text = std::fs::read_to_string(&lib).unwrap();
+    text.push_str(
+        "\nextern \"C\" {\n    #[allow(dead_code)]\n    \
+         fn getenv(name: *const core::ffi::c_char) -> *mut core::ffi::c_char;\n}\n",
+    );
+    std::fs::write(&lib, text).unwrap();
+    write_features(&t, FEATURES);
+    let before = status_line(target, "u001-katajainen");
+
+    let passed_over = format!(
+        "verify: passed over: u001-katajainen was not checked, and its Rust stays in use: its \
+         Rust reads the program's environment, as its C does (getenv), and you have not allowed \
+         it. `harness allow u001-katajainen environment --target {target}` shows what that means \
+         and what the checks see of it\n"
+    );
+    let r = harness(&["verify", "--behind", "--target", target]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains("verify: u-util (1 of 1)\n"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        without_times(&r.stdout).ends_with(&format!(
+            "verify: u-util GREEN — status set to verified\n\
+             verify: 1 piece re-checked on the program as it stands — green\n{passed_over}\
+             verify: 1 piece not checked: each line above says what it waits for\n"
+        )),
+        "{}",
+        r.stdout
+    );
+    assert!(status_line(target, "u-util").ends_with("features=current"));
+    assert_eq!(status_line(target, "u001-katajainen"), before);
+
+    // Only that one is left: said the same way, never "nothing to do".
+    let r = harness(&["verify", "--behind", "--target", target]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.stdout,
+        format!(
+            "{passed_over}verify: 1 piece not checked on the program as it stands: each line \
+             above says what it waits for\n"
+        )
+    );
 }
 
 #[test]

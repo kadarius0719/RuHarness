@@ -902,6 +902,16 @@ fn cut_circles(
             "unit {id}: replaced by {} (cut apart)",
             by.join(", ")
         ));
+        // A yes is one piece's, said for what that piece does: it never
+        // reaches the pieces cut out of it.
+        let allowed = list_in(t, "allowed");
+        if !allowed.is_empty() {
+            changes.push(format!(
+                "unit {id}: the yes it had ({}) was for its C as one piece and went with it. A \
+                 piece cut out of it whose C does that stays in C until you allow it too",
+                allowed.join(", ")
+            ));
+        }
         units.remove(at);
         for t in units.iter_mut() {
             if computed.iter().any(|cu| cu.id == str_in(t, "id")) {

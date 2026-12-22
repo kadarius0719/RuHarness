@@ -1616,26 +1616,35 @@ impl CAbiDifferential {
                     // One run without threads: the plain runs above already
                     // showed whether its result can vary.
                     let mut runs = repeats.runs(1, &|| run_with(&env, &san_rs_bin))?;
+                    let judge = |reference: &Option<_>, runs: &[_]| -> Vec<Check> {
+                        runs.iter()
+                            .map(|run| sanitizers_rust::check(plain, reference.as_ref(), run))
+                            .collect()
+                    };
+                    let mut held = judge(&reference, &runs);
                     // The C may handle signals differently there because of
                     // the checker: what is left is then compared with the
-                    // stand-in silent on both sides.
-                    let mut heard = None;
+                    // stand-in silent on both sides. Only a pass is taken
+                    // from that; when those differ too, the difference is
+                    // another one, and the runs above say it.
                     if prep.base.signals
                         && sanitizers_rust::ask_again_silent(plain, reference.as_ref(), &runs)
                     {
-                        heard = reference.as_ref().map(sanitizers_rust::End::of);
                         let (name, value) = signals::OFF;
-                        env.push((name, std::ffi::OsStr::new(value)));
-                        reference = Some(run_with(&env, &san_bin)?);
-                        runs = repeats.runs(1, &|| run_with(&env, &san_rs_bin))?;
+                        let mut off = env.clone();
+                        off.push((name, std::ffi::OsStr::new(value)));
+                        let quiet = Some(run_with(&off, &san_bin)?);
+                        let again = repeats.runs(1, &|| run_with(&off, &san_rs_bin))?;
+                        let silent = judge(&quiet, &again);
+                        if silent.iter().all(|check| check.passed) {
+                            held = silent
+                                .into_iter()
+                                .map(sanitizers_rust::not_compared)
+                                .collect();
+                            (reference, runs, env) = (quiet, again, off);
+                        }
                     }
                     let run_san = |bin: &Path| run_with(&env, bin);
-                    let held: Vec<Check> = runs
-                        .iter()
-                        .map(|run| {
-                            sanitizers_rust::check(plain, reference.as_ref(), run, heard.as_ref())
-                        })
-                        .collect();
                     let passed: Vec<bool> = held.iter().map(|c| c.passed).collect();
                     checks.push(match repeat::together(&runs, &passed) {
                         repeat::Together::Passed => Check {

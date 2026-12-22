@@ -127,6 +127,11 @@ impl App {
         if let Some(id) = self.behind_pieces().first() {
             return Some(format!("{id} needs a re-check first."));
         }
+        if let Some(id) = self.behind_not_checkable().first() {
+            return Some(format!(
+                "{id} needs a re-check first, and waits for you before that: its card says why."
+            ));
+        }
         if !self.builds_with_cargo_alone() {
             return Some("Not every piece is in Rust yet.".into());
         }

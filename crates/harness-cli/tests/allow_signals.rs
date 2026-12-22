@@ -369,6 +369,50 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
         "{}",
         r.stdout
     );
+
+    // Its test program written by hand (no record of a check), and never
+    // asking for the signals: `verify` says so and changes nothing, since
+    // `gen-driver` never replaces such a program. With the call written in,
+    // it is checked.
+    let unit = root.join("migration/units/u-save");
+    std::fs::rename(&record, root.join("kept-record.json")).unwrap();
+    let driver = unit.join("driver.c");
+    write(
+        &driver,
+        "#include <stdio.h>\n#include \"save.h\"\n/* no ruharness_signal_record here */\n\
+         int main(void) {\n  printf(\"%d\\n\", save(\"a.txt\", 5));\n  return 0;\n}\n",
+    );
+    let stood = |rel: &str| std::fs::read(root.join("migration").join(rel)).unwrap();
+    let before = [stood("plan.toml"), stood("units/u-save/oracle-latest.json")];
+    let r = harness(root, &["verify", "u-save"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(
+            "u-save was not checked, and its Rust stays in use: you allowed it to handle \
+             signals, and its test program, migration/units/u-save/driver.c, was written by hand \
+             and never asks what the piece did with them. No test ever sends a signal; to have \
+             compared what can be, have it declare `const char *ruharness_signal_record(void);` \
+             and print what that returns after the piece's calls, then run `harness verify u-save"
+        ),
+        "{}",
+        r.stderr
+    );
+    let after = [stood("plan.toml"), stood("units/u-save/oracle-latest.json")];
+    assert!(after == before, "a refused check changed the record");
+    let r = harness(root, &["allow", "u-save", "signals", "--take-back"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let r = harness(root, &["allow", "u-save", "signals", "--yes"]);
+    assert!(
+        r.stdout.contains(
+            "allow: next: its test program, migration/units/u-save/driver.c, was written by \
+             hand: have it declare `const char *ruharness_signal_record(void);`"
+        ),
+        "{}",
+        r.all()
+    );
+    write(&driver, DRIVER_C);
+    let r = harness(root, &["verify", "u-save"]);
+    assert_eq!(r.code, 0, "{}", r.all());
 }
 
 /// A piece whose C also starts a program: a yes to signals would not move it,

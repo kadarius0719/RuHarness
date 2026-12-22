@@ -1053,3 +1053,96 @@ fn an_edit_of_a_cut_file_puts_what_was_judged_with_it_out_of_date() {
     line(&again, "u-top GREEN");
     assert_eq!(verdict_of(root, "u-top"), "green (fresh)");
 }
+
+/// A yes is one piece's: when the file it was said for is cut, each part
+/// that does the same asks for itself, and the plan says that the earlier yes
+/// went with the piece. A part's own yes stays with it when the file is cut
+/// again, and the file as one piece again asks again.
+#[test]
+fn a_yes_to_a_file_does_not_reach_its_parts() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-yes");
+    let root = tmp.path();
+    lay_out(root, "cut_files_above_bytes = 0\n");
+    let header = read(&root.join("include/tool.h"));
+    common::write(
+        &root.join("include/tool.h"),
+        &format!("#include <signal.h>\n{header}void quiet(void);\n"),
+    );
+    let quiet = "void quiet(void)\n{\n    signal(SIGINT, SIG_IGN);\n}\n";
+    common::write(&root.join("src/big.c"), &big(quiet));
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    plan(root);
+    ok(
+        root,
+        &["allow", "u-big", "signals", "--yes", "--target", "."],
+    );
+    // What `harness allow` lists: one line a piece that asks, or was allowed.
+    let list = || ok(root, &["allow", "--target", "."]).stdout;
+    let allowed = |id: &str| {
+        format!(
+            "allow: {id}: handles signals (signal), which you allowed: no test sends a signal, \
+             so what happens when one arrives in the middle of its work is not compared\n"
+        )
+    };
+    let asks = |id: &str| {
+        format!(
+            "allow: {id}: no test ever sends a signal; its C says what happens when a signal \
+             arrives, or raises one (signal): it stays in C until you allow it, with `harness \
+             allow {id} signals`\n"
+        )
+    };
+    assert_eq!(list(), allowed("u-big"));
+
+    settings(root, CUT);
+    line(
+        &plan(root),
+        "unit u-big: the yes it had (signals) was for its C as one piece and went with it. A \
+         piece cut out of it whose C does that stays in C until you allow it too",
+    );
+    assert_eq!(list(), asks("u-big-3"));
+    let refused = harness_in(
+        root,
+        &[
+            "gen-driver",
+            "u-big-3",
+            "--provider=external",
+            "--target",
+            ".",
+        ],
+    );
+    assert_eq!(refused.code, 1, "{}", refused.stdout);
+    assert!(
+        refused
+            .stderr
+            .contains("u-big-3 stays in C until you allow what its C does"),
+        "{}",
+        refused.stderr
+    );
+    ok(
+        root,
+        &["allow", "u-big-3", "signals", "--yes", "--target", "."],
+    );
+    assert_eq!(list(), allowed("u-big-3"));
+
+    // Cut again at the same places, then at others: the yes is the piece's,
+    // and gives only what that piece's C does.
+    ok(root, &["plan", "--cut-again", "src/big.c", "--target", "."]);
+    assert_eq!(list(), allowed("u-big-3"));
+    settings(
+        root,
+        "cut_files_above_bytes = 10_000\ncut_part_bytes = 8_000\n",
+    );
+    ok(root, &["plan", "--cut-again", "src/big.c", "--target", "."]);
+    assert_eq!(list(), asks("u-big-2"));
+
+    // Whole again (the person takes the cut back): one piece again, so it
+    // asks, and the parts' pieces ask nothing.
+    std::fs::rename(root.join("migration/cut"), root.join("kept-cut")).unwrap();
+    settings(root, "cut_files_above_bytes = 0\n");
+    ok(root, &["scan", "--target", "."]);
+    plan(root);
+    assert_eq!(list(), asks("u-big"));
+}

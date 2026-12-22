@@ -3336,6 +3336,9 @@ impl App {
             }
             Act::Verify => {
                 let u = find_unit()?;
+                if let Some(why) = &u.stops_a_check {
+                    return Err(why.clone());
+                }
                 let argv = self.with_sandbox_flag(self.harness_argv(&[
                     os("verify"),
                     os(&u.unit.id),
@@ -3821,7 +3824,10 @@ impl App {
             Act::RecheckBehind => vec![
                 full.first().cloned().unwrap_or_default(),
                 "Writes: each piece's check and its status in the plan; changes no code.".into(),
-            ],
+            ]
+            .into_iter()
+            .chain(self.passes_over_words())
+            .collect(),
             Act::Verify => vec![
                 full.first().cloned().unwrap_or_default(),
                 format!(
@@ -4135,20 +4141,22 @@ impl App {
             Act::CheckUp => (format!("{}?", checkup::LABEL), vec![checkup::ABOUT.into()]),
             Act::RecheckBehind => {
                 let behind = self.behind_pieces();
+                let mut lines = vec![
+                    format!(
+                        "Runs the judge on {}, one after the other, as Re-check does on \
+                             each: its checks, then your features on the program as it stands.",
+                        behind.join(", ")
+                    ),
+                    "Stops at the first piece that does not pass; the ones after it are \
+                         left as they are."
+                        .into(),
+                    "Writes: each piece's check and its status in the plan; changes no code."
+                        .into(),
+                ];
+                lines.extend(self.passes_over_words());
                 (
                     format!("{}?", crate::menu::recheck_behind_label(behind.len())),
-                    vec![
-                        format!(
-                            "Runs the judge on {}, one after the other, as Re-check does on \
-                             each: its checks, then your features on the program as it stands.",
-                            behind.join(", ")
-                        ),
-                        "Stops at the first piece that does not pass; the ones after it are \
-                         left as they are."
-                            .into(),
-                        "Writes: each piece's check and its status in the plan; changes no code."
-                            .into(),
-                    ],
+                    lines,
                 )
             }
             Act::Verify => (
@@ -4804,12 +4812,43 @@ impl App {
     /// The pieces in Rust not yet checked on the program as it stands, in
     /// plan order: the ones `harness verify --behind` re-checks, by its own
     /// rule ([`harness_core::status::needs_recheck`]): your features not yet
-    /// checked on it, or a piece it is checked with changed since.
+    /// checked on it, or a piece it is checked with changed since. Without
+    /// those the command passes over ([`Self::behind_not_checkable`]).
     pub fn behind_pieces(&self) -> Vec<String> {
+        self.behind_where(false)
+    }
+
+    /// The pieces behind that a Re-check would not check now: each waits for
+    /// something of the person's, which its card says
+    /// ([`harness_core::allowed::stops_a_check`]).
+    pub fn behind_not_checkable(&self) -> Vec<String> {
+        self.behind_where(true)
+    }
+
+    /// The Re-check of every piece behind, on the pieces it passes over.
+    fn passes_over_words(&self) -> Option<String> {
+        let ids = self.behind_not_checkable();
+        let cards = match ids.len() {
+            0 => return None,
+            1 => "its card says what it waits for",
+            _ => "their cards say what they wait for",
+        };
+        Some(format!("Passes over {}: {cards}.", ids.join(", ")))
+    }
+
+    /// The pieces your features are not checked on that a Re-check would
+    /// check now.
+    pub fn features_recheck(&self) -> impl Iterator<Item = &String> {
+        let takes = |id: &str| (self.snapshot.unit(id)).is_none_or(|u| u.stops_a_check.is_none());
+        self.features.recheck.iter().filter(move |id| takes(id))
+    }
+
+    fn behind_where(&self, stopped: bool) -> Vec<String> {
         let ledger = self.snapshot.ledger();
         self.snapshot
             .units
             .iter()
+            .filter(|u| u.stops_a_check.is_some() == stopped)
             .filter(|u| harness_core::status::needs_recheck(&ledger, &u.unit, &u.report))
             .map(|u| u.unit.id.clone())
             .collect()
@@ -6166,7 +6205,7 @@ impl App {
                 Some(Action::Act(Act::RecheckBehind)),
             );
         }
-        if let Some(u) = self.features.recheck.first() {
+        if let Some(u) = self.features_recheck().next() {
             return say(
                 format!("Re-check {u} — your features are not checked on it"),
                 Some(Action::OpenUnit(u.clone())),
@@ -6287,6 +6326,15 @@ impl App {
             return say(
                 format!("Open {id}, {which}"),
                 Some(Action::OpenUnit(id.to_string())),
+            );
+        }
+        // A piece behind that no Re-check takes: what it waits for is the
+        // person's to give, and its card says it. After every step that
+        // does not hang on it.
+        if let Some(id) = self.behind_not_checkable().first() {
+            return say(
+                format!("{id} is in Rust and waits for you before it can be checked again"),
+                Some(Action::OpenUnit(id.clone())),
             );
         }
         // Everything that can move is in Rust and green: what a person

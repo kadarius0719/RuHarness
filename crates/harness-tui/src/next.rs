@@ -187,6 +187,12 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
 pub const COMMAND_LINE_WAITS_NEXT: &str = "a try started on the command line waits for an answer \
      you write (its card says where) — or drop it and ask again here";
 
+/// The Next line of a piece in Rust whose check is out of date and that a
+/// Re-check would not check now: why, and the way out, is the line under its
+/// state ([`harness_core::allowed::stops_a_check`]).
+const WAITS_FOR_YOU: &str =
+    "its last check is out of date, and it waits for you before the next one (the line above)";
+
 /// The Next line of a piece whose re-check is due
 /// ([`UnitState::RecheckDue`]): the facts and its Re-check, in one line.
 pub fn recheck_due_next(changed: &[String]) -> String {
@@ -459,6 +465,7 @@ impl App {
             ),
             // In Rust and accepted, its check out of date only because a
             // piece it is checked with changed: its own Re-check.
+            UnitState::RecheckDue(_) if unit.stops_a_check.is_some() => idle(WAITS_FOR_YOU),
             UnitState::RecheckDue(changed) => {
                 advice(recheck_due_next(changed), Some(Action::Act(Act::Verify)))
             }
@@ -608,6 +615,8 @@ impl App {
                         ),
                         Some(Action::OpenUnit(first.clone())),
                     )
+                } else if self.behind_not_checkable().iter().any(|b| b == id) {
+                    idle(WAITS_FOR_YOU)
                 } else if self.features.recheck.iter().any(|r| r == id) {
                     advice(
                         "your features are not checked on it yet — Re-check with the judge",
@@ -988,7 +997,7 @@ impl App {
                 crate::app::recheck_behind_next(self.behind_pieces().len()),
                 Some(Action::Act(Act::RecheckBehind)),
             ),
-            featmap::Group::Valid => match model.recheck.first() {
+            featmap::Group::Valid => match self.features_recheck().next() {
                 Some(u) => advice(
                     format!("Re-check {u} — your features are not checked on it"),
                     Some(Action::Act(Act::Verify)),

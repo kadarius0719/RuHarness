@@ -2040,9 +2040,23 @@ fn pieces(n: usize) -> String {
 /// check is not yet made on the program as it stands (your features not yet
 /// checked on it, or a piece it is checked with changed since), the rule the
 /// cockpit counts with. Works without a features file.
-fn behind_units(target: &TargetArg) -> Result<Vec<String>> {
-    let (_, picked) = pieces_where(target, harness_core::status::needs_recheck)?;
-    Ok(picked)
+fn behind_units(target: &TargetArg) -> Result<(Vec<String>, Vec<String>)> {
+    let (ctx, picked) = pieces_where(target, harness_core::status::needs_recheck)?;
+    if picked.is_empty() {
+        return Ok((picked, Vec::new()));
+    }
+    let ledger = Ledger::of(&ctx);
+    let plan_doc = Plan::load(&ledger.plan_path())?;
+    let facts = crate::load_facts(&ctx, &ledger)?;
+    let mut checked = Vec::new();
+    let mut passed_over = Vec::new();
+    for id in picked {
+        match allow::stops_a_check(&ctx, &ledger, &facts, plan_doc.unit(&id)?) {
+            Some(why) => passed_over.push(why),
+            None => checked.push(id),
+        }
+    }
+    Ok((checked, passed_over))
 }
 
 /// The pieces `pick` takes, in plan order, read as `state status` reads
@@ -2094,8 +2108,23 @@ fn piece_of(unit: &str, i: usize, n: usize) -> String {
 /// that verify's own exit (or error).
 fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
     require_sandbox(allow_unsandboxed, "harness verify")?;
-    let picked = behind_units(&target)?;
+    let (picked, passed_over) = behind_units(&target)?;
+    // Named at the end, whichever way the others end.
+    let not_checked = || {
+        for why in &passed_over {
+            out(format!("verify: passed over: {why}"));
+        }
+    };
     let n = picked.len();
+    if n == 0 && !passed_over.is_empty() {
+        not_checked();
+        out(format!(
+            "verify: {} not checked on the program as it stands: each line above says what it \
+             waits for",
+            pieces(passed_over.len())
+        ));
+        return Ok(1);
+    }
     if n == 0 {
         out(
             "verify: every piece in Rust is checked on the program as it stands — nothing to do"
@@ -2116,6 +2145,7 @@ fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
                     pieces(left)
                 )
             });
+            not_checked();
             return ended;
         }
     }
@@ -2124,7 +2154,15 @@ fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
         pieces(n),
         if n == 1 { "green" } else { "all green" }
     ));
-    Ok(0)
+    if passed_over.is_empty() {
+        return Ok(0);
+    }
+    not_checked();
+    out(format!(
+        "verify: {} not checked: each line above says what it waits for",
+        pieces(passed_over.len())
+    ));
+    Ok(1)
 }
 
 /// The one line `verify --made-elsewhere` says when nothing came checked
@@ -2227,7 +2265,9 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         .into());
     }
 
-    allow::before_verify(&ctx, &ledger, &facts, unit)?;
+    if let Some(why) = allow::stops_a_check(&ctx, &ledger, &facts, unit) {
+        bail!(why);
+    }
 
     // The person's features, loaded once for this run (docs/FEATURES-DESIGN.md
     // §2.2): a file with an error is said and never blocks the verify.

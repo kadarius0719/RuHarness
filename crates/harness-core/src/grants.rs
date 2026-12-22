@@ -1580,7 +1580,7 @@ mod tests {
         assert_eq!(
             cannot_move_refusal(&handles, &came).unwrap(),
             "u-x stays in C until you allow what its C does (the plan says this was allowed, but \
-             nobody said yes on this computer): no test ever sends a signal, and it says what \
+             no yes of yours is recorded on this computer): no test ever sends a signal, and it says what \
              happens when a signal arrives, or raises one (signal). `harness allow u-x signals` \
              shows what that means and what the checks see of it — nothing else is affected"
         );

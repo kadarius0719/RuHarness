@@ -303,7 +303,7 @@ mod tests {
                 permission: harness_core::allowed::Permission::Signals,
             }],
         };
-        let asked = "u-io: the plan says this was allowed, but nobody said yes on this computer: \
+        let asked = "u-io: no test ever sends a signal; the plan says this was allowed, but no yes of yours is recorded on this computer: \
                      its C says what happens when a signal arrives, or raises one. It asks you \
                      again: its card says how.";
         assert!(adopted_words(&done, None).iter().any(|l| l == asked));

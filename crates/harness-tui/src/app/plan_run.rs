@@ -2568,6 +2568,24 @@ impl App {
                 ),
                 false,
             )
+        } else if exit == "exit 1"
+            && !self.behind_not_checkable().is_empty()
+            && self.behind_pieces().is_empty()
+        {
+            // Every piece it took is checked; the rest it passed over.
+            let waits = self.behind_not_checkable();
+            (
+                format!(
+                    "The last re-check is green for {}; {} {} for you before {} can be checked \
+                     again: open {} and read why.",
+                    named(&rc.pieces),
+                    named(&waits),
+                    if waits.len() == 1 { "waits" } else { "wait" },
+                    if waits.len() == 1 { "it" } else { "they" },
+                    if waits.len() == 1 { "it" } else { "them" },
+                ),
+                false,
+            )
         } else if exit != "exit 0" {
             (
                 format!(

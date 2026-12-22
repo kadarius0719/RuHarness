@@ -914,6 +914,8 @@ fn compute(
         VerdictState::Missing | VerdictState::Unreadable => done_claimed,
     };
 
+    let recorded = crate::allowed::Recorded::of(&ctx.root, ledger, unit, judged.as_ref());
+
     let attempts = attempts::load_unit_attempts(ledger, &unit.id)?
         .into_iter()
         .map(|a| AttemptSummary {
@@ -944,7 +946,7 @@ fn compute(
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
         test_program_before_signals: test_program_before_signals(ledger, facts, unit),
         test_program_leaning: crate::ruled_out::leaning_in_place(ctx, ledger, unit, &source_now),
-        permissions: crate::allowed::status_lines(facts, unit, judged.as_ref(), |c| {
+        permissions: crate::allowed::status_lines(facts, unit, &recorded, |c| {
             crate::runtime_view::command_line(c, ctx.tool.as_deref())
         }),
     })

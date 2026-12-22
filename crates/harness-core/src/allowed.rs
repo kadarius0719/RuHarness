@@ -85,8 +85,14 @@ pub fn covered(name: &str) -> Option<Permission> {
 }
 
 /// The permissions the unit's C needs, with the names it calls that need
-/// them: what its C does, whether or not the person said yes.
+/// them: what its C does, whether or not the person said yes. Nothing for a
+/// piece whose files are no longer the target's (its file was cut into parts
+/// since, and they are pieces of their own).
 pub fn needed(facts: &Facts, unit: &Unit) -> Vec<(Permission, Vec<&'static str>)> {
+    let there = |f: &String| facts.files.iter().any(|file| file.path == *f);
+    if !facts.files.is_empty() && !unit.files.is_empty() && !unit.files.iter().any(there) {
+        return Vec::new();
+    }
     let called = grants::library_names(facts, unit);
     PERMISSIONS
         .into_iter()
@@ -153,7 +159,7 @@ pub fn in_rust(unit: &Unit) -> bool {
 
 /// What is said of a yes the plan holds and this computer has no record of.
 pub const SAID_ELSEWHERE_WORDS: &str =
-    "the plan says this was allowed, but nobody said yes on this computer";
+    "the plan says this was allowed, but no yes of yours is recorded on this computer";
 
 /// Whose the yes is, said to an agent where it could give one.
 pub const PERSONS_YES_WORDS: &str = "this yes is the person's: ask them, an agent never gives it";
@@ -367,6 +373,150 @@ pub const SIGNALS_COMPARED_MAIN: &str =
      running the whole program, where no signal arrives. Which signals its Rust sets, and what \
      its handlers do, is not checked either.";
 
+/// Who wrote the unit's test program, and whether it can say what the piece
+/// does with signals.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TestProgram {
+    /// The harness has a record of its check, or there is none: `harness
+    /// gen-driver` makes it.
+    #[default]
+    Harness,
+    /// A person wrote it, and `harness gen-driver` never replaces it.
+    ByHand {
+        /// Where it is, relative to the project root.
+        path: String,
+        /// It names [`SIGNAL_RECORD`](crate::driver_calls::SIGNAL_RECORD),
+        /// as the judge asks of the test program of a piece that handles
+        /// signals.
+        looks: bool,
+    },
+}
+
+impl TestProgram {
+    /// The unit's, read from the project at `root`.
+    pub fn of(root: &Path, ledger: &crate::ledger::Ledger, unit: &Unit) -> TestProgram {
+        let Some(path) = unit.oracle_param_str("driver") else {
+            return TestProgram::Harness;
+        };
+        let own = root.join(path);
+        let makes =
+            own == ledger.driver_path(&unit.id) && ledger.driver_validation_path(&unit.id).exists();
+        match std::fs::read(&own) {
+            Ok(bytes) if !makes => {
+                let text = crate::sources::strip_comments(&bytes);
+                let name = crate::driver_calls::SIGNAL_RECORD;
+                TestProgram::ByHand {
+                    path: path.to_string(),
+                    looks: String::from_utf8_lossy(&text)
+                        .split(|c| !is_word(c))
+                        .any(|word| word == name),
+                }
+            }
+            _ => TestProgram::Harness,
+        }
+    }
+}
+
+/// What a test program written by hand must do for its piece's signals to be
+/// compared.
+pub const HAND_WRITTEN_MUST: &str =
+    "have it declare `const char *ruharness_signal_record(void);` and \
+                                 print what that returns after the piece's calls";
+
+/// Why `harness verify` does not check the unit now, in a sentence with the
+/// way out, or `None` when it does: its Rust does something that needs the
+/// person's yes and has none on this computer, or its test program looks at
+/// nothing of the signals it was allowed to handle. The judge refuses such a
+/// piece too, and that red would take Rust that works out of the program;
+/// said before anything is run, the verdict and the piece's status stay what
+/// they are. `command` spells a command for this target, `asks_a_model` one
+/// that asks a model.
+pub fn stops_a_check(
+    root: &Path,
+    ledger: &crate::ledger::Ledger,
+    facts: &Facts,
+    unit: &Unit,
+    command: impl Fn(&str) -> String,
+    asks_a_model: impl Fn(&str) -> String,
+) -> Option<String> {
+    let id = &unit.id;
+    let waiting = waiting(facts, unit);
+    let signals = holds(facts, unit, Permission::Signals) && !unit.holds_main();
+    if waiting.is_empty() && !signals {
+        return None;
+    }
+    let stays = if in_rust(unit) {
+        ", and its Rust stays in use"
+    } else {
+        ""
+    };
+    let uses = (unit.oracle_param_str("rust_crate"))
+        .map(|name| ledger.unit_dir(id).join(name))
+        .filter(|dir| dir.is_dir())
+        .map(|dir| crate::worth_knowing::needs_a_yes(&dir))
+        .unwrap_or_default();
+    if let Some((p, names)) = waiting.iter().find(|(p, _)| uses.contains(p)) {
+        let why = match standing(unit, *p) {
+            Standing::SaidElsewhere => SAID_ELSEWHERE_WORDS,
+            _ => "you have not allowed it",
+        };
+        return Some(format!(
+            "{id} was not checked{stays}: its Rust {}, as its C does ({}), and {why}. `{}` shows \
+             what that means and what the checks see of it",
+            p.does(),
+            names.join(", "),
+            command(&format!("allow {id} {}", p.word()))
+        ));
+    }
+    if !signals {
+        return None;
+    }
+    if let TestProgram::ByHand { path, looks } = TestProgram::of(root, ledger, unit) {
+        return (!looks).then(|| {
+            format!(
+                "{id} was not checked{stays}: you allowed it to handle signals, and its test \
+                 program, {path}, was written by hand and never asks what the piece did with \
+                 them. No test ever sends a signal; to have compared what can be, \
+                 {HAND_WRITTEN_MUST}, then run `{}`",
+                command(&format!("verify {id}"))
+            )
+        });
+    }
+    let before = crate::driver::DriverValidation::load(&ledger.driver_validation_path(id))
+        .is_ok_and(|v| !v.looked_at_signals());
+    before.then(|| {
+        format!(
+            "{id} was not checked{stays}: its test program was made before you allowed it to \
+             handle signals, and looks at none of them. Make it again first: `{}`",
+            asks_a_model(&format!("gen-driver {id} --promote"))
+        )
+    })
+}
+
+/// What stands recorded of a unit, for what [`status_lines`] says of it.
+#[derive(Debug, Clone, Default)]
+pub struct Recorded<'a> {
+    /// Its verdict.
+    pub verdict: Option<&'a crate::Verdict>,
+    /// Its test program.
+    pub test_program: TestProgram,
+}
+
+impl<'a> Recorded<'a> {
+    /// The unit's, with its recorded `verdict`.
+    pub fn of(
+        root: &Path,
+        ledger: &crate::ledger::Ledger,
+        unit: &Unit,
+        verdict: Option<&'a crate::Verdict>,
+    ) -> Recorded<'a> {
+        Recorded {
+            verdict,
+            test_program: TestProgram::of(root, ledger, unit),
+        }
+    }
+}
+
 /// What of the unit's signals the check of its Rust compared, as far as its
 /// recorded verdict says ([`crate::driver::SIGNALS_TOOLCHAIN_ENTRY`]).
 pub fn signals_were_compared(verdict: Option<&crate::Verdict>) -> bool {
@@ -381,18 +531,17 @@ pub fn signals_were_compared(verdict: Option<&crate::Verdict>) -> bool {
 /// allowed and what the checks do not see of it. Never a promise the yes
 /// cannot keep: where something else holds the piece in C
 /// ([`grants::held_whatever_is_allowed`]) that is said instead, and a piece
-/// already in Rust is never said to stay in C. `verdict`: the unit's
-/// recorded verdict.
+/// already in Rust is never said to stay in C.
 pub fn status_lines(
     facts: &Facts,
     unit: &Unit,
-    verdict: Option<&crate::Verdict>,
+    recorded: &Recorded<'_>,
     command: impl Fn(&str) -> String,
 ) -> Vec<String> {
     let id = &unit.id;
     let mut lines = Vec::new();
     let held = grants::held_whatever_is_allowed(facts, unit);
-    let compared = signals_were_compared(verdict);
+    let compared = signals_were_compared(recorded.verdict);
     for (p, names) in needed(facts, unit) {
         let names = names.join(", ");
         let ask = format!("`{}`", command(&format!("allow {id} {}", p.word())));
@@ -418,12 +567,12 @@ pub fn status_lines(
         lines.push(match (p, standing, in_rust(unit)) {
             (_, Standing::SaidElsewhere, false) => format!(
                 "{unseen}its C {} ({names}): {SAID_ELSEWHERE_WORDS}, so it stays in C until you \
-                 do, with {ask}",
+                 allow it, with {ask}",
                 p.does()
             ),
             (_, Standing::SaidElsewhere, true) => format!(
                 "{unseen}its C {} ({names}): {SAID_ELSEWHERE_WORDS}. Its Rust stays in use, and \
-                 cannot be checked or changed here until you do, with {ask}",
+                 cannot be checked or changed here until you allow it, with {ask}",
                 p.does()
             ),
             (_, Standing::NotSaid, false) => format!(
@@ -447,13 +596,22 @@ pub fn status_lines(
                 "handles signals ({names}), which you allowed: no check compares any of it, \
                  neither what it sets nor what happens when a signal arrives"
             ),
-            (Permission::Signals, Standing::Said, true) if !compared => format!(
-                "handles signals ({names}), which you allowed: its Rust was accepted before \
-                 signals were compared, so nothing of them was. To compare what can be: `{}`, \
-                 then `{}`. No test ever sends a signal",
-                command(&format!("gen-driver {id} --promote")),
+            (Permission::Signals, Standing::Said, true) if !compared => {
+                format!(
+                "no test ever sends a signal; it handles them ({names}), which you allowed, and \
+                 its Rust was accepted before signals were compared, so nothing of them was. To \
+                 compare what can be: {}`{}`",
+                match &recorded.test_program {
+                    TestProgram::Harness =>
+                        format!("`{}`, then ", command(&format!("gen-driver {id} --promote"))),
+                    TestProgram::ByHand { looks: true, .. } => String::new(),
+                    TestProgram::ByHand { path, .. } => format!(
+                        "its test program, {path}, was written by hand: {HAND_WRITTEN_MUST}, then "
+                    ),
+                },
                 command(&format!("verify {id}"))
-            ),
+            )
+            }
             (Permission::Signals, Standing::Said, _) => format!(
                 "handles signals ({names}), which you allowed: no test sends a signal, so what \
                  happens when one arrives in the middle of its work is not compared"
@@ -465,9 +623,9 @@ pub fn status_lines(
     let beyond = grants::never_allowed(facts, unit, "signal");
     if in_rust(unit) && !beyond.is_empty() {
         lines.push(format!(
-            "its C changes how signals reach it ({}): its Rust was accepted before the harness \
-             looked at signals, and nothing of them was compared. Read its Rust, or try it, \
-             before you rely on it there",
+            "no test ever sends a signal, and its C changes how they reach it ({}): its Rust was \
+             accepted before the harness looked at signals, and nothing of them was \
+             compared. Read its Rust, or try it, before you rely on it there",
             beyond.join(", ")
         ));
     }
@@ -549,7 +707,11 @@ mod tests {
     }
 
     fn lines(facts: &Facts, unit: &Unit, verdict: Option<&crate::Verdict>) -> String {
-        status_lines(facts, unit, verdict, |c| format!("harness {c}")).join("\n")
+        let recorded = Recorded {
+            verdict,
+            ..Recorded::default()
+        };
+        status_lines(facts, unit, &recorded, |c| format!("harness {c}")).join("\n")
     }
 
     fn verdict(looked_at_signals: bool) -> crate::Verdict {
@@ -583,8 +745,9 @@ mod tests {
         assert_eq!(
             lines(&handles, &came, None),
             "no test ever sends a signal; its C says what happens when a signal arrives, or \
-             raises one (signal, raise): the plan says this was allowed, but nobody said yes on \
-             this computer, so it stays in C until you do, with `harness allow u-x signals`"
+             raises one (signal, raise): the plan says this was allowed, but no yes of yours is \
+             recorded on this computer, so it stays in C until you allow it, with \
+             `harness allow u-x signals`"
         );
         // Something no yes covers beside it, or the check that handles
         // signals itself.
@@ -641,9 +804,9 @@ mod tests {
         u.say_yes(Permission::Signals);
         assert_eq!(
             lines(&handles, &u, Some(&verdict(false))),
-            "handles signals (signal), which you allowed: its Rust was accepted before signals \
-             were compared, so nothing of them was. To compare what can be: `harness gen-driver \
-             u-x --promote`, then `harness verify u-x`. No test ever sends a signal"
+            "no test ever sends a signal; it handles them (signal), which you allowed, and its \
+             Rust was accepted before signals were compared, so nothing of them was. To compare \
+             what can be: `harness gen-driver u-x --promote`, then `harness verify u-x`"
         );
         assert_eq!(
             lines(&handles, &u, Some(&verdict(true))),
@@ -654,9 +817,9 @@ mod tests {
         let said = lines(&timers, &unit("merged", ""), None);
         assert_eq!(
             said,
-            "its C changes how signals reach it (sigaction, alarm): its Rust was accepted before \
-             the harness looked at signals, and nothing of them was compared. Read its Rust, or \
-             try it, before you rely on it there"
+            "no test ever sends a signal, and its C changes how they reach it (sigaction, alarm): \
+             its Rust was accepted before the harness looked at signals, and nothing of them was \
+             compared. Read its Rust, or try it, before you rely on it there"
         );
         for (facts, extra) in [
             (&handles, ""),
@@ -668,5 +831,30 @@ mod tests {
             let said = lines(facts, &unit("verified", extra), None);
             assert!(!said.is_empty() && !said.contains("stays in C"), "{said}");
         }
+    }
+
+    /// A piece whose file is no longer the target's (cut into parts since, or
+    /// a part of a cut made again into fewer) asks nothing and is allowed
+    /// nothing; there again, its yes counts again.
+    #[test]
+    fn a_piece_whose_file_is_gone_asks_nothing() {
+        let mut u = unit("pending", "");
+        u.say_yes(Permission::Signals);
+        let with = |file: &str| Facts {
+            files: vec![crate::facts::FileRecord {
+                path: file.into(),
+                hash: String::new(),
+                includes: Vec::new(),
+            }],
+            ..calls(&["signal"])
+        };
+        let (there, gone) = (with(&u.files[0]), with("migration/cut/src/u.c/u-1.c"));
+        assert!(holds(&there, &u, Permission::Signals));
+        assert!(!holds(&gone, &u, Permission::Signals));
+        assert_eq!(lines(&gone, &u, None), "");
+        assert!(lines(&there, &u, None).contains("which you allowed"));
+        u.allowed.clear();
+        assert!(lines(&there, &u, None).contains("until you allow it"));
+        assert_eq!(lines(&gone, &u, None), "");
     }
 }

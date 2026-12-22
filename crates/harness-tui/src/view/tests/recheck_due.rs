@@ -179,3 +179,59 @@ fn space_on_the_tool_row_rechecks_every_due_piece_at_once() {
     assert_eq!(next.action, Some(Action::RunPlan));
     assert!(app.menu_items().iter().any(|i| i.label == label));
 }
+
+/// A piece behind that waits for the person's yes is not in the one
+/// Re-check: the offer counts the others and says what it passes over, its
+/// own Re-check is greyed with the reason, which its view says too; with
+/// only such pieces left, nothing offers a Re-check that would check none.
+#[test]
+fn a_piece_that_waits_for_a_yes_is_passed_over() {
+    let (mut app, [first, second]) = two_due("recheck-due-waits");
+    let at = |app: &App, id: &str| {
+        (app.snapshot.units.iter())
+            .position(|u| u.unit.id == id)
+            .unwrap()
+    };
+    let why = "it was not checked, and its Rust stays in use: you have not allowed it";
+    let i = at(&app, &first);
+    app.snapshot.units[i].stops_a_check = Some(why.into());
+    assert_eq!(app.behind_pieces().join(" "), second);
+    assert_eq!(app.behind_not_checkable().join(" "), first);
+
+    app.select(Selection::Project);
+    let next = app.next_step().expect("a Next step");
+    assert_eq!(next.action, Some(Action::Act(Act::RecheckBehind)));
+    key(&mut app, ' ');
+    let Mode::Dialog(c) = &app.mode else {
+        panic!("{:?}", app.mode)
+    };
+    assert_eq!(c.title, "Re-check the 1 piece not yet checked?");
+    let passes = format!("Passes over {first}: its card says what it waits for.");
+    assert!(c.body.contains(&passes), "{:?}", c.body);
+    code(&mut app, KeyCode::Esc);
+    app.mode = Mode::Normal;
+
+    app.select(Selection::Unit(first.clone()));
+    let recheck = Action::Act(Act::Verify);
+    let greyed = (app.menu_items().into_iter())
+        .find(|i| i.action == recheck)
+        .and_then(|i| i.greyed);
+    assert_eq!(greyed.as_deref(), Some(why));
+    let screen = text(&render(&mut app, 200, 40));
+    assert!(screen.contains(why), "{screen}");
+    let advice = app.unit_advice(i).expect("advice");
+    assert!(
+        advice.text.contains("it waits for you before the next one"),
+        "{}",
+        advice.text
+    );
+    assert_eq!(advice.action, None);
+
+    let j = at(&app, &second);
+    app.snapshot.units[j].stops_a_check = Some(why.into());
+    app.select(Selection::Project);
+    let label = "Re-check the";
+    assert!(!app.menu_items().iter().any(|i| i.label.starts_with(label)));
+    let next = app.next_step().expect("a Next step");
+    assert_ne!(next.action, Some(Action::Act(Act::RecheckBehind)));
+}

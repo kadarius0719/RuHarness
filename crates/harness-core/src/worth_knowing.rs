@@ -1016,26 +1016,51 @@ fn called_alone(words: &[(String, usize)], at: usize) -> bool {
 }
 
 /// What the Rust of the crate at `dir` does that needs the person's yes
-/// ([`crate::allowed`]), by the harness's functions it calls: `env_var`,
-/// `set_signal` or `raise`. What `harness verify` asks before it judges a
-/// piece whose yes is not here.
+/// ([`crate::allowed`]): by the harness's functions it calls (`env_var`,
+/// `set_signal`, `raise`), or, in Rust written by hand, by C's own, declared
+/// in an `extern` block or named through `libc`, and `std::env`'s variables.
+/// What `harness verify` asks before it judges a piece whose yes is not here
+/// ([`crate::allowed::stops_a_check`]).
 pub fn needs_a_yes(dir: &Path) -> Vec<crate::allowed::Permission> {
-    let mut out = Vec::new();
-    let reads = files_of(dir).iter().any(|(name, text)| {
-        let words = words_of(&code_only(text));
-        !HARNESS_MODULES.contains(&name.as_str())
-            && words
-                .windows(2)
-                .any(|w| w[0].0 == "env_var" && w[1].0 == "(")
-    });
-    if reads {
-        out.push(crate::allowed::Permission::Environment);
-    }
-    if notes_in_crate(dir)
+    use crate::allowed::Permission;
+    let files: Vec<Vec<(String, usize)>> = files_of(dir)
         .iter()
-        .any(|n| n.kind == Kind::HandlesSignals)
+        .filter(|(name, _)| !HARNESS_MODULES.contains(&name.as_str()))
+        .map(|(_, text)| words_of(&code_only(text)))
+        .collect();
+    let pair = |first: &str, then: &[&str]| {
+        files.iter().any(|words| {
+            (words.windows(2)).any(|w| w[0].0 == first && then.contains(&w[1].0.as_str()))
+        })
+    };
+    let of_c = |p: Permission| {
+        let names = p.covers();
+        files.iter().any(|words| {
+            words.windows(3).enumerate().any(|(at, w)| {
+                let named = names.contains(&w[2].0.as_str());
+                let through = w[0].0 == "libc" && w[1].0 == "::" && named;
+                let declared = w[0].0 == "fn" && names.contains(&w[1].0.as_str());
+                // `fn signal(…) -> …;`: no body, so C's own.
+                let ends =
+                    || (words[at..].iter()).find(|(word, _)| matches!(word.as_str(), "{" | ";"));
+                through || declared && ends().is_some_and(|(word, _)| word == ";")
+            })
+        })
+    };
+    let env = ["var", "var_os", "vars", "vars_os"];
+    let std_env = files.iter().any(|words| {
+        words
+            .windows(3)
+            .any(|w| w[0].0 == "env" && w[1].0 == "::" && env.contains(&w[2].0.as_str()))
+    });
+    let mut out = Vec::new();
+    if pair("env_var", &["("]) || std_env || of_c(Permission::Environment) {
+        out.push(Permission::Environment);
+    }
+    if of_c(Permission::Signals)
+        || (notes_in_crate(dir).iter()).any(|n| n.kind == Kind::HandlesSignals)
     {
-        out.push(crate::allowed::Permission::Signals);
+        out.push(Permission::Signals);
     }
     out
 }

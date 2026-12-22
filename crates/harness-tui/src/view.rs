@@ -1591,6 +1591,12 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         // Not of a piece in Rust, whose line under This piece says what
         // stands.
         lines.extend(wrapped(why, width, Style::default()));
+    } else if let Some(why) =
+        (unit.stops_a_check.as_ref()).filter(|_| app.behind_not_checkable().contains(&unit.unit.id))
+    {
+        // In Rust, its check out of date, and a Re-check would not check
+        // it: what it waits for, and the command.
+        lines.extend(wrapped(why, width, Style::default()));
     } else if state == Some(&UnitState::NoTestPossible) {
         // No test program can check it: why it stays C, under its state.
         lines.extend(wrapped(

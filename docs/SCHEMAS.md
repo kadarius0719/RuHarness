@@ -550,7 +550,12 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   verify's own exit code (or its error), after `verify: stopped at <unit> — 2 pieces not
   re-checked` (`— it was the last piece to re-check` when none is left); all green ends with
   `verify: 3 pieces re-checked on the program as it stands — all green` (`1 piece … — green`),
-  exit 0. Nothing behind: `verify: every piece in Rust is checked on the
+  exit 0. A piece that would not be checked at all (its Rust does what waits for the person's
+  yes, or its test program looks at none of the signals it was allowed: "What the person allows")
+  is passed over and the others are checked; at the end `verify: passed over: <why, with its
+  command>` for each, then `verify: 1 piece not checked: each line above says what it waits for`
+  (`… not checked on the program as it stands: …` when no other was behind), exit 1, unless a piece
+  that did not end GREEN gave its own exit. Nothing behind: `verify: every piece in Rust is checked on the
   program as it stands — nothing to do`, exit 0. UNIT and `--behind` together, or neither (nor
   `--made-elsewhere`), is a usage error (exit 2). With `--json` the stream is each verify's usual events, one after the
   other (their `check` and `verdict` events carry `unit`), between one header and one result;
@@ -844,16 +849,28 @@ shadowing forging green — all fixed below).
   `allowed = ["environment"]` into the plan, then names the piece's next command; `--take-back`
   takes both out. **A yes counts only where it was said** (`allowed::standing`): a plan that holds
   the key without this computer's record (an adopted folder, a pulled change, a second checkout)
-  is refused as one with no yes is, with "the plan says this was allowed, but nobody said yes on
-  this computer"; `--adopt` names each such piece ("adopt: <unit>: the plan says … It asks you
-  again: `harness allow …`"), the cockpit's dialog too. Where something no yes covers keeps the
+  is refused as one with no yes is, with "the plan says this was allowed, but no yes of yours is
+  recorded on this computer"; `--adopt` names each such piece that is not set aside ("adopt:
+  <unit>: the plan says … It asks you again: `harness allow …`", signals' after "no test ever sends a
+  signal; "), the cockpit's dialog too. A yes
+  is one piece's: a piece replaced by the parts of its file, or by the pieces of a call circle,
+  takes it along (`plan`: "unit <unit>: the yes it had (signals) was for its C as one piece and went
+  with it. A piece cut out of it whose C does that stays in C until you allow it too"); a part's own
+  yes stays with the part's id when the cut is made again. A piece whose files are none of the
+  target's any more asks nothing and is allowed nothing (`allowed::needed`). Where something no yes covers keeps the
   piece in C (`grants::held_whatever_is_allowed`: another call of a refused class, or
   `boundary = true`), `harness allow` says that first, records nothing and exits 1 with `--yes`.
   A piece already in Rust (`verified`, `merged`) is never said to stay in C: one whose C handles
   signals and that nobody was asked about is changed as before, its line saying that nothing of
   its signals was compared; `verify` of a piece whose Rust does something that waits for a yes,
-  or whose test program is from before its signals were allowed, is refused before anything runs
-  and its verdict and status stay. Only that key of
+  whose test program is from before its signals were allowed, or whose test program a person wrote
+  and never names `ruharness_signal_record` once they are, is refused before anything runs
+  and its verdict and status stay (`allowed::stops_a_check`; the refusal says which, and what to
+  do: a program written by hand is never replaced by `gen-driver`, so the call is written in by
+  hand). Accepted Rust stays in use whatever is allowed now: the crate of the piece holding `main`
+  keeps its `src/sys.rs` in `build`, `inputs check` and `export`, and none of its files is written
+  again for lack of a yes; a crate that is not the accepted one and holds that file without a yes is
+  refused, naming the yes, before anything is written. Only that key of
   that unit changes: no map, scan or plan is made again, no verdict and no other unit moves.
   Refused: a word that is no permission, a permission the unit's C does not need. A word the
   harness does not know in `allowed` refuses the plan. It is no act of the chat nor of the
@@ -888,13 +905,14 @@ shadowing forging green — all fixed below).
   stdout and ends the run with 0. `sanitizers-rust` runs both sides once more with
   `RUHARNESS_SIGNALS=off` (nothing written down, no handler called) when the Rust did not match
   under the checker, ended well and without a report there, and the C linked in prints otherwise
-  under the checker than plainly; it compares those two runs. A pass then says so in its detail,
+  under the checker than plainly; when those two match, that is a pass. It says so in its detail,
   after `asan+ubsan clean with the Rust linked; `: "the C handles signals differently when built
   with the memory checker, so what the Rust does with them was not compared in this check; it ran
   there all the same, and no memory fault was reported"
-  (`worth_knowing::NOT_COMPARED_UNDER_THE_CHECKER`), and the note under worth knowing says it. A
-  red one says that both ran with no handler called, and quotes the C's difference from the run
-  where the stand-in was at work. The request has `[DRIVER
+  (`worth_knowing::NOT_COMPARED_UNDER_THE_CHECKER`), and the note under worth knowing says it.
+  When those two differ as well, the difference is another one (a size the checker makes larger,
+  say): the first two runs are judged, and the red is theirs, in the words of any other piece. The
+  request has `[DRIVER
   SIGNALS]`; the validation's and the verdict's `inputs.toolchain` hold `signals: calls written
   down, none sent`. A validation without it is out of date once the unit's signals are allowed
   (`grants::CheckedUnder`), as one from before the stream allowance is: `migrate` refuses it, the
