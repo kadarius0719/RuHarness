@@ -3973,6 +3973,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 &ledger,
                 record,
                 &reply_size::with_retry(&resume, retry),
+                outcome.drifted.as_deref(),
             ));
         }
         if let Some(drifted) = &outcome.drifted {
@@ -4255,6 +4256,83 @@ mod tests {
             assert_eq!(from.as_deref(), Some("a-0123456789ab"), "{hint}");
             assert!(!cli.json);
         }
+    }
+
+    /// Every command the cockpit and `status` can name to go on with a try, or
+    /// to ask its question again, is one this program has: of each stage, by
+    /// whoever wrote its note, from the chat or not, first sample or later.
+    #[test]
+    fn the_command_named_for_any_try_is_one_this_program_accepts() {
+        use harness_core::attempts::{self, AttemptRecord};
+        use harness_core::traits::CompletionRequest;
+        let asked = |user: &str| CompletionRequest {
+            model: "m".into(),
+            system: "rules".into(),
+            user: user.into(),
+            max_tokens: 9,
+        };
+        let (plain, stronger) = (
+            asked("[C UNIT]\n"),
+            asked(&format!(
+                "[C UNIT]\n{}x",
+                harness_core::waiting::DRIVER_IN_USE_HEADER
+            )),
+        );
+        let mut record: AttemptRecord = serde_json::from_value(serde_json::json!({
+            "schema": attempts::ATTEMPT_SCHEMA_NAME, "schema_version": 1, "prompt_digest": "", "id": "a-0123456789ab", "unit": "u-lib", "provider": "external",
+            "provider_kind": "external", "model": "m", "unit_source": "s", "driver": "d",
+            "turns": [], "outcome": "truncated", "max_repairs": 3, "toolchain": [], "candidate_digest": "", "promoted": false,
+        }))
+        .unwrap();
+        let hand = Some("it's -- \"short\"".to_string());
+        let mut spelled = std::collections::BTreeSet::new();
+        for driver in [false, true] {
+            let notes = std::iter::once(None).chain(attempts::NOTE_BY.iter().copied().map(Some));
+            for (note_by, seeded, chat, retry) in notes
+                .flat_map(|n| (0..8).map(move |bits| (n, bits & 1 > 0, bits & 2 > 0, bits & 4 > 0)))
+            {
+                record.stage = driver.then(|| attempts::DRIVER_STAGE.to_string());
+                record.note_by = note_by.filter(|_| seeded).map(str::to_string);
+                record.seeded_from = seeded.then(|| "a-ba9876543210".into());
+                record.steer_note = hand.clone().filter(|_| seeded);
+                record.requester = chat.then(|| "chat".into());
+                for request in [None, Some(&plain), Some(&stronger)] {
+                    let line = harness_core::waiting::ask_again(&record, request, Some("t-x"));
+                    let line = match retry {
+                        true => line,
+                        false => line.replace(" --retry", ""),
+                    };
+                    let cli = Cli::try_parse_from(sh_words(&line))
+                        .unwrap_or_else(|e| panic!("{line}\n{e}"));
+                    match cli.cmd {
+                        Cmd::GenDriver { promote, .. } if driver => assert_eq!(
+                            promote,
+                            seeded || request.is_some_and(|r| r.user == stronger.user),
+                            "{line}"
+                        ),
+                        Cmd::Migrate {
+                            steer,
+                            steer_speed,
+                            steer_worth_knowing,
+                            ..
+                        } if !driver => {
+                            let by = record.note_by.as_deref();
+                            assert_eq!(steer, hand.clone().filter(|_| seeded && by.is_none()));
+                            assert_eq!(steer_speed, by == Some(attempts::NOTE_BY_SPEED));
+                            assert_eq!(
+                                steer_worth_knowing,
+                                by == Some(attempts::NOTE_BY_WORTH_KNOWING)
+                            );
+                        }
+                        _ => panic!("{line}: another command"),
+                    }
+                    spelled.insert(line);
+                }
+            }
+        }
+        // Two ways for a test program, four for the Rust, each from the chat
+        // or not, again or not.
+        assert_eq!(spelled.len(), (2 + 4) * 4, "{spelled:#?}");
     }
 
     /// The other `awaiting` hints (observe, gen-driver) round-trip the same

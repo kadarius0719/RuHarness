@@ -9,6 +9,7 @@
 use crate::attempts::{self, AttemptRecord};
 use crate::error::Error;
 use crate::ledger::Ledger;
+use crate::traits::CompletionRequest;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -50,6 +51,11 @@ pub struct WaitingTry {
     pub not_judged: Option<String>,
 }
 
+/// The header of the section that shows, in the question for a stronger test
+/// program, the one in use (harness-llm's `missed_bugs` writes it). The C a
+/// question quotes stands on lines of its own kind, so it cannot imitate it.
+pub const DRIVER_IN_USE_HEADER: &str = "\n[DRIVER IN USE]\n";
+
 impl WaitingTry {
     /// A test program's try (`stage: driver`), not a try at the Rust.
     pub fn is_driver(&self) -> bool {
@@ -89,7 +95,10 @@ impl WaitingTry {
     /// ([`KEPT_ASKS_ONLY`]).
     pub fn goes_on_with(&self, tool: Option<&str>) -> String {
         let r = &self.record;
-        command_of(r, tool, attempts::sample_base(&r.id) != r.id)
+        let request = (self.request.as_deref().filter(|_| self.is_driver()))
+            .and_then(|key| crate::traces::load_pending(&self.traces, key).ok());
+        let retry = attempts::sample_base(&r.id) != r.id;
+        command_of(r, request.as_ref(), tool, retry)
     }
 
     /// Input and output tokens its turns recorded, when any did (an
@@ -107,23 +116,40 @@ impl WaitingTry {
 }
 
 /// The command that asks `record`'s question again, as a person types it:
-/// the finished try's own, with `--retry`.
-pub fn ask_again(record: &AttemptRecord, tool: Option<&str>) -> String {
-    command_of(record, tool, true)
+/// the finished try's own, with `--retry`. `request` is one of its
+/// questions, where it can be read.
+pub fn ask_again(
+    record: &AttemptRecord,
+    request: Option<&CompletionRequest>,
+    tool: Option<&str>,
+) -> String {
+    command_of(record, request, tool, true)
 }
 
-/// The command `record` was made with, spelled from the record.
-fn command_of(r: &AttemptRecord, tool: Option<&str>, retry: bool) -> String {
+/// The command `r` was made with, spelled from the record and, for a test
+/// program, one of its questions: one that was to take the place of a test
+/// program in use was asked for with `--promote`, and so is a repair of one,
+/// which either command asks for by itself (no flag names it).
+fn command_of(
+    r: &AttemptRecord,
+    request: Option<&CompletionRequest>,
+    tool: Option<&str>,
+    retry: bool,
+) -> String {
     use crate::runtime_view::shell_quote as q;
-    let what = match r.stage.as_deref() == Some(attempts::DRIVER_STAGE) {
-        true => "gen-driver",
-        false => "migrate",
-    };
+    let driver = r.stage.as_deref() == Some(attempts::DRIVER_STAGE);
+    let what = if driver { "gen-driver" } else { "migrate" };
     let mut cmd = crate::runtime_view::command_line(&format!("{what} {}", q(&r.unit)), tool);
     match (r.note_by.as_deref(), &r.seeded_from, &r.steer_note) {
+        _ if driver => {
+            if r.seeded_from.is_some()
+                || request.is_some_and(|asked| asked.user.contains(DRIVER_IN_USE_HEADER))
+            {
+                cmd.push_str(" --promote");
+            }
+        }
         (Some(attempts::NOTE_BY_SPEED), ..) => cmd.push_str(" --steer-speed"),
         (Some(attempts::NOTE_BY_WORTH_KNOWING), ..) => cmd.push_str(" --steer-worth-knowing"),
-        (Some(_), ..) => {}
         (None, Some(from), Some(note)) => {
             cmd.push_str(&format!(" --from={} --steer={}", q(from), q(note)));
         }

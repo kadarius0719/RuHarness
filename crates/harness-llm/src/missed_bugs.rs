@@ -30,7 +30,7 @@ const RULED_OUT_MAX_BYTES: usize = 12 * 1024;
 const REASON_SHOWN_BYTES: usize = 1800;
 
 /// The header of the section that shows the test program in use.
-const IN_USE_HEADER: &str = "\n[DRIVER IN USE]\n";
+const IN_USE_HEADER: &str = harness_core::waiting::DRIVER_IN_USE_HEADER;
 
 /// The header of the section that lists the bugs it missed.
 const MISSED_HEADER: &str = "\n[PLANTED BUGS IT MISSED]\n";

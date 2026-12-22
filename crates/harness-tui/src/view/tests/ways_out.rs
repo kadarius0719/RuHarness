@@ -535,41 +535,68 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
 
     // An answer an older harness cut off for its count is whole: the card
     // says so, with the count and where it is.
-    let request = harness_core::traits::CompletionRequest {
-        model: "m".into(),
-        system: "the rules".into(),
-        user: "translate".into(),
-        max_tokens: 16_384,
-    };
-    let key = harness_core::traces::request_key(&request).unwrap();
-    let reply = "src/logic.rs\n```rust\nfn a() {}\n```\n";
+    // What is done with it: judged, with no model, while its question is the
+    // one asked today (a saved question shows how that begins); asked anew
+    // once the words every question begins with, or the piece's C, are others.
+    let saved = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../harness-llm/tests/prompt-fixtures/migrate-translate.txt"
+    );
+    let saved = std::fs::read_to_string(saved).unwrap();
+    let (_, rules) = saved.split_once("=== SYSTEM ===\n").unwrap();
+    let (rules, _) = rules.split_once("\n=== USER ===\n").unwrap();
     let traces = harness_core::waiting::traces_dir(&ledger, &handed_off);
     std::fs::create_dir_all(&traces).unwrap();
-    std::fs::write(
-        traces.join(format!("{key}.request.json")),
-        serde_json::to_string(&request).unwrap(),
-    )
-    .unwrap();
-    std::fs::write(
-        traces.join(format!("{key}.response.json")),
-        serde_json::json!({
-            "text": reply, "input_tokens": 9, "output_tokens": 21_000, "stop_reason": "end_turn",
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let mut counted = handed_off.clone();
-    counted.turns.truncate(1);
-    counted.turns[0].request_key = key.clone();
-    counted.turns[0].response_hash = harness_core::hash::bytes_hash(reply.as_bytes());
-    counted.store(&dir).unwrap();
-    assert!(app.reload(true));
-    let card = crate::explain::explain(&app, &at).card;
-    let whole = format!(
-        "An earlier harness cut it off, for its count of 21000 tokens at a limit of 16384, and \
-         never judged it. The answer itself looks whole: it is in \
-         migration/units/u-cache/traces/{key}.response.json. To have it judged, {again}; where \
-         the question's words have changed since, that asks it again."
+    let judged = format!("To have it judged, {again}: no model is asked.");
+    let asked_anew = format!(
+        "The question has changed since, so this answer is not judged any more, and stays where \
+         it is. To ask the question of today, {again}."
     );
-    assert!(card.contains(&whole), "{card:#?}");
+    let now = app.snapshot.unit("u-cache").unwrap();
+    let now = now.attempts.iter().find(|a| a.record.id == id).unwrap();
+    assert!(!now.bound, "the try is another piece's, of another C");
+    let ctx = harness_core::TargetContext::load(&app.config.target).unwrap();
+    let facts = harness_core::facts::Facts::load(&ledger.facts_path()).unwrap();
+    let plan = harness_core::Plan::load(&ledger.plan_path()).unwrap();
+    let piece = plan.units.iter().find(|u| u.id == "u-cache").unwrap();
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    let now = harness_core::test_program::Now::read(&ctx, &facts, &lookup, piece).unwrap();
+    for (what, begins, source, then) in [
+        ("judged", rules, &now.unit_source, &judged),
+        ("other rules", "the rules", &now.unit_source, &asked_anew),
+        ("another C", rules, &handed_off.unit_source, &asked_anew),
+    ] {
+        let request = harness_core::traits::CompletionRequest {
+            model: "m".into(),
+            system: begins.into(),
+            user: "translate".into(),
+            max_tokens: 16_384,
+        };
+        let key = harness_core::traces::request_key(&request).unwrap();
+        let reply = "src/logic.rs\n```rust\nfn a() {}\n```\n";
+        let write = |ext: &str, text: String| {
+            std::fs::write(traces.join(format!("{key}.{ext}.json")), text).unwrap();
+        };
+        write("request", serde_json::to_string(&request).unwrap());
+        let answer = serde_json::json!({
+            "text": reply, "input_tokens": 9, "output_tokens": 21_000, "stop_reason": "end_turn",
+        });
+        write("response", answer.to_string());
+        let mut counted = handed_off.clone();
+        counted.unit_source = source.clone();
+        counted.driver = now.driver.clone();
+        counted.turns.truncate(1);
+        counted.turns[0].request_key = key.clone();
+        counted.turns[0].response_hash = harness_core::hash::bytes_hash(reply.as_bytes());
+        counted.store(&dir).unwrap();
+        assert!(app.reload(true));
+        let card = crate::explain::explain(&app, &at).card;
+        let whole = format!(
+            "An earlier harness cut it off, for its count of 21000 tokens at a limit of 16384, \
+             and never judged it. The answer itself looks whole: it is in \
+             migration/units/u-cache/traces/{key}.response.json. {then}"
+        );
+        assert!(card.contains(&whole), "{what}: {card:#?}");
+        show(&format!("an answer cut off for its count: {what}"), &whole);
+    }
 }

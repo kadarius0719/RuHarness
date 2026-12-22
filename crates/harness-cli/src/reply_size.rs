@@ -197,7 +197,9 @@ pub(crate) fn check_first_reply(
 /// hand-off as the other way; for a hand-off, which has no limit of its own
 /// ([`harness_calls_the_model`]), the words the cockpit has too
 /// ([`harness_core::cut_short::hand_off_words`]), whose way out is `again`
-/// ([`with_retry`]). `prefix` is the command's (`migrate`).
+/// ([`with_retry`]). `drifted` are the turns this run found to be asked
+/// otherwise today (from 0), when it checked a recorded try. `prefix` is the
+/// command's (`migrate`).
 pub(crate) fn cut_short_line(
     prefix: &str,
     max_tokens: u32,
@@ -205,10 +207,14 @@ pub(crate) fn cut_short_line(
     ledger: &Ledger,
     record: &AttemptRecord,
     again: &str,
+    drifted: Option<&[usize]>,
 ) -> String {
     if !harness_calls_the_model(&record.provider_kind) {
         let way = format!("run `{again}`");
-        let words = harness_core::cut_short::hand_off_words(ledger, record, &way);
+        let words = harness_core::cut_short::hand_off_words(ledger, record, &way, |_| {
+            let last = record.turns.len().saturating_sub(1);
+            !drifted.is_some_and(|turns| turns.contains(&last))
+        });
         return format!("{prefix}: {REPLY_CUT_SHORT}: {words}");
     }
     limit_line(prefix, max_tokens, at)

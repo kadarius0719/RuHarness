@@ -3224,9 +3224,15 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   run `<this command> --retry`: the cut answer is put aside, kept with its try, and no other
   piece's question changes". For a try an earlier harness ended for its count: "…: an earlier
   harness cut it off, for its count of N tokens at a limit of L, and never judged it. The answer
-  itself looks whole: it is in <response file>. To have it judged, run `…`; where the question's
-  words have changed since, that asks it again" (told from the recorded answer:
-  `harness_core::cut_short::hand_off_words`, which the cockpit's card says too).
+  itself looks whole: it is in <response file>." Then what the command does with it: "To have it
+  judged, run `…`: no model is asked" while its question is the one asked today, else "The
+  question has changed since, so this answer is not judged any more, and stays where it is. To
+  ask the question of today, run `…`" (told from the recorded answer:
+  `harness_core::cut_short::hand_off_words`, which the cockpit's card says too). The command
+  line has built today's question and compares it whole. The cockpit compares the text every
+  question begins with, by its digest (`cut_short::RULES_TODAY`), and the C and the test program
+  the try is of. The command the card and `state status` name for a test program's try has
+  `--promote` where that try is to take the place of one in use, and never a note's flag.
 - *Since 2026-12-01:* attempt record: additive, optional **`note_by`** — closed set
   `speed`: the steer note was written by the harness from the Speed measurement
   (`--steer-speed`). Omitted otherwise (older and other records byte-identical); not an input

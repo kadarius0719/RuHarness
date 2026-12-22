@@ -2023,6 +2023,20 @@ return 0;\n}\n";
         }
     }
 
+    /// The card for an answer an earlier harness cut off says whether its
+    /// question is still today's by the text every question begins with,
+    /// which the cockpit knows by digest alone.
+    #[test]
+    fn the_text_every_question_begins_with_is_the_one_the_cockpit_knows() {
+        let today = [crate::migrate::SYSTEM_PROMPT, &DRIVER_SYSTEM_PROMPT]
+            .map(|text| harness_core::hash::bytes_hash(text.as_bytes()));
+        assert_eq!(
+            today,
+            harness_core::cut_short::RULES_TODAY,
+            "the words changed: `RULES_TODAY` in harness-core's cut_short.rs is the left one now"
+        );
+    }
+
     /// `validation` as another compiler gives it.
     fn by_another_compiler(mut validation: DriverValidation) -> DriverValidation {
         validation.inputs.toolchain[0] = "cc 2".into();

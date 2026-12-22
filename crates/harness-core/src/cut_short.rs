@@ -91,14 +91,38 @@ pub fn last_answer(
     })
 }
 
+/// blake3 of the fixed text ("system") that every question begins with
+/// today: one at a piece's Rust, one at its test program. The texts are
+/// harness-llm's, which the cockpit does not hold; a test there keeps these
+/// theirs, and says the new one when a text changes.
+pub const RULES_TODAY: [&str; 2] = [
+    "blake3:272e253e3d942384f2a44fa655107ac8d68c682288c4ba49b9b8e0c05b0acb5d",
+    "blake3:0dac8a70306304b9888b3223f0c3307a5be63576a9a6bc2f37623b7b32529edb",
+];
+
+/// Whether `request`, a question of `record`, begins with the text such a
+/// question begins with today. If not, the same command asks another
+/// question.
+pub fn begins_as_today(record: &AttemptRecord, request: &CompletionRequest) -> bool {
+    let stage = usize::from(record.stage.is_some());
+    crate::hash::bytes_hash(request.system.as_bytes()) == RULES_TODAY[stage]
+}
+
 /// What a hand-off's try that ended as cut short says after "the model's
 /// answer was cut short", with `way` the one thing to do (a clause: "run
 /// `harness migrate …`", "ask the chat to …").
 ///
 /// An older harness ended a try so for the count alone its writer honestly
 /// gave (before 2026-12-22): such an answer is whole, which its text shows,
-/// so the words say that instead, and where it is.
-pub fn hand_off_words(ledger: &Ledger, record: &AttemptRecord, way: &str) -> String {
+/// so the words say that instead, and where it is. What `way` does with it
+/// depends on whether its question is still the one that is asked today
+/// (`same`): then it is judged; else a new question is asked.
+pub fn hand_off_words(
+    ledger: &Ledger,
+    record: &AttemptRecord,
+    way: &str,
+    same: impl FnOnce(&CompletionRequest) -> bool,
+) -> String {
     let counted = last_answer(ledger, record).filter(|(_, request, answer)| {
         let limit = request.max_tokens.saturating_sub(TOKEN_CAP_MARGIN);
         answer.output_tokens >= u64::from(limit) && !shows_a_cut(answer)
@@ -111,12 +135,18 @@ pub fn hand_off_words(ledger: &Ledger, record: &AttemptRecord, way: &str) -> Str
         );
     };
     let file = file.strip_prefix(ledger.root()).unwrap_or(&file);
+    let file = crate::text::safe_line(&file.display().to_string());
+    let then = if same(&request) {
+        format!("To have it judged, {way}: no model is asked")
+    } else {
+        format!(
+            "The question has changed since, so this answer is not judged any more, and stays \
+             where it is. To ask the question of today, {way}"
+        )
+    };
     format!(
         "an earlier harness cut it off, for its count of {} tokens at a limit of {}, and never \
-         judged it. The answer itself looks whole: it is in {}. To have it judged, {way}; where \
-         the question's words have changed since, that asks it again",
-        answer.output_tokens,
-        request.max_tokens,
-        crate::text::safe_line(&file.display().to_string())
+         judged it. The answer itself looks whole: it is in {file}. {then}",
+        answer.output_tokens, request.max_tokens,
     )
 }

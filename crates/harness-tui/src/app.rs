@@ -8747,7 +8747,11 @@ impl App {
         if !harness_core::config::harness_calls_the_model(&attempt.provider_kind) {
             let ledger = self.snapshot.ledger();
             let (way, _) = self.asks_again(attempt);
-            let words = harness_core::cut_short::hand_off_words(&ledger, attempt, &way);
+            let words =
+                harness_core::cut_short::hand_off_words(&ledger, attempt, &way, |request| {
+                    self.of_todays_c(attempt)
+                        && harness_core::cut_short::begins_as_today(attempt, request)
+                });
             let mut first = words.chars();
             return first
                 .next()
@@ -8762,6 +8766,17 @@ impl App {
             if driver { "driver" } else { "migrate" },
             file.display()
         )
+    }
+
+    /// Whether `attempt` was asked about the piece's C (and, at its Rust, its
+    /// test program) as they are now.
+    fn of_todays_c(&self, attempt: &harness_core::attempts::AttemptRecord) -> bool {
+        self.snapshot
+            .unit(&attempt.unit)
+            .is_some_and(|u| match attempt.stage {
+                None => (u.attempts.iter()).any(|a| a.record.id == attempt.id && a.bound),
+                Some(_) => u.unit.source_hash == attempt.unit_source,
+            })
     }
 
     /// The one way to ask the question of `attempt` again, a hand-off whose
@@ -8789,7 +8804,9 @@ impl App {
             ),
             None if driver || blind(attempt) => {
                 let tool = self.config.tool.as_deref();
-                let again = harness_core::waiting::ask_again(attempt, tool);
+                let asked = harness_core::cut_short::last_answer(&self.snapshot.ledger(), attempt);
+                let request = asked.as_ref().map(|(_, request, _)| request);
+                let again = harness_core::waiting::ask_again(attempt, request, tool);
                 (format!("run `{again}` in a terminal"), None)
             }
             None => ("Retry it".into(), Some(Action::Act(Act::Retry))),
