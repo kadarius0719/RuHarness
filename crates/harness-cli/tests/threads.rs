@@ -93,11 +93,14 @@ const FFI: &str = "use crate::logic;\n\n\
 #[no_mangle]\npub extern \"C\" fn work_sum(n: i32) -> i32 {\n    logic::sum(n).unwrap_or(-1)\n}\n\n\
 #[no_mangle]\npub extern \"C\" fn work_seen() -> i32 {\n    logic::seen()\n}\n";
 
-/// The same Rust, one sum of which the clock decides.
+/// The same Rust, one sum of which the clock decides: on one run in two.
+/// Twenty runs then all agree twice in a million times. With one run in four
+/// (`seen() == 0`) they all agreed three times in a thousand, and the full
+/// checks of 2026-12-22 met it: a varying Rust came out green.
 fn varying_logic() -> String {
     let varying = LOGIC.replace(
         "Some(out.load(Ordering::SeqCst))",
-        "Some(out.load(Ordering::SeqCst) + i32::from(n == 5 && seen() == 0))",
+        "Some(out.load(Ordering::SeqCst) + i32::from(n == 5 && seen() < 2))",
     );
     assert_ne!(varying, LOGIC);
     varying
@@ -286,7 +289,7 @@ fn a_rust_that_varies_is_never_accepted_and_leads_to_a_repair_told_so() {
         r.said
     );
     let (repair, user) = question(&traces);
-    for words in ["[GUIDANCE]\n", RUST_VARIES, "seen() == 0"] {
+    for words in ["[GUIDANCE]\n", RUST_VARIES, "seen() < 2"] {
         assert!(user.contains(words), "no {words:?} in:\n{user}");
     }
 
