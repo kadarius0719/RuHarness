@@ -3028,8 +3028,8 @@ mod tests {
             .expect("record");
         };
         write_record();
-        // Made here (never adopted): not elsewhere.
-        assert!(!crate::export::written_elsewhere(&ctx));
+        // Neither made here nor adopted: nothing says it is ours.
+        assert!(crate::export::written_elsewhere(&ctx));
         std::thread::sleep(std::time::Duration::from_millis(20));
         crate::adopt::adopt(&root).expect("adopt");
         let canonical = root.canonicalize().expect("root");
@@ -3075,6 +3075,8 @@ mod tests {
             std::process::id(),
             crate::hash::random_hex(4)
         ));
+        std::fs::create_dir_all(&root).expect("root");
+        crate::adopt::note_created_here(&root);
         let ctx = target(
             &root,
             "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"",

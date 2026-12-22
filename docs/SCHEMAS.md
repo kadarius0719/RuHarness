@@ -4092,8 +4092,9 @@ suite), `how` (`created`: a command on this computer made its first ledger; `ado
 person's `--adopt` or the cockpit's dialog), and for an adopted root `adopted_ms` (when it was
 adopted, milliseconds since 1970 UTC; absent for a root made here and for an adoption recorded
 before the time was kept) and a table `[root.came_with]` (2026-12-22): every `oracle-latest.json` and
-`export.json` that came with it, `"<path from the root>" = "blake3:<hex>"`. A verdict stored here
-takes its line out. One `[[yes]]` (2026-12-21) per yes of the person's to `harness
+`export.json` that came with it, `"<path from the root>" = "blake3:<hex>"`, or `= ""` for one that
+was not read: a link, one under a linked folder, one that cannot be read. A verdict stored here
+takes its line out. A folder of the ledger that cannot be listed stops the adoption with its name. One `[[yes]]` (2026-12-21) per yes of the person's to `harness
 allow`: `path` (the project's canonical root), `tool` (absent for the project's own plan),
 `piece`, `allowed` (`environment` or `signals`), `text` (2026-12-22; only for a piece that is a part
 of a cut file: `blake3:<hex>` of the part's C when it was said, without the harness's own first line
@@ -4156,10 +4157,26 @@ this folder; `harness export --to <folder>` writes it here" instead of the expor
 the program was written to <folder> on another computer, before you adopted this folder: say
 where to write it here: --to <folder>"), and the cockpit counts the program as not written
 here. A verdict records no time of its own (it binds content, never timestamps), and the file's time
-is that of the copy, the checkout or the backup, so neither is asked. Only an adoption an earlier
-harness recorded, with a time and no list, still goes by the files' times, until the next change of
-the adoption file (any verdict stored here makes one) lists what they say then. A root made here, or
-adopted before the time was kept, marks nothing.
+is that of the copy, the checkout or the backup, so neither is asked.
+
+In this question every doubt answers "made elsewhere"
+(`harness_core::adopt::made_before_adoption`). In an adopted project a verdict is made elsewhere when
+it is a link, lies under a linked folder, cannot be read, or is listed without a digest, too; so is
+one of a project that is neither listed nor being made by this very command, and any when the
+adoption file cannot be read. A link is replaced by the file when `verify` stores a verdict in its
+place, and is made here then. A verdict under a linked piece folder (or a linked `units/`, `tools/`
+or `migration/`) stays made elsewhere whoever stored it, for that folder is not only this project's:
+put the folder itself in the place of the link, and check the piece again. Only an adoption an
+earlier harness recorded without a list goes by the files' times, until the next change of the
+adoption file (any verdict stored here makes one) lists what they say then: made here is what was
+written after `adopted_ms`; a time still to come, one that cannot be read, and an adoption that
+recorded no time say made elsewhere. A root made here marks nothing.
+
+What the list does not see: it holds what was there on the day of the adoption. A verdict that was
+changed after it, or brought in later (a `git pull`, a copied folder), reads as made here, as it did
+before there was a list: check such a piece again (`harness verify <UNIT>`). And a harness from
+before 2026-12-22 drops the list when it writes the adoption file; this one then builds it again
+from the files' times, which say less.
 
 **Created here** — a command that finds no results in `migration/` when it starts trusts what
 it writes there for the rest of its run and, when it ends with a `migration/` (the first `scan`,

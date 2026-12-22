@@ -667,16 +667,26 @@ fn count_plan(path: &Path) -> (usize, usize) {
 /// The case roots under `<suite>/cases/` that hold a ledger (real folders
 /// only; a case's own folders are not searched below its ledger).
 fn case_ledgers(suite: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    all_case_ledgers(suite).0
+}
+
+/// [`case_ledgers`], and the first folder on the way that could not be
+/// listed.
+fn all_case_ledgers(suite: &Path) -> (Vec<PathBuf>, Option<Error>) {
+    fn walk(dir: &Path, depth: usize, out: &mut (Vec<PathBuf>, Option<Error>)) {
         if has_ledger(dir) {
-            out.push(dir.to_path_buf());
+            out.0.push(dir.to_path_buf());
             return;
         }
         if depth == 0 {
             return;
         }
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                out.1.get_or_insert(Error::io(dir, e));
+                return;
+            }
         };
         let mut dirs: Vec<PathBuf> = entries
             .flatten()
@@ -688,12 +698,21 @@ fn case_ledgers(suite: &Path) -> Vec<PathBuf> {
             walk(&d, depth - 1, out);
         }
     }
-    let mut out = Vec::new();
+    let mut out = (Vec::new(), None);
     let cases = suite.join(crate::bench::CASES_DIR);
     if std::fs::symlink_metadata(&cases).is_ok_and(|m| m.file_type().is_dir()) {
         walk(&cases, MAX_CASE_DEPTH, &mut out);
     }
     out
+}
+
+/// Whether [`case_ledgers`] looks at `case`, a folder under `suite`.
+fn is_a_case_place(suite: &Path, case: &Path) -> bool {
+    let Ok(under) = case.strip_prefix(suite.join(crate::bench::CASES_DIR)) else {
+        return false;
+    };
+    let above = case.ancestors().skip(1).take_while(|a| *a != suite);
+    under.components().count() <= MAX_CASE_DEPTH && above.into_iter().all(|a| !has_ledger(a))
 }
 
 // ---------- the adoption file ----------
@@ -754,18 +773,21 @@ fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Resul
         .map_err(|e| Error::io(&lock_path, e))?;
     lock.lock().map_err(|e| Error::io(&lock_path, e))?;
     let mut file = read_adopted(&path)?;
-    let out = change(&mut file)?;
     file.roots
         .retain(|e| std::fs::symlink_metadata(&e.path).is_ok());
     // One adopted before what came with it was listed: its files' times are
-    // read once more, and never again.
-    for e in file.roots.iter_mut().filter(|e| e.came_with.is_none()) {
-        if let (How::Adopted, Some(ms)) = (e.how, e.adopted_ms) {
-            let came = came_with(&e.path, e.scope);
-            let old = |name: &str| older_than(&e.path.join(name), ms);
-            e.came_with = Some(came.into_iter().filter(|(name, _)| old(name)).collect());
+    // read once more, and never again. Where they cannot all be read, they go
+    // on being asked.
+    for e in file.roots.iter_mut().filter(|e| e.how == How::Adopted) {
+        if let (None, Ok(came)) = (&e.came_with, came_with(&e.path, e.scope)) {
+            let elsewhere = |name: &str, digest: &str| {
+                digest == NO_DIGEST || !written_since(&e.path.join(name), e.adopted_ms)
+            };
+            let came = came.into_iter().filter(|(n, d)| elsewhere(n, d)).collect();
+            e.came_with = Some(came);
         }
     }
+    let out = change(&mut file)?;
     // A yes goes with the root it was said under.
     let tokens: Vec<String> = file.roots.iter().map(|e| e.token.clone()).collect();
     file.yeses.retain(|y| tokens.contains(&y.token));
@@ -844,7 +866,19 @@ fn token_for(root: &Path, scope: Scope) -> Result<String, Error> {
     }
 }
 
-fn upsert(file: &mut AdoptedFile, root: &Path, token: String, scope: Scope, how: How) {
+fn upsert(
+    file: &mut AdoptedFile,
+    root: &Path,
+    token: String,
+    scope: Scope,
+    how: How,
+) -> Result<(), Error> {
+    // What came with one the person adopts: every verdict there is now is
+    // shown as made elsewhere until `verify` runs it here.
+    let (adopted_ms, came_with) = match how {
+        How::Adopted => (Some(now_ms()), Some(came_with(root, scope)?)),
+        How::Created => (None, None),
+    };
     file.roots.retain(|e| e.path != root);
     file.roots.push(Entry {
         path: root.to_path_buf(),
@@ -856,10 +890,11 @@ fn upsert(file: &mut AdoptedFile, root: &Path, token: String, scope: Scope, how:
             (Scope::Project, How::Created) => map_config_hash(root),
             _ => None,
         },
-        adopted_ms: None,
-        came_with: None,
+        adopted_ms,
+        came_with,
     });
     file.roots.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(())
 }
 
 // ---------- the person's yeses ----------
@@ -974,7 +1009,7 @@ pub fn say_yes(
             None if !yes => return Ok(false),
             None => {
                 let token = token_for(&root, Scope::Project)?;
-                upsert(file, &root, token.clone(), Scope::Project, How::Created);
+                upsert(file, &root, token.clone(), Scope::Project, How::Created)?;
                 token
             }
         };
@@ -1095,7 +1130,7 @@ pub fn record_stated_config(root: &Path) -> Result<(), Error> {
                 return Ok(());
             }
             let token = token_for(&root, Scope::Project)?;
-            upsert(file, &root, token, Scope::Project, How::Created);
+            upsert(file, &root, token, Scope::Project, How::Created)?;
         }
         state_config(file, &root);
         Ok(())
@@ -1136,112 +1171,177 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// What [`came_with`] says of a file it did not read: behind a link, not a
+/// file, or not readable. Nothing has this digest, so whatever stands there
+/// later is made elsewhere until it is made here.
+const NO_DIGEST: &str = "";
+
 /// The files under the adopted `root` that say something was checked or
 /// written: the latest verdict of every piece and the record of the Rust
-/// program's last write, in each of its ledgers, a mapped tool's too. Each by
-/// its path from `root`, with the digest of its bytes.
-fn came_with(root: &Path, scope: Scope) -> BTreeMap<String, String> {
+/// program's last write, in each of its ledgers, a mapped tool's too, linked
+/// ones as well. Each by its path from `root`, with the digest of its bytes
+/// or [`NO_DIGEST`]. A folder that cannot be listed is an error: what it
+/// holds would read as made here.
+fn came_with(root: &Path, scope: Scope) -> Result<BTreeMap<String, String>, Error> {
     let projects = match scope {
         Scope::Project => vec![root.to_path_buf()],
-        Scope::Suite => case_ledgers(root),
+        Scope::Suite => match all_case_ledgers(root) {
+            (_, Some(e)) => return Err(e),
+            (cases, None) => cases,
+        },
     };
-    let ledgers = projects.iter().flat_map(|project| {
+    let mut came = BTreeMap::new();
+    for project in projects {
         let own = project.join(MIGRATION_DIR);
-        let tools = real_dirs(&own.join(crate::config::TOOLS_DIR));
-        std::iter::once(own).chain(tools)
-    });
-    ledgers
-        .flat_map(|ledger| {
-            let verdicts = real_dirs(&ledger.join("units"));
-            let verdicts = verdicts.into_iter().map(|u| u.join("oracle-latest.json"));
-            std::iter::once(ledger.join(crate::export::RECORD_FILE)).chain(verdicts)
-        })
-        .filter_map(|path| {
-            let name = path.strip_prefix(root).ok()?.to_str()?.to_string();
-            Some((name, crate::hash::file_hash(&path).ok()?))
-        })
-        .collect()
+        let mut ledgers = inside(&own.join(crate::config::TOOLS_DIR))?;
+        ledgers.push(own);
+        for ledger in ledgers {
+            let units = inside(&ledger.join("units"))?;
+            let verdicts = units.iter().map(|u| u.join("oracle-latest.json"));
+            let record = ledger.join(crate::export::RECORD_FILE);
+            for path in verdicts.chain([record]).filter(|p| !is_absent(p)) {
+                // A name that is not UTF-8 is on no list, and never made here.
+                let name = path.strip_prefix(root).ok().and_then(Path::to_str);
+                if let Some(name) = name {
+                    let digest = name_of(root, root, &path)
+                        .and_then(|_| crate::hash::file_hash(&path).ok())
+                        .unwrap_or_else(|| NO_DIGEST.to_string());
+                    came.insert(name.to_string(), digest);
+                }
+            }
+        }
+    }
+    Ok(came)
 }
 
-/// The entry of the root the person adopted that covers `root` (the project
-/// itself, or a benchmark suite above it); `None` when it was made here, or
-/// is not listed with the token it holds.
-fn adopted_entry<'a>(file: &'a AdoptedFile, root: &Path) -> Option<&'a Entry> {
-    root.ancestors()
-        .find_map(|a| {
-            let scope = if a == root {
-                Scope::Project
-            } else {
-                Scope::Suite
-            };
-            listed(file, a, scope)
-                .then(|| file.roots.iter().find(|e| e.path == a && e.scope == scope))
-                .flatten()
-        })
-        .filter(|e| e.how == How::Adopted)
+/// Everything directly inside `dir`, read through links; nothing when there
+/// is no such folder.
+fn inside(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::read_dir(dir) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(Vec::new()),
+        entries => entries
+            .and_then(|all| all.map(|e| Ok(e?.path())).collect())
+            .map_err(|e| Error::io(dir, e)),
+    }
 }
 
-/// Whether the file at `path` was last written before `ms` (milliseconds
-/// since 1970), by its time.
-fn older_than(path: &Path, ms: u64) -> bool {
+/// Whether nothing at all is at `path` (a link to nothing is something).
+fn is_absent(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    std::fs::symlink_metadata(path).is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+}
+
+/// The name [`came_with`] lists the file at `path` under: its path from
+/// `base`, an adopted folder at or above `root` (both canonical), as the disk
+/// spells it. `None` when it is a link or no file, when a folder between
+/// `root` and it is a link, and when that cannot be told.
+fn name_of(base: &Path, root: &Path, path: &Path) -> Option<String> {
+    let is_root = |a: &&Path| a.canonicalize().is_ok_and(|a| a == root);
+    // The outermost: a link further in may lead back to the root.
+    let given = path.ancestors().filter(is_root).last()?;
+    let mut at = root.to_path_buf();
+    for part in path.strip_prefix(given).ok()?.components() {
+        let std::path::Component::Normal(part) = part else {
+            return None;
+        };
+        at.push(part);
+        if std::fs::symlink_metadata(&at).ok()?.is_symlink() {
+            return None;
+        }
+    }
+    let spelt = at.canonicalize().ok().filter(|at| at.is_file())?;
+    Some(spelt.strip_prefix(base).ok()?.to_str()?.to_string())
+}
+
+/// The entry of the root that covers `root` (the project itself, or a
+/// benchmark suite above it), listed with the token it holds.
+fn covering<'a>(file: &'a AdoptedFile, root: &Path) -> Option<&'a Entry> {
+    root.ancestors().find_map(|a| {
+        let scope = if a == root {
+            Scope::Project
+        } else {
+            Scope::Suite
+        };
+        listed(file, a, scope)
+            .then(|| file.roots.iter().find(|e| e.path == a && e.scope == scope))
+            .flatten()
+    })
+}
+
+/// Whether the file at `path` was last written after `ms` (milliseconds
+/// since 1970), by its time. No time to compare with, one that cannot be
+/// read and one still to come say no.
+fn written_since(path: &Path, ms: Option<u64>) -> bool {
+    let Some(ms) = ms else {
+        return false;
+    };
     let adopted = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
     std::fs::symlink_metadata(path)
         .and_then(|m| m.modified())
-        .is_ok_and(|written| written < adopted)
+        .is_ok_and(|written| written > adopted && written <= std::time::SystemTime::now())
 }
 
-/// Did the verdict (or the record of the program's last write) at `path` come
-/// with `root` when the person adopted it: is it one of the files listed then,
-/// byte for byte ([`came_with`])? A verdict records no time of its own (it
-/// binds content, never timestamps: docs/SCHEMAS.md "Verdicts"), and its
+/// Was the verdict (or the record of the program's last write) at `path` made
+/// elsewhere, as far as this computer can tell? Every doubt says yes; only
+/// where nothing is at `path` there is nothing to say it of.
+///
+/// In a project the person adopted it was when it is one of the files listed
+/// then, byte for byte ([`came_with`]). A verdict records no time of its own
+/// (it binds content, never timestamps: docs/SCHEMAS.md "Verdicts"), and its
 /// file's time says when the project was copied, checked out or restored, so
 /// neither is asked. Only for a root adopted by an earlier harness, which
 /// listed nothing, the file's time stands in, until the next change of the
 /// adoption file lists what it says then.
 pub fn made_before_adoption(root: &Path, path: &Path) -> bool {
-    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else {
-        return false;
+    !is_absent(path) && !known_made_here(root, path).unwrap_or(false)
+}
+
+/// Whether the file at `path` was made here; `None` when that cannot be told.
+fn known_made_here(root: &Path, path: &Path) -> Option<bool> {
+    let root = root.canonicalize().ok()?;
+    let file = read_adopted(&adoption_file().ok()?).ok()?;
+    let Some(entry) = covering(&file, &root) else {
+        // Not trusted at all, unless this very command makes its ledger.
+        return Some(created_here(&root));
     };
-    let Ok(file) = adoption_file().and_then(|p| read_adopted(&p)) else {
-        return false;
-    };
-    let Some(entry) = adopted_entry(&file, &root) else {
-        return false;
-    };
-    let Some(came) = &entry.came_with else {
-        return entry.adopted_ms.is_some_and(|ms| older_than(&path, ms));
-    };
-    (path.strip_prefix(&entry.path).ok())
-        .and_then(|name| came.get(name.to_str()?))
-        .is_some_and(|digest| crate::hash::file_hash(&path).is_ok_and(|now| now == *digest))
+    if entry.how == How::Created {
+        return Some(true);
+    }
+    if entry.scope == Scope::Suite && !is_a_case_place(&entry.path, &root) {
+        // A ledger there was on no list.
+        return None;
+    }
+    let name = name_of(&entry.path, &root, path)?;
+    let now = crate::hash::file_hash(path).ok()?;
+    Some(match &entry.came_with {
+        Some(came) => (came.get(&name)).is_none_or(|then| then != NO_DIGEST && *then != now),
+        None => written_since(path, entry.adopted_ms),
+    })
 }
 
 /// The file at `path` was just written here: it is no longer one that came
 /// with `root`, though it may be the same byte for byte
-/// ([`made_before_adoption`]).
+/// ([`made_before_adoption`]). Nothing for one under a linked folder: what
+/// that folder holds is not only this project's.
 pub fn made_here(root: &Path, path: &Path) -> Result<(), Error> {
-    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else {
+    let Ok(root) = root.canonicalize() else {
         return Ok(());
-    };
-    let listed_in = |entry: &Entry| match &entry.came_with {
-        Some(came) => {
-            let name = path.strip_prefix(&entry.path).ok()?.to_str()?;
-            came.contains_key(name)
-                .then(|| (entry.path.clone(), Some(name.to_string())))
-        }
-        None => entry.adopted_ms.map(|_| (entry.path.clone(), None)),
     };
     let file = read_adopted(&adoption_file()?)?;
-    let Some((at, name)) = adopted_entry(&file, &root).and_then(listed_in) else {
+    let Some(entry) = covering(&file, &root).filter(|e| e.how == How::Adopted) else {
         return Ok(());
     };
+    let Some(name) = name_of(&entry.path, &root, path) else {
+        return Ok(());
+    };
+    if (entry.came_with.as_ref()).is_some_and(|came| !came.contains_key(&name)) {
+        return Ok(());
+    }
     update(|file| {
-        let came = (file.roots.iter_mut())
-            .filter(|e| e.path == at)
-            .filter_map(|e| e.came_with.as_mut());
-        for came in came {
-            if let Some(name) = &name {
-                came.remove(name);
+        for e in file.roots.iter_mut().filter(|e| e.path == entry.path) {
+            if let Some(came) = &mut e.came_with {
+                came.remove(&name);
             }
         }
         Ok(())
@@ -1266,7 +1366,7 @@ pub fn record_created(root: &Path, scope: Scope) -> Result<(), Error> {
             return Ok(());
         }
         let token = token_for(&root, scope)?;
-        upsert(file, &root, token, scope, How::Created);
+        upsert(file, &root, token, scope, How::Created)?;
         Ok(())
     })
 }
@@ -1328,7 +1428,7 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
                     state_config(file, &root);
                 } else {
                     let token = token_for(&root, scope)?;
-                    upsert(file, &root, token, scope, How::Adopted);
+                    upsert(file, &root, token, scope, How::Adopted)?;
                 }
                 Ok(())
             })?;
@@ -1355,13 +1455,7 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
             }
         }
         let token = token_for(&root, scope)?;
-        upsert(file, &root, token, scope, How::Adopted);
-        // What came with it: every verdict there is now is shown as made
-        // elsewhere until `verify` runs it here.
-        if let Some(entry) = file.roots.iter_mut().find(|e| e.path == root) {
-            entry.adopted_ms = Some(now_ms());
-            entry.came_with = Some(came_with(&root, scope));
-        }
+        upsert(file, &root, token, scope, How::Adopted)?;
         adoption.newly = true;
         adoption.asks_again = ledgers
             .iter()
@@ -1570,7 +1664,11 @@ pub mod testing {
         update(|file| {
             if !listed(file, &root, scope) {
                 let token = ensure_token(&token_path(&root, scope))?;
-                upsert(file, &root, token, scope, How::Adopted);
+                upsert(file, &root, token, scope, How::Adopted)?;
+                // The repository's own: no verdict of it is somebody else's.
+                for e in file.roots.iter_mut().filter(|e| e.path == root) {
+                    e.came_with = Some(BTreeMap::new());
+                }
             }
             Ok(())
         })
@@ -2101,7 +2199,7 @@ mod tests {
         let other = root.join("migration/units/u2/oracle-latest.json");
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::write(&other, "{}").unwrap();
-        assert!(!made_before_adoption(&root, &verdict), "not adopted yet");
+        assert!(made_before_adoption(&root, &verdict), "not even adopted");
         adopt(&root).unwrap();
         let at = |path: &Path, secs: u64| {
             let file = std::fs::File::options().append(true).open(path).unwrap();
@@ -2123,8 +2221,10 @@ mod tests {
         assert!(!made_before_adoption(&root, &other), "another one by now");
         std::fs::write(&other, "{}").unwrap();
 
-        // As an earlier harness left it, with no list: that very change of
-        // the file lists what the times say, once.
+        // As an earlier harness left it, with no list: the next change of
+        // the file lists what the times say, once. A time still to come says
+        // nothing, and neither does an adoption without its own.
+        std::fs::write(&verdict, "{}").unwrap();
         at(&other, 1_000);
         update(|file| {
             for e in file.roots.iter_mut().filter(|e| e.path == root) {
@@ -2133,7 +2233,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        assert!(made_before_adoption(&root, &other));
+        assert!(!made_before_adoption(&root, &verdict));
         at(&other, late);
+        assert!(made_before_adoption(&root, &other), "a time still to come");
+        update(|_| Ok(())).unwrap();
+        std::fs::write(&other, "{}").unwrap();
         assert!(made_before_adoption(&root, &other));
         at(&verdict, 1_000);
         assert!(!made_before_adoption(&root, &verdict));
@@ -2146,6 +2251,62 @@ mod tests {
         std::fs::write(here.join("migration/facts.jsonl"), "").unwrap();
         record_created(&here, Scope::Project).unwrap();
         assert!(!made_before_adoption(&here, &old));
+    }
+
+    /// In a question of trust every doubt answers "made elsewhere": a linked
+    /// verdict, a verdict in a linked piece folder, and one that cannot be
+    /// read. A verdict stored here in the place of a link is made here; one
+    /// under a linked folder never is, whoever wrote it.
+    #[test]
+    fn a_verdict_behind_a_link_or_unreadable_is_made_elsewhere() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        testing::adoption_file();
+        let root = tmp("made-elsewhere-links");
+        shipped(&root);
+        let units = root.join("migration/units");
+        let kept = root.join("kept/u2");
+        for dir in [units.join("u1"), units.join("u3"), kept.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let of = |unit: &str| units.join(unit).join("oracle-latest.json");
+        std::fs::write(root.join("kept/u1.json"), "{}").unwrap();
+        symlink("../../../kept/u1.json", of("u1")).unwrap();
+        std::fs::write(kept.join("oracle-latest.json"), "{}").unwrap();
+        symlink("../../kept/u2", units.join("u2")).unwrap();
+        std::fs::write(of("u3"), "{}").unwrap();
+        let mode = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(&of("u3"), 0o000);
+        adopt(&root).unwrap();
+        let read_as_ours = || {
+            let units = ["u1", "u2", "u3"].into_iter();
+            let ours = units.filter(|u| !made_before_adoption(&root, &of(u)));
+            ours.collect::<Vec<_>>()
+        };
+        assert_eq!(read_as_ours(), [""; 0]);
+        assert!(
+            !made_before_adoption(&root, &of("u4")),
+            "nothing there claims nothing"
+        );
+        // Readable since, and the link another one: still not ours.
+        mode(&of("u3"), 0o644);
+        std::fs::remove_file(units.join("u2")).unwrap();
+        symlink("../../kept", units.join("u2")).unwrap();
+        std::fs::write(root.join("kept/oracle-latest.json"), "{} ").unwrap();
+        assert_eq!(read_as_ours(), [""; 0], "later");
+        // Stored here: the link is replaced by the file.
+        write_atomic(&of("u1"), b"{}").unwrap();
+        write_atomic(&of("u2"), b"{}").unwrap();
+        for unit in ["u1", "u2", "u3"] {
+            made_here(&root, &of(unit)).unwrap();
+        }
+        assert_eq!(read_as_ours(), ["u1", "u3"], "u2 is a linked folder's");
+        // The linked folder made a real one: its verdict came with it.
+        std::fs::remove_file(units.join("u2")).unwrap();
+        std::fs::create_dir(units.join("u2")).unwrap();
+        std::fs::write(of("u2"), "{\"other\": 1}").unwrap();
+        assert!(made_before_adoption(&root, &of("u2")), "no longer linked");
     }
 
     /// Adopting deletes each mapped tool's build folders too: its `build/`,
