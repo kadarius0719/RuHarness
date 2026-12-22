@@ -223,6 +223,13 @@ pub struct UnitReport {
     /// `stale` or `contradiction`; false for every other piece.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_program_before_streams: bool,
+    /// The person allowed the piece to handle signals, and the recorded
+    /// check of its test program was made before: it looked at none of them
+    /// ([`crate::driver::DriverValidation::looked_at_signals`] is false), so
+    /// it is out of date and is asked for again
+    /// ([`TEST_PROGRAM_BEFORE_SIGNALS_WORDS`]). A marker as the one above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_program_before_signals: bool,
     /// The recorded check of its test program in place rests on a planted
     /// bug the person no longer rules out, or planted none in C that has
     /// places for them, so it does not count
@@ -243,6 +250,12 @@ pub struct UnitReport {
 /// ([`UnitReport::test_program_before_streams`]).
 pub const TEST_PROGRAM_BEFORE_STREAMS_WORDS: &str =
     "test-program=out-of-date(made before test programs could make streams)";
+
+/// What the line says of a piece the person allowed to handle signals whose
+/// test program was made before
+/// ([`UnitReport::test_program_before_signals`]).
+pub const TEST_PROGRAM_BEFORE_SIGNALS_WORDS: &str =
+    "test-program=out-of-date(made before signals were compared)";
 
 /// What the line says of a verdict out of date only because a piece the
 /// unit is checked with changed (a piece it calls, or one its C needs for
@@ -582,6 +595,11 @@ impl UnitReport {
         } else {
             desc
         };
+        let desc = if self.test_program_before_signals {
+            format!("{desc} {TEST_PROGRAM_BEFORE_SIGNALS_WORDS}")
+        } else {
+            desc
+        };
         let desc = match &self.test_program_leaning {
             Some(l) => format!("{desc} test-program=out-of-date({})", l.words()),
             None => desc,
@@ -795,6 +813,7 @@ fn compute(
     let mut made_elsewhere = false;
     let mut changed_callees = Vec::new();
     let verdict_path = ledger.verdict_latest_path(&unit.id);
+    let mut judged = None;
     let verdict = match Verdict::load(&verdict_path) {
         Ok(v) => {
             coverage = features.map(|now| now.coverage(&unit.id, &v.inputs));
@@ -859,9 +878,11 @@ fn compute(
             if crate::threads::accepted_on_one_run(facts, lookup, unit, v.green, &v.inputs) {
                 stale.push(ONE_RUN.into());
             }
+            let green = Some(v.green);
+            judged = Some(v);
             VerdictReport {
                 state: VerdictState::Present,
-                green: Some(v.green),
+                green,
                 stale,
             }
         }
@@ -921,8 +942,9 @@ fn compute(
         // is out of date first.
         no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
+        test_program_before_signals: test_program_before_signals(ledger, facts, unit),
         test_program_leaning: crate::ruled_out::leaning_in_place(ctx, ledger, unit, &source_now),
-        permissions: crate::allowed::status_lines(facts, unit, |c| {
+        permissions: crate::allowed::status_lines(facts, unit, judged.as_ref(), |c| {
             crate::runtime_view::command_line(c, ctx.tool.as_deref())
         }),
     })
@@ -936,6 +958,15 @@ fn test_program_before_streams(ledger: &Ledger, facts: &crate::Facts, unit: &Uni
     crate::grants::driver_grant(facts, unit) == crate::grants::DriverGrant::Streams
         && crate::driver::DriverValidation::load(&ledger.driver_validation_path(&unit.id))
             .is_ok_and(|v| !v.made_streams_in_memory())
+}
+
+/// The person allowed the piece to handle signals, and the recorded check of
+/// its test program looked at none ([`UnitReport::test_program_before_signals`]).
+/// A record that cannot be read says nothing here.
+fn test_program_before_signals(ledger: &Ledger, facts: &crate::Facts, unit: &Unit) -> bool {
+    crate::grants::CheckedUnder::of(facts, unit).signals
+        && crate::driver::DriverValidation::load(&ledger.driver_validation_path(&unit.id))
+            .is_ok_and(|v| !v.looked_at_signals())
 }
 
 /// The piece is one `harness verify --behind` re-checks: its Rust is in use
@@ -1500,6 +1531,7 @@ mod tests {
             holds_main: false,
             no_test_possible: false,
             test_program_before_streams: false,
+            test_program_before_signals: false,
             test_program_leaning: None,
             permissions: Vec::new(),
         }
@@ -1728,6 +1760,14 @@ mod tests {
         assert!(!serde_json::to_string(&r)
             .unwrap()
             .contains("test_program_before_streams"));
+        // The same for one made before the piece's signals were allowed.
+        r.test_program_before_signals = true;
+        assert!(r
+            .render_line()
+            .ends_with(" test-program=out-of-date(made before signals were compared)"));
+        assert!(serde_json::to_string(&r)
+            .unwrap()
+            .ends_with(",\"test_program_before_signals\":true}"));
     }
 
     /// A verdict made elsewhere is marked on the line and in the event,

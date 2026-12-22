@@ -191,7 +191,9 @@ impl Uses {
             .flat_map(|c| have(c.libc))
             .collect();
         let mut for_library = used.clone();
-        for_library.retain(|name| !without_permission.contains(name));
+        for_library.retain(|name| {
+            !without_permission.contains(name) && grants::said_of(facts, unit, name)
+        });
         let library =
             grants::library_calls_in_build(&for_library, file_grant, &reads, &self.prints);
         if !self.memory.held() {
@@ -201,7 +203,9 @@ impl Uses {
             || ["stdin", "stdout", "stderr"]
                 .iter()
                 .any(|n| used.contains(n))
-            || grants::LIBRARY_NAMES.iter().any(|n| n.used_in(&used));
+            || grants::LIBRARY_NAMES
+                .iter()
+                .any(|n| !grants::beside_the_streams(n.name) && n.used_in(&used));
         let told_to_print = file_grant || !self.prints.is_empty();
         Uses {
             files_rest: file_grant && (!files.calls.is_empty() || uses_c_streams),
@@ -372,5 +376,47 @@ mod tests {
         );
         // A bare name, and one the head does not hold, stay.
         assert_eq!(head("f", "int f(int a)", false), "f");
+    }
+
+    /// The names that go with a yes (`backtrace` beside `signal`, `getenv`)
+    /// say nothing of C's streams: with nothing allowed, a piece whose build
+    /// calls them is told what it always was.
+    #[test]
+    fn a_name_beside_a_yes_adds_nothing_to_a_piece_with_nothing_allowed() {
+        let call = |name: &str| harness_core::facts::RefRecord {
+            from: "f".into(),
+            file: "u.c".into(),
+            to: name.into(),
+            refkind: "call".into(),
+            resolved: false,
+        };
+        let plan = Plan::parse(
+            std::path::Path::new("plan.toml"),
+            "schema_version = 1\n\n[[unit]]\nid = \"u\"\nsymbols = [\"f\"]\n\
+             files = [\"u.c\"]\nstatus = \"pending\"\n",
+        )
+        .expect("plan");
+        let unit = &plan.units[0];
+        // Its C opens a file; this build does not.
+        let told = |more: &[&str]| {
+            let facts = Facts {
+                frontend: "t".into(),
+                refs: ["fopen"].iter().chain(more).map(|n| call(n)).collect(),
+                ..Facts::default()
+            };
+            let built = InBuild {
+                names: more.iter().map(|n| (*n).to_string()).collect(),
+                ..InBuild::default()
+            };
+            let uses = Uses::from_source(&facts, unit, &["u.c"], false);
+            assert!(uses.files.held());
+            uses.in_build(&facts, &plan, unit, &built, false)
+        };
+        let plain = told(&[]);
+        assert!(!plain.files_rest);
+        let beside = told(&["backtrace", "backtrace_symbols"]);
+        assert_eq!(beside, plain);
+        // Printing is another matter: `[FILES]` says how.
+        assert!(told(&["printf"]).files_rest);
     }
 }

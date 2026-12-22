@@ -24,6 +24,9 @@
 //! [`record_created`] is the first command that makes a ledger. An adoption
 //! records its time; a verdict written before it is shown as made
 //! elsewhere until `harness verify` runs it here ([`made_before_adoption`]).
+//! The same file holds each yes of the person's to what a piece's Rust may
+//! do (`harness allow`, [`say_yes`], [`said_here`]): a yes in a plan alone
+//! may have come with the project, and counts only when it is here too.
 //! The ledger alone still holds everything needed to resume; only the trust
 //! question is asked once per checkout.
 
@@ -126,6 +129,31 @@ struct AdoptedFile {
     schema_version: u64,
     #[serde(default, rename = "root")]
     roots: Vec<Entry>,
+    /// The person's yeses, said on this computer ([`say_yes`]). (A harness
+    /// from before 2026-12-21 leaves them out when it writes the file: the
+    /// pieces then ask again, and nothing is let through.)
+    #[serde(default, rename = "yes", skip_serializing_if = "Vec::is_empty")]
+    yeses: Vec<Yes>,
+}
+
+/// One yes of the person's: what one piece's Rust may do
+/// ([`crate::allowed::Permission`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Yes {
+    /// The project's canonical root.
+    path: PathBuf,
+    /// The mapped tool whose plan holds the piece; absent for the project's
+    /// own plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool: Option<String>,
+    /// The piece's id.
+    piece: String,
+    /// The permission's word.
+    allowed: String,
+    /// The token of the root that covered the project when it was said (the
+    /// project's, or its benchmark suite's): another tree at the same path,
+    /// or the same one adopted anew, is asked again.
+    token: String,
 }
 
 impl Default for AdoptedFile {
@@ -133,6 +161,7 @@ impl Default for AdoptedFile {
         AdoptedFile {
             schema_version: ADOPTED_SCHEMA_VERSION,
             roots: Vec::new(),
+            yeses: Vec::new(),
         }
     }
 }
@@ -156,6 +185,37 @@ pub struct Adoption {
     /// A folder with no results whose `migration/map/config.toml` came with
     /// the project: this `--adopt` stated it as the person's.
     pub stated_config: bool,
+    /// The yeses the adopted plans hold ([`crate::plan::Unit::allowed`]):
+    /// nobody said them on this computer, so each piece asks again. Empty
+    /// unless `newly`.
+    pub asks_again: Vec<AsksAgain>,
+}
+
+/// A yes that came with an adopted folder and does not count here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsksAgain {
+    /// The project's root, when the adopted root is a benchmark suite.
+    pub case: Option<PathBuf>,
+    /// The mapped tool whose plan holds the piece.
+    pub tool: Option<String>,
+    /// The piece's id.
+    pub piece: String,
+    /// What the plan says was allowed.
+    pub permission: crate::allowed::Permission,
+}
+
+impl AsksAgain {
+    /// What the plan says, in words, with no command: "u-fileio: the plan
+    /// says this was allowed, but nobody said yes on this computer: its C
+    /// says what happens when a signal arrives, or raises one".
+    pub fn words(&self) -> String {
+        format!(
+            "{}: {}: its C {}",
+            self.piece,
+            crate::allowed::SAID_ELSEWHERE_WORDS,
+            self.permission.does()
+        )
+    }
 }
 
 impl Adoption {
@@ -201,6 +261,22 @@ impl Adoption {
                  `{}` here (`{}` lists them)",
                 crate::runtime_view::command_line("verify --made-elsewhere", tool),
                 crate::runtime_view::command_line("state status", tool),
+            ));
+        }
+        for asks in &self.asks_again {
+            let mut command = crate::runtime_view::command_line(
+                &format!("allow {} {}", asks.piece, asks.permission.word()),
+                asks.tool.as_deref(),
+            );
+            if let Some(case) = &asks.case {
+                command.push_str(&format!(
+                    " --target {}",
+                    crate::runtime_view::shell_quote(&case.display().to_string())
+                ));
+            }
+            lines.push(format!(
+                "adopt: {}. It asks you again: `{command}`",
+                asks.words()
             ));
         }
         lines
@@ -637,10 +713,16 @@ fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Resul
     let out = change(&mut file)?;
     file.roots
         .retain(|e| std::fs::symlink_metadata(&e.path).is_ok());
+    // A yes goes with the root it was said under.
+    let tokens: Vec<String> = file.roots.iter().map(|e| e.token.clone()).collect();
+    file.yeses.retain(|y| tokens.contains(&y.token));
+    file.yeses.sort();
+    file.yeses.dedup();
     file.schema_version = ADOPTED_SCHEMA_VERSION;
     let mut text = String::from(
         "# RuHarness: the folders whose migration results this computer trusts.\n\
-         # Written by the harness (`--adopt`, and the first command that makes a ledger).\n",
+         # Written by the harness (`--adopt`, and the first command that makes a ledger).\n\
+         # Each [[yes]] is one of yours to `harness allow`.\n",
     );
     text.push_str(
         &toml::to_string(&file)
@@ -724,6 +806,148 @@ fn upsert(file: &mut AdoptedFile, root: &Path, token: String, scope: Scope, how:
         adopted_ms: None,
     });
     file.roots.sort_by(|a, b| a.path.cmp(&b.path));
+}
+
+// ---------- the person's yeses ----------
+
+/// The project's root and its mapped tool, from where its plan is:
+/// `<root>/migration/plan.toml`, or `<root>/migration/tools/<id>/plan.toml`.
+/// `None` for a plan anywhere else.
+fn plan_place(plan: &Path) -> Option<(PathBuf, Option<String>)> {
+    let named = |p: &Path, name: &str| p.file_name().is_some_and(|n| n == name);
+    let folder = plan.parent().filter(|_| named(plan, "plan.toml"))?;
+    let (migration, tool) = if named(folder, MIGRATION_DIR) {
+        (folder, None)
+    } else {
+        let tools = folder
+            .parent()
+            .filter(|t| named(t, crate::config::TOOLS_DIR))?;
+        let tool = folder.file_name()?.to_str()?.to_string();
+        (tools.parent()?, Some(tool))
+    };
+    let root = migration
+        .parent()
+        .filter(|_| named(migration, MIGRATION_DIR))?;
+    // `migration/plan.toml` as a relative path has the empty root.
+    let root = if root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        root
+    };
+    Some((root.canonicalize().ok()?, tool))
+}
+
+/// The token this computer trusts `root` by: the project's own, or that of
+/// a benchmark suite above it. `None` for a root it does not trust.
+fn covering_token(file: &AdoptedFile, root: &Path) -> Option<String> {
+    root.ancestors().find_map(|a| {
+        let scope = if a == root {
+            Scope::Project
+        } else {
+            Scope::Suite
+        };
+        listed(file, a, scope)
+            .then(|| read_token(&token_path(a, scope)))
+            .flatten()
+    })
+}
+
+/// The yeses the person said on this computer for the pieces of the plan at
+/// `plan` ([`say_yes`]): piece and permission. Empty when there is none, and
+/// when the record cannot be read (a yes that cannot be shown does not
+/// count).
+pub fn said_here(plan: &Path) -> Vec<(String, crate::allowed::Permission)> {
+    let said = || -> Option<Vec<(String, crate::allowed::Permission)>> {
+        let (root, tool) = plan_place(plan)?;
+        let file = read_adopted(&adoption_file().ok()?).ok()?;
+        let token = covering_token(&file, &root)?;
+        Some(
+            file.yeses
+                .iter()
+                .filter(|y| y.path == root && y.tool == tool && y.token == token)
+                .filter_map(|y| {
+                    crate::allowed::Permission::from_word(&y.allowed).map(|p| (y.piece.clone(), p))
+                })
+                .collect(),
+        )
+    };
+    said().unwrap_or_default()
+}
+
+/// Record, on this computer and outside the project, the person's yes to
+/// `permission` for `piece` of the plan at `plan`; with `yes` false, take it
+/// out. Returns whether the record changed. A project this computer has not
+/// listed yet is listed first, as the first command that makes its ledger
+/// does.
+pub fn say_yes(
+    plan: &Path,
+    piece: &str,
+    permission: crate::allowed::Permission,
+    yes: bool,
+) -> Result<bool, Error> {
+    let Some((root, tool)) = plan_place(plan) else {
+        return Err(Error::Invariant(format!(
+            "{} is not where a project keeps its plan: no yes can be recorded for it",
+            plan.display()
+        )));
+    };
+    check(&root)?;
+    update(|file| {
+        let token = match covering_token(file, &root) {
+            Some(token) => token,
+            None if !yes => return Ok(false),
+            None => {
+                let token = token_for(&root, Scope::Project)?;
+                upsert(file, &root, token.clone(), Scope::Project, How::Created);
+                token
+            }
+        };
+        let said = Yes {
+            path: root.clone(),
+            tool: tool.clone(),
+            piece: piece.to_string(),
+            allowed: permission.word().to_string(),
+            token,
+        };
+        let had = file.yeses.contains(&said);
+        if yes && !had {
+            file.yeses.push(said);
+        } else if !yes {
+            file.yeses.retain(|y| *y != said);
+        }
+        Ok(had != yes)
+    })
+}
+
+/// The yeses the plans under `root` hold: the project's own plan and each
+/// mapped tool's.
+fn yeses_in_plans(root: &Path, case: bool) -> Vec<AsksAgain> {
+    let migration = root.join(MIGRATION_DIR);
+    let tools = real_dirs(&migration.join(crate::config::TOOLS_DIR));
+    let mut out = Vec::new();
+    for ledger in std::iter::once(migration).chain(tools) {
+        let path = ledger.join("plan.toml");
+        let Some(plan) = read_regular(&path, MAX_PLAN_BYTES)
+            .ok()
+            .and_then(|bytes| Plan::parse(&path, &String::from_utf8_lossy(&bytes)).ok())
+        else {
+            continue;
+        };
+        let tool = plan_place(&path).and_then(|(_, tool)| tool);
+        for unit in &plan.units {
+            let said = unit.allowed.iter();
+            out.extend(
+                said.filter_map(|w| crate::allowed::Permission::from_word(w))
+                    .map(|permission| AsksAgain {
+                        case: case.then(|| root.to_path_buf()),
+                        tool: tool.clone(),
+                        piece: unit.id.clone(),
+                        permission,
+                    }),
+            );
+        }
+    }
+    out
 }
 
 // ---------- the map's configuration that came with the project ----------
@@ -909,6 +1133,7 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
         units,
         verified,
         stated_config: false,
+        asks_again: Vec::new(),
     };
     // The person's `--adopt` also states a `config.toml` that came with the
     // project (§3.2), even in a folder that holds no results yet.
@@ -956,6 +1181,10 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
             entry.adopted_ms = Some(now_ms());
         }
         adoption.newly = true;
+        adoption.asks_again = ledgers
+            .iter()
+            .flat_map(|r| yeses_in_plans(r, scope == Scope::Suite))
+            .collect();
         Ok(())
     })?;
     Ok(adoption)
@@ -1606,6 +1835,7 @@ mod tests {
             units: 4,
             verified: 0,
             stated_config: false,
+            asks_again: Vec::new(),
         };
         assert_eq!(
             quiet.describe(None),
@@ -1762,6 +1992,113 @@ mod tests {
         shipped(&root);
         std::fs::write(root.join("migration/export.json"), "{}").unwrap();
         assert!(is_harness_ledger(&root.join("migration")));
+    }
+
+    /// The plan of [`shipped`] with a yes on `u2`, whose C handles signals.
+    fn plan_with_a_yes(root: &Path) -> PathBuf {
+        let path = root.join("migration/plan.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{text}allowed = [\"signals\"]\n")).unwrap();
+        path
+    }
+
+    fn u2(plan: &Path) -> crate::Unit {
+        Plan::load(plan).unwrap().unit("u2").unwrap().clone()
+    }
+
+    /// A yes that arrives inside a project is not the person's: adopting
+    /// names the piece and asks again; the yes said here counts, for this
+    /// piece and this permission alone, and goes when it is taken back or
+    /// the folder is adopted anew.
+    #[test]
+    fn a_yes_that_came_with_the_project_is_asked_again_and_one_said_here_counts() {
+        use crate::allowed::{standing, Permission, Standing};
+        testing::adoption_file();
+        let root = tmp("yes-came-with-it");
+        shipped(&root);
+        let plan = plan_with_a_yes(&root);
+        // Nothing is recorded for a folder this computer does not trust.
+        assert!(say_yes(&plan, "u2", Permission::Signals, true).is_err());
+        let done = adopt(&root).unwrap();
+        let said = done.describe(None);
+        assert_eq!(
+            said.last().unwrap(),
+            "adopt: u2: the plan says this was allowed, but nobody said yes on this computer: its \
+             C says what happens when a signal arrives, or raises one. It asks you again: \
+             `harness allow u2 signals`"
+        );
+        assert_eq!(
+            standing(&u2(&plan), Permission::Signals),
+            Standing::SaidElsewhere
+        );
+        assert!(said_here(&plan).is_empty());
+
+        assert!(say_yes(&plan, "u2", Permission::Signals, true).unwrap());
+        assert!(!say_yes(&plan, "u2", Permission::Signals, true).unwrap());
+        assert_eq!(said_here(&plan), [("u2".to_string(), Permission::Signals)]);
+        assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::Said);
+        // A plan read from anywhere but where it is kept has no yes.
+        let text = std::fs::read_to_string(&plan).unwrap();
+        let read = Plan::parse(&plan, &text).unwrap();
+        assert_eq!(
+            standing(read.unit("u2").unwrap(), Permission::Signals),
+            Standing::SaidElsewhere
+        );
+        // Another folder with the same plan, one inside it included, is not
+        // this one.
+        let other = tmp("yes-other");
+        shipped(&other);
+        let theirs = plan_with_a_yes(&other);
+        adopt(&other).unwrap();
+        assert!(said_here(&theirs).is_empty());
+        // The yes stays when another folder is recorded.
+        assert_eq!(said_here(&plan).len(), 1);
+        // The plan alone is not enough, and neither is the record alone.
+        std::fs::write(&plan, text.replace("allowed = [\"signals\"]\n", "")).unwrap();
+        assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::NotSaid);
+        std::fs::write(&plan, &text).unwrap();
+        // A new token (the folder replaced by another at the same path).
+        std::fs::remove_file(root.join("migration").join(TOKEN_FILE)).unwrap();
+        adopt(&root).unwrap();
+        assert_eq!(
+            standing(&u2(&plan), Permission::Signals),
+            Standing::SaidElsewhere
+        );
+
+        assert!(say_yes(&plan, "u2", Permission::Signals, true).unwrap());
+        assert!(say_yes(&plan, "u2", Permission::Signals, false).unwrap());
+        assert!(said_here(&plan).is_empty());
+    }
+
+    /// The folder is trusted already and its plan changes on disk (a pulled
+    /// change, a hand edit): the yes it now holds does not count either. A
+    /// mapped tool's plan is its own.
+    #[test]
+    fn a_plan_edited_to_hold_a_yes_gives_none() {
+        use crate::allowed::{standing, Permission, Standing};
+        testing::adoption_file();
+        let root = tmp("yes-pulled");
+        shipped(&root);
+        adopt(&root).unwrap();
+        let plan = plan_with_a_yes(&root);
+        assert_eq!(
+            standing(&u2(&plan), Permission::Signals),
+            Standing::SaidElsewhere
+        );
+        let tool = root.join("migration/tools/t-a");
+        std::fs::create_dir_all(&tool).unwrap();
+        std::fs::copy(&plan, tool.join("plan.toml")).unwrap();
+        say_yes(&plan, "u2", Permission::Signals, true).unwrap();
+        assert_eq!(standing(&u2(&plan), Permission::Signals), Standing::Said);
+        assert_eq!(
+            standing(&u2(&tool.join("plan.toml")), Permission::Signals),
+            Standing::SaidElsewhere
+        );
+        say_yes(&tool.join("plan.toml"), "u2", Permission::Signals, true).unwrap();
+        assert_eq!(
+            standing(&u2(&tool.join("plan.toml")), Permission::Signals),
+            Standing::Said
+        );
     }
 
     #[test]

@@ -839,8 +839,21 @@ shadowing forging green — all fixed below).
   `signals`: the next item). `harness allow [<UNIT> [environment|signals]] [--target] [--tool]`
   shows which pieces need one, or for one piece what the yes means, with the variables its
   text names (a `getenv` of a quoted text, or of a macro that is one, in the unit's files or
-  the project's files they include), and records nothing; `--yes` writes the unit's
-  `allowed = ["environment"]` into the plan and `--take-back` takes it out. Only that key of
+  the project's files they include), and records nothing; `--yes` records the yes on this
+  computer (a `[[yes]]` of the adoption file, `adopt::say_yes`) and writes the unit's
+  `allowed = ["environment"]` into the plan, then names the piece's next command; `--take-back`
+  takes both out. **A yes counts only where it was said** (`allowed::standing`): a plan that holds
+  the key without this computer's record (an adopted folder, a pulled change, a second checkout)
+  is refused as one with no yes is, with "the plan says this was allowed, but nobody said yes on
+  this computer"; `--adopt` names each such piece ("adopt: <unit>: the plan says … It asks you
+  again: `harness allow …`"), the cockpit's dialog too. Where something no yes covers keeps the
+  piece in C (`grants::held_whatever_is_allowed`: another call of a refused class, or
+  `boundary = true`), `harness allow` says that first, records nothing and exits 1 with `--yes`.
+  A piece already in Rust (`verified`, `merged`) is never said to stay in C: one whose C handles
+  signals and that nobody was asked about is changed as before, its line saying that nothing of
+  its signals was compared; `verify` of a piece whose Rust does something that waits for a yes,
+  or whose test program is from before its signals were allowed, is refused before anything runs
+  and its verdict and status stay. Only that key of
   that unit changes: no map, scan or plan is made again, no verdict and no other unit moves.
   Refused: a word that is no permission, a permission the unit's C does not need. A word the
   harness does not know in `allowed` refuses the plan. It is no act of the chat nor of the
@@ -873,11 +886,21 @@ shadowing forging green — all fixed below).
   it is set). `driver-shape` refuses one that never names the first. The stand-in defines `exit`
   too: from a handler it called, it prints `the handler ended the program with exit status N` on
   stdout and ends the run with 0. `sanitizers-rust` runs both sides once more with
-  `RUHARNESS_SIGNALS=off` (nothing written down, no handler called) when the C linked in prints
-  otherwise under the checker than plainly, and compares those (a memory fault inside a handler
-  is then not seen). The request has `[DRIVER
+  `RUHARNESS_SIGNALS=off` (nothing written down, no handler called) when the Rust did not match
+  under the checker, ended well and without a report there, and the C linked in prints otherwise
+  under the checker than plainly; it compares those two runs. A pass then says so in its detail,
+  after `asan+ubsan clean with the Rust linked; `: "the C handles signals differently when built
+  with the memory checker, so what the Rust does with them was not compared in this check; it ran
+  there all the same, and no memory fault was reported"
+  (`worth_knowing::NOT_COMPARED_UNDER_THE_CHECKER`), and the note under worth knowing says it. A
+  red one says that both ran with no handler called, and quotes the C's difference from the run
+  where the stand-in was at work. The request has `[DRIVER
   SIGNALS]`; the validation's and the verdict's `inputs.toolchain` hold `signals: calls written
-  down, none sent`. The piece holding `main` has no test program: nothing of its signals is
+  down, none sent`. A validation without it is out of date once the unit's signals are allowed
+  (`grants::CheckedUnder`), as one from before the stream allowance is: `migrate` refuses it, the
+  cockpit reads it out of date, and `state status` adds `test-program=out-of-date(made before
+  signals were compared)` (the report's `test_program_before_signals`, omitted when false). The
+  piece holding `main` has no test program: nothing of its signals is
   compared, and its card, its status line and its request say so. A Rust that calls `set_signal`
   or `sys::raise` is worth knowing (`Kind::HandlesSignals`, never revised), in the export's README
   too.
@@ -1718,7 +1741,8 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   that side is, with `ASAN_OPTIONS=symbolize=0:detect_leaks=0` and
   `UBSAN_OPTIONS=symbolize=0`. It is held to a reference made in the same step: the
   `sanitizers` check's C-linked build, run once more with those same options. Passes
-  (`asan+ubsan clean with the Rust linked`) when no sanitizer reported and the run ends
+  (`asan+ubsan clean with the Rust linked`, and what was not compared of a unit's signals: "Signals,
+  once allowed") when no sanitizer reported and the run ends
   as the reference ended and prints the same bytes. Not the plain Rust-linked run: a C
   project can know it is built with AddressSanitizer (zstd's headers do; its work areas
   grow by guard bytes), so a size the test program prints from a piece still in C can
@@ -2816,7 +2840,8 @@ older harness refuses the key as unknown); `env` optional, a table of variables 
 runs get, the C's and the Rust's alike (added 2026-12-21, in the digest only when non-empty): at
 most 8, names `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, never `PATH`, `TMPDIR`, `RUHARNESS_*`, nor what the
 system's loader, its allocator or the sanitizers read (`DYLD_*`, `LD_*`, `Malloc*`,
-`*SAN_OPTIONS`); values strings of at most 256 printable bytes, may be empty; ≤ 16 features, ≤ 8 scenarios per feature, ≤ 32 in
+`*SAN_OPTIONS`, a name with `SYMBOLIZER` in it) nor what Rust's own library reads and C's does
+not (`RUST_*`); values strings of at most 256 printable bytes, may be empty; ≤ 16 features, ≤ 8 scenarios per feature, ≤ 32 in
 all (16 before 2026-11-29), every feature ≥ 1 scenario; ≤ 64 KiB. **Strict**: an unknown key, a
 wrong type, a duplicate or unknown id is refused with its key path — so a new key that changes
 what an existing file means bumps `schema_version` (an exception to the pass-over-unknown-fields
@@ -3341,7 +3366,12 @@ tool's under `<path>/migration/tools/`; `suite`: every ledger under `<path>`, a 
 suite), `how` (`created`: a command on this computer made its first ledger; `adopted`: the
 person's `--adopt` or the cockpit's dialog), and for an adopted root `adopted_ms` (when it was
 adopted, milliseconds since 1970 UTC; absent for a root made here and for an adoption recorded
-before the time was kept). Written atomically (a temp file renamed over it) under an exclusive
+before the time was kept). One `[[yes]]` (2026-12-21) per yes of the person's to `harness
+allow`: `path` (the project's canonical root), `tool` (absent for the project's own plan),
+`piece`, `allowed` (`environment` or `signals`) and `token`, that of the root (or suite) covering
+the project when it was said: it goes when no listed root has that token any more, so a folder
+adopted anew asks again. A harness from before that date leaves them out when it writes the
+file: the pieces ask again. Written atomically (a temp file renamed over it) under an exclusive
 lock on `<file>.lock`; each write drops the entries whose path no longer exists. A newer
 `schema_version` is refused.
 

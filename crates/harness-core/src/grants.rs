@@ -563,7 +563,8 @@ pub struct LibraryCall {
 /// As with the file grant, the piece holding the program's `main` never has
 /// any (its caller decides that).
 pub fn library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
-    let used: BTreeSet<&str> = unit_library_names(facts, unit).collect();
+    let mut used: BTreeSet<&str> = unit_library_names(facts, unit).collect();
+    used.retain(|name| said_of(facts, unit, name));
     let fwrite_in_text = facts
         .refs
         .iter()
@@ -581,6 +582,21 @@ pub fn library_calls(facts: &Facts, unit: &Unit) -> Vec<LibraryCall> {
                     || (!file_grant(facts, unit)
                         && !calls_in(&["fwrite"], facts, &closure).is_empty())))
     })
+}
+
+/// Whether a request about `unit` may say that `src/sys.rs` stands for
+/// `name`: any name but one that needs the person's yes and has none. (A
+/// piece accepted before anyone was asked can still be revised, and is asked
+/// what it always was.)
+pub fn said_of(facts: &Facts, unit: &Unit, name: &str) -> bool {
+    crate::allowed::covered(name).is_none_or(|p| crate::allowed::holds(facts, unit, p))
+}
+
+/// Whether `name`, one of [`LIBRARY_NAMES`], has nothing to do with C's
+/// streams nor anything a question said before the person could allow
+/// something (2026-12-21).
+pub fn beside_the_streams(name: &str) -> bool {
+    crate::allowed::covered(name).is_some() || BESIDE_SIGNALS.contains(&name)
 }
 
 /// What the request of the piece holding the program's `main` says of C's
@@ -838,6 +854,30 @@ pub fn driver_grant(facts: &Facts, unit: &Unit) -> DriverGrant {
     }
 }
 
+/// What a generated test program of a unit must have been checked under to
+/// count today, beside its digests: the rules a record tells of by an entry
+/// of its toolchain ([`crate::driver::DriverValidation::is_fresh`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CheckedUnder {
+    /// The unit has the stream allowance ([`DriverGrant::Streams`]): its
+    /// test program made its streams in memory.
+    pub streams: bool,
+    /// The person allowed the unit to handle signals: its test program
+    /// looked at what it did with them.
+    pub signals: bool,
+}
+
+impl CheckedUnder {
+    /// What `unit`'s test program must have been checked under today.
+    pub fn of(facts: &Facts, unit: &Unit) -> CheckedUnder {
+        CheckedUnder {
+            streams: driver_grant(facts, unit) == DriverGrant::Streams,
+            signals: !unit.holds_main()
+                && crate::allowed::holds(facts, unit, crate::allowed::Permission::Signals),
+        }
+    }
+}
+
 /// The classes of [`CANNOT_GRANT`] the unit's C uses a name of that the
 /// person cannot allow either ([`crate::allowed::covered`]), in that order.
 /// Empty for a unit that can move, and for one that waits for the person's
@@ -851,7 +891,7 @@ pub fn cannot_grant(facts: &Facts, unit: &Unit) -> Vec<&'static str> {
 }
 
 /// The names of `class` the unit's C calls that no permission covers.
-fn never_allowed(facts: &Facts, unit: &Unit, class: &str) -> Vec<&'static str> {
+pub(crate) fn never_allowed(facts: &Facts, unit: &Unit, class: &str) -> Vec<&'static str> {
     let mut names = class_calls(facts, unit, class);
     names.retain(|n| crate::allowed::covered(n).is_none());
     names
@@ -890,15 +930,85 @@ pub fn cannot_move_refusal(facts: &Facts, unit: &Unit) -> Option<String> {
 ///   mapped tool open, for that command.
 ///
 /// The first kind wins: a yes would not move such a unit.
+///
+/// A piece already in Rust ([`crate::allowed::in_rust`]) was accepted before
+/// the harness looked at signals (2026-12-21) when nobody was ever asked
+/// about them: it is not refused for them, so its Rust can be revised as
+/// before, and its status line says what was never compared. A yes that came
+/// with the project refuses it all the same: its Rust may use what that yes
+/// allows.
 pub fn cannot_move_refusal_in(facts: &Facts, unit: &Unit, tool: Option<&str>) -> Option<String> {
     let id = &unit.id;
-    let and = |parts: &[String]| match parts {
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-        [] => String::new(),
+    let accepted = crate::allowed::in_rust(unit);
+    let asked = |p| crate::allowed::standing(unit, p) != crate::allowed::Standing::NotSaid;
+    let signals = !accepted || asked(crate::allowed::Permission::Signals);
+    if let Some(why) = held(facts, unit, signals) {
+        return Some(why);
+    }
+    let elsewhere =
+        |p| crate::allowed::standing(unit, p) == crate::allowed::Standing::SaidElsewhere;
+    let mut waiting = crate::allowed::waiting(facts, unit);
+    waiting.retain(|(p, _)| {
+        !(accepted && *p == crate::allowed::Permission::Signals && !elsewhere(*p))
+    });
+    if waiting.is_empty() {
+        return None;
+    }
+    let does: Vec<String> = waiting
+        .iter()
+        .map(|(p, names)| {
+            let unseen = match p {
+                crate::allowed::Permission::Environment => "",
+                crate::allowed::Permission::Signals => "no test ever sends a signal, and it ",
+            };
+            // "it reads …", "no test ever sends a signal, and it says …".
+            let lead = if unseen.is_empty() { "it " } else { unseen };
+            format!("{lead}{} ({})", p.does(), names.join(", "))
+        })
+        .collect();
+    let asks: Vec<String> = waiting
+        .iter()
+        .map(|(p, _)| {
+            let command = format!("allow {id} {}", p.word());
+            format!("`{}`", crate::runtime_view::command_line(&command, tool))
+        })
+        .collect();
+    let show = if asks.len() == 1 { "shows" } else { "show" };
+    let head = if accepted {
+        format!("{id}'s Rust stays in use as it is until you allow what its C does")
+    } else {
+        format!("{id} stays in C until you allow what its C does")
     };
+    let came = if waiting.iter().any(|(p, _)| elsewhere(*p)) {
+        format!(" ({})", crate::allowed::SAID_ELSEWHERE_WORDS)
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{head}{came}: {}. {} {show} what that means and what the checks see of it — nothing else \
+         is affected",
+        in_words(&does),
+        in_words(&asks)
+    ))
+}
+
+/// What a yes would not change, as a refusal says it: the unit's C does
+/// something no yes covers, or its plan entry asks for the check that
+/// handles signals itself. `None` when a yes is all that is missing, or
+/// nothing is. For a piece already in Rust the same reasons keep a yes from
+/// helping, in words that do not say it stays in C.
+pub fn held_whatever_is_allowed(facts: &Facts, unit: &Unit) -> Option<String> {
+    held(facts, unit, true)
+}
+
+/// [`held_whatever_is_allowed`]; without `signals`, only for what has
+/// nothing to do with them.
+fn held(facts: &Facts, unit: &Unit, signals: bool) -> Option<String> {
+    let id = &unit.id;
+    let accepted = crate::allowed::in_rust(unit);
     let never: Vec<String> = cannot_grant(facts, unit)
         .iter()
+        .filter(|class| signals || **class != "signal")
         .map(|class| {
             let calls = never_allowed(facts, unit, class).join(", ");
             let note = match *class {
@@ -913,45 +1023,45 @@ pub fn cannot_move_refusal_in(facts: &Facts, unit: &Unit, tool: Option<&str>) ->
         })
         .collect();
     if !never.is_empty() {
+        let head = if accepted {
+            format!("{id}'s Rust stays in use as it is, and a yes would change nothing for it")
+        } else {
+            format!("{id} stays in C for now")
+        };
         return Some(format!(
-            "{id} stays in C for now: its C {}, which the harness cannot yet move — nothing else \
-             is affected",
-            and(&never)
+            "{head}: its C {}, which the harness cannot yet move — nothing else is affected",
+            in_words(&never)
         ));
     }
-    let signals = crate::allowed::needed(facts, unit)
+    let names = crate::allowed::needed(facts, unit)
         .into_iter()
-        .find(|(p, _)| *p == crate::allowed::Permission::Signals);
-    if let (Some((_, names)), Some(true)) = (signals, unit.oracle_param_bool("boundary")) {
-        return Some(format!(
-            "{id} stays in C while its entry in the plan has `boundary = true`: that check \
-             handles signals itself, and this piece's C does too ({}). Take the line out to go \
-             on — nothing else is affected",
-            names.join(", ")
-        ));
-    }
-    let waiting = crate::allowed::waiting(facts, unit);
-    if waiting.is_empty() {
+        .find(|(p, _)| *p == crate::allowed::Permission::Signals)?
+        .1
+        .join(", ");
+    if !signals || unit.oracle_param_bool("boundary") != Some(true) {
         return None;
     }
-    let does: Vec<String> = waiting
-        .iter()
-        .map(|(p, names)| format!("{} ({})", p.does(), names.join(", ")))
-        .collect();
-    let asks: Vec<String> = waiting
-        .iter()
-        .map(|(p, _)| {
-            let command = format!("allow {id} {}", p.word());
-            format!("`{}`", crate::runtime_view::command_line(&command, tool))
-        })
-        .collect();
-    let show = if asks.len() == 1 { "shows" } else { "show" };
+    let head = if accepted {
+        format!(
+            "{id}'s Rust stays in use as it is, and a yes would change nothing for it while its \
+             entry in the plan has"
+        )
+    } else {
+        format!("{id} stays in C while its entry in the plan has")
+    };
     Some(format!(
-        "{id} stays in C until you allow what its C does: it {}. {} {show} what that means and \
-         what the checks see of it — nothing else is affected",
-        and(&does),
-        and(&asks)
+        "{head} `boundary = true`: that check handles signals itself, and this piece's C does \
+         too ({names}). Take the line out to go on — nothing else is affected"
     ))
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn in_words(parts: &[String]) -> String {
+    match parts {
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -1119,8 +1229,14 @@ mod tests {
                 continue;
             }
             assert!(n.linked_as.iter().all(|l| granted_name(l)), "{}", n.name);
-            // Seen by the scan, called from the unit's own file.
+            // Seen by the scan, called from the unit's own file. One that
+            // needs the person's yes is given nothing without it.
             let f = facts(vec![call("src/u.c", n.name, false)]);
+            let mut u = u.clone();
+            if let Some(p) = crate::allowed::covered(n.name) {
+                assert!(library_calls(&f, &u).is_empty() && !sys_module(&f, &u));
+                u.say_yes(p);
+            }
             let served = ["fread", "fgetc", "getc", "feof", "ferror", "clearerr"].contains(&n.name)
                 || n.name == "fwrite"
                 || n.name == "fopen";
@@ -1135,7 +1251,10 @@ mod tests {
             // Seen by the build alone (a call through a macro), under any
             // of its names: no section but this one can serve it.
             for linked in [n.name].iter().chain(n.linked_as) {
-                let built = unit(&format!("built_calls = [\"{linked}\"]"));
+                let mut built = unit(&format!("built_calls = [\"{linked}\"]"));
+                if let Some(p) = crate::allowed::covered(n.name) {
+                    built.say_yes(p);
+                }
                 let calls = library_calls(&facts(Vec::new()), &built);
                 // (An `fwrite` there may be the compiler's own.)
                 if n.name == "fopen" || n.name == "fwrite" {
@@ -1268,7 +1387,7 @@ mod tests {
             let mut built = unit(&format!("built_calls = [\"{name}\"]"));
             if let Some(p) = crate::allowed::covered(name) {
                 assert!(!unit_classes(&facts(Vec::new()), &built).contains(class));
-                built.allowed.push(p.word().to_string());
+                built.say_yes(p);
             }
             assert!(unit_classes(&facts(Vec::new()), &built).contains(class));
         }
@@ -1403,12 +1522,14 @@ mod tests {
         assert!(cannot_grant(&handles, &u).is_empty());
         assert_eq!(
             cannot_move_refusal(&handles, &u).unwrap(),
-            "u-x stays in C until you allow what its C does: it says what happens when a signal \
-             arrives, or raises one (signal, raise). `harness allow u-x signals` shows what that \
-             means and what the checks see of it — nothing else is affected"
+            "u-x stays in C until you allow what its C does: no test ever sends a signal, and it \
+             says what happens when a signal arrives, or raises one (signal, raise). `harness \
+             allow u-x signals` shows what that means and what the checks see of it — nothing \
+             else is affected"
         );
         assert!(!unit_classes(&handles, &u).contains("signal"));
-        let yes = unit("allowed = [\"signals\"]\n");
+        let mut yes = unit("");
+        yes.say_yes(crate::allowed::Permission::Signals);
         assert_eq!(cannot_move_refusal(&handles, &yes), None);
         assert!(unit_classes(&handles, &yes).contains("signal"));
         let names = |calls: Vec<LibraryCall>| calls.iter().map(|c| c.name).collect::<Vec<_>>();
@@ -1422,9 +1543,8 @@ mod tests {
         );
         assert!(program_library_calls(&handles, &u).is_empty());
         // The boundary check handles signals itself.
-        let guarded = unit(
-            "allowed = [\"signals\"]\n[oracle]\nkind = \"c-abi-differential\"\nboundary = true\n",
-        );
+        let mut guarded = unit("[oracle]\nkind = \"c-abi-differential\"\nboundary = true\n");
+        guarded.say_yes(crate::allowed::Permission::Signals);
         assert_eq!(
             cannot_move_refusal(&handles, &guarded).unwrap(),
             "u-x stays in C while its entry in the plan has `boundary = true`: that check \
@@ -1451,6 +1571,40 @@ mod tests {
         );
     }
 
+    /// A yes in the plan that nobody said on this computer gives nothing: the
+    /// refusal says so, and the Rust of the piece gets no class and no name.
+    #[test]
+    fn a_yes_that_came_with_the_project_gives_nothing() {
+        let handles = facts(vec![call("src/u.c", "signal", false)]);
+        let came = unit("allowed = [\"signals\"]\n");
+        assert_eq!(
+            cannot_move_refusal(&handles, &came).unwrap(),
+            "u-x stays in C until you allow what its C does (the plan says this was allowed, but \
+             nobody said yes on this computer): no test ever sends a signal, and it says what \
+             happens when a signal arrives, or raises one (signal). `harness allow u-x signals` \
+             shows what that means and what the checks see of it — nothing else is affected"
+        );
+        assert!(!unit_classes(&handles, &came).contains("signal"));
+        assert!(library_calls(&handles, &came).is_empty());
+        assert!(!CheckedUnder::of(&handles, &came).signals);
+        // A piece already in Rust is not said to stay in C, and is refused
+        // only over a yes that came from elsewhere: one nobody was ever
+        // asked about is changed as it always was.
+        let mut accepted = came.clone();
+        accepted.status = crate::UnitStatus::Verified;
+        let why = cannot_move_refusal(&handles, &accepted).unwrap();
+        assert!(
+            why.starts_with(
+                "u-x's Rust stays in use as it is until you allow what its C does (the"
+            ),
+            "{why}"
+        );
+        accepted.allowed.clear();
+        assert_eq!(cannot_move_refusal(&handles, &accepted), None);
+        let timers = facts(vec![call("src/u.c", "alarm", false)]);
+        assert_eq!(cannot_move_refusal(&timers, &accepted), None);
+    }
+
     /// Reading the environment waits for the person's yes; changing it stays
     /// impossible, and its refusal says what is possible.
     #[test]
@@ -1463,7 +1617,8 @@ mod tests {
              (getenv). `harness allow u-x environment --tool t-x` shows what that means and what \
              the checks see of it — nothing else is affected"
         );
-        let yes = unit("allowed = [\"environment\"]");
+        let mut yes = unit("");
+        yes.say_yes(crate::allowed::Permission::Environment);
         assert_eq!(cannot_move_refusal(&reads, &yes), None);
         assert!(crate::allowed::holds(
             &reads,

@@ -505,9 +505,16 @@ fn unit_head(snapshot: &Snapshot, u: &UnitView) -> Value {
     }
     // A piece whose C uses what the rules cannot grant stays C: the
     // harness's own sentence (DECISIONS 2026-11-28), so the chat never asks
-    // for it. Absent for every other piece.
-    if let Some(why) = &u.cannot_move {
-        v["stays_c"] = json!(why);
+    // for it. Absent for every other piece, one already in Rust included.
+    // One that waits for the person's yes says whose yes it is: an agent
+    // with a shell could type the command.
+    let stays = u.cannot_move.as_ref();
+    if let Some(why) = stays.filter(|_| !harness_core::allowed::in_rust(&u.unit)) {
+        v["stays_c"] = json!(if u.waits_for_a_yes {
+            format!("{why} ({})", harness_core::allowed::PERSONS_YES_WORDS)
+        } else {
+            why.clone()
+        });
     } else if u.no_test_possible() {
         // Asked for its test program, the model answered that none can
         // check it: it stays C, in the words `harness migrate` refuses it
@@ -1069,6 +1076,7 @@ mod tests {
             holds_main: false,
             no_test_possible: false,
             test_program_before_streams: false,
+            test_program_before_signals: false,
             test_program_leaning: None,
             permissions: Vec::new(),
         };
@@ -1621,6 +1629,35 @@ mod tests {
         );
         let v = unit_head(&snap, snap.unit("u-hash").unwrap());
         assert!(v.get("stays_c").is_none(), "{v}");
+    }
+
+    /// A piece that waits for the person's yes says whose yes it is; one that
+    /// stays C for another reason says only that; one already in Rust never
+    /// says it stays C.
+    #[test]
+    fn stays_c_says_the_yes_is_the_persons() {
+        let t = speed_target("persons-yes", &[]);
+        let snap = adopted_load(&t.0).unwrap();
+        let mut unit = snap.unit("u-hash").unwrap().clone();
+        unit.unit.status = harness_core::UnitStatus::Pending;
+        unit.cannot_move = Some("u-hash stays in C until you allow what its C does".into());
+        unit.waits_for_a_yes = true;
+        let v = unit_head(&snap, &unit);
+        assert_eq!(
+            v["stays_c"],
+            json!(
+                "u-hash stays in C until you allow what its C does (this yes is the person's: \
+                 ask them, an agent never gives it)"
+            )
+        );
+        unit.waits_for_a_yes = false;
+        let v = unit_head(&snap, &unit);
+        assert_eq!(
+            v["stays_c"],
+            json!("u-hash stays in C until you allow what its C does")
+        );
+        unit.unit.status = harness_core::UnitStatus::Verified;
+        assert!(unit_head(&snap, &unit).get("stays_c").is_none());
     }
 
     /// A row's inputs with today's digests (`rust`: a unit row's).

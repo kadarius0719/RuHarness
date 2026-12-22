@@ -205,6 +205,18 @@ fn a_file_piece_and_a_piece_that_stays_c_say_so_on_the_card() {
     allowed.cannot_move = Some("u-cache stays in C until you allow".into());
     let card = summary_text(&app, &allowed, 300).join("\n");
     assert!(!card.contains("Reads the program's environment"), "{card}");
+    // In Rust already, it is not said to stay in C: the line of what stands
+    // for it is.
+    assert!(card.contains("stays in C until you allow"), "{card}");
+    for status in [
+        harness_core::UnitStatus::Verified,
+        harness_core::UnitStatus::Merged,
+    ] {
+        allowed.unit.status = status;
+        let card = summary_text(&app, &allowed, 300).join("\n");
+        assert!(!card.contains("stays in C"), "{card}");
+        assert!(card.contains("Reads the program's environment"), "{card}");
+    }
 
     // A file piece with no test program yet: the file line, no line
     // about a test program it does not have.

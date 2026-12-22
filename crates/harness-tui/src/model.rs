@@ -259,6 +259,9 @@ pub struct UnitView {
     /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
     /// `harness migrate` refuses it with). `None` = it can move.
     pub cannot_move: Option<String>,
+    /// All that keeps it from moving is the person's yes
+    /// ([`harness_core::allowed::waiting`]).
+    pub waits_for_a_yes: bool,
     /// The try behind its Rust in use (verified or merged, with a crate):
     /// found, or why none can be continued. `None` when it has no Rust in
     /// use.
@@ -446,9 +449,9 @@ impl DriverState {
 /// `driver` its current binding (`driver` empty when the file is missing)
 /// and `dependencies` the C of the pieces it calls today
 /// ([`harness_core::deps::Stand::OriginalC`]; `None` when they cannot be
-/// computed). With `streams` (the unit has the stream allowance today,
-/// [`harness_core::grants::DriverGrant::Streams`]) a generated driver
-/// checked before test programs could make streams is out of date.
+/// computed). `under`: the later rules its check must have been made under
+/// ([`harness_core::grants::CheckedUnder::of`]); a generated driver checked
+/// before one of them is out of date.
 /// `validation` is the unit's validation record as read (`None` when it is
 /// missing or cannot be read).
 pub fn driver_state(
@@ -457,7 +460,7 @@ pub fn driver_state(
     unit_source: &str,
     driver: &str,
     dependencies: Option<&[harness_core::deps::Dependency]>,
-    streams: bool,
+    under: harness_core::grants::CheckedUnder,
     validation: Option<&harness_core::driver::DriverValidation>,
 ) -> DriverState {
     use harness_core::plan_run::TestProgramState;
@@ -467,7 +470,7 @@ pub fn driver_state(
         unit_source,
         driver,
         dependencies,
-        streams,
+        under,
         validation,
     ) {
         TestProgramState::None => DriverState::None,
@@ -1160,15 +1163,14 @@ fn unit_view(
             .as_ref()
             .map_or(&[], |v| v.inputs.dependencies.as_slice()),
     );
-    let streams = harness_core::grants::driver_grant(facts, unit)
-        == harness_core::grants::DriverGrant::Streams;
+    let under = harness_core::grants::CheckedUnder::of(facts, unit);
     let driver_now = driver_state(
         ledger,
         unit,
         &unit_source,
         &driver,
         dependencies.as_deref(),
-        streams,
+        under,
         validation.as_ref(),
     );
     // Its planted-bug counts only when the record is that of the test
@@ -1176,7 +1178,7 @@ fn unit_view(
     // linked pieces (never an older or a merely recorded one).
     let in_place = validation.as_ref().filter(|v| {
         driver_now == DriverState::Validated
-            && v.is_fresh_green(&unit_source, &driver, dependencies.as_deref(), streams)
+            && v.is_fresh_green(&unit_source, &driver, dependencies.as_deref(), under)
     });
     let test_program_strength = in_place.and_then(|v| v.mutation.clone());
     let test_program_measured_the_old_way = in_place.is_some_and(|v| v.measured_the_old_way());
@@ -1199,6 +1201,8 @@ fn unit_view(
         file_grant: harness_core::grants::file_grant(facts, unit),
         test_program_files: validation.as_ref().is_some_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref()),
+        waits_for_a_yes: !harness_core::allowed::waiting(facts, unit).is_empty()
+            && harness_core::grants::held_whatever_is_allowed(facts, unit).is_none(),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),
         worth_knowing: crate_dir
@@ -1209,7 +1213,11 @@ fn unit_view(
                     harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
                 )
             })
-            .map(harness_core::worth_knowing::notes_in_crate)
+            .map(|dir| {
+                use harness_core::worth_knowing::{notes_in_crate, with_signals_seen, SignalsSeen};
+                let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
+                with_signals_seen(notes_in_crate(dir), SignalsSeen::of(unit, verdict.as_ref()))
+            })
             .unwrap_or_default(),
         memory_grant: harness_core::worth_knowing::memory_granted(facts, unit),
         program: if unit.holds_main() {

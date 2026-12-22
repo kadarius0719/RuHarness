@@ -30,6 +30,7 @@ use crate::diff_lines;
 use crate::exec::{stderr_excerpt, RunFailure, RunOutput};
 use crate::sanitizer_words::{is_report_line, stable, strip_pid};
 use harness_core::verdict::{Check, CMEM_PATH, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS};
+use harness_core::worth_knowing::NOT_COMPARED_UNDER_THE_CHECKER;
 use std::path::Path;
 
 /// The detail of a passing check.
@@ -150,19 +151,34 @@ pub(crate) struct Plain {
 /// Rust can match, so the check is red with words that say the test program
 /// is what must change ([`build_dependent`]). Nothing is excused: that case
 /// is red too.
+///
+/// `heard`: only for a piece whose test program is built with the stand-in
+/// for signals ([`crate::signals`]), when `reference` and `san` were run with
+/// it silent ([`ask_again_silent`]): how the C-linked program ended under the
+/// checker with the stand-in at work. What the C prints differently under
+/// the checker is told from that run, never from the silent one, which lacks
+/// what the harness itself kept quiet.
 pub(crate) fn check(
     plain: &Plain,
     reference: Option<&Result<DriverRun, RunFailure>>,
     san: &Result<DriverRun, RunFailure>,
+    heard: Option<&End>,
 ) -> Check {
     let Some(words) = red_words(reference, san) else {
         return Check {
             name: SANITIZERS_RUST_CHECK.into(),
             passed: true,
-            detail: PASS_DETAIL.into(),
+            detail: match heard {
+                None => PASS_DETAIL.into(),
+                Some(_) => format!("{PASS_DETAIL}; {NOT_COMPARED_UNDER_THE_CHECKER}"),
+            },
         };
     };
-    let c_checked = reference.map(End::of);
+    let words = match heard {
+        None => words,
+        Some(_) => format!("{words}; {SILENT_WORDS}"),
+    };
+    let c_checked = heard.cloned().or_else(|| reference.map(End::of));
     let c_words = c_checked
         .as_ref()
         .and_then(|checked| c_build_words(&plain.c, checked));
@@ -181,6 +197,31 @@ pub(crate) fn check(
         passed: false,
         detail,
     }
+}
+
+/// Said of a red check whose two runs had the stand-in for signals silent.
+const SILENT_WORDS: &str =
+    "both were run here with nothing of their signals written down and no handler called, since \
+     the C handles signals differently when built with the memory checker";
+
+/// Whether the two sides are run once more under the checker with the
+/// stand-in for signals silent: the Rust-linked runs `runs` did not match
+/// `reference`, but each ended well and without a report, and the C itself
+/// does not print there what it prints plainly. The C may then handle
+/// signals differently because it is built with the checker (zstd leaves its
+/// stack printing out there), which no Rust can match. The Rust's handlers
+/// have run under the checker by then: a fault inside one is a report, and
+/// red.
+pub(crate) fn ask_again_silent(
+    plain: &Plain,
+    reference: Option<&Result<DriverRun, RunFailure>>,
+    runs: &[Result<DriverRun, RunFailure>],
+) -> bool {
+    reference.is_some_and(|c| !plain.c.same_run(&End::of(c)))
+        && runs.iter().any(|run| red_words(reference, run).is_some())
+        && runs
+            .iter()
+            .all(|run| matches!(run, Ok(run) if report_words(&run.out.stderr).is_none()))
 }
 
 /// The words of a red check, before anything is said of the C: a
@@ -368,6 +409,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             },
             reference,
             &san,
+            None,
         )
     }
 
@@ -392,8 +434,64 @@ SUMMARY: AddressSanitizer: double-free\n";
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
             &clean("size 48\n", ""),
+            None,
         );
         assert!(c.passed, "{c:?}");
+    }
+
+    /// The C handles signals differently when it is built with the checker:
+    /// both are run again with the stand-in silent, unless the Rust's own
+    /// run said something bad; a pass says what was not compared, and a red
+    /// quotes the C's run with the stand-in at work, never the silent one.
+    #[test]
+    fn a_c_that_handles_signals_differently_under_the_checker_is_said() {
+        let both = plain("signal 2 handler 2\nsize 32\n");
+        let heard = clean("signal 2 handler 1\nsize 32\n", "");
+        let rust = clean("signal 2 handler 2\nsize 32\n", "");
+        assert!(ask_again_silent(&both, Some(&heard), &[rust]));
+        // Not when they match as they are, nor when the C prints the same
+        // either way, nor over a fault or a bad end.
+        assert!(!ask_again_silent(
+            &both,
+            Some(&heard),
+            &[clean("signal 2 handler 1\nsize 32\n", "")]
+        ));
+        let same = clean("signal 2 handler 2\nsize 32\n", "");
+        assert!(!ask_again_silent(&both, Some(&same), &[clean("x\n", "")]));
+        for bad in [
+            exited(Some(1), 0, DOUBLE_FREE),
+            exited(None, 4, ""),
+            clean("signal 2 handler 2\nsize 32\n", DOUBLE_FREE),
+        ] {
+            assert!(!ask_again_silent(&both, Some(&heard), &[bad]));
+        }
+
+        let heard = End::of(&heard);
+        let quiet = clean("size 32\n", "");
+        let c = super::check(&both, Some(&quiet), &clean("size 32\n", ""), Some(&heard));
+        assert!(c.passed);
+        assert_eq!(
+            c.detail,
+            "asan+ubsan clean with the Rust linked; the C handles signals differently when built \
+             with the memory checker, so what the Rust does with them was not compared in this \
+             check; it ran there all the same, and no memory fault was reported"
+        );
+        let c = super::check(&both, Some(&quiet), &clean("size 40\n", ""), Some(&heard));
+        assert!(!c.passed);
+        assert!(
+            c.detail
+                .contains("nothing of their signals written down and no handler called"),
+            "{}",
+            c.detail
+        );
+        assert!(
+            c.detail.contains(
+                "the plain run printed \"signal 2 handler 2\", the checked run \"signal 2 \
+                 handler 1\""
+            ),
+            "{}",
+            c.detail
+        );
     }
 
     #[test]
@@ -404,6 +502,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             &plain("n 1\nsize 32\n"),
             Some(&clean("n 1\nsize 48\n", "")),
             &clean("n 1\nsize 40\n", ""),
+            None,
         );
         assert!(!c.passed);
         assert_eq!(
@@ -420,6 +519,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
             &exited(Some(1), 0, DOUBLE_FREE),
+            None,
         );
         assert!(c.detail.starts_with("a block was given back twice ("));
         assert!(c.detail.ends_with(
@@ -432,6 +532,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             &plain("size 32\n"),
             Some(&exited(Some(1), 0, "")),
             &clean("size 32\n", "x\n"),
+            None,
         );
         assert!(
             c.detail.ends_with(
@@ -455,6 +556,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
             &clean("size 32\n", ""),
+            None,
         );
         assert!(!c.passed, "never excused");
         assert_eq!(
@@ -477,6 +579,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             },
             Some(&clean("size 48\n", "")),
             &clean("size 33\n", ""),
+            None,
         );
         assert!(
             c.detail.starts_with("with the memory checker on,"),
@@ -489,6 +592,7 @@ SUMMARY: AddressSanitizer: double-free\n";
             &plain("size 32\n"),
             Some(&clean("size 48\n", "")),
             &clean("size 40\n", ""),
+            None,
         );
         assert!(
             c.detail.starts_with("with the memory checker on,"),

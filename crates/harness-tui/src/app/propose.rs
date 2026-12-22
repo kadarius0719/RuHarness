@@ -66,10 +66,24 @@ fn plural(n: usize, one: &str) -> String {
 pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, String> {
     use harness_core::features;
     use harness_core::perf::workloads;
-    let what_it_does = |comment: Option<&String>, args: &[String]| match comment {
-        Some(c) if !c.is_empty() => safe_line(c),
-        _ if args.is_empty() => "no arguments".to_string(),
-        _ => safe_line(&args.join(" ")),
+    // The comment above it, when it has one, else its arguments. Variables
+    // (`LEVEL=3`, as a shell writes them) always show, comment or not: they
+    // change what the run is given, and a comment is whatever its writer
+    // chose to say.
+    let what_it_does = |comment: Option<&String>, vars: &[String], args: &[String]| {
+        let said = match comment {
+            Some(c) if !c.is_empty() => safe_line(c),
+            _ if args.is_empty() => "no arguments".to_string(),
+            _ => safe_line(&args.join(" ")),
+        };
+        match (
+            vars.is_empty(),
+            args.is_empty() || comment.is_some_and(|c| !c.is_empty()),
+        ) {
+            (true, _) => said,
+            (false, true) => format!("{} · {said}", safe_line(&vars.join(" "))),
+            (false, false) => format!("{} {said}", safe_line(&vars.join(" "))),
+        }
     };
     match kind {
         DraftKind::Features => {
@@ -92,12 +106,11 @@ pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, Str
                         safe_line(&format!("{}/{}", s.feature, s.id)),
                         what_it_does(
                             comments.get(i),
-                            // Its variables as a shell writes them.
                             &s.env
                                 .iter()
                                 .map(|(name, value)| format!("{name}={value}"))
-                                .chain(s.args.iter().cloned())
                                 .collect::<Vec<_>>(),
+                            &s.args,
                         ),
                     )
                 })
@@ -126,7 +139,12 @@ pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, Str
                 .workloads
                 .iter()
                 .enumerate()
-                .map(|(i, wl)| (safe_line(&wl.id), what_it_does(comments.get(i), &wl.args)))
+                .map(|(i, wl)| {
+                    (
+                        safe_line(&wl.id),
+                        what_it_does(comments.get(i), &[], &wl.args),
+                    )
+                })
                 .collect();
             let n = plural(w.workloads.len(), "workload");
             Ok(Preview {
@@ -786,5 +804,29 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:text\"\n\n\
             let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(flat.contains(&words), "the brief lacks: {words}");
         }
+    }
+
+    /// A scenario's variables show whatever stands above it: a comment is
+    /// its writer's word, the variables are what the runs get.
+    #[test]
+    fn the_variables_of_a_proposed_scenario_always_show() {
+        let text = "schema_version = 1\n\n[[feature]]\nid = \"sum\"\nname = \"Sums\"\n\n\
+                    # Adds the numbers of a file\n[[scenario]]\nfeature = \"sum\"\nid = \"a\"\n\
+                    args = [\"-c\"]\nenv = { LEVEL = \"3\", MODE = \"fast\" }\n\n\
+                    [[scenario]]\nfeature = \"sum\"\nid = \"b\"\nargs = [\"-d\"]\n\
+                    env = { LEVEL = \"4\" }\n\n\
+                    # Only a comment\n[[scenario]]\nfeature = \"sum\"\nid = \"c\"\nargs = [\"-e\"]\n\n\
+                    [[scenario]]\nfeature = \"sum\"\nid = \"d\"\nargs = []\nenv = { LEVEL = \"5\" }\n";
+        let shown = preview(DraftKind::Features, text, "p".into()).expect("parses");
+        let rows: Vec<&str> = shown.rows.iter().map(|(_, what)| what.as_str()).collect();
+        assert_eq!(
+            rows,
+            [
+                "LEVEL=3 MODE=fast · Adds the numbers of a file",
+                "LEVEL=4 -d",
+                "Only a comment",
+                "LEVEL=5 · no arguments",
+            ]
+        );
     }
 }

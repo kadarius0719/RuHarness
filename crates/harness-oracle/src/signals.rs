@@ -34,8 +34,9 @@ pub(crate) const SOURCE: &str = include_str!("signals/ruharness_signals.c");
 /// and calls no handler. The judge sets it for the runs under the memory
 /// checker when the piece's own C handles signals differently because it is
 /// built with that checker (zstd leaves its stack printing out there), which
-/// no Rust can match. The price: no handler runs under the checker in those
-/// runs, so a memory fault inside one is not seen there.
+/// no Rust can match. Only after the Rust has run under the checker with the
+/// stand-in at work and without a report: a memory fault inside a handler is
+/// still red ([`crate::sanitizers_rust::ask_again_silent`]).
 pub(crate) const OFF: (&str, &str) = ("RUHARNESS_SIGNALS", "off");
 
 /// The person allowed this unit to handle signals, and its C does: its test

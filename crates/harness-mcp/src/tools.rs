@@ -156,7 +156,8 @@ pub fn tools(providers: &[String]) -> Vec<Tool> {
                  current inputs, promoted, last turn result, candidate, verdict, seed, \
                  authorship, requester, superseded by; `blind_hand_off_pending` marks an \
                  unseeded hand-off no chat asked for, which belongs to the blind protocol; \
-                 `stays_c`, only on a unit whose C uses what the harness cannot yet move, says \
+                 `stays_c`, only on a unit whose C uses what the harness cannot yet move, or does \
+                 something that needs the person's yes (theirs to give, never an agent's), says \
                  why in one line: it is never migrated nor given a test program — or on a unit \
                  whose test program the model, asked, answered none can check: it is never \
                  migrated, its test program is asked for again only when the person wants \
@@ -523,8 +524,9 @@ pub fn cockpit_tools() -> Vec<Tool> {
                      candidate, verdict, seed, authorship, requester, superseded by; \
                      `blind_hand_off_pending` marks an unseeded hand-off no chat asked for, \
                      which is never answered in chat; `stays_c`, only on a unit whose C uses \
-                     what the harness cannot yet move, says why in one line: never ask to \
-                     migrate it or make its test program — or on a unit whose test program the \
+                     what the harness cannot yet move, or does something that needs the \
+                     person's yes (theirs to give, never yours: tell them), says why in one \
+                     line: never ask to migrate it or make its test program — or on a unit whose test program the \
                      model, asked, answered none can check: tell the person it stays in C, \
                      never ask to migrate it, and ask for its test program again only when the \
                      person wants to); the effective migrate routing. \

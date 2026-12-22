@@ -2,18 +2,20 @@
 //! Rust may do beyond what follows from its C ([`harness_core::allowed`]).
 //! Without `--yes` it only shows: which pieces need one, or for one piece
 //! what the yes means and what the checks see of it. With `--yes` it is
-//! written into the piece's entry of the plan, and nothing else changes: no
-//! map, no scan, no new plan, no other piece.
+//! written into the piece's entry of the plan and into this computer's own
+//! record, outside the project ([`harness_core::adopt::say_yes`]: a yes that
+//! came with a project does not count), and nothing else changes: no map, no
+//! scan, no new plan, no other piece.
 //!
 //! No model and no agent may say this yes: the command is no act of the chat
 //! nor of the agent server.
 
-use crate::{hint, lock_ledger, out, TargetArg};
+use crate::{hint, lock_ledger, model_hint, out, TargetArg};
 use anyhow::{bail, Result};
-use harness_core::allowed::{self, Permission, PERMISSIONS};
+use harness_core::allowed::{self, Permission, Standing, PERMISSIONS};
 use harness_core::ledger::Ledger;
 use harness_core::text::safe_line;
-use harness_core::{plan, Plan};
+use harness_core::{adopt, plan, Facts, Plan, TargetContext, Unit, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -64,6 +66,17 @@ pub(crate) fn cmd_allow(
         }
         None => needed.iter().map(|(p, _)| *p).collect(),
     };
+    // A yes that would change nothing is not taken: what is in the way comes
+    // before the card, and nothing is recorded.
+    let held = (!take_back && !chosen.is_empty())
+        .then(|| harness_core::grants::held_whatever_is_allowed(&facts, unit))
+        .flatten();
+    if let Some(why) = &held {
+        if yes {
+            bail!("a yes would not help here, so nothing was recorded: {why}");
+        }
+        out(format!("allow: a yes would not help here: {why}"));
+    }
     if chosen.is_empty() {
         out(format!(
             "allow: {unit_id} needs no permission from you: what its Rust may use follows from \
@@ -75,11 +88,18 @@ pub(crate) fn cmd_allow(
         let word = p.word();
         if take_back {
             let _lock = lock_ledger(&ledger, &format!("allow {unit_id}"))?;
-            out(if plan::allow(&ledger.plan_path(), &unit_id, p, false)? {
+            let in_plan = plan::allow(&ledger.plan_path(), &unit_id, p, false)?;
+            let here = adopt::say_yes(&ledger.plan_path(), &unit_id, p, false)?;
+            out(if in_plan || here {
+                let accepted = if allowed::in_rust(unit) {
+                    "; its Rust already accepted stays in use, and `harness verify` does not \
+                     check it again while it does that and you have not allowed it"
+                } else {
+                    ""
+                };
                 format!(
                     "allow: taken back — {unit_id}'s Rust may no longer do what \"{word}\" \
-                     allowed; Rust of it already accepted stays, and fails when it is verified \
-                     again"
+                     allowed{accepted}"
                 )
             } else {
                 format!("allow: {unit_id} was not allowed that; nothing changed")
@@ -89,24 +109,127 @@ pub(crate) fn cmd_allow(
         for line in allowed::card(&ctx.root, &facts, unit, p) {
             out(format!("allow: {line}"));
         }
-        let had = unit.allowed.iter().any(|w| w == word);
-        if had {
+        let standing = allowed::standing(unit, p);
+        if standing == Standing::SaidElsewhere && !yes {
+            out(format!("allow: {}", allowed::SAID_ELSEWHERE_WORDS));
+        }
+        if held.is_some() {
+            out("allow: nothing is recorded".to_string());
+        } else if standing == Standing::Said {
             out(format!("allow: you have allowed this for {unit_id}"));
         } else if yes {
             let _lock = lock_ledger(&ledger, &format!("allow {unit_id}"))?;
+            // This computer's record first: a yes in the plan alone would
+            // look like one that came with the project.
+            adopt::say_yes(&ledger.plan_path(), &unit_id, p, true)?;
             plan::allow(&ledger.plan_path(), &unit_id, p, true)?;
             out(format!(
                 "allow: recorded — {unit_id} may do this. To take it back: `{}`",
                 hint(&ctx, &format!("allow {unit_id} {word} --take-back"))
             ));
+            out(format!("allow: {}", next(&ctx, &ledger, unit, p)));
         } else {
             out(format!(
-                "allow: nothing is recorded yet. To allow it for {unit_id}: `{}`",
+                "allow: nothing is recorded yet: {}. To allow it for {unit_id}: `{}`",
+                allowed::PERSONS_YES_WORDS,
                 hint(&ctx, &format!("allow {unit_id} {word} --yes"))
             ));
         }
     }
     Ok(0)
+}
+
+/// What comes after a yes: the piece's next command.
+fn next(ctx: &TargetContext, ledger: &Ledger, unit: &Unit, p: Permission) -> String {
+    let id = &unit.id;
+    let accepted = allowed::in_rust(unit);
+    if unit.holds_main() {
+        return match accepted {
+            true => format!("next: `{}`", hint(ctx, &format!("verify {id}"))),
+            false => format!(
+                "next: `{}`, once every other piece is in Rust",
+                model_hint(ctx, &format!("migrate {id}"))
+            ),
+        };
+    }
+    let checked =
+        harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(id)).ok();
+    // One that is replaced is said to be: it never is without `--promote`.
+    let make = model_hint(
+        ctx,
+        &match checked {
+            Some(_) => format!("gen-driver {id} --promote"),
+            None => format!("gen-driver {id}"),
+        },
+    );
+    let made_before = p == Permission::Signals
+        && !(checked.as_ref())
+            .is_some_and(harness_core::driver::DriverValidation::looked_at_signals);
+    let again = if accepted {
+        hint(ctx, &format!("verify {id}"))
+    } else {
+        model_hint(ctx, &format!("migrate {id}"))
+    };
+    match (&checked, made_before) {
+        (Some(_), true) => format!(
+            "next: `{make}`: its test program was made before this and looks at none of its \
+             signals, so it is out of date. Then `{again}`"
+        ),
+        (None, _) if !accepted => format!("next: `{make}` makes its test program"),
+        (None, true) => format!("next: `{make}` makes its test program, then `{again}`"),
+        _ => format!("next: `{again}`"),
+    }
+}
+
+/// Refuse to judge a piece whose Rust does something that needs the person's
+/// yes and has none on this computer, before anything is run: the verdict
+/// and the piece's status stay what they are. The judge itself refuses such
+/// Rust too (`capabilities`), and that red would take a piece that works out
+/// of the program.
+pub(crate) fn before_verify(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+) -> Result<()> {
+    let id = &unit.id;
+    let stays = if allowed::in_rust(unit) {
+        ", and its Rust stays in use"
+    } else {
+        ""
+    };
+    let crate_dir = (unit.oracle_param_str("rust_crate"))
+        .map(|name| ledger.unit_dir(id).join(name))
+        .filter(|dir| dir.is_dir());
+    let uses = crate_dir
+        .map(|dir| harness_core::worth_knowing::needs_a_yes(&dir))
+        .unwrap_or_default();
+    for (p, names) in allowed::waiting(facts, unit) {
+        if !uses.contains(&p) {
+            continue;
+        }
+        let why = match allowed::standing(unit, p) {
+            Standing::SaidElsewhere => allowed::SAID_ELSEWHERE_WORDS,
+            _ => "you have not allowed it",
+        };
+        bail!(
+            "{id} was not checked{stays}: its Rust {}, as its C does ({}), and {why}. `{}` shows \
+             what that means and what the checks see of it",
+            p.does(),
+            names.join(", "),
+            hint(ctx, &format!("allow {id} {}", p.word()))
+        );
+    }
+    let old = harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(id))
+        .is_ok_and(|v| !v.looked_at_signals());
+    if old && harness_core::grants::CheckedUnder::of(facts, unit).signals {
+        bail!(
+            "{id} was not checked{stays}: its test program was made before you allowed it to \
+             handle signals, and looks at none of them. Make it again first: `{}`",
+            model_hint(ctx, &format!("gen-driver {id} --promote"))
+        );
+    }
+    Ok(())
 }
 
 /// What `harness project accept` says of a tool whose compiled files `files`
@@ -197,9 +320,14 @@ pub(crate) fn waiting_lines(
     plan_doc
         .units
         .iter()
-        .filter(|unit| !allowed::waiting(facts, unit).is_empty())
+        // Those a yes, or something else, stands in the way of: not a piece
+        // accepted before anyone was asked, which its status line tells of.
+        .filter(|unit| {
+            !allowed::waiting(facts, unit).is_empty()
+                && harness_core::grants::cannot_move_refusal(facts, unit).is_some()
+        })
         .flat_map(|unit| {
-            allowed::status_lines(facts, unit, |c| hint(ctx, c))
+            allowed::status_lines(facts, unit, None, |c| hint(ctx, c))
                 .into_iter()
                 .map(|line| format!("{}: {line}", unit.id))
         })
@@ -213,8 +341,10 @@ fn list(
     facts: &harness_core::Facts,
 ) -> Result<u8> {
     let mut any = false;
+    let ledger = Ledger::of(ctx);
     for unit in &plan_doc.units {
-        for line in allowed::status_lines(facts, unit, |c| hint(ctx, c)) {
+        let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
+        for line in allowed::status_lines(facts, unit, verdict.as_ref(), |c| hint(ctx, c)) {
             any = true;
             out(format!("allow: {}: {line}", unit.id));
         }

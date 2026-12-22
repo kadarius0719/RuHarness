@@ -675,7 +675,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         ));
         files.push((program(rel), bytes));
     }
-    let notes = harness_core::worth_knowing::notes(&texts);
+    let notes = harness_core::worth_knowing::with_signals_seen(
+        harness_core::worth_knowing::notes(&texts),
+        harness_core::worth_knowing::SignalsSeen::of(a.main, None),
+    );
     if !notes.is_empty() {
         worth_knowing.push(ReadmeNotes {
             folder: a.name.to_string(),
@@ -750,7 +753,14 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             texts.push((file.clone(), String::from_utf8_lossy(&bytes).into_owned()));
             files.push((format!("{folder}/src/{file}"), bytes));
         }
-        let notes = harness_core::worth_knowing::notes(&texts);
+        let verdict = harness_core::Verdict::load(&a.ledger.verdict_latest_path(&piece.unit)).ok();
+        let notes = harness_core::worth_knowing::with_signals_seen(
+            harness_core::worth_knowing::notes(&texts),
+            harness_core::worth_knowing::SignalsSeen::of(
+                a.plan.unit(&piece.unit)?,
+                verdict.as_ref(),
+            ),
+        );
         if !notes.is_empty() {
             worth_knowing.push(ReadmeNotes {
                 folder: folder.clone(),

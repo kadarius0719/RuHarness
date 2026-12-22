@@ -63,6 +63,11 @@ pub(crate) struct ProgramFns {
     /// The variables of other pieces the unit's Rust may name
     /// ([`harness_core::deps::Nameable::variables`]).
     pub usable_variables: BTreeSet<String>,
+    /// The names of C's library the unit's C calls that wait for the
+    /// person's yes ([`harness_core::allowed::waiting`]), each with the
+    /// command that asks: a Rust that uses one is refused for the yes, not
+    /// for its C.
+    pub ask_first: BTreeMap<String, String>,
 }
 
 impl ProgramFns {
@@ -99,7 +104,23 @@ impl ProgramFns {
                 .map(|s| s.name.clone())
                 .collect(),
             usable_variables: nameable.variables.iter().cloned().collect(),
+            ask_first: BTreeMap::new(),
         }
+    }
+
+    /// With [`Self::ask_first`]; `tool` is the mapped tool open, for the
+    /// command.
+    pub(crate) fn asking(mut self, facts: &Facts, unit: &Unit, tool: Option<&str>) -> ProgramFns {
+        for (permission, names) in harness_core::allowed::waiting(facts, unit) {
+            let command = harness_core::runtime_view::command_line(
+                &format!("allow {} {}", unit.id, permission.word()),
+                tool,
+            );
+            for name in names {
+                self.ask_first.insert(name.to_string(), command.clone());
+            }
+        }
+        self
     }
 }
 
@@ -707,6 +728,20 @@ pub(crate) fn capabilities_check(
     }
 
     let mut problems: Vec<String> = Vec::new();
+    // What waits for the person's yes: refused for that, with the command.
+    let mut waits: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+    for (name, command) in &program.ask_first {
+        if offending.remove(name).is_some() {
+            waits.entry(command).or_default().push(name.clone());
+        }
+    }
+    problems.extend(waits.iter().map(|(command, names)| {
+        format!(
+            "the candidate does what its C does with {}, which needs your yes first: `{command}` \
+             shows what that means",
+            names.join(" and ")
+        )
+    }));
     if own_members.is_empty() {
         problems.push(format!(
             "no archive member of crate `{crate_name}` found in the staticlib — cannot attribute \
@@ -1517,21 +1552,134 @@ mod tests {
             }],
             ..Facts::default()
         };
-        let plain: Unit = toml::from_str(
-            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n\
-             allowed = [\"signals\"]\n",
+        let mut plain: Unit = toml::from_str(
+            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n",
         )
         .expect("unit");
+        assert!(!unit_classes(&facts, &plain).contains("signal"));
+        plain.say_yes(harness_core::allowed::Permission::Signals);
         assert!(unit_classes(&facts, &plain).contains("signal"));
-        let opted: Unit = toml::from_str(
+        let mut opted: Unit = toml::from_str(
             "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n\
-             allowed = [\"signals\"]\n[oracle]\nkind = \"c-abi-differential\"\n\
-             boundary = true\n",
+             [oracle]\nkind = \"c-abi-differential\"\nboundary = true\n",
         )
         .expect("unit");
+        opted.say_yes(harness_core::allowed::Permission::Signals);
         assert!(!unit_classes(&facts, &opted).contains("signal"));
         assert!(is_mach_trap("_kernelrpc_mach_vm_protect_trap") && is_mach_trap("mach_msg2_trap"));
         assert!(!is_mach_trap("mach_absolute_time"));
+    }
+
+    /// A yes gives the names it is about and no others of their class: a Rust
+    /// that calls `sigaction` with the yes for signals, or `setenv` with the
+    /// one for the environment, is refused, and one whose C needs a yes it
+    /// has not had is told that, with the command.
+    #[test]
+    fn a_yes_gives_its_own_names_and_no_other_of_their_class() {
+        use harness_core::allowed::Permission;
+        let bench = ToolBench::new("caps-yes");
+        let calls = |names: &[&str]| Facts {
+            frontend: "t".into(),
+            refs: names
+                .iter()
+                .map(|name| harness_core::facts::RefRecord {
+                    file: "u.c".into(),
+                    from: "f".into(),
+                    to: (*name).into(),
+                    resolved: false,
+                    refkind: "call".into(),
+                })
+                .collect(),
+            ..Facts::default()
+        };
+        let unit = |yes: Option<Permission>| {
+            let mut unit: Unit = toml::from_str(
+                "id = \"u\"\nstatus = \"pending\"\nfiles = [\"u.c\"]\nsymbols = [\"f\"]\n",
+            )
+            .expect("unit");
+            if let Some(yes) = yes {
+                unit.say_yes(yes);
+            }
+            unit
+        };
+        let rust = |name: &str, decl: &str, call: &str| {
+            let ffi = format!(
+                "use core::ffi::{{c_char, c_int, c_void}};\n#[allow(unused_imports)]\n\
+                 use c_void as _;\nextern \"C\" {{\n    {decl}\n}}\n#[no_mangle]\n\
+                 pub extern \"C\" fn unit_add(a: i32, b: i32) -> i32 {{\n    \
+                 let n = unsafe {{ {call} }};\n    crate::logic::add(a, b).wrapping_add(n)\n}}\n\
+                 #[allow(dead_code)]\ntype Text = *const c_char;\n#[allow(dead_code)]\n\
+                 type Number = c_int;\n"
+            );
+            let dir = candidate(
+                &bench,
+                name,
+                "pub fn add(a: i32, b: i32) -> i32 {\n    a.wrapping_add(b)\n}\n",
+                &ffi,
+            );
+            (bench.build(&dir), dir)
+        };
+        let judged =
+            |(lib, dir): &(std::path::PathBuf, std::path::PathBuf), facts: &Facts, unit: &Unit| {
+                capabilities_check(
+                    bench.runner(),
+                    lib,
+                    dir,
+                    &unit_classes(facts, unit),
+                    &ProgramFns::default().asking(facts, unit, Some("t-x")),
+                )
+                .expect("runs")
+            };
+        let signal = "fn signal(s: c_int, h: usize) -> usize;";
+        let handles = rust("signal_rs", signal, "signal(2, 0) as i32");
+        let masks = rust(
+            "sigaction_rs",
+            "fn sigaction(s: c_int, new: *const c_void, old: *mut c_void) -> c_int;",
+            "sigaction(2, core::ptr::null(), core::ptr::null_mut())",
+        );
+        let facts = calls(&["signal"]);
+        let yes = unit(Some(Permission::Signals));
+        let check = judged(&handles, &facts, &yes);
+        assert!(check.passed, "{}", check.detail);
+        let check = judged(&masks, &facts, &yes);
+        assert!(!check.passed, "{}", check.detail);
+        assert!(
+            check
+                .detail
+                .contains("capabilities its C unit does not use: sigaction"),
+            "{}",
+            check.detail
+        );
+        // Without the yes: what is missing is the yes, not the C's use.
+        let check = judged(&handles, &facts, &unit(None));
+        assert!(!check.passed);
+        assert!(
+            check.detail.contains(
+                "the candidate does what its C does with signal, which needs your yes first: \
+                 `harness allow u signals --tool t-x` shows what that means"
+            ),
+            "{}",
+            check.detail
+        );
+        assert!(!check.detail.contains("does not use"), "{}", check.detail);
+
+        let sets = rust(
+            "setenv_rs",
+            "fn setenv(n: *const c_char, v: *const c_char, o: c_int) -> c_int;",
+            "setenv(c\"A\".as_ptr(), c\"1\".as_ptr(), 1)",
+        );
+        let reads = rust(
+            "getenv_rs",
+            "fn getenv(n: *const c_char) -> *mut c_char;",
+            "getenv(c\"A\".as_ptr()).is_null() as i32",
+        );
+        let facts = calls(&["getenv"]);
+        let yes = unit(Some(Permission::Environment));
+        let check = judged(&reads, &facts, &yes);
+        assert!(check.passed, "{}", check.detail);
+        let check = judged(&sets, &facts, &yes);
+        assert!(!check.passed, "{}", check.detail);
+        assert!(check.detail.contains("setenv"), "{}", check.detail);
     }
 
     #[test]

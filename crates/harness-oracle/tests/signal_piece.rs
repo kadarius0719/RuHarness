@@ -248,18 +248,16 @@ fn signal_target(root: &Path, logic: &str, driver: &str, allowed: bool) -> (Targ
     facts
         .store(&root.join("migration/facts.jsonl"))
         .expect("facts stored");
-    let unit: Unit = toml::from_str(&format!(
+    let mut unit: Unit = toml::from_str(
         "id = \"u-sig\"\nstatus = \"pending\"\nfiles = [\"src/sig/unit.c\"]\n\
-         symbols = [\"unit_start\", \"unit_save\"]\n{}\n[oracle]\nkind = \"c-abi-differential\"\n\
+         symbols = [\"unit_start\", \"unit_save\"]\n[oracle]\nkind = \"c-abi-differential\"\n\
          driver = \"migration/units/u-sig/driver.c\"\nrust_crate = \"sig_rs\"\n\
          replaces = [\"src/sig/unit.c\"]\n",
-        if allowed {
-            "allowed = [\"signals\"]\n"
-        } else {
-            ""
-        }
-    ))
+    )
     .expect("unit parses");
+    if allowed {
+        unit.say_yes(harness_core::allowed::Permission::Signals);
+    }
     harness_core::adopt::testing::adopt(root);
     (TargetContext::load(root).expect("target loads"), unit)
 }
@@ -316,13 +314,20 @@ fn a_piece_that_handles_signals_is_compared_on_what_it_does_with_them() {
         .find(|c| c.name == "capabilities")
         .expect("listed");
     assert!(caps.detail.contains("signal"), "{}", caps.detail);
-    assert!(
-        verdict
-            .checks
-            .iter()
-            .any(|c| c.name == "sanitizers-rust" && c.passed),
-        "{}",
-        describe(&verdict)
+    // This C sets one handler less when it is built with the memory checker,
+    // as zstd's does: the check passes on the rest and says what it left out.
+    let checked = verdict
+        .checks
+        .iter()
+        .find(|c| c.name == "sanitizers-rust")
+        .expect("listed");
+    assert!(checked.passed);
+    assert_eq!(
+        checked.detail,
+        format!(
+            "asan+ubsan clean with the Rust linked; {}",
+            harness_core::worth_knowing::NOT_COMPARED_UNDER_THE_CHECKER
+        )
     );
     assert!(
         verdict
@@ -366,6 +371,38 @@ fn a_rust_that_does_something_else_with_signals_is_caught() {
     }
 }
 
+/// The C handles signals differently under the memory checker, so what the
+/// Rust does with them is not compared there; a memory fault inside its
+/// handler is red all the same, which no plain run shows.
+#[test]
+fn a_memory_fault_inside_a_handler_is_red_all_the_same() {
+    let tmp = TempDir::new("signal-piece-fault");
+    let (target, unit) = signal_target(tmp.path(), LOGIC_RS, DRIVER_C, true);
+    let ffi = FFI_RS.replace(
+        "    logic::interrupted(signal)",
+        "    let block = Box::new([7u8; 32]);\n    let mut copy = [0u8; 64];\n    \
+         let long = core::hint::black_box(40usize);\n    unsafe {\n        \
+         core::ptr::copy_nonoverlapping(\n            \
+         core::hint::black_box(block.as_ptr()),\n            \
+         core::hint::black_box(copy.as_mut_ptr()),\n            long,\n        );\n    }\n    \
+         core::hint::black_box(&copy);\n    logic::interrupted(signal)",
+    );
+    assert_ne!(ffi, FFI_RS);
+    write(
+        &tmp.path().join("migration/units/u-sig/sig_rs/src/ffi.rs"),
+        &ffi,
+    );
+    let verdict = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    let (name, words) = failed(&verdict);
+    assert_eq!(name, "sanitizers-rust", "{words}");
+    assert!(
+        words.contains("memory was read or written outside its block"),
+        "{words}"
+    );
+}
+
 #[test]
 fn without_the_yes_the_rust_is_refused_and_with_it_only_those_two_names_pass() {
     // The test program of a piece without the yes has no stand-in, so this
@@ -374,7 +411,10 @@ fn without_the_yes_the_rust_is_refused_and_with_it_only_those_two_names_pass() {
     let (name, words) = failed(&verdict);
     assert_eq!(name, "capabilities", "{words}");
     assert!(
-        words.contains("signal (signal)") && words.contains("raise (signal)"),
+        words.contains(
+            "the candidate does what its C does with raise and signal, which needs your yes \
+             first: `harness allow u-sig signals`"
+        ) && !words.contains("does not use"),
         "{words}"
     );
     // `kill` is another matter, yes or no.

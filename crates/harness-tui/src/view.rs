@@ -1584,8 +1584,12 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         for why in &start {
             lines.extend(wrapped(why, width, Style::default()));
         }
-    } else if let Some(why) = &unit.cannot_move {
+    } else if let Some(why) =
+        (unit.cannot_move.as_ref()).filter(|_| !harness_core::allowed::in_rust(&unit.unit))
+    {
         // Its C uses what the rules cannot grant: the refusal's own words.
+        // Not of a piece in Rust, whose line under This piece says what
+        // stands.
         lines.extend(wrapped(why, width, Style::default()));
     } else if state == Some(&UnitState::NoTestPossible) {
         // No test program can check it: why it stays C, under its state.
@@ -2044,7 +2048,8 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     }
     // Its C opens files, so its Rust may (DECISIONS 2026-11-28) — unless it
     // stays C, which the line under its state says.
-    if unit.file_grant && unit.cannot_move.is_none() {
+    let stays_c = unit.cannot_move.is_some() && !harness_core::allowed::in_rust(&unit.unit);
+    if unit.file_grant && !stays_c {
         piece.extend(wrapped(
             "Reads and writes files — its Rust may too, as its C does",
             inner,
@@ -2052,8 +2057,9 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
         ));
     }
     // What the person allowed it, and what the checks see of that
-    // (`harness allow`); one still to allow is the line under its state.
-    if unit.cannot_move.is_none() {
+    // (`harness allow`); one still to allow is the line under its state,
+    // unless it is in Rust already.
+    if !stays_c {
         for line in &unit.report.permissions {
             let mut words = line.clone();
             if let Some(first) = words.get_mut(..1) {
@@ -2090,10 +2096,7 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     // and reads files in a folder of its own; an older one ran where no file
     // could be opened, so the program's own runs, the features, are that
     // piece's real check. Without a test program there is nothing to say.
-    if unit.file_grant
-        && unit.cannot_move.is_none()
-        && unit.driver != crate::model::DriverState::None
-    {
+    if unit.file_grant && !stays_c && unit.driver != crate::model::DriverState::None {
         stands.extend(wrapped(
             if unit.test_program_files {
                 TEST_PROGRAM_FILES

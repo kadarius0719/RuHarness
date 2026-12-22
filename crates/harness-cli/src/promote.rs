@@ -558,7 +558,7 @@ pub(crate) fn cmd_promote(
             remove_try_builds(&ctx, &ledger, unit, "promote");
             crate::say_worth_knowing(
                 "promote",
-                &harness_core::worth_knowing::notes_in_crate(&candidate),
+                &harness_core::worth_knowing::notes_of_unit(&ledger, unit),
                 harness_core::worth_knowing::memory_granted(&facts, unit),
                 Some(&crate::revise::command(&ctx, &unit_id)),
             );

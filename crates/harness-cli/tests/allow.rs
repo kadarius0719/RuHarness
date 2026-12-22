@@ -221,7 +221,8 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
         "u-main's C reads the program's environment: TWO_LEVEL.",
         "It may not set, change or remove one.",
         "compared only where a scenario of your features sets it",
-        "nothing is recorded yet",
+        "nothing is recorded yet: this yes is the person's: ask them, an agent never gives it",
+        "`PATH` (yours, without any folder inside the project)",
     ] {
         assert!(r.stdout.contains(words), "{words}: {}", r.stdout);
     }
@@ -238,6 +239,12 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
     assert_eq!(plan().replace("allowed = [\"environment\"]\n", ""), before);
+    assert!(
+        r.stdout
+            .contains("allow: next: `harness migrate u-main --target"),
+        "{}",
+        r.stdout
+    );
     let line = status_line(root);
     assert!(
         line.contains(
@@ -289,11 +296,130 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(r.stdout.contains("-> GREEN"), "{}", r.stdout);
 
-    // Taken back, the accepted Rust stays where it is and says no more than
-    // that it waits for the yes.
+    // Taken back, the accepted Rust stays where it is, and a check of it is
+    // refused before anything runs: the verdict and the status stay, and
+    // what is said is what happens.
     let r = harness(root, &["allow", "u-main", "environment", "--take-back"]);
     assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        r.stdout.contains(
+            "its Rust already accepted stays in use, and `harness verify` does not check it \
+             again while it does that and you have not allowed it"
+        ),
+        "{}",
+        r.stdout
+    );
     assert_eq!(plan().matches("allowed").count(), 0, "{}", plan());
+    let latest = root.join("migration/units/u-main/oracle-latest.json");
+    let verdict = std::fs::read(&latest).unwrap();
+    let stood = plan();
+    let r = harness(root, &["verify", "u-main"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(
+            "u-main was not checked, and its Rust stays in use: its Rust reads the program's \
+             environment, as its C does (getenv), and you have not allowed it. `harness allow \
+             u-main environment"
+        ),
+        "{}",
+        r.stderr
+    );
+    assert_eq!(std::fs::read(&latest).unwrap(), verdict);
+    assert_eq!(plan(), stood);
+    let line = status_line(root);
+    assert!(
+        line.contains("no yes of yours to that is recorded now: its Rust stays in use"),
+        "{line}"
+    );
+
+    // The plan edited to say yes again (a pulled change): it gives nothing,
+    // and says so; the yes said here does.
+    let with = stood.replacen(
+        "id = \"u-main\"\n",
+        "id = \"u-main\"\nallowed = [\"environment\"]\n",
+        1,
+    );
+    assert_ne!(with, stood);
+    std::fs::write(root.join("migration/plan.toml"), &with).unwrap();
+    let r = harness(root, &["verify", "u-main"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr
+            .contains("the plan says this was allowed, but nobody said yes on this computer"),
+        "{}",
+        r.stderr
+    );
+    assert!(
+        status_line(root).contains("nobody said yes on this computer"),
+        "{}",
+        status_line(root)
+    );
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("allow: recorded"), "{}", r.stdout);
+    let r = harness(root, &["verify", "u-main"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+}
+
+/// A project whose plan came with a yes: adopting it names the piece, the
+/// plan, `migrate` and the card say that nobody said yes here, and the yes
+/// said here moves it on.
+#[test]
+fn a_yes_that_came_with_the_project_is_asked_again() {
+    let tmp = TempDir::new("cli-allow-came");
+    let root = tmp.path();
+    lay_out(root);
+    let path = root.join("migration/plan.toml");
+    let plan = std::fs::read_to_string(&path).unwrap();
+    let with = plan.replacen(
+        "id = \"u-main\"\n",
+        "id = \"u-main\"\nallowed = [\"environment\"]\n",
+        1,
+    );
+    assert_ne!(with, plan);
+    std::fs::write(&path, &with).unwrap();
+    // The folder as another computer left it: not trusted here.
+    common::write(
+        &root.join("migration").join(harness_core::adopt::TOKEN_FILE),
+        &"0".repeat(32),
+    );
+    let r = harness(root, &["state", "status"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(r.stderr.contains("`--adopt`"), "{}", r.stderr);
+
+    let said = "the plan says this was allowed, but nobody said yes on this computer";
+    let r = harness(root, &["state", "status", "--adopt"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        r.all().contains(&format!(
+            "adopt: u-main: {said}: its C reads the program's environment. It asks you again: \
+             `harness allow u-main environment"
+        )),
+        "{}",
+        r.all()
+    );
+    let line = status_line(root);
+    assert!(
+        line.contains(said) && !line.contains("which you allowed"),
+        "{line}"
+    );
+    let r = migrate(root);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(r.stderr.contains(&format!("({said})")), "{}", r.stderr);
+    assert!(!root.join("migration/units/u-main/traces").exists());
+    let r = harness(root, &["plan"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains(said), "{}", r.stdout);
+    let r = harness(root, &["allow", "u-main", "environment"]);
+    assert!(r.stdout.contains(said), "{}", r.stdout);
+    assert!(!r.stdout.contains("you have allowed"), "{}", r.stdout);
+
+    let r = harness(root, &["allow", "u-main", "environment", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(r.stdout.contains("allow: recorded"), "{}", r.stdout);
+    assert!(status_line(root).contains("which you allowed"));
+    let r = migrate(root);
+    assert!(r.stderr.contains("awaiting response"), "{}", r.all());
 }
 
 /// With no scenario that sets the variable, a Rust that ignores it passes:

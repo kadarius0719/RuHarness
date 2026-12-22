@@ -2227,6 +2227,8 @@ fn cmd_verify(unit_id: String, target: TargetArg, allow_unsandboxed: bool) -> Re
         .into());
     }
 
+    allow::before_verify(&ctx, &ledger, &facts, unit)?;
+
     // The person's features, loaded once for this run (docs/FEATURES-DESIGN.md
     // §2.2): a file with an error is said and never blocks the verify.
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
@@ -3730,7 +3732,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 // Not in use: no revision of it can be asked for this way.
                 say_worth_knowing(
                     "migrate",
-                    &harness_core::worth_knowing::notes_in_crate(candidate),
+                    &harness_core::worth_knowing::notes_of_try(candidate, unit),
                     memory_grant,
                     None,
                 );
@@ -3756,7 +3758,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 promote::remove_try_builds(&ctx, &ledger, unit, "migrate");
                 say_worth_knowing(
                     "migrate",
-                    &harness_core::worth_knowing::notes_in_crate(candidate),
+                    &harness_core::worth_knowing::notes_of_try(candidate, unit),
                     memory_grant,
                     ask.as_deref(),
                 );

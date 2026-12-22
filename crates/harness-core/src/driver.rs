@@ -1195,26 +1195,28 @@ impl DriverValidation {
         unit_source: &str,
         driver: &str,
         dependencies: Option<&[crate::deps::Dependency]>,
-        streams: bool,
+        under: crate::grants::CheckedUnder,
     ) -> bool {
-        self.green && self.is_fresh(unit_source, driver, dependencies, streams)
+        self.green && self.is_fresh(unit_source, driver, dependencies, under)
     }
 
     /// Whether this record, green or red, is bound to exactly these digests:
     /// the unit's source, its driver and the pieces it calls (`None` when
-    /// they cannot be computed today — then never fresh). With `streams`
-    /// (the unit has the stream allowance today,
-    /// [`crate::grants::DriverGrant::Streams`]) the record must also have
-    /// been made under it ([`Self::made_streams_in_memory`]); without, the
-    /// answer is what it always was.
+    /// they cannot be computed today — then never fresh). `under`
+    /// ([`crate::grants::CheckedUnder::of`]) says which later rules the
+    /// record must also have been made under: the unit's streams made in
+    /// memory ([`Self::made_streams_in_memory`]), its signals looked at
+    /// ([`Self::looked_at_signals`]); with neither, the answer is what it
+    /// always was.
     pub fn is_fresh(
         &self,
         unit_source: &str,
         driver: &str,
         dependencies: Option<&[crate::deps::Dependency]>,
-        streams: bool,
+        under: crate::grants::CheckedUnder,
     ) -> bool {
-        (!streams || self.made_streams_in_memory())
+        (!under.streams || self.made_streams_in_memory())
+            && (!under.signals || self.looked_at_signals())
             && self.inputs.unit_source == unit_source
             && self.inputs.driver == driver
             && dependencies == Some(self.inputs.dependencies.as_slice())
@@ -1282,11 +1284,28 @@ impl DriverValidation {
             .iter()
             .any(|t| t == STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY)
     }
+
+    /// Whether the test program of this validation looked at what the unit
+    /// did with signals ([`SIGNALS_TOOLCHAIN_ENTRY`] recorded): false for
+    /// every one made before the person allowed the unit to handle them.
+    pub fn looked_at_signals(&self) -> bool {
+        self.inputs
+            .toolchain
+            .iter()
+            .any(|t| t == SIGNALS_TOOLCHAIN_ENTRY)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn under(streams: bool) -> crate::grants::CheckedUnder {
+        crate::grants::CheckedUnder {
+            streams,
+            signals: false,
+        }
+    }
 
     #[test]
     fn a_validation_says_whether_it_looked_at_files() {
@@ -1311,6 +1330,42 @@ mod tests {
             !record(&["observable: stdout+stderr+files+more"]).looked_at_files(),
             "the entry itself, not a prefix"
         );
+    }
+
+    /// A validation made before the person allowed the unit to handle signals
+    /// is out of date once they have, and changes in nothing for any other.
+    #[test]
+    fn a_validation_that_looked_at_no_signal_is_not_fresh_after_the_yes() {
+        let record = |entries: &[&str]| {
+            DriverValidation::new(
+                "u",
+                DriverValidationInputs {
+                    unit_source: "s".into(),
+                    driver: "d".into(),
+                    toolchain: entries.iter().map(|t| (*t).to_string()).collect(),
+                    dependencies: Vec::new(),
+                },
+                POLICY,
+                vec![Check {
+                    name: "mutation".into(),
+                    passed: true,
+                    detail: String::new(),
+                }],
+                None,
+            )
+        };
+        let old = record(&["cc 1"]);
+        let new = record(&["cc 1", SIGNALS_TOOLCHAIN_ENTRY]);
+        assert!(!old.looked_at_signals() && new.looked_at_signals());
+        let yes = crate::grants::CheckedUnder {
+            streams: false,
+            signals: true,
+        };
+        assert!(!old.is_fresh("s", "d", Some(&[]), yes));
+        assert!(!old.is_fresh_green("s", "d", Some(&[]), yes));
+        assert!(new.is_fresh_green("s", "d", Some(&[]), yes));
+        assert!(old.is_fresh_green("s", "d", Some(&[]), under(false)));
+        assert!(new.is_fresh_green("s", "d", Some(&[]), under(false)));
     }
 
     /// A validation made before the stream allowance is not fresh for a
@@ -1348,14 +1403,14 @@ mod tests {
             "a stream unit's runs leave no files"
         );
         // Without the allowance: as before, entry or not.
-        assert!(old.is_fresh_green("s", "d", Some(&[]), false));
-        assert!(new.is_fresh_green("s", "d", Some(&[]), false));
+        assert!(old.is_fresh_green("s", "d", Some(&[]), under(false)));
+        assert!(new.is_fresh_green("s", "d", Some(&[]), under(false)));
         // With it: only the record made under it.
-        assert!(!old.is_fresh_green("s", "d", Some(&[]), true));
-        assert!(new.is_fresh_green("s", "d", Some(&[]), true));
+        assert!(!old.is_fresh_green("s", "d", Some(&[]), under(true)));
+        assert!(new.is_fresh_green("s", "d", Some(&[]), under(true)));
         // The digests still bind.
-        assert!(!new.is_fresh_green("s2", "d", Some(&[]), true));
-        assert!(!new.is_fresh_green("s", "d", None, true));
+        assert!(!new.is_fresh_green("s2", "d", Some(&[]), under(true)));
+        assert!(!new.is_fresh_green("s", "d", None, under(true)));
     }
 
     /// A record measured before 2026-12-19 says so, and stays exactly as
@@ -1403,11 +1458,11 @@ mod tests {
         assert!(!record(&["cc 1"], None).measured_the_old_way());
         for streams in [false, true] {
             assert_eq!(
-                old.is_fresh_green("s", "d", Some(&[]), streams),
-                new.is_fresh_green("s", "d", Some(&[]), streams)
+                old.is_fresh_green("s", "d", Some(&[]), under(streams)),
+                new.is_fresh_green("s", "d", Some(&[]), under(streams))
             );
         }
-        assert!(old.is_fresh_green("s", "d", Some(&[]), false));
+        assert!(old.is_fresh_green("s", "d", Some(&[]), under(false)));
     }
 
     fn m(function: &str, start: usize, op: &str) -> Mutant {

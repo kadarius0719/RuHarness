@@ -469,8 +469,7 @@ pub fn driver_state(
             &unit_source,
             &driver,
             dependencies.as_deref(),
-            harness_core::grants::driver_grant(facts, unit)
-                == harness_core::grants::DriverGrant::Streams,
+            harness_core::grants::CheckedUnder::of(facts, unit),
         ) && harness_core::ruled_out::leaning(&ledger, unit, &v, None).is_none()
         {
             "validated".into()

@@ -632,8 +632,7 @@ impl Piece {
         unit: &harness_core::Unit,
     ) -> Result<impl Fn(&DriverValidation) -> bool + '_> {
         let driver = hash::file_hash(&self.ledger.driver_path(&unit.id))?;
-        let streams = harness_core::grants::driver_grant(&self.facts, unit)
-            == harness_core::grants::DriverGrant::Streams;
+        let under = harness_core::grants::CheckedUnder::of(&self.facts, unit);
         let unit = unit.clone();
         Ok(move |v: &DriverValidation| {
             let dependencies = harness_core::deps::as_recorded_or_none(
@@ -643,7 +642,7 @@ impl Piece {
                 harness_core::deps::Stand::OriginalC,
                 &v.inputs.dependencies,
             );
-            v.is_fresh(&self.unit_source, &driver, dependencies.as_deref(), streams)
+            v.is_fresh(&self.unit_source, &driver, dependencies.as_deref(), under)
         })
     }
 }

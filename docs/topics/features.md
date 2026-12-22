@@ -40,7 +40,7 @@ The harness gives the program a regular file outside its folder as its stdout, a
 
 ## An environment variable
 
-A run has none of your own environment variables, so a program that reads one behaves as if it were not set. To compare what it does with a value, set the variable in a scenario:
+A run gets `PATH` (yours, without any folder inside the project) and a `TMPDIR` made for it, and none of your other environment variables, so a program that reads one of those behaves as if it were not set. To compare what it does with a value, set the variable in a scenario:
 
 ```toml
 [[scenario]]
@@ -51,7 +51,7 @@ input = "sample:text"
 env = { PACK_LEVEL = "9" }
 ```
 
-The C program and the Rust one both get it, for this scenario only; the check on real inputs runs your files with it too. Up to 8 variables, each value in quotes (it may be empty: `""` is not the same as not set). `PATH` and `TMPDIR` are the harness's own for every run, and names that change how the system starts or checks a program (such as `DYLD_...` or `ASAN_OPTIONS`) are refused.
+The C program and the Rust one both get it, for this scenario only; the check on real inputs runs your files with it too. Up to 8 variables, each value in quotes (it may be empty: `""` is not the same as not set). `PATH` and `TMPDIR` are the harness's own for every run, and names that change how the system starts or checks a program (such as `DYLD_...` or `ASAN_OPTIONS`) are refused, and so are names beginning with `RUST_`, which only the Rust program would read.
 
 ## A real file as the input
 

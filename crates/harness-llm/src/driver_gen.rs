@@ -661,7 +661,7 @@ pub fn run_driver_generation_checked(
             "internal: a driver-generation attempt cannot be steered".to_string(),
         ));
     }
-    preconditions(facts, plan, unit)?;
+    preconditions(facts, plan, unit, target.tool.as_deref())?;
     let root = target
         .root
         .canonicalize()
@@ -807,7 +807,7 @@ fn first_turn(
 /// Refuse units no driver can be generated for — and a unit whose C uses
 /// what the rules cannot grant: it stays C, so its test program would be
 /// money spent for nothing (DECISIONS 2026-11-28).
-fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
+fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit, tool: Option<&str>) -> Result<(), Error> {
     plan.unit(&unit.id)?;
     if !is_clean_segment(&unit.id) {
         return Err(Error::InvalidPlan(format!(
@@ -829,7 +829,7 @@ fn preconditions(facts: &Facts, plan: &Plan, unit: &Unit) -> Result<(), Error> {
             unit, blocked_by,
         ));
     }
-    if let Some(why) = harness_core::grants::cannot_move_refusal(facts, unit) {
+    if let Some(why) = harness_core::grants::cannot_move_refusal_in(facts, unit, tool) {
         return Err(Error::InvalidPlan(why));
     }
     // No test program can call `main`: that piece is judged as the whole
@@ -2026,14 +2026,14 @@ return 0;\n}\n";
                 resolved: false,
             });
         }
-        let refused = preconditions(&facts, &fx.plan, fx.unit()).unwrap_err();
+        let refused = preconditions(&facts, &fx.plan, fx.unit(), Some("t-x")).unwrap_err();
         assert!(
             refused
                 .to_string()
-                .contains(&format!("`harness allow {UNIT} signals")),
+                .contains(&format!("`harness allow {UNIT} signals --tool t-x`")),
             "{refused}"
         );
-        fx.plan.units[0].allowed = vec!["signals".into()];
+        fx.plan.units[0].say_yes(harness_core::allowed::Permission::Signals);
         let requests = requests_under(
             &fx,
             &facts,

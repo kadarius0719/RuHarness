@@ -138,6 +138,75 @@ enum Revise {
     },
 }
 
+/// What the judge did compare of the signals a piece's Rust handles: the
+/// note of them ([`Kind::HandlesSignals`]) says what it did not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SignalsSeen {
+    /// Its test program compared which it sets and what its handlers do
+    /// when called; what happens in the middle of its work, nothing did.
+    #[default]
+    ByItsTestProgram,
+    /// The same, but not in the run under the memory checker: the C handles
+    /// signals differently when it is built with the checker.
+    NotUnderTheChecker,
+    /// Nothing did: the piece holds `main` and has no test program.
+    NothingOfMain,
+    /// Nothing did: the check its Rust was accepted on looked at none.
+    Nothing,
+}
+
+impl SignalsSeen {
+    /// What the check recorded in `verdict` saw of `unit`'s signals. Without
+    /// a verdict (a piece judged a moment ago hands its own), what its next
+    /// check will see.
+    pub fn of(unit: &crate::Unit, verdict: Option<&crate::Verdict>) -> SignalsSeen {
+        if unit.holds_main() {
+            return SignalsSeen::NothingOfMain;
+        }
+        match verdict {
+            Some(v) if !crate::allowed::signals_were_compared(Some(v)) => SignalsSeen::Nothing,
+            Some(v)
+                if v.checks
+                    .iter()
+                    .any(|c| c.detail.contains(NOT_COMPARED_UNDER_THE_CHECKER)) =>
+            {
+                SignalsSeen::NotUnderTheChecker
+            }
+            _ => SignalsSeen::ByItsTestProgram,
+        }
+    }
+
+    /// The note's words after its places.
+    fn rest(self) -> String {
+        match self {
+            SignalsSeen::ByItsTestProgram => SIGNALS_REST.to_string(),
+            SignalsSeen::NotUnderTheChecker => format!(
+                "{SIGNALS_REST} And in the check under the memory checker what it does with \
+                 signals was run but not compared: the C handles them differently when it is \
+                 built with the checker."
+            ),
+            SignalsSeen::NothingOfMain => "No test sends a signal, and this piece holds the \
+                 program's main, which is judged by running the whole program: nothing of its \
+                 signals was compared with the C, neither which ones it sets nor what its \
+                 handlers do. Read them, or try them, before you rely on them."
+                .to_string(),
+            SignalsSeen::Nothing => "No test sends a signal, and nothing of the signals this Rust \
+                 handles was compared with the C. Read its handlers, or try them, before you \
+                 rely on them."
+                .to_string(),
+        }
+    }
+}
+
+/// What the check of the Rust under the memory checker (`harness_oracle`'s
+/// `sanitizers-rust`) says after its own words when it passed without
+/// comparing what the piece does with signals. Read back by
+/// [`SignalsSeen::of`].
+pub const NOT_COMPARED_UNDER_THE_CHECKER: &str =
+    "the C handles signals differently when built with the memory checker, so what the Rust does \
+     with them was not compared in this check; it ran there all the same, and no memory fault was \
+     reported";
+
 /// What no check sees of a signal, as the notes say it.
 const SIGNALS_REST: &str =
     "No test sends a signal, so what this Rust does when one arrives in the middle of its work, as \
@@ -356,6 +425,19 @@ pub struct Note {
     pub kind: Kind,
     /// The places, by file then line.
     pub places: Vec<Place>,
+    /// For [`Kind::HandlesSignals`], what the judge compared of it
+    /// ([`with_signals_seen`]); the default for every other kind.
+    pub signals: SignalsSeen,
+}
+
+/// `notes`, the one about signals saying what the judge saw of them.
+pub fn with_signals_seen(mut notes: Vec<Note>, seen: SignalsSeen) -> Vec<Note> {
+    for note in &mut notes {
+        if note.kind == Kind::HandlesSignals {
+            note.signals = seen;
+        }
+    }
+    notes
 }
 
 impl Kind {
@@ -479,12 +561,11 @@ impl Note {
     /// `memory_grant` false), it ends saying the tool offers none.
     pub fn long(&self, memory_grant: bool) -> String {
         let words = self.kind.words();
-        let mut long = format!(
-            "{} ({}). {}",
-            words.lead,
-            places_words(&self.places),
-            words.rest
-        );
+        let rest = match self.kind {
+            Kind::HandlesSignals => self.signals.rest(),
+            _ => words.rest.to_string(),
+        };
+        let mut long = format!("{} ({}). {rest}", words.lead, places_words(&self.places));
         if let Revise::Leave { long: none, .. } = self.kind.revise(memory_grant) {
             long.push(' ');
             long.push_str(none);
@@ -768,6 +849,26 @@ pub fn notes(files: &[(String, String)]) -> Vec<Note> {
         }
         let code = code_only(text);
         let words = words_of(&code);
+        // `raise(6)` once imported. `raise` is a word any Rust may use for
+        // something of its own, so it counts only where the file imports
+        // the harness's, by the name it gives it.
+        let raises = raise_imported_as(&words);
+        found.extend(
+            (words.iter().enumerate())
+                .filter(|(at, (word, _))| {
+                    raises.contains(word)
+                        && words.get(at + 1).is_some_and(|(next, _)| next == "(")
+                        && called_alone(&words, *at)
+                })
+                .map(|(_, (_, line))| {
+                    let place = Place {
+                        file: name.clone(),
+                        line: *line,
+                        what: "raise".to_string(),
+                    };
+                    (Kind::HandlesSignals, place)
+                }),
+        );
         for (at, (word, line)) in words.iter().enumerate() {
             for rule in RULES {
                 let Some(first) = rule.words.first() else {
@@ -816,6 +917,7 @@ pub fn notes(files: &[(String, String)]) -> Vec<Note> {
             (!places.is_empty()).then_some(Note {
                 kind: k.kind,
                 places,
+                signals: SignalsSeen::default(),
             })
         })
         .collect()
@@ -826,6 +928,11 @@ pub fn notes(files: &[(String, String)]) -> Vec<Note> {
 /// named from `src/` (`logic.rs`). A file that cannot be read is passed
 /// over: the notes are a courtesy, never a reason to fail.
 pub fn notes_in_crate(dir: &Path) -> Vec<Note> {
+    notes(&files_of(dir))
+}
+
+/// The files [`notes_in_crate`] reads, with their texts.
+fn files_of(dir: &Path) -> Vec<(String, String)> {
     let src = dir.join("src");
     let mut files: Vec<(String, String)> = Vec::new();
     let mut stack = vec![(src, String::new())];
@@ -854,7 +961,7 @@ pub fn notes_in_crate(dir: &Path) -> Vec<Note> {
         }
     }
     files.sort();
-    notes(&files)
+    files
 }
 
 /// The notes on a piece's Rust in use (`units/<id>/<rust_crate>/`), when
@@ -863,8 +970,86 @@ pub fn notes_of_unit(ledger: &crate::ledger::Ledger, unit: &crate::Unit) -> Vec<
     unit.oracle_param_str("rust_crate")
         .map(|name| ledger.unit_dir(&unit.id).join(name))
         .filter(|dir| dir.join("Cargo.toml").is_file())
-        .map(|dir| notes_in_crate(&dir))
+        .map(|dir| {
+            let verdict = crate::Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
+            with_signals_seen(
+                notes_in_crate(&dir),
+                SignalsSeen::of(unit, verdict.as_ref()),
+            )
+        })
         .unwrap_or_default()
+}
+
+/// The names the harness's `raise` has alone in the file: each `use` that
+/// goes through `sys` and names it (`use crate::sys::raise;`, `use
+/// crate::sys::{self, raise as send};`) or takes everything.
+fn raise_imported_as(words: &[(String, usize)]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = words;
+    while let Some(at) = rest.iter().position(|(w, _)| w == "use") {
+        rest = &rest[at + 1..];
+        let end = (rest.iter().position(|(w, _)| w == ";")).unwrap_or(rest.len());
+        let import: Vec<&str> = rest[..end].iter().map(|(w, _)| w.as_str()).collect();
+        if !import.contains(&"sys") {
+            continue;
+        }
+        for (k, word) in import.iter().enumerate() {
+            match *word {
+                "*" => names.push("raise".to_string()),
+                "raise" if import.get(k + 1) == Some(&"as") => {
+                    names.extend(import.get(k + 2).map(|n| n.to_string()));
+                }
+                "raise" => names.push("raise".to_string()),
+                _ => {}
+            }
+        }
+    }
+    names
+}
+
+/// Whether the word at `at` is called by its own name: not a method, not a
+/// path, not a definition.
+fn called_alone(words: &[(String, usize)], at: usize) -> bool {
+    !at.checked_sub(1)
+        .and_then(|b| words.get(b))
+        .is_some_and(|(before, _)| matches!(before.as_str(), "." | "::" | "fn"))
+}
+
+/// What the Rust of the crate at `dir` does that needs the person's yes
+/// ([`crate::allowed`]), by the harness's functions it calls: `env_var`,
+/// `set_signal` or `raise`. What `harness verify` asks before it judges a
+/// piece whose yes is not here.
+pub fn needs_a_yes(dir: &Path) -> Vec<crate::allowed::Permission> {
+    let mut out = Vec::new();
+    let reads = files_of(dir).iter().any(|(name, text)| {
+        let words = words_of(&code_only(text));
+        !HARNESS_MODULES.contains(&name.as_str())
+            && words
+                .windows(2)
+                .any(|w| w[0].0 == "env_var" && w[1].0 == "(")
+    });
+    if reads {
+        out.push(crate::allowed::Permission::Environment);
+    }
+    if notes_in_crate(dir)
+        .iter()
+        .any(|n| n.kind == Kind::HandlesSignals)
+    {
+        out.push(crate::allowed::Permission::Signals);
+    }
+    out
+}
+
+/// The notes on a try's Rust (its `candidate` folder), by the verdict
+/// recorded beside it.
+pub fn notes_of_try(candidate: &Path, unit: &crate::Unit) -> Vec<Note> {
+    let verdict = candidate
+        .parent()
+        .and_then(|dir| crate::Verdict::load(&dir.join("attempt-verdict.json")).ok());
+    with_signals_seen(
+        notes_in_crate(candidate),
+        SignalsSeen::of(unit, verdict.as_ref()),
+    )
 }
 
 /// A word of code that is a name (`Box`, `leak`).
@@ -1116,6 +1301,18 @@ mod tests {
         let logic = "use crate::sys::{self, SignalAction};\n\
                      fn on() { let _ = sys::set_signal(2, SignalAction::Ignore); }\n\
                      fn end() { sys::raise(6); other::raise(1); }\n";
+        let imported = "use crate::sys::{self, raise, set_signal};\n\
+                        fn raise_it() { raise(6); it.raise(2); other::raise(1); }\n";
+        let renamed = "use crate::sys::raise as send;\nfn f() { send(6); }\n";
+        let own = "fn raise(n: i32) {}\nfn f() { raise(6); }\n";
+        for (text, line) in [(imported, 2), (renamed, 2), (own, 0)] {
+            let found = notes(&[("logic.rs".to_string(), text.to_string())]);
+            let lines: Vec<usize> = found
+                .iter()
+                .flat_map(|n| n.places.iter().map(|p| p.line))
+                .collect();
+            assert_eq!(lines, if line == 0 { vec![] } else { vec![line] }, "{text}");
+        }
         let files = [
             ("sys.rs".to_string(), sys),
             ("logic.rs".to_string(), logic.to_string()),
@@ -1145,6 +1342,24 @@ mod tests {
             "u-x's Rust handles signals, which no test sends it: there is no revision to ask for"
         );
         assert!(notes(&files[..1]).is_empty());
+        // What the judge compared is said as it was.
+        for (seen, words) in [
+            (
+                SignalsSeen::NothingOfMain,
+                "judged by running the whole program: nothing of its signals was compared",
+            ),
+            (
+                SignalsSeen::Nothing,
+                "nothing of the signals this Rust handles was compared",
+            ),
+            (
+                SignalsSeen::NotUnderTheChecker,
+                "in the check under the memory checker what it does with signals was run but not compared",
+            ),
+        ] {
+            let line = with_signals_seen(found.clone(), seen)[0].long(false);
+            assert!(line.contains(words), "{line}");
+        }
     }
 
     /// Memory given back by the Rust itself is noted only on a crate that
@@ -1743,12 +1958,14 @@ mod tests {
         let odd = Note {
             kind: Kind::PerThread,
             places: vec![place("a\u{7}b.rs".into(), 1)],
+            signals: SignalsSeen::default(),
         };
         let note = revision_note(&[odd], false).unwrap();
         assert!(note.contains("`thread_local!` at a?b.rs:1"), "{note}");
         let long = |kind| Note {
             kind,
             places: (1..=3).map(|n| place("é".repeat(400), n)).collect(),
+            signals: SignalsSeen::default(),
         };
         for grant in [false, true] {
             let note =
@@ -1768,6 +1985,7 @@ mod tests {
                     what: "😀".repeat(60),
                 })
                 .collect(),
+            signals: SignalsSeen::default(),
         };
         let note = revision_note(&[wide(Kind::KeptMemory), wide(Kind::PerThread)], false).unwrap();
         assert_eq!(

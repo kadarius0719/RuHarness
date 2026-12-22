@@ -3851,7 +3851,8 @@ int add(int a, int b) { return a + b; }\n";
         }
         /// The person allows the unit `what` ([`harness_core::allowed`]).
         fn allow(&mut self, what: &str) {
-            self.plan.units[0].allowed.push(what.into());
+            let yes = harness_core::allowed::Permission::from_word(what).expect("a permission");
+            self.plan.units[0].say_yes(yes);
         }
     }
 

@@ -224,7 +224,7 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
         if step == "plan" {
             assert!(
                 r.stdout.contains(
-                    "plan: u-save: its C says what happens when a signal arrives, or raises one \
+                    "plan: u-save: no test ever sends a signal; its C says what happens when a signal arrives, or raises one \
                      (signal): it stays in C until you allow it, with `harness allow u-save \
                      signals"
                 ),
@@ -240,8 +240,9 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
         assert_eq!(r.code, 1, "{}", r.all());
         assert!(
             r.stderr.contains(
-                "u-save stays in C until you allow what its C does: it says what happens when a \
-                 signal arrives, or raises one (signal). `harness allow u-save signals"
+                "u-save stays in C until you allow what its C does: no test ever sends a \
+                 signal, and it says what happens when a signal arrives, or raises one (signal). \
+                 `harness allow u-save signals"
             ),
             "{command}: {}",
             r.stderr
@@ -263,6 +264,13 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
     assert!(unseen < compared && r.stdout.contains("nothing is recorded yet"));
     let r = harness(root, &["allow", "u-save", "signals", "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        r.stdout
+            .contains("allow: next: `harness gen-driver u-save --target")
+            && r.stdout.contains("` makes its test program"),
+        "{}",
+        r.stdout
+    );
 
     // Its test program: the stand-in's three functions, and no signal sent.
     let r = ask(root, "gen-driver");
@@ -313,5 +321,105 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
         ),
         "{}",
         r.stdout
+    );
+
+    // A record of its test program from before the yes (it says nothing of
+    // signals) is out of date: said by `status`, by `allow` and by a check
+    // of the accepted Rust, which refuses and changes nothing.
+    let record = root.join("migration/units/u-save/driver-validation.json");
+    let text = std::fs::read_to_string(&record).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let entries = json["inputs"]["toolchain"].as_array_mut().unwrap();
+    let had = entries.len();
+    entries.retain(|t| t != harness_core::driver::SIGNALS_TOOLCHAIN_ENTRY);
+    assert_eq!(entries.len() + 1, had);
+    std::fs::write(&record, json.to_string()).unwrap();
+    let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
+    let r = harness(root, &["state", "status"]);
+    assert!(
+        r.stdout
+            .contains("test-program=out-of-date(made before signals were compared)"),
+        "{}",
+        r.stdout
+    );
+    let r = harness(root, &["verify", "u-save"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains(
+            "u-save was not checked, and its Rust stays in use: its test program was made before \
+             you allowed it to handle signals, and looks at none of them. Make it again first: \
+             `harness gen-driver u-save --promote"
+        ),
+        "{}",
+        r.stderr
+    );
+    let after = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
+    assert_eq!(after, plan);
+    let r = harness(root, &["allow", "u-save", "signals", "--take-back"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let r = harness(root, &["state", "status"]);
+    assert!(!r.stdout.contains("stays in C until"), "{}", r.stdout);
+    let r = harness(root, &["allow", "u-save", "signals", "--yes"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        r.stdout.contains(
+            "its test program was made before this and looks at none of its signals, so it is \
+             out of date. Then `harness verify u-save"
+        ),
+        "{}",
+        r.stdout
+    );
+}
+
+/// A piece whose C also starts a program: a yes to signals would not move it,
+/// so the reason is said before the card and nothing is recorded.
+#[test]
+fn a_yes_that_would_not_help_is_not_taken() {
+    let tmp = TempDir::new("cli-allow-held");
+    let root = tmp.path();
+    write(
+        &root.join("harness.toml"),
+        "schema_version = 1\n\n[target]\nname = \"save\"\nsource_dir = \"src\"\n\n\
+         [oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+    );
+    write(&root.join("src/save.h"), SAVE_H);
+    let c = SAVE_C.replace("  if (!f) return -1;\n", "  if (!f) return system(path);\n");
+    assert_ne!(c, SAVE_C);
+    write(&root.join("src/save.c"), &c);
+    write(&root.join("src/main.c"), MAIN_C);
+    harness_core::adopt::testing::adopt(root);
+    for step in ["scan", "plan"] {
+        let r = harness(root, &[step]);
+        assert_eq!(r.code, 0, "{step}: {}", r.all());
+        assert!(!r.stdout.contains("until you allow it"), "{}", r.stdout);
+    }
+    let plan = std::fs::read(root.join("migration/plan.toml")).unwrap();
+    let why = "u-save stays in C for now: its C starts or signals other programs (system)";
+    let r = harness(root, &["state", "status"]);
+    assert!(
+        r.stdout
+            .contains(&format!("your yes to that would not move it: {why}")),
+        "{}",
+        r.stdout
+    );
+    let r = harness(root, &["allow", "u-save", "signals"]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert!(
+        r.stdout
+            .starts_with(&format!("allow: a yes would not help here: {why}")),
+        "{}",
+        r.stdout
+    );
+    assert!(!r.stdout.contains("--yes"), "{}", r.stdout);
+    let r = harness(root, &["allow", "u-save", "signals", "--yes"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(
+        r.stderr.contains("nothing was recorded") && r.stderr.contains(why),
+        "{}",
+        r.stderr
+    );
+    assert_eq!(
+        std::fs::read(root.join("migration/plan.toml")).unwrap(),
+        plan
     );
 }

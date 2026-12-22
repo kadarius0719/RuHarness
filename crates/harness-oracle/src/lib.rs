@@ -1351,7 +1351,8 @@ impl CAbiDifferential {
                 unit,
                 dep_plan.nameable(),
                 &deps::program_link_names(target, root),
-            ),
+            )
+            .asking(&facts, unit, target.tool.as_deref()),
         )?;
         let caps_ok = caps.passed;
         checks.push(caps);
@@ -1609,31 +1610,31 @@ impl CAbiDifferential {
                     let mut reference = None;
                     if c_san_built {
                         watch.part("run the C side");
-                        let as_built = run_with(&env, &san_bin)?;
-                        // A C that prints something else under the checker
-                        // may handle signals otherwise there: both sides are
-                        // then run with the stand-in silent, so that what is
-                        // left to compare is what the memory did.
-                        reference = Some(
-                            if prep.base.signals
-                                && !plain.c.same_run(&sanitizers_rust::End::of(&as_built))
-                            {
-                                let (name, value) = signals::OFF;
-                                env.push((name, std::ffi::OsStr::new(value)));
-                                run_with(&env, &san_bin)?
-                            } else {
-                                as_built
-                            },
-                        );
+                        reference = Some(run_with(&env, &san_bin)?);
                     }
-                    let run_san = |bin: &Path| run_with(&env, bin);
                     watch.part("run the Rust side");
                     // One run without threads: the plain runs above already
                     // showed whether its result can vary.
-                    let runs = repeats.runs(1, &|| run_san(&san_rs_bin))?;
+                    let mut runs = repeats.runs(1, &|| run_with(&env, &san_rs_bin))?;
+                    // The C may handle signals differently there because of
+                    // the checker: what is left is then compared with the
+                    // stand-in silent on both sides.
+                    let mut heard = None;
+                    if prep.base.signals
+                        && sanitizers_rust::ask_again_silent(plain, reference.as_ref(), &runs)
+                    {
+                        heard = reference.as_ref().map(sanitizers_rust::End::of);
+                        let (name, value) = signals::OFF;
+                        env.push((name, std::ffi::OsStr::new(value)));
+                        reference = Some(run_with(&env, &san_bin)?);
+                        runs = repeats.runs(1, &|| run_with(&env, &san_rs_bin))?;
+                    }
+                    let run_san = |bin: &Path| run_with(&env, bin);
                     let held: Vec<Check> = runs
                         .iter()
-                        .map(|run| sanitizers_rust::check(plain, reference.as_ref(), run))
+                        .map(|run| {
+                            sanitizers_rust::check(plain, reference.as_ref(), run, heard.as_ref())
+                        })
                         .collect();
                     let passed: Vec<bool> = held.iter().map(|c| c.passed).collect();
                     checks.push(match repeat::together(&runs, &passed) {

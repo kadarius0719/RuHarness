@@ -343,10 +343,11 @@ fn env_problem(name: &str, value: &str) -> Option<String> {
     if matches!(name, "PATH" | "TMPDIR") {
         return Some("the harness sets it itself for every run".to_string());
     }
-    if ["DYLD_", "LD_", "Malloc", "RUHARNESS_"]
+    if ["DYLD_", "LD_", "Malloc", "RUHARNESS_", "RUST_"]
         .iter()
         .any(|p| name.starts_with(p))
         || name.ends_with("SAN_OPTIONS")
+        || name.contains("SYMBOLIZER")
     {
         return Some(
             "it changes how the system starts or checks a program, not what the program does"
@@ -2736,6 +2737,14 @@ args = ["-h"]
             ),
             (
                 "env = { DYLD_INSERT_LIBRARIES = \"x\" }",
+                "it changes how the system starts or checks a program",
+            ),
+            (
+                "env = { ASAN_SYMBOLIZER_PATH = \"x\" }",
+                "it changes how the system starts or checks a program",
+            ),
+            (
+                "env = { RUST_BACKTRACE = \"1\" }",
                 "it changes how the system starts or checks a program",
             ),
             (

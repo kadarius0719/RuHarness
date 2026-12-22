@@ -354,16 +354,16 @@ pub const UNREADABLE_DIGEST: &str = "blake3:unreadable";
 /// current binding (`driver` empty when the file is missing, or
 /// [`UNREADABLE_DIGEST`]) and `dependencies` the C of the pieces it calls
 /// today ([`crate::deps::Stand::OriginalC`]; `None` when they cannot be
-/// computed). With `streams` (the unit has the stream allowance today) a
-/// generated driver checked before test programs could make streams is out
-/// of date. `validation` is the unit's validation record as read.
+/// computed). `under`: the later rules its check must have been made under
+/// ([`grants::CheckedUnder::of`]); a generated driver checked before one of
+/// them is out of date. `validation` is the unit's validation record as read.
 pub fn test_program_state(
     ledger: &Ledger,
     unit: &Unit,
     unit_source: &str,
     driver: &str,
     dependencies: Option<&[deps::Dependency]>,
-    streams: bool,
+    under: grants::CheckedUnder,
     validation: Option<&DriverValidation>,
 ) -> TestProgramState {
     let complete = unit.oracle_kind() == Some("c-abi-differential")
@@ -379,7 +379,7 @@ pub fn test_program_state(
     }
     match validation {
         Some(v)
-            if v.is_fresh_green(unit_source, driver, dependencies, streams)
+            if v.is_fresh_green(unit_source, driver, dependencies, under)
                 && crate::ruled_out::leaning(ledger, unit, v, None).is_none() =>
         {
             TestProgramState::Ready
@@ -563,14 +563,13 @@ fn now_of(
                 .as_ref()
                 .map_or(&[], |v| v.inputs.dependencies.as_slice()),
         );
-        let streams = grants::driver_grant(facts, unit) == grants::DriverGrant::Streams;
         test_program_state(
             ledger,
             unit,
             &unit_source,
             &driver,
             dependencies.as_deref(),
-            streams,
+            grants::CheckedUnder::of(facts, unit),
             validation.as_ref(),
         )
     };

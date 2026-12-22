@@ -53,6 +53,11 @@ pub fn adopted_words(done: &harness_core::adopt::Adoption, home: Option<&Path>) 
                 .into(),
         );
     }
+    lines.extend(
+        done.asks_again
+            .iter()
+            .map(|asks| format!("{}. It asks you again: its card says how.", asks.words())),
+    );
     match done.verified {
         0 => {}
         1 => lines.push(
@@ -87,6 +92,10 @@ pub fn card_words(adoption_file: &str, refusal: Option<&str>) -> Vec<String> {
         "The build folders that came with them are deleted, in migration/ and in each tool's \
          under migration/tools/: build/, each piece's Rust target/, each try's candidate/target/ \
          and every .promote-*/ — nothing else."
+            .into(),
+        "What the plan says you allowed a piece to do (read environment variables, handle \
+         signals) counts only where you said it: each such piece is named and asks you again \
+         here."
             .into(),
         "Each check that came with them is marked \"not made on this computer\" until the judge \
          runs it here: the Next line offers to re-check every finished piece in one go."
@@ -287,6 +296,20 @@ mod tests {
             units: 19,
             verified: 18,
             stated_config: false,
+            asks_again: vec![harness_core::adopt::AsksAgain {
+                case: None,
+                tool: Some("t-x".into()),
+                piece: "u-io".into(),
+                permission: harness_core::allowed::Permission::Signals,
+            }],
+        };
+        let asked = "u-io: the plan says this was allowed, but nobody said yes on this computer: \
+                     its C says what happens when a signal arrives, or raises one. It asks you \
+                     again: its card says how.";
+        assert!(adopted_words(&done, None).iter().any(|l| l == asked));
+        let done = harness_core::adopt::Adoption {
+            asks_again: Vec::new(),
+            ..done
         };
         assert_eq!(
             adopted_words(&done, Some(Path::new("/home/p"))),

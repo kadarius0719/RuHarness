@@ -11,6 +11,12 @@
 //! until the person allows it for that piece, and the refusal names the
 //! command that asks.
 //!
+//! The yes counts only where it was said: the plan is a file of the project,
+//! and one that came with a download or a pull may hold any word. So
+//! `harness allow` writes it twice, into the plan and into this computer's
+//! own record outside the project ([`crate::adopt::say_yes`]), and a yes the
+//! plan alone holds gives nothing ([`Standing::SaidElsewhere`]).
+//!
 //! The person's yes changes nothing else: the piece's C, its verdict and
 //! every other piece stay what they were.
 
@@ -96,20 +102,61 @@ pub fn needed(facts: &Facts, unit: &Unit) -> Vec<(Permission, Vec<&'static str>)
         .collect()
 }
 
-/// The person allowed `permission` for this unit, and its C still needs it.
-/// A yes to something the C no longer does gives its Rust nothing.
+/// Where the person's yes to one permission stands for a unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The plan says it and the person said it on this computer
+    /// ([`crate::adopt::say_yes`]): the only one that counts.
+    Said,
+    /// The plan says it, and nobody said it on this computer: it came with
+    /// the project (an adopted folder, a pulled change). It gives nothing.
+    SaidElsewhere,
+    /// The plan does not say it.
+    NotSaid,
+}
+
+/// Where the person's yes to `permission` stands for the unit.
+pub fn standing(unit: &Unit, permission: Permission) -> Standing {
+    if !unit.allowed.iter().any(|w| w == permission.word()) {
+        Standing::NotSaid
+    } else if unit.said_here.contains(&permission) {
+        Standing::Said
+    } else {
+        Standing::SaidElsewhere
+    }
+}
+
+/// The person allowed `permission` for this unit on this computer, and its C
+/// still needs it. A yes to something the C no longer does gives its Rust
+/// nothing.
 pub fn holds(facts: &Facts, unit: &Unit, permission: Permission) -> bool {
-    unit.allowed.iter().any(|w| w == permission.word())
+    standing(unit, permission) == Standing::Said
         && needed(facts, unit).iter().any(|(p, _)| *p == permission)
 }
 
-/// The permissions the unit's C needs that the person has not allowed.
+/// The permissions the unit's C needs that the person has not allowed on
+/// this computer.
 pub fn waiting(facts: &Facts, unit: &Unit) -> Vec<(Permission, Vec<&'static str>)> {
     needed(facts, unit)
         .into_iter()
-        .filter(|(p, _)| !unit.allowed.iter().any(|w| w == p.word()))
+        .filter(|(p, _)| standing(unit, *p) != Standing::Said)
         .collect()
 }
+
+/// The unit's Rust is in use: its plan status says it was accepted.
+pub fn in_rust(unit: &Unit) -> bool {
+    matches!(
+        unit.status,
+        crate::UnitStatus::Verified | crate::UnitStatus::Merged
+    )
+}
+
+/// What is said of a yes the plan holds and this computer has no record of.
+pub const SAID_ELSEWHERE_WORDS: &str =
+    "the plan says this was allowed, but nobody said yes on this computer";
+
+/// Whose the yes is, said to an agent where it could give one.
+pub const PERSONS_YES_WORDS: &str = "this yes is the person's: ask them, an agent never gives it";
 
 /// The environment variables a unit's C reads, as far as its text says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -294,8 +341,9 @@ pub fn card(root: &Path, facts: &Facts, unit: &Unit, permission: Permission) -> 
 
 /// What the checks compare of a variable, said where the person allows it.
 pub const ENVIRONMENT_COMPARED: &str =
-    "What is compared: every run of the C and of the Rust gets the same small environment, with \
-     none of your own variables in it. So what a variable changes is compared only where a \
+    "What is compared: every run of the C and of the Rust starts with the same small environment: \
+     `PATH` (yours, without any folder inside the project), `TMPDIR` (a folder made for the run) \
+     and nothing else of yours. So what a variable changes is compared only where a \
      scenario of your features sets it (`env = { NAME = \"value\" }` in the scenario).";
 
 /// What no check sees of a signal: said first of what the checks do, where
@@ -319,38 +367,129 @@ pub const SIGNALS_COMPARED_MAIN: &str =
      running the whole program, where no signal arrives. Which signals its Rust sets, and what \
      its handlers do, is not checked either.";
 
-/// The line of `harness state status` under a unit that needs a permission:
-/// what waits for the person's yes and the command that asks (`allow` spells
-/// a command for this target), or what was allowed and what the checks do
-/// not see of it.
-pub fn status_lines(facts: &Facts, unit: &Unit, allow: impl Fn(&str) -> String) -> Vec<String> {
-    needed(facts, unit)
-        .into_iter()
-        .map(|(p, names)| {
-            let names = names.join(", ");
-            if !unit.allowed.iter().any(|w| w == p.word()) {
-                return format!(
-                    "its C {} ({names}): it stays in C until you allow it, with `{}`",
-                    p.does(),
-                    allow(&format!("allow {} {}", unit.id, p.word()))
-                );
+/// What of the unit's signals the check of its Rust compared, as far as its
+/// recorded verdict says ([`crate::driver::SIGNALS_TOOLCHAIN_ENTRY`]).
+pub fn signals_were_compared(verdict: Option<&crate::Verdict>) -> bool {
+    verdict.is_some_and(|v| {
+        (v.inputs.toolchain.iter()).any(|t| t == crate::driver::SIGNALS_TOOLCHAIN_ENTRY)
+    })
+}
+
+/// The lines of `harness state status` under a unit whose C does something
+/// that needs a permission: what waits for the person's yes and the command
+/// that asks (`command` spells a command for this target), or what was
+/// allowed and what the checks do not see of it. Never a promise the yes
+/// cannot keep: where something else holds the piece in C
+/// ([`grants::held_whatever_is_allowed`]) that is said instead, and a piece
+/// already in Rust is never said to stay in C. `verdict`: the unit's
+/// recorded verdict.
+pub fn status_lines(
+    facts: &Facts,
+    unit: &Unit,
+    verdict: Option<&crate::Verdict>,
+    command: impl Fn(&str) -> String,
+) -> Vec<String> {
+    let id = &unit.id;
+    let mut lines = Vec::new();
+    let held = grants::held_whatever_is_allowed(facts, unit);
+    let compared = signals_were_compared(verdict);
+    for (p, names) in needed(facts, unit) {
+        let names = names.join(", ");
+        let ask = format!("`{}`", command(&format!("allow {id} {}", p.word())));
+        let unseen = match p {
+            Permission::Environment => "",
+            Permission::Signals => "no test ever sends a signal; ",
+        };
+        let standing = standing(unit, p);
+        if let Some(why) = held.as_ref().filter(|_| !in_rust(unit)) {
+            lines.push(match standing {
+                Standing::Said => format!(
+                    "{unseen}its C {} ({names}), which you allowed, and that alone does not move \
+                     it: {why}",
+                    p.does()
+                ),
+                _ => format!(
+                    "{unseen}its C {} ({names}), and your yes to that would not move it: {why}",
+                    p.does()
+                ),
+            });
+            continue;
+        }
+        lines.push(match (p, standing, in_rust(unit)) {
+            (_, Standing::SaidElsewhere, false) => format!(
+                "{unseen}its C {} ({names}): {SAID_ELSEWHERE_WORDS}, so it stays in C until you \
+                 do, with {ask}",
+                p.does()
+            ),
+            (_, Standing::SaidElsewhere, true) => format!(
+                "{unseen}its C {} ({names}): {SAID_ELSEWHERE_WORDS}. Its Rust stays in use, and \
+                 cannot be checked or changed here until you do, with {ask}",
+                p.does()
+            ),
+            (_, Standing::NotSaid, false) => format!(
+                "{unseen}its C {} ({names}): it stays in C until you allow it, with {ask}",
+                p.does()
+            ),
+            (Permission::Signals, Standing::NotSaid, true) if !compared => {
+                before_asked(unit, &names, held.is_none().then_some(&ask))
             }
-            match p {
-                Permission::Environment => format!(
-                    "reads the program's environment ({names}), which you allowed: what a \
-                     variable changes is compared only where a scenario sets it"
-                ),
-                Permission::Signals if unit.holds_main() => format!(
-                    "handles signals ({names}), which you allowed: no check compares any of it, \
-                     neither what it sets nor what happens when a signal arrives"
-                ),
-                Permission::Signals => format!(
-                    "handles signals ({names}), which you allowed: no test sends a signal, so \
-                     what happens when one arrives in the middle of its work is not compared"
-                ),
-            }
-        })
-        .collect()
+            (_, Standing::NotSaid, true) => format!(
+                "{unseen}its C {} ({names}), and no yes of yours to that is recorded now: its \
+                 Rust stays in use, and cannot be checked or changed while it does that too, \
+                 until you allow it, with {ask}",
+                p.does()
+            ),
+            (Permission::Environment, Standing::Said, _) => format!(
+                "reads the program's environment ({names}), which you allowed: what a \
+                 variable changes is compared only where a scenario sets it"
+            ),
+            (Permission::Signals, Standing::Said, _) if unit.holds_main() => format!(
+                "handles signals ({names}), which you allowed: no check compares any of it, \
+                 neither what it sets nor what happens when a signal arrives"
+            ),
+            (Permission::Signals, Standing::Said, true) if !compared => format!(
+                "handles signals ({names}), which you allowed: its Rust was accepted before \
+                 signals were compared, so nothing of them was. To compare what can be: `{}`, \
+                 then `{}`. No test ever sends a signal",
+                command(&format!("gen-driver {id} --promote")),
+                command(&format!("verify {id}"))
+            ),
+            (Permission::Signals, Standing::Said, _) => format!(
+                "handles signals ({names}), which you allowed: no test sends a signal, so what \
+                 happens when one arrives in the middle of its work is not compared"
+            ),
+        });
+    }
+    // Accepted before the harness looked at signals, with calls no yes
+    // covers: its Rust stays, and what was never compared is said.
+    let beyond = grants::never_allowed(facts, unit, "signal");
+    if in_rust(unit) && !beyond.is_empty() {
+        lines.push(format!(
+            "its C changes how signals reach it ({}): its Rust was accepted before the harness \
+             looked at signals, and nothing of them was compared. Read its Rust, or try it, \
+             before you rely on it there",
+            beyond.join(", ")
+        ));
+    }
+    lines
+}
+
+/// The line of a piece already in Rust whose C handles signals and that
+/// nobody was ever asked about; `ask`: the command that asks, where a yes
+/// would help.
+fn before_asked(unit: &Unit, names: &str, ask: Option<&String>) -> String {
+    let more = match ask {
+        Some(ask) if !unit.holds_main() => {
+            format!("To have compared what can be, allow it: {ask}")
+        }
+        _ => "Read its Rust, or try it, before you rely on it there: no check can compare them \
+              for this piece"
+            .to_string(),
+    };
+    format!(
+        "no test ever sends a signal, and its C handles them ({names}): its Rust was accepted \
+         before the harness asked about that, and nothing of its signals was compared. {more}"
+    )
 }
 
 #[cfg(test)]
@@ -384,5 +523,150 @@ mod tests {
             variables_in(&[b"int f(void) { return READ(1); }\n"], &[]).words(),
             "which variables, its text does not say plainly"
         );
+    }
+
+    const REST: &str = "id = \"u-x\"\nfiles = [\"src/u.c\"]\nsymbols = [\"f\"]\n";
+
+    fn unit(status: &str, extra: &str) -> Unit {
+        toml::from_str(&format!("status = \"{status}\"\n{REST}{extra}")).expect("unit")
+    }
+
+    fn calls(names: &[&str]) -> Facts {
+        Facts {
+            frontend: "t".into(),
+            refs: names
+                .iter()
+                .map(|name| crate::facts::RefRecord {
+                    from: "f".into(),
+                    file: "src/u.c".into(),
+                    to: (*name).into(),
+                    refkind: "call".into(),
+                    resolved: false,
+                })
+                .collect(),
+            ..Facts::default()
+        }
+    }
+
+    fn lines(facts: &Facts, unit: &Unit, verdict: Option<&crate::Verdict>) -> String {
+        status_lines(facts, unit, verdict, |c| format!("harness {c}")).join("\n")
+    }
+
+    fn verdict(looked_at_signals: bool) -> crate::Verdict {
+        let mark = crate::driver::SIGNALS_TOOLCHAIN_ENTRY.to_string();
+        let inputs = crate::verdict::VerdictInputs {
+            toolchain: looked_at_signals.then_some(mark).into_iter().collect(),
+            ..Default::default()
+        };
+        crate::Verdict::new("u-x", inputs, Vec::new())
+    }
+
+    /// What `status` says of a piece not in Rust: the yes it waits for, that
+    /// no test sends a signal said first; where the plan's yes came from
+    /// elsewhere, that; and where something else holds it in C, that, never
+    /// a promise that a yes moves it.
+    #[test]
+    fn a_waiting_piece_says_what_moves_it_and_what_does_not() {
+        let handles = calls(&["signal", "raise"]);
+        let mut u = unit("pending", "");
+        assert_eq!(
+            lines(&handles, &u, None),
+            "no test ever sends a signal; its C says what happens when a signal arrives, or \
+             raises one (signal, raise): it stays in C until you allow it, with `harness allow \
+             u-x signals`"
+        );
+        let came = unit("pending", "allowed = [\"signals\"]\n");
+        assert_eq!(
+            standing(&came, Permission::Signals),
+            Standing::SaidElsewhere
+        );
+        assert_eq!(
+            lines(&handles, &came, None),
+            "no test ever sends a signal; its C says what happens when a signal arrives, or \
+             raises one (signal, raise): the plan says this was allowed, but nobody said yes on \
+             this computer, so it stays in C until you do, with `harness allow u-x signals`"
+        );
+        // Something no yes covers beside it, or the check that handles
+        // signals itself.
+        for (facts, unit, other) in [
+            (calls(&["signal", "popen"]), u.clone(), "popen"),
+            (calls(&["signal", "sigaction"]), u.clone(), "sigaction"),
+            (
+                handles.clone(),
+                unit(
+                    "pending",
+                    "[oracle]\nkind = \"c-abi-differential\"\nboundary = true\n",
+                ),
+                "`boundary = true`",
+            ),
+        ] {
+            let said = lines(&facts, &unit, None);
+            assert!(
+                said.contains("and your yes to that would not move it: u-x stays in C "),
+                "{said}"
+            );
+            assert!(said.contains(other), "{said}");
+            assert!(!said.contains("until you allow it"), "{said}");
+            let mut yes = unit.clone();
+            yes.say_yes(Permission::Signals);
+            let said = lines(&facts, &yes, None);
+            assert!(
+                said.contains("which you allowed, and that alone does not move it: u-x stays"),
+                "{said}"
+            );
+        }
+        u.say_yes(Permission::Signals);
+        assert!(holds(&handles, &u, Permission::Signals) && waiting(&handles, &u).is_empty());
+        assert_eq!(
+            lines(&handles, &u, None),
+            "handles signals (signal, raise), which you allowed: no test sends a signal, so what \
+             happens when one arrives in the middle of its work is not compared"
+        );
+    }
+
+    /// A piece already in Rust is never said to stay in C: what is true is
+    /// that nothing of its signals was compared, with what to run where a
+    /// yes helps, and with no command where none would.
+    #[test]
+    fn an_accepted_piece_is_never_said_to_stay_in_c() {
+        let handles = calls(&["signal"]);
+        let mut u = unit("verified", "");
+        let said = lines(&handles, &u, Some(&verdict(false)));
+        assert_eq!(
+            said,
+            "no test ever sends a signal, and its C handles them (signal): its Rust was accepted \
+             before the harness asked about that, and nothing of its signals was compared. To \
+             have compared what can be, allow it: `harness allow u-x signals`"
+        );
+        u.say_yes(Permission::Signals);
+        assert_eq!(
+            lines(&handles, &u, Some(&verdict(false))),
+            "handles signals (signal), which you allowed: its Rust was accepted before signals \
+             were compared, so nothing of them was. To compare what can be: `harness gen-driver \
+             u-x --promote`, then `harness verify u-x`. No test ever sends a signal"
+        );
+        assert_eq!(
+            lines(&handles, &u, Some(&verdict(true))),
+            "handles signals (signal), which you allowed: no test sends a signal, so what \
+             happens when one arrives in the middle of its work is not compared"
+        );
+        let timers = calls(&["sigaction", "alarm"]);
+        let said = lines(&timers, &unit("merged", ""), None);
+        assert_eq!(
+            said,
+            "its C changes how signals reach it (sigaction, alarm): its Rust was accepted before \
+             the harness looked at signals, and nothing of them was compared. Read its Rust, or \
+             try it, before you rely on it there"
+        );
+        for (facts, extra) in [
+            (&handles, ""),
+            (&handles, "allowed = [\"signals\"]\n"),
+            (&calls(&["getenv"]), ""),
+            (&calls(&["signal", "popen"]), ""),
+            (&calls(&["signal", "sigaction"]), ""),
+        ] {
+            let said = lines(facts, &unit("verified", extra), None);
+            assert!(!said.is_empty() && !said.contains("stays in C"), "{said}");
+        }
     }
 }

@@ -164,6 +164,13 @@ pub struct Unit {
     /// Absent when empty.
     #[serde(default)]
     pub allowed: Vec<String>,
+    /// Those of `allowed` the person said on this computer
+    /// ([`crate::adopt::say_yes`]): read from this computer's own record
+    /// when the plan is loaded ([`Plan::load`]), never from the plan, and
+    /// the only ones that count ([`crate::allowed::holds`]). Empty in a plan
+    /// that was only parsed.
+    #[serde(skip)]
+    pub said_here: Vec<crate::allowed::Permission>,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -177,6 +184,14 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Mark `permission` as the person's yes, in the plan and on this
+    /// computer: for a test that builds a unit without a project.
+    #[doc(hidden)]
+    pub fn say_yes(&mut self, permission: crate::allowed::Permission) {
+        self.allowed.push(permission.word().to_string());
+        self.said_here.push(permission);
+    }
+
     /// What the function the source calls `source` is called at the link:
     /// its built name when this build renames it (`link_names`), else
     /// `source` itself.
@@ -267,7 +282,23 @@ impl Plan {
     /// Load and validate plan.toml.
     pub fn load(path: &Path) -> Result<Plan, Error> {
         let text = std::fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
-        Plan::parse(path, &text)
+        Plan::parse_here(path, &text)
+    }
+
+    /// [`Plan::parse`] of the plan that is, or is about to be, at `path`:
+    /// each yes in it marked where the person said it on this computer.
+    pub fn parse_here(path: &Path, text: &str) -> Result<Plan, Error> {
+        let mut plan = Plan::parse(path, text)?;
+        if plan.units.iter().any(|u| !u.allowed.is_empty()) {
+            let said = crate::adopt::said_here(path);
+            for u in &mut plan.units {
+                u.said_here = (said.iter())
+                    .filter(|(id, p)| *id == u.id && u.allowed.iter().any(|w| w == p.word()))
+                    .map(|(_, p)| *p)
+                    .collect();
+            }
+        }
+        Ok(plan)
     }
 
     /// Parse plan content (version-checked); `path` is for error messages.
