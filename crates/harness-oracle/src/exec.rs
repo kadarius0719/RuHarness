@@ -632,6 +632,12 @@ impl Runner {
         Ok(self.tool_outcome_both(argv)?.map(|(stdout, _)| stdout))
     }
 
+    /// What [`Runner::tool_outcome`] says of the tool `exe` stopped at the
+    /// time limit.
+    pub(crate) fn tool_timed_out(&self, exe: &str) -> String {
+        format!("{exe} timed out after {}s", self.timeout.as_secs())
+    }
+
     /// [`Runner::tool_outcome`] with the stderr of a run that succeeded
     /// (`cc -H` lists the headers there).
     pub(crate) fn tool_outcome_both(
@@ -646,7 +652,7 @@ impl Runner {
                 "{exe} failed ({status}):\n{}",
                 stderr_excerpt(&out.stderr)
             )),
-            ChildEnd::TimedOut => Err(format!("{exe} timed out after {}s", self.timeout.as_secs())),
+            ChildEnd::TimedOut => Err(self.tool_timed_out(&exe)),
             ChildEnd::OutputOverflow => Err(format!(
                 "{exe} produced more than {} bytes of output",
                 self.max_output

@@ -1,5 +1,6 @@
 //! A measure of a test program in place whose runs did not end within the
-//! time limit, or could not be started (docs/SCHEMAS.md
+//! time limit, or could not be started, or whose compiler did not end
+//! (docs/SCHEMAS.md
 //! "driver-not-measured.json"). That says nothing certain, since a busy
 //! machine does it too: the first time it is a note,
 //! `units/<piece>/driver-not-measured.json`, and nothing else is stored; only
@@ -32,6 +33,10 @@ pub struct DidNotEnd {
     /// How many could not be started.
     #[serde(default, skip_serializing_if = "is_none_of_them")]
     pub not_started: usize,
+    /// It was the compiler that did not end, while it built the program for
+    /// that check: the one of the one `not_ended`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compiler: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -46,10 +51,13 @@ fn is_none_of_them(n: &usize) -> bool {
 
 impl DidNotEnd {
     /// `1 of 20 runs did not end within 60 seconds`, `1 of 20 runs could not
-    /// be started`, or both.
+    /// be started`, or both; or `the compiler did not end within 60 seconds`.
     pub fn words(&self) -> String {
         let runs = if self.of == 1 { "run" } else { "runs" };
         let secs = if self.secs == 1 { "second" } else { "seconds" };
+        if self.compiler {
+            return format!("the compiler did not end within {} {secs}", self.secs);
+        }
         let not_ended = format!(
             "{} of {} {runs} did not end within {} {secs}",
             self.not_ended, self.of, self.secs

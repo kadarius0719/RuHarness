@@ -342,6 +342,7 @@ fn run(
         pinned,
         not_ended,
     } = ctx.checks(&policy, watch)?;
+    let not_ended = not_ended.or_else(|| ctx.compiler_timed_out(&checks));
     for check in &mut checks {
         scrubber.scrub_check(check);
     }
@@ -1311,6 +1312,22 @@ impl Ctx<'_> {
             out,
             inputs,
         )
+    }
+
+    /// The last of `checks` failed because the compiler was stopped at the
+    /// time limit: a busy machine does that too.
+    fn compiler_timed_out(&self, checks: &[Check]) -> Option<DidNotEnd> {
+        let last = checks.last().filter(|c| !c.passed)?;
+        (last.detail)
+            .ends_with(&self.runner.tool_timed_out("cc"))
+            .then(|| DidNotEnd {
+                check: last.name.clone(),
+                of: 1,
+                not_ended: 1,
+                secs: self.runner.timeout.as_secs(),
+                not_started: 0,
+                compiler: true,
+            })
     }
 
     /// Run the checks in order, stopping at the first failure; what the

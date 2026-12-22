@@ -665,13 +665,14 @@ fn a_text_that_varied_once_is_not_taken_from_a_model_either() {
 /// A project whose runs may take [`TIME_LIMIT`], with a test program that
 /// counts, and a file outside it: while that file is there ([`busy`]),
 /// `in_sum` runs once at the start of `work_sum`, with `TURN;` for a wait for
-/// this run's turn. No digest knows of the file: it stands in for a busy
+/// this run's turn and `THE_PIPE` for the path of the pipe it waits at. No digest knows of the file: it stands in for a busy
 /// machine.
 fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, Turns) {
     let tmp = with_a_test_program(tag);
     let root = tmp.path();
     let turns = Turns::new(tag);
-    let in_sum = in_sum.replace("TURN;", &turns.c());
+    let in_sum = (in_sum.replace("TURN;", &turns.c()))
+        .replace("THE_PIPE", turns.dir().join("turns").to_str().unwrap());
     let toml = root.join("harness.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
     common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
@@ -731,12 +732,12 @@ fn records(unit: &Path) -> [Option<Vec<u8>>; 3] {
 
 /// The first measure whose runs do not end: a note, said as one, and every
 /// record as it was.
-fn first_time_a_note(root: &Path, count: &str) {
+fn first_time_a_note(root: &Path, what: &str) {
     let unit = root.join("migration/units/u-work");
     let before = records(&unit);
     let r = measured_again(root);
     assert_eq!(r.code, 1, "{}", r.said);
-    let seen = format!("{count} did not end within {TIME_LIMIT} seconds");
+    let seen = format!("{what} did not end within {TIME_LIMIT} seconds");
     for words in [
         "the test program of `u-work` could not be measured: ",
         &seen,
@@ -801,6 +802,27 @@ fn runs_that_never_end_are_a_result_the_second_time() {
     // what it was, as after any measure that does not pass.
     assert_eq!(records(&unit)[0], record);
     assert_eq!(found(&unit), Vec::<String>::new());
+}
+
+/// A compiler that a busy machine does not let end is no fault of the test
+/// program either: the same note first, a result the second time.
+#[test]
+fn a_compiler_that_does_not_end_is_a_note_the_first_time() {
+    // It reads the pipe, where nothing is said.
+    let (tmp, turns) = busy_when_told("cli-threads-compiler", "\n#include \"THE_PIPE\"\n");
+    let root = tmp.path();
+    busy(&turns);
+    first_time_a_note(root, "the compiler");
+    let r = measured_again(root);
+    calm(&turns);
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains("it counts as a result now")
+            && r.said
+                .contains("the test program did not pass: driver-build"),
+        "{}",
+        r.said
+    );
 }
 
 /// Where threads run, one run that does not end beside others that do reads

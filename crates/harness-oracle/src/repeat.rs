@@ -243,6 +243,7 @@ pub(crate) fn did_not_end(check: &str, runs: &[Run]) -> Option<DidNotEnd> {
         not_ended: 0,
         secs: 0,
         not_started: 0,
+        compiler: false,
     };
     let mut ended: Option<&Run> = None;
     for run in runs {
@@ -277,6 +278,7 @@ pub(crate) fn took_too_long(
             not_ended: slow,
             secs: limit.as_secs(),
             not_started: 0,
+            compiler: false,
         })
 }
 

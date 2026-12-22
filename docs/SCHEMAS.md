@@ -2560,7 +2560,8 @@ program with nothing wrong, so once it says nothing certain. It is made by the m
 in place (`--measure-again`, `--rule-out`, `--take-back`, and `run` when it measures) when the check
 that did not pass has such runs and nothing else is wrong with it: every other run ended well, and
 all of those gave the same, which is also what the build without the checker or with optimisation
-gave. One that gave something else is a result at once, said as that difference. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
+gave. One that gave something else is a result at once, said as that difference. A compiler stopped at
+the same limit while it built the program for a check is such a case too. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
 nothing else: `driver-validation.json`, `driver-measure.json` and `found-to-vary.jsonl` stay as they
 are. When the note is there already, of the same files, the measure is the result it is: stored as
 any other, and a finding of varying goes on the list with `seen_twice`. A measure that passes moves
@@ -2574,7 +2575,8 @@ is every run of a text a model has just handed over, and of a planted bug.
 `unit_source`, `driver`, `dependencies`, `memory_checker`: the files, as in `found-to-vary.jsonl`,
 compared the same way. `check`; `of`: how many runs it made; `not_ended`: how many of them did not
 end within `secs` seconds (the run limit, or the shorter limit on a test program's own time);
-`not_started` (when not 0): how many could not be started. `measure`: the hash of
+`not_started` (when not 0): how many could not be started. `compiler` (when true): it was the
+compiler that did not end, and `of` and `not_ended` are 1. `measure`: the hash of
 `driver-measure.json` then (left out when there was none); once another measure is stored the note is
 no longer shown, and still counts as the first time. A file that cannot be read is no note.
 

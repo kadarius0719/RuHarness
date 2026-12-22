@@ -1069,6 +1069,7 @@ mod tests {
             not_ended: 1,
             secs: 1,
             not_started: 0,
+            compiler: false,
         };
         let noted = |now: &Now<'_, '_>| runs_did_not_end(&ledger, "u", now).is_some();
         assert!(!noted(&now));
