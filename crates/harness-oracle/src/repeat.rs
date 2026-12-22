@@ -303,7 +303,8 @@ pub(crate) enum Together {
     Varies {
         /// How many failed.
         failed: usize,
-        /// The first that failed.
+        /// The first that failed and was not merely cut off ([`cut_off`]),
+        /// since that says more; else the first that failed.
         example: usize,
     },
 }
@@ -317,7 +318,9 @@ pub(crate) fn together(runs: &[Run], passed: &[bool]) -> Together {
     if failed == runs.len() && runs.iter().all(|r| same(r, &runs[0])) {
         return Together::FailedAlike;
     }
-    let example = first;
+    let example = (first..runs.len())
+        .find(|&i| !passed[i] && !cut_off(&runs[i]))
+        .unwrap_or(first);
     Together::Varies { failed, example }
 }
 
@@ -585,6 +588,33 @@ mod tests {
         // One that ended badly by itself is what it is.
         let too_much = Err(RunFailure::Failed("`drv` produced too much".into()));
         assert_eq!(c_cut_off(&too_much), None);
+    }
+
+    /// The run that is quoted says the most: one that ended, not one that was
+    /// only cut off before it.
+    #[test]
+    fn the_run_quoted_is_one_that_was_not_cut_off() {
+        let quoted = |runs: &[Run], passed: &[bool]| match together(runs, passed) {
+            Together::Varies { example, .. } => example,
+            other => panic!("{other:?}"),
+        };
+        let x = || printed("x\n");
+        let y = || printed("y\n");
+        assert_eq!(quoted(&[stopped(), y()], &[false, false]), 1);
+        assert_eq!(quoted(&[x(), stopped(), y()], &[true, false, false]), 2);
+        assert_eq!(quoted(&[stopped(), x()], &[false, true]), 0);
+        assert_eq!(quoted(&[y(), stopped()], &[false, false]), 0);
+        // What the check says of a Rust whose first run was cut off.
+        let runs = [stopped(), y()];
+        let held = runs
+            .each_ref()
+            .map(|rust| crate::driver_check("d", &x(), rust));
+        let example = quoted(&runs, &[false, false]);
+        let words = rust_varies(false, 2, 2, 1, &held[example].detail);
+        assert!(
+            words.contains("\"x\"") && words.contains("\"y\"") && !words.contains("timed out"),
+            "{words}"
+        );
     }
 
     /// Runs that took too long are a note only when they all gave the same.
