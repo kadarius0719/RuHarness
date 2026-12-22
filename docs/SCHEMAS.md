@@ -891,7 +891,9 @@ shadowing forging green — all fixed below).
   too, and writes nothing of it. For the piece holding `main` this reads the Rust's text and nothing
   reads the compiled program after it, so it errs on the side of asking: the names count and not the
   calls (`env_var`, `set_signal`; `raise` through `sys` or another name for it; `use crate::sys::*`
-  is both), in every file but the harness's own. A try whose Rust does what waits for a yes is not accepted, by
+  is both), in every file but the harness's own (`main.rs` is one: it is written again before
+  every build). `link_name`, a `path` attribute or `include!` in that Rust is red the same way, since each
+  can hide what it does from this reading. A try whose Rust does what waits for a yes is not accepted, by
   `promote` (`--replace` too) or by `migrate`: "try <attempt> of <unit> was not accepted, and nothing
   changed: its Rust …", exit 1; the cockpit greys its Accept or Go back with that reason. Only that key of
   that unit changes: no map, scan or plan is made again, no verdict and no other unit moves.

@@ -1041,11 +1041,7 @@ fn needs_in(
     through_sys: bool,
 ) -> Vec<(crate::allowed::Permission, Vec<Place>)> {
     use crate::allowed::{Permission, PERMISSIONS};
-    let not_the_pieces = |name: &str| HARNESS_MODULES.contains(&name) || name == "tables.rs";
-    let files: Vec<(String, Vec<(String, usize)>)> = (files.into_iter())
-        .filter(|(name, _)| !not_the_pieces(name))
-        .map(|(name, text)| (name, words_of(&code_only(&text))))
-        .collect();
+    let files = words_of_the_piece(files);
     let texts = || files.iter().map(|(_, words)| words.as_slice());
     let sys = names_of_module(texts(), "sys");
     let env = names_of_module(texts(), "env");
@@ -1107,6 +1103,69 @@ fn needs_in(
             (!places.is_empty()).then_some((p, places))
         })
         .collect()
+}
+
+/// Each of the piece's own files with its words. The harness's are passed
+/// over: its modules, and the program's `tables.rs` and `main.rs`, written
+/// again before every build, so what a person types there never runs.
+fn words_of_the_piece(files: Vec<(String, String)>) -> Vec<(String, Vec<(String, usize)>)> {
+    let the_harnesss =
+        |name: &str| HARNESS_MODULES.contains(&name) || name == "tables.rs" || name == "main.rs";
+    (files.into_iter())
+        .filter(|(name, _)| !the_harnesss(name))
+        .map(|(name, text)| (name, words_of(&code_only(&text))))
+        .collect()
+}
+
+/// Where the Rust of the crate at `dir` holds one of the three ways round
+/// the names [`needs_a_yes`] reads: `link_name`, which gives a function of
+/// C's library another name, and a `path` attribute or `include!`, which
+/// bring in Rust from a file it does not read. The screen refuses all three
+/// in a try, so only a hand edit of the accepted crate brings one in.
+pub fn ways_round_the_names(dir: &Path) -> Vec<Place> {
+    ways_round_in(files_of(dir))
+}
+
+/// [`ways_round_the_names`] of the crate's files.
+fn ways_round_in(files: Vec<(String, String)>) -> Vec<Place> {
+    let mut found = Vec::new();
+    for (file, words) in words_of_the_piece(files) {
+        let mut add = |line: usize, what: &str| {
+            found.push(Place {
+                file: file.clone(),
+                line,
+                what: what.to_string(),
+            });
+        };
+        // How many brackets are open since an attribute's `#[`: 0 outside
+        // one. `link_name` and `path` are words any Rust may use elsewhere.
+        let mut open = 0usize;
+        for (at, (word, line)) in words.iter().enumerate() {
+            let is = |at: usize, what: &str| words.get(at).is_some_and(|(w, _)| w == what);
+            let starts = at.checked_sub(1).is_some_and(|b| {
+                is(b, "#") || is(b, "!") && b.checked_sub(1).is_some_and(|b| is(b, "#"))
+            });
+            match word.as_str() {
+                "[" if open > 0 || starts => open += 1,
+                "]" => open = open.saturating_sub(1),
+                "link_name" | "path" if open > 0 && is(at + 1, "=") => {
+                    add(*line, &format!("#[{word}]"));
+                }
+                "include" if is(at + 1, "!") => add(*line, "include!"),
+                _ => {}
+            }
+        }
+        // `use std::include as other;`.
+        let std = ["std".to_string(), "core".to_string()];
+        for (word, line) in taken_from(&words, &std) {
+            if word == "include" {
+                add(line, "include!");
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// `module`, and every other name a file of the crate gives it (`use
@@ -1233,6 +1292,12 @@ fn words_of(code: &str) -> Vec<(String, usize)> {
             let start = i;
             while i < chars.len() && names(chars[i]) {
                 i += 1;
+            }
+            // `r#raise` is the name `raise`.
+            let raw = chars[start..i] == ['r'] && chars.get(i) == Some(&'#');
+            if raw && chars.get(i + 1).is_some_and(|c| names(*c)) {
+                i += 1;
+                continue;
             }
             out.push((chars[start..i].iter().collect(), line));
         } else if c == ':' && chars.get(i + 1) == Some(&':') {
@@ -1428,6 +1493,7 @@ mod tests {
             ),
             ("sys::raise(6);", "signals: raise ffi.rs:1"),
             ("let r = crate::sys::raise;", "signals: raise ffi.rs:1"),
+            ("crate::sys::r#raise(2);", "signals: raise ffi.rs:1"),
             (
                 "use crate::sys as s;\ns::raise(2);",
                 "signals: raise ffi.rs:2",
@@ -1475,9 +1541,51 @@ mod tests {
             ("ffi.rs", "crate::logic::c::raise(2);"),
         ];
         assert_eq!(found(&two, true), "signals: raise ffi.rs:1");
+        // The harness's own files are not the piece's Rust.
+        for name in ["main.rs", "tables.rs", "sys.rs"] {
+            assert_eq!(found(&[(name, "sys::raise(2);")], true), "", "{name}");
+        }
         // Without the harness's module those names are the crate's own.
         let own = [("ffi.rs", "env_var(n); set_signal(2); std::env::vars();")];
         assert_eq!(found(&own, false), "env: env::vars ffi.rs:1");
+    }
+
+    /// The three ways round the names are found in code, each with its line,
+    /// and the same words used for something else are not.
+    #[test]
+    fn the_ways_round_the_names_are_found() {
+        for (text, said) in [
+            (
+                "extern \"C\" {\n #[link_name = \"signal\"]\n fn on(n: i32);\n}",
+                "#[link_name] ffi.rs:2",
+            ),
+            (
+                "#[cfg_attr(all(), link_name = \"raise\")]",
+                "#[link_name] ffi.rs:1",
+            ),
+            ("\n# [ path = \"sys.rs\" ]\nmod s;", "#[path] ffi.rs:2"),
+            ("#![r#path = \"x\"]", "#[path] ffi.rs:1"),
+            ("\n\ninclude !(\"sys.rs\");", "include! ffi.rs:3"),
+            ("std::include!(\"sys.rs\");", "include! ffi.rs:1"),
+            ("use std::{fmt, include as i};", "include! ffi.rs:1"),
+            // Something else, or no code.
+            ("let path = a[0]; let link_name = b[path];", ""),
+            ("#[allow(dead_code)]\nlet path = 1;", ""),
+            (
+                "include(1); include_str!(\"x\"); std::path::Path::new(p);",
+                "",
+            ),
+            (
+                "// #[path = \"x\"] include!\nlet s = \"#[link_name = 1] include!(x)\";",
+                "",
+            ),
+        ] {
+            let found: Vec<String> = ways_round_in(vec![("ffi.rs".into(), text.into())])
+                .iter()
+                .map(|p| format!("{} {}:{}", p.what, p.file, p.line))
+                .collect();
+            assert_eq!(found.join(", "), said, "{text}");
+        }
     }
 
     /// (kind, file:line what) for each place.

@@ -204,9 +204,10 @@ pub fn does_without_a_yes(
 
 /// What the Rust of the crate at `dir` does that needs a yes and that the
 /// unit's C does not do at all, in a sentence: no yes would help, so it is a
-/// red of the judge's, for whoever wrote the Rust to put right. `None` when
-/// it does nothing of the kind. Read from the text as
-/// [`does_without_a_yes`] is.
+/// red of the judge's, for whoever wrote the Rust to put right. So is Rust
+/// that holds a way round the names this reads
+/// ([`crate::worth_knowing::ways_round_the_names`]). `None` when it does
+/// nothing of the kind. Read from the text as [`does_without_a_yes`] is.
 pub fn beyond_its_c(facts: &Facts, unit: &Unit, dir: &Path) -> Option<String> {
     let needed = needed(facts, unit);
     let holds_sys = crate::program::has_sys_module(dir);
@@ -218,12 +219,22 @@ pub fn beyond_its_c(facts: &Facts, unit: &Unit, dir: &Path) -> Option<String> {
             format!("{} ({places})", p.does())
         })
         .collect();
-    (!more.is_empty()).then(|| {
-        format!(
+    let mut said = Vec::new();
+    if !more.is_empty() {
+        said.push(format!(
             "its Rust {}, and its C does not: a piece's Rust may do only what its C does",
             more.join(" and ")
-        )
-    })
+        ));
+    }
+    let round = crate::worth_knowing::ways_round_the_names(dir);
+    if !round.is_empty() {
+        said.push(format!(
+            "its Rust uses {}, which can hide what it does from this check: a piece's Rust may \
+             not use `link_name`, a `path` attribute or `include!`",
+            crate::worth_knowing::places_words(&round)
+        ));
+    }
+    (!said.is_empty()).then(|| said.join("; "))
 }
 
 /// Where the person's yes to `permission` stands for the unit.

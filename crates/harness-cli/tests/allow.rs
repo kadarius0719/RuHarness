@@ -394,29 +394,56 @@ fn a_piece_that_reads_the_environment_moves_once_the_person_allows_it() {
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(r.stdout.contains("promoted and verified"), "{}", r.stdout);
 
-    // A hand edit of the accepted Rust brings in what its C never does, in
-    // its own file or in the harness's: no yes would help, so the check is
-    // red, and nothing of the crate is written.
-    let handles = "\n#[allow(dead_code)]\nfn on() {\n    \
-                   let _ = crate::sys::set_signal(2, crate::sys::SignalAction::Ignore);\n}\n";
-    for file in ["ffi.rs", "main.rs"] {
+    // A hand edit of the accepted Rust brings in what its C never does, or a
+    // way round the names this is read by: no yes would help, so the check is
+    // red, and nothing of the crate is written. Asked again with the edit
+    // still there it is red again, for a line that is there; put back, green.
+    let beyond = "its Rust says what happens when a signal arrives, or raises one (`set_signal` at";
+    let edits = [
+        (
+            "ffi.rs",
+            "\n#[allow(dead_code)]\nfn on() {\n    \
+             let _ = crate::sys::set_signal(2, crate::sys::SignalAction::Ignore);\n}\n",
+            "set_signal",
+            beyond,
+        ),
+        (
+            "ffi.rs",
+            "\nextern \"C\" {\n    #[link_name = \"raise\"]\n    fn on(n: i32) -> i32;\n}\n",
+            "link_name",
+            "its Rust uses `#[link_name]` at",
+        ),
+        (
+            "ffi.rs",
+            "\n#[path = \"sys.rs\"]\nmod other;\n",
+            "#[path",
+            "its Rust uses `#[path]` at",
+        ),
+        (
+            "logic.rs",
+            "\nmod other {\n    include!(\"sys.rs\");\n}\n",
+            "include!",
+            "its Rust uses `include!` at",
+        ),
+    ];
+    for (file, edit, word, said) in edits {
         let path = crate_dir.join("src").join(file);
         let was = std::fs::read_to_string(&path).unwrap();
-        let edited = format!("{was}{handles}");
-        let at = edited.lines().count() - 1;
+        let edited = format!("{was}{edit}");
+        let at = 1 + edited.lines().position(|l| l.contains(word)).unwrap();
         common::write(&path, &edited);
         let files = files_under(&crate_dir);
-        let r = harness(root, &["verify", "u-main"]);
-        assert_eq!(r.code, 10, "{}", r.all());
-        let said = format!(
-            "its Rust says what happens when a signal arrives, or raises one (`set_signal` at \
-             {file}:{at}), and its C does not: a piece's Rust may do only what its C does"
-        );
-        assert!(r.stdout.contains(&said), "{said}: {}", r.stdout);
-        assert!(files_under(&crate_dir) == files, "{file}: written again");
+        for time in ["first", "second"] {
+            let r = harness(root, &["verify", "u-main"]);
+            assert_eq!(r.code, 10, "{word}, {time}: {}", r.all());
+            let said = format!("{said} {file}:{at}");
+            assert!(r.stdout.contains(&said), "{said}, {time}: {}", r.stdout);
+            assert!(r.stdout.contains("capabilities"), "{}", r.stdout);
+            assert!(files_under(&crate_dir) == files, "{word}, {time}: written");
+        }
         common::write(&path, &was);
         let r = harness(root, &["verify", "u-main"]);
-        assert_eq!(r.code, 0, "{}", r.all());
+        assert_eq!(r.code, 0, "{word}: {}", r.all());
     }
 }
 
