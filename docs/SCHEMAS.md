@@ -2181,12 +2181,13 @@ both files stay as they are; a piece still C is refused before anything runs, in
 (`harness_core::test_program::Unmeasured::is_a_note`). While the piece is in Rust it asks for no
 other measure and lets `verify`, `run`, `build` and `export` go on; no other Rust is made or
 accepted on it: `migrate` (with or without a steer), `promote` and `override` refuse with its
-words, the cockpit greys the same acts, and `bench` reads the test program as `not-measured`, so
+words, the cockpit greys the same acts (and of a piece whose test program is out of date, which
+the commands refuse too: `UnitReport::judges_no_new_rust` is the one rule), and `bench` reads the test program as `not-measured`, so
 the piece is `stale-verified`. Of a piece that is C again it does not count. A measure made since
 on the same inputs rules over it: one that passes takes its place, and after one that does not
 (`driver-measure.json` red) the test program is out of date, with `not_passed_since`. A command
 that stops before measuring says how to go on: of a piece in Rust whose record does not count,
-`harness verify` and `harness export`; of one that is C again with Rust in its folder, to put
+`harness verify` and `harness export --to <folder>`; of one that is C again with Rust in its folder, to put
 the earlier Rust back or mend it and `harness verify` it. `state
 status` shows `test-program=not-measured(<why>; <the command that tries again>)`, `run`, `build`
 and `export` name the piece with those words, harness-mcp's `harness_status` and `harness_unit`

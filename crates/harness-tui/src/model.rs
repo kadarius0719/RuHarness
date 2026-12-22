@@ -615,13 +615,40 @@ impl UnitView {
         }
     }
 
-    /// Why no other Rust can be made or accepted for it, though its test
-    /// program's check counts: that is a note that it could not be measured
-    /// ([`harness_core::test_program::Unmeasured::is_a_note`]).
-    pub fn no_new_rust(&self) -> Option<&'static str> {
-        (self.report.test_program_unmeasured.as_ref())
-            .filter(|u| u.is_a_note())
-            .map(|_| crate::files::NO_NEW_RUST)
+    /// Its test program's check counts, and is a note that it could not be
+    /// measured ([`harness_core::test_program::Unmeasured::is_a_note`]).
+    pub fn is_noted(&self) -> bool {
+        (self.report.test_program_unmeasured.as_ref()).is_some_and(|u| u.is_a_note())
+    }
+
+    /// What comes before any other Rust of it, as an act of the screen,
+    /// while its test program judges none (the one rule the commands refuse
+    /// by, [`harness_core::status::UnitReport::judges_no_new_rust`]).
+    pub fn before_new_rust(&self) -> Option<&'static str> {
+        self.report.judges_no_new_rust()?;
+        let leaning = self.report.test_program_leaning.as_ref();
+        Some(if !harness_core::allowed::in_rust(&self.unit) {
+            "Make the test program again"
+        } else if leaning.is_none_or(|l| l.measuring_clears()) {
+            "Measure its test program again"
+        } else {
+            "see its card (i)"
+        })
+    }
+
+    /// Why no other Rust can be made or accepted for it, and what to do
+    /// first ([`Self::before_new_rust`]), in the screen's words.
+    pub fn no_new_rust(&self) -> Option<String> {
+        let first = self.before_new_rust()?;
+        let why = match self.is_noted() {
+            true => crate::files::NOT_MEASURED,
+            false => "its test program is out of date",
+        };
+        let stays = match harness_core::allowed::in_rust(&self.unit) {
+            true => ", so its Rust stays as it is",
+            false => "",
+        };
+        Some(format!("{why}{stays} — {first} first"))
     }
 
     /// A try seeded from the Rust in use: a new round over it.

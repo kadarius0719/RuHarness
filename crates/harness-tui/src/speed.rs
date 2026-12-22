@@ -125,6 +125,9 @@ pub struct Advice {
 /// crate). Without a provider Modify is greyed, in the cockpit's own words.
 pub fn change_words(unit: &UnitView, has_provider: bool, ledger_rel: &str) -> String {
     let id = &unit.unit.id;
+    if let Some(first) = unit.before_new_rust() {
+        return format!("Its Rust stays as it is for now — {first} first");
+    }
     let model_made = match &unit.provenance {
         ProvenanceView::Pipeline(a) | ProvenanceView::Steered(a) | ProvenanceView::Chat(a) => {
             Some(a.clone())
@@ -179,12 +182,14 @@ pub const FASTER_GUIDANCE: &str =
 
 /// How a slower piece's Rust is made faster when a model made it: the one
 /// sentence [`FASTER_GUIDANCE`]. `None` for a hand edit or code no recorded
-/// try made: [`change_words`] says their way. (Without a provider the act
+/// try made, and while no other Rust can be accepted: [`change_words`] says
+/// their way. (Without a provider the act
 /// is greyed on the menu, which says why.)
 pub fn faster_words(unit: &UnitView) -> Option<String> {
     // A model's try made the Rust in use (harness-core's rule): the act
     // continues it.
-    matches!(unit.in_use, Some(Ok(_))).then(|| FASTER_GUIDANCE.to_string())
+    (matches!(unit.in_use, Some(Ok(_))) && unit.before_new_rust().is_none())
+        .then(|| FASTER_GUIDANCE.to_string())
 }
 
 /// A unit's rows.

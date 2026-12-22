@@ -739,10 +739,11 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
             let goes_on = match check.out_of_date {
                 None => String::new(),
                 Some(_) => format!(
-                    ". Its Rust can still be checked, with `{}`, and `{}` still writes the \
-                     program and says this in its README",
+                    ". Its Rust is not stuck for that: `{}` checks it (that comes first if its \
+                     C changed), and `{}` writes the program, whose README says that its test \
+                     program's check does not count",
                     crate::hint(ctx, &format!("verify {unit_id}")),
-                    crate::hint(ctx, "export")
+                    crate::hint(ctx, "export --to <folder>")
                 ),
             };
             return Err(harness_core::Error::Invariant(format!(

@@ -2850,3 +2850,77 @@ fn the_chat_migrates_the_start_last_and_never_makes_it_a_test_program() {
         Some("u-zopfli_bin has no test program: it is checked as the whole program")
     );
 }
+
+/// How strong its test program is could not be measured: the chat is refused
+/// before the person is asked for a model call the harness would refuse —
+/// Retry, the answer to a try that was waiting, and Resume of one; its test
+/// program is not made or migrated by, it is measured again.
+#[test]
+fn a_piece_that_could_not_be_measured_asks_no_model() {
+    let tmp = TmpDir::new("asks-note");
+    let (mut a, _log) = chat_app(None, "asks-note", &tmp);
+    chat_record(&mut a, RED, "in-progress");
+    let gen = a.chat.gen;
+    a.asks.table.insert(
+        RED.into(),
+        HandOff {
+            key: "0123abcd".into(),
+            gen,
+            act: "Migrate u-lib".into(),
+            turn: Some(1),
+            unit: "u-lib".into(),
+        },
+    );
+    a.chat
+        .keys_read
+        .insert((gen, RED.into(), "0123abcd".into()));
+    let response = tmp.0.join("response.json");
+    std::fs::write(&response, "{}").unwrap();
+    a.awaiting.push(crate::app::Awaiting {
+        attempt: Some(RED.into()),
+        path: response,
+        argv: vec![os("harness")],
+        label: "Migrate".into(),
+        resume_hint: String::new(),
+        response_present: true,
+    });
+    let at = (a.snapshot.units.iter())
+        .position(|u| u.unit.id == "u-lib")
+        .unwrap();
+    let noted = |a: &mut App, yes: bool| {
+        a.snapshot.units[at].report.test_program_unmeasured =
+            yes.then(|| harness_core::test_program::Unmeasured {
+                why: "why".into(),
+                way_out: "way out".into(),
+                in_part: false,
+            });
+        a.snapshot.units[at].no_new_rust()
+    };
+    let answered = |a: &App| {
+        a.chat_continue_argv(gen, "u-lib", RED, "0123abcd", "x", MODEL)
+            .err()
+    };
+    let resumed = |a: &App| {
+        a.act_argv(Act::Resume, Some("u-lib"), Some(RED), None)
+            .err()
+    };
+    assert_eq!(answered(&a), None);
+    let why = noted(&mut a, true);
+    assert!(why
+        .as_ref()
+        .is_some_and(|w| w.ends_with("Measure its test program again first")));
+    assert_eq!(answered(&a), why);
+    assert_eq!(a.chat_retry_argv("u-lib", RED, MODEL).err(), why);
+    assert_eq!(a.chat_gen_driver_argv("u-lib", MODEL).err(), why);
+    // Resume is the person's, once no chat answers it.
+    a.asks.table.clear();
+    assert_eq!(resumed(&a), why);
+    noted(&mut a, false);
+    assert_eq!(resumed(&a), None);
+    noted(&mut a, true);
+    // The waiting try's row says the same.
+    let next = a
+        .advice(&Selection::Attempt("u-lib".into(), RED.into()))
+        .expect("a Next line");
+    assert_eq!(Some(next.text), why);
+}

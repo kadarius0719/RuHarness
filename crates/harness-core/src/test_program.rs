@@ -193,11 +193,17 @@ impl Check {
     /// there is no such reason (nor when there is no test program,
     /// [`Self::state`]).
     pub fn judges_no_new_rust(&self) -> Option<String> {
-        let note = self.unmeasured.as_ref().filter(|u| u.is_a_note());
-        (self.out_of_date.as_ref())
-            .map(Leaning::words)
-            .or_else(|| note.map(Unmeasured::words))
+        judges_no_new_rust(self.out_of_date.as_ref(), self.unmeasured.as_ref())
     }
+}
+
+/// [`Check::judges_no_new_rust`], of a check's two answers.
+pub(crate) fn judges_no_new_rust(
+    out_of_date: Option<&Leaning>,
+    unmeasured: Option<&Unmeasured>,
+) -> Option<String> {
+    let note = unmeasured.filter(|u| u.is_a_note());
+    (out_of_date.map(Leaning::words)).or_else(|| note.map(Unmeasured::words))
 }
 
 /// What the measure of a test program whose check counts says nothing of.

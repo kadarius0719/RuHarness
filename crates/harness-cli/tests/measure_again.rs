@@ -892,9 +892,10 @@ fn a_fault_of_the_harness_never_replaces_a_measure() {
     let kept = format!("{FAULT}; what is recorded of the test program of `u-lib` stays as it is");
     // What is there does not count: the Rust is not stuck for that.
     let and_goes_on = format!(
-        "{kept}. Its Rust can still be checked, with `harness verify u-lib --target {target}`, \
-         and `harness export --target {target}` still writes the program and says this in its \
-         README"
+        "{kept}. Its Rust is not stuck for that: `harness verify u-lib --target {target}` checks \
+         it (that comes first if its C changed), and `harness export --to <folder> --target \
+         {target}` writes the program, whose README says that its test program's check does not \
+         count"
     );
 
     // Measured well, then no copy can be made any more (another compiler

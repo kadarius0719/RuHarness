@@ -639,6 +639,16 @@ impl UnitReport {
             .map(|l| format!("its test program is out of date: {}", l.words()))
     }
 
+    /// Why no other Rust may be made or accepted for it by its test program
+    /// ([`crate::test_program::Check::judges_no_new_rust`]): what `migrate`,
+    /// `promote` and `override` refuse with.
+    pub fn judges_no_new_rust(&self) -> Option<String> {
+        crate::test_program::judges_no_new_rust(
+            self.test_program_leaning.as_ref(),
+            self.test_program_unmeasured.as_ref(),
+        )
+    }
+
     /// [`Self::test_program_words`], or else why its strength could not be
     /// measured, or not for all of its code: what a command that calls the
     /// program done still says of the piece.

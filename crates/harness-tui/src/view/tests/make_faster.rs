@@ -1202,3 +1202,35 @@ fn a_real_projects_piece() {
     println!("---- the Speed row's Next ----");
     println!("{:?}", app.advice(&Selection::Speed).map(|a| a.line()));
 }
+
+/// How strong the piece's test program is could not be measured: no line on
+/// the screen sends the person to an act that is greyed for it; each says to
+/// measure the test program first.
+#[test]
+fn a_slower_piece_that_could_not_be_measured_is_measured_first() {
+    let mut app = slower("faster-note");
+    let at = (app.snapshot.units.iter())
+        .position(|u| u.unit.id == U)
+        .unwrap();
+    app.snapshot.units[at].report.test_program_unmeasured =
+        Some(harness_core::test_program::Unmeasured {
+            why: "why".into(),
+            way_out: "way out".into(),
+            in_part: false,
+        });
+    let next = app.standing_advice(U).expect("raised").text;
+    assert!(
+        next.ends_with("or Measure its test program again before you change it"),
+        "{next}"
+    );
+    assert!(matches!(
+        app.faster(&app.snapshot.units[at]),
+        crate::app::faster::Faster::Greyed(_)
+    ));
+    let flat = flat_view(&mut app, 120);
+    assert!(
+        flat.contains("Its Rust stays as it is for now — Measure its test program again first"),
+        "{flat}"
+    );
+    assert!(!flat.contains("Make it faster"), "{flat}");
+}

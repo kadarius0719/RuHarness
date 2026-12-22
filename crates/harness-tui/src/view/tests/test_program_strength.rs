@@ -493,19 +493,33 @@ fn a_piece_that_could_not_be_measured_keeps_its_rust_as_it_is() {
     let mut app = app("strength-note");
     let id = app.snapshot.units[0].attempts[0].record.id.clone();
     let tries = |app: &App| {
-        [Act::Accept, Act::Modify]
+        [Act::Accept, Act::Modify, Act::Retry]
             .map(|act| app.act_argv(act, Some(PIECE), Some(&id), Some("n")))
             .map(|r| r.err())
     };
     app.select(Selection::Unit(PIECE.into()));
-    assert_eq!(tries(&app), [None, None]);
+    // (Retry has a refusal of its own on this try.)
+    assert_eq!(tries(&app)[..2], [None, None]);
+    let seed = |app: &App| {
+        let unit = &app.snapshot.units[0];
+        app.seed_in_use(unit, unit.in_use.as_ref().expect("its Rust is in use"))
+    };
+    assert!(seed(&app).is_ok());
     assert!(app.hand_edit_target().is_ok());
     let (nothing, _) = harness_core::driver::not_measurable("why");
     let mut app = record_changed(&app, |v| v.mutation = Some(nothing));
     app.select(Selection::Unit(PIECE.into()));
-    let why = Some(crate::files::NO_NEW_RUST.to_string());
-    assert_eq!(tries(&app), [why.clone(), why.clone()]);
-    assert_eq!(app.hand_edit_target().err(), why);
+    let refused = |app: &App, why: &str| {
+        let why = Some(why.to_string());
+        assert_eq!(tries(app), [why.clone(), why.clone(), why.clone()]);
+        assert_eq!(app.hand_edit_target().err(), why);
+        assert_eq!(seed(app).err(), why, "Make it faster, and a revision");
+    };
+    refused(
+        &app,
+        "how strong its test program is could not be measured, so its Rust stays as it is — \
+         Measure its test program again first",
+    );
     assert!(app.snapshot.units[0].changed_try().is_none());
 
     let ledger = Ledger::new(&app.config.target);
@@ -513,12 +527,27 @@ fn a_piece_that_could_not_be_measured_keeps_its_rust_as_it_is() {
     red.green = false;
     red.mutation = Some(stats(1, 24, vec![]));
     red.store(&ledger.driver_measure_path(PIECE)).unwrap();
-    let app = app_of_path(&app.config.target);
+    let mut app = app_of_path(&app.config.target);
     assert!(!app.files.units[0].not_measured);
+    app.select(Selection::Unit(PIECE.into()));
+    refused(
+        &app,
+        "its test program is out of date, so its Rust stays as it is — see its card (i) first",
+    );
     let next = app.unit_advice(0).expect("a Next line");
     assert_eq!(
         next.text,
         "press i: its card says what to do about its test program"
+    );
+    // The check of other C than today's: measuring it clears it.
+    let mut app = record_changed(&crate::app::tests::app("strength-note-other"), |v| {
+        v.inputs.unit_source = "blake3:other".into()
+    });
+    app.select(Selection::Unit(PIECE.into()));
+    refused(
+        &app,
+        "its test program is out of date, so its Rust stays as it is — Measure its test program \
+         again first",
     );
 }
 

@@ -3395,7 +3395,7 @@ impl App {
                     return Err(format!("try {} cannot be accepted: {why}", short_id(&r.id)));
                 }
                 if let Some(why) = u.no_new_rust() {
-                    return Err(why.into());
+                    return Err(why);
                 }
                 let replace =
                     r.promoted || matches!(u.report.status.as_str(), "verified" | "merged");
@@ -3425,7 +3425,7 @@ impl App {
                     return Err(why.clone());
                 }
                 if let Some(why) = u.no_new_rust() {
-                    return Err(why.into());
+                    return Err(why);
                 }
                 if r.outcome == "in-progress" {
                     return Err(format!("try {} is not finished", short_id(&r.id)));
@@ -3482,7 +3482,7 @@ impl App {
                     return Err(why.clone());
                 }
                 if let Some(why) = u.no_new_rust() {
-                    return Err(why.into());
+                    return Err(why);
                 }
                 if let Some(why) = retry_refusal(r, &self.config.providers) {
                     return Err(why);
@@ -3510,6 +3510,13 @@ impl App {
                 });
                 if !in_progress {
                     return Err(format!("try {id} is no longer in progress"));
+                }
+                // A test program's own try goes on: it is what is asked for.
+                if let Some(why) = (self.snapshot.units.iter())
+                    .find(|u| u.attempt(id).is_some())
+                    .and_then(|u| u.no_new_rust())
+                {
+                    return Err(why);
                 }
                 if !response_present(&aw.path) {
                     return Err(format!(
@@ -3625,7 +3632,7 @@ impl App {
             return Err(crate::menu::CHAT_ANSWERS_PIECE.into());
         }
         if let Some(why) = unit.no_new_rust() {
-            return Err(why.into());
+            return Err(why);
         }
         let dir = self
             .shown_crate()

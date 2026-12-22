@@ -1170,9 +1170,11 @@ impl App {
             return Err(why.clone());
         }
         if u.driver == crate::model::DriverState::Validated {
-            return Err(format!(
+            // One that could not be measured is measured again, never made
+            // again or migrated by.
+            return Err(u.no_new_rust().unwrap_or(format!(
                 "{unit} has its test program already — ask for Migrate {unit}"
-            ));
+            )));
         }
         // A piece no test program could check may be asked again: the way
         // out (the same question to the same model replays its answer).
@@ -1292,6 +1294,9 @@ impl App {
         if let Some(why) = &u.cannot_move {
             return Err(why.clone());
         }
+        if let Some(why) = u.no_new_rust() {
+            return Err(why);
+        }
         if let Some(why) = self.chat_retry_refusal(&a.record, model) {
             return Err(why);
         }
@@ -1395,6 +1400,10 @@ impl App {
         }
         if r.outcome != "in-progress" {
             return Err(format!("try {attempt} is no longer in progress"));
+        }
+        // A test program's own try goes on: it is what is asked for.
+        if let Some(why) = u.no_new_rust().filter(|_| !driver) {
+            return Err(why);
         }
         if r.model != model {
             return Err(format!(

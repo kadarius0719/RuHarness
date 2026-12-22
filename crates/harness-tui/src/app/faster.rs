@@ -101,13 +101,13 @@ impl App {
     /// The try a model's new try of `unit` is seeded from — the one its
     /// Rust in use came from — or why there is none to continue, with the
     /// way out (`--steer-speed`'s and `--steer-worth-knowing`'s refusals).
-    pub(super) fn seed_in_use(
+    pub(crate) fn seed_in_use(
         &self,
         unit: &UnitView,
         in_use: &Result<crate::model::InUse, NoInUse>,
     ) -> Result<String, String> {
         if let Some(why) = unit.no_new_rust() {
-            return Err(why.into());
+            return Err(why);
         }
         let id = unit.unit.id.as_str();
         let cmd = harness_core::runtime_view::command_line_for(

@@ -982,13 +982,6 @@ pub struct UnitInfo {
 /// for its state line.
 pub const NOT_MEASURED: &str = "how strong its test program is could not be measured";
 
-/// Why no other Rust is asked for or accepted for such a piece, and what to
-/// do: the commands refuse it too
-/// ([`harness_core::test_program::Check::judges_no_new_rust`]).
-pub const NO_NEW_RUST: &str =
-    "how strong its test program is could not be measured, so its Rust stays as it is — Measure \
-     its test program again first";
-
 /// The same with what to do, for a list of pieces.
 pub const NOT_MEASURED_SHORT: &str =
     "how strong its test program is could not be measured, by a fault of the harness — a newer \
@@ -1497,7 +1490,7 @@ pub fn build(snapshot: &Snapshot, walk: &TreeWalk) -> Files {
         .zip(unit_states(snapshot))
         .map(|(u, state)| UnitInfo {
             not_measured: matches!(state, UnitState::Migrated(_) | UnitState::OriginUnknown)
-                && u.no_new_rust().is_some(),
+                && u.is_noted(),
             state,
             known_code: known_code(u),
         })

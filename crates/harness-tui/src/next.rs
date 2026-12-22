@@ -191,6 +191,15 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
     }
 }
 
+/// The act of [`crate::model::UnitView::before_new_rust`]'s words.
+fn before_new_rust_action(unit: &crate::model::UnitView) -> Option<Action> {
+    if !harness_core::allowed::in_rust(&unit.unit) {
+        return Some(Action::GenDriver);
+    }
+    let leaning = unit.report.test_program_leaning.as_ref();
+    (leaning.is_none_or(|l| l.measuring_clears())).then_some(Action::Act(Act::MeasureTestProgram))
+}
+
 /// The Next line of a piece whose try the command line started and left
 /// waiting for the person's answer: the chat answers only its own tries, so
 /// Space opens the try's Drop dialog — the way to ask again here; where the
@@ -547,7 +556,8 @@ impl App {
             | UnitState::TestProgramReady
             | UnitState::TestProgramStale
             | UnitState::NoTestProgram => {
-                if let Some(a) = acceptable(unit) {
+                // Not while the command would refuse it for its test program.
+                if let Some(a) = acceptable(unit).filter(|_| unit.before_new_rust().is_none()) {
                     advice(
                         format!(
                             "try {} passed every check — look over its code, then Accept it",
@@ -708,10 +718,10 @@ impl App {
         use crate::model::ProvenanceView as P;
         let id = &unit.unit.id;
         const LEAD: &str = "with its Rust the program behaves differently on a workload";
-        if unit.no_new_rust().is_some() {
+        if let Some(first) = unit.before_new_rust() {
             return advice(
-                format!("{LEAD} — Measure its test program again before its Rust is changed"),
-                Some(Action::Act(Act::MeasureTestProgram)),
+                format!("{LEAD} — {first} before its Rust is changed"),
+                before_new_rust_action(unit),
             );
         }
         let model_made = match &unit.provenance {
@@ -773,6 +783,14 @@ impl App {
         // The chat answers it now: nothing is the person's, no file named.
         if self.chat_answering(&unit.unit.id) {
             return advice(CHAT_ANSWERING_NEXT, None);
+        }
+        // A try at its Rust cannot go on while its test program judges none;
+        // one at the test program is what is asked for.
+        if unit.waiting.iter().all(|w| !w.is_driver()) {
+            if let Some(why) = unit.no_new_rust() {
+                let at = Selection::Unit(unit.unit.id.clone());
+                return advice(why, before_new_rust_action(unit)).at(at);
+            }
         }
         let ours = |id: &str| {
             unit.attempts.iter().any(|a| a.record.id == id)
@@ -878,6 +896,15 @@ impl App {
         let unit = self.snapshot.units.get(u)?;
         let a = unit.attempt(id)?;
         let r = &a.record;
+        // Its acts are refused while the piece's test program judges no
+        // other Rust: what comes first, on the piece's row. The Rust in use
+        // has nothing to do for that.
+        if !r.promoted || unit.earlier_rust(a) {
+            if let Some(why) = unit.no_new_rust() {
+                let at = Selection::Unit(unit.unit.id.clone());
+                return Some(advice(why, before_new_rust_action(unit)).at(at));
+            }
+        }
         if let Some(aw) = self
             .awaiting
             .iter()
@@ -1444,16 +1471,19 @@ impl App {
     /// How a raised piece's Rust is changed, in a Next line: Make it faster
     /// where the act is offered (a model made its Rust); else the way the
     /// View says below (a hand edit, code the harness did not record).
-    fn change_way(&self, id: &str) -> &'static str {
+    fn change_way(&self, id: &str) -> String {
+        if let Some(first) = self.snapshot.unit(id).and_then(|u| u.before_new_rust()) {
+            return format!("{first} before you change it");
+        }
         // A model's try made the Rust in use, and the act is offered.
         let offered = self.snapshot.unit(id).is_some_and(|u| {
             matches!(u.in_use, Some(Ok(_)))
                 && self.faster(u) != crate::app::faster::Faster::NotOffered
         });
         if offered {
-            "Make it faster — ask in chat"
+            "Make it faster — ask in chat".into()
         } else {
-            "change it as said below"
+            "change it as said below".into()
         }
     }
 

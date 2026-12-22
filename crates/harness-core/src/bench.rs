@@ -825,7 +825,7 @@ pub struct CasePipeline {
     pub unit: String,
     /// Plan status of the unit (`""` before planning).
     pub status: String,
-    /// `validated | stale | failed | missing`.
+    /// `validated | not-measured | stale | failed | missing`.
     pub driver: String,
     /// Driver mutation kills / compiled, when validated.
     pub mutation: Option<(u32, u32)>,

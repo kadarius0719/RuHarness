@@ -153,8 +153,9 @@ The screen and the command line use different words for the same things:
 - `⚠ needs attention`: the middle pane says why in one line; Space does the fix. The
   few that only a terminal mends say `press i`: the card has the command. One holds
   nothing up: `how strong its test program is could not be measured` is a fault of the
-  harness on a piece that is done, and its menu tries again. Until that works its Rust
-  stays as it is: Accept, Modify, Hand edit and Make it faster are greyed.
+  harness on a piece that is done, and its menu tries again.
+- While a piece's test program is out of date, or could not be measured, Accept, Modify,
+  Retry, Hand edit and Make it faster are greyed, and each says what comes first.
 - `✓ done · re-check due` is not one of them: the piece is in Rust and accepted,
   and a piece it is checked with changed since its last check. The tool row's one
   **Re-check the N pieces not yet checked** brings every such piece up to date at
