@@ -12,39 +12,42 @@ lines) is kept whole in `docs/history/`: not read at the start, searched by keyw
   `main` last, real inputs, `harness export`; `harness run` takes the whole plan, `harness
   demo` shows a first minute with no model, the cockpit opens on a start screen.
 - **`docs/STATUS.md` is the honest count** of what was run and what never was: keep it
-  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 32 of 38.
-- **zstd** (`DECISIONS.md`, the entries of 2026-12-19 and 2026-12-21): nine more pieces on
-  2026-12-21, nothing written by hand, the same result as the all-C program on 5,752 runs.
-  Still in C: `u-cover` (parked, item 2); `u-zstd_decompress` (it also shares a struct),
-  `u-zstdmt_compress` and `u-zstd_compress` (too large for one answer); `u-fileio` (signals);
-  `u-zstdcli` (holds `main`, reads the environment).
+  current when a number changes. cmark and cJSON whole; lz4 8 of 10; zstd 34 of 38.
+- **zstd** (`DECISIONS.md`, 2026-12-19 and both entries of 2026-12-21): all 34 re-checked
+  green, the same result as the all-C program on 5,752 runs. Still in C: `u-zstdmt_compress`
+  (accepted, then turned back: its result varies from run to run); `u-zstd_compress` (too large
+  for one answer); `u-fileio` (signals); `u-zstdcli` (holds `main`, reads the environment).
+- **In flight when this was written, not done:** runs repeated for a piece that uses threads
+  (item 2, first point); a trial of cutting a large C file into several that are the same
+  program (second point); the test-program question following the build, and the Rust question
+  saying what to do with a C lock.
 - **The plans behind the list below** (both in `docs/reviews/`): the review of 2026-12-16
   (`…-where-we-stand.md`) and the outside assessment of 2026-12-18
   (`…-ours-against-rust-anything.md`: a larger program, done; five to borrow; the licence).
-- Tests on main (gate `q26`): core 473, llm 379, oracle 711, cli 257, tui 981, mcp 99;
-  harness-scan 120 (not in the gate's list: `cargo test -p harness-scan`).
+- Tests on main (gate `q30`): core 483, llm 398, oracle 731, cli 259, tui 981, mcp 99;
+  harness-scan 135 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
 1. After each push, copy `target/debug/harness`, `harness-tui` and `harness-mcp` to
    `~/code/ruharness-test-downloads/ruharness-bin/`, never while a run is using them.
-2. **What zstd needs next** (`DECISIONS.md`, 2026-12-21, "Left"), in this order. SWITCH POINT:
-   from the second point on this is design, ask the person for high effort.
-   - *"No bug could be planted" in `u-cover`*, 1,347 lines of ordinary C: a fault of our
-     measure. Find the cause (a builder began 2026-12-21), fix, measure, ask for its Rust.
-   - *Struct sizes and field positions* asked of the C compiler, given to the writer, and
-     checked when the Rust is built (writers took them from memory or by hand).
-   - *The tool's questions* (nine points in that entry). First two: a section describes code
-     this build switches off; a test program has no approved way to capture the error stream.
-   - *A file too large for one answer*: cut it, or raise our reply limit (16,384 tokens).
-   - *The environment, signals, the module for `main`'s piece*: or zstd is never finished whole.
+2. **What zstd needs next** (`DECISIONS.md`, 2026-12-21, the later part, "Next"), in this
+   order. SWITCH POINT: from the second point on this is design, ask the person for high effort.
+   - *A piece whose result varies:* the work in flight lands (green only if every run agrees).
+     Check `u-pool`, `u-fileio_asyncio`, `u-cover`, `u-fastcover` again with the repeats, then
+     repair `u-zstdmt_compress` through the tool. Not before: one lucky run would pass it.
+   - *A file too large for one answer* (`u-zstd_compress`, about 235,000 tokens against a limit
+     of 180,000): the trial decides how.
+   - *Signals and the environment* in the tool's own module, for `u-fileio` and `main`'s piece.
+   - *Planted bugs for code in a header:* `u-xxhash`'s test program was never measured.
+   - *The reply limit* (16,384 tokens): both large pieces came close, no room for a repair.
+   - *The memory module's functions* lack the `opaque` argument zstd's custom allocators take.
    - *The cockpit's actions for missed bugs* (measure again, ask for a stronger test program,
      see them); the question for a stronger one shows every miss.
    - *Owed to the person:* `u-dibio`'s missed bugs, each with its line of C, for their ruling.
-   - Smaller, from 2026-12-19: the real-inputs check with one way reads like a whole proof,
-     and benchmark and training modes cannot be named; planted bugs for code in a header
-     (`xxhash`); the memory-checker's own-C case caught at test-program validation; a
-     question's "not built" list wrongly names inline helpers; stderr lines on a timer.
+   - Smaller: `u-zstd_common`, `u-dibio`, `u-benchzstd` are refused when their recorded answers
+     are judged again (being looked into); the questions' faults still open (both entries of
+     2026-12-21); benchmark and training modes cannot be named; stderr lines on a timer.
 3. **`harness run` on a real program with a live model**: never done (zstd: the hand-off, one
    piece at a time). Its per-step lines still say unit, attempt and oracle.
 4. **Tests remove the folders they make**, left: a few sites in `view/tests/` remove by hand;
@@ -64,17 +67,14 @@ Left alone (the review says why): pieces side by side, `migrate.rs`'s size, Linu
   texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
   "macOS only, for now" in the README? May the cockpit or the command call a model itself?
 - **Asked 2026-12-21, not answered:** should `CLAUDE.md`'s hand-off line name
-  `claude-opus-5-6`, as the writers now report, in place of `claude-opus-5-5`?
-- **Leftovers.** Deleted 2026-12-21 with their yes (the disk had 65 GB free): 45 builders'
-  build folders, `target/debug-old-2026-12-16` and `target/tmp`, 330 GB. Builders' build
-  folders now go as their work lands (`CLAUDE.md`, "Deleting"). Not asked, so kept: the
-  builders' worktrees themselves (116, 5 GB), four old worktrees of another session, and in
-  the downloads folder scratch folders (`guide-check-2026-12-18/`, `zstd-run2/`) and the
-  programs `ruharness-bin-q16/` to `-q22/`.
-- **Told 2026-12-18, theirs to decide:** a builder's slip left one entry in their list of
+  `claude-opus-5-6`, as the writers report, in place of `claude-opus-5-5`?
+- **Leftovers, not asked yet, so kept:** the builders' worktrees, four old worktrees of another
+  session, an empty file left by accident at `/tmp/x`, and in the downloads folder
+  `guide-check-2026-12-18/`, `zstd-run2/` and `ruharness-bin-q16/` to `-q22/`.
+- **Told 2026-12-18, not answered:** a builder's slip left one entry in their list of
   trusted projects (`~/Library/Application Support/ruharness/adopted.toml`, the `[[root]]`
   whose path ends `agent-a71e8126cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
-- **Not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub
+- **Also not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub
   (never checked). The PHP trial's image (1.53 GB): theirs to remove.
 - **Their own steps on `~/cmark-map`** (they run them; a session only reads that folder, and
   never while a run is live): pull and reinstall; Speed with the hard input; "Make it
