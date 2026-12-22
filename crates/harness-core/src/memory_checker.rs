@@ -186,6 +186,17 @@ pub fn switches_changed(toolchain: &[String], now: &Switches) -> bool {
     recorded != now.entry().as_ref()
 }
 
+/// [`Switches::compared_entry`] of the switches a verdict that recorded
+/// `toolchain` was made under.
+pub(crate) fn as_compared(toolchain: &[String]) -> String {
+    (toolchain.iter())
+        .find_map(|t| t.strip_prefix(SWITCHES_ENTRY_PREFIX))
+        .map_or_else(
+            || COMPARED_ENTRY.to_string(),
+            |words| format!("{COMPARED_ENTRY}, built with {words}"),
+        )
+}
+
 /// Whether a test program's check that recorded `toolchain` held the checked
 /// build to the plain one, under whatever switches.
 pub fn was_compared(toolchain: &[String]) -> bool {

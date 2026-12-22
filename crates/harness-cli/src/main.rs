@@ -2334,6 +2334,29 @@ fn not_judged(
     })
 }
 
+/// What was once found of `unit`'s test program that `verdict`, which
+/// passed, is held to: only where the judge ran it on nothing but C, as the
+/// check that found it did
+/// ([`harness_core::found_to_vary::as_the_test_program_is_checked`]).
+fn known_of_the_test(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    plan_path: &Path,
+    facts: &Facts,
+    unit: &harness_core::Unit,
+    verdict: &harness_core::Verdict,
+) -> Result<Option<harness_core::found_to_vary::Finding>> {
+    if !harness_core::found_to_vary::as_the_test_program_is_checked(verdict) {
+        return Ok(None);
+    }
+    let plan = Plan::load(plan_path)?;
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    let now = harness_core::test_program::Now::read(ctx, facts, &lookup, unit)?;
+    Ok(harness_core::test_program::known_to_vary(
+        ledger, &unit.id, &now,
+    )?)
+}
+
 /// What `verify` stores and says of `verdict`, and its exit code.
 fn verify_outcome(
     ctx: &TargetContext,
@@ -2347,15 +2370,36 @@ fn verify_outcome(
     // A result seen to vary is not taken back by a check that did not see
     // it: the same files stay red until one of them changes.
     let earlier = harness_core::Verdict::load(&ledger.verdict_latest_path(unit_id)).ok();
-    let held = earlier.filter(|_| verdict.green).and_then(|earlier| {
-        Some(verdict.clone().keeping_what_varied(&earlier)).filter(|v| !v.green)
-    });
+    let mut held = (earlier.as_ref())
+        .filter(|_| verdict.green)
+        .and_then(|earlier| {
+            Some(verdict.clone().keeping_what_varied(earlier)).filter(|v| !v.green)
+        });
     if held.is_some() {
         out(format!(
             "verify: this time every run gave the same result, but an earlier check of these \
              same files found a result that is not the same on every run. One steady check does \
              not take that back: {unit_id} stays red until its Rust or its test program changes"
         ));
+    }
+    // What was found of the test program is held against it the same way,
+    // whatever verdict came in between.
+    let has_a_test_program = !harness_core::program::is_program_unit(unit);
+    let mut seen_twice = false;
+    if has_a_test_program {
+        seen_twice =
+            harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
+        if verdict.green && held.is_none() {
+            if let Some(found) = known_of_the_test(ctx, ledger, plan_path, facts, unit, verdict)? {
+                held = Some(verdict.clone().held_to(&found));
+                out(format!(
+                    "verify: this time every run gave the same result, but {unit_id}'s test \
+                     program was found once not to print the same on every run with the C itself, \
+                     on these same files. One steady check does not take that back: {unit_id} \
+                     stays red until its test program changes"
+                ));
+            }
+        }
     }
     let verdict = held.as_ref().unwrap_or(verdict);
     harness_core::not_judged::store_verdict(ledger, unit_id, verdict)?;
@@ -2398,7 +2442,7 @@ fn verify_outcome(
             }
             _ => out(format!("verify: {unit_id} RED")),
         }
-        if let Some(line) = varies::next_step(ctx, unit_id, verdict) {
+        if let Some(line) = varies::next_step(ctx, unit_id, verdict, seen_twice) {
             out(line);
         }
         Ok(EXIT_ORACLE_RED)
@@ -3310,12 +3354,47 @@ fn program_oracle(
 
 /// The judge of `unit`: the whole program for the piece holding `main`
 /// ([`harness_core::program::is_program_unit`]), else a piece's test
-/// program.
-pub(crate) fn oracle_for(unit: &harness_core::Unit) -> &'static dyn OracleStrategy {
+/// program, and then what it finds of that goes on the piece's list.
+pub(crate) fn oracle_for<'a>(
+    unit: &harness_core::Unit,
+    ledger: &'a Ledger,
+) -> Box<dyn OracleStrategy + 'a> {
     if harness_core::program::is_program_unit(unit) {
-        &harness_oracle::ProgramDifferential
+        Box::new(harness_oracle::ProgramDifferential)
     } else {
-        &harness_oracle::CAbiDifferential
+        Box::new(TellsTheList(ledger))
+    }
+}
+
+/// The judge of a piece whose verdict is not stored by the piece's name
+/// (`migrate`, `promote`, `override`): that its test program varies would be
+/// known to nobody, and the same Rust could be accepted on a lucky run
+/// ([`harness_core::found_to_vary::add_judged`]).
+struct TellsTheList<'a>(&'a Ledger);
+
+impl OracleStrategy for TellsTheList<'_> {
+    fn kind(&self) -> &'static str {
+        harness_oracle::CAbiDifferential.kind()
+    }
+
+    fn verify_with(
+        &self,
+        target: &TargetContext,
+        unit: &harness_core::Unit,
+        features: &harness_core::features::FeatureSnapshot,
+    ) -> Result<harness_core::Verdict, Error> {
+        self.verify_timed(target, unit, features).map(|(v, _)| v)
+    }
+
+    fn verify_timed(
+        &self,
+        target: &TargetContext,
+        unit: &harness_core::Unit,
+        features: &harness_core::features::FeatureSnapshot,
+    ) -> Result<(harness_core::Verdict, harness_core::timings::RunTimes), Error> {
+        let judged = harness_oracle::CAbiDifferential.verify_timed(target, unit, features)?;
+        harness_core::found_to_vary::add_judged(self.0, &unit.id, &judged.0, None)?;
+        Ok(judged)
     }
 }
 
@@ -3612,7 +3691,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
 
     let hazards = confirmed_hazards(&ledger, &plan_doc, &facts, &unit_id)?;
 
-    let oracle = oracle_for(unit);
+    let oracle = oracle_for(unit, &ledger);
     // Asked only when the question would be too large to show whole: the
     // piece's C files as this build reads them, from the compiler.
     let as_built = || harness_oracle::directive_pass(&ctx, unit);
@@ -3668,7 +3747,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     // What is worth knowing of a green try is said by this grant.
     let memory_grant = harness_core::worth_knowing::memory_granted(&facts, unit);
     let mut run = harness_llm::migrate::run_migration(
-        &params, oracle, &ctx, &facts, &plan_doc, unit, &hazards,
+        &params, &*oracle, &ctx, &facts, &plan_doc, unit, &hazards,
     );
     // The finished try this command re-verified gives a result that varies:
     // its repair is what the command asks for now, told what varied.
@@ -3693,7 +3772,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         params.attempt = None;
         params.steer = Some(repair.steer());
         run = harness_llm::migrate::run_migration(
-            &params, oracle, &ctx, &facts, &plan_doc, unit, &hazards,
+            &params, &*oracle, &ctx, &facts, &plan_doc, unit, &hazards,
         );
     }
     let run = run
@@ -3957,7 +4036,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             &ctx,
             &ledger,
             &facts,
-            oracle,
+            &*oracle,
             unit,
             record,
             candidate,

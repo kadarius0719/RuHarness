@@ -618,13 +618,13 @@ pub(crate) fn cmd_promote(
         );
     }
 
-    let oracle = crate::oracle_for(unit);
+    let oracle = crate::oracle_for(unit, &ledger);
     // The person's features, once for this command (docs/FEATURES-DESIGN.md
     // §2.2).
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     crate::announce_features(&features);
     match promote_attempt(
-        "promote", &ctx, &ledger, &facts, oracle, unit, &record, &candidate, &features,
+        "promote", &ctx, &ledger, &facts, &*oracle, unit, &record, &candidate, &features,
     )? {
         Promotion::Verified => {
             out(format!(

@@ -812,6 +812,96 @@ fn a_new_text_that_does_not_end_is_a_result_at_once() {
     assert!(!unit.join("driver-not-measured.json").exists());
 }
 
+/// A Rust answered for `u-work`: `migrate` asks for it, and what the same
+/// command says once it is there.
+fn rust_given(root: &Path) -> Run {
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let (asked, _) = question(&root.join("migration/units/u-work/traces"));
+    answer_rust(&asked, LOGIC);
+    ask(root, &["migrate", "u-work"])
+}
+
+/// A test program that varies and passed its own check on a lucky run: the
+/// judge finds it out while it judges the Rust. No other piece has a part in
+/// it, so it is as good as the test program's own check: it goes on the list,
+/// and `gen-driver` asks for the repair, told what varied, instead of saying
+/// that there is nothing to do.
+#[test]
+fn what_the_judge_finds_of_a_test_program_is_mended_first() {
+    let tmp = with_a_test_program("cli-threads-judged");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let varying = STEADY_DRIVER.replace("return 0;", "printf(\"seen %d\\n\", seen);\n  return 0;");
+    lucky(&unit, &varying);
+    assert_eq!(found(&unit), Vec::<String>::new());
+    let before = std::fs::read(unit.join("driver-validation.json")).unwrap();
+    let r = rust_given(root);
+    assert!(
+        r.code == 1
+            && r.said.contains("so no Rust can be judged by it")
+            && r.said.contains("asks for a repair of it"),
+        "{}",
+        r.said
+    );
+    let list = found(&unit);
+    assert!(
+        list.len() == 1 && list[0].contains(&harness_core::hash::bytes_hash(varying.as_bytes())),
+        "{list:?}"
+    );
+    assert_eq!(
+        std::fs::read(unit.join("driver-validation.json")).unwrap(),
+        before
+    );
+    known_to_vary(root);
+    let r = ask(root, &["gen-driver", "u-work", "--promote"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    let (_, user) = question(&unit.join("driver-traces"));
+    assert!(user.contains("The first difference: at line"), "{user}");
+}
+
+/// A verdict that passes is held to what was once found of the test program,
+/// whatever verdict came in between: `verify` does not say "verified" where
+/// `--measure-again` says that no Rust is judged by it.
+#[test]
+fn a_passing_verdict_is_held_to_what_was_found_of_its_test_program() {
+    let tmp = with_a_test_program("cli-threads-held");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let r = rust_given(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let verify = || harness(root, &["verify", "u-work", "--target", "."]);
+    let r = verify();
+    assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
+
+    // Found once, and the last verdict says nothing of it.
+    let record = DriverValidation::load(&unit.join("driver-validation.json")).unwrap();
+    let line = serde_json::json!({
+        "unit_source": record.inputs.unit_source, "driver": record.inputs.driver,
+        "check": "determinism", "on": "2026-12-22",
+        "detail": format!("{}4 of 20", harness_core::verdict::TEST_VARIES_LEAD_IN),
+    });
+    std::fs::write(unit.join("found-to-vary.jsonl"), format!("{line}\n")).unwrap();
+    let r = verify();
+    assert!(
+        r.code == 10
+            && r.said.contains("stays red until its test program changes")
+            && r.said
+                .contains("the test program is what must be mended, not the Rust")
+            && !r.said.contains("GREEN"),
+        "{}",
+        r.said
+    );
+    // Another test program was not found to vary.
+    std::fs::write(
+        unit.join("driver.c"),
+        STEADY_DRIVER.replace("i < 9", "i < 8"),
+    )
+    .unwrap();
+    let r = verify();
+    assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
+}
+
 /// What was found to vary was found of the files it was found on. Once a
 /// person mended the test program, or the piece's C, every command names the
 /// measure, which asks no model, and a pass counts. Of the same files it
@@ -904,6 +994,26 @@ fn a_test_program_that_varied_is_measured_again_once_something_was_mended() {
     first("u-work — its Rust");
 }
 
+/// The one try at the test program, its record and the file in place, as if
+/// `text` had passed on a lucky run. That try's folder.
+fn lucky(unit: &Path, text: &str) -> PathBuf {
+    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("driver-attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let digest = harness_core::hash::bytes_hash(text.as_bytes());
+    for path in [unit.join("driver.c"), tries[0].join("candidate/driver.c")] {
+        std::fs::write(path, text).unwrap();
+    }
+    edit_json(&tries[0].join("attempt.json"), |a| {
+        a["candidate_digest"] = digest.clone().into();
+    });
+    edit_json(&unit.join("driver-validation.json"), |v| {
+        v["inputs"]["driver"] = digest.clone().into();
+    });
+    tries[0].clone()
+}
+
 /// A test program that prints what timing decides, accepted before it was
 /// run again and again: no Rust is asked for on its word, and `gen-driver`
 /// asks for its repair, told what varied.
@@ -913,22 +1023,7 @@ fn a_test_program_that_varies_is_mended_first() {
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
     let varying = STEADY_DRIVER.replace("return 0;", "printf(\"seen %d\\n\", seen);\n  return 0;");
-    // Its try, its record and the file in place, as that harness left them.
-    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("driver-attempts"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    let lucky = &tries[0];
-    let digest = harness_core::hash::bytes_hash(varying.as_bytes());
-    for path in [unit.join("driver.c"), lucky.join("candidate/driver.c")] {
-        std::fs::write(path, &varying).unwrap();
-    }
-    edit_json(&lucky.join("attempt.json"), |a| {
-        a["candidate_digest"] = digest.clone().into();
-    });
-    edit_json(&unit.join("driver-validation.json"), |v| {
-        v["inputs"]["driver"] = digest.clone().into();
-    });
+    let lucky = &lucky(&unit, &varying);
 
     let r = harness(
         root,

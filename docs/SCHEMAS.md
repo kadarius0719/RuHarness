@@ -2571,8 +2571,8 @@ It is never a pass and holds nothing up. While it is the newest thing said of th
 `units/<id>/found-to-vary.jsonl`: every set of files a test program of the piece was found not to
 print the same on every run on, one JSON object per line. Written by `gen-driver` wherever a check
 of a test program finds it: the check of a model's answer, the check where a promoted one lives, and
-every measure of the one in place (`--measure-again`, `--rule-out`, `--take-back`). Only ever added
-to; the same files are listed once. Absent until the first finding, as in a project an earlier
+every measure of the one in place (`--measure-again`, `--rule-out`, `--take-back`); and by the
+judge, below. Only ever added to; the same files are listed once. Absent until the first finding, as in a project an earlier
 harness made: there the two records are all that is known, and what they had found is added before
 they are replaced.
 
@@ -2596,8 +2596,17 @@ not count until the file is put back.
 Such a finding is recognised by its words (`harness_core::verdict::says_test_varies`), and today
 only the check of a piece whose test may run threads uses them. For every other piece the same fault
 reads `run 2 printed something else than run 1 …`: the check does not pass, and nothing is added to
-the list. What the judge finds of a test program in a verdict is not added either: the pieces it was
-linked with there may be in Rust, and the fault may be theirs.
+the list.
+
+The judge finds the same fault while it judges Rust. When every piece the test program was linked with
+there was C (`dependencies` of the verdict's `inputs` holds no `rust`), it ran as it does in its own
+check, and the finding goes on the list too: from `migrate`, `promote`, `override` and `verify`
+(`found_to_vary::add_judged`). With a linked piece in Rust it does not: the fault may be that piece's,
+and the list says what a test program does with C alone. Runs that were cut off are certain once two
+verdicts in a row on the same files had them; `verify` then says to check again, not to mend. In the
+same cases a verdict of `verify` that passes is held to the list: it is red, with the check and words
+of the finding, until the test program (or the C, or a linked piece) is another. A replay that
+`bench` makes writes nothing here.
 
 ### ruled-out.jsonl (2026-12-21)
 
@@ -2819,7 +2828,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |
 | `units/<id>/driver-not-measured.json` | `gen-driver` (`--measure-again`, `--rule-out`, `--take-back`; a pass moves it to `withdrawn/`) |
-| `units/<id>/found-to-vary.jsonl` | `gen-driver` (every check of a test program that finds it varies; append only) |
+| `units/<id>/found-to-vary.jsonl` | `gen-driver` (every check of a test program that finds it varies), and `migrate`, `promote`, `override`, `verify` where every linked piece was C; append only |
 | `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
 | plan `[unit.oracle]` (only when absent) | `bench init`, `gen-driver` |
 | `suite.toml` `[[case]]`/`[[excluded]]`, `corpus.lock` | `bench vendor` |

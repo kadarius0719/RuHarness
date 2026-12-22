@@ -149,7 +149,7 @@ pub(crate) fn cmd_override(
         }
     }
 
-    let oracle = crate::oracle_for(unit);
+    let oracle = crate::oracle_for(unit, &ledger);
     let edit = harness_llm::HumanEdit {
         logic: &logic,
         ffi: &ffi,
@@ -159,7 +159,8 @@ pub(crate) fn cmd_override(
         layout_rs: layout_rs.as_deref().filter(|_| !entries.without_layout),
         in_build: in_build.as_ref(),
     };
-    let outcome = harness_llm::record_human_attempt(oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
+    let outcome =
+        harness_llm::record_human_attempt(&*oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
     let record = &outcome.record;
     if let Some(v) = &outcome.verdict {
         report::verdict(

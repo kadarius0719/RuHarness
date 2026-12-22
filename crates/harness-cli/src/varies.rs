@@ -27,7 +27,9 @@ use harness_core::attempts::{self, AttemptRecord};
 use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
 use harness_core::test_program::{known_to_vary, Now};
-use harness_core::verdict::{says_checked_differs, says_rust_varies, says_test_varies};
+use harness_core::verdict::{
+    says_checked_differs, says_only_cut_off, says_rust_varies, says_test_varies,
+};
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 
 /// Most characters of the judge's words a note quotes: a note holds at
@@ -111,7 +113,7 @@ fn last_verdict_says(
             let now = harness_core::hash::unit_crate_file_set_hash(&ctx.root, &dir).ok()?;
             says_rust_varies(&check.detail) && now == inputs.rust_crate
         }
-        Of::TestProgram => says_test_varies(&check.detail),
+        Of::TestProgram => says_test_varies(&check.detail) && !says_only_cut_off(&check.detail),
     };
     says.then(|| format!("{}: {}", check.name, check.detail))
 }
@@ -382,9 +384,23 @@ fn note(of: Of, words: &str) -> String {
 }
 
 /// The line that says what to run next after a check that found a result
-/// that varies; `None` for every other verdict.
-pub(crate) fn next_step(ctx: &TargetContext, unit: &str, verdict: &Verdict) -> Option<String> {
+/// that varies; `None` for every other verdict. `seen_twice`: runs of the
+/// test program were cut off, and so they were in the check before.
+pub(crate) fn next_step(
+    ctx: &TargetContext,
+    unit: &str,
+    verdict: &Verdict,
+    seen_twice: bool,
+) -> Option<String> {
     let check = verdict.what_varies()?;
+    if says_only_cut_off(&check.detail) && !seen_twice {
+        return Some(format!(
+            "verify: next: a run of the test program with the C itself did not end in time or \
+             could not be started, which a busy machine does too: `{}` checks it again, best \
+             when the machine has little else to do",
+            crate::hint(ctx, &format!("verify {unit}"))
+        ));
+    }
     Some(if says_test_varies(&check.detail) {
         format!(
             "verify: next: the test program is what must be mended, not the Rust: `{}` asks for \

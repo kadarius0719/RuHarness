@@ -9,12 +9,12 @@
 //! set of files. [`crate::test_program::known_to_vary`] is the one place
 //! that asks it.
 
-use crate::deps::Dependency;
+use crate::deps::{Dependency, DependencyKind};
 use crate::driver::DriverValidation;
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::memory_checker::{Switches, COMPARED_ENTRY};
-use crate::verdict::{says_only_cut_off, says_test_varies};
+use crate::verdict::{says_only_cut_off, says_test_varies, Check, Verdict};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -54,13 +54,44 @@ pub struct Finding {
 impl Finding {
     /// What `record`, a check of a test program, found of that kind.
     pub fn of(record: &DriverValidation) -> Option<Finding> {
-        let check = (record.checks.iter()).find(|c| !c.passed && says_test_varies(&c.detail))?;
+        let inputs = &record.inputs;
+        Finding::among(
+            &record.checks,
+            [&inputs.unit_source, &inputs.driver],
+            &inputs.dependencies,
+            || checked_under(&inputs.toolchain),
+        )
+    }
+
+    /// What `verdict`, a judge's of a piece, found of its test program, when
+    /// that is as good as a check of the test program itself: every piece it
+    /// was linked with was C, as there. Of one in Rust the fault may be that
+    /// piece's, and there are no files to hold it against.
+    pub fn of_verdict(verdict: &Verdict) -> Option<Finding> {
+        let inputs = &verdict.inputs;
+        if !as_the_test_program_is_checked(verdict) {
+            return None;
+        }
+        Finding::among(
+            &verdict.checks,
+            [&inputs.unit_source, &inputs.driver],
+            &inputs.dependencies,
+            || crate::memory_checker::as_compared(&inputs.toolchain),
+        )
+    }
+
+    fn among(
+        checks: &[Check],
+        [unit_source, driver]: [&String; 2],
+        dependencies: &[Dependency],
+        checked_under: impl Fn() -> String,
+    ) -> Option<Finding> {
+        let check = (checks.iter()).find(|c| !c.passed && says_test_varies(&c.detail))?;
         Some(Finding {
-            unit_source: record.inputs.unit_source.clone(),
-            driver: record.inputs.driver.clone(),
-            dependencies: record.inputs.dependencies.clone(),
-            memory_checker: (check.name == crate::verdict::SANITIZERS_CHECK)
-                .then(|| checked_under(&record.inputs.toolchain)),
+            unit_source: unit_source.clone(),
+            driver: driver.clone(),
+            dependencies: dependencies.to_vec(),
+            memory_checker: (check.name == crate::verdict::SANITIZERS_CHECK).then(checked_under),
             check: check.name.clone(),
             detail: check.detail.clone(),
             seen_twice: false,
@@ -105,6 +136,12 @@ impl Finding {
             && self.memory_checker == other.memory_checker
             && same_pieces(&self.dependencies, &other.dependencies)
     }
+}
+
+/// Whether the judge ran the test program of `verdict` on nothing but C, as
+/// its own check does: no piece it was linked with was in Rust.
+pub fn as_the_test_program_is_checked(verdict: &Verdict) -> bool {
+    (verdict.inputs.dependencies.iter()).all(|d| d.kind == DependencyKind::C)
 }
 
 /// Whether runs whose builds with the memory checker were given `made`
@@ -198,6 +235,29 @@ fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
     crate::ledger::write_atomic(&path, text.as_bytes())
 }
 
+/// Add what the judge found of `unit`'s test program while it judged the
+/// piece's Rust ([`Finding::of_verdict`]), `verdict`, and what `earlier`,
+/// the verdict it takes the place of, had found. When runs were cut off in
+/// both, of the same files, they were seen twice, and the answer is true.
+pub fn add_judged(
+    ledger: &Ledger,
+    unit: &str,
+    verdict: &Verdict,
+    earlier: Option<&Verdict>,
+) -> Result<bool, Error> {
+    let then = earlier.and_then(Finding::of_verdict);
+    let now = Finding::of_verdict(verdict).map(|now| Finding {
+        seen_twice: (then.as_ref())
+            .is_some_and(|then| !then.holds() && !now.holds() && then.same_files(&now)),
+        ..now
+    });
+    let seen_twice = now.as_ref().is_some_and(|now| now.seen_twice);
+    for found in [then, now].into_iter().flatten() {
+        add_finding(ledger, unit, found)?;
+    }
+    Ok(seen_twice)
+}
+
 /// Keep `check`, a check of the test program of `unit` where it lives, as
 /// the newest measure, and, when it `counts`, as the record too. What it
 /// found of varying is added to the list first, and so is what the records
@@ -237,4 +297,81 @@ pub fn keep(
         crate::did_not_end::settle(ledger, unit)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verdict::VerdictInputs;
+
+    fn verdict(kind: DependencyKind, detail: &str) -> Verdict {
+        let inputs = VerdictInputs {
+            unit_source: "blake3:c".into(),
+            driver: "blake3:d".into(),
+            dependencies: vec![Dependency {
+                unit: "u-a".into(),
+                kind,
+                digest: "blake3:a".into(),
+            }],
+            ..VerdictInputs::default()
+        };
+        let check = Check {
+            name: "differential-driver".into(),
+            passed: detail.is_empty(),
+            detail: detail.into(),
+        };
+        Verdict::new("u", inputs, vec![check])
+    }
+
+    /// What the judge finds of a test program goes on the list when every
+    /// piece beside it was C, as in the test program's own check, and what
+    /// the verdict before had found with it. Runs that were cut off count
+    /// the second time they are seen on the same files.
+    #[test]
+    fn what_the_judge_finds_goes_on_the_list_when_every_piece_was_c() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-found-by-the-judge-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&root).ok();
+        let ledger = Ledger::new(&root);
+        std::fs::create_dir_all(ledger.unit_dir("u")).expect("folder");
+        let lines = || load(&ledger, "u").expect("the list").len();
+        let varies = format!(
+            "{}4 of 20 runs differed",
+            crate::verdict::TEST_VARIES_LEAD_IN
+        );
+        let cut_off = format!(
+            "{}1 of 9 runs differed from the others. The first difference: most runs exited 0, \
+             one run timed out (timed out after 9s)",
+            crate::verdict::TEST_VARIES_LEAD_IN
+        );
+        let add = |now: &Verdict, then: Option<&Verdict>| {
+            add_judged(&ledger, "u", now, then).expect("added")
+        };
+        let of = verdict;
+        let (c, rust) = (DependencyKind::C, DependencyKind::Rust);
+        add(&of(rust, &varies), Some(&of(rust, &varies)));
+        add(&of(c, ""), None);
+        assert_eq!(lines(), 0);
+        assert!(!add(&of(c, &cut_off), None));
+        assert!(!add(
+            &of(c, &cut_off),
+            Some(&of(
+                c,
+                &varies
+                    .replace("4", "5")
+                    .replace(crate::verdict::TEST_VARIES_LEAD_IN, "x")
+            ))
+        ));
+        assert_eq!(lines(), 0);
+        assert!(add(&of(c, &cut_off), Some(&of(c, &cut_off))));
+        assert_eq!(lines(), 1);
+        std::fs::write(ledger.found_to_vary_path("u"), "").expect("emptied");
+        add(&of(c, "red for another reason"), Some(&of(c, &varies)));
+        assert_eq!(lines(), 1, "what the verdict before it had found is kept");
+        add(&of(c, &varies), None);
+        assert_eq!(lines(), 1, "the same files once");
+        std::fs::remove_dir_all(&root).ok();
+    }
 }

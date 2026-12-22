@@ -311,25 +311,40 @@ impl Verdict {
     /// did not see it vary. When this verdict passes the check that varied
     /// there, that check stays failed, in the earlier words; only another
     /// Rust, another test program, other pieces beside it or another way of
-    /// checking clears it. Every other verdict comes back as it is.
+    /// checking clears it. A test program whose runs were cut off is not held
+    /// to that: a busy machine does it too ([`says_only_cut_off`]). Every
+    /// other verdict comes back as it is.
     pub fn keeping_what_varied(self, earlier: &Verdict) -> Verdict {
-        /// Said after the earlier words, once.
-        const SEEN_EARLIER: &str =
-            " (an earlier check of these same files found this; the last one did not see it)";
         let (now, then) = (&self.inputs, &earlier.inputs);
         let same_test = now.unit_source == then.unit_source
             && now.driver == then.driver
             && now.toolchain == then.toolchain
             && now.dependencies == then.dependencies;
         let same_rust = now.rust_crate == then.rust_crate;
+        self.holding((earlier.checks.iter()).filter(|c| {
+            let of_the_test = says_test_varies(&c.detail) && !says_only_cut_off(&c.detail);
+            !c.passed && same_test && (of_the_test || same_rust && says_rust_varies(&c.detail))
+        }))
+    }
+
+    /// This verdict, held to what an earlier check of its test program found
+    /// ([`crate::found_to_vary`]), as [`Verdict::keeping_what_varied`] holds
+    /// it to an earlier verdict.
+    pub fn held_to(self, found: &crate::found_to_vary::Finding) -> Verdict {
+        self.holding(std::iter::once(&Check {
+            name: found.check.clone(),
+            passed: false,
+            detail: found.detail.clone(),
+        }))
+    }
+
+    fn holding<'c>(self, earlier: impl Iterator<Item = &'c Check>) -> Verdict {
+        /// Said after the earlier words, once.
+        const SEEN_EARLIER: &str =
+            " (an earlier check of these same files found this; the last one did not see it)";
         let mut checks = self.checks;
         let mut kept = false;
-        for old in earlier.checks.iter().filter(|c| !c.passed) {
-            let holds = same_test
-                && (says_test_varies(&old.detail) || same_rust && says_rust_varies(&old.detail));
-            if !holds {
-                continue;
-            }
+        for old in earlier {
             let mut old = old.clone();
             if !old.detail.ends_with(SEEN_EARLIER) {
                 old.detail.push_str(SEEN_EARLIER);
@@ -523,6 +538,13 @@ mod varying_tests {
         let varied = verdict(&[("sanitizers", false, &words)], "r1", "d1");
         assert!(!steady("r2", "d1").keeping_what_varied(&varied).green);
         assert!(steady("r2", "d2").keeping_what_varied(&varied).green);
+        // Not when its runs were only cut off, as a busy machine does too.
+        let words = format!(
+            "{TEST_VARIES_LEAD_IN}1 of 20 runs differed from the others. The first difference: \
+             most runs exited 0, one run timed out (timed out after 9s)"
+        );
+        let cut_off = verdict(&[("sanitizers", false, &words)], "r1", "d1");
+        assert!(steady("r1", "d1").keeping_what_varied(&cut_off).green);
         // An ordinary red is taken back by a green, as it always was.
         let red = verdict(
             &[("differential-driver", false, "outputs differ")],
