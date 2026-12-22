@@ -325,12 +325,10 @@ pub fn check(
     if !complete || now.driver.is_empty() || now.driver == UNREADABLE_DIGEST {
         return of(TestProgramState::None);
     }
-    let recorded = ledger.driver_validation_path(&unit.id).exists();
-    let generated = ledger.unit_dir(&unit.id).join("driver-attempts").exists();
-    if !recorded && !generated {
+    if !the_harness_wrote_it(ledger, &unit.id) {
         return of(TestProgramState::Ready);
     }
-    match why_not(ledger, unit, now, record, recorded, tool) {
+    match why_not(ledger, unit, now, record, tool) {
         None => Check {
             unmeasured: record.and_then(|r| Unmeasured::of(r, &unit.id, tool)),
             ..of(TestProgramState::Ready)
@@ -378,6 +376,33 @@ pub fn may_be_settled(ledger: &Ledger, unit: &Unit, check: &Check) -> bool {
         && says_nothing(ledger.driver_measure_path(&unit.id))
 }
 
+/// The harness wrote the test program of the piece `unit`: its record is
+/// there, or its tries are. Else a person did.
+pub fn the_harness_wrote_it(ledger: &Ledger, unit: &str) -> bool {
+    ledger.driver_validation_path(unit).exists()
+        || ledger.unit_dir(unit).join("driver-attempts").exists()
+}
+
+/// The piece `unit` has a test program the harness wrote, and the record of
+/// its check is gone: why nothing can go by it, and what to do. Without a
+/// record the file could be a person's own, so no command of the harness
+/// takes it over. `None` when the record is there, when a person wrote the
+/// test program, and when there is none.
+pub fn record_gone(ledger: &Ledger, unit: &str, tool: Option<&str>) -> Option<Leaning> {
+    let gone = the_harness_wrote_it(ledger, unit)
+        && !ledger.driver_validation_path(unit).exists()
+        && ledger.driver_path(unit).exists();
+    gone.then(|| Leaning {
+        why: "the record of its check is gone (driver-validation.json)".into(),
+        way_out: format!(
+            "put that file back (git), or take its driver.c away and run `{}`",
+            crate::runtime_view::command_line(&format!("gen-driver {unit}"), tool)
+        ),
+        not_passed_since: false,
+        of_other_inputs: true,
+    })
+}
+
 /// Why the recorded check of a generated test program does not count, `None`
 /// when it does.
 fn why_not(
@@ -385,7 +410,6 @@ fn why_not(
     unit: &Unit,
     now: &Now<'_, '_>,
     record: Option<&DriverValidation>,
-    recorded: bool,
     tool: Option<&str>,
 ) -> Option<Leaning> {
     let id = unit.id.as_str();
@@ -401,24 +425,13 @@ fn why_not(
     };
     let anew = || format!("`{}` asks for a new one", cmd("--promote"));
     let Some(record) = record else {
-        return if recorded {
+        return record_gone(ledger, id, tool).or_else(|| {
             of_other_inputs(
                 "the record of its check cannot be read".into(),
                 format!("`{}` makes it again", cmd("--measure-again")),
                 false,
             )
-        } else {
-            // Without a record the file could be a person's own: no command
-            // of the harness takes it over.
-            of_other_inputs(
-                "the record of its check is gone (driver-validation.json)".into(),
-                format!(
-                    "put that file back (git), or take its driver.c away and run `{}`",
-                    crate::runtime_view::command_line(&format!("gen-driver {id}"), tool)
-                ),
-                false,
-            )
-        };
+        });
     };
     // One that failed by other rules for the memory checker says nothing of
     // today's, whether the piece's Rust is in use or not.

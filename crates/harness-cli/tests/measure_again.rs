@@ -203,9 +203,22 @@ fn traces(t: &Path) -> Vec<String> {
 fn a_piece_without_a_recorded_test_program_is_refused_with_the_way_out() {
     let t = case("none");
     let target = t.to_str().unwrap();
-    // A test program with no record beside it counts as one written by hand:
-    // `gen-driver` would not replace it, so it is not what is offered.
-    std::fs::remove_file(t.join("migration/units/u-lib/driver-validation.json")).unwrap();
+    // One the harness wrote (its question and its answer are on file) whose
+    // record is gone is not called the person's own: put the record back.
+    let record = t.join("migration/units/u-lib/driver-validation.json");
+    std::fs::remove_file(&record).unwrap();
+    let gone = "`u-lib`'s test program: the record of its check is gone \
+                (driver-validation.json); put that file back (git), or take its driver.c away \
+                and run `harness gen-driver u-lib";
+    let r = measure_again(&t);
+    assert_ne!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(r.stderr.contains(gone), "{}", r.stderr);
+    let r = harness(&["gen-driver", "u-lib", "--target", target]);
+    assert_ne!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(r.stderr.contains(gone), "{}", r.stderr);
+    // With no try at it either, a person wrote it: `gen-driver` would not
+    // replace it, so it is not what is offered.
+    std::fs::remove_dir_all(t.join("migration/units/u-lib/driver-attempts")).unwrap();
     let r = measure_again(&t);
     assert_ne!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(

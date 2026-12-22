@@ -1364,8 +1364,9 @@ pub struct DriverValidation {
 }
 
 /// Where the test program of `unit` is, as the plan or the ledger names it,
-/// when a person wrote it: one the harness wrote has its record beside it.
-/// `None` for the harness's own, and when there is none.
+/// when a person wrote it: beside one the harness wrote is its record, or at
+/// least the tries at it ([`crate::test_program::record_gone`]). `None` for
+/// the harness's own, and when there is none.
 pub fn written_by_hand(ledger: &crate::ledger::Ledger, unit: &crate::Unit) -> Option<String> {
     let place = ledger.driver_path(&unit.id);
     let shown = |path: &Path| {
@@ -1374,7 +1375,7 @@ pub fn written_by_hand(ledger: &crate::ledger::Ledger, unit: &crate::Unit) -> Op
     };
     match unit.oracle_param_str("driver") {
         Some(configured) if ledger.root().join(configured) != place => Some(configured.to_string()),
-        _ => (place.exists() && !ledger.driver_validation_path(&unit.id).exists())
+        _ => (place.exists() && !crate::test_program::the_harness_wrote_it(ledger, &unit.id))
             .then(|| shown(&place)),
     }
 }

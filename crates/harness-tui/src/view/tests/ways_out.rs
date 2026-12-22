@@ -215,7 +215,8 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     assert_eq!(
         kept.text,
         "its Rust is kept, not judged yet: `i` says what stands in the way; once that is done, \
-         `harness migrate u-cache` in a terminal judges it, and asks no model"
+         `harness migrate u-cache --provider ollama-openai --model llama3.2-1b-32k` in a \
+         terminal judges it, and asks no model"
     );
     assert_eq!(kept.card.as_deref(), Some("the C alone prints otherwise"));
     // Judged since: the note is moved away, and no screen shows its reason.

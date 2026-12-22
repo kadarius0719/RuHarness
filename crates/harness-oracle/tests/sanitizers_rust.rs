@@ -407,7 +407,7 @@ fn not_judged(tag: &str, ffi_rs: &str, files: &[(&str, &str)]) -> String {
         write(&tmp.path().join(path), text);
     }
     match CAbiDifferential.verify(&target, &unit) {
-        Err(harness_core::Error::NotJudged { unit, words }) => {
+        Err(harness_core::Error::NotJudged { unit, words, .. }) => {
             assert_eq!(unit, "u-mem");
             words
         }

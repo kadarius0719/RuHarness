@@ -13,10 +13,11 @@
 //!   check);
 //! - when a check with the checker fails at judging, the C is asked before
 //!   the Rust is blamed ([`not_the_rust`]). When it is another piece's Rust
-//!   that makes it fail, that piece is looked for ([`who_alone`]): accepted
+//!   that makes it fail, that piece is looked for ([`look_for`]): accepted
 //!   Rust was held to the C in the plain build, and most of it never ran
 //!   under the checker by itself, so this may be the first sight of a fault
-//!   in it.
+//!   in it. What is said of a piece rests on runs that were made, and made
+//!   twice.
 
 use crate::confine::{Confinement, Extras};
 use crate::diff_lines;
@@ -162,6 +163,8 @@ pub(crate) struct Seen<'a> {
     pub check: &'a Check,
     /// How that run ended.
     pub checked: &'a End,
+    /// The checker reported a fault in memory in that run.
+    pub fault: bool,
     /// How the same test program ended without the checker.
     pub plain: &'a End,
     /// The `sanitizers-rust` check, when the piece's Rust ran there too.
@@ -174,6 +177,9 @@ pub(crate) struct Ran {
     pub check: Check,
     /// How it ended.
     pub end: End,
+    /// The checker reported a fault in memory in it
+    /// ([`crate::sanitizer_words::memory_fault`]).
+    pub fault: bool,
     /// The program.
     pub program: PathBuf,
 }
@@ -187,6 +193,8 @@ pub(crate) trait OtherPieces {
     /// with every piece as its C (`None`). `None` when that program does not
     /// link.
     fn run(&self, rust: Option<&str>) -> Result<Option<Ran>, Error>;
+    /// Run `program`, one that is built already, once more.
+    fn again(&self, program: &Path) -> Result<Ran, Error>;
 }
 
 /// Whose doing a failure with the memory checker on is, when it is not the
@@ -199,6 +207,42 @@ enum Whose {
     TestProgram,
     /// The test program fails there, which it did not when it was accepted.
     Changed,
+    /// The run with every piece as its C, which would tell, said nothing.
+    NotKnown(NotTried),
+}
+
+/// Why a program of the search says nothing of its pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum NotTried {
+    /// The time for new runs was up before it.
+    NoTime,
+    /// It was not needed: a piece found earlier in this run explains it.
+    Found,
+    /// It does not link.
+    NoLink,
+    /// It was stopped at the time limit, or could not be run to an end.
+    TimedOut,
+    /// It does not give the same result on every run.
+    Varied,
+}
+
+/// What a run of the search shows of what made it start.
+enum Shows {
+    /// It does not happen there.
+    Not,
+    /// It happens there; `true`: and the checker reported a fault in memory.
+    Same(bool),
+    /// Nothing can be told from it.
+    Nothing(NotTried),
+}
+
+/// A piece found by the search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    /// The piece.
+    piece: String,
+    /// The checker reported a fault in memory with its Rust alone.
+    fault: bool,
 }
 
 /// What was found out about the other pieces' Rust, one at a time.
@@ -206,50 +250,113 @@ enum Whose {
 struct Search {
     /// Every piece the failed run linked as Rust.
     linked: Vec<String>,
-    /// Those whose Rust alone makes it fail.
-    alone: Vec<String>,
-    /// How many could be tried.
-    tried: usize,
+    /// Those whose Rust alone makes it happen, each seen twice.
+    alone: Vec<Found>,
+    /// Why each of the others says nothing.
+    not_tried: Vec<NotTried>,
     /// What was seen is no failure: the test program prints something else.
     only_prints: bool,
+    /// The checker reported a fault in memory in the failed run itself.
+    fault: bool,
+    /// A program did not do the same when it was run once more: no piece is
+    /// named then.
+    unsteady: bool,
+    /// The piece named was found for another piece earlier in this run, and
+    /// tried first.
+    earlier: bool,
 }
 
-/// No new run is started after this long.
+/// No new run is started after this long; one that runs then goes on to its
+/// own time limit.
 const SEARCH_FOR: Duration = Duration::from_secs(120);
 
-/// The pieces among `others` whose Rust makes the test program fail
-/// (`fails`) with every other piece as its C: each is tried, in the plan's
-/// order, as long as `time` allows a new run to start.
-fn who_alone(
+/// The programs a search starts from.
+struct Start<'a> {
+    /// The one that failed, the pieces as they stand.
+    failed: &'a Path,
+    /// The one with every piece as its C, where it does not happen.
+    as_c: &'a Path,
+    /// The checker reported a fault in memory in the failed run.
+    fault: bool,
+    /// What is seen is a difference in what is printed.
+    only_prints: bool,
+    /// Pieces found earlier in this run: tried first, and the search ends
+    /// at one of them.
+    known: &'a [String],
+}
+
+/// The pieces among `others` whose Rust makes it happen (`shows`) with every
+/// other piece as its C: each is tried, in the plan's order, as long as
+/// `time` allows a new run to start. Whatever names a piece is run once more
+/// first, and so is the program with every piece as its C.
+fn look_for(
     others: &dyn OtherPieces,
+    start: &Start<'_>,
     time: Duration,
-    fails: &dyn Fn(&Ran) -> Result<bool, Error>,
+    shows: &dyn Fn(&Ran) -> Result<Shows, Error>,
 ) -> Result<Search, Error> {
     let linked = others.as_rust();
     let mut found = Search {
         linked: linked.clone(),
+        only_prints: start.only_prints,
+        fault: start.fault,
         ..Search::default()
     };
+    let clock = Instant::now();
     // The only one is the one: that run was made already.
-    if linked.len() == 1 {
-        return Ok(Search {
-            tried: 1,
-            alone: linked,
-            ..found
-        });
-    }
-    let start = Instant::now();
-    for piece in linked {
-        if start.elapsed() >= time {
-            break;
-        }
-        if let Some(run) = others.run(Some(&piece))? {
-            found.tried += 1;
-            if fails(&run)? {
-                found.alone.push(piece);
+    if linked.len() > 1 {
+        let (known, rest): (Vec<_>, Vec<_>) =
+            (linked.iter()).partition(|piece| start.known.contains(piece));
+        let all: Vec<&String> = known.into_iter().chain(rest).collect();
+        for (at, piece) in all.iter().enumerate() {
+            if clock.elapsed() >= time {
+                let left = all.len() - at;
+                found.not_tried.extend(vec![NotTried::NoTime; left]);
+                break;
+            }
+            let Some(run) = others.run(Some(piece))? else {
+                found.not_tried.push(NotTried::NoLink);
+                continue;
+            };
+            match shows(&run)? {
+                Shows::Not => {}
+                Shows::Nothing(why) => found.not_tried.push(why),
+                Shows::Same(fault) => {
+                    let Shows::Same(again) = shows(&others.again(&run.program)?)? else {
+                        found.unsteady = true;
+                        break;
+                    };
+                    found.alone.push(Found {
+                        piece: piece.to_string(),
+                        fault: fault || again,
+                    });
+                    if start.known.contains(piece) {
+                        found.earlier = true;
+                        let left = all.len() - at - 1;
+                        found.not_tried.extend(vec![NotTried::Found; left]);
+                        break;
+                    }
+                }
             }
         }
     }
+    // What is said of the pieces together rests on the failed run itself.
+    if found.alone.is_empty() && !found.unsteady {
+        match shows(&others.again(start.failed)?)? {
+            Shows::Same(fault) => found.fault |= fault,
+            _ => found.unsteady = true,
+        }
+    }
+    found.unsteady = found.unsteady || !matches!(shows(&others.again(start.as_c)?)?, Shows::Not);
+    if found.unsteady {
+        found.alone.clear();
+    } else if let [one] = linked.as_slice() {
+        found.alone.push(Found {
+            piece: one.clone(),
+            fault: found.fault,
+        });
+    }
+    found.not_tried.sort();
     Ok(found)
 }
 
@@ -257,7 +364,8 @@ fn who_alone(
 /// Rust of this piece, already fails or prints otherwise there. `None` when
 /// it does not, and the Rust is what the failure is about. Else the refusal
 /// that says whose doing it is and what to do; it asks no model, and is no
-/// verdict.
+/// verdict. `known`: the pieces such refusals named earlier in this run.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn not_the_rust(
     target: &TargetContext,
     facts: &Facts,
@@ -265,6 +373,7 @@ pub(crate) fn not_the_rust(
     seen: &Seen<'_>,
     builds: &Builds<'_>,
     others: &dyn OtherPieces,
+    known: &[String],
 ) -> Result<Option<Error>, Error> {
     // A test program that does not give one result has words of its own.
     if says_test_varies(&seen.check.detail) {
@@ -279,37 +388,67 @@ pub(crate) fn not_the_rust(
         seen.check.detail.clone()
     };
     // Whether a run does what was seen: it fails, or, when what was seen is
-    // a difference, prints otherwise than the plain build.
-    let fails = |ran: &Ran| -> Result<bool, Error> {
-        if !ran.check.passed || !seen.check.passed {
-            return Ok(!ran.check.passed);
+    // a difference, prints otherwise than the plain build. One stopped at
+    // the time limit, which may only be slow, and one that varies say
+    // nothing, unless a time-out is what was seen.
+    let shows = |ran: &Ran| -> Result<Shows, Error> {
+        if ran.check.passed {
+            if !seen.check.passed {
+                return Ok(Shows::Not);
+            }
+            let builds = Builds {
+                checked: &ran.program,
+                ..*builds
+            };
+            return Ok(match differs(&builds, seen.plain, &ran.end)? {
+                Differs::So(_) => Shows::Same(false),
+                Differs::Not | Differs::InSignals => Shows::Not,
+            });
         }
-        let builds = Builds {
-            checked: &ran.program,
-            ..*builds
-        };
-        Ok(matches!(
-            differs(&builds, seen.plain, &ran.end)?,
-            Differs::So(_)
-        ))
+        if says_test_varies(&ran.check.detail) {
+            return Ok(Shows::Nothing(NotTried::Varied));
+        }
+        Ok(match &ran.end {
+            end @ (End::TimedOut | End::Failed) if end != seen.checked => {
+                Shows::Nothing(NotTried::TimedOut)
+            }
+            _ => Shows::Same(ran.fault),
+        })
     };
-    // Does it go away with every other piece's Rust?
-    let goes_away = !others.as_rust().is_empty()
-        && match others.run(None)? {
-            Some(run) => !fails(&run)?,
-            None => false,
-        };
-    let whose = match (goes_away, seen.check.passed) {
-        (true, only_prints) => Whose::OtherRust(Search {
-            only_prints,
-            ..who_alone(others, SEARCH_FOR, &fails)?
-        }),
-        (false, true) => Whose::TestProgram,
-        (false, false) => Whose::Changed,
+    let the_c_alone = match seen.check.passed {
+        true => Whose::TestProgram,
+        false => Whose::Changed,
+    };
+    // Does it go away with every other piece as its C?
+    let whose = if others.as_rust().is_empty() {
+        the_c_alone
+    } else {
+        match others.run(None)? {
+            None => Whose::NotKnown(NotTried::NoLink),
+            Some(run) => match shows(&run)? {
+                Shows::Same(_) => the_c_alone,
+                Shows::Nothing(why) => Whose::NotKnown(why),
+                Shows::Not => {
+                    let start = Start {
+                        failed: builds.checked,
+                        as_c: &run.program,
+                        fault: seen.fault,
+                        only_prints: seen.check.passed,
+                        known,
+                    };
+                    Whose::OtherRust(look_for(others, &start, SEARCH_FOR, &shows)?)
+                }
+            },
+        }
+    };
+    let pieces = match &whose {
+        Whose::OtherRust(found) => found.alone.iter().map(|f| f.piece.clone()).collect(),
+        _ => Vec::new(),
     };
     Ok(Some(Error::NotJudged {
         unit: unit.id.clone(),
         words: words(target, facts, unit, &whose, &what, seen.with_the_rust)?,
+        pieces,
     }))
 }
 
@@ -327,10 +466,11 @@ fn against_the_rust(check: Option<&Check>) -> Option<&str> {
 struct TheC {
     /// Where the C of these pieces names the checker.
     places: Option<String>,
-    /// The switches given already, when any is and none is offered beside
-    /// them.
+    /// The switches given already, when the C seems to offer some and every
+    /// one of them is given.
     given: Option<String>,
-    /// The line of `harness.toml` that gives the switch it seems to offer.
+    /// How to give those it seems to offer that are not given yet, with the
+    /// lines of C they stand on.
     setting: Option<String>,
     /// What stands around the checker's lines, when no switch is offered.
     around: Option<String>,
@@ -361,12 +501,16 @@ fn words(
     }
     .filter(|n| !n.another_only);
     let switches = Switches::of(&target.config).map_err(Error::InvalidPlan)?;
-    let setting = notice.as_ref().and_then(|n| n.setting_line(&switches));
+    let setting = notice
+        .as_ref()
+        .and_then(|n| n.how_to_give(target, &switches));
     let the_c = TheC {
         places: notice.as_ref().map(memory_checker::Notice::places_words),
-        given: (setting.is_none() && !switches.is_empty()).then(|| switches.words()),
+        given: (notice.as_ref())
+            .filter(|n| n.all_given(&switches))
+            .map(|_| switches.words()),
         around: (notice.as_ref())
-            .filter(|_| setting.is_none())
+            .filter(|n| n.offered.is_empty())
             .and_then(memory_checker::Notice::around_words),
         setting,
     };
@@ -384,15 +528,15 @@ fn words(
             &the_c,
             &command,
         )?),
-        Whose::TestProgram | Whose::Changed => {
-            said.push_str(&test_program_words(target, unit, whose, what, &command));
-            if let Some(line) = &the_c.setting {
+        Whose::TestProgram | Whose::Changed | Whose::NotKnown(_) => {
+            said.push_str(&match whose {
+                Whose::NotKnown(why) => not_known_words(unit, *why, what, &command),
+                _ => test_program_words(target, unit, whose, what, &command),
+            });
+            if let Some(how) = &the_c.setting {
                 said.push_str(&format!(
                     " Or, when the C is what does something else there: it seems to offer a switch \
-                     against that. Have {line} under [oracle] in {} (`{}` says where it was read, \
-                     and what it may cost).",
-                    memory_checker::config_rel(target),
-                    command("plan")
+                     against that: {how}."
                 ));
             } else if let Some(around) = &the_c.around {
                 said.push_str(&format!(
@@ -412,6 +556,28 @@ fn words(
     Ok(said)
 }
 
+/// The words when the run with every piece as its C said nothing: whose doing
+/// it is stays open, and nobody is named.
+fn not_known_words(
+    unit: &Unit,
+    why: NotTried,
+    what: &str,
+    command: &dyn Fn(&str) -> String,
+) -> String {
+    let why = match why {
+        NotTried::NoLink => "it could not be built that way",
+        NotTried::Varied => "built that way it does not give the same result on every run",
+        _ => "built that way it was stopped at the time limit",
+    };
+    format!(
+        "With the memory checker on, and this piece still C, its test program does this already: \
+         {what}\nWhether it also does with every other piece as its C is not known: {why}. So \
+         nobody can say whose doing it is. `{}` runs the test program with every piece as its C \
+         and says what it finds.",
+        command(&format!("gen-driver {} --measure-again", unit.id))
+    )
+}
+
 /// Whose test program must change, and how: one the harness wrote is
 /// measured again, one written by hand is the person's to edit.
 fn test_program_words(
@@ -424,6 +590,10 @@ fn test_program_words(
     let ledger = harness_core::ledger::Ledger::of(target);
     let by_hand = harness_core::driver::written_by_hand(&ledger, unit);
     let measure = command(&format!("gen-driver {} --measure-again", unit.id));
+    // One the harness wrote whose record is gone cannot be measured before
+    // that is put right.
+    let gone = harness_core::test_program::record_gone(&ledger, &unit.id, target.tool.as_deref());
+    let first = gone.map_or_else(String::new, |l| format!(" But first: {}.", l.words()));
     let edit = |path: &str| {
         format!(
             "It was written by hand ({}), so it is yours to edit: take out what it prints that \
@@ -435,7 +605,7 @@ fn test_program_words(
         (Whose::Changed, None) => format!(
             "With the memory checker on, its test program fails with every piece as C, so with no \
              Rust at all: {what}\nIt did not when it was accepted: something changed since, or it \
-             does not happen on every run. Run `{measure}`."
+             does not happen on every run. Run `{measure}`.{first}"
         ),
         (Whose::Changed, Some(path)) => format!(
             "With the memory checker on, its test program fails with every piece as C, so with no \
@@ -450,7 +620,8 @@ fn test_program_words(
              what must change{}",
             match by_hand {
                 None => format!(
-                    ": run `{measure}`, which measures it by this rule and says what to do next."
+                    ": run `{measure}`, which measures it by this rule and says what to do \
+                     next.{first}"
                 ),
                 Some(path) => format!(". {}.", edit(&path)),
             }
@@ -463,8 +634,51 @@ fn all_of(names: &[String]) -> String {
     memory_checker::some_of(names, names.len())
 }
 
+/// How many pieces were tried, and each reason why one was not, with how
+/// many: " 1 of the 4 pieces linked as Rust was tried; 2 were not (…), 1 was
+/// not (…)."; empty when all were.
+fn not_tried_words(found: &Search) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for why in [
+        NotTried::NoTime,
+        NotTried::Found,
+        NotTried::NoLink,
+        NotTried::TimedOut,
+        NotTried::Varied,
+    ] {
+        let n = found.not_tried.iter().filter(|w| **w == why).count();
+        let words = match why {
+            NotTried::NoTime => format!(
+                "no new try is started after {} seconds",
+                SEARCH_FOR.as_secs()
+            ),
+            NotTried::Found => "one was found earlier in this run".into(),
+            NotTried::NoLink => "the program does not link".into(),
+            NotTried::TimedOut => "the program was stopped at its time limit, which says \
+                                   nothing"
+                .into(),
+            NotTried::Varied => "the program does not give the same result on every run".into(),
+        };
+        if n > 0 {
+            let were = if n == 1 { "was" } else { "were" };
+            parts.push(format!("{n} {were} not ({words})"));
+        }
+    }
+    let tried = found.linked.len() - found.not_tried.len();
+    match parts.is_empty() {
+        true => String::new(),
+        false => format!(
+            " {tried} of the {} pieces linked as Rust {} tried; {}.",
+            found.linked.len(),
+            if tried == 1 { "was" } else { "were" },
+            parts.join(", ")
+        ),
+    }
+}
+
 /// The words when the Rust of other pieces makes the test program fail: which
-/// pieces, what may be behind it as far as it is known, and what helps.
+/// pieces, what may be behind it as far as the runs showed it, and what
+/// helps.
 fn other_rust_words(
     target: &TargetContext,
     facts: &Facts,
@@ -480,34 +694,43 @@ fn other_rust_words(
     };
     let mut said = format!(
         "With the memory checker on, and this piece still C, its test program {does} already: \
-         {what}\nWith every other piece as its C too it does not, so the Rust of another piece \
-         has a part in it. "
+         {what}\n"
     );
-    let not_tried = found.linked.len() - found.tried;
-    let left = match not_tried {
-        0 => String::new(),
-        n => format!(
-            " {} of the {} pieces linked as Rust {} tried, and {n} not (no new try is started \
-             after {} seconds, nor one of a program that does not link).",
-            found.tried,
-            found.linked.len(),
-            if found.tried == 1 { "was" } else { "were" },
-            SEARCH_FOR.as_secs()
-        ),
+    if found.unsteady {
+        said.push_str(
+            "It does not happen on every run: run once more, the programs did not do the same, \
+             so no piece is named. Judge it again; if it comes back each time, the pieces are \
+             tried again.",
+        );
+        return Ok(said);
+    }
+    said.push_str(
+        "With every other piece as its C too it does not, so the Rust of another piece has a \
+         part in it. ",
+    );
+    let left = not_tried_words(found);
+    let alone: Vec<String> = found.alone.iter().map(|f| f.piece.clone()).collect();
+    let fault = match found.alone.is_empty() {
+        true => found.fault,
+        false => found.alone.iter().all(|f| f.fault),
     };
-    let (whose_rust, more_than_one) = match found.alone.as_slice() {
+    let (whose_rust, more_than_one) = match alone.as_slice() {
         [one] if found.linked.len() == 1 => {
             said.push_str(&format!("The only one linked as Rust is {one}."));
             (format!("{one}'s Rust"), false)
         }
         [one] => {
             said.push_str(&format!(
-                "It is {one}: with its Rust alone, and every other piece as its C, the test \
-                 program {does}.{left}"
+                "It is {one}{}: with its Rust alone, and every other piece as its C, the test \
+                 program {does}.{left}",
+                match found.earlier {
+                    true => ", which was found earlier in this run too",
+                    false => "",
+                }
             ));
             (format!("{one}'s Rust"), false)
         }
-        [] if not_tried == 0 => {
+        [] if found.not_tried.is_empty() => {
             said.push_str(&format!(
                 "None of them does it alone, so it takes several together. Linked as Rust \
                  were {}.",
@@ -533,28 +756,48 @@ fn other_rust_words(
         }
     };
     let config = memory_checker::config_rel(target);
+    // A fault in memory is spoken of only where the checker reported one.
     let wrong = "does something wrong with memory, which only the checker shows";
+    let or_the_c = "or the C uses more of a block than that Rust gave it; the lines above say \
+                    which function did it";
+    let (its_rust, not_known) = match fault {
+        true => (format!("{whose_rust} {wrong}"), String::new()),
+        false => (
+            format!("{whose_rust} does something else than its C there"),
+            format!(
+                "\nThe checker reported no fault in memory there: with {whose_rust} the test \
+                 program {}, and the cause is not known.",
+                match found.only_prints {
+                    true => "prints something else",
+                    false => "ends otherwise",
+                }
+            ),
+        ),
+    };
     let both = |places: &str| {
         format!(
-            "\nTwo things can be behind it. The C names the checker ({places}), so it may do \
-             something else when it is built with it, which no Rust can know of; or {whose_rust} \
-             {wrong}."
+            "{not_known}\nTwo things can be behind it. The C names the checker ({places}), so it \
+             may do something else when it is built with it, which no Rust can know of; or \
+             {its_rust}."
         )
     };
     match (&the_c.places, &the_c.given, &the_c.setting) {
-        (None, ..) => said.push_str(&format!(
-            "\nNo C in that run names the checker, so {whose_rust} probably {wrong}."
+        (None, ..) if fault => said.push_str(&format!(
+            "\nNo C in that run names the checker, so {whose_rust} probably {wrong}, {or_the_c}."
+        )),
+        (None, ..) => said.push_str(&format!("{not_known} No C in that run names the checker.")),
+        (_, Some(given), _) if fault => said.push_str(&format!(
+            "\nThe builds with the memory checker are given {given} already, and the C seems to \
+             offer no other switch, so {whose_rust} probably {wrong}, {or_the_c}."
         )),
         (_, Some(given), _) => said.push_str(&format!(
-            "\nThe builds with the memory checker are given {given} already, so {whose_rust} \
-             probably {wrong}."
+            "{not_known} The builds with the memory checker are given {given} already, and the C \
+             seems to offer no other switch."
         )),
-        (Some(places), None, Some(line)) => said.push_str(&format!(
-            "{} The C seems to offer a switch against the first: have {line} under [oracle] in \
-             {config} (`{}` says where it was read, and what it may cost). If the same is said \
-             with it, it is the Rust.",
-            both(places),
-            command("plan")
+        (Some(places), None, Some(how)) => said.push_str(&format!(
+            "{} The C seems to offer a switch against the first: {how}. If the same is said with \
+             it, the first is not what is behind it.",
+            both(places)
         )),
         (Some(places), None, None) => said.push_str(&format!(
             "{} {} A switch you know of goes under [oracle] in {config} as {} = [\"NAME\"].",
@@ -575,7 +818,7 @@ fn other_rust_words(
              reach the fault.",
             command("verify <piece>")
         ));
-    } else if let [one] = found.alone.as_slice() {
+    } else if let [one] = alone.as_slice() {
         said.push_str(&format!(
             "\n`{}` checks it by itself, and may pass: its own test program may not reach the \
              fault.",
@@ -583,9 +826,13 @@ fn other_rust_words(
         ));
         if let Some(ask) = plan.and_then(|p| p.unit(one).ok()).and_then(|u| {
             let attempt = made_by(target, facts, u)?;
-            Some(command(&format!(
-                "migrate {one} --from {attempt} --steer \"<what was seen>\" --promote"
-            )))
+            Some(format!(
+                "{} {}",
+                command(&format!(
+                    "migrate {one} --from {attempt} --steer \"<what was seen>\" --promote"
+                )),
+                harness_core::runtime_view::MODEL_FLAGS
+            ))
         }) {
             said.push_str(&format!(
                 " `{ask}` asks a model for another Rust of it, told in your words what was seen \
@@ -613,13 +860,44 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// Pieces linked as Rust, those whose Rust alone fails, and those whose
-    /// program does not link; what was run is written down.
+    /// Pieces linked as Rust, and what each one's program does, run by run
+    /// (the last goes on): `f` fails with a fault in memory reported, `x`
+    /// fails without, `.` ends well, `t` is stopped at the time limit, `v`
+    /// varies; one with no letter does not link. `failed` and `as_c` are the
+    /// programs the search starts from. What was run is written down.
     struct Pieces {
         linked: Vec<String>,
-        failing: Vec<&'static str>,
-        no_link: Vec<&'static str>,
+        does: std::collections::BTreeMap<&'static str, &'static str>,
         ran: RefCell<Vec<String>>,
+    }
+
+    impl Pieces {
+        fn ran(&self, name: &str) -> Option<Ran> {
+            let does = self.does.get(name).copied().unwrap_or(".");
+            let before = self.ran.borrow().iter().filter(|r| *r == name).count();
+            let last = does.len().checked_sub(1)?;
+            let does = does.as_bytes()[before.min(last)];
+            self.ran.borrow_mut().push(name.to_string());
+            Some(Ran {
+                check: Check {
+                    name: "sanitizers".into(),
+                    passed: does == b'.',
+                    detail: match does {
+                        b'v' => format!("{}x", harness_core::verdict::TEST_VARIES_LEAD_IN),
+                        _ => String::new(),
+                    },
+                },
+                end: match does {
+                    b't' => End::TimedOut,
+                    _ => End::Exited {
+                        code: Some(1),
+                        stdout_len: 0,
+                    },
+                },
+                fault: does == b'f',
+                program: PathBuf::from(name),
+            })
+        }
     }
 
     impl OtherPieces for Pieces {
@@ -627,60 +905,132 @@ mod tests {
             self.linked.clone()
         }
         fn run(&self, rust: Option<&str>) -> Result<Option<Ran>, Error> {
-            let name = rust.expect("one piece").to_string();
-            self.ran.borrow_mut().push(name.clone());
-            let passed = !self.failing.contains(&name.as_str());
-            Ok((!self.no_link.contains(&name.as_str())).then(|| Ran {
-                check: Check {
-                    name: "sanitizers".into(),
-                    passed,
-                    detail: String::new(),
-                },
-                end: End::Failed,
-                program: PathBuf::new(),
-            }))
+            Ok(self.ran(rust.expect("one piece")))
+        }
+        fn again(&self, program: &Path) -> Result<Ran, Error> {
+            Ok(self.ran(&program.display().to_string()).expect("built"))
         }
     }
 
-    fn pieces(linked: &[&str], failing: &[&'static str]) -> Pieces {
+    fn pieces(linked: &[&str], does: &[(&'static str, &'static str)]) -> Pieces {
         Pieces {
             linked: linked.iter().map(|s| s.to_string()).collect(),
-            failing: failing.to_vec(),
-            no_link: Vec::new(),
+            does: does.iter().copied().chain([("failed", "f")]).collect(),
             ran: RefCell::default(),
         }
     }
 
-    fn search(pieces: &Pieces, time: Duration) -> Search {
-        who_alone(pieces, time, &|ran| Ok(!ran.check.passed)).expect("search")
+    fn search(pieces: &Pieces, time: Duration, known: &[&str]) -> Search {
+        let known: Vec<String> = known.iter().map(|s| s.to_string()).collect();
+        let start = Start {
+            failed: Path::new("failed"),
+            as_c: Path::new("as_c"),
+            fault: false,
+            only_prints: false,
+            known: &known,
+        };
+        look_for(pieces, &start, time, &|ran| {
+            Ok(match (ran.check.passed, &ran.end) {
+                (true, _) => Shows::Not,
+                _ if says_test_varies(&ran.check.detail) => Shows::Nothing(NotTried::Varied),
+                (_, End::TimedOut) => Shows::Nothing(NotTried::TimedOut),
+                _ => Shows::Same(ran.fault),
+            })
+        })
+        .expect("search")
+    }
+
+    fn found(piece: &str, fault: bool) -> Found {
+        Found {
+            piece: piece.into(),
+            fault,
+        }
     }
 
     #[test]
     fn each_piece_is_tried_alone_in_the_plans_order_until_the_time_is_up() {
-        let all = pieces(&["u-a", "u-b", "u-c"], &["u-b", "u-c"]);
-        let found = search(&all, SEARCH_FOR);
+        let all = pieces(&["u-a", "u-b", "u-c"], &[("u-b", "f"), ("u-c", "x")]);
+        let got = search(&all, SEARCH_FOR, &[]);
+        assert_eq!(got.alone, [found("u-b", true), found("u-c", false)]);
+        assert!(got.not_tried.is_empty() && !got.unsteady);
+        // Each found one is run twice, and so is the program with the C.
         assert_eq!(
-            (found.alone, found.tried),
-            (vec!["u-b".into(), "u-c".into()], 3)
+            *all.ran.borrow(),
+            ["u-a", "u-b", "u-b", "u-c", "u-c", "as_c"]
         );
-        assert_eq!(*all.ran.borrow(), ["u-a", "u-b", "u-c"]);
 
         // No time: nothing is started, and it is said how many were not.
-        let late = pieces(&["u-a", "u-b", "u-c"], &["u-b"]);
-        let found = search(&late, Duration::ZERO);
-        assert_eq!((found.alone.len(), found.tried), (0, 0));
-        assert!(late.ran.borrow().is_empty());
+        let late = pieces(&["u-a", "u-b", "u-c"], &[("u-b", "f")]);
+        let got = search(&late, Duration::ZERO, &[]);
+        assert_eq!(got.alone, []);
+        assert_eq!(got.not_tried, [NotTried::NoTime; 3]);
+        assert_eq!(*late.ran.borrow(), ["failed", "as_c"]);
 
-        // The only one is it, with no further run.
-        let one = pieces(&["u-a"], &["u-a"]);
-        assert_eq!(search(&one, Duration::ZERO).alone, ["u-a"]);
-        assert!(one.ran.borrow().is_empty());
+        // The only one is it: the program that failed is run once more.
+        let one = pieces(&["u-a"], &[]);
+        assert_eq!(
+            search(&one, Duration::ZERO, &[]).alone,
+            [found("u-a", true)]
+        );
+        assert_eq!(*one.ran.borrow(), ["failed", "as_c"]);
 
         // A program that does not link says nothing of its piece.
-        let mut odd = pieces(&["u-a", "u-b"], &["u-a"]);
-        odd.no_link = vec!["u-a"];
-        let found = search(&odd, SEARCH_FOR);
-        assert_eq!((found.alone.len(), found.tried), (0, 1));
+        let odd = pieces(&["u-a", "u-b"], &[("u-a", "")]);
+        let got = search(&odd, SEARCH_FOR, &[]);
+        assert_eq!(
+            (got.alone.len(), got.not_tried),
+            (0, vec![NotTried::NoLink])
+        );
+    }
+
+    /// One stopped at the time limit may only be slow, and one that varies
+    /// says nothing: neither is held against a piece.
+    #[test]
+    fn a_time_out_and_a_varying_run_count_as_not_tried() {
+        let odd = pieces(&["u-a", "u-b", "u-c"], &[("u-a", "t"), ("u-c", "v")]);
+        let got = search(&odd, SEARCH_FOR, &[]);
+        assert_eq!(got.alone, []);
+        assert_eq!(got.not_tried, [NotTried::TimedOut, NotTried::Varied]);
+    }
+
+    /// Whatever names a piece has to repeat: the piece's own program, the
+    /// one that failed, and the one with every piece as its C.
+    #[test]
+    fn what_does_not_repeat_names_no_piece() {
+        for does in [
+            &[("u-b", "f.")][..],
+            &[("u-b", "ft")],
+            &[("failed", ".")],
+            &[("u-b", "f"), ("as_c", "f")],
+            &[("as_c", "t")],
+        ] {
+            let mut all = pieces(&["u-a", "u-b"], &[]);
+            all.does.extend(does.iter().copied());
+            let got = search(&all, SEARCH_FOR, &[]);
+            assert!(got.unsteady && got.alone.is_empty(), "{does:?}: {got:?}");
+        }
+        let one = pieces(&["u-a"], &[]);
+        let mut one = one;
+        one.does.insert("failed", ".");
+        let got = search(&one, SEARCH_FOR, &[]);
+        assert!(got.unsteady && got.alone.is_empty(), "{got:?}");
+    }
+
+    /// A piece found earlier in the run is tried first, and the search ends
+    /// at it; when it is not the one here, every other is tried.
+    #[test]
+    fn a_piece_found_earlier_in_the_run_is_tried_first() {
+        let all = pieces(&["u-a", "u-b", "u-c"], &[("u-c", "f")]);
+        let got = search(&all, SEARCH_FOR, &["u-c", "u-z"]);
+        assert_eq!(got.alone, [found("u-c", true)]);
+        assert!(got.earlier);
+        assert_eq!(got.not_tried, [NotTried::Found; 2]);
+        assert_eq!(*all.ran.borrow(), ["u-c", "u-c", "as_c"]);
+
+        let all = pieces(&["u-a", "u-b", "u-c"], &[("u-b", "f")]);
+        let got = search(&all, SEARCH_FOR, &["u-c"]);
+        assert_eq!(got.alone, [found("u-b", true)]);
+        assert!(!got.earlier && got.not_tried.is_empty());
     }
 
     /// How many were tried and how many not is said beside what was found.
@@ -697,43 +1047,100 @@ mod tests {
             setting: None,
             around: None,
         };
-        let words = |alone: &[&str], tried: usize| {
-            let found = Search {
-                linked: ["u-a", "u-b", "u-c"].map(String::from).into(),
-                alone: alone.iter().map(|s| s.to_string()).collect(),
-                tried,
-                only_prints: false,
-            };
+        let words_of = |found: &Search, the_c: &TheC| {
             let command = |c: &str| format!("harness {c}");
             other_rust_words(
                 &target,
                 &Facts::default(),
                 None,
-                &found,
+                found,
                 "x",
-                &the_c,
+                the_c,
                 &command,
             )
             .expect("words")
+        };
+        let words = |alone: &[&str], tried: usize| {
+            let found = Search {
+                linked: ["u-a", "u-b", "u-c"].map(String::from).into(),
+                alone: alone.iter().map(|s| found(s, true)).collect(),
+                not_tried: vec![NotTried::NoTime; 3 - tried],
+                fault: true,
+                ..Search::default()
+            };
+            words_of(&found, &the_c)
         };
         let none = words(&[], 2);
         assert!(
             none.contains(
                 "None of those tried does it alone. 2 of the 3 pieces linked as Rust were \
-                 tried, and 1 not (no new try is started after 120 seconds, nor one of a program \
-                 that does not link). It is one that was not tried, or several together. Linked as Rust were u-a, u-b and u-c."
+                 tried; 1 was not (no new try is started after 120 seconds). It is one that was \
+                 not tried, or several together. Linked as Rust were u-a, u-b and u-c."
             ),
             "{none}"
         );
         let one = words(&["u-b"], 2);
         assert!(
-            one.contains("It is u-b: ") && one.contains("2 of the 3 pieces"),
+            one.contains("It is u-b: ")
+                && one.contains("2 of the 3 pieces linked as Rust were tried"),
             "{one}"
         );
         let two = words(&["u-b", "u-c"], 3);
         assert!(
             two.contains("Each of u-b and u-c does it alone") && !two.contains("tried"),
             "{two}"
+        );
+
+        // What is said of the cause needs the checker's own report of a
+        // fault in memory, and "probably" needs that the C explains nothing.
+        let one = |fault: bool| Search {
+            linked: vec!["u-a".into()],
+            alone: vec![found("u-a", fault)],
+            fault,
+            ..Search::default()
+        };
+        let probably = "u-a's Rust probably does something wrong with memory, which only the \
+                        checker shows, or the C uses more of a block than that Rust gave it; the \
+                        lines above say which function did it.";
+        let says = words_of(&one(true), &the_c);
+        assert!(
+            says.contains(&format!(
+                "No C in that run names the checker, so {probably}"
+            )),
+            "{says}"
+        );
+        let says = words_of(&one(false), &the_c);
+        assert!(
+            says.contains(
+                "The checker reported no fault in memory there: with u-a's Rust the test program \
+                 ends otherwise, and the cause is not known. No C in that run names the checker."
+            ) && !says.contains("probably")
+                && !says.contains("wrong with memory"),
+            "{says}"
+        );
+        let given = TheC {
+            places: Some("a.h line 1".into()),
+            given: Some("NO_MARKS".into()),
+            ..the_c
+        };
+        let says = words_of(&one(true), &given);
+        assert!(
+            says.contains(&format!(
+                "are given NO_MARKS already, and the C seems to offer no other switch, so \
+                 {probably}"
+            )),
+            "{says}"
+        );
+        assert!(!words_of(&one(false), &given).contains("probably"));
+        let unsteady = Search {
+            unsteady: true,
+            alone: Vec::new(),
+            ..one(true)
+        };
+        let says = words_of(&unsteady, &given);
+        assert!(
+            says.contains("It does not happen on every run") && !says.contains("u-a"),
+            "{says}"
         );
     }
 }

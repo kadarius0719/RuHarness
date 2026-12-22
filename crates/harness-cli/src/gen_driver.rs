@@ -172,6 +172,11 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     }
     let validation_path = ledger.driver_validation_path(&unit_id);
     if dest.exists() && !validation_path.exists() {
+        if let Some(gone) =
+            harness_core::test_program::record_gone(&ledger, &unit_id, ctx.tool.as_deref())
+        {
+            bail!("`{unit_id}`'s test program: {}", gone.words());
+        }
         bail!(
             "unit `{unit_id}` has a driver with no driver-validation.json — a human-written \
              driver, which gen-driver never replaces"
@@ -634,6 +639,11 @@ impl Piece {
             && self.ledger.driver_validation_path(unit_id).exists()
         {
             return Ok(());
+        }
+        if let Some(gone) =
+            harness_core::test_program::record_gone(&self.ledger, unit_id, self.ctx.tool.as_deref())
+        {
+            bail!("`{unit_id}`'s test program: {}", gone.words());
         }
         // One a person wrote: `gen-driver` never replaces it, so it is no
         // way out.

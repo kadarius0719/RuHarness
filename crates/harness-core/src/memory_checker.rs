@@ -246,27 +246,32 @@ pub struct Place {
     pub line: u32,
 }
 
-/// What the C offers to stay the same program under the checker, as far as
-/// its `#if` lines show.
+/// A name an `#if` line asks not to be defined, with that line. On the
+/// checker's own line it is what the C seems to offer to stay the same
+/// program under the checker; on a line around it, it may be such a switch,
+/// and it may be something else, such as the name of a platform (`WIN32`),
+/// as a second name on the checker's own line may be too. So the line is
+/// always shown with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Offered {
-    /// The name.
-    pub name: String,
-    /// The first line that asks for it.
-    pub at: Place,
-}
-
-/// A name an `#if` around the checker's lines asks not to be defined, while
-/// the checker's own `#if` line offers none: it may be a switch, and it may
-/// be something else, such as the name of a platform (`WIN32`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Around {
+pub struct Asked {
     /// The name.
     pub name: String,
     /// The first line that asks for it.
     pub at: Place,
     /// That line, as the C has it, safe to show.
     pub text: String,
+}
+
+impl Asked {
+    /// "`#if A && !defined(B)` (src/a.h line 8)".
+    fn shown(&self) -> String {
+        format!(
+            "`{}` ({} line {})",
+            self.text,
+            crate::text::safe_line(&self.at.file),
+            self.at.line
+        )
+    }
 }
 
 /// C that names the memory checker's interface.
@@ -283,9 +288,9 @@ pub struct Notice {
     pub seems_to_do: bool,
     /// The switches it seems to offer, on the very `#if` lines that ask for
     /// the checker.
-    pub offered: Vec<Offered>,
+    pub offered: Vec<Asked>,
     /// When it offers none there: the names the lines around ask for.
-    pub around: Vec<Around>,
+    pub around: Vec<Asked>,
     /// Every line is about a checker the judge does not build with.
     pub another_only: bool,
 }
@@ -548,9 +553,9 @@ fn offered(
     reads: &BTreeMap<String, Read>,
     own: &BTreeMap<String, Of>,
     given: &dyn Fn(&str) -> bool,
-) -> (Vec<Offered>, Vec<Around>) {
+) -> (Vec<Asked>, Vec<Asked>) {
     let of = |on_the_line: bool| {
-        let mut found: BTreeMap<&str, Around> = BTreeMap::new();
+        let mut found: BTreeMap<&str, Asked> = BTreeMap::new();
         for (file, read) in reads {
             for guard in &read.guards {
                 let name = guard.name.as_str();
@@ -563,7 +568,7 @@ fn offered(
                 {
                     continue;
                 }
-                found.entry(name).or_insert(Around {
+                found.entry(name).or_insert(Asked {
                     name: name.to_string(),
                     at: Place {
                         file: file.clone(),
@@ -579,11 +584,7 @@ fn offered(
     if on_the_line.is_empty() {
         return (Vec::new(), of(false));
     }
-    let offered = on_the_line.into_iter().map(|a| Offered {
-        name: a.name,
-        at: a.at,
-    });
-    (offered.collect(), Vec::new())
+    (on_the_line, Vec::new())
 }
 
 /// `place` in the file a part was cut from: the same line of its text, by
@@ -691,11 +692,11 @@ fn notice_of(ctx: &TargetContext, facts: &Facts, units: &[&Unit]) -> Option<Noti
         true => Default::default(),
         false => offered(&reads, &own, &given),
     };
-    let offered = offered.into_iter().map(|o| Offered {
+    let offered = offered.into_iter().map(|o| Asked {
         at: original(o.at),
         ..o
     });
-    let around = around.into_iter().map(|a| Around {
+    let around = around.into_iter().map(|a| Asked {
         at: original(a.at),
         ..a
     });
@@ -731,13 +732,8 @@ pub fn notice_of_units(ctx: &TargetContext, facts: &Facts, units: &[&Unit]) -> O
 /// after "the C": `seems to offer a switch against that: …`.
 pub fn switch_against_it(ctx: &TargetContext, facts: &Facts, unit: &Unit) -> Option<String> {
     let switches = Switches::of(&ctx.config).ok()?;
-    let line = notice_of_unit(ctx, facts, unit)?.setting_line(&switches)?;
-    Some(format!(
-        "seems to offer a switch against that: have {line} under [oracle] in {} (`{}` says \
-         where it was read, and what it may cost)",
-        config_rel(ctx),
-        crate::runtime_view::command_line("plan", ctx.tool.as_deref())
-    ))
+    let how = notice_of_unit(ctx, facts, unit)?.how_to_give(ctx, &switches)?;
+    Some(format!("seems to offer a switch against that: {how}"))
 }
 
 /// What `harness plan` says of a switch that is given and that the project
@@ -825,35 +821,45 @@ impl Notice {
     /// offer, beside those given already (`switches`); `None` when it seems
     /// to offer none, or none that is not given.
     pub fn setting_line(&self, switches: &Switches) -> Option<String> {
-        let given = |name: &str| switches.0.iter().any(|s| name_of(s) == name);
         let mut names: Vec<&str> = switches.0.iter().map(String::as_str).collect();
         let before = names.len();
-        names.extend(
-            self.offered
-                .iter()
-                .map(|o| o.name.as_str())
-                .filter(|n| !given(n)),
-        );
+        names.extend(self.not_given(switches).map(|o| o.name.as_str()));
         let quoted: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
         (names.len() > before).then(|| format!("{SETTING} = [{}]", quoted.join(", ")))
+    }
+
+    /// How to give the switches the C seems to offer and that are not given
+    /// yet, with the lines of C they stand on: `have … under [oracle] in
+    /// harness.toml (…)`. `None` as [`Self::setting_line`].
+    pub fn how_to_give(&self, ctx: &TargetContext, switches: &Switches) -> Option<String> {
+        let line = self.setting_line(switches)?;
+        let on: Vec<String> = (self.not_given(switches)).map(Asked::shown).collect();
+        Some(format!(
+            "have {line} under [oracle] in {} (the C asks for it in {}: read that first, since a \
+             name there can also be a platform's; `{}` says what it may cost)",
+            config_rel(ctx),
+            some_of(&on, NAMED.0),
+            crate::runtime_view::command_line("plan", ctx.tool.as_deref())
+        ))
+    }
+
+    /// The switches it seems to offer that `switches` does not hold.
+    fn not_given<'a>(&'a self, switches: &'a Switches) -> impl Iterator<Item = &'a Asked> + 'a {
+        let given = |name: &str| switches.0.iter().any(|s| name_of(s) == name);
+        self.offered.iter().filter(move |o| !given(&o.name))
+    }
+
+    /// The C seems to offer at least one switch, and every one it offers is
+    /// given.
+    pub fn all_given(&self, switches: &Switches) -> bool {
+        !self.offered.is_empty() && self.not_given(switches).next().is_none()
     }
 
     /// When the C offers no switch on the checker's own lines: what the
     /// lines around them ask for, shown as the C has it, with no advice to
     /// give any of it. `None` when they ask for nothing either.
     pub fn around_words(&self) -> Option<String> {
-        let shown: Vec<String> = self
-            .around
-            .iter()
-            .map(|a| {
-                format!(
-                    "`{}` ({} line {})",
-                    a.text,
-                    crate::text::safe_line(&a.at.file),
-                    a.at.line
-                )
-            })
-            .collect();
+        let shown: Vec<String> = self.around.iter().map(Asked::shown).collect();
         (!shown.is_empty()).then(|| {
             format!(
                 "it stands inside {}, which may be such a switch and may be something else, such \
@@ -910,18 +916,12 @@ impl Notice {
             }
             return lines;
         };
-        let names: Vec<String> = (self.offered.iter())
-            .map(|o| {
-                format!(
-                    "{} ({} line {})",
-                    o.name,
-                    crate::text::safe_line(&o.at.file),
-                    o.at.line
-                )
-            })
+        let names: Vec<String> = (self.not_given(switches))
+            .map(|o| format!("{}, in {}", o.name, o.shown()))
             .collect();
         lines.push(format!(
-            "it seems to offer a switch against that: {}. To give it to the builds with the \
+            "it seems to offer a switch against that: {}. Read that line first: a name there can \
+             also be a platform's, which is no such switch. To give it to the builds with the \
              memory checker, and to no others, {} under [oracle] in {}: {setting}",
             some_of(&names, names.len()),
             match switches.is_empty() {
@@ -1106,12 +1106,13 @@ static inline int padded(int n) {
         assert_eq!(notice.pieces, ["u-a", "u-b"]);
         assert_eq!(
             notice.offered,
-            [Offered {
+            [Asked {
                 name: "PAD_NOT_CHECKED".into(),
                 at: Place {
                     file: "src/pad.h".into(),
                     line: 17
-                }
+                },
+                text: "#if PAD_CHECKED && !defined (PAD_NOT_CHECKED)".into(),
             }]
         );
         let said = notice.lines(&ctx, &Switches::default());
@@ -1125,9 +1126,11 @@ static inline int padded(int n) {
         );
         assert_eq!(
             said[1],
-            "it seems to offer a switch against that: PAD_NOT_CHECKED (src/pad.h line 17). To \
-             give it to the builds with the memory checker, and to no others, add this line \
-             under [oracle] in harness.toml: memory_checker_defines = [\"PAD_NOT_CHECKED\"]"
+            "it seems to offer a switch against that: PAD_NOT_CHECKED, in `#if PAD_CHECKED && \
+             !defined (PAD_NOT_CHECKED)` (src/pad.h line 17). Read that line first: a name there \
+             can also be a platform's, which is no such switch. To give it to the builds with the \
+             memory checker, and to no others, add this line under [oracle] in harness.toml: \
+             memory_checker_defines = [\"PAD_NOT_CHECKED\"]"
         );
         assert!(said[2].starts_with("what that may cost: the checker may no longer see"));
         let unit = plan.unit("u-c").expect("unit");
@@ -1270,5 +1273,23 @@ static inline int padded(int n) {
         );
         let both = Switches(vec!["NO_A".into(), "NO_B".into()]);
         assert_eq!(notice.setting_line(&both), None);
+        assert!(notice.all_given(&both) && !notice.all_given(&switches));
+        // The line of C is shown beside what is offered, wherever it is: a
+        // platform's name on it is then seen for what it is.
+        let how = notice.how_to_give(&ctx, &switches).expect("offered");
+        assert_eq!(
+            how,
+            "have memory_checker_defines = [\"NO_B=1\", \"NO_A\"] under [oracle] in \
+             harness.toml (the C asks for it in `#if defined(__SANITIZE_ADDRESS__) && \
+             !defined(NO_A) && !defined(NO_B)` (src/a.c line 1): read that first, since a name \
+             there can also be a platform's; `harness plan` says what it may cost)"
+        );
+        // A switch given where the C offers none is not all of them.
+        let (_tmp, ctx, facts, plan) = project(
+            &[("src/a.c", "#ifdef __SANITIZE_ADDRESS__\nint a;\n#endif\n")],
+            "memory_checker_defines = [\"UNRELATED\"]",
+        );
+        let notice = super::notice(&ctx, &facts, &plan).expect("named");
+        assert!(!notice.all_given(&Switches::of(&ctx.config).unwrap()));
     }
 }

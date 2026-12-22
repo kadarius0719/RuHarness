@@ -118,6 +118,9 @@ pub enum Error {
         unit: String,
         /// What was seen, and what to do.
         words: String,
+        /// The pieces whose Rust it was found to be about; empty when it is
+        /// about none, or not known.
+        pieces: Vec<String>,
     },
     /// Another harness command holds the ledger's writer lock
     /// (docs/CLI-HARDENING.md §1). `holder` is the record it wrote — `None`

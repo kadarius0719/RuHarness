@@ -53,6 +53,10 @@ pub fn command_line(cmd: &str, tool: Option<&str>) -> String {
     line
 }
 
+/// The flags a hint for a command that asks a model shows, as placeholders
+/// the person fills: who answers is theirs to name, never a default's.
+pub const MODEL_FLAGS: &str = "--provider <name> --model <model>";
+
 /// [`command_line`] for a hint whose ledger folder is `ledger_rel`
 /// (root-relative: `migration`, or `migration/tools/<id>` for a mapped
 /// tool): the tool is read from the path ([`tool_of`]).

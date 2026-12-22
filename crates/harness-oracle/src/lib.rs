@@ -1070,6 +1070,22 @@ impl OracleStrategy for CAbiDifferential {
         unit: &Unit,
         features: &FeatureSnapshot,
     ) -> Result<(Verdict, RunTimes), Error> {
+        self.verify_after(target, unit, features, &[])
+    }
+}
+
+impl CAbiDifferential {
+    /// [`OracleStrategy::verify_timed`], in a run that judges one piece after
+    /// another: `found_earlier` are the pieces whose Rust an
+    /// [`Error::NotJudged`] of this run named. When the same is seen here,
+    /// they are tried first, and the search ends at one that does it.
+    pub fn verify_after(
+        &self,
+        target: &TargetContext,
+        unit: &Unit,
+        features: &FeatureSnapshot,
+        found_earlier: &[String],
+    ) -> Result<(Verdict, RunTimes), Error> {
         // One scrubber for the whole run: every check detail and every error
         // that leaves this method is rewritten through it, so committed
         // evidence carries `<target>`/`<home>`/`<cargo>`/… placeholders, never
@@ -1077,13 +1093,11 @@ impl OracleStrategy for CAbiDifferential {
         let scrubber = Scrubber::from_env(&target.root);
         let mut watch = Stopwatch::start();
         let verdict = self
-            .run_verify(target, unit, features, &scrubber, &mut watch)
+            .run_verify(target, unit, features, found_earlier, &scrubber, &mut watch)
             .map_err(|e| scrubber.scrub_error(e))?;
         Ok((verdict, watch.finish()))
     }
-}
 
-impl CAbiDifferential {
     /// The body of [`OracleStrategy::verify`], run under `scrubber`: it scrubs
     /// every [`Check`] detail before the checks enter the verdict, and
     /// [`OracleStrategy::verify`] scrubs any error this returns.
@@ -1092,6 +1106,7 @@ impl CAbiDifferential {
         target: &TargetContext,
         unit: &Unit,
         features: &FeatureSnapshot,
+        found_earlier: &[String],
         scrubber: &Scrubber,
         watch: &mut Stopwatch,
     ) -> Result<Verdict, Error> {
@@ -1590,11 +1605,13 @@ impl CAbiDifferential {
         let mut c_san_steady = true;
         // How it ended there; nothing when it did not build.
         let mut c_san_end = sanitizers_rust::End::Failed;
+        let mut c_san_fault = false;
         let c_san_built = match cc(&san_bin, &drv_c_inputs, &san_flags) {
             Ok(()) => {
                 watch.part("run");
                 let (check, run) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
                 c_san_end = sanitizers_rust::End::of(&run);
+                c_san_fault = other_pieces::memory_fault(&run);
                 let steady = !harness_core::verdict::says_test_varies(&check.detail);
                 checks.push(check);
                 c_san_steady = steady;
@@ -1725,6 +1742,7 @@ impl CAbiDifferential {
             let seen = named("sanitizers").map(|check| checked_build::Seen {
                 check,
                 checked: &c_san_end,
+                fault: c_san_fault,
                 plain: &plain_end,
                 with_the_rust: named(harness_core::verdict::SANITIZERS_RUST_CHECK),
             });
@@ -1751,15 +1769,23 @@ impl CAbiDifferential {
                 kept: Default::default(),
             };
             let refusal = match &seen {
-                Some(seen) => {
-                    checked_build::not_the_rust(target, &facts, unit, seen, &builds, &others)?
-                }
-                None => None,
+                Some(seen) => checked_build::not_the_rust(
+                    target,
+                    &facts,
+                    unit,
+                    seen,
+                    &builds,
+                    &others,
+                    found_earlier,
+                ),
+                None => Ok(None),
             };
-            others.done()?;
-            if let Some(refusal) = refusal {
+            // Whichever way the search ended, its own folder goes.
+            let done = others.done();
+            if let Some(refusal) = refusal? {
                 return Err(refusal);
             }
+            done?;
             // The Rust's then. Where it used memory the C marks for the
             // checker itself, the check says so.
             if let Some(notice) = harness_core::memory_checker::notice_of_unit(target, &facts, unit)

@@ -78,6 +78,34 @@ pub(crate) fn reported(stderr: &[u8]) -> bool {
     String::from_utf8_lossy(stderr).lines().any(is_report_line)
 }
 
+/// How AddressSanitizer names what it stops a program for when that is a
+/// wrong use of memory; what is not here is none for sure (memory or stack
+/// that ran out, a signal the program sent itself).
+const MEMORY_FAULTS: [&str; 14] = [
+    "buffer-overflow",
+    "buffer-underflow",
+    "container-overflow",
+    "intra-object-overflow",
+    "use-after",
+    "double-free",
+    "attempting free",
+    "mismatch",
+    "negative-size-param",
+    "param-overlap",
+    "bad-malloc_usable_size",
+    "unknown-crash",
+    "SEGV",
+    "BUS",
+];
+
+/// Whether `stderr` holds a report of a wrong use of memory: the one thing
+/// that lets the judge's words speak of a fault in memory.
+pub(crate) fn memory_fault(stderr: &[u8]) -> bool {
+    (String::from_utf8_lossy(stderr).lines())
+        .filter_map(|l| Some(l.split_once("ERROR: AddressSanitizer: ")?.1))
+        .any(|what| MEMORY_FAULTS.iter().any(|f| what.contains(f)))
+}
+
 /// The words of a run that ended badly: the report, or, when no sanitizer
 /// reported, how the run ended and the last thing it said.
 fn failure_words(code: Option<i32>, text: &str, bin: &Path, functions: &[(u64, String)]) -> String {

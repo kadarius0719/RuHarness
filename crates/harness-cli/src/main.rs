@@ -1622,9 +1622,7 @@ pub(crate) fn hint(ctx: &TargetContext, cmd: &str) -> String {
     harness_core::runtime_view::command_line(cmd, ctx.tool.as_deref())
 }
 
-/// The flags a hint for a command that asks a model shows, as placeholders
-/// the person fills: who answers is theirs to name, never a default's.
-pub(crate) const MODEL_FLAGS: &str = "--provider <name> --model <model>";
+pub(crate) use harness_core::runtime_view::MODEL_FLAGS;
 
 /// [`hint`] for a command that asks a model (`gen-driver`, `migrate`): with
 /// [`MODEL_FLAGS`] after it.
@@ -3674,13 +3672,22 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         {
             return Err(anyhow::anyhow!(m))
         }
-        Err(Error::NotJudged { unit, words }) => {
+        Err(Error::NotJudged {
+            unit,
+            words,
+            pieces,
+        }) => {
             let words = format!(
                 "{words}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
                  and no model was asked to repair it. Once that is done, `{resume}` judges it \
                  again, and asks no model for it."
             );
-            return Err(Error::NotJudged { unit, words }.into());
+            return Err(Error::NotJudged {
+                unit,
+                words,
+                pieces,
+            }
+            .into());
         }
         Err(e) => return Err(e.into()),
     };

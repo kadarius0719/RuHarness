@@ -13,7 +13,6 @@ mod common;
 
 use common::{two, write, TempDir};
 use harness_core::facts::{FileRecord, RefRecord};
-use harness_core::traits::OracleStrategy;
 use harness_core::{Error, Facts, TargetContext};
 use harness_oracle::CAbiDifferential;
 use std::path::Path;
@@ -154,7 +153,8 @@ fn lay_out(
     TargetContext::load(root).expect("target loads")
 }
 
-/// What the judge says of `u-work`, which it does not judge.
+/// What the judge says of `u-work`, which it does not judge, and the pieces
+/// it names (the first time, and when they were found earlier in the run).
 fn said(tag: &str, rust: (&str, &str), setting: &str, files: &[(&str, &str)]) -> String {
     said_with(tag, rust, setting, files, None)
 }
@@ -167,24 +167,49 @@ fn said_with(
     files: &[(&str, &str)],
     last: Option<(&str, &str)>,
 ) -> String {
+    refused(tag, rust, setting, files, last, &[]).0
+}
+
+/// [`said_with`], with the pieces found earlier in the run; and the pieces
+/// the refusal names.
+fn refused(
+    tag: &str,
+    rust: (&str, &str),
+    setting: &str,
+    files: &[(&str, &str)],
+    last: Option<(&str, &str)>,
+    earlier: &[String],
+) -> (String, Vec<String>) {
     let tmp = TempDir::new(tag);
     let target = lay_out(tmp.path(), rust, setting, files);
     if let Some((path, text)) = last {
         write(&tmp.path().join(path), text);
     }
-    let words = match CAbiDifferential.verify(&target, &two::unit(tmp.path(), "u-work")) {
-        Err(Error::NotJudged { unit, words }) => {
+    let judged = CAbiDifferential.verify_after(
+        &target,
+        &two::unit(tmp.path(), "u-work"),
+        &harness_core::features::FeatureSnapshot::None,
+        earlier,
+    );
+    let (words, pieces) = match judged.map(|(verdict, _)| verdict) {
+        Err(Error::NotJudged {
+            unit,
+            words,
+            pieces,
+        }) => {
             assert_eq!(unit, "u-work");
-            words
+            (words, pieces)
         }
         Err(e) => panic!("{e}"),
         Ok(verdict) => panic!("judged: {:#?}", verdict.checks),
     };
     println!("{tag}:\n{words}\n");
-    let left = tmp.path().join("migration/build/u-work/drv_c_san_all.obj");
-    assert!(!left.exists(), "the search leaves no compiled parts behind");
+    for left in ["drv_c_san_all.obj", "drv_c_san_one.obj"] {
+        let left = tmp.path().join("migration/build/u-work").join(left);
+        assert!(!left.exists(), "the search leaves no compiled parts behind");
+    }
     assert!(!words.contains("no model can"), "{words}");
-    words
+    (words, pieces)
 }
 
 #[track_caller]
@@ -199,7 +224,8 @@ const ROOM_IS_SHORT: (&str, &str) = ("n - 7", "if n > 0 { 8 } else { 0 }");
 
 #[test]
 fn a_fault_in_another_pieces_rust_is_said_to_be_that_piece_s() {
-    let words = said("other-rust-short", ROOM_IS_SHORT, "", &[]);
+    let (words, pieces) = refused("other-rust-short", ROOM_IS_SHORT, "", &[], None, &[]);
+    assert_eq!(pieces, ["u-room"]);
     has(
         &words,
         &[
@@ -209,13 +235,34 @@ fn a_fault_in_another_pieces_rust_is_said_to_be_that_piece_s() {
             "It is u-room: with its Rust alone, and every other piece as its C, the test program \
              fails.",
             "No C in that run names the checker, so u-room's Rust probably does something wrong \
-             with memory, which only the checker shows.",
+             with memory, which only the checker shows, or the C uses more of a block than that \
+             Rust gave it; the lines above say which function did it.",
             "`harness verify u-room` checks it by itself, and may pass",
         ],
     );
     assert!(!words.contains("u-more"), "{words}");
 
-    // A switch given already: the C is told to stay as it is, so the same.
+    // Found earlier in the run: tried first, and no other after it.
+    let (words, pieces) = refused(
+        "other-rust-earlier",
+        ROOM_IS_SHORT,
+        "",
+        &[],
+        None,
+        &["u-room".to_string()],
+    );
+    assert_eq!(pieces, ["u-room"]);
+    has(
+        &words,
+        &[
+            "It is u-room, which was found earlier in this run too: with its Rust alone",
+            "1 of the 2 pieces linked as Rust was tried; 1 was not (one was found earlier in \
+             this run).",
+        ],
+    );
+
+    // The switch the C offers given already: the C is told to stay as it is,
+    // so the same.
     let words = said(
         "other-rust-given",
         ROOM_IS_SHORT,
@@ -228,8 +275,8 @@ fn a_fault_in_another_pieces_rust_is_said_to_be_that_piece_s() {
     has(
         &words,
         &[
-            "The builds with the memory checker are given WORK_AS_IT_IS already, so u-room's Rust \
-             probably does something wrong with memory",
+            "The builds with the memory checker are given WORK_AS_IT_IS already, and the C seems \
+             to offer no other switch, so u-room's Rust probably does something wrong with memory",
         ],
     );
     assert!(!words.contains("Two things"), "{words}");
@@ -255,9 +302,91 @@ fn with_c_that_names_the_checker_both_causes_are_said() {
             "It is u-room: ",
             "Two things can be behind it. The C names the checker (src/work.h (line",
             "or u-room's Rust does something wrong with memory, which only the checker shows.",
-            "have memory_checker_defines = [\"WORK_AS_IT_IS\"] under [oracle] in harness.toml",
-            "If the same is said with it, it is the Rust.",
+            "have memory_checker_defines = [\"WORK_AS_IT_IS\"] under [oracle] in harness.toml \
+             (the C asks for it in `#if defined(CHECKED) && !defined(WORK_AS_IT_IS)` (src/work.h \
+             line 6)",
+            "If the same is said with it, the first is not what is behind it.",
         ],
+    );
+
+    // A switch that is given says nothing of C that offers none: both are
+    // possible, and its line is shown.
+    let marks = format!(
+        "#if defined(__has_feature)\n#  if __has_feature(address_sanitizer)\nvoid \
+         work_mark(void);\n#  endif\n#endif\n{WORK_H}"
+    );
+    let words = said(
+        "other-rust-unrelated",
+        ROOM_IS_SHORT,
+        "memory_checker_defines = [\"UNRELATED\"]",
+        &[("src/work.h", &marks)],
+    );
+    has(
+        &words,
+        &[
+            "Two things can be behind it. The C names the checker (src/work.h (line",
+            "Nothing in the C seems to offer a switch against the first.",
+        ],
+    );
+    assert!(!words.contains("probably"), "{words}");
+}
+
+/// The program ends badly with another piece's Rust, and the checker
+/// reports nothing: that is said, and no fault in memory is spoken of.
+#[test]
+fn an_end_the_checker_says_nothing_of_has_no_known_cause() {
+    let work_h = format!("{CHECKED_AND_SWITCH}#  define STRICT 1\n#endif\n{WORK_H}");
+    let work_c = WORK_C.replace(
+        "if (!block) return -1;\n",
+        "if (!block) return -1;\n#ifdef STRICT\n  if (room_for(n) != n + 8) exit(3);\n#endif\n",
+    );
+    assert_ne!(work_c, WORK_C);
+    let words = said(
+        "other-rust-ends",
+        ("n + 9", "if n > 0 { 8 } else { 0 }"),
+        "",
+        &[("src/work.h", &work_h), ("src/work.c", &work_c)],
+    );
+    has(
+        &words,
+        &[
+            "the program ended with exit status 3, and no sanitizer said why",
+            "It is u-room: ",
+            "The checker reported no fault in memory there: with u-room's Rust the test program \
+             ends otherwise, and the cause is not known.",
+            "Two things can be behind it.",
+            "or u-room's Rust does something else than its C there.",
+        ],
+    );
+    assert!(!words.contains("wrong with memory"), "{words}");
+}
+
+/// The one run that would tell whose doing it is cannot be made: that is
+/// said, and never that it "fails with every piece as C".
+#[test]
+fn every_piece_as_its_c_that_does_not_link_is_said() {
+    let room_c = "#include \"work.h\"\nint not_there(void);\nint room_for(int n) {\n  \
+                  return n > 1000 ? not_there() : n + 8;\n}\n";
+    let (words, pieces) = refused(
+        "other-rust-no-link",
+        ROOM_IS_SHORT,
+        "",
+        &[("src/room.c", room_c)],
+        None,
+        &[],
+    );
+    assert_eq!(pieces, Vec::<String>::new());
+    has(
+        &words,
+        &[
+            "Whether it also does with every other piece as its C is not known: it could not be \
+             built that way. So nobody can say whose doing it is.",
+            "`harness gen-driver u-work --measure-again`",
+        ],
+    );
+    assert!(
+        !words.contains("with every piece as C, so") && !words.contains("u-room"),
+        "{words}"
     );
 }
 

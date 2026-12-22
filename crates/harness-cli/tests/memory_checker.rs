@@ -257,7 +257,8 @@ fn the_plan_says_where_the_c_names_the_checker_and_which_switch_it_offers() {
              something else in that build",
             "src/pad.h (lines 4, 8 and 13)",
             "the C there that seems to do more than ask is read by 2 pieces: u-area and u-store",
-            "it seems to offer a switch against that: WORK_NO_SPARE_BYTES (src/pad.h line 8)",
+            "it seems to offer a switch against that: WORK_NO_SPARE_BYTES, in `#if \
+             defined(PAD_CHECKED) && !defined(WORK_NO_SPARE_BYTES)` (src/pad.h line 8)",
             "add this line under [oracle] in harness.toml: memory_checker_defines = \
              [\"WORK_NO_SPARE_BYTES\"]",
             "what that may cost: the checker may no longer see what the C marks for it itself, so \
@@ -461,11 +462,9 @@ fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
     ] {
         has(
             &said,
-            &[
-                "it printed something else with the memory checker on, and \
+            &["it printed something else with the memory checker on, and \
                  memory_checker_defines was changed since; measure it again: `harness gen-driver \
-                 u-area --measure-again`",
-            ],
+                 u-area --measure-again`"],
         );
     }
     let r = harness(root, &again);

@@ -11,7 +11,7 @@
 use crate::checked_build::{OtherPieces, Ran};
 use crate::confine::Confinement;
 use crate::deps::{self, Input};
-use crate::exec::Runner;
+use crate::exec::{RunFailure, Runner};
 use crate::perf::build::{self, AfterLink, Compile, Hashed, How};
 use crate::repeat::Repeats;
 use crate::sanitizers_rust::End;
@@ -50,16 +50,19 @@ pub(crate) struct Kept {
     as_c: Vec<Input>,
     /// `(C file, its compiled part)`.
     objects: Vec<(PathBuf, Hashed)>,
-    folder: Option<PathBuf>,
+    /// Where the search compiles.
+    folders: std::collections::BTreeSet<PathBuf>,
 }
 
 impl Relinked<'_> {
-    /// Remove the compiled parts kept for the search.
+    /// Remove the compiled parts of the search, and nothing else.
     pub(crate) fn done(self) -> Result<(), Error> {
-        match self.kept.into_inner().folder {
-            Some(dir) => std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e)),
-            None => Ok(()),
+        for dir in self.kept.into_inner().folders {
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+            }
         }
+        Ok(())
     }
 
     /// The other pieces as their C, `rust` alone as its Rust.
@@ -81,6 +84,12 @@ impl Relinked<'_> {
             })
             .collect()
     }
+}
+
+/// Whether the checker reported a fault in memory in `run`.
+pub(crate) fn memory_fault(run: &crate::repeat::Run) -> bool {
+    matches!(run, Err(RunFailure::Exited { stderr, .. })
+        if crate::sanitizer_words::memory_fault(stderr))
 }
 
 fn is_rust(input: &Input) -> bool {
@@ -107,7 +116,11 @@ impl OtherPieces for Relinked<'_> {
             None => "drv_c_san_all",
             Some(_) => "drv_c_san_one",
         });
-        let first = self.kept.borrow().folder.is_none();
+        let first = self.kept.borrow().objects.is_empty();
+        // Before anything is compiled into it: a program that does not link,
+        // or an error, leaves it there.
+        let folder = build::object_folder(&bin)?;
+        self.kept.borrow_mut().folders.insert(folder);
         let kept_of = |c: &Path| {
             let kept = self.kept.borrow();
             let found = kept.objects.iter().find(|(of, _)| of == c);
@@ -147,13 +160,18 @@ impl OtherPieces for Relinked<'_> {
             // own small file, which every program compiles for itself.
             let sources = inputs.into_iter().filter(|p| build::is_c_source(p));
             kept.objects = sources.zip(objects).collect();
-            kept.folder = Some(build::object_folder(&bin)?);
         }
-        let (check, run) = crate::sanitizer_check(self.runner, self.confined, &bin, self.repeats)?;
-        Ok(Some(Ran {
+        self.again(&bin).map(Some)
+    }
+
+    fn again(&self, program: &Path) -> Result<Ran, Error> {
+        let (check, run) =
+            crate::sanitizer_check(self.runner, self.confined, program, self.repeats)?;
+        Ok(Ran {
             check,
             end: End::of(&run),
-            program: bin,
-        }))
+            fault: memory_fault(&run),
+            program: program.to_path_buf(),
+        })
     }
 }

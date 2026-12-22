@@ -63,6 +63,42 @@ impl WaitingTry {
             .map(|k| crate::traces::response_path(&self.traces, k))
     }
 
+    /// The command that goes on with it, as a person types it: with the
+    /// provider and the model it was made with, and the note of a try that
+    /// began from one, since each is part of which try it is; and with
+    /// `--retry` when it is a second or later sample of its question, which
+    /// no command goes on with otherwise. For a kept answer
+    /// ([`Self::not_judged`]) that is a check of it, and no call.
+    pub fn goes_on_with(&self, tool: Option<&str>) -> String {
+        use crate::runtime_view::shell_quote as q;
+        let r = &self.record;
+        let what = match self.is_driver() {
+            true => "gen-driver",
+            false => "migrate",
+        };
+        let mut cmd = crate::runtime_view::command_line(&format!("{what} {}", q(&r.unit)), tool);
+        match (r.note_by.as_deref(), &r.seeded_from, &r.steer_note) {
+            (Some(attempts::NOTE_BY_SPEED), ..) => cmd.push_str(" --steer-speed"),
+            (Some(_), ..) => cmd.push_str(" --steer-worth-knowing"),
+            (None, Some(from), Some(note)) => {
+                cmd.push_str(&format!(" --from={} --steer={}", q(from), q(note)));
+            }
+            _ => {}
+        }
+        if attempts::sample_base(&r.id) != r.id {
+            cmd.push_str(" --retry");
+        }
+        if let Some(who) = &r.requester {
+            cmd.push_str(&format!(" --requester={}", q(who)));
+        }
+        cmd.push_str(&format!(
+            " --provider {} --model {}",
+            q(&r.provider),
+            q(&r.model)
+        ));
+        crate::text::safe_line(&cmd)
+    }
+
     /// Input and output tokens its turns recorded, when any did (an
     /// `external` hand-off records none).
     pub fn tokens(&self) -> Option<u64> {
@@ -359,6 +395,42 @@ mod tests {
     /// waits in the folder; a request with no try in progress behind it is
     /// nobody's; a repair's is the newest one not older than the record and
     /// not another try's first.
+    /// The command names what makes it that try: a later sample needs
+    /// `--retry`, or a live connection refuses it and a hand-off goes to the
+    /// first one.
+    #[test]
+    fn the_command_that_goes_on_with_a_try() {
+        let of = |record: AttemptRecord| {
+            WaitingTry {
+                record,
+                dir: PathBuf::new(),
+                traces: PathBuf::new(),
+                request: None,
+                written: None,
+                not_judged: None,
+            }
+            .goes_on_with(Some("t-x"))
+        };
+        let first = record("a-0000", "u-a", "in-progress");
+        assert_eq!(
+            of(first.clone()),
+            "harness migrate u-a --tool t-x --provider external --model m"
+        );
+        assert_eq!(
+            of(record("a-0000.r3", "u-a", "in-progress")),
+            "harness migrate u-a --tool t-x --retry --provider external --model m"
+        );
+        assert_eq!(
+            of(AttemptRecord {
+                seeded_from: Some("a-0001".into()),
+                steer_note: Some("it's short".into()),
+                ..first
+            }),
+            "harness migrate u-a --tool t-x --from=a-0001 --steer='it'\\''s short' --provider \
+             external --model m"
+        );
+    }
+
     #[test]
     fn the_request_a_try_waits_on_comes_from_its_record() {
         let t = scratch("tie");

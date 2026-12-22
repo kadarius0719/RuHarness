@@ -887,11 +887,11 @@ impl App {
             // Nothing to answer: its Rust is kept until the judge can judge
             // it, and the card says what stands in the way.
             None if unit.waiting.iter().any(|w| w.not_judged.is_some()) => {
-                let why = unit.waiting.iter().find_map(|w| w.not_judged.as_deref());
-                let again = harness_core::runtime_view::command_line(
-                    &format!("migrate {}", unit.unit.id),
-                    self.config.tool.as_deref(),
-                );
+                let kept = unit.waiting.iter().find(|w| w.not_judged.is_some());
+                let why = kept.and_then(|w| w.not_judged.as_deref());
+                let again = kept
+                    .map(|w| w.goes_on_with(self.config.tool.as_deref()))
+                    .unwrap_or_default();
                 Advice {
                     card: why.map(|w| harness_core::text::safe_line(&w.replace('\n', " "))),
                     ..advice(

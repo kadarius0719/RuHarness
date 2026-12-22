@@ -101,6 +101,16 @@ impl Scrubber {
         match err {
             Error::Invariant(m) => Error::Invariant(self.apply(&m)),
             Error::InvalidPlan(m) => Error::InvalidPlan(self.apply(&m)),
+            // Its words are kept in the project's records.
+            Error::NotJudged {
+                unit,
+                words,
+                pieces,
+            } => Error::NotJudged {
+                unit,
+                words: self.apply(&words),
+                pieces,
+            },
             Error::Parse { path, message } => Error::parse(path, self.apply(&message)),
             other => other,
         }

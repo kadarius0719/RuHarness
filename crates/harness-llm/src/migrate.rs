@@ -4125,6 +4125,7 @@ int add(int a, int b) { return a + b; }\n";
                 return Err(Error::NotJudged {
                     unit: unit.id.clone(),
                     words: "the C alone prints otherwise".into(),
+                    pieces: Vec::new(),
                 });
             }
             let mut verdict = self
