@@ -3296,17 +3296,27 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   result in its question (absent: those of a result that varies). `seen`, absent when empty, is
   `[{"turn","response_hash","class","explanation","evidence"}]`: every other failed turn, by its
   number and its reply. An older harness reads the file and does not see `seen`.
+  - **Which files an entry of `turns` is of.** `files`: the digest of the files the reply holds,
+    whatever it says around them, so the same Rust with another sentence beside it is the same
+    here: in a repair of the same try, in a new sample, in a steer attempt. An entry without it is
+    an older one, found by its `response_hash`.
   - **What an entry is tied to.** `inputs`: the digest of the C, the test program, the toolchain
-    (its entries name the memory checker's switches) and the linked pieces, as
-    `Verdict::keeping_what_varied` compares them; `features`: the features' digest; `beside`: the
-    rest of the program's C, or the planted bugs the person ruled out. Each is absent when empty.
-    All of them are known before anything runs, so they are the same however far a check got. An
+    (its entries name the memory checker's switches) and the linked pieces
+    (`harness_core::verdict::judged_by`, which `Verdict::keeping_what_varied` compares too);
+    `features`: the features' digest; `beside`: the rest of the program's C, or the planted bugs
+    the person ruled out. Each is absent when empty. They do not depend on how far a check got,
+    but for one: a linked piece whose Rust does not build that day is recorded otherwise, so what
+    is judged then is of other inputs (and fails, for its test cannot be linked). An
     entry without `inputs` is one a rule refused before any judge ran, or an older one: in `turns`
     the judge's `record` beside it says what it was judged under.
-  - **`turns` holds while `inputs` and `features` are the same**, whatever the judge says that
-    day: the turn stays failed, for a resumed, a new and a verified sample. With another
-    compiler, another switch, another linked piece or other features the turn is judged anew, and
-    can pass; the entry stays, for the inputs it is of.
+  - **`turns` holds while `inputs` are the same**, whatever the judge says that day: the turn
+    stays failed, for a resumed, a new and a verified sample. With another compiler, another
+    switch or another linked piece the turn is judged anew, and can pass; the entry stays, for the
+    inputs it is of. Other features change nothing: they have no part in whether a result varies
+    (they, and `beside`, are for the words of a `seen` entry). A turn recorded green that an entry
+    holds is `Error::Varies`: the entries of every sample of the attempt are read when one is
+    verified, for an earlier sample never learns what a later one saw. `harness promote` reads
+    them too, before it accepts a try on one more check.
   - **`seen` gives words, never a result.** A turn that passes now passes. One that fails is asked
     about in the first words only while they describe it (the same result, explanation and failed
     checks, and all three of the above the same), or when the question made from them already has
@@ -3318,8 +3328,13 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   - **A new sample starts with it.** `--retry` gives the new sample every entry of `turns` that any
     earlier sample of the attempt has, and the `seen` of the latest one: all of it after an answer
     that was cut short, and only what comes before the first turn that goes another way when the
-    latest sample no longer reproduces. A steer attempt starts with its seed's `turns`, in case
-    the model hands the same files back.
+    latest sample no longer reproduces. A steer attempt starts with the `turns` of its seed's
+    samples, in case the model hands the same files back.
+  - **A repair asked for because a finished try varies** (`note_by: "varies"`): the seed's record
+    says green, and what was seen of it is in the note alone. So a reply whose files are the
+    seed's is failed as `oracle` in the note's words, without a judge (a test program is judged
+    too, for what else its check says), and the seed is not accepted any more, by a check that
+    passes or by `harness promote`, while its C, its test program and the tools are the same.
 - *Since 2026-12-15:* `harness migrate <UNIT> --steer-worth-knowing [--from <ATTEMPT>] …` —
   ask for a revision of what a passed check does not see: a steer attempt over the try the
   piece's Rust in use came from, with a note the harness writes from that Rust's notes

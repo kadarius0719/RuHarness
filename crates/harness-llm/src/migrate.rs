@@ -2475,7 +2475,7 @@ impl Stage for MigrateStage<'_> {
             &of.toolchain,
             &of.dependencies,
             ctx.features,
-        )?;
+        );
         Ok(Judged {
             wrote_candidate: true,
             failure,
@@ -7410,21 +7410,23 @@ int add(int a, int b) { return a + b; }\n";
         let judge = oracle(vec![green()]);
         let steered = run_steer(&fx, &provider, &judge, 0, None, Some(steer)).unwrap();
         assert_eq!(steered.record.outcome, "red");
-        // With another compiler, another piece beside it, or features of the
-        // person's since, it is judged.
-        for change in [0, 1, 2] {
+        // The person's features have no part in it.
+        let dir = fx.target.root.join("migration/features");
+        std::fs::create_dir_all(&dir).unwrap();
+        let features = "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+                        [[scenario]]\nfeature = \"f\"\nid = \"s\"\nargs = []\n";
+        std::fs::write(dir.join("features.toml"), features).unwrap();
+        let now = harness_core::features::FeatureSnapshot::load(&fx.target);
+        assert_ne!(now.digest(), harness_core::features::INVALID_DIGEST);
+        let (provider, _) = scripted("anthropic", true, vec![good()]);
+        let judge = oracle(vec![green()]);
+        let again = run_opts(&fx, &provider, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(again.record.outcome, "red");
+        // With another compiler, or another piece beside it, it is judged.
+        for change in [0, 1] {
             let mut passes = green();
             match change {
                 0 => passes.inputs.toolchain[0] = "rustc 2".into(),
-                2 => {
-                    let dir = fx.target.root.join("migration/features");
-                    std::fs::create_dir_all(&dir).unwrap();
-                    let features = "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
-                                    [[scenario]]\nfeature = \"f\"\nid = \"s\"\nargs = []\n";
-                    std::fs::write(dir.join("features.toml"), features).unwrap();
-                    let now = harness_core::features::FeatureSnapshot::load(&fx.target);
-                    assert_ne!(now.digest(), harness_core::features::INVALID_DIGEST);
-                }
                 _ => passes
                     .inputs
                     .dependencies
@@ -7439,6 +7441,152 @@ int add(int a, int b) { return a + b; }\n";
             let passed = run_opts(&fx, &provider, &judge, 0, &[], true, None).unwrap();
             assert_eq!(passed.record.outcome, "green");
         }
+    }
+
+    /// `good`, with `words` around its files.
+    fn good_and(words: &str) -> Result<CompletionResponse, String> {
+        let mut same = good()?;
+        same.text = format!("{words}\n\n{}", same.text);
+        Ok(same)
+    }
+
+    /// What was seen to vary is the files, whatever is said around them: in a
+    /// repair of the same try, in a new sample, in a steer try.
+    #[test]
+    fn the_same_files_with_other_prose_were_seen_to_vary_too() {
+        let fx = fixture("varied-prose");
+        let lucky = || oracle(vec![rust_varies(), green()]);
+        let (provider, _) = scripted("anthropic", true, vec![good(), good_and("As before.")]);
+        let red = run_opts(&fx, &provider, &lucky(), 1, &[], false, None);
+        let red = red.unwrap().record;
+        assert_eq!(
+            results(&red),
+            [("translate", "oracle"), ("repair", "oracle")]
+        );
+        assert_ne!(red.turns[0].response_hash, red.turns[1].response_hash);
+        let (provider, _) = scripted("anthropic", true, vec![good_and("Another day.")]);
+        let judge = oracle(vec![green()]);
+        let again = run_opts(&fx, &provider, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(again.record.outcome, "red");
+        let (provider, _) = scripted("anthropic", true, vec![good_and("As you asked.")]);
+        let steer = SteerArgs {
+            from: &red.id,
+            note: NOTE,
+            note_by: None,
+        };
+        let judge = oracle(vec![green()]);
+        let steered = run_steer(&fx, &provider, &judge, 0, None, Some(steer)).unwrap();
+        assert_eq!(steered.record.outcome, "red");
+        // Other files are judged.
+        let other = reply(emit(LOGIC, &format!("{FFI}\n")));
+        let (provider, _) = scripted("anthropic", true, vec![other]);
+        let judge = oracle(vec![green()]);
+        let passed = run_opts(&fx, &provider, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(passed.record.outcome, "green");
+    }
+
+    /// Rust that was accepted and is seen to vary later: its repair handing
+    /// the same files back is told the same, without a judge that may have a
+    /// lucky day; and once that repair was asked for, no check that passes
+    /// accepts the first again.
+    #[test]
+    fn the_repair_of_a_green_seed_hands_its_files_back() {
+        let fx = fixture("varied-seed");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let first = run_with(&fx, &external, &oracle(vec![green()]), 0, &[]).unwrap();
+        let seed = first.record;
+        assert_eq!(seed.outcome, "green");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let judge = oracle(vec![rust_varies()]);
+        let err = run_with(&fx, &external, &judge, 0, &[]).unwrap_err();
+        let Error::Varies { attempt, words } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(attempt, seed.id);
+        let note = format!("Its result varies.\nThe judge said:\n{words}\nMake it steady.");
+        let steer = || SteerArgs {
+            from: &seed.id,
+            note: &note,
+            note_by: Some(attempts::NOTE_BY_VARIES),
+        };
+        let other = reply(emit(LOGIC, &format!("{FFI}\n")));
+        let (provider, seen) = scripted("anthropic", true, vec![good_and("It is steady."), other]);
+        let judge = oracle(vec![green()]);
+        let repair = run_steer(&fx, &provider, &judge, 1, None, Some(steer())).unwrap();
+        assert_eq!(
+            results(&repair.record),
+            [("steer", "oracle"), ("repair", "green")]
+        );
+        assert_eq!(judge.calls.borrow().len(), 1, "the first was not judged");
+        let asked = &seen.borrow()[1].user;
+        assert!(asked.contains(&words), "{asked}");
+        // A lucky day for the first: it was seen to vary all the same.
+        let (external, _) = handoff(&fx, vec![good()]);
+        let err = run_with(&fx, &external, &oracle(vec![green()]), 0, &[]).unwrap_err();
+        assert!(
+            matches!(&err, Error::Varies { attempt, words: said }
+                if *attempt == seed.id && *said == words),
+            "{err}"
+        );
+        let ledger = Ledger::new(fx.target.root.clone());
+        let varied = |verdict: &Verdict| crate::seen_to_vary(&ledger, &seed, verdict).unwrap();
+        assert_eq!(varied(&green()), Some(words));
+        let mut others = green();
+        others.inputs.toolchain[0] = "rustc 2".into();
+        assert_eq!(varied(&others), None, "with other tools it is judged");
+    }
+
+    /// The first sample passed, and the same files were seen to vary in the
+    /// second: the plain command, which checks the first again and finds
+    /// nothing in its folder, does not accept it on a lucky day.
+    #[test]
+    fn what_a_later_sample_saw_vary_holds_for_the_first() {
+        let fx = fixture("varied-later");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let first = run_with(&fx, &external, &oracle(vec![green()]), 0, &[]).unwrap();
+        // Checked again it failed another way, so a second sample was made of
+        // the same answer, and that one was seen to vary.
+        let (external, _) = handoff(&fx, vec![good(), good()]);
+        let judge = oracle(vec![build_failure("error: timed out"), rust_varies()]);
+        let second = run_opts(&fx, &external, &judge, 0, &[], true, None).unwrap();
+        assert_eq!(second.record.id, format!("{}.r2", first.record.id));
+        assert_eq!(second.record.outcome, "red");
+        assert!(!first.attempt_dir.join("varied.json").exists());
+        let (external, _) = handoff(&fx, vec![good()]);
+        let err = run_with(&fx, &external, &oracle(vec![green()]), 0, &[]).unwrap_err();
+        assert!(
+            matches!(&err, Error::Varies { attempt, words }
+                if *attempt == first.record.id && words.starts_with("differential-driver: ")),
+            "{err}"
+        );
+        // Nor does what puts a try in its place by itself (`promote`).
+        let ledger = Ledger::new(fx.target.root.clone());
+        let words = crate::seen_to_vary(&ledger, &first.record, &green()).unwrap();
+        assert!(words.is_some_and(|w| w.starts_with("differential-driver: ")));
+    }
+
+    /// The entry of what varied is there, and holds for the inputs it is of:
+    /// a replay under the same ones reproduces on a lucky day, and under
+    /// others the turn is judged anew, so passing is a divergence.
+    #[test]
+    fn a_replay_under_other_inputs_diverges_where_a_turn_varied() {
+        let fx = fixture("varied-replay");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let judge = oracle(vec![rust_varies()]);
+        let red = run_with(&fx, &external, &judge, 0, &[]).unwrap();
+        assert!(red.attempt_dir.join("varied.json").is_file());
+        let replay = |verdict| run_with(&fx, &replay_provider(&fx), &oracle(vec![verdict]), 0, &[]);
+        assert_eq!(replay(green()).unwrap().record, red.record);
+        let mut others = green();
+        others.inputs.toolchain[0] = "rustc 2".into();
+        let err = replay(others).unwrap_err();
+        assert!(
+            matches!(&err, Error::Diverged { .. })
+                && err
+                    .to_string()
+                    .contains("turn 1 result: recorded oracle, replayed green"),
+            "{err}"
+        );
     }
 
     /// A rule of the harness refused the reply, and an update lifted it: the

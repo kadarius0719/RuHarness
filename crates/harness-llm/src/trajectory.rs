@@ -109,7 +109,7 @@ use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
 use harness_core::verdict::{
-    says_checked_differs, says_it_varies, says_test_prints_otherwise, says_test_varies,
+    judged_by, says_checked_differs, says_it_varies, says_test_prints_otherwise, says_test_varies,
     TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS,
 };
 use std::path::{Path, PathBuf};
@@ -218,7 +218,8 @@ pub(crate) struct JudgedUnder {
     /// however far the checks got. Empty in a file written before it was kept.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     inputs: String,
-    /// The person's features ("" without a usable features file).
+    /// The person's features ("" without a usable features file): like
+    /// `beside`, for a failure's words alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     features: String,
     /// What else decides a failure's words, though it proves nothing about
@@ -234,17 +235,15 @@ impl JudgedUnder {
         toolchain: &[String],
         dependencies: &[harness_core::deps::Dependency],
         features: &FeatureSnapshot,
-    ) -> Result<JudgedUnder, Error> {
-        let inputs = serde_json::to_vec(&(unit_source, driver, toolchain, dependencies))
-            .map_err(|e| Error::Invariant(format!("serialize a judge's inputs: {e}")))?;
+    ) -> JudgedUnder {
         let features = Some(features.digest())
             .filter(|digest| *digest != harness_core::features::INVALID_DIGEST)
             .unwrap_or_default();
-        Ok(JudgedUnder {
-            inputs: hash::bytes_hash(&inputs),
+        JudgedUnder {
+            inputs: judged_by((unit_source, driver), toolchain, dependencies),
             features: features.to_string(),
             beside: String::new(),
-        })
+        }
     }
 
     /// The same, with what else decides the words.
@@ -258,21 +257,18 @@ impl JudgedUnder {
     /// The `inputs` of one of [`JUDGE_RECORDS`], as [`JudgedUnder::new`]
     /// digests them.
     fn inputs_of((name, text): &(String, String)) -> Option<String> {
-        let inputs = match JUDGE_RECORDS.iter().position(|known| known == name)? {
+        match JUDGE_RECORDS.iter().position(|known| known == name)? {
             0 => {
-                let of = serde_json::from_str::<harness_core::Verdict>(text).ok()?;
-                let of = of.inputs;
-                (of.unit_source, of.driver, of.toolchain, of.dependencies)
+                let of = serde_json::from_str::<harness_core::Verdict>(text);
+                Some(of.ok()?.inputs.judged_by())
             }
             _ => {
                 let of = serde_json::from_str::<harness_core::driver::DriverValidation>(text);
                 let of = of.ok()?.inputs;
-                (of.unit_source, of.driver, of.toolchain, of.dependencies)
+                let test = (of.unit_source.as_str(), of.driver.as_str());
+                Some(judged_by(test, &of.toolchain, &of.dependencies))
             }
-        };
-        let test = (inputs.0.as_str(), inputs.1.as_str());
-        let of = JudgedUnder::new(test, &inputs.2, &inputs.3, &NO_FEATURES);
-        of.ok().map(|under| under.inputs)
+        }
     }
 }
 
@@ -314,6 +310,10 @@ struct SeenTurn {
 struct VariedTurn {
     /// The reply judged ([`Turn::response_hash`]).
     response_hash: String,
+    /// Digest of the files it holds ([`Reply::files`]). Empty in a file
+    /// written before it was kept: the reply's hash stands for it then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    files: String,
     /// The turn's result.
     class: String,
     /// The words beside the result in its repair question; absent: the
@@ -329,6 +329,20 @@ struct VariedTurn {
     /// What it was judged under.
     #[serde(flatten)]
     under: JudgedUnder,
+}
+
+/// A judged reply, as it is known again.
+#[derive(Debug, Clone, Copy)]
+struct Reply<'a> {
+    /// The hash of its text, as a turn records it.
+    response_hash: &'a str,
+    /// Digest of the files it holds, whatever is said around them.
+    files: &'a str,
+}
+
+/// The digest of the files of a reply under `spec` ([`Reply::files`]).
+fn files_digest(spec: &emission::FileSpec, files: &[String]) -> String {
+    hash::bytes_hash(emission::render_spec(spec, files).as_bytes())
 }
 
 /// Most bytes of a [`VARIED_FILE`] read back.
@@ -354,12 +368,21 @@ impl Varied {
         harness_core::ledger::write_atomic(&dir.join(VARIED_FILE), text.as_bytes())
     }
 
+    /// What the try in `dir` keeps, and what every other sample of its
+    /// question saw vary: an earlier one never learns what a later one saw,
+    /// but no check of it may forget it.
+    fn load_with_samples(attempts_dir: &Path, id: &str) -> Result<Varied, Error> {
+        let mut varied = Varied::load(&attempts_dir.join(id))?;
+        for (_, sample) in sample_ids(attempts_dir, sample_base(id))? {
+            varied.add_turns(Varied::load(&attempts_dir.join(sample))?.turns);
+        }
+        Ok(varied)
+    }
+
     /// The entry of the reply's files that holds for a check under `now`.
-    fn of(&self, response_hash: &str, now: Option<&JudgedUnder>) -> Option<&VariedTurn> {
+    fn of(&self, reply: Reply<'_>, now: Option<&JudgedUnder>) -> Option<&VariedTurn> {
         let now = now?;
-        self.turns
-            .iter()
-            .find(|t| t.response_hash == response_hash && t.holds(now))
+        self.turns.iter().find(|t| t.is_of(reply) && t.holds(now))
     }
 
     /// How turn `index` was first seen to fail, with this very reply.
@@ -373,10 +396,11 @@ impl Varied {
     /// Keep `other`'s turns too, each once.
     fn add_turns(&mut self, other: Vec<VariedTurn>) {
         for turn in other {
+            // The features have no part in whether a result varies.
             let same = |t: &VariedTurn| {
-                t.response_hash == turn.response_hash
+                t.files == turn.files
+                    && (!t.files.is_empty() || t.response_hash == turn.response_hash)
                     && t.under.inputs == turn.under.inputs
-                    && t.under.features == turn.under.features
             };
             if !self.turns.iter().any(same) {
                 self.turns.push(turn);
@@ -387,9 +411,10 @@ impl Varied {
 
 impl VariedTurn {
     /// `failure` as it is kept; the judge's own record is the caller's.
-    fn new(response_hash: &str, failure: &Failure, under: JudgedUnder) -> VariedTurn {
+    fn new(reply: Reply<'_>, failure: &Failure, under: JudgedUnder) -> VariedTurn {
         VariedTurn {
-            response_hash: response_hash.to_string(),
+            response_hash: reply.response_hash.to_string(),
+            files: reply.files.to_string(),
             class: failure.class.to_string(),
             explanation: Some(failure.explanation.to_string()),
             evidence: failure.evidence.clone(),
@@ -398,12 +423,21 @@ impl VariedTurn {
         }
     }
 
-    /// Whether what a check under `now` says cannot undo this result. An
-    /// entry from before its inputs were kept has them in the judge's record
-    /// beside it; one without either holds.
+    /// Whether it is of the files `reply` holds, whatever was said around
+    /// them.
+    fn is_of(&self, reply: Reply<'_>) -> bool {
+        match self.files.is_empty() {
+            true => self.response_hash == reply.response_hash,
+            false => self.files == reply.files,
+        }
+    }
+
+    /// Whether what a check under `now` says cannot undo this result: the
+    /// features have no part in it. An entry from before its inputs were kept
+    /// has them in the judge's record beside it; one without either holds.
     fn holds(&self, now: &JudgedUnder) -> bool {
         if !self.under.inputs.is_empty() {
-            return self.under.inputs == now.inputs && self.under.features == now.features;
+            return self.under.inputs == now.inputs;
         }
         let recorded = self.record.as_ref().and_then(JudgedUnder::inputs_of);
         recorded.is_none_or(|inputs| inputs == now.inputs)
@@ -434,6 +468,59 @@ impl VariedTurn {
             evidence: self.evidence.clone(),
         })
     }
+}
+
+/// The judge's words a repair's note quotes, `<check>: <detail>`: the line
+/// after "The judge said:", else the note.
+fn words_of_a_note(note: &str) -> &str {
+    note.split_once("The judge said:\n")
+        .map_or(note, |(_, said)| said.lines().next().unwrap_or(said))
+}
+
+/// What was seen to vary of the files `record`, a finished try at a piece's
+/// Rust, ended with, while what `verdict` rests on beside them is the same:
+/// `<check>: <words>`, as any sample of its question keeps it, or as the
+/// note of the repair asked for because of it does. A check that passes does
+/// not undo it, so nothing that accepts the try may.
+pub fn seen_to_vary(
+    ledger: &Ledger,
+    record: &AttemptRecord,
+    verdict: &harness_core::Verdict,
+) -> Result<Option<String>, Error> {
+    let spec = &emission::MIGRATE_SPEC;
+    let of = &verdict.inputs;
+    if let Some(last) = record.turns.last() {
+        let turn = (last.request_key.as_str(), last.response_hash.as_str());
+        let files = harness_core::waiting::recorded_answer(ledger, record, turn)
+            .and_then(|(_, asked, answer)| {
+                let (stop, max) = (answer.stop(), asked.max_tokens);
+                match emission::parse_spec(&answer.text, stop, None, max, spec) {
+                    ParsedEmission::Files { files, .. } => Some(files_digest(spec, &files)),
+                    _ => None,
+                }
+            })
+            .unwrap_or_default();
+        let reply = Reply {
+            response_hash: &last.response_hash,
+            files: &files,
+        };
+        let under = JudgedUnder {
+            inputs: of.judged_by(),
+            ..JudgedUnder::default()
+        };
+        let dir = harness_core::waiting::record_dir(ledger, record);
+        let attempts_dir = dir.parent().unwrap_or(&dir);
+        let varied = Varied::load_with_samples(attempts_dir, &record.id)?;
+        let kept = varied.of(reply, Some(&under));
+        if let Some((check, words)) = kept.and_then(|k| failed_check_that(&k.evidence, |_| true)) {
+            return Ok(Some(format!("{check}: {words}")));
+        }
+    }
+    let records = harness_core::attempts::load_unit_attempts(ledger, &record.unit)?;
+    let repair = harness_core::attempts::repair_of_what_varied(&records, record, &of.toolchain);
+    Ok(repair
+        .and_then(|repair| repair.steer_note.as_deref())
+        .map(|note| words_of_a_note(note).to_string()))
 }
 
 /// The words of a failed check in `evidence` that say a result is not the
@@ -797,6 +884,23 @@ impl<'a> Job<'a> {
             Some(&seed.note),
             task,
         )))
+    }
+
+    /// What was seen to vary of `record`, a finished try checked again, when
+    /// a repair was asked for because of it: the judge's words, which the
+    /// repair's note alone holds (the try's own record is never rewritten).
+    fn told_to_a_repair(&self, record: &AttemptRecord) -> Result<Option<String>, Error> {
+        let unit = &self.unit.id;
+        let records = match self.stage.texts().stage {
+            None => harness_core::attempts::load_unit_attempts(self.ledger, unit)?,
+            Some(_) => harness_core::attempts::load_unit_driver_attempts(self.ledger, unit)?,
+        };
+        let now = &record.toolchain;
+        Ok(
+            harness_core::attempts::repair_of_what_varied(&records, record, now)
+                .and_then(|repair| repair.steer_note.as_deref())
+                .map(|note| words_of_a_note(note).to_string()),
+        )
     }
 
     /// The explanation of a failure whose result varies, for this stage.
@@ -1525,7 +1629,7 @@ impl<'a> Job<'a> {
         }
         carried.seen.retain(|seen| seen.turn < seen_before);
         if let Some(seed) = self.steer() {
-            carried.add_turns(Varied::load(&attempts_dir.join(&seed.seed_id))?.turns);
+            carried.add_turns(Varied::load_with_samples(&attempts_dir, &seed.seed_id)?.turns);
         }
         Ok(carried)
     }
@@ -2489,10 +2593,10 @@ impl Run<'_> {
         };
         let mut wrote_candidate = false;
         let mut last_verdict: Option<harness_core::Verdict>;
-        let mut varied = Varied::load(&match self.verifying {
-            Some(rec) => self.job.attempts_dir().join(&rec.id),
-            None => self.work_dir.to_path_buf(),
-        })?;
+        let mut varied = match self.verifying {
+            Some(rec) => Varied::load_with_samples(&self.job.attempts_dir(), &rec.id)?,
+            None => Varied::load(self.work_dir)?,
+        };
         let first_user = first.user.clone();
         let first_system = first.system.clone();
         let mut request = first;
@@ -2683,7 +2787,45 @@ impl Run<'_> {
                             None => Some(first_system.as_str()),
                         },
                     };
-                    let judged = match stage.judge(&ctx, &files, record) {
+                    let files_hash = files_digest(texts.spec, &files);
+                    let was = self.verifying.and_then(|rec| rec.turns.get(index));
+                    // The repair of files seen to vary hands them back: what
+                    // was seen of them stays seen. No Rust is judged again
+                    // for it; a test program is, for the judge may know more
+                    // to say of the one in place.
+                    let handed_back = (self.job.steer()).filter(|seed| {
+                        seed.note_by.as_deref() == Some(harness_core::attempts::NOTE_BY_VARIES)
+                            && files_digest(texts.spec, &seed.files) == files_hash
+                    });
+                    if let (Some(seed), true) =
+                        (handed_back, was.is_some_and(|was| was.result == "green"))
+                    {
+                        return Err(Error::Varies {
+                            attempt: record.id.clone(),
+                            words: words_of_a_note(&seed.note).to_string(),
+                        });
+                    }
+                    let of_the_seed = handed_back.map(|_| Failure {
+                        // One that was judged keeps the class it got.
+                        class: was
+                            .and_then(|was| failed_class(&was.result))
+                            .unwrap_or("oracle"),
+                        explanation: self.job.varies_explanation().into(),
+                        evidence: VARIES_SEED_EVIDENCE.to_string(),
+                    });
+                    let judged = match of_the_seed {
+                        Some(failure) if texts.stage.is_none() => Ok(Judged {
+                            wrote_candidate: false,
+                            failure: Some(failure),
+                            verdict: None,
+                            under: None,
+                        }),
+                        of_the_seed => (stage.judge(&ctx, &files, record)).map(|mut judged| {
+                            judged.failure = judged.failure.or(of_the_seed);
+                            judged
+                        }),
+                    };
+                    let judged = match judged {
                         Err(e @ Error::NotJudged { .. }) if self.verifying.is_none() => {
                             // Not a turn: the answer is kept, and judged
                             // again by the next run; one that answers a
@@ -2738,8 +2880,12 @@ impl Run<'_> {
                     if let Some(under) = &mut under {
                         under.beside.push_str(&self.job.program);
                     }
+                    let reply = Reply {
+                        response_hash: &response_hash,
+                        files: &files_hash,
+                    };
                     let failure = self.with_what_varied(
-                        (record, index, &response_hash),
+                        (record, index, reply),
                         failure,
                         under.as_ref(),
                         &answered,
@@ -2796,8 +2942,7 @@ impl Run<'_> {
         }
     }
 
-    /// The failure of turn `index`, whose reply hashes to `response_hash`,
-    /// judged `under` these inputs to be `failure`, as it is asked about and
+    /// The failure of turn `index`, which is `reply`, judged `under` these inputs to be `failure`, as it is asked about and
     /// kept:
     ///
     /// - a turn found to vary before under the same inputs (`varied`) stays
@@ -2823,7 +2968,7 @@ impl Run<'_> {
     ///   the same every time, so it is the rule that changed.
     fn with_what_varied(
         &self,
-        (record, index, response_hash): (&AttemptRecord, usize, &str),
+        (record, index, reply): (&AttemptRecord, usize, Reply<'_>),
         failure: Option<Failure>,
         under: Option<&JudgedUnder>,
         answered: &dyn Fn(&Failure) -> Result<bool, Error>,
@@ -2839,7 +2984,32 @@ impl Run<'_> {
                 ))
             })
         };
-        if let Some(kept) = varied.of(response_hash, under) {
+        let was = self.verifying.and_then(|rec| rec.turns.get(index));
+        let was_green = was.is_some_and(|was| was.result == "green");
+        if was_green {
+            // Its repair was asked for because it was seen to vary.
+            if let Some(words) = self.job.told_to_a_repair(record)? {
+                return Err(Error::Varies {
+                    attempt: record.id.clone(),
+                    words,
+                });
+            }
+        }
+        if let Some(kept) = varied.of(reply, under) {
+            if was_green {
+                if let Some(words) = checked_differs_words(&kept.evidence) {
+                    return Err(Error::CheckedDiffers {
+                        attempt: record.id.clone(),
+                        words,
+                    });
+                }
+                let (check, words) =
+                    failed_check_that(&kept.evidence, |_| true).unwrap_or_default();
+                return Err(Error::Varies {
+                    attempt: record.id.clone(),
+                    words: format!("{check}: {words}"),
+                });
+            }
             if let (None, None, Some((name, text))) = (self.verifying, &failure, &kept.record) {
                 // The judge's record says what the turn's result rests on.
                 if JUDGE_RECORDS.contains(&name.as_str()) {
@@ -2850,15 +3020,19 @@ impl Run<'_> {
                     }
                 }
             }
-            return as_kept(kept).map(Some);
+            let mut failure = as_kept(kept)?;
+            // Seen by another sample as another failure: one either way.
+            if let Some(class) = was.and_then(|was| failed_class(&was.result)) {
+                failure.class = class;
+            }
+            return Ok(Some(failure));
         }
         let Some(mut failure) = failure else {
             return Ok(None);
         };
-        let was = self.verifying.and_then(|rec| rec.turns.get(index));
         // A test program accepted before it was held to what it prints with
         // the memory checker on.
-        if was.is_some_and(|was| was.result == "green") && self.job.stage.texts().stage.is_some() {
+        if was_green && self.job.stage.texts().stage.is_some() {
             if let Some(words) = checked_differs_words(&failure.evidence) {
                 return Err(Error::CheckedDiffers {
                     attempt: record.id.clone(),
@@ -2898,7 +3072,7 @@ impl Run<'_> {
                 None => failure.explanation = explanation.into(),
             }
         }
-        let first_seen = varied.first_seen(index, response_hash);
+        let first_seen = varied.first_seen(index, reply.response_hash);
         if self.verifying.is_some() {
             let by_a_rule = |class: &str| class == "check";
             return Ok(Some(match first_seen {
@@ -2915,7 +3089,7 @@ impl Run<'_> {
         }
         // The words to ask with: the first that still hold.
         let mut asked = None;
-        let earlier = (varied.turns.iter().rev()).filter(|t| t.response_hash == response_hash);
+        let earlier = (varied.turns.iter().rev()).filter(|t| t.is_of(reply));
         for kept in first_seen.into_iter().chain(earlier) {
             let first = as_kept(kept)?;
             if kept.describes(&failure, under) || answered(&first)? {
@@ -2926,7 +3100,7 @@ impl Run<'_> {
         let otherwise = varies || prints_otherwise(&failure.evidence);
         let failure = asked.unwrap_or(failure);
         let under = under.cloned().unwrap_or_default();
-        let mut kept = VariedTurn::new(response_hash, &failure, under);
+        let mut kept = VariedTurn::new(reply, &failure, under);
         if otherwise {
             kept.record = self.judges_record();
             varied.turns.push(kept);
@@ -2940,7 +3114,7 @@ impl Run<'_> {
             }
             varied
                 .seen
-                .retain(|t| t.turn != now.turn || t.first.response_hash != response_hash);
+                .retain(|t| t.turn != now.turn || t.first.response_hash != reply.response_hash);
             varied.seen.push(now);
         }
         varied.store(self.work_dir)?;

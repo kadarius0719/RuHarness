@@ -477,6 +477,25 @@ pub(crate) fn promote_attempt(
                 None => verdict,
             }
         });
+    // So does what a check of the try, of another sample of its question, or
+    // the repair asked for because of it, keeps.
+    let in_place = match in_place {
+        Ok(v) if v.green => match harness_llm::seen_to_vary(ledger, record, &v) {
+            Ok(Some(words)) => {
+                let mut seen = v.clone();
+                let (name, detail) = words.split_once(": ").unwrap_or(("", &words));
+                seen.checks = vec![harness_core::verdict::Check {
+                    name: name.into(),
+                    passed: false,
+                    detail: detail.into(),
+                }];
+                Ok(v.keeping_what_varied(&seen))
+            }
+            Ok(None) => Ok(v),
+            Err(e) => Err(e),
+        },
+        other => other,
+    };
     let verdict = match in_place {
         Ok(v) if v.green => v,
         other => {

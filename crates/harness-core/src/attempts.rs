@@ -93,6 +93,25 @@ pub fn varies_note_by(r: &AttemptRecord) -> bool {
     r.seeded_from.is_some() && r.note_by.as_deref() == Some(NOTE_BY_VARIES)
 }
 
+/// The repair of `record` asked for because a later check saw its result vary
+/// ([`varies_note_by`]), of the same C and test program and, as far as it was
+/// judged, by the same tools as `toolchain`: what was seen stays seen,
+/// however that repair ended, so `record` is not accepted on a check that
+/// passes.
+pub fn repair_of_what_varied<'a>(
+    records: &'a [AttemptRecord],
+    record: &AttemptRecord,
+    toolchain: &[String],
+) -> Option<&'a AttemptRecord> {
+    (records.iter()).find(|r| {
+        varies_note_by(r)
+            && r.seeded_from.as_ref() == Some(&record.id)
+            && r.unit_source == record.unit_source
+            && r.driver == record.driver
+            && (r.toolchain.is_empty() || r.toolchain == toolchain)
+    })
+}
+
 /// Whether `r` is a steer attempt whose note the harness wrote from the
 /// Speed measurement.
 pub fn speed_note_by(r: &AttemptRecord) -> bool {

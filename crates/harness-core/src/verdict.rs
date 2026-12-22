@@ -292,7 +292,28 @@ pub struct VerdictInputs {
     pub variables: Vec<String>,
 }
 
+/// Digest of what a result rests on beside the Rust (or the test program)
+/// that was judged: the piece's C, its test program, the tools (which name
+/// the memory checker's switches) and the linked pieces, as they are
+/// recorded. While it is the same, a result once seen to vary is not undone
+/// by another check. The one place that names the four.
+pub fn judged_by(
+    (unit_source, driver): (&str, &str),
+    toolchain: &[String],
+    dependencies: &[crate::deps::Dependency],
+) -> String {
+    // Strings and lists of strings: nothing here can fail to serialize.
+    let inputs = serde_json::to_vec(&(unit_source, driver, toolchain, dependencies));
+    crate::hash::bytes_hash(&inputs.unwrap_or_default())
+}
+
 impl VerdictInputs {
+    /// [`judged_by`] of these.
+    pub fn judged_by(&self) -> String {
+        let test = (self.unit_source.as_str(), self.driver.as_str());
+        judged_by(test, &self.toolchain, &self.dependencies)
+    }
+
     /// `variables` as a verdict records them: sorted, each name once.
     pub fn variables_of(variables: &[String]) -> Vec<String> {
         let mut out = variables.to_vec();
@@ -362,10 +383,7 @@ impl Verdict {
     /// other verdict comes back as it is.
     pub fn keeping_what_varied(self, earlier: &Verdict) -> Verdict {
         let (now, then) = (&self.inputs, &earlier.inputs);
-        let same_test = now.unit_source == then.unit_source
-            && now.driver == then.driver
-            && now.toolchain == then.toolchain
-            && now.dependencies == then.dependencies;
+        let same_test = now.judged_by() == then.judged_by();
         let same_rust = now.rust_crate == then.rust_crate;
         self.holding((earlier.checks.iter()).filter(|c| {
             let of_the_test = says_test_varies(&c.detail) && !says_only_cut_off(&c.detail);

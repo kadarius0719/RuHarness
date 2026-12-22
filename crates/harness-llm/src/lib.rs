@@ -76,6 +76,7 @@ pub use missed_bugs::InUse;
 pub use progress::Progress;
 pub use providers::{checked_complete, ProviderProfile, ResolvedProvider};
 pub use slim::{is_too_large, DirectivePass};
+pub use trajectory::seen_to_vary;
 pub use triage::{run_triage, TriageOutcome};
 
 /// `text` reduced to printable ASCII and cut to `max_bytes` — how

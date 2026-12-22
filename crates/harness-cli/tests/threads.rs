@@ -350,6 +350,65 @@ fn a_rust_that_varies_is_never_accepted_and_leads_to_a_repair_told_so() {
     assert!(plan.contains("status = \"in-progress\""), "{plan}");
 }
 
+/// `harness promote` puts a finished try in its place on one more check: what
+/// a check of the try saw vary, and what its repair was asked for because of,
+/// still counts then.
+#[test]
+fn a_try_seen_to_vary_is_not_put_in_place_by_its_own_command() {
+    let tmp = with_a_test_program("cli-threads-promote");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    ask(root, &["migrate", "u-work"]);
+    let (asked, _) = question(&unit.join("traces"));
+    answer_rust(&asked, LOGIC);
+    let r = ask(root, &["migrate", "u-work", "--no-promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let entry = std::fs::read_dir(unit.join("attempts")).unwrap().next();
+    let attempt = entry.unwrap().unwrap().path();
+    let id = attempt.file_name().unwrap().to_str().unwrap().to_string();
+    let record = std::fs::read_to_string(attempt.join("attempt.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    let words = format!("{RUST_VARIES}1 of 20 runs did not match the C");
+
+    // As a check of the same files left it, then as the repair asked for
+    // because of one did.
+    let varied = attempt.join("varied.json");
+    let kept = serde_json::json!({"turns": [{
+        "response_hash": record["turns"][0]["response_hash"],
+        "class": "oracle",
+        "evidence": format!("check `differential-driver` failed:\n| {words}\n"),
+    }]});
+    std::fs::write(&varied, kept.to_string()).unwrap();
+    let repair = attempt.with_file_name("a-00000000000a");
+    let promote = ["promote", "u-work", id.as_str(), "--target", "."];
+    for by_a_repair in [false, true] {
+        if by_a_repair {
+            std::fs::remove_file(&varied).unwrap();
+            std::fs::create_dir_all(&repair).unwrap();
+            let mut of = record.clone();
+            of["id"] = "a-00000000000a".into();
+            of["outcome"] = "red".into();
+            of["promoted"] = false.into();
+            of["seeded_from"] = id.clone().into();
+            of["note_by"] = "varies".into();
+            of["steer_note"] =
+                format!("It varies.\nThe judge said:\ndifferential-driver: {words}\n").into();
+            std::fs::write(repair.join("attempt.json"), of.to_string()).unwrap();
+        }
+        let r = harness(root, &promote);
+        assert_ne!(r.code, 0, "{}", r.said);
+        assert!(
+            r.said.contains("1 of 20 runs did not match the C") && r.said.contains("rolled back"),
+            "{}",
+            r.said
+        );
+    }
+    std::fs::remove_file(repair.join("attempt.json")).unwrap();
+    std::fs::remove_dir(&repair).unwrap();
+    let r = harness(root, &promote);
+    assert_eq!(r.code, 0, "{}", r.said);
+}
+
 /// A green check made on single runs is out of date by name, and one
 /// command makes it again; the piece holding `main` has none to make.
 #[test]

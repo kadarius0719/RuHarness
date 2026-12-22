@@ -1119,7 +1119,7 @@ impl Stage for DriverStage<'_> {
             &of.toolchain,
             &of.dependencies,
             ctx.features,
-        )?;
+        );
         // The planted bugs the person ruled out: the question lists the
         // others.
         let ruled_out = validation.mutation.as_ref().map(|m| m.all_ruled_out());
@@ -1776,7 +1776,8 @@ return 0;\n}\n";
         check_prompt_fixture("driver-steer-varies.txt", &fixture_text(&asked));
 
         // Answered, it finishes as its own attempt, marked as the harness's.
-        TraceAdapter::record(&fx.traces, &asked, &good().unwrap()).unwrap();
+        let other = reply(emit(&format!("{DRIVER}\n"))).unwrap();
+        TraceAdapter::record(&fx.traces, &asked, &other).unwrap();
         let done = run_repair(
             &fx,
             &external,
