@@ -181,6 +181,19 @@ impl<'a, 'p> Now<'a, 'p> {
         })
     }
 
+    /// Whether `record`, green or not, is of these very files: the piece's
+    /// C, its test program's text and the pieces that is linked with. What
+    /// was found to vary on them varies still, whatever a check of them says
+    /// that passes once.
+    pub fn same_files(&self, record: &DriverValidation) -> bool {
+        record.is_fresh(
+            &self.unit_source,
+            &self.driver,
+            self.linked(&record.inputs.dependencies).as_deref(),
+            Default::default(),
+        )
+    }
+
     /// Whether `record` was made on exactly this, green or not
     /// ([`DriverValidation::is_fresh`]).
     pub fn describes(&self, record: &DriverValidation) -> bool {
@@ -441,6 +454,27 @@ fn why_not(
         }
         let varies = (record.checks.iter())
             .any(|c| !c.passed && crate::verdict::says_test_varies(&c.detail));
+        // A check that did not pass says nothing of other files than its own:
+        // of those in place now, the measure is made first, which asks no
+        // model. Of the same files what it found stands, and other switches
+        // for the memory checker change nothing in it.
+        let since =
+            (now.otherwise(record)).filter(|o| !o.asks_for_a_new_one && !o.only_the_checker);
+        if let Some(since) = since {
+            let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
+            return of_other_inputs(
+                format!(
+                    "{}, and {}",
+                    match varies {
+                        true => "it did not print the same on every run",
+                        false => "its last check did not pass",
+                    },
+                    since.why
+                ),
+                crate::ruled_out::way_out(&cmd, not_passed_since),
+                not_passed_since,
+            );
+        }
         return of_other_inputs(
             if varies {
                 "it does not print the same on every run".into()
@@ -689,6 +723,77 @@ mod tests {
             assert_eq!(of().comes_first(true), First::Person);
             std::fs::remove_file(&measure).unwrap();
         }
+        // A check that did not pass speaks of the files it was made on. Of
+        // others the measure comes first; of the same ones what it found
+        // stands, and only a new test program helps.
+        let mut varied = good.clone();
+        varied.green = false;
+        varied.checks[0].passed = false;
+        let mut weak = varied.clone();
+        varied.checks[0].detail = format!("{}x", crate::verdict::TEST_VARIES_LEAD_IN);
+        weak.checks[0].detail = "caught 3 of 24".into();
+        let config: crate::config::TargetConfig = toml::from_str(
+            "schema_version = 1\n[target]\nname = \"x\"\nsource_dir = \"src\"\n\
+             [oracle]\nmemory_checker_defines = [\"OFF\"]\n",
+        )
+        .expect("config");
+        let checked_otherwise = Switches::of(&config).expect("a switch");
+        for (record, today, before) in [
+            (
+                &varied,
+                "it does not print the same on every run",
+                "it did not print the same on every run",
+            ),
+            (
+                &weak,
+                "its last check did not pass",
+                "its last check did not pass",
+            ),
+        ] {
+            let of = |now: &Now<'_, '_>| {
+                (check(&ledger, &unit, now, Some(record), None).out_of_date).expect("no pass")
+            };
+            let anew = format!("{today}; `harness gen-driver u --promote` asks for a new one");
+            assert!(now.same_files(record));
+            assert_eq!(of(&now).words(), anew);
+            assert_eq!(of(&now).comes_first(false), First::NewTestProgram);
+            for (other, what) in [
+                (
+                    Now {
+                        unit_source: "blake3:mended".into(),
+                        ..now.clone()
+                    },
+                    "it was checked on other C than the piece has now",
+                ),
+                (
+                    Now {
+                        driver: "blake3:mended".into(),
+                        ..now.clone()
+                    },
+                    "its check is of another test program than the one in place",
+                ),
+                (
+                    other.clone(),
+                    "the pieces it is linked with changed since it was checked: u-b",
+                ),
+            ] {
+                assert!(!other.same_files(record));
+                assert_eq!(
+                    of(&other).words(),
+                    format!(
+                        "{before}, and {what}; measure it again: `harness gen-driver u \
+                         --measure-again`"
+                    )
+                );
+                assert_eq!(of(&other).comes_first(false), First::Measure);
+            }
+            // Other switches for the memory checker change nothing in it.
+            let switched = Now {
+                switches: checked_otherwise.clone(),
+                ..now.clone()
+            };
+            assert_eq!(of(&switched).words(), anew);
+        }
         // No test program in place: nothing to say of its check.
         let none = Now {
             driver: String::new(),
@@ -861,8 +966,12 @@ mod tests {
         red.store(&ledger.driver_measure_path("u")).expect("stored");
         assert!(with(&|n| n.dependencies = Some(Vec::new()))
             .contains("measured again since, it did not pass"));
+        let alone = Now {
+            dependencies: Some(Vec::new()),
+            ..now.clone()
+        };
         assert_eq!(
-            why(&now, Some(&red)).as_deref(),
+            why(&alone, Some(&red)).as_deref(),
             Some(
                 "its last check did not pass; `harness gen-driver u --promote --tool t-cli` asks \
                  for a new one"

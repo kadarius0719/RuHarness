@@ -329,17 +329,14 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         out(checking_line().to_string());
         harness_oracle::validate_driver_pinned(&ctx, unit, candidate).map(
             |(mut validation, times, pinned)| {
-                let i = &validation.inputs;
-                let known = varies::known_to_vary(
-                    &ledger,
-                    &unit.id,
-                    &i.unit_source,
-                    &i.driver,
-                    Some(&i.dependencies),
-                );
                 // The text of the one in place, given back: what that is
                 // known to do stands, and is what the next turn is told.
-                if let Some((record, _)) = known.filter(|_| validation.green) {
+                let lookup = harness_core::deps::Lookup::new(&plan_doc);
+                let known = harness_core::test_program::Now::read(&ctx, &facts, &lookup, unit)
+                    .ok()
+                    .filter(|now| validation.green && now.driver == validation.inputs.driver)
+                    .and_then(|now| varies::known_to_vary(&ledger, &unit.id, &now));
+                if let Some((record, _)) = known {
                     out(
                         "gen-driver: this is the test program in place, word for word, which was \
                          found not to print the same on every run: that it passed this time \
@@ -774,18 +771,13 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     let validation_path = ledger.driver_validation_path(unit_id);
     let lookup = piece.lookup();
     let now = piece.now(unit, &lookup)?;
-    if let Some((_, words)) = varies::known_to_vary(
-        ledger,
-        unit_id,
-        &now.unit_source,
-        &now.driver,
-        now.dependencies.as_deref(),
-    ) {
+    if let Some((_, words)) = varies::known_to_vary(ledger, unit_id, &now) {
         out(format!(
             "gen-driver: {unit_id}'s test program was found not to print the same on every run \
-             ({words}), and nothing it is made of changed since. A check that passes now would \
-             prove nothing, so it is not measured again, and no Rust is judged by it; `{}` asks \
-             for a repair of it, told what varied",
+             ({words}), and the piece's C, the test program's text and the pieces it is linked \
+             with are the same as then. A check of them that passes now would prove nothing, so \
+             it is not measured again, and no Rust is judged by it; `{}` asks for a repair of \
+             it, told what varied",
             crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"))
         ));
         return Ok(EXIT_ORACLE_RED);

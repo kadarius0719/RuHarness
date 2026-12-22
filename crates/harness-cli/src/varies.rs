@@ -27,6 +27,7 @@ use harness_core::attempts::{self, AttemptRecord};
 use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
 use harness_core::memory_checker::Switches;
+use harness_core::test_program::Now;
 use harness_core::verdict::{says_checked_differs, says_rust_varies, says_test_varies};
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 
@@ -65,16 +66,18 @@ impl Of {
 fn last_check_says(
     ctx: &TargetContext,
     ledger: &Ledger,
+    facts: &Facts,
     unit: &Unit,
     of: Of,
     (unit_source, driver): (&str, &str),
 ) -> Option<String> {
     if of == Of::TestProgram {
-        // Its own newest measure (`--measure-again`) can say it too.
+        // Its own newest measure (`--measure-again`) can say it too, of the
+        // files it was made on.
         let measured = DriverValidation::load(&ledger.driver_measure_path(&unit.id)).ok();
         let switches = Switches::of(&ctx.config).unwrap_or_default();
         let said = measured
-            .filter(|m| m.inputs.unit_source == unit_source && m.inputs.driver == driver)
+            .filter(|m| of_the_same_files(ctx, ledger, facts, unit, m))
             .and_then(|m| {
                 let of_today = switches.compared(&m.inputs.toolchain);
                 what_a_measure_varies(&m)
@@ -103,6 +106,22 @@ fn last_check_says(
     says.then(|| format!("{}: {}", check.name, check.detail))
 }
 
+/// Whether `record` of `unit`'s test program is of the files in place now
+/// ([`Now::same_files`]); not so when they cannot be read.
+fn of_the_same_files(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+    record: &DriverValidation,
+) -> bool {
+    let Ok(plan) = harness_core::Plan::load(&ledger.plan_path()) else {
+        return false;
+    };
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    Now::read(ctx, facts, &lookup, unit).is_ok_and(|now| now.same_files(record))
+}
+
 /// `<check>: <detail>` of the failed check of `measure` that says the test
 /// program does not print the same on every run.
 pub(crate) fn what_a_measure_varies(measure: &DriverValidation) -> Option<String> {
@@ -119,9 +138,7 @@ pub(crate) fn what_a_measure_varies(measure: &DriverValidation) -> Option<String
 pub(crate) fn known_to_vary(
     ledger: &Ledger,
     unit: &str,
-    unit_source: &str,
-    driver: &str,
-    linked: Option<&[harness_core::deps::Dependency]>,
+    now: &Now<'_, '_>,
 ) -> Option<(DriverValidation, String)> {
     let records = [
         ledger.driver_validation_path(unit),
@@ -130,8 +147,7 @@ pub(crate) fn known_to_vary(
     records.iter().find_map(|path| {
         let record = DriverValidation::load(path).ok()?;
         let words = what_a_measure_varies(&record)?;
-        let these = record.is_fresh(unit_source, driver, linked, Default::default());
-        these.then_some((record, words))
+        now.same_files(&record).then_some((record, words))
     })
 }
 
@@ -176,7 +192,7 @@ pub(crate) fn test_program_first(
 ) -> Result<()> {
     let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
     let now = (unit_source.as_str(), driver.as_str());
-    if let Some(words) = last_check_says(ctx, ledger, unit, Of::TestProgram, now) {
+    if let Some(words) = last_check_says(ctx, ledger, facts, unit, Of::TestProgram, now) {
         let mend = model_hint(ctx, &format!("gen-driver {} --promote", unit.id));
         if note_by(&words) == attempts::NOTE_BY_MEMORY_CHECKER {
             // Whether that counts against it is not decided here: this only
@@ -252,7 +268,7 @@ pub(crate) fn due(
     let made_it = |r: &&AttemptRecord| {
         r.outcome == "green" && r.candidate_digest == in_place && !in_place.is_empty()
     };
-    let Some(words) = last_check_says(ctx, ledger, unit, of, (&unit_source, &driver)) else {
+    let Some(words) = last_check_says(ctx, ledger, facts, unit, of, (&unit_source, &driver)) else {
         // A repair that is in place stands for the piece: the try it
         // repaired, asked again, would only be found to vary once more.
         if retry {

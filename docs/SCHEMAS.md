@@ -2466,14 +2466,24 @@ out as needing attention only when what helps is the person's to do (a switch it
 when a green try waits that a new test program would throw away. A piece in Rust it leaves out.
 When the new test program is the one in place, byte for byte, its new check is recorded in place
 of the one that did not count (`gen-driver`, with or without `--promote`), and nothing is said to
-be replaced.
+be replaced. Nothing is said while the C changed since the plan: that comes first.
+
+A record that is not green speaks of the files it was made on, too. When the C, the test program
+or the linked pieces are others today, the words are `<what was found>, and <what changed>;
+measure it again: …`, and the measure comes first (`it did not print the same on every run, and it
+was checked on other C than the piece has now`); a pass is recorded in its place. Of the same files
+its answer is a new test program, whatever `memory_checker_defines` gives now; only a print that
+the memory checker changed is measured again under other switches.
 
 **The same text never clears "varies"** (2026-12-22). While the record or the newest measure says
 that the test program did not print the same on every run, of the same C, the same `driver.c` and
 the same linked pieces, one check that passes proves nothing: `--measure-again` measures nothing,
 says so and exits 10, with both records as they were; and a try whose answer is that text keeps
-the earlier refusal as its result, so the next turn asks for a repair told what varied. The way
-on is a new test program (`gen-driver <unit> --promote`). Nothing is said while the C changed since the plan: that comes first.
+the earlier refusal as its result, so the next turn asks for a repair told what varied. The refusal
+names those three things, since a compiler changed since does not make them others. The way on is a
+new test program (`gen-driver <unit> --promote`), or a mended one: once any of the three is another,
+the measure is offered again. The linked pieces are compared as for any record, so a file cut apart
+without a change is the same.
 
 **A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The
 bugs a record left out are the ones in its `ruled_out` lists (the main draw's and each

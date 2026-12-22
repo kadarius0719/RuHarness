@@ -465,6 +465,98 @@ fn a_threaded_piece_checked_on_single_runs_is_checked_again_without_a_model() {
     assert!(status().contains("verdict=green (fresh)"), "{}", status());
 }
 
+/// What was found to vary was found of the files it was found on. Once a
+/// person mended the test program, or the piece's C, every command names the
+/// measure, which asks no model, and a pass counts. Of the same files it
+/// never does.
+#[test]
+fn a_test_program_that_varied_is_measured_again_once_something_was_mended() {
+    let tmp = with_a_test_program("cli-threads-mended");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let driver = unit.join("driver.c");
+    let measure = || {
+        harness(
+            root,
+            &["gen-driver", "u-work", "--measure-again", "--target", "."],
+        )
+    };
+    let status = || ok(root, &["state", "status", "--target", "."]);
+    let first = |said: &str| {
+        let list = ask(root, &["run", "--list"]).said;
+        assert!(list.contains(said), "no {said:?} in:\n{list}");
+    };
+    let varying = STEADY_DRIVER.replace("return 0;", "printf(\"seen %d\\n\", seen);\n  return 0;");
+    std::fs::write(&driver, varying).unwrap();
+    assert_eq!(measure().code, 10);
+    assert!(
+        status().contains("it does not print the same on every run; `harness gen-driver u-work"),
+        "{}",
+        status()
+    );
+    first("u-work — a new test program");
+    // The three things that count as the same are named.
+    let r = measure();
+    assert!(
+        r.code == 10
+            && r.said.contains(
+                "the piece's C, the test program's text and the pieces it is linked with are the \
+                 same as then"
+            ),
+        "{}",
+        r.said
+    );
+
+    // The person takes the line out by hand.
+    std::fs::write(&driver, STEADY_DRIVER).unwrap();
+    assert!(
+        status().contains(
+            "it did not print the same on every run, and its check is of another test program \
+             than the one in place; measure it again: `harness gen-driver u-work --measure-again"
+        ),
+        "{}",
+        status()
+    );
+    first("u-work — its test program measured again, with no model");
+    let r = measure();
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!status().contains("test-program="), "{}", status());
+
+    // The same found of this text, and then the C mended.
+    let varies = format!("{}x", harness_core::verdict::TEST_VARIES_LEAD_IN);
+    for name in ["driver-validation.json", "driver-measure.json"] {
+        edit_json(&unit.join(name), |v| {
+            v["green"] = false.into();
+            v["checks"][0]["passed"] = false.into();
+            v["checks"][0]["detail"] = varies.clone().into();
+        });
+    }
+    let known = std::fs::read(unit.join("driver-validation.json")).unwrap();
+    assert_eq!(measure().code, 10);
+    assert_eq!(
+        std::fs::read(unit.join("driver-validation.json")).unwrap(),
+        known
+    );
+    common::write(
+        &root.join("src/work.c"),
+        &WORK_C.replace("given * 3 + 1", "given * 3 + 2"),
+    );
+    ok(root, &["scan", "--target", "."]);
+    ok(root, &["plan", "--target", "."]);
+    first("u-work — its test program measured again, with no model");
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(
+        r.said
+            .contains("it was checked on other C than the piece has now")
+            && r.said.contains("--measure-again"),
+        "{}",
+        r.said
+    );
+    let r = measure();
+    assert_eq!(r.code, 0, "{}", r.said);
+    first("u-work — its Rust");
+}
+
 /// A test program that prints what timing decides, accepted before it was
 /// run again and again: no Rust is asked for on its word, and `gen-driver`
 /// asks for its repair, told what varied.
@@ -525,7 +617,7 @@ fn a_test_program_that_varies_is_mended_first() {
         r.said
             .contains("was found not to print the same on every run")
             && r.said
-                .contains("A check that passes now would prove nothing")
+                .contains("A check of them that passes now would prove nothing")
             && r.said.contains("harness gen-driver u-work --promote")
             && !r.said.contains("recorded"),
         "{}",
