@@ -6248,6 +6248,17 @@ int add(int a, int b) { return a + b; }\n";
         max_tokens: u32,
         retry: bool,
     ) -> Result<MigrationOutcome, Error> {
+        run_repairing(fx, provider, judge, max_tokens, retry, 1)
+    }
+
+    fn run_repairing(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        judge: &FakeOracle,
+        max_tokens: u32,
+        retry: bool,
+        max_repairs: u32,
+    ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
             layouts: None,
@@ -6256,7 +6267,7 @@ int add(int a, int b) { return a + b; }\n";
             provider,
             model: "test-model",
             max_tokens,
-            max_repairs: 1,
+            max_repairs,
             traces_dir: &fx.traces,
             retry,
             attempt: None,
@@ -6457,6 +6468,110 @@ int add(int a, int b) { return a + b; }\n";
                 assert_eq!(ended, [("in-progress", 1), ("red", 1)]);
                 assert_eq!(unanswered_keys(&fx.traces).len(), 1, "one repair is asked");
             }
+        }
+    }
+
+    /// What each try of the piece came to, by how many turns it has.
+    fn ended(fx: &Fx) -> Vec<(String, usize)> {
+        let ledger = Ledger::new(fx.target.root.clone());
+        let records = attempts::load_unit_attempts(&ledger, UNIT).unwrap();
+        let mut ended: Vec<_> = (records.iter())
+            .map(|r| (r.outcome.clone(), r.turns.len()))
+            .collect();
+        ended.sort_unstable();
+        ended
+    }
+
+    fn answer_one(fx: &Fx, key: &str, reply: &CompletionResponse) {
+        let text = std::fs::read_to_string(fx.traces.join(format!("{key}.request.json")));
+        let question: CompletionRequest = serde_json::from_str(&text.unwrap()).unwrap();
+        TraceAdapter::record(&fx.traces, &question, reply).unwrap();
+    }
+
+    /// The first try's repair is out when the other's answer comes. That
+    /// answer is judged, and when it fails too nobody is asked to repair it:
+    /// the repair somebody may be writing is the one waited for, and read.
+    #[test]
+    fn a_repair_that_is_out_is_waited_for_when_another_answer_fails() {
+        for passes in [false, true] {
+            let fx = fixture(&format!("repair-out-{passes}"));
+            let provider = external(&fx);
+            let run = |judge: &FakeOracle, max| run_worded(&fx, &provider, judge, max, false);
+            run(&oracle(vec![]), 4096).unwrap_err();
+            let first = unanswered_keys(&fx.traces).remove(0);
+            run(&oracle(vec![]), 8192).unwrap_err();
+            let mut second = unanswered_keys(&fx.traces);
+            second.retain(|key| *key != first);
+            answer_one(&fx, &first, &good().unwrap());
+            run(&oracle(vec![diff_failure()]), 4096).unwrap_err();
+            let mut repair = unanswered_keys(&fx.traces);
+            repair.retain(|key| *key != second[0]);
+            assert_eq!(repair.len(), 1);
+
+            answer_one(&fx, &second[0], &good().unwrap());
+            let judge = oracle(vec![if passes { green() } else { diff_failure() }]);
+            let done = run(&judge, 8192);
+            assert_eq!(judge.calls.borrow().len(), 1);
+            assert_eq!(unanswered_keys(&fx.traces), repair, "the one repair is out");
+            if passes {
+                assert_eq!(done.unwrap().record.outcome, "green");
+                assert_eq!(ended(&fx), [("green".into(), 1), ("in-progress".into(), 1)]);
+                continue;
+            }
+            let Error::Awaiting { path, attempt } = done.unwrap_err() else {
+                panic!("it waits");
+            };
+            assert!(path.ends_with(format!("{}.response.json", repair[0])));
+            assert_eq!(ended(&fx), [("in-progress".into(), 1), ("red".into(), 1)]);
+            // Asked for in either way, the command waits for it, and reads it.
+            for max in [4096, 8192] {
+                run(&oracle(vec![diff_failure()]), max).unwrap_err();
+                assert_eq!(unanswered_keys(&fx.traces), repair, "{max}");
+            }
+            answer_one(
+                &fx,
+                &repair[0],
+                &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap(),
+            );
+            let done = run(&oracle(vec![diff_failure(), green()]), 8192).unwrap();
+            assert_eq!(done.record.outcome, "green");
+            assert_eq!(Some(done.record.id), attempt);
+        }
+    }
+
+    /// A try with a judged repair goes on from there when the other's first
+    /// answer fails too, whichever of the two the command begins with.
+    #[test]
+    fn the_try_further_along_is_the_one_repaired() {
+        for (begins_with, blocked) in [(4096, false), (8192, false), (4096, true)] {
+            let fx = fixture(&format!("further-along-{begins_with}-{blocked}"));
+            let provider = external(&fx);
+            let run = |judge: &FakeOracle, max| run_repairing(&fx, &provider, judge, max, false, 2);
+            run(&oracle(vec![]), 4096).unwrap_err();
+            let first = unanswered_keys(&fx.traces).remove(0);
+            run(&oracle(vec![]), 8192).unwrap_err();
+            answer_one(&fx, &first, &good().unwrap());
+            run(&oracle(vec![diff_failure()]), 4096).unwrap_err();
+            for key in unanswered_keys(&fx.traces) {
+                let text = std::fs::read_to_string(fx.traces.join(format!("{key}.request.json")));
+                let answer = match blocked && !text.unwrap().contains("[CURRENT RUST]") {
+                    true => reply("<blocked>it cannot be done</blocked>".to_string()),
+                    false => reply(emit(LOGIC, &format!("{FFI}\n"))),
+                };
+                answer_one(&fx, &key, &answer.unwrap());
+            }
+            let judge = oracle(vec![diff_failure(); 8]);
+            let err = run(&judge, begins_with).unwrap_err();
+            assert!(matches!(err, Error::Awaiting { .. }), "{err}");
+            let other = if blocked { "blocked" } else { "red" };
+            let mut both = [("in-progress".to_string(), 2), (other.to_string(), 1)];
+            both.sort_unstable();
+            assert_eq!(ended(&fx), both);
+            let out = unanswered_keys(&fx.traces);
+            assert_eq!(out.len(), 1);
+            let asked = fx.traces.join(format!("{}.request.json", out[0]));
+            let asked = std::fs::read_to_string(asked).unwrap();
+            assert!(asked.contains("2. repair -> oracle"), "the second repair");
         }
     }
 

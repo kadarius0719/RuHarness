@@ -1912,15 +1912,22 @@ another test program) is put away the same way in the attempt it was given to, w
 which attempt took it: at once when that one judged it, and, when that one finished before it came
 to it (the first answer already passed), then. A run cut short while it judged left no file: one is
 written straight into `withdrawn/`. So no later command judges it again, with a connected model
-either.
+either. Two things are known and left as they are: when the harness is killed between storing the
+judged turn and writing that file, the next `--retry` with a connected model judges the answer once
+more; and an answer put away because the first one already passed was never judged, and stays put
+away when the attempt that passed is dropped.
 
 **The same for an answer that was only never judged** (2026-12-22): before a new first question is
 put, `migrate` and `gen-driver` also go on with a try of the same C and asker that stopped between
 an answer and its verdict (a hand-off answered under older words; a live answer whose judging was
 cut short), and with one an earlier harness ended as `truncated` for a count, when its answer is
 whole to today's reading and no other try had it judged. Where two such answers wait, both are
-judged before a repair is asked for: a try the judge says no to is then closed with the turns it
-has (`red`), and the next one is judged; the repair is of the last one. `gen-driver` judges an
+judged before a repair is asked for, and one repair is asked: of the try that is further along (the
+one with more judged turns; of two with as many, the one whose question is out already, else the one
+judged last). A try left for the other is closed with the turns it has (`red`) only when it is not
+the one further along and its own question is not out: so what its repairs brought is not begun
+again, and an answer somebody is writing for it is still read. When its question is out the command
+ends waiting for that one, and later commands do too, in the words it was put in. `gen-driver` judges an
 answer to the question for a stronger test program too when it would put the ordinary question
 today; the other way round it does not, so that an answer that was to be a first test program
 never takes the place of the one in use.
@@ -1930,7 +1937,10 @@ longer counts as waiting, in any reading, once another try for that C was accept
 first question whose words changed does not either once another try for the same C was asked for in
 the same way after it (by the same provider and model, with the same requester and note): an answer
 to it is still judged. Of two records without a `step` only an accepted one is known to have taken
-its place, and not that of a question to change what is in use. `state status` then says `left
+its place, and not that of a question to change what is in use. In a project where only some records
+have a `step` (every one made before 2026-12-22, until a command writes the first), an accepted
+attempt can so make a question read as left unanswered that was in truth asked after it: it reads
+right from the next command on that writes a record of that question. `state status` then says `left
 unanswered` or `replaced` in place of `in-progress` (`left unfinished` for a try cut short before it
 asked), and a line for the try: `its question was replaced by a newer one; an answer to it would
 still be judged`, or `its question was left unanswered: another try was accepted, and nothing waits

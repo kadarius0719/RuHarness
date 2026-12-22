@@ -1003,6 +1003,11 @@ impl<'a> Job<'a> {
     /// Run the stage for the job's unit — see the module docs for what a
     /// re-run of an existing attempt does.
     pub(crate) fn run(&self) -> Result<Outcome, Error> {
+        self.run_after(&GaveWay::default())
+    }
+
+    /// [`Job::run`], after this command left some tries for another one.
+    fn run_after(&self, left: &GaveWay) -> Result<Outcome, Error> {
         let params = self.params;
         let provider = params.provider;
         let texts = self.stage.texts();
@@ -1022,7 +1027,10 @@ impl<'a> Job<'a> {
         // comes before any new question, in the words it was asked in.
         let going_on = match provider.kind == REPLAY_KIND {
             true => None,
-            false => self.going_on(&first, &first_key, None)?,
+            false => match self.gone_back_to(left)? {
+                Some(back) => Some(back),
+                None => self.going_on(&first, &first_key, None)?,
+            },
         };
         let (first, first_key, going_on) = match going_on {
             Some(going_on) => {
@@ -1147,9 +1155,11 @@ impl<'a> Job<'a> {
             self.stage.before_asking()?;
         }
         let mut judged_before = Vec::new();
+        let mut waited_on = None;
         let (linked, driver_rules, began) = match resumed {
             Some(earlier) => {
                 judged_before = earlier.turns;
+                waited_on = earlier.awaiting;
                 (earlier.linked, earlier.driver_rules, earlier.began)
             }
             None => (self.stage.linked(), self.stage.driver_rules(), 0),
@@ -1218,10 +1228,22 @@ impl<'a> Job<'a> {
         run.asked = asked;
         run.took_over = took_over;
         run.judged_before = std::cell::RefCell::new(judged_before);
+        run.waited_on = waited_on;
+        run.left = left.left_open.clone();
         run.store(&mut record)?;
         let (wrote_candidate, verdict) = run.drive(&mut record, first)?;
-        if run.gave_way.get() {
-            return self.run();
+        if let Some(gave_way) = run.gave_way.take() {
+            return self.run_after(&gave_way);
+        }
+        // The other one ended without a repair to ask for (it was blocked, or
+        // cut short): this command goes on where it left off.
+        if let Some((last, rest)) = left.left_open.split_last() {
+            if record.outcome != "green" {
+                return self.run_after(&GaveWay {
+                    left_open: rest.to_vec(),
+                    back_to: Some(last.clone()),
+                });
+            }
         }
 
         Ok(Outcome {
@@ -1250,14 +1272,15 @@ impl<'a> Job<'a> {
     /// - a hand-off that ended as cut short, for its answer's count alone,
     ///   whose answer is whole to today's reading: a new sample judges it;
     /// - a hand-off that waits with judged turns, when its first question
-    ///   would be another today and nothing was asked in today's words yet:
-    ///   its turns were paid for too.
+    ///   would be another today and nothing was asked in today's words yet,
+    ///   or what was had finished before this one was last gone on with
+    ///   ([`Run::gives_way`]): its turns were paid for too.
     ///
     /// `None` leaves the run as it is without all this: a question that is
     /// the same today finds its answer by itself.
     ///
     /// `besides` is the try a run is at when it asks for another one with an
-    /// answer nobody judged ([`Run::another_to_judge`]): not that try, and no
+    /// answer nobody judged ([`Run::gives_way`]): not that try, and no
     /// question without an answer.
     fn going_on(
         &self,
@@ -1268,14 +1291,7 @@ impl<'a> Job<'a> {
         let params = self.params;
         let unit = &self.unit.id;
         let of_the_rust = self.stage.texts().stage.is_none();
-        let asker = harness_core::waiting::Asker {
-            provider: &params.provider.profile,
-            model: params.model,
-            requester: params.requester,
-            from: self
-                .steer()
-                .map(|seed| (seed.seed_id.as_str(), seed.note.as_str())),
-        };
+        let asker = self.asker();
         if of_the_rust && params.answer_key.is_none() {
             let now = (self.unit_source.as_str(), self.driver.as_str());
             let kept = harness_core::waiting::kept_for(self.ledger, unit, now, &asker)?;
@@ -1292,9 +1308,6 @@ impl<'a> Job<'a> {
             true => harness_core::attempts::load_unit_attempts(self.ledger, unit)?,
             false => harness_core::attempts::load_unit_driver_attempts(self.ledger, unit)?,
         };
-        // A question for a stronger test program is not one for a first one.
-        let strengthens =
-            |q: &CompletionRequest| q.user.contains(harness_core::waiting::DRIVER_IN_USE_HEADER);
         let mut found = Vec::new();
         for of in &records {
             if of.unit_source != self.unit_source
@@ -1327,18 +1340,20 @@ impl<'a> Job<'a> {
                     _ if params.answer_key.is_some() || !handed_off || besides.is_some() => {
                         continue
                     }
-                    _ => {
+                    waits => {
                         let today = self.today_id(first_key);
                         let started = load_record(&self.attempts_dir().join(&today), &today)?;
                         let first = of.turns.first().map(|t| t.request_key.as_str());
                         if !first.is_some_and(begins_otherwise)
-                            || started.is_some()
+                            || started
+                                .is_some_and(|s| s.outcome == IN_PROGRESS || s.step >= of.step)
                             || of.driver != self.driver
                             || harness_core::waiting::finished_since(self.ledger, of, &records)
                         {
                             continue;
                         }
-                        (0, None)
+                        // The question it waits on is not put twice.
+                        (0, waits.map(|(_, question, _)| (question, None)))
                     }
                 }
             } else if of.outcome == "truncated" && handed_off && params.answer_key.is_none() {
@@ -1374,6 +1389,36 @@ impl<'a> Job<'a> {
         }
         found.sort_by(|(a, _), (b, _)| a.cmp(b));
         Ok(found.pop().map(|(_, going_on)| going_on))
+    }
+
+    /// Who asks in this command, and from which try.
+    fn asker(&self) -> harness_core::waiting::Asker<'_> {
+        harness_core::waiting::Asker {
+            provider: &self.params.provider.profile,
+            model: self.params.model,
+            requester: self.params.requester,
+            from: self
+                .steer()
+                .map(|seed| (seed.seed_id.as_str(), seed.note.as_str())),
+        }
+    }
+
+    /// The try `left` says to go back to, with its answers.
+    fn gone_back_to(&self, left: &GaveWay) -> Result<Option<GoingOn>, Error> {
+        let Some(id) = &left.back_to else {
+            return Ok(None);
+        };
+        let of = load_record(&self.attempts_dir().join(id), id)?;
+        let judged = of.as_ref().and_then(|of| self.judged_pairs(of));
+        Ok(of.zip(judged).map(|(of, judged)| {
+            let asked = judged.into_iter().map(|(q, a)| (q, Some(a))).collect();
+            GoingOn { of, asked }
+        }))
+    }
+
+    /// Whether the hand-off's question `key` is out: put, and not answered.
+    fn is_out(&self, key: &str) -> bool {
+        self.handed_off() && harness_core::traces::load_pending(self.params.traces_dir, key).is_ok()
     }
 
     /// The id a try of this run would have whose first question is `key`.
@@ -1615,7 +1660,9 @@ impl<'a> Job<'a> {
             max_turns,
             asked: Vec::new(),
             took_over: None,
-            gave_way: std::cell::Cell::new(false),
+            waited_on: None,
+            left: Vec::new(),
+            gave_way: std::cell::RefCell::new(None),
             judged_before: std::cell::RefCell::new(Vec::new()),
             scrub: {
                 let mut scrub = scrub_list(
@@ -2593,6 +2640,14 @@ fn exhausted_outcome(turns: &[Turn]) -> &'static str {
     }
 }
 
+/// Whether `question` asks for a stronger test program: one for a first is
+/// another kind.
+fn strengthens(question: &CompletionRequest) -> bool {
+    question
+        .user
+        .contains(harness_core::waiting::DRIVER_IN_USE_HEADER)
+}
+
 /// A recorded turn's request and reply, as [`TraceAdapter::load_recorded`]
 /// read them.
 type RecordedPair = (CompletionRequest, harness_core::traits::CompletionResponse);
@@ -2610,6 +2665,18 @@ struct GoingOn {
     /// Its questions in order, one at least; only the last can be without an
     /// answer.
     asked: Vec<Asked>,
+}
+
+/// What a run that left its try before a question for a repair says of the
+/// one after it.
+#[derive(Debug, Clone, Default)]
+struct GaveWay {
+    /// The tries this command left open for the unjudged answer of another
+    /// one: further along than that one, or with their question out.
+    left_open: Vec<String>,
+    /// The one of them to go on with now; none while an answer of another
+    /// try nobody judged comes first.
+    back_to: Option<String>,
 }
 
 /// A verification's result (see [`Job::replay_divergences`]).
@@ -2678,9 +2745,13 @@ struct Run<'a> {
     /// The try whose questions and answers [`Run::asked`] holds, where this
     /// run judges them in another one.
     took_over: Option<AttemptRecord>,
-    /// Whether the run closed its try before a question for a repair, for an
-    /// answer of another try that nobody judged ([`Run::another_to_judge`]).
-    gave_way: std::cell::Cell<bool>,
+    /// The question the try gone on with waited on, when it did.
+    waited_on: Option<String>,
+    /// [`GaveWay::left_open`], as this run was started.
+    left: Vec<String>,
+    /// Set when the run left its try before a question for a repair, for
+    /// another one ([`Run::gives_way`]).
+    gave_way: std::cell::RefCell<Option<GaveWay>>,
     /// Absolute paths replaced in quoted tool output ([`scrub_list`]).
     scrub: Vec<(String, String)>,
     /// The features this run judges under.
@@ -2772,11 +2843,7 @@ impl Run<'_> {
             }
             // Two answers to the same were paid for: the second is judged
             // before a repair of the first is asked for.
-            if index > 0 && self.another_to_judge(record, index, &head_key)? {
-                let outcome = exhausted_outcome(&record.turns);
-                self.finish(record, outcome)?;
-                self.tell_the_try_taken_over(record)?;
-                self.gave_way.set(true);
+            if index > 0 && self.gives_way(record, index, &head_key)? {
                 return Ok((wrote_candidate, last_verdict));
             }
             let kind = if index == 0 {
@@ -3380,17 +3447,26 @@ impl Run<'_> {
         )
     }
 
-    /// Whether turn `index` of `record`, whose question is `key`, would ask
-    /// for a repair while another try asked for in the same way holds an
-    /// answer nobody judged ([`Job::going_on`]). Not when this question is
-    /// answered already, nor with `--answer`, which names the one meant.
-    fn another_to_judge(
+    /// Whether `record`, about to ask `key`, a repair of its turn `index`,
+    /// is left for another try asked for in the same way. In this order:
+    ///
+    /// - one with an answer nobody judged ([`Job::going_on`]);
+    /// - one with every answer judged that is further along, or as far with
+    ///   its question out already: one this command left, or a hand-off
+    ///   somebody may be answering. It is the one a repair is asked of.
+    ///
+    /// A try that is left is closed, unless its own question is out or it is
+    /// further along than the one judged first: it is gone back to then. Not
+    /// when `key` is answered already, nor with `--answer`, which names the
+    /// one meant.
+    fn gives_way(
         &self,
-        record: &AttemptRecord,
+        record: &mut AttemptRecord,
         index: usize,
         key: &str,
     ) -> Result<bool, Error> {
-        let params = self.job.params;
+        let job = self.job;
+        let params = job.params;
         let answered = match self.asked.get(index) {
             Some((_, answer)) => answer.is_some(),
             None => {
@@ -3405,12 +3481,99 @@ impl Run<'_> {
         if self.verifying.is_some() || params.answer_key.is_some() || answered {
             return Ok(false);
         }
-        let first = self.job.first_request()?;
+        let first = job.first_request()?;
         let first_key = TraceAdapter::request_key(&first)?;
-        let other = self
-            .job
-            .going_on(&first, &first_key, Some(record.id.as_str()))?;
-        Ok(other.is_some_and(|other| other.of.id != record.id))
+        let to_judge = job
+            .going_on(&first, &first_key, Some(record.id.as_str()))?
+            .filter(|other| other.of.id != record.id);
+        let out = [Some(key), self.waited_on.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|key| job.is_out(key))
+            .map(str::to_string);
+        let mut left_open = self.left.clone();
+        let mut back_to = None;
+        let stays_open = match &to_judge {
+            Some(other) => {
+                let theirs = other.asked.iter().filter(|(_, a)| a.is_some()).count();
+                out.is_some() || index > theirs
+            }
+            None => {
+                let Some(further) = self.further_along(record, index, &first, out.is_some())?
+                else {
+                    return Ok(false);
+                };
+                left_open.retain(|id| *id != further.id);
+                back_to = Some(further);
+                out.is_some()
+            }
+        };
+        if stays_open {
+            record.awaiting = out;
+            self.store_as_it_is(record)?;
+            left_open.push(record.id.clone());
+        } else {
+            let outcome = exhausted_outcome(&record.turns);
+            self.finish(record, outcome)?;
+        }
+        self.tell_the_try_taken_over(record)?;
+        let waits_on = |of: &AttemptRecord| of.awaiting.clone().filter(|key| job.is_out(key));
+        let waiting = back_to.clone().and_then(|of| Some((waits_on(&of)?, of)));
+        if let Some((key, mut of)) = waiting {
+            // Its question is out: there is nothing to do but to wait for
+            // it. It is the newest try again, not one left for the other.
+            of.step = harness_core::attempts::next_step(&job.ledger.unit_dir(&of.unit));
+            of.store(&job.attempts_dir().join(&of.id))?;
+            return Err(Error::Awaiting {
+                path: harness_core::traces::response_path(params.traces_dir, &key),
+                attempt: Some(of.id),
+            });
+        }
+        let back_to = back_to.map(|of| of.id);
+        *self.gave_way.borrow_mut() = Some(GaveWay { left_open, back_to });
+        Ok(true)
+    }
+
+    /// The try [`Run::gives_way`] goes back to from `record`, which has
+    /// `index` judged turns, was first asked something like `first` and has
+    /// its own question `out` or not.
+    fn further_along(
+        &self,
+        record: &AttemptRecord,
+        index: usize,
+        first: &CompletionRequest,
+        out: bool,
+    ) -> Result<Option<AttemptRecord>, Error> {
+        let job = self.job;
+        let records = match job.stage.texts().stage {
+            None => harness_core::attempts::load_unit_attempts(job.ledger, &record.unit)?,
+            Some(_) => harness_core::attempts::load_unit_driver_attempts(job.ledger, &record.unit)?,
+        };
+        let mut found = Vec::new();
+        for of in &records {
+            let its_out = (of.awaiting.as_deref()).is_some_and(|key| job.is_out(key));
+            let left_now = self.left.contains(&of.id);
+            let further = of.turns.len() > index || of.turns.len() == index && its_out && !out;
+            if of.id == record.id
+                || of.outcome != IN_PROGRESS
+                || !further
+                || !job.asker().made(of)
+                || (of.unit_source.as_str(), of.driver.as_str())
+                    != (job.unit_source.as_str(), job.driver.as_str())
+                || !left_now
+                    && (!its_out || harness_core::waiting::finished_since(job.ledger, of, &records))
+            {
+                continue;
+            }
+            let same_kind = (job.judged_pairs(of).as_deref())
+                .and_then(<[_]>::first)
+                .is_some_and(|(asked, _)| strengthens(asked) == strengthens(first));
+            if same_kind {
+                found.push(of);
+            }
+        }
+        let rank = |of: &&AttemptRecord| (of.turns.len(), of.awaiting.is_some(), of.step);
+        Ok(found.into_iter().max_by_key(rank).cloned())
     }
 
     /// The try whose answers this run judges in another one is told which of
