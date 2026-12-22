@@ -477,13 +477,16 @@ pub(crate) fn next_step(
     let Some(check) = verdict.what_varies() else {
         return Ok(None);
     };
-    if says_only_cut_off(&check.detail) && !seen_twice {
-        return Ok(Some(format!(
-            "verify: next: a run of the test program with the C itself did not end in time or \
-             could not be started, which a busy machine does too: `{}` checks it again, best \
-             when the machine has little else to do",
-            crate::hint(ctx, &format!("verify {}", unit.id))
-        )));
+    let in_rust: Vec<String> = (verdict.inputs.dependencies.iter())
+        .filter(|d| d.kind == harness_core::deps::DependencyKind::Rust)
+        .map(|d| d.unit.clone())
+        .collect();
+    if says_only_cut_off(&check.detail) {
+        let [verify, measure] = ["verify {}", "gen-driver {} --measure-again"]
+            .map(|c| crate::hint(ctx, &c.replace("{}", &unit.id)));
+        if let Some(line) = after_a_cut_off(seen_twice, &in_rust, &verify, &measure) {
+            return Ok(Some(line));
+        }
     }
     Ok(Some(if says_test_varies(&check.detail) {
         format!(
@@ -498,9 +501,56 @@ pub(crate) fn next_step(
     }))
 }
 
+/// [`next_step`] when runs of the test program with the C were only cut off:
+/// checked again the first time, then measured with nothing but C when Rust
+/// of other pieces (`in_rust`) was linked. `None` when that is known already:
+/// a second time and all of it C.
+fn after_a_cut_off(
+    seen_twice: bool,
+    in_rust: &[String],
+    verify: &str,
+    measure: &str,
+) -> Option<String> {
+    if !seen_twice {
+        return Some(format!(
+            "verify: next: a run of the test program with the C itself did not end in time or \
+             could not be started, which a busy machine does too: `{verify}` checks it again, \
+             best when the machine has little else to do"
+        ));
+    }
+    (!in_rust.is_empty()).then(|| {
+        format!(
+            "verify: next: for the second time in a row a run of the test program with the C \
+             itself did not end in time or could not be started: `{measure}` measures it with \
+             the C of every piece, and asks no model; if that passes, the Rust of {} is the \
+             suspect",
+            harness_core::plan_run::named(in_rust)
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A second time in a row is not put down to a busy machine again: with
+    /// Rust of other pieces beside it, no list ever says so.
+    #[test]
+    fn a_second_cut_off_leads_to_the_measure_with_c_alone() {
+        let next = |twice, rust: &[String]| after_a_cut_off(twice, rust, "VERIFY", "MEASURE");
+        let rust = ["u-a".to_string()];
+        for rust in [&rust[..], &[]] {
+            assert!(next(false, rust).is_some_and(|l| l.contains("`VERIFY` checks it again")));
+        }
+        let second = next(true, &rust).expect("a line");
+        assert!(
+            second.contains("`MEASURE` measures it with the C of every piece")
+                && second.contains("the Rust of u-a is the suspect")
+                && !second.contains("busy"),
+            "{second}"
+        );
+        assert_eq!(next(true, &[]), None);
+    }
 
     /// The note is one a prompt takes, whatever the judge's words quote.
     #[test]

@@ -2609,7 +2609,10 @@ there was C (`dependencies` of the verdict's `inputs` holds no `rust`), it ran a
 check, and the finding goes on the list too: from `migrate`, `promote`, `override` and `verify`
 (`found_to_vary::add_judged`). With a linked piece in Rust it does not: the fault may be that piece's,
 and the list says what a test program does with C alone. Runs that were cut off are certain once two
-verdicts in a row on the same files had them; `verify` then says to check again, not to mend. In the
+verdicts in a row on the same files had them; until then `verify` says to check again, not to mend,
+and `migrate` ends with `Error::CannotMeasure`, the answer kept to be judged again. With a linked
+piece in Rust a second time still adds nothing here: `verify` then names `--measure-again`, which
+links nothing but C, and says that if that passes, the linked Rust is the suspect. In the
 same cases a verdict of `verify` that passes is held to the list: it is red, with the check and words
 of the finding, until the test program (or the C, or a linked piece) is another. A replay that
 `bench` makes writes nothing here.

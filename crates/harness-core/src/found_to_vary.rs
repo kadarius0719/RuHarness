@@ -65,21 +65,22 @@ impl Finding {
         )
     }
 
-    /// What `verdict`, a judge's of a piece, found of its test program, when
-    /// that is as good as a check of the test program itself: every piece it
-    /// was linked with was C, as there. Of one in Rust the fault may be that
-    /// piece's, and there are no files to hold it against.
-    pub fn of_verdict(verdict: &Verdict) -> Option<Finding> {
+    /// What `verdict`, a judge's of a piece, found of its test program.
+    fn in_verdict(verdict: &Verdict) -> Option<Finding> {
         let inputs = &verdict.inputs;
-        if !as_the_test_program_is_checked(verdict) {
-            return None;
-        }
         Finding::among(
             &verdict.checks,
             [&inputs.unit_source, &inputs.driver],
             &inputs.dependencies,
             || crate::memory_checker::as_compared(&inputs.toolchain),
         )
+    }
+
+    /// Every piece the test program was linked with was C, as in its own
+    /// check, so that the finding is as good as one of that. Of one in Rust
+    /// the fault may be that piece's.
+    fn of_c_alone(&self) -> bool {
+        all_c(&self.dependencies)
     }
 
     fn among(
@@ -145,7 +146,11 @@ impl Finding {
 /// Whether the judge ran the test program of `verdict` on nothing but C, as
 /// its own check does: no piece it was linked with was in Rust.
 pub fn as_the_test_program_is_checked(verdict: &Verdict) -> bool {
-    (verdict.inputs.dependencies.iter()).all(|d| d.kind == DependencyKind::C)
+    all_c(&verdict.inputs.dependencies)
+}
+
+fn all_c(pieces: &[Dependency]) -> bool {
+    pieces.iter().all(|d| d.kind == DependencyKind::C)
 }
 
 /// The refusal to go on with a try at the Rust of `unit` when its test
@@ -270,22 +275,24 @@ fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
 }
 
 /// Add what the judge found of `unit`'s test program while it judged the
-/// piece's Rust ([`Finding::of_verdict`]), `verdict`, and what `earlier`,
-/// the verdict it takes the place of, had found. When runs were cut off in
-/// both, of the same files, they were seen twice, and the answer is true.
+/// piece's Rust with nothing but C beside it, `verdict`, and what `earlier`,
+/// the verdict it takes the place of, had found. The answer is whether runs
+/// were cut off in both, of the same files: with a linked piece in Rust that
+/// is a second time too, and still nothing for the list.
 pub fn add_judged(
     ledger: &Ledger,
     unit: &str,
     verdict: &Verdict,
     earlier: Option<&Verdict>,
 ) -> Result<bool, Error> {
-    let then = earlier.and_then(Finding::of_verdict);
-    let now = Finding::of_verdict(verdict).map(|now| Finding {
-        seen_twice: (then.as_ref())
-            .is_some_and(|then| !then.holds() && !now.holds() && then.same_files(&now)),
-        ..now
-    });
-    let seen_twice = now.as_ref().is_some_and(|now| now.seen_twice);
+    let then = earlier.and_then(Finding::in_verdict);
+    let now = Finding::in_verdict(verdict);
+    let seen_twice = match (&then, &now) {
+        (Some(then), Some(now)) => !then.holds() && !now.holds() && then.same_files(now),
+        _ => false,
+    };
+    let then = then.filter(Finding::of_c_alone);
+    let now = (now.filter(Finding::of_c_alone)).map(|now| Finding { seen_twice, ..now });
     for found in [then, now].into_iter().flatten() {
         add_finding(ledger, unit, found)?;
     }
@@ -402,6 +409,8 @@ mod tests {
         add(&of(c, ""), None);
         assert_eq!(lines(), 0);
         assert!(!add(&of(c, &cut_off), None));
+        assert!(!add(&of(rust, &cut_off), None));
+        assert!(add(&of(rust, &cut_off), Some(&of(rust, &cut_off))));
         assert!(!add(
             &of(c, &cut_off),
             Some(&of(
@@ -424,7 +433,7 @@ mod tests {
         for check in ["sanitizers", "sanitizers-rust"] {
             let mut seen = of(c, &varies);
             seen.checks[0].name = check.into();
-            let found = Finding::of_verdict(&seen).expect("found");
+            let found = Finding::in_verdict(&seen).expect("found");
             assert_eq!(
                 found.memory_checker.as_deref(),
                 Some(COMPARED_ENTRY),
