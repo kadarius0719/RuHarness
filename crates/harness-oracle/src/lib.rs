@@ -1546,7 +1546,8 @@ impl CAbiDifferential {
                 // Before the Rust is blamed: does the C hold up over more
                 // runs still?
                 watch.part("run the C side again");
-                if let Some(words) = repeats.c_varies_after_all(&c_run, false, &run_c)? {
+                let sure = repeat::failed_for_certain(&rs_runs, &passed);
+                if let Some(words) = repeats.c_varies_after_all(&c_run, false, sure, &run_c)? {
                     checks.push(Check {
                         name: "differential-driver".into(),
                         passed: false,
@@ -1703,9 +1704,11 @@ impl CAbiDifferential {
                             let words = &held[example].detail;
                             let fault = (harness_core::verdict::SANITIZERS_RUST_FAULTS.iter())
                                 .any(|f| words.starts_with(f));
+                            let sure = repeat::failed_for_certain(&runs, &passed);
                             let on_c = match &reference {
                                 Some(c) if !fault => {
-                                    repeats.c_varies_after_all(c, true, &|| run_san(&san_bin))?
+                                    repeats
+                                        .c_varies_after_all(c, true, sure, &|| run_san(&san_bin))?
                                 }
                                 _ => None,
                             };

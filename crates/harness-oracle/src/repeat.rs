@@ -110,10 +110,14 @@ impl Repeats {
     /// Whether the C, which gave the same on every one of `runs`, still
     /// does over more rounds: asked before a Rust that varies is blamed.
     /// The words of a test program that varies, `None` when the C is steady.
+    /// `rust`: that Rust did not match the C on a run that was not cut off
+    /// ([`failed_for_certain`]); then a run of the C that only was cut off
+    /// says nothing against it, and the Rust keeps the blame.
     pub(crate) fn c_varies_after_all(
         &self,
         first: &Run,
         checked: bool,
+        rust: bool,
         once: &(dyn Fn() -> Result<Run, Error> + Sync),
     ) -> Result<Option<String>, Error> {
         if !self.threaded {
@@ -126,8 +130,20 @@ impl Repeats {
             once,
             &|| self.spent.get() >= BUDGET,
         )?;
-        Ok(test_varies(&runs, checked))
+        Ok(on_the_c(&runs, checked, rust))
     }
+}
+
+/// [`Repeats::c_varies_after_all`] of the C's `runs`.
+fn on_the_c(runs: &[Run], checked: bool, rust: bool) -> Option<String> {
+    let only_cut_off = did_not_end("", runs).is_some();
+    test_varies(runs, checked).filter(|_| !(rust && only_cut_off))
+}
+
+/// Whether one of `runs` that did not pass was not merely cut off: it gave
+/// something else, or ended badly by itself.
+pub(crate) fn failed_for_certain(runs: &[Run], passed: &[bool]) -> bool {
+    (runs.iter().zip(passed)).any(|(run, passed)| !passed && !cut_off(run))
 }
 
 /// `first` and runs of `once` after it until there are `wanted`, or, once
@@ -467,6 +483,30 @@ mod tests {
             assert_eq!(seen(&[x(), clone_of(&wrong)]), None);
             assert_eq!(seen(&[stopped(), wrong]), None);
         }
+    }
+
+    /// A Rust that did something else on some runs keeps the blame when all
+    /// that is seen of the C, asked again, is a run that was cut off: the C
+    /// gave one result on every run that ended.
+    #[test]
+    fn a_cut_off_run_of_the_c_does_not_clear_a_rust_that_varies() {
+        let x = || printed("x\n");
+        let c = [x(), x(), stopped()];
+        let blamed = |rust: &[Run], passed: &[bool]| {
+            on_the_c(&c, false, failed_for_certain(rust, passed)).is_none()
+        };
+        assert!(blamed(&[x(), printed("y\n")], &[true, false]));
+        let crashed = Err(RunFailure::Exited {
+            words: "`drv` failed (signal: 9)".into(),
+            code: None,
+            stdout_len: 0,
+            stderr: Vec::new(),
+        });
+        assert!(blamed(&[x(), crashed], &[true, false]));
+        // Cut off as the C was: nothing is known of either.
+        assert!(!blamed(&[x(), stopped()], &[true, false]));
+        // The C itself gave two results: no Rust is to blame.
+        assert!(on_the_c(&[x(), printed("y\n")], false, true).is_some());
     }
 
     /// Out of time, each kind of run is still made [`FEWEST`] times.
