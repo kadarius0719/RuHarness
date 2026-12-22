@@ -2787,7 +2787,18 @@ when it holds none, and such a line holds beside any). A line holds for the thre
 piece, or a module a later harness mended, another program runs, and the Rust is judged anew.
 `check`, `detail`: the check that
 saw it and its words. `on`: the day (UTC). `attempt`: the try, where the check knew it. The same
-three digests are listed once.
+three digests are listed once, or twice for runs that were cut off (below).
+
+**Runs that were only cut off hold nothing the first time.** Where the only runs that did not match
+the C did not end within the time limit, or could not be started, nothing certain is said, since a
+busy machine does that too (`harness_core::verdict::says_only_cut_off`, which reads the words of a
+test program's runs too). The check is red that time. Its line has no `seen_twice` and refuses
+nothing: the same files are judged again in the next try, `verify` names itself, and a finished green
+try that `migrate` was checking again ends with `Error::CannotMeasure`, with no repair asked for.
+The second time on the same three digests another line is added, with `"seen_twice":true`, and that
+one holds for good. A pass in between takes nothing away. A run that ended and did not match is
+certain at once, whatever was cut off beside it; so is a memory fault. The words quote one run that
+did not match, and are read by that one.
 
 Written at the moment it is seen: by `migrate` for a reply it judges and for a finished try it
 checks again (one recorded green too: its record is never rewritten), by `verify` for the Rust in
@@ -3405,7 +3416,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
     inputs it is of. (That speaks of the Rust. What was found of a test program is in
     `found-to-vary.jsonl` as well, and holds for good, under any compiler.) Other features change nothing: they have no part in whether a result varies
     (they, and `beside`, are for the words of a `seen` entry). A turn recorded green that an entry
-    holds is `Error::Varies`; one recorded red reproduces, and `migrate` and `gen-driver` then say
+    holds is `Error::Varies` (`Error::CannotMeasure` when runs of it were cut off for the first
+    time); one recorded red reproduces, and `migrate` and `gen-driver` then say
     in one line that this reply is not judged again, and what asks for something new (`--from=<id>
     --steer=…`; another model for a test program). The entries of every sample of the attempt are
     read when one is verified, for an earlier sample never learns what a later one saw. `harness
@@ -3414,7 +3426,10 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   - **`seen` gives words, never a result.** A turn that passes now passes. One that fails is asked
     about in the first words only while they describe it (the same result, explanation and failed
     checks, and all three of the above the same), or when the question made from them already has
-    an answer. Otherwise it is asked about as it fails now, and the entry is replaced.
+    an answer. Otherwise it is asked about as it fails now, and the entry is replaced. A turn of the
+    Rust that varied only because runs were cut off is here and not in `turns`, and one an earlier
+    harness put in `turns` holds nothing there: `rust-found-to-vary.jsonl` says when it was seen
+    twice. When a finished attempt is verified, such a turn stays what it was recorded as.
   - **Verifying a finished attempt**, a turn in `seen` that fails in another way with nothing
     changed (it timed out, then it did not) keeps its recorded result; where a rule refused the
     reply, then or now (`check`), it does not, for the rule is what changed. The same failure in

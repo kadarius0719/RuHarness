@@ -28,8 +28,8 @@ use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
 use harness_core::test_program::{known_to_vary, Now};
 use harness_core::verdict::{
-    says_another_run_differs, says_checked_differs, says_only_cut_off, says_rust_varies,
-    says_test_varies,
+    says_another_run_differs, says_checked_differs, says_only_cut_off, says_rust_only_cut_off,
+    says_rust_varies, says_test_varies, VerdictInputs,
 };
 use harness_core::{Facts, TargetContext, Unit, Verdict};
 
@@ -112,11 +112,26 @@ fn last_verdict_says(
                 .unit_dir(&unit.id)
                 .join(unit.oracle_param_str("rust_crate")?);
             let now = harness_core::hash::unit_crate_file_set_hash(&ctx.root, &dir).ok()?;
-            says_rust_varies(&check.detail) && now == inputs.rust_crate
+            // Runs only cut off count once the piece's list says they were
+            // seen twice; one that cannot be read is said by what judges.
+            let holds = !says_only_cut_off(&check.detail)
+                || rust_holds(ledger, unit, inputs).unwrap_or_default();
+            says_rust_varies(&check.detail) && now == inputs.rust_crate && holds
         }
         Of::TestProgram => says_test_varies(&check.detail) && !says_only_cut_off(&check.detail),
     };
     says.then(|| format!("{}: {}", check.name, check.detail))
+}
+
+/// Whether the piece's list holds what it knows of the Rust of `unit` in its
+/// place against it, judged with `inputs`.
+fn rust_holds(ledger: &Ledger, unit: &Unit, inputs: &VerdictInputs) -> Result<bool> {
+    let Some(krate) = unit.oracle_param_str("rust_crate") else {
+        return Ok(false);
+    };
+    let dir = ledger.unit_dir(&unit.id).join(krate);
+    let known = harness_core::rust_varied::known_of_crate(ledger, &unit.id, &dir, inputs)?;
+    Ok(known.is_some())
 }
 
 /// `<check>: <detail>` of the failed check of `measure` that says the test
@@ -504,7 +519,16 @@ pub(crate) fn next_step(
         .filter(|d| d.kind == harness_core::deps::DependencyKind::Rust)
         .map(|d| d.unit.clone())
         .collect();
-    if says_only_cut_off(&check.detail) {
+    if says_rust_only_cut_off(&check.detail) {
+        if !rust_holds(ledger, unit, &verdict.inputs)? {
+            return Ok(Some(format!(
+                "verify: next: a run of the test program with this Rust did not end in time or \
+                 could not be started, which a busy machine does too: `{}` checks it again, best \
+                 when the machine has little else to do; a second time on the same files, it counts",
+                crate::hint(ctx, &format!("verify {}", unit.id))
+            )));
+        }
+    } else if says_only_cut_off(&check.detail) {
         let [verify, measure] = ["verify {}", "gen-driver {} --measure-again"]
             .map(|c| crate::hint(ctx, &c.replace("{}", &unit.id)));
         if let Some(line) = after_a_cut_off(seen_twice, &in_rust, &verify, &measure) {

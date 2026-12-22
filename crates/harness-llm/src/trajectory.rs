@@ -109,7 +109,8 @@ use harness_core::plan::{is_clean_segment, Unit};
 use harness_core::sources;
 use harness_core::traits::CompletionRequest;
 use harness_core::verdict::{
-    judged_by, says_another_run_differs, says_checked_differs, says_it_varies, says_rust_varies,
+    judged_by, says_another_run_differs, says_checked_differs, says_it_varies,
+    says_rust_only_cut_off, says_rust_varies, says_rust_varies_for_certain,
     says_test_prints_otherwise, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS,
     TIMED_OUT_SOME_ENDS,
 };
@@ -408,9 +409,26 @@ impl Varied {
     }
 
     /// The entry of the reply's files that holds for a check under `now`.
+    /// One of Rust whose runs were only cut off holds nothing by itself: the
+    /// piece's list says when it was seen a second time.
     fn of(&self, reply: Reply<'_>, now: Option<&JudgedUnder>) -> Option<&VariedTurn> {
         let now = now?;
-        self.turns.iter().find(|t| t.is_of(reply) && t.holds(now))
+        (self.turns.iter()).find(|t| t.is_of(reply) && t.holds(now) && !t.only_cut_off())
+    }
+
+    /// How turn `index`, this reply, failed when all that was seen is that
+    /// runs of the Rust were cut off, whatever file of an earlier harness's
+    /// it is in.
+    fn cut_off_once(
+        &self,
+        index: usize,
+        reply: Reply<'_>,
+        now: Option<&JudgedUnder>,
+    ) -> Option<&VariedTurn> {
+        let now = now?;
+        (self.first_seen(index, reply.response_hash).into_iter())
+            .chain(self.turns.iter().filter(|t| t.is_of(reply)))
+            .find(|t| t.holds(now) && t.only_cut_off())
     }
 
     /// How turn `index` was first seen to fail, with this very reply.
@@ -430,6 +448,7 @@ impl Varied {
                     && (!t.files.is_empty() || t.response_hash == turn.response_hash)
                     && t.under.inputs == turn.under.inputs
                     && t.under.modules == turn.under.modules
+                    && t.only_cut_off() == turn.only_cut_off()
             };
             if !self.turns.iter().any(same) {
                 self.turns.push(turn);
@@ -459,6 +478,11 @@ impl VariedTurn {
             true => self.response_hash == reply.response_hash,
             false => self.files == reply.files,
         }
+    }
+
+    /// Whether all it says is that runs of the Rust were cut off.
+    fn only_cut_off(&self) -> bool {
+        rust_only_cut_off(&self.evidence)
     }
 
     /// Whether what a check under `now` says cannot undo this result: the
@@ -510,6 +534,15 @@ fn words_of_a_note(note: &str) -> &str {
         .map_or(note, |(_, said)| said.lines().next().unwrap_or(said))
 }
 
+/// The judge's words in the `note` of a repair, where they hold against the
+/// files they were said of: not those of Rust whose runs were only cut off,
+/// for the piece's list says when that was seen a second time.
+fn words_that_hold(note: &str) -> Option<&str> {
+    let words = words_of_a_note(note);
+    let detail = words.split_once(": ").map_or(words, |(_, detail)| detail);
+    (!says_rust_only_cut_off(detail)).then_some(words)
+}
+
 /// What the tries' own records hold of the files `record`, a finished try at
 /// a piece's Rust, ended with having been seen to vary, while what `verdict`,
 /// a check of the crate in `dir`, rests on beside them is the same: `<check>: <words>`, as any sample of its
@@ -554,16 +587,26 @@ pub fn seen_to_vary(
     }
     let records = harness_core::attempts::load_unit_attempts(ledger, &record.unit)?;
     let repair = harness_core::attempts::repair_of_what_varied(&records, record, &of.toolchain);
-    Ok(repair
-        .and_then(|repair| repair.steer_note.as_deref())
-        .map(|note| words_of_a_note(note).to_string()))
+    let note = repair.and_then(|repair| repair.steer_note.as_deref());
+    Ok(note.and_then(words_that_hold).map(str::to_string))
 }
 
 /// The words of a failed check in `evidence` that say a result is not the
 /// same on every run, as far as the evidence quotes them, with the check's
-/// name before them.
+/// name before them; those of Rust whose runs were only cut off where no
+/// others do.
 fn varying_words(evidence: &str) -> Option<(&str, &str)> {
-    failed_check_that(evidence, says_it_varies)
+    failed_check_that(evidence, |w| {
+        says_it_varies(w) && !says_rust_only_cut_off(w)
+    })
+    .or_else(|| failed_check_that(evidence, says_it_varies))
+}
+
+/// Whether all that `evidence` says of a Rust that varies is that runs of it
+/// were cut off.
+fn rust_only_cut_off(evidence: &str) -> bool {
+    failed_check_that(evidence, says_rust_only_cut_off).is_some()
+        && failed_check_that(evidence, says_rust_varies_for_certain).is_none()
 }
 
 /// The words of `evidence`, a failure kept because it varied, that say so,
@@ -592,16 +635,20 @@ pub(crate) fn failure_found(found: &harness_core::rust_varied::Finding) -> Failu
 }
 
 /// Add to the piece's list ([`harness_core::rust_varied`]) that `failure`,
-/// the judge's of the Rust `files` of the try `record`, says they vary.
+/// the judge's of the Rust `files` of the try `record`, says they vary. The
+/// answer is whether that holds against them from now on: not where runs were
+/// only cut off, and for the first time. `true` where nothing varied.
 pub(crate) fn list_what_varies(
     ledger: &Ledger,
     record: &AttemptRecord,
     files: &str,
     failure: &Failure,
     under: &JudgedUnder,
-) -> Result<(), Error> {
-    let Some(saw) = failed_check_that(&failure.evidence, says_rust_varies) else {
-        return Ok(());
+) -> Result<bool, Error> {
+    let saw = failed_check_that(&failure.evidence, says_rust_varies_for_certain)
+        .or_else(|| failed_check_that(&failure.evidence, says_rust_varies));
+    let Some(saw) = saw else {
+        return Ok(true);
     };
     let of = under.listed(files);
     harness_core::rust_varied::add(ledger, &record.unit, of, saw, Some(&record.id))
@@ -992,8 +1039,8 @@ impl<'a> Job<'a> {
         let now = &record.toolchain;
         Ok(
             harness_core::attempts::repair_of_what_varied(&records, record, now)
-                .and_then(|repair| repair.steer_note.as_deref())
-                .map(|note| words_of_a_note(note).to_string()),
+                .and_then(|repair| words_that_hold(repair.steer_note.as_deref()?))
+                .map(str::to_string),
         )
     }
 
@@ -3029,6 +3076,7 @@ impl Run<'_> {
                     // to say of the one in place.
                     let handed_back = (self.job.steer()).filter(|seed| {
                         seed.note_by.as_deref() == Some(harness_core::attempts::NOTE_BY_VARIES)
+                            && words_that_hold(&seed.note).is_some()
                             && files_digest(texts.spec, &seed.files) == files_hash
                     });
                     if let (Some(seed), true) =
@@ -3194,11 +3242,14 @@ impl Run<'_> {
     /// - a failure that says a result varies is kept in `varied.turns`, and
     ///   explained as what it is; so is a test program that printed otherwise
     ///   on another run or in another build, in the words its check has. Any
-    ///   other is kept in `varied.seen`;
+    ///   other is kept in `varied.seen`, and so is Rust that varies only
+    ///   because runs were cut off: once, that says nothing certain, and
+    ///   when it was seen twice the piece's list says so;
     /// - a test program that varies on the C while a Rust is judged is no
     ///   failure of the Rust: an error naming the test program;
     /// - while verifying, a turn recorded green that varies now is
-    ///   [`Error::Varies`], and one recorded as another failure keeps that
+    ///   [`Error::Varies`] ([`Error::CannotMeasure`] when runs were cut off
+    ///   for the first time), and one recorded as another failure keeps that
     ///   result (a failure either way: the record is not contradicted). So
     ///   does one that fails in another way under the same inputs (it timed
     ///   out, then did not): where nothing changed, neither did the record's
@@ -3277,7 +3328,19 @@ impl Run<'_> {
         }
         let mut failure = match (failure, listed) {
             (Some(failure), _) => failure,
-            (None, None) => return Ok(None),
+            (None, None) => {
+                // The record is not contradicted: runs were cut off that
+                // time, and what came after it was asked because of that.
+                let class = was.and_then(|was| failed_class(&was.result));
+                let then = varied.cut_off_once(index, reply, under);
+                let (Some(class), Some(then)) = (class, then) else {
+                    return Ok(None);
+                };
+                return Ok(Some(Failure {
+                    class,
+                    ..as_kept(then)?
+                }));
+            }
             // Another try saw these files vary: this one passes on a lucky
             // day. It is asked about in the words it was asked about before,
             // where that question has an answer.
@@ -3289,16 +3352,19 @@ impl Run<'_> {
                     *verdict = Some(red);
                 }
                 let mut failure = failure_found(&found);
-                if let Some(first) = varied.first_seen(index, reply.response_hash) {
-                    let first = as_kept(first)?;
-                    if answered(&first)? {
+                let mut kept_already = false;
+                if let Some(kept) = varied.first_seen(index, reply.response_hash) {
+                    let first = as_kept(kept)?;
+                    // Cut off both times: it was asked about once already.
+                    kept_already = kept.only_cut_off() && rust_only_cut_off(&failure.evidence);
+                    if kept_already || answered(&first)? {
                         failure = first;
                     }
                 }
                 if let Some(class) = was.and_then(|was| failed_class(&was.result)) {
                     failure.class = class;
                 }
-                if self.verifying.is_none() {
+                if self.verifying.is_none() && !kept_already {
                     let under = under.cloned().unwrap_or_default();
                     let mut kept = VariedTurn::new(reply, &failure, under);
                     kept.record = self.judges_record();
@@ -3308,9 +3374,10 @@ impl Run<'_> {
                 return Ok(Some(failure));
             }
         };
-        if let (true, Some(under)) = (of_the_rust, under) {
-            list_what_varies(ledger, record, reply.files, &failure, under)?;
-        }
+        let holds = match (of_the_rust, under) {
+            (true, Some(under)) => list_what_varies(ledger, record, reply.files, &failure, under)?,
+            _ => true,
+        };
         // A test program accepted before it was held to what it prints with
         // the memory checker on.
         if was_green && self.job.stage.texts().stage.is_some() {
@@ -3350,6 +3417,14 @@ impl Run<'_> {
                 });
             }
             match was {
+                // Runs of it were cut off, for the first time: no repair of
+                // accepted Rust is asked for because of that.
+                Some(was) if was.result == "green" && !holds => {
+                    let unit = &self.job.unit.id;
+                    return Err(Error::CannotMeasure(
+                        harness_core::rust_varied::while_judging_again(unit, &said),
+                    ));
+                }
                 Some(was) if was.result == "green" => {
                     return Err(Error::Varies {
                         attempt: record.id.clone(),
@@ -3389,7 +3464,10 @@ impl Run<'_> {
                 break;
             }
         }
-        let otherwise = varies || prints_otherwise(&failure.evidence);
+        // What the piece's list alone knows to hold is kept as any other
+        // failure is.
+        let otherwise =
+            varies && !rust_only_cut_off(&failure.evidence) || prints_otherwise(&failure.evidence);
         let failure = asked.unwrap_or(failure);
         let under = under.cloned().unwrap_or_default();
         let mut kept = VariedTurn::new(reply, &failure, under);

@@ -8007,6 +8007,121 @@ int add(int a, int b) { return a + b; }\n";
         assert!(unanswered_keys(&fx.traces).is_empty());
     }
 
+    /// A Rust of which one run of two was cut off; `also` failed beside it.
+    fn rust_cut_off(also: &[(&str, bool, &str)]) -> Verdict {
+        let words = format!(
+            "{}1 of 2 runs did not match the C, and the other 1 did. Nothing was changed between \
+             the runs.{}candidate run failed: timed out after 60s; none of its output had arrived \
+             by then (it had printed no complete line)",
+            harness_core::verdict::RUST_VARIES_LEAD_IN,
+            harness_core::verdict::ONE_RUN_THAT_DID_NOT_MATCH
+        );
+        let mut checks = vec![("differential-driver", false, words.as_str())];
+        checks.extend(also);
+        verdict(&checks)
+    }
+
+    /// Runs that were only cut off say nothing certain once: the check is
+    /// red, the next try with the same files is judged, and only a second
+    /// time does it hold. A run that ended and differs holds at once.
+    #[test]
+    fn rust_only_cut_off_holds_once_it_was_seen_twice() {
+        let fx = fixture("cut-off-once");
+        let ledger = Ledger::new(fx.target.root.clone());
+        let list = || -> Vec<bool> {
+            (std::fs::read_to_string(ledger.rust_found_to_vary_path(UNIT)).unwrap_or_default())
+                .lines()
+                .map(|line| line.contains("\"seen_twice\":true"))
+                .collect()
+        };
+        let ask = |fx: &Fx, judge, size| {
+            let (provider, _) = scripted("anthropic", true, vec![good()]);
+            let done = run_repairing(fx, &provider, &oracle(vec![judge]), size, true, 0).unwrap();
+            done.record.outcome
+        };
+        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096), "red");
+        assert_eq!(list(), [false]);
+        assert_eq!(ask(&fx, green(), 4096), "green");
+        assert_eq!(ask(&fx, green(), 2048), "green");
+        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096), "red");
+        assert_eq!(list(), [false, true]);
+        assert_eq!(ask(&fx, green(), 4096), "red");
+        assert_eq!(ask(&fx, green(), 1024), "red");
+        assert_eq!(ask(&fx, rust_cut_off(&[]), 4096), "red");
+        assert_eq!(list(), [false, true]);
+
+        // What another check saw on runs that ended holds at once.
+        let fx = fixture("cut-off-beside");
+        let ledger = Ledger::new(fx.target.root.clone());
+        let certain = format!(
+            "{}3 of 22 runs differed",
+            harness_core::verdict::RUST_VARIES_LEAD_IN
+        );
+        let judge = rust_cut_off(&[("sanitizers-rust", false, &certain)]);
+        assert_eq!(ask(&fx, judge, 4096), "red");
+        let list = std::fs::read_to_string(ledger.rust_found_to_vary_path(UNIT)).unwrap();
+        assert!(
+            list.lines().count() == 1 && list.contains("\"check\":\"sanitizers-rust\""),
+            "{list}"
+        );
+        assert_eq!(ask(&fx, green(), 4096), "red");
+    }
+
+    /// A finished green try whose runs are cut off when it is judged again:
+    /// the first time no repair is due, and it is judged again; the second
+    /// time it is one that varies. And a red turn that was cut off stays the
+    /// turn it was when its try is judged again.
+    #[test]
+    fn a_finished_try_cut_off_once_is_judged_again() {
+        let fx = fixture("cut-off-finished");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let run = |verdict| run_with(&fx, &external, &oracle(vec![verdict]), 0, &[]);
+        assert_eq!(run(green()).unwrap().record.outcome, "green");
+        let err = run(rust_cut_off(&[])).unwrap_err();
+        assert!(
+            matches!(&err, Error::CannotMeasure(words)
+                if words.contains("The same command judges it again")),
+            "{err}"
+        );
+        assert_eq!(run(green()).unwrap().record.outcome, "green");
+        let err = run(rust_cut_off(&[])).unwrap_err();
+        assert!(matches!(err, Error::Varies { .. }), "{err}");
+        let err = run(green()).unwrap_err();
+        assert!(matches!(err, Error::Varies { .. }), "{err}");
+
+        // Beside a cut-off run, what another check saw for certain is said.
+        let fx = fixture("cut-off-finished-beside");
+        let (external, _) = handoff(&fx, vec![good()]);
+        let run = |verdict| run_with(&fx, &external, &oracle(vec![verdict]), 0, &[]);
+        assert_eq!(run(green()).unwrap().record.outcome, "green");
+        let certain = format!("{}3 of 22", harness_core::verdict::RUST_VARIES_LEAD_IN);
+        let judge = rust_cut_off(&[("sanitizers-rust", false, &certain)]);
+        let err = run(judge).unwrap_err();
+        assert!(
+            matches!(&err, Error::Varies { words, .. } if words.contains("3 of 22")),
+            "{err}"
+        );
+
+        let (fx, external) = answered_once("cut-off-repaired");
+        let run = |verdicts| run_with(&fx, &external, &oracle(verdicts), 1, &[]);
+        run(vec![rust_cut_off(&[])]).unwrap_err();
+        answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+        let done = run(vec![rust_cut_off(&[]), green()]).unwrap();
+        let turns = [("translate", "crash-timeout"), ("repair", "green")];
+        assert_eq!(results(&done.record), turns);
+        let again = run(vec![green(), green()]).unwrap();
+        assert_eq!(again.record, done.record);
+        assert_eq!(again.drifted, Some(vec![]));
+
+        // Replayed on a better day, a red try is what it was.
+        let fx = fixture("cut-off-replayed");
+        let (provider, _) = handoff(&fx, vec![good()]);
+        let red = run_with(&fx, &provider, &oracle(vec![rust_cut_off(&[])]), 0, &[]).unwrap();
+        assert_eq!(red.record.outcome, "red");
+        let replayed = run_with(&fx, &replay_provider(&fx), &oracle(vec![green()]), 0, &[]);
+        assert_eq!(replayed.unwrap().record, red.record);
+    }
+
     /// The entry of what varied is there, and holds for the inputs it is of:
     /// a replay under the same ones reproduces on a lucky day, and under
     /// others the turn is judged anew, so passing is a divergence.

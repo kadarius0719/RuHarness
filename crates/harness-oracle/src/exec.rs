@@ -16,6 +16,7 @@
 
 use crate::sandbox;
 use harness_core::error::Error;
+use harness_core::verdict::SPAWNING;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -1129,7 +1130,7 @@ fn run_with_timeout_to(
         }
         let child = cmd
             .spawn()
-            .map_err(|e| Error::Invariant(format!("spawning `{shown}`: {e}")))?;
+            .map_err(|e| Error::Invariant(format!("{SPAWNING}{shown}`: {e}")))?;
         let id = child.id();
         live.insert((OTHER, id));
         (child, Registered((OTHER, id)))
@@ -2131,6 +2132,29 @@ mod tests {
         )
         .expect_err("cannot spawn");
         assert!(failure.to_string().contains("spawning"), "{failure}");
+        // Said of a Rust that varies, it is told apart from a run that ended.
+        let said = |example: &str| {
+            let words = crate::repeat::rust_varies(false, 1, 2, 1, example);
+            harness_core::verdict::says_rust_only_cut_off(&words)
+        };
+        let slow = RunFailure::TimedOut {
+            secs: 5,
+            stdout_len: 0,
+            ending: String::new(),
+            by_line: true,
+        };
+        for cut_off in [&failure, &slow] {
+            assert!(said(&format!("candidate run failed: {cut_off}")));
+            assert!(said(&format!("C-side run failed: {cut_off}")));
+        }
+        assert!(said(&format!("the run with the memory checker on {slow}")));
+        for ended in [
+            "candidate run failed: `drv` failed (signal: 9)",
+            "candidate run failed: `drv` produced more than 9 bytes of output",
+            "outputs differ (lens 1 vs 1): \"timed out after 5s\"",
+        ] {
+            assert!(!said(ended), "{ended}");
+        }
     }
 
     /// The tool profile lets the toolchain read CARGO_HOME — except the

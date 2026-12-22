@@ -96,14 +96,28 @@ pub const FAULT_ON_SOME_RUNS: &str = "on some runs only: ";
 pub const TEST_VARIES_LEAD_IN: &str =
     "the test program does not give the same result on every run with the C itself: ";
 
-/// Whether a check's `detail` says that the test program varies
-/// ([`says_test_varies`]) only because a run did not end in time or could
-/// not be started, where the others ended well: a busy machine does that to
-/// a program that has nothing wrong with it. The difference such words show
-/// is the first one, and no run is made after one that was cut off, so
-/// nothing else differed. One that printed too much, or ended badly, is not
-/// of that kind.
+/// How the words of a program that could not be started begin (harness-oracle's
+/// `exec`), after what each check says before them.
+pub const SPAWNING: &str = "spawning `";
+
+/// How [`RUST_VARIES_LEAD_IN`]'s words go on to the one run they quote
+/// (harness-oracle's `repeat`): one that was not merely cut off, where there
+/// is one.
+pub const ONE_RUN_THAT_DID_NOT_MATCH: &str = " One run that did not match: ";
+
+/// Whether a check's `detail` says that a result varies ([`says_it_varies`])
+/// only because a run did not end in time or could not be started, where the
+/// others ended well: a busy machine does that to a program that has nothing
+/// wrong with it. Of a test program, the difference such words show is the
+/// first one, and no run is made after one that was cut off, so nothing else
+/// differed; of a Rust, they quote a run that ended and did not match before
+/// one that was cut off. One that printed too much, or ended badly, is not of
+/// that kind.
 pub fn says_only_cut_off(detail: &str) -> bool {
+    if let Some(of_the_rust) = detail.strip_prefix(RUST_VARIES_LEAD_IN) {
+        return (of_the_rust.split_once(ONE_RUN_THAT_DID_NOT_MATCH))
+            .is_some_and(|(_, run)| run_was_cut_off(run));
+    }
     /// How [`says_test_varies`]'s words go on when two runs did not end
     /// alike, and how they say that one ended well.
     const ENDS: &str = " The first difference: most runs ";
@@ -123,6 +137,33 @@ pub fn says_only_cut_off(detail: &str) -> bool {
         Some(odd) => (odd.strip_prefix(", one run ")).is_some_and(cut_off),
         None => cut_off(ends) && ends.contains(&format!("), one run {WELL}")),
     }
+}
+
+/// Whether `run`, the words of one run held to one of the C, begin by saying
+/// that either was cut off: against a run of the C that did not end, no other
+/// says anything.
+fn run_was_cut_off(run: &str) -> bool {
+    const PLAIN: [&str; 2] = ["C-side run failed: ", "candidate run failed: "];
+    const CHECKED: &str = "with the memory checker on, the test program linked with the Rust ";
+    if let Some(end) = run.strip_prefix(CHECKED) {
+        return end.starts_with("could not be started, ");
+    }
+    let end = (PLAIN.iter().find_map(|side| run.strip_prefix(side)))
+        .or_else(|| run.strip_prefix("the run with the memory checker on "));
+    end.is_some_and(|end| end.starts_with("timed out after ") || end.starts_with(SPAWNING))
+}
+
+/// Whether a check's `detail` says that the Rust's result varies
+/// ([`says_rust_varies`]), and only because runs of it were cut off
+/// ([`says_only_cut_off`]): seen once, that says nothing certain.
+pub fn says_rust_only_cut_off(detail: &str) -> bool {
+    says_rust_varies(detail) && says_only_cut_off(detail)
+}
+
+/// Whether a check's `detail` says that the Rust's result varies by a run
+/// that ended and did not match, whatever was cut off beside it.
+pub fn says_rust_varies_for_certain(detail: &str) -> bool {
+    says_rust_varies(detail) && !says_only_cut_off(detail)
 }
 
 /// What a failed `determinism` check's detail says after `run N ` when a
@@ -405,16 +446,18 @@ impl Verdict {
     /// did not see it vary. When this verdict passes the check that varied
     /// there, that check stays failed, in the earlier words; only another
     /// Rust, another test program, other pieces beside it or another way of
-    /// checking clears it. A test program whose runs were cut off is not held
-    /// to that: a busy machine does it too ([`says_only_cut_off`]). Every
-    /// other verdict comes back as it is.
+    /// checking clears it. Runs that were only cut off are not held against
+    /// either: a busy machine does it too ([`says_only_cut_off`]), and the
+    /// piece's own lists say when they were seen a second time. Every other
+    /// verdict comes back as it is.
     pub fn keeping_what_varied(self, earlier: &Verdict) -> Verdict {
         let (now, then) = (&self.inputs, &earlier.inputs);
         let same_test = now.judged_by() == then.judged_by();
         let same_rust = now.rust_crate == then.rust_crate;
         let holds = |c: &&Check| {
             let of_the_test = says_test_varies(&c.detail) && !says_only_cut_off(&c.detail);
-            !c.passed && same_test && (of_the_test || same_rust && says_rust_varies(&c.detail))
+            let of_the_rust = same_rust && says_rust_varies_for_certain(&c.detail);
+            !c.passed && same_test && (of_the_test || of_the_rust)
         };
         let mut kept = self;
         for old in earlier.checks.iter().filter(holds) {
@@ -466,7 +509,9 @@ impl Verdict {
                 .iter()
                 .find(move |c| !c.passed && says(&c.detail))
         };
-        failed(says_test_varies).or_else(|| failed(says_rust_varies))
+        failed(says_test_varies)
+            .or_else(|| failed(says_rust_varies_for_certain))
+            .or_else(|| failed(says_rust_varies))
     }
 
     /// Write as pretty JSON (deterministic field order, trailing newline,

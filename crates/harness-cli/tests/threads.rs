@@ -1175,6 +1175,93 @@ fn rust_on_the_list_and_its_repair_are_repaired_with_one_question() {
     }
 }
 
+/// Accepted Rust one run of which does not end while others match the C: a
+/// busy machine does that too. The check is red that time, and says to check
+/// again; no repair is asked for, and a pass counts. The second time on the
+/// same files it is what it says, for good.
+#[test]
+fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
+    // The C opens a file, so that its Rust may: a pipe that is there only
+    // while the machine is busy.
+    let c = WORK_C.replace(
+        "#include <time.h>\n",
+        "#include <time.h>\n#include <stdio.h>\n",
+    );
+    let c = c.replace(
+        "  given = n;\n",
+        "  given = n;\n  FILE* f = fopen(\"/nonexistent/f\", \"r\");\n  if (f) fclose(f);\n",
+    );
+    let tmp = with_a_test_program_of("cli-threads-rust-busy", &c);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let toml = root.join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
+    let busy = std::env::temp_dir().join(format!("ruharness-rust-busy-{}", std::process::id()));
+    let logic = LOGIC.replace(
+        "pub fn sum(n: i32) -> Option<i32> {\n",
+        &format!(
+            "pub fn sum(n: i32) -> Option<i32> {{\n    \
+             static ONCE: std::sync::Once = std::sync::Once::new();\n    \
+             ONCE.call_once(|| {{\n        \
+             if let Ok(mut f) = std::fs::File::open({:?}) {{\n            \
+             let mut got = [0u8; 1];\n            \
+             let _ = std::io::Read::read(&mut f, &mut got);\n        }}\n    }});\n",
+            turn(&busy).display().to_string()
+        ),
+    );
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    answer_rust(&question(&unit.join("traces")).0, &logic);
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+
+    let verify = || harness(root, &["verify", "u-work", "--target", "."]);
+    let marked = || -> Vec<bool> {
+        (std::fs::read_to_string(unit.join("rust-found-to-vary.jsonl")).unwrap_or_default())
+            .lines()
+            .map(|line| line.contains("\"seen_twice\":true"))
+            .collect()
+    };
+    let asks = "asks for a repair of the Rust, told what varied";
+    one_run_ends(&busy);
+    let r = verify();
+    calm(&busy);
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains("candidate run failed: timed out after")
+            && r.said.contains("`harness verify u-work` checks it again")
+            && !r.said.contains(asks),
+        "{}",
+        r.said
+    );
+    assert_eq!(marked(), [false]);
+    // No model is asked for it either.
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!r.said.contains("awaiting"), "{}", r.said);
+    let r = verify();
+    assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
+
+    one_run_ends(&busy);
+    let r = verify();
+    calm(&busy);
+    assert!(r.code == 10 && r.said.contains(asks), "{}", r.said);
+    assert_eq!(marked(), [false, true]);
+    let r = verify();
+    assert!(
+        r.code == 10 && r.said.contains("stays red until") && r.said.contains(asks),
+        "{}",
+        r.said
+    );
+    let r = ask(root, &["migrate", "u-work"]);
+    assert!(
+        r.said.contains("so a repair is asked for") && r.said.contains("awaiting response"),
+        "{}",
+        r.said
+    );
+}
+
 /// A text a model hands over that does not end is the model's to mend: a
 /// result at once.
 #[test]
