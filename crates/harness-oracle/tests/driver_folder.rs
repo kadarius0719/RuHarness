@@ -199,7 +199,7 @@ fn a_file_units_test_program_works_with_files_and_is_checked_on_them() {
     assert!(v.green, "{}", describe(&v));
     // The record says the files were looked at.
     assert_eq!(
-        v.inputs.toolchain.last().map(String::as_str),
+        (v.inputs.toolchain.iter().map(String::as_str)).find(|t| t.starts_with("observable: ")),
         Some("observable: stdout+stderr+files"),
         "{:?}",
         v.inputs.toolchain
@@ -290,7 +290,7 @@ fn the_same_test_program_for_a_unit_without_files_is_refused_by_its_shape() {
     );
     // Its record is today's.
     assert_eq!(
-        v.inputs.toolchain.last().map(String::as_str),
+        (v.inputs.toolchain.iter().map(String::as_str)).find(|t| t.starts_with("observable: ")),
         Some("observable: stdout+stderr")
     );
     assert!(!v.looked_at_files());

@@ -156,6 +156,11 @@ pub const WORTH_KNOWING_NOTE_WORDS: &str = "note written from what is worth know
 /// ([`attempts::NOTE_BY_VARIES`]).
 pub const VARIES_NOTE_WORDS: &str = "a repair: its result was not the same on every run";
 
+/// The mark of an attempt that repairs a test program which prints something
+/// else with the memory checker on ([`attempts::NOTE_BY_MEMORY_CHECKER`]).
+pub const MEMORY_CHECKER_NOTE_WORDS: &str =
+    "a repair: it printed something else with the memory checker on";
+
 /// Everything `harness state status` knows about one unit.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UnitReport {
@@ -289,6 +294,15 @@ pub const ONE_RUN: &str = "single-run";
 pub const ONE_RUN_WORDS: &str = "its test program runs threads and was run only once, where the \
                                  judge now runs it many times";
 
+/// The reason in [`VerdictReport::stale`] of a verdict whose builds with
+/// the memory checker were given other switches than
+/// [`crate::memory_checker::SETTING`] gives today. A re-check needs no model.
+pub const MEMORY_CHECKER: &str = "memory-checker";
+
+/// [`MEMORY_CHECKER`] in words.
+pub const MEMORY_CHECKER_WORDS: &str = "the C is given other switches with the memory checker on \
+                                        than when it was checked (memory_checker_defines)";
+
 /// The reason in [`VerdictReport::stale`] of a verdict whose test program
 /// is no longer there: a re-check has nothing to run.
 pub const DRIVER_MISSING: &str = "driver-missing";
@@ -308,6 +322,7 @@ pub fn stale_words(reason: &str) -> &str {
         "configuration" => "how the program is built changed since it was last checked",
         "dependencies" => CHECKED_WITH_CHANGED,
         ONE_RUN => ONE_RUN_WORDS,
+        MEMORY_CHECKER => MEMORY_CHECKER_WORDS,
         other => other,
     }
 }
@@ -316,13 +331,14 @@ pub fn stale_words(reason: &str) -> &str {
 /// put right first. Not among them: Rust that is not the Rust that was
 /// checked (whether it is wanted is the person's to say), and a test
 /// program that is gone.
-const RECHECK_CLEARS: [&str; 6] = [
+const RECHECK_CLEARS: [&str; 7] = [
     "source",
     "driver",
     "exports",
     "configuration",
     "dependencies",
     ONE_RUN,
+    MEMORY_CHECKER,
 ];
 
 /// What the line says after the status of the piece holding `main`, while
@@ -580,8 +596,12 @@ impl UnitReport {
     /// for its re-check; any other is for a person to look at.
     pub fn a_quiet_recheck_is_due(&self) -> bool {
         self.only_a_recheck_is_due()
-            && (self.verdict.stale.iter())
-                .all(|s| matches!(s.as_str(), "driver" | "dependencies" | ONE_RUN))
+            && (self.verdict.stale.iter()).all(|s| {
+                matches!(
+                    s.as_str(),
+                    "driver" | "dependencies" | ONE_RUN | MEMORY_CHECKER
+                )
+            })
     }
 
     /// Why its verdict is out of date, every reason in words, the pieces
@@ -866,6 +886,10 @@ impl UnitReport {
                     "{}:{}:{} ({VARIES_NOTE_WORDS})",
                     a.id, a.provider_kind, a.outcome
                 ),
+                Some(attempts::NOTE_BY_MEMORY_CHECKER) => format!(
+                    "{}:{}:{} ({MEMORY_CHECKER_NOTE_WORDS})",
+                    a.id, a.provider_kind, a.outcome
+                ),
                 _ => format!("{}:{}:{}", a.id, a.provider_kind, a.outcome),
             })
             .collect();
@@ -1106,6 +1130,16 @@ fn compute(
             // A threaded piece's Rust accepted on the word of one run.
             if crate::threads::accepted_on_one_run(facts, lookup, unit, v.green, &v.inputs) {
                 stale.push(ONE_RUN.into());
+            }
+            // The switches its builds with the memory checker were given. A
+            // verdict without a test program (the piece holding `main`) made
+            // no such build.
+            if !v.inputs.driver.is_empty() {
+                let now =
+                    crate::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
+                if crate::memory_checker::switches_changed(&v.inputs.toolchain, &now) {
+                    stale.push(MEMORY_CHECKER.into());
+                }
             }
             let green = Some(v.green);
             judged = Some(v);
@@ -1825,6 +1859,7 @@ mod tests {
         // re-check is all that is due, and no contradiction.
         for (stale, said) in [
             (&[ONE_RUN][..], ONE_RUN_WORDS.to_string()),
+            (&[MEMORY_CHECKER][..], MEMORY_CHECKER_WORDS.to_string()),
             (
                 &["dependencies", ONE_RUN][..],
                 format!("{CHECKED_WITH_CHANGED}, {ONE_RUN_WORDS}"),

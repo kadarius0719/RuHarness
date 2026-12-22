@@ -7,6 +7,7 @@
 use crate::deps::{self, Dependency};
 use crate::driver::DriverValidation;
 use crate::ledger::Ledger;
+use crate::memory_checker::{self, Switches};
 use crate::plan::Unit;
 use crate::ruled_out::Leaning;
 use crate::{attempts, grants, status, Error, Facts, TargetContext};
@@ -44,6 +45,17 @@ pub struct Now<'a, 'p> {
     /// ([`grants::CheckedUnder::of`]): its streams made in memory, what it
     /// did with signals looked at.
     pub under: grants::CheckedUnder,
+    /// What the builds with the memory checker are given today
+    /// ([`memory_checker::SETTING`]): a check counts only when it held what
+    /// the test program prints with the checker on to what it prints
+    /// without, under these ([`Now::held_to_the_checker`]).
+    pub switches: Switches,
+    /// The piece's Rust is in use ([`deps::accepted_crate`]). It was held to
+    /// the C byte for byte in the plain build, so the check of its test
+    /// program does not stop counting for want of that comparison, nor when
+    /// the switches change (the maintainer's decision, 2026-12-22): what goes
+    /// out of date is its verdict ([`status::MEMORY_CHECKER`]).
+    pub rust_in_use: bool,
     /// The project it was read from: a check made with a file whole still
     /// counts once the harness cut that file into parts, as long as the file
     /// is the same today ([`deps::only_a_cut_since`]). `None`: no file is
@@ -84,6 +96,8 @@ impl<'a, 'p> Now<'a, 'p> {
             driver,
             dependencies: deps::now_or_none_in(ctx, facts, lookup, unit, deps::Stand::OriginalC),
             under: grants::CheckedUnder::of(facts, unit),
+            switches: Switches::of(&ctx.config).map_err(Error::InvalidPlan)?,
+            rust_in_use: deps::accepted_crate(&Ledger::of(ctx), unit).is_some(),
             project: Some(Project { ctx, facts, lookup }),
             in_headers: facts.written_in_headers(&unit.files, &unit.symbols),
         })
@@ -113,6 +127,12 @@ impl<'a, 'p> Now<'a, 'p> {
         }
     }
 
+    /// Whether `record` was made by today's rule for the memory checker and
+    /// under today's switches.
+    fn held_to_the_checker(&self, record: &DriverValidation) -> bool {
+        self.switches.compared(&record.inputs.toolchain)
+    }
+
     /// Why `record`, green or not, does not describe this; `None` when it
     /// does ([`Now::describes`]). The one place that says so.
     pub fn otherwise(&self, record: &DriverValidation) -> Option<Otherwise> {
@@ -123,6 +143,7 @@ impl<'a, 'p> Now<'a, 'p> {
             Some(Otherwise {
                 why: why.to_string(),
                 asks_for_a_new_one: true,
+                only_the_checker: false,
             })
         };
         if self.under.streams && !record.made_streams_in_memory() {
@@ -139,7 +160,16 @@ impl<'a, 'p> Now<'a, 'p> {
             "its check is of another test program than the one in place".to_string()
         } else {
             match self.linked(&record.inputs.dependencies).as_deref() {
-                Some(linked) if linked == record.inputs.dependencies.as_slice() => return None,
+                Some(linked) if linked == record.inputs.dependencies.as_slice() => {
+                    if self.rust_in_use || self.held_to_the_checker(record) {
+                        return None;
+                    }
+                    return Some(Otherwise {
+                        why: not_held_to_the_checker(record),
+                        asks_for_a_new_one: false,
+                        only_the_checker: true,
+                    });
+                }
                 Some(_) => linked_changed(&self.changed(&record.inputs.dependencies)),
                 None => "the pieces it is linked with cannot be worked out from the plan".into(),
             }
@@ -147,18 +177,20 @@ impl<'a, 'p> Now<'a, 'p> {
         Some(Otherwise {
             why,
             asks_for_a_new_one: false,
+            only_the_checker: false,
         })
     }
 
     /// Whether `record` was made on exactly this, green or not
     /// ([`DriverValidation::is_fresh`]).
     pub fn describes(&self, record: &DriverValidation) -> bool {
-        record.is_fresh(
-            &self.unit_source,
-            &self.driver,
-            self.linked(&record.inputs.dependencies).as_deref(),
-            self.under,
-        )
+        (self.rust_in_use || self.held_to_the_checker(record))
+            && record.is_fresh(
+                &self.unit_source,
+                &self.driver,
+                self.linked(&record.inputs.dependencies).as_deref(),
+                self.under,
+            )
     }
 }
 
@@ -169,6 +201,25 @@ pub struct Otherwise {
     pub why: String,
     /// Only a new test program helps; else a measure of the one in place.
     pub asks_for_a_new_one: bool,
+    /// All that is wrong with it is the memory checker: what the test
+    /// program prints was never compared with it on, or under other switches
+    /// than today's. Its C, test program and pieces are today's.
+    pub only_the_checker: bool,
+}
+
+/// Why `record` was made without today's rule for the memory checker, or
+/// under other switches than today's.
+fn not_held_to_the_checker(record: &DriverValidation) -> String {
+    if memory_checker::was_compared(&record.inputs.toolchain) {
+        format!(
+            "it was checked with other switches for the memory checker than {} gives now",
+            memory_checker::SETTING
+        )
+    } else {
+        "what it prints was never held to what it prints with the memory checker on, which an \
+         earlier harness did not do"
+            .to_string()
+    }
 }
 
 /// What the recorded check of a unit's test program says today.
@@ -382,17 +433,22 @@ fn why_not(
             true,
         );
     }
-    let of_today = |v: &DriverValidation| now.describes(v);
+    // One that failed by other rules for the memory checker says nothing of
+    // today's, whether the piece's Rust is in use or not.
+    let of_today = |v: &DriverValidation| now.describes(v) && now.held_to_the_checker(v);
     if let Some(otherwise) = now.otherwise(record) {
         if otherwise.asks_for_a_new_one {
             return of_other_inputs(otherwise.why, anew(), false);
         }
         let not_passed_since = crate::ruled_out::not_passed_since(ledger, id, &of_today);
-        return of_other_inputs(
-            otherwise.why,
-            crate::ruled_out::way_out(&cmd, not_passed_since),
+        return Some(Leaning {
+            why: otherwise.why,
+            way_out: crate::ruled_out::way_out(&cmd, not_passed_since),
             not_passed_since,
-        );
+            // The test program is of today's C: it is measured, not made
+            // again.
+            of_other_inputs: !otherwise.only_the_checker,
+        });
     }
     // A note that nobody could measure it. A measure made since rules over
     // it: one that passed took its place, and one that did not says that the
@@ -475,6 +531,8 @@ mod tests {
             driver: "blake3:d".into(),
             dependencies: Some(vec![dep("u-a", "blake3:1"), dep("u-b", "blake3:2")]),
             under: grants::CheckedUnder::default(),
+            switches: Switches::default(),
+            rust_in_use: false,
             project: None,
             in_headers: Vec::new(),
         };
@@ -483,7 +541,7 @@ mod tests {
             DriverValidationInputs {
                 unit_source: now.unit_source.clone(),
                 driver: now.driver.clone(),
-                toolchain: Vec::new(),
+                toolchain: vec![Switches::default().compared_entry()],
                 dependencies: now.dependencies.clone().unwrap(),
             },
             crate::config::DriverPolicy {
@@ -699,6 +757,109 @@ mod tests {
                  for a new one"
             )
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What a test program prints was never compared with the memory checker
+    /// on, or under other switches: its check does not count, the free
+    /// measure clears it, and only a measure made by today's rule says that
+    /// it would not. A piece whose Rust is in use keeps its check.
+    #[test]
+    fn a_check_counts_only_as_held_to_the_memory_checker_of_today() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-test-program-checker-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let unit: Unit = toml::from_str(
+            "id = \"u\"\nstatus = \"pending\"\nfiles = [\"a.c\"]\nsymbols = [\"a\"]\n\
+             [oracle]\nkind = \"c-abi-differential\"\ndriver = \"d.c\"\nrust_crate = \"u_rs\"\n",
+        )
+        .expect("unit");
+        std::fs::create_dir_all(ledger.unit_dir("u").join("driver-attempts")).expect("dir");
+        let config = "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n\
+                      [oracle]\nmemory_checker_defines = [\"NO_MARKS\"]\n";
+        let set = Switches::of(&toml::from_str(config).unwrap()).unwrap();
+        let none = Switches::default();
+        let now = Now {
+            unit_source: "blake3:c".into(),
+            driver: "blake3:d".into(),
+            dependencies: Some(Vec::new()),
+            under: grants::CheckedUnder::default(),
+            switches: none.clone(),
+            rust_in_use: false,
+            project: None,
+            in_headers: Vec::new(),
+        };
+        let of = |toolchain: Vec<String>| {
+            DriverValidation::new(
+                "u",
+                DriverValidationInputs {
+                    unit_source: now.unit_source.clone(),
+                    driver: now.driver.clone(),
+                    toolchain,
+                    dependencies: Vec::new(),
+                },
+                crate::config::DriverPolicy {
+                    max_mutants: 24,
+                    min_kill_permille: 600,
+                },
+                vec![OneCheck {
+                    name: "sanitizers".into(),
+                    passed: true,
+                    detail: String::new(),
+                }],
+                None,
+            )
+        };
+        let old = of(Vec::new());
+        let today = of(vec![none.compared_entry()]);
+        today.store(&ledger.driver_validation_path("u")).unwrap();
+        let why = |now: &Now<'_, '_>, record: &DriverValidation| {
+            check(&ledger, &unit, now, Some(record), None).out_of_date
+        };
+        assert_eq!(why(&now, &today), None);
+        let with_set = Now {
+            switches: set.clone(),
+            ..now.clone()
+        };
+        let l = why(&with_set, &today).expect("other switches");
+        assert_eq!(
+            l.words(),
+            "it was checked with other switches for the memory checker than \
+             memory_checker_defines gives now; measure it again: `harness gen-driver u \
+             --measure-again`"
+        );
+        assert!(l.measuring_clears() && !l.of_other_inputs && !l.not_passed_since);
+        assert!(!with_set.describes(&today));
+        // A red measure of before the rule, or under other switches, says
+        // nothing of today; one made by today's rule does.
+        let mut red = old.clone();
+        red.green = false;
+        for (toolchain, not_passed_since) in [
+            (Vec::new(), false),
+            (vec![set.compared_entry()], false),
+            (vec![none.compared_entry()], true),
+        ] {
+            red.inputs.toolchain = toolchain;
+            red.store(&ledger.driver_measure_path("u")).unwrap();
+            let l = why(&now, &old).expect("never compared");
+            assert!(l.why.starts_with("what it prints was never held to"));
+            assert!(!l.of_other_inputs, "{l:?}");
+            assert_eq!(l.not_passed_since, not_passed_since, "{l:?}");
+            assert_eq!(l.measuring_clears(), !not_passed_since);
+        }
+        // Its Rust is in use: its verdict is what goes out of date.
+        for switches in [none, set] {
+            let used = Now {
+                switches,
+                rust_in_use: true,
+                ..now.clone()
+            };
+            assert_eq!(why(&used, &old), None);
+            assert!(used.describes(&old) && used.otherwise(&old).is_none());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

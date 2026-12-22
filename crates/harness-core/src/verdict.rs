@@ -35,14 +35,46 @@ pub const CMEM_PATH: &str = "src/cmem.rs";
 /// when a sanitizer reported a fault, followed by ` (` and the report's
 /// first lines: a block given back twice, used after its release, given
 /// back although C's allocator never handed it out, read or written outside
-/// its block, and anything else.
-pub const SANITIZERS_RUST_FAULTS: [&str; 5] = [
+/// its block, used although the C itself had marked it off-limits for the
+/// checker, and anything else.
+pub const SANITIZERS_RUST_FAULTS: [&str; 6] = [
     "a block was given back twice",
     "memory was used after it was given back",
     "a block was given back that C's allocator never handed out",
     "memory was read or written outside its block",
+    MARKED_BY_THE_C_FAULT,
     "the memory checker stopped the run",
 ];
+
+/// The fault of [`SANITIZERS_RUST_FAULTS`] that is not about how the Rust
+/// gives memory back: the C marks its own memory off-limits through the
+/// checker's interface when it is built with it
+/// ([`crate::memory_checker`]), and the Rust used some of it.
+pub const MARKED_BY_THE_C_FAULT: &str =
+    "memory was used that the C itself marks as off-limits when it is built with the memory checker";
+
+/// The words a failed `sanitizers` check's detail leads with when the test
+/// program, linked with the C and no Rust, does not end or print with the
+/// memory checker as it does without it: what the judge's checked build
+/// runs is then not the program the Rust replaces.
+pub const CHECKED_DIFFERS_LEAD_IN: &str =
+    "built with the memory checker, the C does not do what it does without it: ";
+
+/// Whether a check's `detail` says so ([`CHECKED_DIFFERS_LEAD_IN`]).
+pub fn says_checked_differs(detail: &str) -> bool {
+    detail.starts_with(CHECKED_DIFFERS_LEAD_IN)
+}
+
+/// How a failed [`SANITIZERS_RUST_CHECK`]'s detail begins when the piece's
+/// own C is what prints otherwise under the checker, and no Rust can match
+/// it.
+pub const BUILD_DEPENDENT_LEAD_IN: &str =
+    "the test program prints something that depends on how the C is built: ";
+
+/// What stands in a failed [`SANITIZERS_RUST_CHECK`]'s detail, after its own
+/// words, when the C alone prints otherwise with the checker than without.
+pub const C_PRINTS_OTHERWISE_CHECKED: &str =
+    "the C itself prints differently with the memory checker on";
 
 /// The words a failed check's detail leads with when the test program linked
 /// with the Rust matched the C on some of its runs and not on others, then

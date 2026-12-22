@@ -58,6 +58,7 @@ pub fn adopted_words(done: &harness_core::adopt::Adoption, home: Option<&Path>) 
             .iter()
             .map(|asks| format!("{}. It asks you again: its card says how.", asks.words())),
     );
+    lines.extend(done.checker_switches.iter().map(|s| format!("{s}.")));
     match done.verified {
         0 => {}
         1 => lines.push(
@@ -302,6 +303,7 @@ mod tests {
                 piece: "u-io".into(),
                 permission: harness_core::allowed::Permission::Signals,
             }],
+            checker_switches: Vec::new(),
         };
         let asked = "u-io: no test ever sends a signal; the plan says this was allowed, but no yes of yours is recorded on this computer: \
                      its C says what happens when a signal arrives, or raises one. It asks you \

@@ -65,8 +65,27 @@ pub const NOTE_BY_WORTH_KNOWING: &str = "worth-knowing";
 /// repair, told what varied. The one note the driver stage can carry too
 /// (a test program that varies on the C itself).
 pub const NOTE_BY_VARIES: &str = "varies";
+/// `note_by` of a steer attempt of the driver stage whose note the harness
+/// wrote because the seed's test program, accepted before that was asked,
+/// prints something else when the C is built with the memory checker: a
+/// repair, told what differed.
+pub const NOTE_BY_MEMORY_CHECKER: &str = "memory-checker";
 /// Every `note_by` value (closed).
-pub const NOTE_BY: &[&str] = &[NOTE_BY_SPEED, NOTE_BY_WORTH_KNOWING, NOTE_BY_VARIES];
+pub const NOTE_BY: &[&str] = &[
+    NOTE_BY_SPEED,
+    NOTE_BY_WORTH_KNOWING,
+    NOTE_BY_VARIES,
+    NOTE_BY_MEMORY_CHECKER,
+];
+
+/// The `note_by` values of a repair of files the judge accepted once and
+/// would not accept now: the ones the driver stage can carry.
+pub const NOTE_BY_REPAIR: [&str; 2] = [NOTE_BY_VARIES, NOTE_BY_MEMORY_CHECKER];
+
+/// Whether `r` is a repair of files accepted once ([`NOTE_BY_REPAIR`]).
+pub fn repair_note_by(r: &AttemptRecord) -> bool {
+    harness_note_by(r).is_some_and(|n| NOTE_BY_REPAIR.contains(&n))
+}
 
 /// Whether `r` is a repair asked for because the judge's answer about its
 /// seed's files varies from run to run.

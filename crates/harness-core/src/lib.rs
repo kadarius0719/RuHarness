@@ -30,6 +30,8 @@ pub mod in_build;
 pub mod inputs_check;
 pub mod layouts;
 pub mod ledger;
+pub mod memory_checker;
+pub mod not_judged;
 pub mod observer;
 pub mod perf;
 pub mod plan;

@@ -82,6 +82,7 @@ mod boundary;
 mod boundary_run;
 mod build_to;
 mod capabilities;
+mod checked_build;
 mod confine;
 mod cut;
 mod deps;
@@ -447,6 +448,9 @@ pub(crate) struct Base {
     /// The unit's test program is built with the stand-in for `signal` and
     /// `raise` ([`signals::stood_for`]); set once the facts are read.
     pub signals: bool,
+    /// What the builds with the memory checker, and no others, are given
+    /// (`[oracle] memory_checker_defines`).
+    pub checker: harness_core::memory_checker::Switches,
 }
 
 impl Base {
@@ -577,7 +581,18 @@ impl Base {
             timeout,
             allowlist,
             signals: false,
+            checker: harness_core::memory_checker::Switches::of(&target.config)
+                .map_err(Error::InvalidPlan)?,
         })
+    }
+
+    /// The compiler's arguments of a build with the memory checker.
+    pub(crate) fn sanitizer_flags(&self) -> Vec<String> {
+        SANITIZER_FLAGS
+            .iter()
+            .map(|s| (*s).to_string())
+            .chain(self.checker.flags())
+            .collect()
     }
 
     /// What the project's C file `file` (canonical) is a part of, when the
@@ -1239,6 +1254,9 @@ impl CAbiDifferential {
         if prep.base.signals {
             (inputs.toolchain).push(harness_core::driver::SIGNALS_TOOLCHAIN_ENTRY.to_string());
         }
+        // What the builds with the memory checker are given: `state status`
+        // reads a change as a verdict out of date.
+        inputs.toolchain.extend(prep.base.checker.entry());
         // Where the test program may run threads, one run is one of several
         // possible results: every run an answer is taken from is repeated
         // (`repeat`), and the verdict says so.
@@ -1559,16 +1577,19 @@ impl CAbiDifferential {
         }
 
         // 7. Sanitizers on the C-side driver (validates driver + baseline).
-        let san_flags: Vec<String> = SANITIZER_FLAGS.iter().map(|s| (*s).to_string()).collect();
+        let san_flags = prep.base.sanitizer_flags();
         let san_bin = build.join("drv_c_san");
         watch.check("sanitizers");
         watch.part("build");
         // Whether the C-linked build gave one result there on every run.
         let mut c_san_steady = true;
+        // How it ended there; nothing when it did not build.
+        let mut c_san_end = sanitizers_rust::End::Failed;
         let c_san_built = match cc(&san_bin, &drv_c_inputs, &san_flags) {
             Ok(()) => {
                 watch.part("run");
-                let check = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
+                let (check, run) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
+                c_san_end = sanitizers_rust::End::of(&run);
                 let steady = !harness_core::verdict::says_test_varies(&check.detail);
                 checks.push(check);
                 c_san_steady = steady;
@@ -1680,6 +1701,78 @@ impl CAbiDifferential {
                     passed: false,
                     detail: format!("sanitizer build failed: {e}"),
                 }),
+            }
+        }
+
+        // 7c. Before the Rust is blamed for either: does the C alone fail
+        // or print otherwise with the checker? Then this is no verdict of
+        // this Rust. Only when nothing else already says it is wrong.
+        let only_checked = |c: &Check| {
+            c.passed
+                || c.name == "sanitizers"
+                || c.name == harness_core::verdict::SANITIZERS_RUST_CHECK
+        };
+        if checks.iter().any(|c| !c.passed) && checks.iter().all(only_checked) {
+            watch.check("sanitizers");
+            watch.part("ask the C before blaming the Rust");
+            let plain_end = sanitizers_rust::End::of(&c_run);
+            let seen = (checks.iter())
+                .find(|c| c.name == "sanitizers")
+                .map(|check| checked_build::Seen {
+                    check,
+                    checked: &c_san_end,
+                    plain: &plain_end,
+                });
+            let builds = checked_build::Builds {
+                confined: &confined,
+                plain: &drv_c,
+                checked: &san_bin,
+                signals: prep.base.signals,
+            };
+            let every_piece_as_c = || {
+                if !(dep_inputs.iter())
+                    .any(|i| i.dependency.kind == harness_core::deps::DependencyKind::Rust)
+                {
+                    return Ok(None);
+                }
+                let (others, _) = validate::original_c_deps(target, root, &facts, unit, &runner)?;
+                let mut inputs = vec![driver.clone()];
+                inputs.extend(replace_paths.iter().cloned());
+                inputs.extend(deps::link_paths(&others));
+                let bin = build.join("drv_c_san_all");
+                if let Err(words) = cc_outcome_of(&bin, &inputs, &san_flags)? {
+                    let check = Check {
+                        name: "sanitizers".into(),
+                        passed: false,
+                        detail: format!("sanitizer build failed: {words}"),
+                    };
+                    return Ok(Some((check, sanitizers_rust::End::Failed, bin)));
+                }
+                let (check, run) = sanitizer_check(&runner, &confined, &bin, &repeats)?;
+                Ok(Some((check, sanitizers_rust::End::of(&run), bin)))
+            };
+            if let Some(seen) = seen {
+                if let Some(refusal) = checked_build::not_the_rust(
+                    target,
+                    &facts,
+                    unit,
+                    &seen,
+                    &builds,
+                    &every_piece_as_c,
+                )? {
+                    return Err(refusal);
+                }
+            }
+            // The Rust's then. Where it used memory the C marks for the
+            // checker itself, the check says so.
+            if let Some(notice) = harness_core::memory_checker::notice_of_unit(target, &facts, unit)
+            {
+                if !notice.another_only {
+                    let places = notice.places_words();
+                    checks = (checks.into_iter())
+                        .map(|c| sanitizers_rust::marked_by_the_c(c, &places))
+                        .collect();
+                }
             }
         }
 
@@ -2190,9 +2283,11 @@ pub(crate) fn link_program_with(
 
 /// The `sanitizers` check: run `bin`, the test program built with the
 /// sanitizers and linked with the C, and judge it by their report
-/// ([`sanitizer_words`]). What it prints is compared only with itself,
+/// ([`sanitizer_words`]). What it prints is compared here only with itself,
 /// where the test program may run threads: then it is run many times
-/// (`repeats`), every run must end well, and all must give the same.
+/// (`repeats`), every run must end well, and all must give the same. The run
+/// the check speaks of comes with it ([`checked_build`] holds it to the
+/// plain build's).
 ///
 /// This instruments the C baseline and driver ONLY. Stable Rust has no
 /// AddressSanitizer, so the candidate crate's `ffi.rs` shim is not
@@ -2203,7 +2298,7 @@ pub(crate) fn sanitizer_check(
     confined: &confine::Confinement<'_>,
     bin: &Path,
     repeats: &repeat::Repeats,
-) -> Result<Check, Error> {
+) -> Result<(Check, repeat::Run), Error> {
     let env: Vec<(&str, &std::ffi::OsStr)> = sanitizer_words::ENV
         .iter()
         .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
@@ -2222,21 +2317,22 @@ pub(crate) fn sanitizer_check(
     });
     if reported.is_none() {
         if let Some(words) = repeat::test_varies(&runs, true) {
-            return Ok(Check {
+            let check = Check {
                 name: "sanitizers".into(),
                 passed: false,
                 detail: words,
-            });
+            };
+            return Ok((check, runs.swap_remove(0)));
         }
     }
     let run = runs.swap_remove(reported.unwrap_or(0));
-    let mut check = sanitizer_words::check(runner, bin, run.map(|run| run.out))?;
+    let mut check = sanitizer_words::check(runner, bin, run.clone().map(|run| run.out))?;
     if check.passed {
         check.detail += &repeat::passed_tail(of);
     } else if bad < of {
         check.detail += &format!("\non {bad} of {of} runs; the others ended well");
     }
-    Ok(check)
+    Ok((check, run))
 }
 
 /// The check of one run of the test program linked with the Rust against

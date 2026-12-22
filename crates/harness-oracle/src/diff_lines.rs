@@ -34,8 +34,31 @@ pub(crate) const C_AND_RUST: Sides<'static> = Sides {
 /// a line that differs from the other only in its line end is marked
 /// `(no line end)`.
 pub(crate) fn words(a: &[u8], b: &[u8], sides: Sides<'_>) -> String {
-    if a == b {
+    let Some(difference) = difference(a, b) else {
         return String::new();
+    };
+    format!(
+        "{}: {} printed {}, {} {}",
+        difference.at, sides.a, difference.a, sides.b, difference.b
+    )
+}
+
+/// Where two outputs first differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Difference {
+    /// The line, after the ones before it: `at line 3, after "x = 1"`.
+    pub at: String,
+    /// What the first prints there: `"z = 3"`, or that it prints nothing.
+    pub a: String,
+    /// What the second prints there.
+    pub b: String,
+}
+
+/// Where `a` and `b` first differ ([`words`] says it in one sentence);
+/// `None` when they are the same.
+pub(crate) fn difference(a: &[u8], b: &[u8]) -> Option<Difference> {
+    if a == b {
+        return None;
     }
     let at = crate::first_diff(a, b);
     let start = a[..at]
@@ -66,13 +89,11 @@ pub(crate) fn words(a: &[u8], b: &[u8], sides: Sides<'_>) -> String {
         [one] => format!(", after {one}"),
         [rest @ .., last] => format!(", after {} and {last}", rest.join(", ")),
     };
-    format!(
-        "at line {number}{after}: {} printed {}, {} {}",
-        sides.a,
-        shown(line_a),
-        sides.b,
-        shown(line_b)
-    )
+    Some(Difference {
+        at: format!("at line {number}{after}"),
+        a: shown(line_a),
+        b: shown(line_b),
+    })
 }
 
 /// One line of an output.

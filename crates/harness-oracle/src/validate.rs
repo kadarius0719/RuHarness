@@ -11,12 +11,14 @@
 //! is written to `dv/mut-<index>/<basename>`, a directory that can never
 //! collide with the driver or a unit file.
 
+use crate::checked_build;
 use crate::confine::{Confinement, DriverRun};
 use crate::exec::{RunFailure, RunOutput, Runner};
 use crate::left::{self, Left};
 use crate::own_headers::{InACopy, OwnHeader};
 use crate::repeat;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
+use crate::sanitizers_rust::End;
 use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
@@ -419,6 +421,9 @@ impl Setup {
         if threaded {
             toolchain.push(harness_core::threads::RUNS_TOOLCHAIN_ENTRY.to_string());
         }
+        // What it prints with the memory checker on is held to what it
+        // prints without, and what those builds are given.
+        toolchain.push(prep.base.checker.compared_entry());
         let inputs = DriverValidationInputs {
             unit_source,
             driver: driver_digest,
@@ -570,7 +575,7 @@ impl Prep {
 /// The pieces `unit` calls or needs, transitively, each as its ORIGINAL C
 /// (no cargo runs), and whether one of them is linked only because the
 /// unit needs a symbol it defines.
-fn original_c_deps(
+pub(crate) fn original_c_deps(
     target: &TargetContext,
     root: &Path,
     facts: &harness_core::Facts,
@@ -1457,17 +1462,29 @@ impl Ctx<'_> {
 
         // 6. sanitizers: the same flags as verify's.
         let san = self.dv.join("drv_san");
-        let san_flags: Vec<String> = crate::SANITIZER_FLAGS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
+        let san_flags = self.base.sanitizer_flags();
         watch.check("sanitizers");
         watch.part("build");
         gate!(match self.build(&san, &o0_inputs, &san_flags)? {
             Err(stderr) => fail("sanitizers", format!("sanitizer build failed: {stderr}")),
             Ok(()) => {
                 watch.part("run");
-                crate::sanitizer_check(self.runner, &self.confined, &san, &repeats)?
+                let (check, run) =
+                    crate::sanitizer_check(self.runner, &self.confined, &san, &repeats)?;
+                // And the same as without the checker: what the judge's
+                // checked builds run must be the program itself.
+                watch.part("compare with the run without the checker");
+                checked_build::held_to_plain(
+                    check,
+                    &run,
+                    &End::Clean(pinned.out.clone()),
+                    &checked_build::Builds {
+                        confined: &self.confined,
+                        plain: &o2,
+                        checked: &san,
+                        signals: self.base.signals,
+                    },
+                )?
             }
         });
 

@@ -29,7 +29,10 @@ use crate::confine::DriverRun;
 use crate::diff_lines;
 use crate::exec::{stderr_excerpt, RunFailure, RunOutput};
 use crate::sanitizer_words::{is_report_line, stable, strip_pid};
-use harness_core::verdict::{Check, CMEM_PATH, SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS};
+use harness_core::verdict::{
+    Check, BUILD_DEPENDENT_LEAD_IN, CMEM_PATH, C_PRINTS_OTHERWISE_CHECKED, MARKED_BY_THE_C_FAULT,
+    SANITIZERS_RUST_CHECK, SANITIZERS_RUST_FAULTS,
+};
 use harness_core::worth_knowing::NOT_COMPARED_UNDER_THE_CHECKER;
 use std::path::Path;
 
@@ -173,7 +176,7 @@ pub(crate) fn check(
             build_dependent(&c_words)
         }
         Some(c_words) => format!(
-            "{words}; the C itself prints differently with the memory checker on ({c_words}), \
+            "{words}; {C_PRINTS_OTHERWISE_CHECKED} ({c_words}), \
              so part of this may come from how the C is built, not from the Rust"
         ),
     };
@@ -182,6 +185,22 @@ pub(crate) fn check(
         passed: false,
         detail,
     }
+}
+
+/// `check` with its fault said for what it is when the checker stopped the
+/// run on memory someone had marked off-limits ("use-after-poison") and the
+/// C this piece reads marks memory itself (`places` say where): the Rust
+/// then used memory of the C's own, and gave nothing back wrongly. Any other
+/// check comes back as it is.
+pub(crate) fn marked_by_the_c(mut check: Check, places: &str) -> Check {
+    let [.., other] = SANITIZERS_RUST_FAULTS;
+    if check.passed || !check.detail.contains("use-after-poison") {
+        return check;
+    }
+    if let Some(rest) = check.detail.strip_prefix(other) {
+        check.detail = format!("{MARKED_BY_THE_C_FAULT}{rest}; the C does that in {places}");
+    }
+    check
 }
 
 /// A pass of the runs made with the stand-in for signals silent
@@ -296,7 +315,7 @@ fn c_build_words(plain: &End, checked: &End) -> Option<String> {
 /// test program prints something that depends on how the C is built.
 fn build_dependent(c_words: &str) -> String {
     format!(
-        "the test program prints something that depends on how the C is built: linked with \
+        "{BUILD_DEPENDENT_LEAD_IN}linked with \
          the C it prints differently with the memory checker on than without it ({c_words}), \
          while linked with the Rust it prints the same either way, as the plain C does. The \
          difference goes away when this piece's C is replaced, so it comes from the piece's \
@@ -334,7 +353,7 @@ fn report_words(stderr: &[u8]) -> Option<String> {
 
 /// What kind of fault the report's first line says, in plain words.
 fn fault_words(line: &str) -> &'static str {
-    let [twice, after, never, outside, other] = SANITIZERS_RUST_FAULTS;
+    let [twice, after, never, outside, _marked, other] = SANITIZERS_RUST_FAULTS;
     if line.contains("attempting double-free") {
         twice
     } else if line.contains("heap-use-after-free") {

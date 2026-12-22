@@ -213,6 +213,11 @@ pub struct Adoption {
     /// nobody said them on this computer, so each piece asks again. Empty
     /// unless `newly`.
     pub asks_again: Vec<AsksAgain>,
+    /// The settings that came with the folder and give the judge's builds
+    /// with the memory checker switches of their own
+    /// ([`crate::memory_checker::Switches`]), each in words. Empty unless
+    /// `newly`.
+    pub checker_switches: Vec<String>,
 }
 
 /// A yes that came with an adopted folder and does not count here.
@@ -308,6 +313,7 @@ impl Adoption {
                 asks.words()
             ));
         }
+        lines.extend(self.checker_switches.iter().map(|s| format!("adopt: {s}")));
         lines
     }
 }
@@ -1007,6 +1013,31 @@ fn yeses_in_plans(root: &Path, case: bool) -> Vec<AsksAgain> {
     out
 }
 
+/// What the project's settings (`harness.toml`, and each mapped tool's)
+/// give the judge's builds with the memory checker, in words that name each
+/// file from `adopted`. A file the harness refuses anyway says nothing here.
+fn checker_switches(root: &Path, adopted: &Path) -> Vec<String> {
+    let tools = real_dirs(&root.join(MIGRATION_DIR).join(crate::config::TOOLS_DIR));
+    std::iter::once(root.to_path_buf())
+        .chain(tools)
+        .filter_map(|dir| {
+            let file = dir.join(crate::config::CONFIG_FILE);
+            let config = crate::TargetConfig::load_file(&file, root).ok()?;
+            let switches = crate::memory_checker::Switches::of(&config).ok()?;
+            (!switches.is_empty()).then(|| {
+                format!(
+                    "{} came with the project and gives the judge's builds with the memory \
+                     checker {} ({}): the checker may see less of the C because of it; take that \
+                     line out if you do not want it",
+                    file.strip_prefix(adopted).unwrap_or(&file).display(),
+                    switches.words(),
+                    crate::memory_checker::SETTING
+                )
+            })
+        })
+        .collect()
+}
+
 // ---------- the map's configuration that came with the project ----------
 
 /// The map's configuration file, relative to the project root.
@@ -1191,6 +1222,7 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
         verified,
         stated_config: false,
         asks_again: Vec::new(),
+        checker_switches: Vec::new(),
     };
     // The person's `--adopt` also states a `config.toml` that came with the
     // project (§3.2), even in a folder that holds no results yet.
@@ -1241,6 +1273,10 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
         adoption.asks_again = ledgers
             .iter()
             .flat_map(|r| yeses_in_plans(r, scope == Scope::Suite))
+            .collect();
+        adoption.checker_switches = ledgers
+            .iter()
+            .flat_map(|r| checker_switches(r, &root))
             .collect();
         Ok(())
     })?;
@@ -1893,6 +1929,7 @@ mod tests {
             verified: 0,
             stated_config: false,
             asks_again: Vec::new(),
+            checker_switches: Vec::new(),
         };
         assert_eq!(
             quiet.describe(None),
@@ -1923,6 +1960,36 @@ mod tests {
                     .to_string(),
             ]
         );
+    }
+
+    /// Switches for the memory checker's builds that came with the project
+    /// are named when it is adopted, the mapped tool's too, and said once.
+    #[test]
+    fn adopting_names_the_memory_checkers_switches_that_came_with_it() {
+        testing::adoption_file();
+        let root = tmp("checker-switches");
+        shipped(&root);
+        let settings = "schema_version = 1\n[target]\nname = \"a\"\nsource_dir = \"src\"\n\
+                        [oracle]\nmemory_checker_defines = [\"NO_MARKS\", \"LEVEL=2\"]\n";
+        std::fs::write(root.join("harness.toml"), settings).unwrap();
+        let tool = root.join("migration/tools/t-a");
+        std::fs::create_dir_all(&tool).unwrap();
+        std::fs::write(tool.join("harness.toml"), settings.replace("LEVEL=2", "B")).unwrap();
+        let said = adopt(&root).unwrap().describe(None);
+        let line = |file: &str, words: &str| {
+            format!(
+                "adopt: {file} came with the project and gives the judge's builds with the \
+                 memory checker {words} (memory_checker_defines): the checker may see less of \
+                 the C because of it; take that line out if you do not want it"
+            )
+        };
+        for line in [
+            line("harness.toml", "LEVEL=2, NO_MARKS"),
+            line("migration/tools/t-a/harness.toml", "B, NO_MARKS"),
+        ] {
+            assert!(said.contains(&line), "{said:?}");
+        }
+        assert_eq!(adopt(&root).unwrap().describe(None).len(), 1, "said once");
     }
 
     /// An adoption records its time; a verdict file written before it is

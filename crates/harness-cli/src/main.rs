@@ -1804,6 +1804,7 @@ fn cmd_plan(target: TargetArg, cut_again: Option<&str>) -> Result<u8> {
     // The plan was just made from these facts: they load.
     if let Ok(facts) = Facts::load(&ledger.facts_path()) {
         say_start_gap(&ctx, &facts, &plan_doc, "plan");
+        say_memory_checker_note(&ctx, &facts, &plan_doc);
         for line in allow::waiting_lines(&ctx, &plan_doc, &facts) {
             out(format!("plan: {line}"));
         }
@@ -1812,6 +1813,29 @@ fn cmd_plan(target: TargetArg, cut_again: Option<&str>) -> Result<u8> {
         }
     }
     Ok(0)
+}
+
+/// What `plan` says of C that names the memory checker, and of the switches
+/// its builds are given ([`harness_core::memory_checker`]); nothing for a
+/// program that does neither.
+fn say_memory_checker_note(ctx: &TargetContext, facts: &Facts, plan_doc: &Plan) {
+    use harness_core::memory_checker::{config_rel, notice, Switches, SETTING};
+    let Ok(switches) = Switches::of(&ctx.config) else {
+        return;
+    };
+    let lines = match notice(ctx, facts, plan_doc) {
+        Some(notice) => notice.lines(ctx, &switches),
+        None if switches.is_empty() => Vec::new(),
+        None => vec![format!(
+            "the builds with the memory checker, and no others, are given {} ({SETTING} in {}), \
+             though no C of the program names the checker",
+            switches.words(),
+            config_rel(ctx)
+        )],
+    };
+    for line in lines {
+        out(format!("plan: {line}"));
+    }
 }
 
 /// The next step after `plan`, by the plan run's one rule
@@ -2459,6 +2483,7 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     let mut elsewhere: Vec<String> = Vec::new();
     let mut no_test: Vec<String> = Vec::new();
     let mut one_run: Vec<String> = Vec::new();
+    let mut switches_changed: Vec<String> = Vec::new();
     // One look-up of the plan for every piece (each digest hashed once).
     let lookup = harness_core::deps::Lookup::new(&plan_doc);
     for unit in &plan_doc.units {
@@ -2487,6 +2512,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         if (r.verdict.stale.iter()).any(|s| s == harness_core::status::ONE_RUN) {
             one_run.push(r.id.clone());
         }
+        if (r.verdict.stale.iter()).any(|s| s == harness_core::status::MEMORY_CHECKER) {
+            switches_changed.push(r.id.clone());
+        }
         report::event(&UnitEvent {
             k: "unit",
             report: &r,
@@ -2496,6 +2524,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         out(line);
     }
     if let Some(line) = one_run_line(&ctx, &one_run) {
+        out(line);
+    }
+    if let Some(line) = switches_changed_line(&ctx, &switches_changed) {
         out(line);
     }
     // How much of the program as it stands is Rust, which piece holds main
@@ -2562,6 +2593,35 @@ fn one_run_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
         "status: {what} accepted on a single run of a test program that runs threads, whose \
          result can change from run to run; run `{}` to check {them} again with many runs (no \
          model is asked)",
+        hint(ctx, &verify),
+    ))
+}
+
+/// The line under the units when the switches of the memory checker's builds
+/// changed since some pieces were checked
+/// ([`harness_core::status::MEMORY_CHECKER`]): which, what they are now, and
+/// the one command that checks them again.
+fn switches_changed_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
+    use harness_core::memory_checker::{config_rel, some_of, Switches, SETTING};
+    let first = units.first()?;
+    let (what, verify, them) = match units.len() {
+        1 => (format!("{first} was"), format!("verify {first}"), "it"),
+        n => (
+            format!("{n} pieces ({}) were", some_of(units, 5)),
+            "verify --behind".to_string(),
+            "them",
+        ),
+    };
+    let now = Switches::of(&ctx.config).ok()?;
+    let now = if now.is_empty() {
+        "gives none now".to_string()
+    } else {
+        format!("gives {} now", now.words())
+    };
+    Some(format!(
+        "status: {what} checked when the builds with the memory checker were given other \
+         switches: {SETTING} in {} {now}; run `{}` to check {them} again (no model is asked)",
+        config_rel(ctx),
         hint(ctx, &verify),
     ))
 }

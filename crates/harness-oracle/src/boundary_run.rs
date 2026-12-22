@@ -363,7 +363,10 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
         std::slice::from_ref(&wrapper_c),
         &["-O0", "-c"]
     );
+    // The same switches as every build with the memory checker.
+    let switches: Vec<String> = ctx.base.checker.flags().collect();
     let mut drv_flags: Vec<&str> = vec!["-O0", "-c", "-fsanitize=address"];
+    drv_flags.extend(switches.iter().map(String::as_str));
     drv_flags.extend(rename_refs.iter().copied());
     let driver_in = [ctx.driver.to_path_buf()];
     let drv_asan = build!(

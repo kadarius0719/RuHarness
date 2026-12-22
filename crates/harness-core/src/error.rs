@@ -92,6 +92,33 @@ pub enum Error {
         /// The failed check's name and detail.
         words: String,
     },
+    /// A recorded test program, judged again, prints something else when the
+    /// C is built with the memory checker: it was accepted before that was
+    /// asked. As with [`Error::Varies`], the record is intact, and the way
+    /// on is a repair told what differed.
+    #[error(
+        "attempt {attempt} was recorded green, but what its test program prints is not the same \
+         with the memory checker on, which was not asked when it was recorded (the record itself \
+         is intact, and was left untouched): {words}"
+    )]
+    CheckedDiffers {
+        /// The attempt id.
+        attempt: String,
+        /// The failed check's name and detail.
+        words: String,
+    },
+    /// The judge could say nothing of a piece's Rust, for a reason that is
+    /// not the Rust's: its builds with the memory checker, linked with the
+    /// C and without this Rust, do something else than the program
+    /// ([`crate::memory_checker`]). No verdict: the Rust is neither green nor
+    /// red, and what has to change first is in the words, with the way out.
+    #[error("{words}")]
+    NotJudged {
+        /// The piece.
+        unit: String,
+        /// What was seen, and what to do.
+        words: String,
+    },
     /// Another harness command holds the ledger's writer lock
     /// (docs/CLI-HARDENING.md §1). `holder` is the record it wrote — `None`
     /// when it had not written one yet.

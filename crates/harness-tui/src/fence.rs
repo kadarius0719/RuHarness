@@ -82,6 +82,7 @@ pub const STALE_INPUTS: &[&str] = &[
     "configuration",
     "dependencies",
     harness_core::status::ONE_RUN,
+    harness_core::status::MEMORY_CHECKER,
 ];
 /// Why a verdict does not cover the person's features
 /// (docs/FEATURES-DESIGN.md §3).

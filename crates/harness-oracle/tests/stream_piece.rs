@@ -231,8 +231,11 @@ fn a_piece_reading_a_handed_stream_is_tested_on_streams_made_in_memory_and_judge
     assert!(mutation.passed, "{}", describe_validation(&v));
     let stats = v.mutation.as_ref().expect("mutation stats");
     assert!(stats.killed > 0, "{stats:?}");
+    let says: Vec<&str> = (v.inputs.toolchain.iter().map(String::as_str))
+        .filter(|t| t.starts_with("observable: ") || t.starts_with("driver "))
+        .collect();
     assert_eq!(
-        v.inputs.toolchain[v.inputs.toolchain.len() - 2..],
+        says,
         [
             "observable: stdout+stderr",
             "driver streams: made in memory"

@@ -398,6 +398,24 @@ fn a_size_the_c_grows_under_the_checker_is_not_laid_at_the_rust() {
     );
 }
 
+/// What the judge says when a failure with the memory checker on is not the
+/// judged Rust's.
+fn not_judged(tag: &str, ffi_rs: &str, files: &[(&str, &str)]) -> String {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = memory_target(tmp.path(), LIB_RS_WITH_CMEM, ffi_rs, true);
+    for (path, text) in files {
+        write(&tmp.path().join(path), text);
+    }
+    match CAbiDifferential.verify(&target, &unit) {
+        Err(harness_core::Error::NotJudged { unit, words }) => {
+            assert_eq!(unit, "u-mem");
+            words
+        }
+        Err(e) => panic!("{e}"),
+        Ok(verdict) => panic!("judged:\n{}", describe(&verdict)),
+    }
+}
+
 #[test]
 fn a_red_check_says_the_c_prints_differently_under_the_checker() {
     // The same size from the header, and a Rust that gives a block back
@@ -446,29 +464,53 @@ fn a_difference_the_pieces_own_c_makes_under_the_checker_is_the_test_programs() 
         )
         .replace("return p[0];", "return p[0] + OWN_GUARD;");
     assert!(unit_c.contains("p[0] + OWN_GUARD"));
-    let verdict = verify_with_files("cmem-own-guard", FFI_RS, &[("src/mem/unit.c", &unit_c)]);
-    assert!(!verdict.green, "{}", describe(&verdict));
+    let words = not_judged("cmem-own-guard", FFI_RS, &[("src/mem/unit.c", &unit_c)]);
     assert!(
-        check(&verdict, "differential-driver").passed,
-        "{}",
-        describe(&verdict)
+        words.starts_with("u-mem's Rust was not judged, and nothing is said against it")
+            && words.contains(
+                "stdout at line 2, after \"hello\"\nplain: \"peek 104\"\nwith the memory \
+                 checker: \"peek 168\""
+            )
+            && words.contains("the test program is what must change"),
+        "{words}"
+    );
+}
+
+/// C that marks a block as off-limits when it is built with the
+/// memory checker, and unmarks it before it reads it: the Rust, which knows
+/// nothing of the marks, reads it marked.
+#[test]
+fn memory_the_c_marks_itself_is_said_to_be_that() {
+    let marks = "#if defined(__has_feature)\n#  if __has_feature(address_sanitizer)\n\
+                 #    include <sanitizer/asan_interface.h>\n\
+                 #    define UNIT_MARK(p) __asan_poison_memory_region((p), 8)\n\
+                 #    define UNIT_UNMARK(p) __asan_unpoison_memory_region((p), 6)\n\
+                 #  endif\n#endif\n#ifndef UNIT_MARK\n#  define UNIT_MARK(p) ((void)(p))\n\
+                 #  define UNIT_UNMARK(p) ((void)(p))\n#endif\n";
+    let unit_h = format!("{marks}{UNIT_H}");
+    let unit_c = UNIT_C.replace("return p[0];", "UNIT_UNMARK(p); return p[0];");
+    assert_ne!(unit_c, UNIT_C);
+    let driver = DRIVER_C.replace("printf(\"peek", "UNIT_MARK(a);\nprintf(\"peek");
+    assert_ne!(driver, DRIVER_C);
+    let verdict = verify_with_files(
+        "cmem-marked",
+        FFI_RS,
+        &[
+            ("src/mem/unit.h", &unit_h),
+            ("src/mem/unit.c", &unit_c),
+            ("migration/units/u-mem/driver.c", &driver),
+        ],
     );
     let san = check(&verdict, "sanitizers-rust");
-    assert!(!san.passed, "{}", describe(&verdict));
     assert!(
-        san.detail.starts_with(
-            "the test program prints something that depends on how the C is built: linked \
-             with the C it prints differently with the memory checker on than without it \
-             (stdout at line 2, after \"hello\": the plain run printed \"peek 104\", the checked \
-             run \"peek 168\"), while linked with the Rust it prints the same either way"
-        ),
+        !san.passed
+            && san.detail.starts_with(
+                "memory was used that the C itself marks as off-limits when it is built with the \
+                 memory checker ("
+            )
+            && san.detail.contains("src/mem/unit.h"),
         "{}",
-        san.detail
-    );
-    assert!(
-        san.detail.contains("the test program is what must change"),
-        "{}",
-        san.detail
+        describe(&verdict)
     );
 }
 
