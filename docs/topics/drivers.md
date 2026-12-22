@@ -73,6 +73,8 @@ The test program is measured again at once. The bug no longer counts, and anothe
 
 **3. Changed your mind?** `harness gen-driver u-dibio --take-back 0091eaab` counts it again, and measures again. If the test program only passed because that bug was left out, its pass stops counting: the piece's test program then reads as out of date, with the reason, until you measure it again or make a stronger one. And you cannot rule everything out: when no planted bug is left to count, the test program is refused, since nothing shows that it can catch one.
 
+**When a check of a test program goes out of date** (its C changed, or the plan cut the pieces it is linked with apart), every command says so in the same words, and `harness state status` names the one that clears it: usually `harness gen-driver u-dibio --measure-again`, which asks no model.
+
 If you are not sure, leave the bug in the count: a bug ruled out by mistake hides a real hole in the test program. Three things look after you. If a later test program does catch a bug you ruled out, it counts as caught, and the result says so. If the C of the piece changes, your decisions about it lapse, and `--missed` lists them as lapsed. And every decision stays in the piece's folder, in `ruled-out.jsonl`, also after you took it back.
 
 ## Answering the driver question by hand

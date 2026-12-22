@@ -155,6 +155,16 @@ pub enum Cause {
     SourceChanged,
     /// The verdict no longer matches the crate or driver ("Re-check").
     StaleVerdict,
+    /// The recorded check of its test program does not count today
+    /// ([`harness_core::test_program::check`]), though its Rust was accepted
+    /// by it: why, and the commands that clear it (no act of the cockpit
+    /// does).
+    TestProgramCheck {
+        /// Why it does not count.
+        why: String,
+        /// What to do about it.
+        way_out: String,
+    },
     /// The verdict is out of date only because a piece the unit calls
     /// changed — its Rust was accepted, or its code changed since
     /// (docs/BEYOND-LEAVES-DESIGN.md §4) ("Re-check"): which ones, in the
@@ -194,6 +204,9 @@ impl Cause {
             Cause::PromotionInterrupted { .. } => "an Accept was interrupted".into(),
             Cause::SourceChanged => "its C changed since it was planned".into(),
             Cause::StaleVerdict => "its last check is out of date".into(),
+            Cause::TestProgramCheck { why, .. } => {
+                format!("its test program is out of date: {why}")
+            }
             Cause::CalleeChanged(changed) => {
                 format!(
                     "its last check is out of date ({})",
@@ -217,6 +230,9 @@ impl Cause {
             }
             Cause::SourceChanged => "its C changed since the plan — Refresh the plan".into(),
             Cause::StaleVerdict => "its last check is out of date — Re-check with the judge".into(),
+            Cause::TestProgramCheck { why, way_out } => {
+                format!("its test program is out of date: {why} — in a terminal, {way_out}")
+            }
             Cause::CalleeChanged(changed) => format!(
                 "out of date ({}) — Re-check with the judge",
                 callee_changed(changed)
@@ -265,6 +281,9 @@ impl Cause {
                     .into()
             }
             Cause::StaleVerdict => "its last check is out of date — Re-check it".into(),
+            Cause::TestProgramCheck { why, way_out } => {
+                format!("its test program is out of date: {why} — in a terminal, {way_out}")
+            }
             Cause::CalleeChanged(changed) => format!(
                 "its last check is out of date ({}) — Re-check it",
                 callee_changed(changed)
@@ -1155,6 +1174,19 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     if !r.source_fresh {
         return UnitState::Attention(Cause::SourceChanged);
     }
+    // Its Rust was accepted on the word of a test program whose check does
+    // not count today: said before what that Rust's own check says, as the
+    // plan run says it.
+    if let Some(l) = r
+        .test_program_leaning
+        .as_ref()
+        .filter(|_| matches!(status, "verified" | "merged"))
+    {
+        return UnitState::Attention(Cause::TestProgramCheck {
+            why: l.why.clone(),
+            way_out: l.way_out.clone(),
+        });
+    }
     // A verdict that came with an adopted folder is a claim until it is
     // run here: said before anything it claims.
     if present && r.made_elsewhere {
@@ -1690,6 +1722,24 @@ mod tests {
             files.units[i].clone()
         }
 
+        /// `id`'s test program as `harness gen-driver --measure-again`
+        /// leaves it: its record made on the project as it is now.
+        fn test_program_measured(&self, id: &str) {
+            harness_core::adopt::testing::adopt(&self.0);
+            let ctx = harness_core::TargetContext::load(&self.0).unwrap();
+            let ledger = Ledger::new(&self.0);
+            let facts = Facts::load(&ledger.facts_path()).unwrap();
+            let plan = harness_core::Plan::load(&ledger.plan_path()).unwrap();
+            let unit = plan.units.iter().find(|u| u.id == id).unwrap();
+            let lookup = harness_core::deps::Lookup::new(&plan);
+            let now = harness_core::test_program::Now::read(&ctx, &facts, &lookup, unit).unwrap();
+            let path = ledger.driver_validation_path(id);
+            let mut record = harness_core::driver::DriverValidation::load(&path).unwrap();
+            record.inputs.unit_source = now.unit_source;
+            record.inputs.dependencies = now.dependencies.unwrap();
+            record.store(&path).unwrap();
+        }
+
         fn write(&self, rel: &str, text: &str) {
             let p = self.0.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -2212,6 +2262,7 @@ mod tests {
                 s.replace("depends_on = []", "depends_on = [\"u-dep\"]")
             )
         });
+        t.test_program_measured("u-lib");
         let (snap, files) = t.read();
         let i = snap
             .units
@@ -2272,6 +2323,13 @@ mod tests {
                 .position(|u| u.unit.id == "u-lib")
                 .unwrap()
         };
+        // Its test program's own check comes first, in the words of the
+        // status line and of every command.
+        assert!(
+            matches!(t.unit("u-lib").state, UnitState::Attention(Cause::TestProgramCheck { why, .. })
+                if why == "the pieces it is linked with changed since it was checked: u-dep")
+        );
+        t.test_program_measured("u-lib");
         let (snap, files) = t.read();
         let i = lib(&snap);
         let due = UnitState::RecheckDue(vec!["u-dep".into()]);
@@ -2463,9 +2521,46 @@ mod tests {
             let end = start + s[start..].find('"').unwrap();
             format!("{}{now}{}", &s[..start], &s[end..])
         });
+        t.test_program_measured("u-lib");
         assert_eq!(
             t.unit("u-lib").state,
             UnitState::Attention(Cause::StaleVerdict)
+        );
+    }
+
+    /// A piece in Rust whose test program's check does not count any more:
+    /// the cockpit says what the status line and the commands say, with the
+    /// command that clears it, and never "done".
+    #[test]
+    fn a_test_program_check_that_no_longer_counts_is_said_as_everywhere() {
+        let t = Copy::of(CASE, "test-program-check");
+        let path = "migration/units/u-lib/driver-validation.json";
+        t.edit(path, |s| {
+            let start = s.find("\"unit_source\": \"").unwrap() + "\"unit_source\": \"".len();
+            let end = start + s[start..].find('"').unwrap();
+            format!("{}blake3:other{}", &s[..start], &s[end..])
+        });
+        assert_eq!(
+            t.read()
+                .0
+                .units
+                .iter()
+                .find(|u| u.unit.id == "u-lib")
+                .unwrap()
+                .driver,
+            crate::model::DriverState::Stale
+        );
+        let state = t.unit("u-lib").state;
+        let UnitState::Attention(cause @ Cause::TestProgramCheck { .. }) = state else {
+            panic!("{state:?}");
+        };
+        assert!(
+            cause.short().starts_with(
+                "its test program is out of date: it was checked on other C than the piece has \
+                 now — in a terminal, measure it again: `harness gen-driver u-lib --measure-again"
+            ),
+            "{}",
+            cause.short()
         );
     }
 

@@ -15,6 +15,7 @@ use anyhow::{bail, Context, Result};
 use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
 use harness_core::plan::{self as plan_mod, OracleValue};
+use harness_core::test_program::Now;
 use harness_core::{hash, Plan, TargetContext};
 use std::path::Path;
 
@@ -635,26 +636,20 @@ impl Piece {
         ))
     }
 
-    /// Whether a measure describes the piece as it is now: its C, its test
-    /// program in place, and the pieces it calls
-    /// ([`DriverValidation::is_fresh`]).
-    pub fn freshness(
-        &self,
+    /// The look-ups of its plan, for [`Piece::now`].
+    pub fn lookup(&self) -> harness_core::deps::Lookup<'_> {
+        harness_core::deps::Lookup::new(&self.plan)
+    }
+
+    /// What a check of its test program would be made on now: whether a
+    /// measure is of the piece as it is ([`Now::describes`]) and whether its
+    /// record counts ([`harness_core::test_program::check`]).
+    pub fn now<'a, 'p>(
+        &'a self,
         unit: &harness_core::Unit,
-    ) -> Result<impl Fn(&DriverValidation) -> bool + '_> {
-        let driver = hash::file_hash(&self.ledger.driver_path(&unit.id))?;
-        let under = harness_core::grants::CheckedUnder::of(&self.facts, unit);
-        let unit = unit.clone();
-        Ok(move |v: &DriverValidation| {
-            let dependencies = harness_core::deps::as_recorded_or_none(
-                &self.ctx,
-                &self.facts,
-                &unit,
-                harness_core::deps::Stand::OriginalC,
-                &v.inputs.dependencies,
-            );
-            v.is_fresh(&self.unit_source, &driver, dependencies.as_deref(), under)
-        })
+        lookup: &'a harness_core::deps::Lookup<'p>,
+    ) -> Result<Now<'a, 'p>> {
+        Ok(Now::read(&self.ctx, &self.facts, lookup, unit)?)
     }
 }
 
@@ -753,21 +748,25 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         ));
         return Ok(EXIT_ORACLE_RED);
     }
-    // The record made before counts only while the decisions it rests on
-    // stand.
-    let kept = DriverValidation::load(&validation_path)?;
-    out(
-        match harness_core::ruled_out::leaning(ledger, unit, &kept, ctx.tool.as_deref()) {
-            Some(l) => leaning_record_line(&l.why, &ask),
-            None => kept_record_line(&ask),
-        },
+    // The record made before counts only while it is of the piece as it is
+    // and what it rests on stands.
+    let kept = harness_core::test_program::check(
+        ledger,
+        unit,
+        &piece.now(unit, &piece.lookup())?,
+        DriverValidation::load(&validation_path).ok().as_ref(),
+        ctx.tool.as_deref(),
     );
+    out(match &kept.out_of_date {
+        Some(l) => lapsed_record_line(&l.why, &ask),
+        None => kept_record_line(&ask),
+    });
     Ok(EXIT_ORACLE_RED)
 }
 
-/// [`kept_record_line`] for a record that rests on a planted bug no longer
-/// ruled out (`why`): it is kept, and does not count.
-fn leaning_record_line(why: &str, ask: &str) -> String {
+/// [`kept_record_line`] for a record that does not count today (`why`): it
+/// is kept all the same.
+fn lapsed_record_line(why: &str, ask: &str) -> String {
     format!(
         "gen-driver: its earlier record no longer counts: {why}; `{ask}` asks for a stronger \
          test program"

@@ -337,8 +337,19 @@ fn a_piece_that_handles_signals_moves_once_the_person_allows_it() {
     let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
     let r = harness(root, &["state", "status"]);
     assert!(
+        r.stdout.contains(
+            "test-program=out-of-date(made before signals were compared; `harness gen-driver \
+             u-save --promote"
+        ),
+        "{}",
         r.stdout
-            .contains("test-program=out-of-date(made before signals were compared)"),
+    );
+    // Said once, whoever asks.
+    assert_eq!(
+        r.stdout
+            .matches("made before signals were compared")
+            .count(),
+        1,
         "{}",
         r.stdout
     );

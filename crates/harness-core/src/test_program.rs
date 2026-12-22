@@ -1,0 +1,438 @@
+//! Whether the check of a piece's test program counts today: the one answer
+//! for everyone who asks (`state status`, `run`, `migrate`, `promote`,
+//! `gen-driver`, the cockpit). Until 2026-12-21 each asked in its own way,
+//! and on the zstd run `migrate` refused a piece's test-program check as out
+//! of date while the status line called the piece fresh.
+
+use crate::deps::{self, Dependency};
+use crate::driver::DriverValidation;
+use crate::ledger::Ledger;
+use crate::plan::Unit;
+use crate::ruled_out::Leaning;
+use crate::{attempts, grants, status, Error, Facts, TargetContext};
+
+/// A unit's test program, as its files say (the cockpit's `◇ no test
+/// program` · `◐ test program ready` · `◐ test program out of date`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestProgramState {
+    /// No driver configured, or its file is missing.
+    None,
+    /// The driver exists and the judge takes it: a generated one with a
+    /// green validation of today's C and driver, or one written by hand (no
+    /// validation record and no generation attempts, `migrate`'s own rule).
+    Ready,
+    /// A generated driver whose recorded check does not count today
+    /// ([`Check::out_of_date`] says why): `migrate` refuses it until it is
+    /// made or measured again.
+    OutOfDate,
+}
+
+/// The binding of inputs that could not be read: no record carries it.
+pub const UNREADABLE_DIGEST: &str = "blake3:unreadable";
+
+/// What a check of a unit's test program would be made on today.
+#[derive(Clone)]
+pub struct Now<'a, 'p> {
+    /// The digest of the unit's C.
+    pub unit_source: String,
+    /// The digest of the test program in place; empty when there is none.
+    pub driver: String,
+    /// The C of the pieces it is linked with ([`deps::Stand::OriginalC`]);
+    /// `None` when they cannot be worked out.
+    pub dependencies: Option<Vec<Dependency>>,
+    /// The later rules a check must have been made under to count
+    /// ([`grants::CheckedUnder::of`]): its streams made in memory, what it
+    /// did with signals looked at.
+    pub under: grants::CheckedUnder,
+    /// The project it was read from: a check made with a file whole still
+    /// counts once the harness cut that file into parts, as long as the file
+    /// is the same today ([`deps::only_a_cut_since`]). `None`: no file is
+    /// cut.
+    pub project: Option<Project<'a, 'p>>,
+}
+
+/// The project a [`Now`] was read from.
+#[derive(Clone, Copy)]
+pub struct Project<'a, 'p> {
+    /// The target.
+    pub ctx: &'a TargetContext,
+    /// Its facts.
+    pub facts: &'a Facts,
+    /// The look-ups of its plan.
+    pub lookup: &'a deps::Lookup<'p>,
+}
+
+impl<'a, 'p> Now<'a, 'p> {
+    /// Read from the project as it is. A file that is gone reads as
+    /// [`UNREADABLE_DIGEST`].
+    pub fn read(
+        ctx: &'a TargetContext,
+        facts: &'a Facts,
+        lookup: &'a deps::Lookup<'p>,
+        unit: &Unit,
+    ) -> Result<Now<'a, 'p>, Error> {
+        let (unit_source, driver) = match attempts::current_binding_in(ctx, lookup, facts, unit) {
+            Ok(binding) => binding,
+            Err(e) if e.is_not_found() => (UNREADABLE_DIGEST.into(), UNREADABLE_DIGEST.into()),
+            Err(e) => return Err(e),
+        };
+        Ok(Now {
+            unit_source,
+            driver,
+            dependencies: deps::now_or_none_in(ctx, facts, lookup, unit, deps::Stand::OriginalC),
+            under: grants::CheckedUnder::of(facts, unit),
+            project: Some(Project { ctx, facts, lookup }),
+        })
+    }
+
+    /// The pieces to hold `recorded` against: today's, or `recorded` itself
+    /// when all that changed is that a file was cut since. Every question
+    /// about a check's pieces is asked here.
+    fn linked(&self, recorded: &[Dependency]) -> Option<Vec<Dependency>> {
+        let now = self.dependencies.as_deref()?;
+        let same = self.project.is_some_and(|p| {
+            let stand = deps::Stand::OriginalC;
+            deps::only_a_cut_since(p.ctx, p.facts, p.lookup, stand, now, recorded)
+        });
+        Some(if same { recorded } else { now }.to_vec())
+    }
+
+    /// Whether `record` was made on exactly this, green or not
+    /// ([`DriverValidation::is_fresh`]).
+    pub fn describes(&self, record: &DriverValidation) -> bool {
+        record.is_fresh(
+            &self.unit_source,
+            &self.driver,
+            self.linked(&record.inputs.dependencies).as_deref(),
+            self.under,
+        )
+    }
+}
+
+/// What the recorded check of a unit's test program says today.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    /// The state of the test program.
+    pub state: TestProgramState,
+    /// Why its check does not count, and what to do: there exactly when
+    /// `state` is [`TestProgramState::OutOfDate`].
+    pub out_of_date: Option<Leaning>,
+}
+
+/// The test program of `unit` as `now` finds it, by its recorded check
+/// `record` (`None` when there is none, or it cannot be read). `tool` is the
+/// mapped tool open, spelled into the commands.
+pub fn check(
+    ledger: &Ledger,
+    unit: &Unit,
+    now: &Now<'_, '_>,
+    record: Option<&DriverValidation>,
+    tool: Option<&str>,
+) -> Check {
+    let of = |state| Check {
+        state,
+        out_of_date: None,
+    };
+    let complete = unit.oracle_kind() == Some("c-abi-differential")
+        && unit.oracle_param_str("driver").is_some()
+        && unit.oracle_param_str("rust_crate").is_some();
+    if !complete || now.driver.is_empty() || now.driver == UNREADABLE_DIGEST {
+        return of(TestProgramState::None);
+    }
+    let recorded = ledger.driver_validation_path(&unit.id).exists();
+    let generated = ledger.unit_dir(&unit.id).join("driver-attempts").exists();
+    if !recorded && !generated {
+        return of(TestProgramState::Ready);
+    }
+    match why_not(ledger, unit, now, record, recorded, tool) {
+        None => of(TestProgramState::Ready),
+        why => Check {
+            state: TestProgramState::OutOfDate,
+            out_of_date: why,
+        },
+    }
+}
+
+/// [`check`] of the project as it is.
+pub fn check_now(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    lookup: &deps::Lookup<'_>,
+    unit: &Unit,
+) -> Result<Check, Error> {
+    let now = Now::read(ctx, facts, lookup, unit)?;
+    let record = DriverValidation::load(&ledger.driver_validation_path(&unit.id)).ok();
+    Ok(check(
+        ledger,
+        unit,
+        &now,
+        record.as_ref(),
+        ctx.tool.as_deref(),
+    ))
+}
+
+/// Why the recorded check of a generated test program does not count, `None`
+/// when it does.
+fn why_not(
+    ledger: &Ledger,
+    unit: &Unit,
+    now: &Now<'_, '_>,
+    record: Option<&DriverValidation>,
+    recorded: bool,
+    tool: Option<&str>,
+) -> Option<Leaning> {
+    let id = unit.id.as_str();
+    let cmd =
+        |flag: &str| crate::runtime_view::command_line(&format!("gen-driver {id} {flag}"), tool);
+    let of_other_inputs = |why: String, way_out: String, not_passed_since: bool| {
+        Some(Leaning {
+            why,
+            way_out,
+            not_passed_since,
+            of_other_inputs: true,
+        })
+    };
+    let anew = || format!("`{}` asks for a new one", cmd("--promote"));
+    let Some(record) = record else {
+        return if recorded {
+            of_other_inputs(
+                "the record of its check cannot be read".into(),
+                format!("`{}` makes it again", cmd("--measure-again")),
+                false,
+            )
+        } else {
+            // Without a record the file could be a person's own: no command
+            // of the harness takes it over.
+            of_other_inputs(
+                "the record of its check is gone (driver-validation.json)".into(),
+                format!(
+                    "put that file back (git), or take its driver.c away and run `{}`",
+                    crate::runtime_view::command_line(&format!("gen-driver {id}"), tool)
+                ),
+                false,
+            )
+        };
+    };
+    if !record.green {
+        let varies = (record.checks.iter())
+            .any(|c| !c.passed && crate::verdict::says_test_varies(&c.detail));
+        return of_other_inputs(
+            if varies {
+                "it does not print the same on every run".into()
+            } else {
+                "its last check did not pass".into()
+            },
+            anew(),
+            true,
+        );
+    }
+    if now.under.streams && !record.made_streams_in_memory() {
+        return of_other_inputs(status::MADE_BEFORE_STREAMS.into(), anew(), false);
+    }
+    // The person allowed the piece to handle signals after the check was
+    // made. A measure more would look at no signal either: the test program
+    // itself has to ask for them.
+    if now.under.signals && !record.looked_at_signals() {
+        return of_other_inputs(status::MADE_BEFORE_SIGNALS.into(), anew(), false);
+    }
+    let changed = if record.inputs.unit_source != now.unit_source {
+        Some("it was checked on other C than the piece has now".to_string())
+    } else if record.inputs.driver != now.driver {
+        Some("its check is of another test program than the one in place".to_string())
+    } else {
+        match now.linked(&record.inputs.dependencies).as_deref() {
+            Some(linked) if linked == record.inputs.dependencies.as_slice() => None,
+            Some(linked) => Some(linked_changed(&status::changed(
+                Some(linked),
+                &record.inputs.dependencies,
+            ))),
+            None => Some("the pieces it is linked with cannot be worked out from the plan".into()),
+        }
+    };
+    if let Some(why) = changed {
+        let not_passed_since = DriverValidation::load(&ledger.driver_measure_path(id))
+            .is_ok_and(|newest| !newest.green && now.describes(&newest));
+        return of_other_inputs(
+            why,
+            crate::ruled_out::way_out(&cmd, not_passed_since),
+            not_passed_since,
+        );
+    }
+    crate::ruled_out::leaning(ledger, unit, record, tool)
+}
+
+/// The most pieces a line names.
+const NAMED: usize = 5;
+
+/// "the pieces it is linked with changed since it was checked: u-a, u-b".
+fn linked_changed(ids: &[String]) -> String {
+    let what = "the pieces it is linked with changed since it was checked";
+    let named: Vec<&str> = ids.iter().take(NAMED).map(String::as_str).collect();
+    match (named.is_empty(), ids.len().saturating_sub(NAMED)) {
+        // The same pieces in another order.
+        (true, _) => what.to_string(),
+        (_, 0) => format!("{what}: {}", crate::text::safe_line(&named.join(", "))),
+        (_, more) => format!(
+            "{what}: {} and {more} more",
+            crate::text::safe_line(&named.join(", "))
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::driver::{DriverValidationInputs, MutationStats};
+    use crate::verdict::Check as OneCheck;
+
+    fn dep(unit: &str, digest: &str) -> Dependency {
+        Dependency {
+            unit: unit.into(),
+            kind: deps::DependencyKind::C,
+            digest: digest.into(),
+        }
+    }
+
+    /// Every way a recorded check can fail to count, in words, each with the
+    /// command that clears it; and the check that counts.
+    #[test]
+    fn one_answer_says_why_a_test_programs_check_does_not_count() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-test-program-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        let unit: Unit = toml::from_str(
+            "id = \"u\"\nstatus = \"verified\"\nfiles = [\"a.c\"]\nsymbols = [\"a\"]\n\
+             [oracle]\nkind = \"c-abi-differential\"\ndriver = \"d.c\"\nrust_crate = \"u_rs\"\n",
+        )
+        .expect("unit");
+        std::fs::create_dir_all(ledger.unit_dir("u").join("driver-attempts")).expect("dir");
+        let now = Now {
+            unit_source: "blake3:c".into(),
+            driver: "blake3:d".into(),
+            dependencies: Some(vec![dep("u-a", "blake3:1"), dep("u-b", "blake3:2")]),
+            under: grants::CheckedUnder::default(),
+            project: None,
+        };
+        let good = DriverValidation::new(
+            "u",
+            DriverValidationInputs {
+                unit_source: now.unit_source.clone(),
+                driver: now.driver.clone(),
+                toolchain: Vec::new(),
+                dependencies: now.dependencies.clone().unwrap(),
+            },
+            crate::config::DriverPolicy {
+                max_mutants: 24,
+                min_kill_permille: 600,
+            },
+            vec![OneCheck {
+                name: "mutation".into(),
+                passed: true,
+                detail: String::new(),
+            }],
+            Some(MutationStats {
+                sites: 9,
+                ..MutationStats::default()
+            }),
+        );
+        let path = ledger.driver_validation_path("u");
+        let why = |now: &Now<'_, '_>, record: Option<&DriverValidation>| {
+            let c = check(&ledger, &unit, now, record, Some("t-cli"));
+            assert_eq!(
+                c.state == TestProgramState::OutOfDate,
+                c.out_of_date.is_some()
+            );
+            c.out_of_date.map(|l| l.words())
+        };
+        // Made by the harness, and no record of its check.
+        assert_eq!(
+            why(&now, None).as_deref(),
+            Some(
+                "the record of its check is gone (driver-validation.json); put that file back \
+                 (git), or take its driver.c away and run `harness gen-driver u --tool t-cli`"
+            )
+        );
+        good.store(&path).expect("stored");
+        assert!(good.green && why(&now, Some(&good)).is_none());
+        assert!(why(&now, None).unwrap().contains("cannot be read"));
+        // No test program in place: nothing to say of its check.
+        let none = Now {
+            driver: String::new(),
+            ..now.clone()
+        };
+        assert_eq!(
+            check(&ledger, &unit, &none, Some(&good), None).state,
+            TestProgramState::None
+        );
+        let again = "measure it again: `harness gen-driver u --measure-again --tool t-cli`";
+        let with = |f: &dyn Fn(&mut Now<'_, '_>)| {
+            let mut other = now.clone();
+            f(&mut other);
+            why(&other, Some(&good)).expect("out of date")
+        };
+        for (said, what) in [
+            (
+                with(&|n| n.unit_source = "blake3:other".into()),
+                "it was checked on other C than the piece has now",
+            ),
+            (
+                with(&|n| n.driver = "blake3:other".into()),
+                "its check is of another test program than the one in place",
+            ),
+            (
+                // Cut apart since: one piece where there were two.
+                with(&|n| n.dependencies = Some(vec![dep("u-a", "blake3:1"), dep("u-c", "")])),
+                "the pieces it is linked with changed since it was checked: u-c, u-b",
+            ),
+            (
+                with(&|n| n.dependencies = None),
+                "the pieces it is linked with cannot be worked out from the plan",
+            ),
+        ] {
+            assert_eq!(said, format!("{what}; {again}"));
+        }
+        assert_eq!(
+            with(&|n| n.under.streams = true),
+            "made before test programs could make streams; `harness gen-driver u --promote \
+             --tool t-cli` asks for a new one"
+        );
+        // Allowed to handle signals after the check was made: the digests are
+        // all the same, and it does not count.
+        let allowed = |n: &mut Now<'_, '_>| n.under.signals = true;
+        assert_eq!(
+            with(&allowed),
+            "made before signals were compared; `harness gen-driver u --promote --tool t-cli` \
+             asks for a new one"
+        );
+        let mut after = now.clone();
+        allowed(&mut after);
+        assert!(
+            !after.describes(&good),
+            "and it is not of the piece as it is"
+        );
+        let mut looked = good.clone();
+        (looked.inputs.toolchain).push(crate::driver::SIGNALS_TOOLCHAIN_ENTRY.into());
+        assert_eq!(why(&after, Some(&looked)), None);
+        // The other way counts: a yes taken back asks nothing of the check.
+        assert_eq!(why(&now, Some(&looked)), None);
+        // Measured on today's inputs and red: a measure more helps nothing.
+        let mut red = good.clone();
+        red.green = false;
+        red.inputs.dependencies = Vec::new();
+        red.store(&ledger.driver_measure_path("u")).expect("stored");
+        assert!(with(&|n| n.dependencies = Some(Vec::new()))
+            .contains("measured again since, it did not pass"));
+        assert_eq!(
+            why(&now, Some(&red)).as_deref(),
+            Some(
+                "its last check did not pass; `harness gen-driver u --promote --tool t-cli` asks \
+                 for a new one"
+            )
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -946,7 +946,7 @@ shadowing forging green — all fixed below).
   down, none sent`. A validation without it is out of date once the unit's signals are allowed
   (`grants::CheckedUnder`), as one from before the stream allowance is: `migrate` refuses it, the
   cockpit reads it out of date, and `state status` adds `test-program=out-of-date(made before
-  signals were compared)` (the report's `test_program_before_signals`, omitted when false). The
+  signals were compared; <the command that asks for a new one>)` (the report's `test_program_before_signals`, omitted when false). The
   piece holding `main` has no test program: nothing of its signals is
   compared, and its card, its status line and its request say so. A Rust that calls `set_signal`
   or `sys::raise` is worth knowing (`Kind::HandlesSignals`, never revised), in the export's README
@@ -2174,6 +2174,20 @@ ruled out by you as changing nothing a test can see, and no other changed the co
 shows that this test program can catch a bug (…); take one back, or ask for a stronger test
 program`. (`not measured: …` stays a pass for the two cases it always named.)
 With no decision on file, every record and every line is what it was.
+
+**One answer on whether a test program's check counts** (2026-12-21,
+`harness_core::test_program::check`): `state status`, `run` and its `--list`, `migrate`,
+`promote`, `bench`, `gen-driver` and the cockpit all ask it, so none calls a check current that
+another calls out of date. A check of the harness's does not count when its record is gone or
+cannot be read, is not green, was made without the stream rules for a unit that has them now, is
+of other C, of another test program than the one in place, or of other linked pieces than the
+plan gives today (each named: `the pieces it is linked with changed since it was checked: u-c,
+u-b`), or when it rests on what no longer stands (below). `state status` then adds
+`test-program=out-of-date(<why>; <what to do>)` with the command that clears it: `gen-driver
+<unit> --measure-again` (no model), or `--promote` when the test program itself must change.
+`migrate` refuses with the same words. `harness run` goes on to a new test program for a piece
+still C; it leaves out a piece in Rust, or one with a green try waiting, as needing attention.
+Nothing is said while the C changed since the plan: that comes first.
 
 **A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The
 bugs a record left out are the ones in its `ruled_out` lists (the main draw's and each
@@ -4689,7 +4703,7 @@ too, so a changed needed piece makes the verdict out of date as a changed callee
   not fresh — the cockpit reads its test program `out of date`, `migrate` refuses it as a
   stale validation, the chat's and the plan run's next step is to make it again (with
   `--promote`), and `state status` adds `test-program=out-of-date(made before test programs
-  could make streams)` to its line (the report's `test_program_before_streams`, omitted when
+  could make streams; <the command>)` to its line (the report's `test_program_before_streams`, omitted when
   false; a marker, never part of `stale` or `contradiction`). Every other unit's record, line
   and freshness are unchanged.
 - `driver-validation.json`'s `inputs.dependencies` has the same shape, always `kind` `c`:

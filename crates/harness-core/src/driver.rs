@@ -505,7 +505,7 @@ pub struct MutationStats {
     /// ([`crate::c_code::plantable_lines`]). Absent in every record with a
     /// place, and in one made before 2026-12-21, whose word that there was
     /// none is not taken where that reading finds one
-    /// ([`crate::ruled_out::leaning`]).
+    /// ([`crate::test_program::check`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nothing_to_plant: bool,
     /// The planted bugs, of every draw, the person ruled out and this test

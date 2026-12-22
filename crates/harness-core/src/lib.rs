@@ -43,6 +43,7 @@ pub mod sources;
 pub mod status;
 #[doc(hidden)]
 pub mod test_folders;
+pub mod test_program;
 pub mod text;
 pub mod threads;
 pub mod timings;

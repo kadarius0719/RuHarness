@@ -220,22 +220,23 @@ pub struct UnitReport {
     /// make a stream ([`crate::driver::DriverValidation::made_streams_in_memory`]
     /// false): that test program never handed it one, so it is out of date
     /// and is made again before the Rust. Its line says so
-    /// ([`TEST_PROGRAM_BEFORE_STREAMS_WORDS`]). A marker, never part of
+    /// ([`UnitReport::test_program_leaning`], [`MADE_BEFORE_STREAMS`]). A
+    /// marker, never part of
     /// `stale` or `contradiction`; false for every other piece.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_program_before_streams: bool,
     /// The person allowed the piece to handle signals, and the recorded
     /// check of its test program was made before: it looked at none of them
     /// ([`crate::driver::DriverValidation::looked_at_signals`] is false), so
-    /// it is out of date and is asked for again
-    /// ([`TEST_PROGRAM_BEFORE_SIGNALS_WORDS`]). A marker as the one above.
+    /// it is out of date and is asked for again. A marker as the one above:
+    /// the line says it once, in [`Self::test_program_leaning`]'s words.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_program_before_signals: bool,
-    /// The recorded check of its test program in place rests on a planted
-    /// bug the person no longer rules out, or planted none in C that has
-    /// places for them, so it does not count
-    /// ([`crate::ruled_out::leaning`]): why, and the way out. A marker as
-    /// the one above; omitted for every other piece.
+    /// The recorded check of its test program does not count today (it is of
+    /// other C, another test program or other linked pieces, did not pass,
+    /// or rests on what no longer stands): why, and the way out, from the
+    /// one function everyone asks ([`crate::test_program::check`]). A marker
+    /// as the one above; omitted for every other piece.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_program_leaning: Option<crate::ruled_out::Leaning>,
     /// What its C does that its Rust may do only with the person's yes, one
@@ -246,17 +247,15 @@ pub struct UnitReport {
     pub permissions: Vec<String>,
 }
 
-/// What the line says of a piece whose test program was made before a
-/// test program could make a stream to hand it
+/// Why the check of a test program made before a test program could make a
+/// stream to hand its piece does not count
 /// ([`UnitReport::test_program_before_streams`]).
-pub const TEST_PROGRAM_BEFORE_STREAMS_WORDS: &str =
-    "test-program=out-of-date(made before test programs could make streams)";
+pub const MADE_BEFORE_STREAMS: &str = "made before test programs could make streams";
 
-/// What the line says of a piece the person allowed to handle signals whose
-/// test program was made before
+/// Why the check of a test program made before the person allowed its piece
+/// to handle signals does not count
 /// ([`UnitReport::test_program_before_signals`]).
-pub const TEST_PROGRAM_BEFORE_SIGNALS_WORDS: &str =
-    "test-program=out-of-date(made before signals were compared)";
+pub const MADE_BEFORE_SIGNALS: &str = "made before signals were compared";
 
 /// What the line says of a verdict made when a piece the unit is checked
 /// with (a piece it calls, or one its C needs for a variable or a function,
@@ -621,7 +620,13 @@ impl UnitReport {
             return None;
         }
         if self.only_a_recheck_is_due() {
-            return Some(format!("`{verify}` checks it again"));
+            // Its test program's own check comes first: that is said, with
+            // its command, just before.
+            let first = match &self.test_program_leaning {
+                Some(_) => "after that, ",
+                None => "",
+            };
+            return Some(format!("{first}`{verify}` checks it again"));
         }
         let status = &self.status;
         let is = |reason: &str| self.verdict.stale.iter().any(|s| s == reason);
@@ -706,16 +711,6 @@ impl UnitReport {
         };
         let desc = if self.made_elsewhere {
             format!("{desc} made-elsewhere")
-        } else {
-            desc
-        };
-        let desc = if self.test_program_before_streams {
-            format!("{desc} {TEST_PROGRAM_BEFORE_STREAMS_WORDS}")
-        } else {
-            desc
-        };
-        let desc = if self.test_program_before_signals {
-            format!("{desc} {TEST_PROGRAM_BEFORE_SIGNALS_WORDS}")
         } else {
             desc
         };
@@ -1037,6 +1032,14 @@ fn compute(
 
     let recorded = crate::allowed::Recorded::of(&ctx.root, ledger, unit, judged.as_ref());
 
+    // Of the plan's C only: with the C changed since, the piece is out of
+    // date first. A project that cannot be read says nothing here: the
+    // verdict above already does.
+    let test_program_leaning = (source_fresh && !unit.holds_main())
+        .then(|| crate::test_program::check_now(ctx, ledger, facts, lookup, unit).ok())
+        .flatten()
+        .and_then(|check| check.out_of_date);
+
     let attempts = attempts::load_unit_attempts(ledger, &unit.id)?
         .into_iter()
         .map(|a| AttemptSummary {
@@ -1066,7 +1069,7 @@ fn compute(
         no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
         test_program_before_signals: test_program_before_signals(ledger, facts, unit),
-        test_program_leaning: crate::ruled_out::leaning_in_place(ctx, ledger, unit, &source_now),
+        test_program_leaning,
         permissions: crate::allowed::status_lines(facts, unit, &recorded, |c| {
             crate::runtime_view::command_line(c, ctx.tool.as_deref())
         }),
@@ -1283,7 +1286,7 @@ pub fn written_elsewhere_line(record: &crate::export::ExportRecord, tool: Option
 /// The pieces whose entry differs between today's list (`now`, `None` when
 /// it cannot be computed) and the recorded one: each once, today's order
 /// first, then any the verdict linked that the plan no longer names.
-fn changed(
+pub(crate) fn changed(
     now: Option<&[crate::deps::Dependency]>,
     recorded: &[crate::deps::Dependency],
 ) -> Vec<String> {
@@ -1873,6 +1876,18 @@ mod tests {
                 !["source", "exports", "configuration"].contains(&reason)
             );
         }
+        // When the test program's own check does not count, that comes first.
+        r.test_program_leaning = Some(crate::ruled_out::Leaning {
+            why: "its last check did not pass".into(),
+            way_out: "`x`".into(),
+            not_passed_since: false,
+            of_other_inputs: true,
+        });
+        assert!(r.render_line(None).ends_with(
+            " test-program=out-of-date(its last check did not pass; `x`)  << after that, `harness \
+             verify u1` checks it again"
+        ));
+        r.test_program_leaning = None;
         // What a re-check cannot clear is a real disagreement, and says so.
         r.verdict.stale = vec![DRIVER_MISSING.into()];
         assert!(!r.only_a_recheck_is_due());
@@ -1957,23 +1972,28 @@ mod tests {
         let mut r = report(VerdictState::Missing, None, &[]);
         r.status = "pending".into();
         r.test_program_before_streams = true;
-        assert_eq!(
-            r.render_line(None),
-            "status: u1 [pending] plan=fresh verdict=no verdict \
-             test-program=out-of-date(made before test programs could make streams)"
-        );
         assert!(serde_json::to_string(&r)
             .unwrap()
             .ends_with(",\"test_program_before_streams\":true}"));
+        r.test_program_leaning = Some(crate::ruled_out::Leaning {
+            why: MADE_BEFORE_STREAMS.into(),
+            way_out: "`harness gen-driver u1 --promote` asks for a new one".into(),
+            not_passed_since: false,
+            of_other_inputs: true,
+        });
+        assert_eq!(
+            r.render_line(None),
+            "status: u1 [pending] plan=fresh verdict=no verdict \
+             test-program=out-of-date(made before test programs could make streams; `harness \
+             gen-driver u1 --promote` asks for a new one)"
+        );
         r.test_program_before_streams = false;
         assert!(!serde_json::to_string(&r)
             .unwrap()
             .contains("test_program_before_streams"));
         // The same for one made before the piece's signals were allowed.
+        r.test_program_leaning = None;
         r.test_program_before_signals = true;
-        assert!(r
-            .render_line(None)
-            .ends_with(" test-program=out-of-date(made before signals were compared)"));
         assert!(serde_json::to_string(&r)
             .unwrap()
             .ends_with(",\"test_program_before_signals\":true}"));

@@ -868,6 +868,9 @@ fn cause_words(c: &Cause) -> String {
         Cause::PromotionInterrupted { .. } => "an Accept was interrupted".into(),
         Cause::SourceChanged => "its C changed since it was planned".into(),
         Cause::StaleVerdict => "the judge's check is out of date".into(),
+        Cause::TestProgramCheck { why, .. } => {
+            format!("the check of its test program is out of date: {why}")
+        }
         Cause::CalleeChanged(changed) => format!(
             "the judge's check is out of date: {}",
             crate::files::callee_changed(changed)

@@ -88,8 +88,6 @@ fn status_line(t: &Path) -> String {
         .to_string()
 }
 
-const OUT_OF_DATE: &str = "test-program=out-of-date(made before test programs could make streams)";
-
 #[test]
 fn a_stream_pieces_test_program_made_before_streams_is_out_of_date_and_asked_for_anew() {
     let t = case("status");
@@ -99,10 +97,14 @@ fn a_stream_pieces_test_program_made_before_streams_is_out_of_date_and_asked_for
     assert!(!before.contains("test-program="), "{before}");
 
     reads_a_stream(&t);
-    let after = status_line(&t);
-    assert!(after.contains(OUT_OF_DATE), "{after}");
-    // Only the marker was added to the line.
-    assert_eq!(after, format!("{before} {OUT_OF_DATE}"));
+    // Only the marker was added to the line, with the way out.
+    assert_eq!(
+        status_line(&t),
+        format!(
+            "{before} test-program=out-of-date(made before test programs could make streams; \
+             `harness gen-driver u-lib --promote --target {target}` asks for a new one)"
+        )
+    );
 
     // migrate: its test program must be made again first.
     let r = harness(&[
@@ -116,7 +118,7 @@ fn a_stream_pieces_test_program_made_before_streams_is_out_of_date_and_asked_for
     assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
     assert!(
         r.stderr
-            .contains("its test program's check is `stale`; make the test program again with"),
+            .contains("made before test programs could make streams; `harness gen-driver u-lib"),
         "{}",
         r.stderr
     );

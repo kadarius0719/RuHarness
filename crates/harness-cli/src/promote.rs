@@ -14,6 +14,7 @@ use crate::{out, report, require_sandbox, TargetArg, EXIT_ORACLE_RED};
 use anyhow::{bail, Context, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
+use harness_core::test_program::TestProgramState;
 use harness_core::traits::OracleStrategy;
 use harness_core::{hash, plan, Error, Facts, Plan, TargetContext, Unit, UnitStatus, Verdict};
 use std::path::{Path, PathBuf};
@@ -60,7 +61,7 @@ pub(crate) fn migrate_preconditions(
     }
     // Asked for its test program, the model answered (about today's C)
     // that none can check it: it stays C, said in one line with the way
-    // out — before "its test program's check is `missing`". The way out is
+    // out — before anything is said of a missing check. The way out is
     // spelled for this target, so it runs as typed.
     if harness_core::status::no_test_possible_now(ledger, unit) {
         let id = &unit.id;
@@ -74,21 +75,21 @@ pub(crate) fn migrate_preconditions(
         && (ledger.unit_dir(&unit.id).join("driver-attempts").exists()
             || ledger.driver_validation_path(&unit.id).exists())
     {
-        let state = crate::bench::driver_state(ctx, facts, unit)?;
-        if state != "validated" {
-            if let Some(l) = harness_core::ruled_out::leaning_in_place(ctx, ledger, unit, &current)
-            {
-                return Err(Error::Stale {
-                    subject: format!("the test program of `{}`", unit.id),
-                    hint: format!("{}; do that before {what}", l.words()),
-                }
-                .into());
-            }
+        let check = crate::bench::test_program_check(ctx, facts, unit)?;
+        if let Some(why) = &check.out_of_date {
             return Err(Error::Stale {
-                subject: format!("unit `{}`", unit.id),
+                subject: format!("the test program of `{}`", unit.id),
+                hint: format!("{}; do that before {what}", why.words()),
+            }
+            .into());
+        }
+        // Its file or its place in the plan is gone.
+        if check.state != TestProgramState::Ready {
+            return Err(Error::Stale {
+                subject: format!("the test program of `{}`", unit.id),
                 hint: format!(
-                    "its test program's check is `{state}`; make the test program again with \
-                     `{}` (or check it again) before {what}",
+                    "it is no longer there; put it back (git), or make one with `{}`, before \
+                     {what}",
                     crate::model_hint(ctx, &format!("gen-driver {}", unit.id))
                 ),
             }

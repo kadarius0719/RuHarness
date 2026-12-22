@@ -453,37 +453,14 @@ impl DriverState {
     }
 }
 
-/// The driver state of `unit` (see [`DriverState`]), with `unit_source` and
-/// `driver` its current binding (`driver` empty when the file is missing)
-/// and `dependencies` the C of the pieces it calls today
-/// ([`harness_core::deps::Stand::OriginalC`]; `None` when they cannot be
-/// computed). `under`: the later rules its check must have been made under
-/// ([`harness_core::grants::CheckedUnder::of`]); a generated driver checked
-/// before one of them is out of date.
-/// `validation` is the unit's validation record as read (`None` when it is
-/// missing or cannot be read).
-pub fn driver_state(
-    ledger: &Ledger,
-    unit: &Unit,
-    unit_source: &str,
-    driver: &str,
-    dependencies: Option<&[harness_core::deps::Dependency]>,
-    under: harness_core::grants::CheckedUnder,
-    validation: Option<&harness_core::driver::DriverValidation>,
-) -> DriverState {
-    use harness_core::plan_run::TestProgramState;
-    match harness_core::plan_run::test_program_state(
-        ledger,
-        unit,
-        unit_source,
-        driver,
-        dependencies,
-        under,
-        validation,
-    ) {
-        TestProgramState::None => DriverState::None,
-        TestProgramState::Ready => DriverState::Validated,
-        TestProgramState::OutOfDate => DriverState::Stale,
+impl From<harness_core::test_program::TestProgramState> for DriverState {
+    fn from(state: harness_core::test_program::TestProgramState) -> DriverState {
+        use harness_core::test_program::TestProgramState;
+        match state {
+            TestProgramState::None => DriverState::None,
+            TestProgramState::Ready => DriverState::Validated,
+            TestProgramState::OutOfDate => DriverState::Stale,
+        }
     }
 }
 
@@ -1011,9 +988,6 @@ pub fn no_plan(ledger_rel: &str) -> String {
     )
 }
 
-/// The binding of inputs that could not be read: no record carries it.
-const UNREADABLE: &str = harness_core::plan_run::UNREADABLE_DIGEST;
-
 /// `(base id, sample number)`: `<base>` is sample 1, `<base>.r<N>` sample N.
 fn sample_key(id: &str) -> (&str, u32) {
     match id.rsplit_once(".r") {
@@ -1041,13 +1015,8 @@ fn unit_view(
     // unreadable: the cockpit shows the file missing. (With the source
     // unbound no attempt is bound whatever the driver's hash, so both are
     // set alike.)
-    let (unit_source, driver) = match attempts::current_binding_in(ctx, lookup, facts, unit) {
-        Ok(binding) => binding,
-        // Missing inputs bind nothing (no record carries this binding);
-        // any other error still fails the read.
-        Err(e) if e.is_not_found() => (UNREADABLE.into(), UNREADABLE.into()),
-        Err(e) => return Err(e),
-    };
+    let now = harness_core::test_program::Now::read(ctx, facts, lookup, unit)?;
+    let (unit_source, driver) = (now.unit_source.clone(), now.driver.clone());
     let crate_digest = attempts::unit_crate_digest(ledger, unit)?;
     let authorship = |r: &AttemptRecord| match attempts::authorship(&records, r) {
         Authorship::Pipeline => AuthorshipView::Pipeline,
@@ -1168,33 +1137,22 @@ fn unit_view(
     // planted bugs it caught.
     let validation =
         harness_core::driver::DriverValidation::load(&ledger.driver_validation_path(&unit.id)).ok();
-    let dependencies = harness_core::deps::as_recorded(
-        ctx,
-        facts,
-        lookup,
-        unit,
-        harness_core::deps::Stand::OriginalC,
-        validation
-            .as_ref()
-            .map_or(&[], |v| v.inputs.dependencies.as_slice()),
-    );
-    let under = harness_core::grants::CheckedUnder::of(facts, unit);
-    let driver_now = driver_state(
+    // The one answer everyone asks: the command line's too.
+    let driver_now: DriverState = harness_core::test_program::check(
         ledger,
         unit,
-        &unit_source,
-        &driver,
-        dependencies.as_deref(),
-        under,
+        &now,
         validation.as_ref(),
-    );
+        ctx.tool.as_deref(),
+    )
+    .state
+    .into();
     // Its planted-bug counts only when the record is that of the test
     // program in place: green and bound to today's C, test program and
     // linked pieces (never an older or a merely recorded one).
-    let in_place = validation.as_ref().filter(|v| {
-        driver_now == DriverState::Validated
-            && v.is_fresh_green(&unit_source, &driver, dependencies.as_deref(), under)
-    });
+    let in_place = validation
+        .as_ref()
+        .filter(|v| driver_now == DriverState::Validated && v.green && now.describes(v));
     let test_program_strength = in_place.and_then(|v| v.mutation.clone());
     let test_program_measured_the_old_way = in_place.is_some_and(|v| v.measured_the_old_way());
     Ok(UnitView {

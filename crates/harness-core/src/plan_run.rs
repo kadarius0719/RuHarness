@@ -9,11 +9,11 @@
 //! it already holds. The rule itself ([`plan_run`]) reads nothing.
 
 use crate::attempts::{self, AttemptRecord};
-use crate::driver::DriverValidation;
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::plan::{Plan, Unit};
 use crate::status::VerdictState;
+use crate::test_program::{TestProgramState, UNREADABLE_DIGEST};
 use crate::{deps, grants, program, status, Facts, TargetContext};
 
 /// The step a piece needs next.
@@ -329,65 +329,6 @@ fn decide(p: &Piece, take_waiting: bool) -> Decision {
     }
 }
 
-/// What the state of a piece's test program is (the cockpit's "no test
-/// program", "test program ready" and "test program out of date").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TestProgramState {
-    /// No driver configured, or its file is missing.
-    None,
-    /// The driver exists and the judge takes it: a generated one with a
-    /// green validation of today's C and driver, or one written by hand (no
-    /// validation record and no generation attempts — `migrate`'s own rule).
-    Ready,
-    /// A generated driver whose validation is missing, red, of other
-    /// inputs, or resting on a planted bug no longer ruled out or on none
-    /// planted where there are places for them
-    /// ([`crate::ruled_out::leaning`]): `migrate` refuses it until it is
-    /// made or measured again.
-    OutOfDate,
-}
-
-/// The binding of inputs that could not be read: no record carries it.
-pub const UNREADABLE_DIGEST: &str = "blake3:unreadable";
-
-/// The state of `unit`'s test program, with `unit_source` and `driver` its
-/// current binding (`driver` empty when the file is missing, or
-/// [`UNREADABLE_DIGEST`]) and `dependencies` the C of the pieces it calls
-/// today ([`crate::deps::Stand::OriginalC`]; `None` when they cannot be
-/// computed). `under`: the later rules its check must have been made under
-/// ([`grants::CheckedUnder::of`]); a generated driver checked before one of
-/// them is out of date. `validation` is the unit's validation record as read.
-pub fn test_program_state(
-    ledger: &Ledger,
-    unit: &Unit,
-    unit_source: &str,
-    driver: &str,
-    dependencies: Option<&[deps::Dependency]>,
-    under: grants::CheckedUnder,
-    validation: Option<&DriverValidation>,
-) -> TestProgramState {
-    let complete = unit.oracle_kind() == Some("c-abi-differential")
-        && unit.oracle_param_str("driver").is_some()
-        && unit.oracle_param_str("rust_crate").is_some();
-    if !complete || driver.is_empty() || driver == UNREADABLE_DIGEST {
-        return TestProgramState::None;
-    }
-    let record = ledger.driver_validation_path(&unit.id);
-    let generated = ledger.unit_dir(&unit.id).join("driver-attempts").exists();
-    if !record.exists() && !generated {
-        return TestProgramState::Ready;
-    }
-    match validation {
-        Some(v)
-            if v.is_fresh_green(unit_source, driver, dependencies, under)
-                && crate::ruled_out::leaning(ledger, unit, v, None).is_none() =>
-        {
-            TestProgramState::Ready
-        }
-        _ => TestProgramState::OutOfDate,
-    }
-}
-
 /// Every piece of `plan` as the rule reads it, in its execution order, the
 /// piece holding `main` last: read from the project's records the way the
 /// cockpit reads them.
@@ -490,7 +431,7 @@ fn now_of(
     let measure_first = |l: &crate::ruled_out::Leaning| {
         Now::NeedsAttention(format!("its test program is out of date: {}", l.words()))
     };
-    if let Some(l) = leaning.filter(|l| done || !l.not_passed_since) {
+    if let Some(l) = leaning.filter(|l| done || !(l.not_passed_since || l.of_other_inputs)) {
         return Ok(measure_first(l));
     }
     if present && r.made_elsewhere {
@@ -552,26 +493,7 @@ fn now_of(
     let test_program = if start.is_some() {
         TestProgramState::None
     } else {
-        let validation = DriverValidation::load(&ledger.driver_validation_path(id)).ok();
-        let dependencies = deps::as_recorded(
-            ctx,
-            facts,
-            lookup,
-            unit,
-            deps::Stand::OriginalC,
-            validation
-                .as_ref()
-                .map_or(&[], |v| v.inputs.dependencies.as_slice()),
-        );
-        test_program_state(
-            ledger,
-            unit,
-            &unit_source,
-            &driver,
-            dependencies.as_deref(),
-            grants::CheckedUnder::of(facts, unit),
-            validation.as_ref(),
-        )
+        crate::test_program::check_now(ctx, ledger, facts, lookup, unit)?.state
     };
     let test_step = Step::TestProgram {
         again: test_program == TestProgramState::OutOfDate,

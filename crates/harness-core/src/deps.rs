@@ -580,11 +580,30 @@ pub fn as_recorded(
     recorded: &[Dependency],
 ) -> Option<Vec<Dependency>> {
     let now = now_or_none_in(ctx, facts, lookup, unit, stand)?;
+    Some(
+        if only_a_cut_since(ctx, facts, lookup, stand, &now, recorded) {
+            recorded.to_vec()
+        } else {
+            now
+        },
+    )
+}
+
+/// Whether all that sets `recorded` apart from `now`, today's list, is that
+/// a file was cut into parts since ([`as_recorded`]).
+pub fn only_a_cut_since(
+    ctx: &TargetContext,
+    facts: &Facts,
+    lookup: &Lookup<'_>,
+    stand: Stand,
+    now: &[Dependency],
+    recorded: &[Dependency],
+) -> bool {
     if now == recorded || crate::cut::parts(ctx).next().is_none() {
-        return Some(now);
+        return false;
     }
     let Ok(cuts) = crate::cut::read(&ctx.ledger) else {
-        return Some(now);
+        return false;
     };
     let cuts: Vec<_> = cuts
         .files
@@ -596,10 +615,7 @@ pub fn as_recorded(
         let dep = lookup.unit(id).ok()?;
         Some(one_now(ctx, facts, lookup, &ledger, dep, stand))
     };
-    if crate::cut::stands(&cuts, lookup.plan(), recorded, &now, &digest_now) {
-        return Some(recorded.to_vec());
-    }
-    Some(now)
+    crate::cut::stands(&cuts, lookup.plan(), recorded, now, &digest_now)
 }
 
 /// [`now`] for a unit whose plan may not be readable: `None` when it cannot

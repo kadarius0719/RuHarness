@@ -107,7 +107,7 @@ fn a_test_program_measured_the_old_way_stays_good_until_measured_again() {
     assert!(!before.contains("test-program="), "{before}");
 
     // Today's check refuses a test program that no longer builds: the
-    // earlier record is kept, byte for byte, and still counts.
+    // earlier record is kept, byte for byte, for the test program it is of.
     let driver = std::fs::read_to_string(&driver_path).unwrap();
     std::fs::write(&driver_path, "int main(void) { return nothing; }\n").unwrap();
     let r = measure_again(&t);
@@ -121,12 +121,45 @@ fn a_test_program_measured_the_old_way_stays_good_until_measured_again() {
     let target = t.to_str().unwrap();
     assert!(
         r.stdout.contains(&format!(
-            "gen-driver: its earlier record is kept and still counts; `harness gen-driver u-lib \
-             --promote --target {target} --provider <name> --model <model>` asks for a stronger \
-             test program"
+            "gen-driver: its earlier record no longer counts: its check is of another test program \
+             than the one in place; `harness gen-driver u-lib --promote --target {target} \
+             --provider <name> --model <model>` asks for a stronger test program"
         )),
         "{}",
         r.stdout
+    );
+    // Everyone who asks says the same of it, in the same words.
+    let why = format!(
+        "its check is of another test program than the one in place; measured again since, it did \
+         not pass: `harness gen-driver u-lib --missed --target {target}`"
+    );
+    let line = status_line(&t);
+    assert!(
+        line.contains(&format!(" test-program=out-of-date({why}")),
+        "{line}"
+    );
+    let r = harness(&[
+        "migrate",
+        "u-lib",
+        "--target",
+        target,
+        "--provider=external",
+        "--model=m",
+    ]);
+    assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr
+            .contains(&format!("the test program of `u-lib` is stale: {why}")),
+        "{}",
+        r.stderr
+    );
+    let r = harness(&["run", "--list", "--target", target]);
+    assert!(
+        r.stdout
+            .contains("its check is of another test program than the one in place"),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
     );
     assert_eq!(std::fs::read(&record_path).unwrap(), old_bytes);
 

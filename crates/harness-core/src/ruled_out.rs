@@ -216,9 +216,10 @@ pub fn append(ledger: &Ledger, unit: &str, ruling: &Ruling) -> Result<(), Error>
     crate::ledger::write_atomic(&path, text.as_bytes())
 }
 
-/// Why the record of a test program does not count, though it is green and
-/// of today's C and test program: a planted bug it left out of the count is
-/// no longer ruled out.
+/// Why the recorded check of a test program does not count
+/// ([`crate::test_program::check`]): it is of other inputs than today's, or
+/// it rests on something that no longer stands, as a planted bug it left out
+/// of the count that is no longer ruled out ([`leaning`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Leaning {
     /// `its measure rests on a planted bug you ruled out and then took back
@@ -230,6 +231,12 @@ pub struct Leaning {
     /// of the same C, test program and callees) and did not pass: only a
     /// stronger test program, or the decision made again, helps.
     pub not_passed_since: bool,
+    /// The record is not of the piece as it is (its C, its test program, the
+    /// pieces it is linked with, today's rule for streams), did not pass, or
+    /// is gone: a piece still C goes on to a new test program by itself. One
+    /// that only rests on what no longer stands is measured first.
+    #[serde(skip)]
+    pub of_other_inputs: bool,
 }
 
 impl Leaning {
@@ -252,7 +259,7 @@ fn not_passed_since(ledger: &Ledger, unit: &str, record: &DriverValidation) -> b
 
 /// The way out of a record that no longer counts: another measure, or a
 /// stronger test program once that was tried ([`Leaning::not_passed_since`]).
-fn way_out(cmd: &dyn Fn(&str) -> String, not_passed_since: bool) -> String {
+pub(crate) fn way_out(cmd: &dyn Fn(&str) -> String, not_passed_since: bool) -> String {
     if not_passed_since {
         format!(
             "measured again since, it did not pass: `{}` shows what it misses, and `{}` asks for \
@@ -326,6 +333,7 @@ pub fn leaning(
             ),
             way_out: way_out(&cmd, not_passed_since),
             not_passed_since,
+            of_other_inputs: false,
         });
     }
     let left_out = record.mutation.as_ref()?.all_ruled_out();
@@ -343,6 +351,7 @@ pub fn leaning(
                 ),
                 way_out: format!("mend that file, then `{}`", cmd("--missed")),
                 not_passed_since: false,
+                of_other_inputs: false,
             })
         }
     };
@@ -375,26 +384,8 @@ pub fn leaning(
         why: format!("its measure rests on {what} ({place}{more})"),
         way_out: way_out(&cmd, not_passed_since),
         not_passed_since,
+        of_other_inputs: false,
     })
-}
-
-/// [`leaning`] of the test program `unit` has in place, for a place that
-/// says what a piece needs: `None` too when its record is missing, red, or
-/// of other C (`unit_source`, the hash of today's) or another test program,
-/// which is said first and in other words.
-pub fn leaning_in_place(
-    ctx: &crate::TargetContext,
-    ledger: &Ledger,
-    unit: &crate::Unit,
-    unit_source: &str,
-) -> Option<Leaning> {
-    let record = DriverValidation::load(&ledger.driver_validation_path(&unit.id)).ok()?;
-    if !record.green || record.inputs.unit_source != unit_source {
-        return None;
-    }
-    let leaning = leaning(ledger, unit, &record, ctx.tool.as_deref())?;
-    let driver = ctx.root.join(unit.oracle_param_str("driver")?);
-    (crate::hash::file_hash(&driver).ok()? == record.inputs.driver).then_some(leaning)
 }
 
 #[cfg(test)]

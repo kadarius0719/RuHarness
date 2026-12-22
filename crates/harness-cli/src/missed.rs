@@ -35,11 +35,12 @@ struct Newest {
 impl Newest {
     fn of(piece: &Piece, unit: &Unit) -> Result<Newest> {
         piece.must_have_a_test_program(&unit.id)?;
-        let fresh = piece.freshness(unit)?;
+        let lookup = piece.lookup();
+        let now = piece.now(unit, &lookup)?;
         let newest = piece.ledger.driver_measure_path(&unit.id);
         if newest.exists() {
             let measure = DriverValidation::load(&newest)?;
-            if fresh(&measure) {
+            if now.describes(&measure) {
                 return Ok(Newest {
                     measure,
                     fresh: true,
@@ -47,7 +48,7 @@ impl Newest {
             }
         }
         let measure = DriverValidation::load(&piece.ledger.driver_validation_path(&unit.id))?;
-        let fresh = fresh(&measure);
+        let fresh = now.describes(&measure);
         Ok(Newest { measure, fresh })
     }
 

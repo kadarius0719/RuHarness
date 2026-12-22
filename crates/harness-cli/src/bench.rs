@@ -14,6 +14,7 @@ use harness_core::bench::{
 use harness_core::driver::DriverValidation;
 use harness_core::ledger::Ledger;
 use harness_core::plan as plan_mod;
+use harness_core::test_program::{Check, TestProgramState};
 use harness_core::traits::OracleStrategy;
 use harness_core::verdict::BOUNDARY_C_SIDE_LEAD_IN;
 use harness_core::UnitStatus;
@@ -427,56 +428,40 @@ fn init_case(root: &Path, case: &SuiteCase) -> Result<()> {
     Ok(())
 }
 
-/// Driver state of a unit: `validated` (fresh green record, resting on
-/// nothing that no longer stands, [`harness_core::ruled_out::leaning`]), `stale`,
-/// `failed` (record exists, red), or `missing`.
+/// Driver state of a unit: `validated`, `stale`, `failed` (record exists,
+/// red), or `missing`, by the one answer everyone asks
+/// ([`test_program_check`]).
 pub fn driver_state(
     ctx: &TargetContext,
     facts: &Facts,
     unit: &harness_core::Unit,
 ) -> Result<String> {
-    let ledger = Ledger::of(ctx);
-    let path = ledger.driver_validation_path(&unit.id);
+    let path = Ledger::of(ctx).driver_validation_path(&unit.id);
     if !path.exists() {
         return Ok("missing".into());
     }
-    let v = DriverValidation::load(&path)?;
-    if !v.green {
+    if !DriverValidation::load(&path)?.green {
         return Ok("failed".into());
     }
-    let closure = facts.include_closure(&unit.files);
-    let unit_source = hash::file_set_hash_on_disk(&ctx.root, &closure)?;
-    // The driver the ORACLE runs: the configured `[unit.oracle] driver`
-    // (M4 review: the default path could differ from what verify uses).
-    let driver_path = match unit.oracle_param_str("driver") {
-        Some(rel) => ctx.root.join(rel),
-        None => ledger.driver_path(&unit.id),
-    };
-    let driver = if driver_path.exists() {
-        hash::file_hash(&driver_path)?
-    } else {
-        String::new()
-    };
-    let dependencies = harness_core::deps::as_recorded_or_none(
-        ctx,
-        facts,
-        unit,
-        harness_core::deps::Stand::OriginalC,
-        &v.inputs.dependencies,
-    );
-    Ok(
-        if v.is_fresh_green(
-            &unit_source,
-            &driver,
-            dependencies.as_deref(),
-            harness_core::grants::CheckedUnder::of(facts, unit),
-        ) && harness_core::ruled_out::leaning(&ledger, unit, &v, None).is_none()
-        {
-            "validated".into()
-        } else {
-            "stale".into()
-        },
-    )
+    Ok(match test_program_check(ctx, facts, unit)?.state {
+        TestProgramState::Ready => "validated".into(),
+        TestProgramState::OutOfDate | TestProgramState::None => "stale".into(),
+    })
+}
+
+/// Whether the recorded check of the unit's test program counts today
+/// ([`harness_core::test_program::check`]), read from the project.
+pub(crate) fn test_program_check(
+    ctx: &TargetContext,
+    facts: &Facts,
+    unit: &harness_core::Unit,
+) -> Result<Check> {
+    let ledger = Ledger::of(ctx);
+    let plan = Plan::load(&ledger.plan_path())?;
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    Ok(harness_core::test_program::check_now(
+        ctx, &ledger, facts, &lookup, unit,
+    )?)
 }
 
 fn cmd_status(suite_dir: &Path) -> Result<u8> {

@@ -205,8 +205,7 @@ fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String
 }
 
 /// What a taken piece will go through, for `--list`. `why`: why its test
-/// program in place is out of date, when what its record rests on is the
-/// reason ([`harness_core::ruled_out::leaning`]).
+/// program in place is out of date ([`harness_core::test_program::check`]).
 fn list_words(t: &Taken, why: Option<&str>) -> String {
     let what = match t.step {
         Step::TestProgram { again: true, .. } => format!(
@@ -250,15 +249,12 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 pieces(n),
                 who(&ctx, &args)
             ));
+            let lookup = harness_core::deps::Lookup::new(&plan);
             for (i, t) in rp.taken.iter().enumerate() {
                 let unit = plan.unit(&t.id)?;
-                let leaning = harness_core::ruled_out::leaning_in_place(
-                    &ctx,
-                    &ledger,
-                    unit,
-                    &unit.source_hash,
-                );
-                let why = leaning.as_ref().map(|l| l.why.as_str());
+                let check =
+                    harness_core::test_program::check_now(&ctx, &ledger, &facts, &lookup, unit)?;
+                let why = check.out_of_date.as_ref().map(|l| l.why.as_str());
                 out(format!(
                     "run:   {}. {} — {}",
                     i + 1,
