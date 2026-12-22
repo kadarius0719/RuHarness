@@ -17,6 +17,7 @@
 mod common;
 
 use common::TempDir;
+use harness_core::driver::DriverValidation;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -415,6 +416,34 @@ fn a_threaded_piece_checked_on_single_runs_is_checked_again_without_a_model() {
         "{}",
         r.said
     );
+    // The same text recorded anew, its record having gone out of date: nothing
+    // was replaced, and the Rust was checked with it already.
+    let record = unit.join("driver-validation.json");
+    let good = std::fs::read(&record).unwrap();
+    edit_json(&record, |v| {
+        v["inputs"]["unit_source"] = "blake3:other".into()
+    });
+    let plain = [
+        "gen-driver",
+        "u-work",
+        "--target=.",
+        "--provider=external",
+        "--model=third",
+    ];
+    let r = harness(root, &plain);
+    assert!(r.said.contains("awaiting response"), "{}", r.said);
+    answer(
+        &question(&unit.join("driver-traces")).0,
+        &[("driver.c", "c", &longer)],
+    );
+    let r = harness(root, &plain);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(
+        r.said.contains("gen-driver: promoted ") && !r.said.contains("replaces"),
+        "{}",
+        r.said
+    );
+    std::fs::write(&record, good).unwrap();
     let said = status();
     assert!(
         said.contains(
@@ -483,6 +512,40 @@ fn a_test_program_that_varies_is_mended_first() {
         "{}",
         r.said
     );
+    // Known to vary, it does not come to count again by passing once:
+    // measured again it is not, for the same files, and why is said.
+    let record = unit.join("driver-validation.json");
+    let known = std::fs::read(&record).unwrap();
+    let r = harness(
+        root,
+        &["gen-driver", "u-work", "--measure-again", "--target", "."],
+    );
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said
+            .contains("was found not to print the same on every run")
+            && r.said
+                .contains("A check that passes now would prove nothing")
+            && r.said.contains("harness gen-driver u-work --promote")
+            && !r.said.contains("recorded"),
+        "{}",
+        r.said
+    );
+    assert_eq!(std::fs::read(&record).unwrap(), known);
+
+    // From here on the text in place is one that passes, said to vary by its
+    // records alone: a lucky day.
+    let steady = harness_core::hash::bytes_hash(STEADY_DRIVER.as_bytes());
+    for path in [unit.join("driver.c"), lucky.join("candidate/driver.c")] {
+        std::fs::write(path, STEADY_DRIVER).unwrap();
+    }
+    let measure = unit.join("driver-measure.json");
+    for path in [&record, &measure] {
+        edit_json(path, |v| v["inputs"]["driver"] = steady.clone().into());
+    }
+    edit_json(&lucky.join("attempt.json"), |a| {
+        a["candidate_digest"] = steady.clone().into();
+    });
     let traces = unit.join("driver-traces");
     let r = ask(root, &["gen-driver", "u-work", "--promote"]);
     assert!(r.said.contains("awaiting response"), "{}", r.said);
@@ -492,6 +555,22 @@ fn a_test_program_that_varies_is_mended_first() {
             && user.contains("The first difference: at line"),
         "{user}"
     );
+    // The same text given back is not accepted: the next question says why.
+    answer(&repair, &[("driver.c", "c", STEADY_DRIVER)]);
+    let r = ask(root, &["gen-driver", "u-work", "--promote"]);
+    assert!(
+        r.said
+            .contains("this is the test program in place, word for word")
+            && r.said.contains("awaiting response")
+            && !r.said.contains("promoted"),
+        "{}",
+        r.said
+    );
+    let told = DriverValidation::load(&record).unwrap();
+    assert!(!told.green, "the record that says it varies stands");
+    let (repair, user) = question(&traces);
+    assert!(user.contains("The first difference: at line"), "{user}");
+
     let mended = STEADY_DRIVER.replace("i < 9", "i < 11");
     answer(&repair, &[("driver.c", "c", &mended)]);
     let r = ask(root, &["gen-driver", "u-work", "--promote"]);

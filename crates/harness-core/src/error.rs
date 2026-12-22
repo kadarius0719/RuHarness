@@ -55,6 +55,12 @@ pub enum Error {
     /// A referenced unit does not exist in the plan.
     #[error("unknown unit `{0}`")]
     UnknownUnit(String),
+    /// The check that measures a piece's test program cannot be made on its
+    /// C as it is: no bug could be planted in it. A fault of the harness,
+    /// about this piece alone, and no verdict on the test program; the words
+    /// say what follows.
+    #[error("{0}")]
+    CannotMeasure(String),
     /// Any other invariant violation, described in prose.
     #[error("{0}")]
     Invariant(String),

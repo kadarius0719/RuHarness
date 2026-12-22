@@ -111,6 +111,30 @@ pub(crate) fn what_a_measure_varies(measure: &DriverValidation) -> Option<String
         .map(|c| format!("{}: {}", c.name, c.detail))
 }
 
+/// What an earlier check of these very files (the piece's C, its test program,
+/// the pieces it is linked with) said of `unit`'s test program, when it said
+/// that it does not print the same on every run: that record, and the words.
+/// One check that passes proves nothing against it, so the same text never
+/// clears it: only other files do, most often a new test program.
+pub(crate) fn known_to_vary(
+    ledger: &Ledger,
+    unit: &str,
+    unit_source: &str,
+    driver: &str,
+    linked: Option<&[harness_core::deps::Dependency]>,
+) -> Option<(DriverValidation, String)> {
+    let records = [
+        ledger.driver_validation_path(unit),
+        ledger.driver_measure_path(unit),
+    ];
+    records.iter().find_map(|path| {
+        let record = DriverValidation::load(path).ok()?;
+        let words = what_a_measure_varies(&record)?;
+        let these = record.is_fresh(unit_source, driver, linked, Default::default());
+        these.then_some((record, words))
+    })
+}
+
 /// `<check>: <detail>` of the failed check of `measure` that says the test
 /// program does something else with the memory checker on.
 pub(crate) fn what_a_measure_differs(measure: &DriverValidation) -> Option<String> {

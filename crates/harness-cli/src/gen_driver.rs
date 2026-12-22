@@ -328,7 +328,28 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         // first, so a long wait is never silent.
         out(checking_line().to_string());
         harness_oracle::validate_driver_pinned(&ctx, unit, candidate).map(
-            |(validation, times, pinned)| {
+            |(mut validation, times, pinned)| {
+                let i = &validation.inputs;
+                let known = varies::known_to_vary(
+                    &ledger,
+                    &unit.id,
+                    &i.unit_source,
+                    &i.driver,
+                    Some(&i.dependencies),
+                );
+                // The text of the one in place, given back: what that is
+                // known to do stands, and is what the next turn is told.
+                if let Some((record, _)) = known.filter(|_| validation.green) {
+                    out(
+                        "gen-driver: this is the test program in place, word for word, which was \
+                         found not to print the same on every run: that it passed this time \
+                         proves nothing, and it is not accepted"
+                            .into(),
+                    );
+                    validation = record;
+                    *last_green.borrow_mut() = None;
+                    return say_times(&ledger, &unit.id, &times, validation);
+                }
                 *last_green.borrow_mut() = pinned.map(|p| (validation.clone(), p));
                 say_times(&ledger, &unit.id, &times, validation)
             },
@@ -343,14 +364,19 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     // nothing: the flow goes on as before and the judge reports it in its
     // own words; only an interrupt stops here.
     let before_asking = || -> Result<(), harness_core::Error> {
-        let refusal = match harness_oracle::test_link(&ctx, unit) {
-            Ok(link) => link.refusal(&unit_id),
+        let link = match harness_oracle::test_link(&ctx, unit) {
+            Ok(link) => Some(link),
             Err(harness_core::Error::Interrupted) => return Err(harness_core::Error::Interrupted),
             Err(_) => None,
         };
-        if let Some(sentence) = refusal {
+        if let Some((link, sentence)) = link.and_then(|l| l.refusal(&unit_id).map(|s| (l, s))) {
             refused.set(true);
-            return Err(harness_core::Error::Invariant(sentence));
+            return Err(match link {
+                harness_oracle::TestLink::CannotBeMeasured(_) => {
+                    harness_core::Error::CannotMeasure(sentence)
+                }
+                _ => harness_core::Error::Invariant(sentence),
+            });
         }
         // Said here and not when the compiler answered: C it refuses is most
         // often refused in the line above too, and then no question is put.
@@ -541,6 +567,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     if hash::bytes_hash(&bytes) != record.candidate_digest {
         bail!("candidate driver digest does not match the attempt record; not promoting");
     }
+    let mut same_text = false;
     if dest.exists() {
         let same = std::fs::read(&dest).context("reading the current driver")? == bytes;
         let lookup = harness_core::deps::Lookup::new(&plan_doc);
@@ -555,6 +582,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             out("gen-driver: this driver is already the unit's driver".into());
             return Ok(0);
         }
+        same_text = same;
         if !same && !promote {
             out(
                 "gen-driver: green attempt recorded; not promoted (unit already has a \
@@ -589,7 +617,9 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     {
         out(line);
     }
-    if let Some(line) = rust_checked_with_the_old_one(&ctx, &ledger, unit) {
+    // The same text recorded anew replaced nothing: that Rust was checked
+    // with it.
+    if let Some(line) = rust_checked_with_the_old_one(&ctx, &ledger, unit).filter(|_| !same_text) {
         out(line);
     }
     attempt_event(true, "promoted: the unit's test program");
@@ -742,6 +772,24 @@ pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: b
 pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Result<u8> {
     let (ctx, ledger, unit_id) = (&piece.ctx, &piece.ledger, unit.id.as_str());
     let validation_path = ledger.driver_validation_path(unit_id);
+    let lookup = piece.lookup();
+    let now = piece.now(unit, &lookup)?;
+    if let Some((_, words)) = varies::known_to_vary(
+        ledger,
+        unit_id,
+        &now.unit_source,
+        &now.driver,
+        now.dependencies.as_deref(),
+    ) {
+        out(format!(
+            "gen-driver: {unit_id}'s test program was found not to print the same on every run \
+             ({words}), and nothing it is made of changed since. A check that passes now would \
+             prove nothing, so it is not measured again, and no Rust is judged by it; `{}` asks \
+             for a repair of it, told what varied",
+            crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"))
+        ));
+        return Ok(EXIT_ORACLE_RED);
+    }
     if !harness_core::allowed::in_rust(unit) {
         // Refused as a new one is, in the same words, before anything runs.
         let link = harness_oracle::test_link(ctx, unit)?;
@@ -758,7 +806,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
                     crate::hint(ctx, &format!("verify {unit_id}"))
                 ));
             }
-            return Err(harness_core::Error::Invariant(why).into());
+            return Err(harness_core::Error::CannotMeasure(why).into());
         }
     }
     out(checking_line().to_string());
@@ -766,11 +814,10 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     tell_times(ledger, unit_id, &times);
     let faulty = (v.mutation.as_ref()).and_then(|m| m.could_not_be_measured.as_ref());
     if let Some(why) = faulty {
-        let now = piece.lookup();
         let check = harness_core::test_program::check(
             ledger,
             unit,
-            &piece.now(unit, &now)?,
+            &now,
             DriverValidation::load(&validation_path).ok().as_ref(),
             ctx.tool.as_deref(),
         );
@@ -786,7 +833,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
                     crate::hint(ctx, "export --to <folder>")
                 ),
             };
-            return Err(harness_core::Error::Invariant(format!(
+            return Err(harness_core::Error::CannotMeasure(format!(
                 "{why}; what is recorded of the test program of `{unit_id}` stays as it \
                  is{goes_on}"
             ))
@@ -868,7 +915,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     let kept = harness_core::test_program::check(
         ledger,
         unit,
-        &piece.now(unit, &piece.lookup())?,
+        &now,
         DriverValidation::load(&validation_path).ok().as_ref(),
         ctx.tool.as_deref(),
     );
