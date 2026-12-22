@@ -752,3 +752,87 @@ fn a_record_that_planted_nothing_in_c_with_code_stops_counting() {
     );
     assert!(!status_line(&t).contains("test-program="));
 }
+
+/// All of a piece's code in a header no copy can be made of, and an old
+/// record that planted nothing: measuring again settles it. The record says
+/// that its strength could not be measured, and why; nothing asks for one
+/// more measure, and a run ends and names the piece.
+#[test]
+fn a_piece_no_bug_can_be_planted_in_is_asked_for_one_measure_and_no_more() {
+    let t = case("not-measurable");
+    let target = t.to_str().unwrap().to_string();
+    let src = t.join("test_case/src");
+    let was = std::fs::read_to_string(src.join("lib.c")).unwrap();
+    let code = was
+        .replace("#include \"lib.h\"\n", "")
+        .replace("stb__CompressAlphaBlock(", "one_block(")
+        .replace("void one_block", "static void one_block")
+        .replace("void compress_bc5", "static void two_blocks");
+    std::fs::create_dir_all(src.join("deep")).unwrap();
+    std::fs::write(
+        src.join("deep/code.h"),
+        format!("#if !__has_include(\"notes.txt\")\n#error no notes\n#endif\n{code}"),
+    )
+    .unwrap();
+    std::fs::write(src.join("deep/notes.txt"), "").unwrap();
+    std::fs::write(
+        src.join("lib.c"),
+        "#include \"lib.h\"\n#include \"deep/code.h\"\n\
+         void stb__CompressAlphaBlock(unsigned char *dest, unsigned char *src, int stride) {\n    \
+         one_block(dest, src, stride);\n}\n\
+         void compress_bc5(unsigned char *dest, const unsigned char *src) {\n    \
+         two_blocks(dest, src);\n}\n",
+    )
+    .unwrap();
+    for command in ["scan", "plan"] {
+        let r = harness(&[command, "--target", &target]);
+        assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    }
+    let line = status_line(&t);
+    assert!(
+        line.contains("measure it again: `harness gen-driver u-lib --measure-again"),
+        "{line}"
+    );
+    let r = measure_again(&t);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let words = "the strength of its test program could not be measured: the only code of the \
+                 piece a bug can be planted in is in test_case/src/deep/code.h (a copy of \
+                 test_case/src/lib.c with the files it includes does not compile (no notes)), \
+                 where the harness could not plant one; this is a fault of the harness, not of \
+                 the test program";
+    assert!(
+        r.stdout.contains(&format!("gen-driver: u-lib: {words}\n")),
+        "{}",
+        r.stdout
+    );
+    let line = status_line(&t);
+    assert!(
+        line.contains(&format!(" test-program=not-measured({words})"))
+            && !line.contains("--measure-again"),
+        "{line}"
+    );
+
+    // Its Rust is checked with it, and then nothing is left to do.
+    let r = harness(&["verify", "u-lib", "--target", &target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let r = harness(&["verify", "--behind", "--target", &target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let r = harness(&["run", "--list", "--target", &target]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(
+        r.stdout,
+        format!(
+            "run: nothing to move now\nrun: every piece is in Rust and accepted\n\
+             run: u-lib: {words}\nrun: nothing was run (--list)\n"
+        )
+    );
+    let r = harness(&["run", "--target", &target]);
+    assert!(
+        r.stdout.starts_with(&format!(
+            "run: every piece is in Rust and accepted — nothing to move\nrun: u-lib: {words}\n"
+        )),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
+    );
+}

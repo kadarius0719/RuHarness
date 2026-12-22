@@ -143,6 +143,24 @@ fn sweep_piece(line: &str) -> Option<&str> {
     (!unit.is_empty() && !unit.contains(' ') && digits(i) && digits(n)).then_some(unit)
 }
 
+/// How many pieces a line of `verify --behind` names that no re-check
+/// settles: "verify: passed over: …", "verify: u-a still needs this: …", or
+/// the head of its list, "verify: 2 pieces in Rust need something else
+/// first:".
+fn sweep_waits(line: &str) -> usize {
+    let Some(said) = line.strip_prefix("verify: ") else {
+        return 0;
+    };
+    if said.starts_with("passed over: ") || said.contains(" still needs this: ") {
+        return 1;
+    }
+    let head = said
+        .strip_suffix(" in Rust needs something else first:")
+        .or_else(|| said.strip_suffix(" in Rust need something else first:"));
+    head.and_then(|h| h.split(' ').next()?.parse().ok())
+        .unwrap_or(0)
+}
+
 /// How the run ended, for the idle line and the `[Try again]` offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
@@ -195,6 +213,12 @@ pub struct Narrator {
     /// The piece a `verify --behind` run is on (its "(1 of 3)" line), and
     /// the one whose verdict was red.
     sweep_on: Option<String>,
+    /// It said that it stopped at that piece.
+    sweep_ended_early: bool,
+    /// The pieces it named that no re-check settles: passed over, left, or
+    /// checked and still in need of something. It ends with exit 1 for them
+    /// alone, which is no failure of the run.
+    sweep_waiting: usize,
     /// A real-inputs check's counts, from its `inputs-check` event.
     inputs: Option<InputsCounts>,
     /// A write of the Rust program: what its events said.
@@ -310,6 +334,8 @@ impl Narrator {
             sweep: subcommand == "verify" && argv.iter().any(|a| a == "--behind"),
             measures_test: argv.iter().any(|a| a == "--measure-again"),
             sweep_on: None,
+            sweep_ended_early: false,
+            sweep_waiting: 0,
             inputs: None,
             export: ExportSeen::default(),
             tool: arg_value(argv, "--tool"),
@@ -389,6 +415,8 @@ impl Narrator {
                     if let Some(unit) = sweep_piece(text) {
                         self.sweep_on = Some(unit.to_string());
                     }
+                    self.sweep_ended_early |= text.starts_with("verify: stopped at ");
+                    self.sweep_waiting += sweep_waits(text);
                 }
                 if self.subcommand == "perf" {
                     if let Some(on) = crate::speed::InProgress::of_message(text) {
@@ -607,6 +635,23 @@ impl Narrator {
     pub fn last(&self, code: Option<i32>, signal: Option<&str>, took: Duration) -> String {
         let ending = self.ending(code, signal);
         let outcome = match (ending, &self.sweep_on) {
+            _ if self.sweep_left_some(ending) => Some(format!(
+                "{}{} for something else first: {} (i) says what",
+                if self.sweep_on.is_some() {
+                    "GREEN; "
+                } else {
+                    ""
+                },
+                match self.sweep_waiting {
+                    1 => "1 piece waits".to_string(),
+                    n => format!("{n} pieces wait"),
+                },
+                if self.sweep_waiting == 1 {
+                    "its card"
+                } else {
+                    "each one's card"
+                }
+            )),
             // `verify --behind`: every piece green, or the one it stopped at.
             (Ending::Done, _) if self.sweep => Some("GREEN".to_string()),
             (Ending::Red, Some(unit)) if self.sweep => Some(format!(
@@ -625,12 +670,20 @@ impl Narrator {
 
     /// A `verify --behind` run that stopped at a piece: it wants a look.
     pub fn sweep_stopped(&self, code: Option<i32>, signal: Option<&str>) -> bool {
+        let ending = self.ending(code, signal);
         self.sweep
             && self.sweep_on.is_some()
-            && matches!(
-                self.ending(code, signal),
-                Ending::Red | Ending::Refused | Ending::Other
-            )
+            && matches!(ending, Ending::Red | Ending::Refused | Ending::Other)
+            && !self.sweep_left_some(ending)
+    }
+
+    /// A `verify --behind` run that went through every piece it could, and
+    /// ended with exit 1 only because some wait for something else.
+    fn sweep_left_some(&self, ending: Ending) -> bool {
+        self.sweep
+            && self.sweep_waiting > 0
+            && !self.sweep_ended_early
+            && matches!(ending, Ending::Refused | Ending::Other)
     }
 
     /// A real-inputs check that ended with a run that differed (or a
@@ -862,6 +915,40 @@ mod tests {
              C (45 s)"
         );
         assert!(n.sweep_stopped(Some(RED), None));
+        // Every piece it could check is green, and some wait: exit 1, and
+        // no piece it stopped at.
+        let msg = |t: &str| Event::Message { text: t.into() };
+        let waits = [
+            msg("verify: u-b still needs this: its test program is out of date"),
+            msg("verify: 3 pieces re-checked on the program as it stands — all green"),
+            msg("verify: passed over: u-d was not checked, and its Rust stays in use: why"),
+            msg("verify: 2 pieces in Rust need something else first:"),
+            msg("verify:   u-e — why"),
+            msg("verify:   u-f — why"),
+        ];
+        let mut n = Narrator::new("Re-check 3 pieces", &argv);
+        run(&mut n, &sweep_events(false));
+        run(&mut n, &waits);
+        assert_eq!(
+            n.last(Some(1), None, took),
+            "Re-check 3 pieces — GREEN; 4 pieces wait for something else first: each one's card \
+             (i) says what (45 s)"
+        );
+        assert!(!n.sweep_stopped(Some(1), None));
+        // None it could check at all.
+        let mut n = Narrator::new("Re-check 1 piece", &argv);
+        run(&mut n, &waits[2..3]);
+        assert_eq!(
+            n.last(Some(1), None, took),
+            "Re-check 1 piece — 1 piece waits for something else first: its card (i) says what \
+             (45 s)"
+        );
+        // Stopped at one: that is said, whatever else waits.
+        let mut n = Narrator::new("Re-check 3 pieces", &argv);
+        run(&mut n, &sweep_events(true));
+        run(&mut n, &waits[2..]);
+        assert!(n.sweep_stopped(Some(RED), None));
+        assert!(n.last(Some(RED), None, took).contains("stopped at u-b"));
         // A plain verify is unchanged: never a sweep.
         let n = Narrator::new(
             "Re-check u-b",

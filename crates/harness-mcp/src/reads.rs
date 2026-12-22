@@ -1080,6 +1080,7 @@ mod tests {
             test_program_before_streams: false,
             test_program_before_signals: false,
             test_program_leaning: None,
+            test_program_unmeasured: None,
             permissions: Vec::new(),
         };
         assert!(report(&r).get("features").is_none());

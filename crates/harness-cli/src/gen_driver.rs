@@ -700,8 +700,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     let (ctx, ledger, unit_id) = (&piece.ctx, &piece.ledger, unit.id.as_str());
     let validation_path = ledger.driver_validation_path(unit_id);
     out(checking_line().to_string());
-    let (v, times) =
-        harness_oracle::validate_driver_timed(ctx, unit, &ledger.driver_path(unit_id))?;
+    let (v, times) = harness_oracle::measure_again(ctx, unit, &ledger.driver_path(unit_id))?;
     tell_times(ledger, unit_id, &times);
     if v.green {
         store_in_place(ledger, unit_id, &v)?;
@@ -821,6 +820,9 @@ fn kept_record_line(ask: &str) -> String {
 /// otherwise the planted-bug check's own words ([`planted_line`]).
 fn strength_line(unit: &str, validation: &DriverValidation) -> Option<String> {
     match validation.mutation.as_ref() {
+        Some(m) if m.could_not_be_measured.is_some() => {
+            (m.could_not_be_measured.as_ref()).map(|why| format!("gen-driver: {unit}: {why}"))
+        }
         Some(m) if m.sites == 0 => Some(unmeasured_words(unit)),
         _ => planted_line(validation),
     }

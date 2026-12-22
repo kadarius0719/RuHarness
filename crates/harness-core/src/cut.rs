@@ -568,7 +568,7 @@ pub fn out_of_date(ctx: &TargetContext) -> Result<Option<String>, Error> {
                  {file} itself: run `{plan}` to have them written again"
             )));
         }
-        if now == Some(PartsNow::Changed) {
+        if now.is_some() {
             return Ok(Some(format!(
                 "{file}, or something it is compiled with, changed since it was cut into {} parts, \
                  so the parts may no longer be the same program: run `{plan}`",
@@ -587,9 +587,15 @@ pub struct PartOutOfDate {
     pub why: String,
     /// What to do, with the commands.
     pub way_out: String,
-    /// Work on the parts exists, so `harness plan` alone never replaces them
-    /// by others: that takes the person's word, or the file as it was.
+    /// Work on the parts exists and the file itself changed, so `harness
+    /// plan` alone never mends them: that takes the person's word, or the
+    /// file as it was.
     pub kept: bool,
+    /// The way out begins with `harness scan`: something the parts are
+    /// compiled with changed since it, and a plan that finds other parts and
+    /// leaves the ones there are would stop at the older scan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scan_first: bool,
 }
 
 impl PartOutOfDate {
@@ -603,6 +609,7 @@ impl PartOutOfDate {
 /// its parts are still the file's.
 pub fn part_out_of_date(
     ctx: &TargetContext,
+    facts: &crate::Facts,
     lookup: &Lookup<'_>,
     unit: &Unit,
 ) -> Option<PartOutOfDate> {
@@ -617,23 +624,42 @@ pub fn part_out_of_date(
             ),
             way_out: format!("`{plan}` writes the parts again, from {file} itself"),
             kept: false,
+            scan_first: false,
         });
     }
     let cuts = read(&ctx.ledger).ok()?.files;
     let ledger = Ledger::of(ctx);
-    let kept = (cuts.iter().filter(|c| c.file == *original))
+    let worked = (cuts.iter().filter(|c| c.file == *original))
         .any(|cut| (pieces(lookup.plan(), cut).iter()).any(|u| worked_on(&ledger, u)));
+    // The same text cut again comes out the same nearly always: the plan
+    // tries it, checks the parts as they compile now, and keeps the work.
+    let around = state == PartsNow::Around;
+    let scan_first = worked && around && !lookup.scan_is_current(ctx, facts);
     Some(PartOutOfDate {
-        why: format!(
-            "its C is a part of {file}, and that file, or something it is compiled with, changed \
-             since it was cut"
-        ),
-        way_out: if kept {
+        why: if around {
+            format!(
+                "its C is a part of {file}, and a header that file reads, or a setting it is \
+                 compiled with, changed since it was cut"
+            )
+        } else {
+            format!("its C is a part of {file}, and that file changed since it was cut")
+        },
+        way_out: if worked && around {
+            let first = match scan_first {
+                true => format!("run `{}` first; then ", command(ctx, "scan")),
+                false => String::new(),
+            };
+            format!(
+                "{first}`{plan}` takes the parts again if they come out the same, and says what \
+                 to do if they do not"
+            )
+        } else if worked {
             format!("put it back as it was, or `{plan} --cut-again {file}` cuts it as it is now")
         } else {
             format!("`{plan}` cuts it as it is now")
         },
-        kept,
+        kept: worked && !around,
+        scan_first,
     })
 }
 
@@ -642,8 +668,10 @@ pub fn part_out_of_date(
 pub enum PartsNow {
     /// A part is missing, or is not what the harness wrote.
     Damaged,
-    /// The file, a header it reads or its arguments changed since.
+    /// The file changed since.
     Changed,
+    /// The file is as it was; a header it reads or its arguments changed.
+    Around,
 }
 
 /// What is wrong with the parts of `cut`, `None` when nothing is. `whole`
@@ -656,8 +684,14 @@ fn parts_now(
     if !intact(resolver.root(), cut) {
         return Ok(Some(PartsNow::Damaged));
     }
-    let same = made_from(whole, resolver, &cut.file)? == cut.made_from;
-    Ok((!same).then_some(PartsNow::Changed))
+    let now = made_from(whole, resolver, &cut.file)?;
+    Ok(if now == cut.made_from {
+        None
+    } else if now.file == cut.made_from.file {
+        Some(PartsNow::Around)
+    } else {
+        Some(PartsNow::Changed)
+    })
 }
 
 /// [`parts_now`] of the cut file `file`; `None` too when it cannot be told,

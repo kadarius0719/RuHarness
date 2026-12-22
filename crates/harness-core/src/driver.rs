@@ -111,7 +111,7 @@ pub const DRIVER_STRICT_FLAGS: [&str; 7] = [
 /// required to make the unit's streams in memory and allowed to read them.
 /// Such a unit's validation without it was made before a test program
 /// could make a stream, so it never handed the unit one: it is not fresh
-/// ([`DriverValidation::is_fresh_green`]). No other validation carries it.
+/// ([`DriverValidation::is_fresh`]). No other validation carries it.
 pub const STREAMS_IN_MEMORY_TOOLCHAIN_ENTRY: &str = "driver streams: made in memory";
 
 /// The `inputs.toolchain` entry of a validation and of a verdict made for a
@@ -126,7 +126,7 @@ pub const SIGNALS_TOOLCHAIN_ENTRY: &str = "signals: calls written down, none sen
 /// compiled code ([`draw_order`]) and planted in `#if` code too, from
 /// 2026-12-19 on. A validation without it was measured the old way (24
 /// drawn, nothing planted in `#if` code): it stays as good as it was —
-/// freshness never reads it ([`DriverValidation::is_fresh_green`]) — and
+/// freshness never reads it ([`DriverValidation::is_fresh`]) — and
 /// is shown as what it is ([`DriverValidation::measured_the_old_way`]);
 /// `harness gen-driver <unit> --measure-again` measures it again when the
 /// user asks.
@@ -509,11 +509,11 @@ pub struct MutationStats {
     /// ([`crate::test_program::check`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nothing_to_plant: bool,
-    /// No place was found, in the headers whose code is the unit's own
-    /// either. Absent in every record with a place, and in one made before
-    /// the harness looked there, whose word that there was none is not taken
-    /// where the facts find the unit's functions in a header
-    /// ([`crate::ruled_out::leaning`]).
+    /// The headers whose code is the unit's own were looked in for places
+    /// too. In every record since 2026-12-22, whatever was found; absent in
+    /// one made before the harness looked there, whose word that there was
+    /// no place is not taken where the facts find the unit's functions in a
+    /// header ([`crate::ruled_out::leaning`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headers_read: bool,
     /// The planted bugs, of every draw, the person ruled out and this test
@@ -526,6 +526,14 @@ pub struct MutationStats {
     /// records written before 2026-12-21.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers_left_out: Vec<HeaderLeftOut>,
+    /// Why no bug could be planted though the C has places for them: a fault
+    /// of the harness, which another measure would only meet again. Only in
+    /// a measure made again of a test program already in use
+    /// ([`not_measurable`]); a new one is refused before a model is asked.
+    /// Its other checks were made, and its strength is not known. Absent in
+    /// every other record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub could_not_be_measured: Option<String>,
 }
 
 /// A header with code of the unit's own that got no planted bug.
@@ -569,10 +577,33 @@ pub fn say_left_out(stats: &mut MutationStats, check: &mut Check, left_out: Vec<
 pub fn nothing_can_be_measured(left_out: &[HeaderLeftOut]) -> String {
     format!(
         "the strength of its test program could not be measured: the only code of the piece a \
-         bug can be planted in is in {}, where the harness could not plant one; this is a fault of the harness, not of the test \
-         program, and the piece can stay C until it is mended",
+         bug can be planted in is in {}, where the harness could not plant one; this is a fault \
+         of the harness, not of the test program{CAN_STAY_C}",
         left_out_names(left_out)
     )
+}
+
+/// How [`nothing_can_be_measured`] ends where a test program would be asked
+/// for: untrue of a piece that is in Rust.
+const CAN_STAY_C: &str = ", and the piece can stay C until it is mended";
+
+/// What a measure made again records of a test program in use whose piece no
+/// bug can be planted in, for `words`' reason ([`nothing_can_be_measured`],
+/// [`unread_code`]): the person cannot mend the harness, so the record says
+/// it instead of asking for one measure after another.
+pub fn not_measurable(words: &str) -> (MutationStats, Check) {
+    let words = words.strip_suffix(CAN_STAY_C).unwrap_or(words).to_string();
+    let stats = MutationStats {
+        headers_read: true,
+        could_not_be_measured: Some(words.clone()),
+        ..MutationStats::default()
+    };
+    let check = Check {
+        name: "mutation".into(),
+        passed: true,
+        detail: words,
+    };
+    (stats, check)
 }
 
 impl MutationStats {
@@ -752,6 +783,32 @@ pub fn unread_code(
     places: &std::collections::BTreeSet<u32>,
     compiled: impl Fn(u32) -> bool,
 ) -> Option<String> {
+    let few = too_few_places(source, places, compiled)?;
+    Some(format!(
+        "the harness could not read {}: {few}; this is a fault of the harness, not of the test \
+         program, whose strength cannot be measured until it is mended",
+        crate::text::safe_line(file)
+    ))
+}
+
+/// [`unread_code`] for a header, in the words that say why it is left out
+/// ([`HeaderLeftOut::why`]): the rest of the piece is measured without it.
+pub fn unread_header(
+    source: &[u8],
+    places: &std::collections::BTreeSet<u32>,
+    compiled: impl Fn(u32) -> bool,
+) -> Option<String> {
+    let few = too_few_places(source, places, compiled)?;
+    Some(format!("the harness could not read it: {few}"))
+}
+
+/// What [`unread_code`] and [`unread_header`] say of a file with a place
+/// found on fewer than half of the lines that hold one.
+fn too_few_places(
+    source: &[u8],
+    places: &std::collections::BTreeSet<u32>,
+    compiled: impl Fn(u32) -> bool,
+) -> Option<String> {
     let lines: Vec<u32> = crate::c_code::plantable_lines(source)
         .into_iter()
         .filter(|l| compiled(*l))
@@ -761,18 +818,15 @@ pub fn unread_code(
         return None;
     }
     let missed = lines.iter().find(|l| !places.contains(l))?;
+    let what = plural(
+        u32::try_from(lines.len()).unwrap_or(u32::MAX),
+        "line",
+        "lines",
+    );
     Some(format!(
-        "the harness could not read {}: it found a place to plant a bug on {seen} of the {} {} \
-         of its code that hold one (line {missed} has one it missed); this is a fault of the \
-         harness, not of the test program, whose strength cannot be measured \
-         until it is mended",
-        crate::text::safe_line(file),
-        lines.len(),
-        plural(
-            u32::try_from(lines.len()).unwrap_or(u32::MAX),
-            "line",
-            "lines"
-        ),
+        "it found a place to plant a bug on {seen} of the {} {what} of its code that hold one \
+         (line {missed} has one it missed)",
+        lines.len()
     ))
 }
 
@@ -903,9 +957,10 @@ pub fn evaluate_mutation(
         // The caller asked the second reader first, and stops with an
         // error where it disagrees.
         nothing_to_plant: sites == 0,
-        headers_read: sites == 0,
+        headers_read: true,
         ruled_out_but_caught,
         headers_left_out: Vec::new(),
+        could_not_be_measured: None,
     };
     if sites == 0 {
         return Ok((
@@ -1325,21 +1380,6 @@ impl DriverValidation {
         }
     }
 
-    /// Whether this record is green AND [`Self::is_fresh`]. Whoever lets a
-    /// test program count asks [`crate::ruled_out::leaning`] too: a record
-    /// made while planted bugs were ruled out rests on those decisions,
-    /// and one that planted none on the C having no place for one, which
-    /// these digests do not hold.
-    pub fn is_fresh_green(
-        &self,
-        unit_source: &str,
-        driver: &str,
-        dependencies: Option<&[crate::deps::Dependency]>,
-        under: crate::grants::CheckedUnder,
-    ) -> bool {
-        self.green && self.is_fresh(unit_source, driver, dependencies, under)
-    }
-
     /// Whether this record, green or red, is bound to exactly these digests:
     /// the unit's source, its driver and the pieces it calls (`None` when
     /// they cannot be computed today — then never fresh). `under`
@@ -1347,7 +1387,8 @@ impl DriverValidation {
     /// record must also have been made under: the unit's streams made in
     /// memory ([`Self::made_streams_in_memory`]), its signals looked at
     /// ([`Self::looked_at_signals`]); with neither, the answer is what it
-    /// always was.
+    /// always was. Whether a test program counts is
+    /// [`crate::test_program::check`]'s to say, which asks this first.
     pub fn is_fresh(
         &self,
         unit_source: &str,
@@ -1502,10 +1543,10 @@ mod tests {
             signals: true,
         };
         assert!(!old.is_fresh("s", "d", Some(&[]), yes));
-        assert!(!old.is_fresh_green("s", "d", Some(&[]), yes));
-        assert!(new.is_fresh_green("s", "d", Some(&[]), yes));
-        assert!(old.is_fresh_green("s", "d", Some(&[]), under(false)));
-        assert!(new.is_fresh_green("s", "d", Some(&[]), under(false)));
+        assert!(!old.is_fresh("s", "d", Some(&[]), yes));
+        assert!(new.is_fresh("s", "d", Some(&[]), yes));
+        assert!(old.is_fresh("s", "d", Some(&[]), under(false)));
+        assert!(new.is_fresh("s", "d", Some(&[]), under(false)));
     }
 
     /// A validation made before the stream allowance is not fresh for a
@@ -1543,14 +1584,14 @@ mod tests {
             "a stream unit's runs leave no files"
         );
         // Without the allowance: as before, entry or not.
-        assert!(old.is_fresh_green("s", "d", Some(&[]), under(false)));
-        assert!(new.is_fresh_green("s", "d", Some(&[]), under(false)));
+        assert!(old.is_fresh("s", "d", Some(&[]), under(false)));
+        assert!(new.is_fresh("s", "d", Some(&[]), under(false)));
         // With it: only the record made under it.
-        assert!(!old.is_fresh_green("s", "d", Some(&[]), under(true)));
-        assert!(new.is_fresh_green("s", "d", Some(&[]), under(true)));
+        assert!(!old.is_fresh("s", "d", Some(&[]), under(true)));
+        assert!(new.is_fresh("s", "d", Some(&[]), under(true)));
         // The digests still bind.
-        assert!(!new.is_fresh_green("s2", "d", Some(&[]), under(true)));
-        assert!(!new.is_fresh_green("s", "d", None, under(true)));
+        assert!(!new.is_fresh("s2", "d", Some(&[]), under(true)));
+        assert!(!new.is_fresh("s", "d", None, under(true)));
     }
 
     /// A record measured before 2026-12-19 says so, and stays exactly as
@@ -1598,11 +1639,11 @@ mod tests {
         assert!(!record(&["cc 1"], None).measured_the_old_way());
         for streams in [false, true] {
             assert_eq!(
-                old.is_fresh_green("s", "d", Some(&[]), under(streams)),
-                new.is_fresh_green("s", "d", Some(&[]), under(streams))
+                old.is_fresh("s", "d", Some(&[]), under(streams)),
+                new.is_fresh("s", "d", Some(&[]), under(streams))
             );
         }
-        assert!(old.is_fresh_green("s", "d", Some(&[]), under(false)));
+        assert!(old.is_fresh("s", "d", Some(&[]), under(false)));
     }
 
     fn m(function: &str, start: usize, op: &str) -> Mutant {

@@ -1251,11 +1251,17 @@ const MISSED_NAMED: usize = 3;
 /// planted-bug counts of its record: `Its test program caught 12 of 13
 /// small bugs planted in copies of the C. It missed: src/blocks.c line
 /// 114.`, at most [`MISSED_NAMED`] missed ones named, then how many more;
-/// when nothing could be planted, that the strength could not be measured
-/// and why. `None` when the counts say nothing (no bug counted, for a
+/// then the headers of its code no bug could be planted in, which the count
+/// says nothing of; when nothing could be planted, that the strength could
+/// not be measured and why. `None` when the counts say nothing (no bug counted, for a
 /// reason the record does not give).
 pub(crate) fn strength_words(m: &harness_core::driver::MutationStats) -> Option<String> {
     const UNMEASURED: &str = "How strong its test program is could not be measured:";
+    if let Some(why) = &m.could_not_be_measured {
+        const SAID: &str = "the strength of its test program could not be measured: ";
+        let why = why.strip_prefix(SAID).unwrap_or(why);
+        return Some(format!("{UNMEASURED} {why}."));
+    }
     if m.sites == 0 {
         return Some(format!(
             "{UNMEASURED} its C has no place where a small bug could be planted."
@@ -1298,6 +1304,15 @@ pub(crate) fn strength_words(m: &harness_core::driver::MutationStats) -> Option<
             line.push_str(&format!(", and {more} more"));
         }
         line.push('.');
+    }
+    if !m.headers_left_out.is_empty() {
+        let files: Vec<String> = (m.headers_left_out.iter())
+            .map(|h| harness_core::text::safe_line(&h.file))
+            .collect();
+        line.push_str(&format!(
+            " Its code in {} got no bug, so how well that code is tested is not known.",
+            files.join(", ")
+        ));
     }
     Some(line)
 }

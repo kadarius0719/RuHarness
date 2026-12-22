@@ -159,8 +159,8 @@ pub use probebuild::{
 pub use program::{ProgramDifferential, REAL_INPUTS_CHECK};
 pub use sandbox::sandbox_mode;
 pub use validate::{
-    check_in_place_timed, directive_pass, test_link, validate_driver, validate_driver_pinned,
-    validate_driver_timed, Difference, InPlace, Pinned, TestLink,
+    check_in_place_timed, directive_pass, measure_again, test_link, validate_driver,
+    validate_driver_pinned, validate_driver_timed, Difference, InPlace, Pinned, TestLink,
 };
 #[doc(hidden)]
 pub use validate::{with_trial_seam, TrialSeam};

@@ -121,6 +121,20 @@ fn pieces(n: usize) -> String {
 /// refused up front when the facts no longer describe the C (the steps
 /// would each refuse it).
 fn read(target: &TargetArg) -> Result<(TargetContext, Ledger, Plan, Facts)> {
+    let (ctx, ledger, plan, facts, parts) = read_to_list(target)?;
+    match parts {
+        Some(why) => anyhow::bail!(why),
+        None => Ok((ctx, ledger, plan, facts)),
+    }
+}
+
+/// [`read`] for `--list`, which changes nothing: parts of a cut file that
+/// are out of date refuse no list, and come back as the sentence that says
+/// so. The scan is out of date with them then, most often.
+#[allow(clippy::type_complexity)]
+fn read_to_list(
+    target: &TargetArg,
+) -> Result<(TargetContext, Ledger, Plan, Facts, Option<String>)> {
     let ctx = target.load()?;
     let ledger = Ledger::of(&ctx);
     let plan_path = ledger.plan_path();
@@ -134,14 +148,18 @@ fn read(target: &TargetArg) -> Result<(TargetContext, Ledger, Plan, Facts)> {
     let plan = Plan::load(&plan_path)?;
     plan.execution_order()
         .context("plan.toml is structurally invalid; fix it first")?;
-    // Before the facts: `plan` is what puts parts right, and it scans again.
-    crate::parts_are_current(&ctx)?;
+    // Before the facts: `plan` is what puts parts right, whatever the scan
+    // says (it scans again itself when it wrote the parts again).
+    let parts = harness_core::cut::out_of_date(&ctx)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
+    if parts.is_some() {
+        return Ok((ctx, ledger, plan, facts, parts));
+    }
     let stale = crate::stale_fact_files(&ctx, &facts);
     if stale > 0 {
         return Err(crate::facts_stale(&ctx, stale).into());
     }
-    Ok((ctx, ledger, plan, facts))
+    Ok((ctx, ledger, plan, facts, None))
 }
 
 /// Who answers, as a step would resolve it (flag, then the stage's
@@ -207,8 +225,9 @@ fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String
 }
 
 /// Say which pieces in Rust are not yet checked on the program as it
-/// stands, why, and the one command that checks them all; and, apart, those
-/// that command would pass over, each with what it waits for.
+/// stands, why, and the one command that checks them all; apart, those that
+/// command would pass over, each with what it waits for; and those whose
+/// test program could not be measured, which ask for nothing.
 fn say_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
     for line in harness_core::build_to::recheck_lines(0, behind.due.len(), tool) {
         out(format!("run: {line}"));
@@ -221,6 +240,9 @@ fn say_behind(tool: Option<&str>, behind: &crate::behind::Behind) {
     }
     for (_, why) in &behind.passed_over {
         out(format!("run:   {why}"));
+    }
+    for (unit, why) in &behind.unmeasured {
+        out(format!("run: {unit}: {why}"));
     }
 }
 
@@ -246,7 +268,15 @@ fn list_words(t: &Taken, why: Option<&str>) -> String {
 /// `harness run`.
 pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let started = Instant::now();
-    let (ctx, ledger, plan, facts) = read(&args.target)?;
+    let (ctx, ledger, plan, facts) = if args.list {
+        let (ctx, ledger, plan, facts, parts) = read_to_list(&args.target)?;
+        if let Some(why) = parts {
+            out(format!("run: nothing would be run yet: {why}"));
+        }
+        (ctx, ledger, plan, facts)
+    } else {
+        read(&args.target)?
+    };
     let tool = ctx.tool.as_deref();
     let pieces_now = plan_run::pieces_now(&ctx, &ledger, &plan, &facts)?;
     let rp = plan_run::plan_run(&pieces_now, true);
@@ -288,11 +318,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
         }
         if n == 0 {
             let behind = crate::behind::read(&args.target)?;
-            if !behind.nothing_to_check() {
-                say_behind(tool, &behind);
-            } else if rp.left_out.is_empty() {
+            if behind.nothing_to_check() && rp.left_out.is_empty() {
                 out("run: every piece is in Rust and accepted".into());
             }
+            say_behind(tool, &behind);
         }
         out("run: nothing was run (--list)".into());
         return Ok(0);

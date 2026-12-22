@@ -1514,7 +1514,7 @@ fn code_in_a_header_of_the_pieces_own_is_measured_in_a_copy() {
         (m.sampled, m.compiled, m.equivalent),
         (c.sampled, c.compiled, c.equivalent)
     );
-    assert!(m.killed > 0 && !m.headers_read, "{m:?}");
+    assert!(m.killed > 0 && m.headers_read, "{m:?}");
     // No file of the project is touched, whichever header the bug went in.
     for (name, text) in [
         ("unit.h", header.as_str()),
@@ -1647,11 +1647,11 @@ fn a_header_no_copy_can_be_made_of_is_left_out_and_said() {
 
 /// All of a piece's code in a header no copy can be made of: nothing at all
 /// can be measured, and that is said before a model is asked, in the words
-/// the check itself would stop with.
+/// the check itself would stop with; a test program in use is recorded so.
 #[test]
 fn a_piece_with_nothing_left_to_measure_is_refused_before_a_model_is_asked() {
     let asks = format!("#if !__has_include(\"notes.txt\")\n#error no notes\n#endif\n{OWN_CODE}");
-    let (_tmp, v, refused) = measured_with(
+    let (tmp, v, refused) = measured_with(
         "dv-copy-all",
         "#include \"deep/code.h\"\n",
         &[("deep/code.h", asks), ("deep/notes.txt", String::new())],
@@ -1665,6 +1665,88 @@ fn a_piece_with_nothing_left_to_measure_is_refused_before_a_model_is_asked() {
     assert_eq!(
         refused,
         Some(format!("`u-score` cannot be tested yet: {words}"))
+    );
+
+    // A test program in use is measured again all the same: its other checks
+    // are made, and the record says that its strength is not known, and why,
+    // so nobody is asked for one measure after another.
+    let (target, unit) = score_target(tmp.path());
+    write(
+        &tmp.path().join("src/score/unit.c"),
+        "#include \"deep/code.h\"\n",
+    );
+    let path = tmp.path().join(CANDIDATE);
+    let (again, _) = harness_oracle::measure_again(&target, &unit, &path).expect("a record");
+    let said = words.replace(", and the piece can stay C until it is mended", "");
+    let (m, last) = (mutation(&again), again.checks.last().unwrap());
+    assert!(
+        again.green && last.name == "mutation",
+        "{}",
+        describe(&again)
+    );
+    assert_eq!(last.detail, said);
+    assert_eq!(m.could_not_be_measured.as_deref(), Some(said.as_str()));
+    assert!(
+        m.sites == 0 && !m.nothing_to_plant && m.headers_read,
+        "{m:?}"
+    );
+    // One that does not print the same on every run fails as ever.
+    write(&path, "#include <stdio.h>\nint main(void) { return 1; }\n");
+    let (bad, _) = harness_oracle::measure_again(&target, &unit, &path).expect("a record");
+    assert!(!bad.green && bad.mutation.is_none(), "{}", describe(&bad));
+}
+
+/// A header the place-finder cannot read (an operator split from its other
+/// side by an `#endif`) is left out alone, with that reason: the C file and
+/// the other header are measured. With no other code, nothing can be.
+#[test]
+fn a_header_the_harness_cannot_read_is_left_out_and_the_rest_is_measured() {
+    let split = "int unit_score(int x, int y) {\n  int o;\n  o =\n#ifndef WIDE\n  y |\n#endif\n  \
+                 x;\n  return o;\n}\n";
+    let twice = "int unit_twice(int x) { return more(x) * 2 + 1; }\n";
+    let more = "static int more(int x) { return x + 5; }\n";
+    let why = "the harness could not read it: it found a place to plant a bug on 0 of the 1 line \
+               of its code that hold one (line 5 has one it missed)";
+    let (_tmp, v, refused) = measured_with(
+        "dv-header-unread",
+        &format!("#include \"split.h\"\n#include \"more.h\"\n{twice}"),
+        &[("split.h", split.into()), ("more.h", more.into())],
+    );
+    let v = v.expect("validation runs");
+    let m = mutation(&v);
+    assert_eq!(refused, None);
+    assert!(m.sites > 0 && m.killed > 0, "{m:?}");
+    assert_eq!(m.headers_left_out.len(), 1, "{m:?}");
+    assert_eq!(m.headers_left_out[0].file, "src/score/split.h");
+    assert_eq!(m.headers_left_out[0].why, why);
+    let detail = &v.checks.last().unwrap().detail;
+    assert!(
+        detail.contains(&format!(
+            "; no bug was planted in its code in src/score/split.h ({why}), so nothing is known"
+        )),
+        "{detail}"
+    );
+    // Its missed places are in the other two only.
+    assert!(
+        (m.all_missed().iter()).all(|s| s.file != "src/score/split.h"),
+        "{m:?}"
+    );
+
+    let plain = "int unit_twice(int x) { return x; }\n";
+    let (_tmp, v, refused) = measured_with(
+        "dv-header-unread-all",
+        &format!("#include \"split.h\"\n{plain}"),
+        &[("split.h", split.into())],
+    );
+    let e = v.expect_err("not a verdict");
+    assert!(
+        e.starts_with("the strength of its test program could not be measured: the only code")
+            && e.contains(&format!("is in src/score/split.h ({why}), where")),
+        "{e}"
+    );
+    assert_eq!(
+        refused,
+        Some(format!("`u-score` cannot be tested yet: {e}"))
     );
 }
 

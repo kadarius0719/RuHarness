@@ -21,9 +21,10 @@ use crate::scrub::Scrubber;
 use crate::{shape, Base, CcInvocation, FileArgs};
 use harness_core::config::TargetContext;
 use harness_core::driver::{
-    draw_order, evaluate_mutation, uncaught_functions, unread_code, DrawnOn, DriverValidation,
-    DriverValidationInputs, MutantOutcome, MutationStats, DRAW_BUDGET_FACTOR,
-    DRIVER_STRICT_FLAGS as STRICT_FLAGS, FUNCTION_DRAW_BUDGET, MAX_DRIVER_OUTPUT,
+    draw_order, evaluate_mutation, uncaught_functions, unread_code, unread_header, DrawnOn,
+    DriverValidation, DriverValidationInputs, HeaderLeftOut, MutantOutcome, MutationStats,
+    DRAW_BUDGET_FACTOR, DRIVER_STRICT_FLAGS as STRICT_FLAGS, FUNCTION_DRAW_BUDGET,
+    MAX_DRIVER_OUTPUT,
 };
 use harness_core::error::Error;
 use harness_core::grants::DriverGrant;
@@ -162,9 +163,26 @@ pub fn validate_driver_pinned(
 ) -> Result<(DriverValidation, RunTimes, Option<Pinned>), Error> {
     let scrubber = Scrubber::from_env(&target.root);
     let mut watch = Stopwatch::start();
-    let (validation, pinned) =
-        run(target, unit, driver, &scrubber, &mut watch).map_err(|e| scrubber.scrub_error(e))?;
+    let (validation, pinned) = run(target, unit, driver, false, &scrubber, &mut watch)
+        .map_err(|e| scrubber.scrub_error(e))?;
     Ok((validation, watch.finish(), pinned))
+}
+
+/// [`validate_driver_timed`] of the test program in use, measured again. Of
+/// a piece no bug can be planted in, a new test program is refused before a
+/// model is asked; this one is there and was accepted, so its other checks
+/// are made and the record says that its strength could not be measured, and
+/// why ([`harness_core::driver::not_measurable`]).
+pub fn measure_again(
+    target: &TargetContext,
+    unit: &Unit,
+    driver: &Path,
+) -> Result<(DriverValidation, RunTimes), Error> {
+    let scrubber = Scrubber::from_env(&target.root);
+    let mut watch = Stopwatch::start();
+    let (validation, _) = run(target, unit, driver, true, &scrubber, &mut watch)
+        .map_err(|e| scrubber.scrub_error(e))?;
+    Ok((validation, watch.finish()))
 }
 
 /// What [`check_in_place_timed`] found.
@@ -301,13 +319,15 @@ fn run(
     target: &TargetContext,
     unit: &Unit,
     driver: &Path,
+    in_use: bool,
     scrubber: &Scrubber,
     watch: &mut Stopwatch,
 ) -> Result<(DriverValidation, Option<Pinned>), Error> {
     watch.check(crate::SET_UP);
     let policy = target.config.driver_policy().map_err(Error::InvalidPlan)?;
     let setup = Setup::new(target, unit, driver)?;
-    let ctx = setup.ctx(target, unit);
+    let mut ctx = setup.ctx(target, unit);
+    ctx.in_use = in_use;
     let (mut checks, mutation, pinned) = ctx.checks(&policy, watch)?;
     for check in &mut checks {
         scrubber.scrub_check(check);
@@ -446,6 +466,7 @@ impl Setup {
             grant: self.grant,
             rulings: &self.rulings,
             threaded: self.threaded,
+            in_use: false,
         }
     }
 }
@@ -690,23 +711,6 @@ fn kept_lines(
 
 /// What [`kept_lines`] gives, by repo-relative path.
 type KeptLines = std::collections::BTreeMap<String, std::collections::BTreeSet<u32>>;
-
-/// The files bugs are planted in: `unit_c`, the unit's C files, then
-/// `headers`, those of the project's that are its own ([`own_headers`]).
-/// Of a header, `kept` says only the lines of the unit's own functions: the
-/// rest is never asked about.
-///
-/// [`own_headers`]: crate::own_headers::own_headers
-fn with_headers(
-    unit_c: &[(String, Vec<u8>)],
-    headers: &[OwnHeader],
-    kept: &mut KeptLines,
-) -> Vec<(String, Vec<u8>)> {
-    kept.extend(headers.iter().map(|h| (h.rel.clone(), h.lines.clone())));
-    (unit_c.iter().cloned())
-        .chain(headers.iter().map(|h| (h.rel.clone(), h.bytes.clone())))
-        .collect()
-}
 
 /// The first of `unit_c` (`(repo-relative, bytes)`) that `sites`, the places
 /// found in all of them, show the place-finder could not read
@@ -1081,21 +1085,26 @@ fn places_for_bugs(
         shown.push((rel, bytes));
     }
     // The code of the piece's own that a header holds counts as its C
-    // files' does; one with no place in it needs no copy.
+    // files' does; one with no place in it needs no copy, and one the
+    // place-finder cannot read is left out, as one no copy can be made of.
     let own = crate::own_headers::own_headers(target, base, runner, dir, facts, unit, unit_c)?;
     let mut to_try = Vec::new();
-    let mut without = Vec::new();
+    let mut unread = Vec::new();
     for header in own {
-        if mutation_sites(&[], std::slice::from_ref(&header), &shown)?.is_empty() {
-            without.push(header);
-        } else {
+        let sites = mutation_sites(&[], std::slice::from_ref(&header), &shown)?;
+        let places = sites.iter().map(|m| m.line).collect();
+        let why = unread_header(&header.bytes, &places, |l| header.lines.contains(&l));
+        if let Some(why) = why {
+            let file = header.rel;
+            unread.push(HeaderLeftOut { file, why });
+        } else if !sites.is_empty() {
             to_try.push(header);
         }
     }
-    let headers = crate::own_headers::try_copies(base, runner, dir, to_try, unit_c)?;
-    let read: Vec<OwnHeader> = (headers.ready.iter().map(|h| h.header.clone()))
-        .chain(without)
-        .collect();
+    let mut headers = crate::own_headers::try_copies(base, runner, dir, to_try, unit_c)?;
+    headers.left_out.extend(unread);
+    headers.left_out.sort_by(|a, b| a.file.cmp(&b.file));
+    let read: Vec<OwnHeader> = headers.ready.iter().map(|h| h.header.clone()).collect();
     // A part's bugs are its own code's: what it repeats from another part is
     // measured where it is that part's.
     let its_own = Own::of(base, unit_c);
@@ -1103,10 +1112,9 @@ fn places_for_bugs(
     // Bugs are planted in `#if` code too: the compiler's directive pass
     // says which lines this build drops.
     let mut kept = kept_lines(base, runner, dir, unit_c)?;
-    let files = with_headers(&c, &read, &mut kept);
-    // A file the place-finder could not read is the harness's fault: never
+    // A C file the place-finder could not read is the harness's fault: never
     // a pass, nor a failed check a model would be asked to mend.
-    if let Some(words) = unread_file(&files, &all, &kept, &its_own) {
+    if let Some(words) = unread_file(&c, &all, &kept, &its_own) {
         return Ok(Err(words));
     }
     if all.is_empty() && !headers.left_out.is_empty() {
@@ -1114,6 +1122,8 @@ fn places_for_bugs(
             &headers.left_out,
         )));
     }
+    // Of a header, only the lines of the unit's own functions.
+    kept.extend(read.into_iter().map(|h| (h.rel, h.lines)));
     Ok(Ok(Places { all, kept, headers }))
 }
 
@@ -1193,6 +1203,8 @@ struct Ctx<'a> {
     /// Its test program may run threads: every run an answer is taken from
     /// is repeated.
     threaded: bool,
+    /// It is in use already ([`measure_again`]).
+    in_use: bool,
 }
 
 fn pass(name: &str, detail: String) -> Check {
@@ -1577,8 +1589,9 @@ impl Ctx<'_> {
     ) -> Result<(MutationStats, Check), Error> {
         watch.part("compile the original C once");
         // A piece that cannot be measured is the harness's fault: an error,
-        // as when no planted bug compiles, and never a pass.
-        let Places { all, kept, headers } = places_for_bugs(
+        // as when no planted bug compiles, and never a pass. Of a test
+        // program already in use it is recorded, once ([`measure_again`]).
+        let places = places_for_bugs(
             self.target,
             self.base,
             self.runner,
@@ -1586,8 +1599,14 @@ impl Ctx<'_> {
             self.unit,
             self.unit_c,
             self.dv,
-        )?
-        .map_err(Error::Invariant)?;
+        )?;
+        let Places { all, kept, headers } = match places {
+            Ok(places) => places,
+            Err(words) if self.in_use => {
+                return Ok(harness_core::driver::not_measurable(&words));
+            }
+            Err(words) => return Err(Error::Invariant(words)),
+        };
         let sites = u32::try_from(all.len()).unwrap_or(u32::MAX);
         let max = usize::try_from(policy.max_mutants).unwrap_or(usize::MAX);
         // The order they are drawn in: the first `max` are the sample there

@@ -200,6 +200,40 @@ fn the_card_names_three_missed_bugs_and_counts_the_rest() {
     );
 }
 
+/// Every bug that was planted was caught, and a header of the piece's own
+/// got none: the sentence says what it does not know, and names the header.
+#[test]
+fn the_card_says_which_code_got_no_bug() {
+    let left = harness_core::driver::HeaderLeftOut {
+        file: "src/big.h".into(),
+        why: "the harness could not read it".into(),
+    };
+    let m = MutationStats {
+        headers_left_out: vec![left],
+        ..stats(24, 24, vec![])
+    };
+    let line = strength_words(&m).unwrap();
+    assert_eq!(
+        line,
+        "Its test program caught all 24 small bugs planted in copies of the C. Its code in \
+         src/big.h got no bug, so how well that code is tested is not known."
+    );
+    no_inner_words(&line);
+    let screen = card_at_80(&mut with_strength("strength-left-out", Some(m)));
+    show("card, a header left out", &screen);
+    assert!(words(&screen).contains(&line), "{screen}");
+    // Measured again where nothing can be: the harness's own fault, said.
+    let (m, _) = harness_core::driver::not_measurable(
+        "the strength of its test program could not be measured: the only code of the piece a \
+         bug can be planted in is in src/a.h (why), where the harness could not plant one",
+    );
+    assert_eq!(
+        strength_words(&m).unwrap(),
+        "How strong its test program is could not be measured: the only code of the piece a bug \
+         can be planted in is in src/a.h (why), where the harness could not plant one."
+    );
+}
+
 /// Nothing could be planted, or every planted bug built the same machine
 /// code: the strength could not be measured, and why.
 #[test]
@@ -424,16 +458,17 @@ fn a_test_program_only_a_terminal_mends_says_so_on_the_card() {
 /// says what to do, whole.
 #[test]
 fn a_part_of_a_changed_file_says_what_mends_it() {
-    let of = |kept: bool| harness_core::cut::PartOutOfDate {
+    let of = |kept: bool, scan_first: bool| harness_core::cut::PartOutOfDate {
         why: "its C is a part of src/big.c, and that file changed since it was cut".into(),
         way_out: "put it back as it was, or `harness plan --cut-again src/big.c` cuts it as it \
                   is now"
             .into(),
         kept,
+        scan_first,
     };
     let mut app = app("part-out-of-date");
-    let mut show_kept = |kept: bool| {
-        app.snapshot.units[0].report.part_out_of_date = Some(of(kept));
+    let mut show_kept = |kept: bool, scan_first: bool| {
+        app.snapshot.units[0].report.part_out_of_date = Some(of(kept, scan_first));
         app.files = crate::files::build(&app.snapshot, &app.walk);
         let next = app.unit_advice(0).expect("a Next line");
         let all = words(&card_at_80(&mut app));
@@ -449,10 +484,41 @@ fn a_part_of_a_changed_file_says_what_mends_it() {
         next
     };
     let plan = crate::menu::Action::Act(crate::app::Act::Plan);
-    let next = show_kept(false);
+    let next = show_kept(false, false);
     assert_eq!(next.action, Some(plan));
     assert_eq!(next.text, "Refresh the plan: the parts are written again");
-    let next = show_kept(true);
+    let next = show_kept(true, false);
     assert_eq!(next.action, None);
     assert_eq!(next.text, "press i: its card says what to do about its C");
+    // Work on it, and only what it is compiled with changed, the scan too.
+    let scan = crate::menu::Action::Act(crate::app::Act::Scan);
+    let next = show_kept(false, true);
+    assert_eq!(next.action, Some(scan.clone()));
+    assert_eq!(
+        next.text,
+        "Scan the project again, then refresh the plan: it checks the parts again"
+    );
+
+    // A part that is missing is changed since the scan too, and a scan would
+    // stop at it: the project's Next line says what the part needs.
+    let missing = harness_core::cut::PartOutOfDate {
+        why: "its C is a part of src/big.c, and a part of that file is missing or was changed"
+            .into(),
+        way_out: "`harness plan` writes the parts again, from src/big.c itself".into(),
+        kept: false,
+        scan_first: false,
+    };
+    app.snapshot.facts_state.as_mut().expect("scanned").stale = 1;
+    let next = app.next_step().expect("a Next line");
+    assert_eq!(next.action, Some(scan));
+    app.snapshot.units[0].report.part_out_of_date = Some(missing.clone());
+    let next = app.next_step().expect("a Next line");
+    assert_eq!(next.text, format!("{PIECE}: {}", missing.words()));
+    let plan = crate::menu::Action::Act(crate::app::Act::Plan);
+    assert_eq!(next.action, Some(plan.clone()));
+    // The file's own row too.
+    let file = app.snapshot.units[0].unit.files[0].clone();
+    app.files = crate::files::build(&app.snapshot, &app.walk);
+    let next = app.advice(&Selection::File(file)).expect("a Next line");
+    assert_eq!(next.action, Some(plan));
 }

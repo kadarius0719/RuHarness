@@ -982,21 +982,54 @@ fn verdict_of(root: &Path, unit: &str) -> String {
     said.split("verdict=").nth(1).expect(said).to_string()
 }
 
-/// What a test-program check of `u-top` recorded with the large file whole
-/// (`recorded`) reads as current today: the one rule of its five readers.
+/// Whether a check of `u-top`'s test program made with the large file whole
+/// (`recorded`) counts today, by the one answer every command reads. The
+/// record is there for the question only.
 fn a_test_check_stands(root: &Path, recorded: &[harness_core::deps::Dependency]) -> bool {
+    use harness_core::test_program::{check_now, Now, TestProgramState};
     let ctx = harness_core::config::TargetContext::open(root, None).expect("opens");
     let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).expect("facts");
     let unit = load(root).unit("u-top").unwrap().clone();
-    harness_core::deps::as_recorded_or_none(
-        &ctx,
-        &facts,
-        &unit,
-        harness_core::deps::Stand::OriginalC,
-        recorded,
+    let plan = load(root);
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    let now = Now::read(&ctx, &facts, &lookup, &unit).expect("reads");
+    let ledger = harness_core::ledger::Ledger::of(&ctx);
+    let path = ledger.driver_validation_path("u-top");
+    harness_core::driver::DriverValidation::new(
+        "u-top",
+        harness_core::driver::DriverValidationInputs {
+            unit_source: now.unit_source.clone(),
+            driver: now.driver.clone(),
+            toolchain: Vec::new(),
+            dependencies: recorded.to_vec(),
+        },
+        harness_core::config::DriverPolicy {
+            max_mutants: 24,
+            min_kill_permille: 600,
+        },
+        vec![harness_core::verdict::Check {
+            name: "mutation".into(),
+            passed: true,
+            detail: String::new(),
+        }],
+        Some(harness_core::driver::MutationStats {
+            sites: 1,
+            ..Default::default()
+        }),
     )
-    .as_deref()
-        == Some(recorded)
+    .store(&path)
+    .expect("stored");
+    let check = check_now(&ctx, &ledger, &facts, &lookup, &unit).expect("answers");
+    std::fs::remove_file(&path).expect("taken away again");
+    let stands = check.state == TestProgramState::Ready;
+    if !stands {
+        let why = check.out_of_date.expect("says why").why;
+        assert!(
+            why.starts_with("the pieces it is linked with changed since it was checked"),
+            "{why}"
+        );
+    }
+    stands
 }
 
 /// A verdict made with the file whole stands for its parts only as long as
@@ -1259,7 +1292,8 @@ fn a_new_cut_that_changes_a_part_takes_its_yes_away() {
 fn a_part_that_needed_a_yes_is_held_to_the_cut_and_to_the_yes() {
     use harness_core::deps::{self, Stand};
     use harness_core::driver::{DriverValidation, DriverValidationInputs, SIGNALS_TOOLCHAIN_ENTRY};
-    use harness_core::grants::{cannot_move_refusal, CheckedUnder};
+    use harness_core::grants::cannot_move_refusal;
+    use harness_core::test_program::Now;
     if harness_oracle::sandbox_mode() == "none" {
         return;
     }
@@ -1338,20 +1372,12 @@ fn a_part_that_needed_a_yes_is_held_to_the_cut_and_to_the_yes() {
     // As every reader of such a record asks.
     let fresh = |looked: bool| {
         let (ctx, facts, unit) = open();
-        let recorded = record(looked);
-        let dependencies = deps::as_recorded_or_none(
-            &ctx,
-            &facts,
-            &unit,
-            Stand::OriginalC,
-            &recorded.inputs.dependencies,
-        );
-        recorded.is_fresh_green(
-            &unit.source_hash,
-            "blake3:driver",
-            dependencies.as_deref(),
-            CheckedUnder::of(&facts, &unit),
-        )
+        let plan = load(root);
+        let lookup = deps::Lookup::new(&plan);
+        let now = Now::read(&ctx, &facts, &lookup, &unit).expect("reads");
+        let mut recorded = record(looked);
+        recorded.inputs.driver = now.driver.clone();
+        now.describes(&recorded)
     };
     assert!(fresh(true));
     assert!(!fresh(false), "its signals were never looked at");
@@ -1559,8 +1585,7 @@ fn a_part_out_of_date_says_what_happened_and_what_helps() {
     assert_eq!(asks("u-big-1"), None);
     let was = read(&root.join("src/big.c"));
     let edit = || common::write(&root.join("src/big.c"), &format!("{was}/* later */\n"));
-    let changed = "its C is a part of src/big.c, and that file, or something it is compiled with, \
-                   changed since it was cut: ";
+    let changed = "its C is a part of src/big.c, and that file changed since it was cut: ";
     edit();
     assert_eq!(
         asks("u-big-1").as_deref(),
@@ -1587,6 +1612,24 @@ fn a_part_out_of_date_says_what_happened_and_what_helps() {
     for unit in ["u-big-1", "u-big-2"] {
         assert_eq!(asks(unit).as_deref(), Some(kept.as_str()), "{unit}");
     }
+    // A plan before the scan stops at the scan, and what became of the parts
+    // is said all the same.
+    let early = harness_in(root, &["plan", "--target", "."]);
+    assert_eq!(early.code, 1, "{}{}", early.stdout, early.stderr);
+    line(&early, "Work on them exists, so they are not replaced");
+    assert!(early.stderr.contains("harness scan"), "{}", early.stderr);
+    // A list changes nothing, so it is given, with what is in the way first.
+    let list = ok(root, &["run", "--list", "--target", "."]);
+    assert!(
+        list.stdout.starts_with(
+            "run: nothing would be run yet: src/big.c, or something it is compiled with, changed \
+             since it was cut into 3 parts"
+        ) && list.stdout.contains(&format!(
+            "run: left out: u-big-1 — needs attention first: {kept}"
+        )),
+        "{}",
+        list.stdout
+    );
     // A scan and the plan leave them, and the words are still true.
     ok(root, &["scan", "--target", "."]);
     line(&plan(root), "Work on them exists, so they are not replaced");
@@ -1606,8 +1649,33 @@ fn a_part_out_of_date_says_what_happened_and_what_helps() {
         run.stderr
     );
 
-    // A part that is not the harness's own text.
+    // Only a header changed: the plan takes the parts again, work on them or
+    // not, and the words say so, the scan first while it is out of date.
     common::write(&root.join("src/big.c"), &was);
+    ok(root, &["scan", "--target", "."]);
+    let header = root.join("include/tool.h");
+    let said = read(&header);
+    common::write(&header, &format!("{said}/* later */\n"));
+    let around = "its C is a part of src/big.c, and a header that file reads, or a setting it is \
+                  compiled with, changed since it was cut: ";
+    let again = "`harness plan` takes the parts again if they come out the same, and says what to \
+                 do if they do not";
+    assert_eq!(
+        asks("u-big-1").as_deref(),
+        Some(format!("{around}run `harness scan` first; then {again}").as_str())
+    );
+    ok(root, &["scan", "--target", "."]);
+    assert_eq!(
+        asks("u-big-1").as_deref(),
+        Some(format!("{around}{again}").as_str())
+    );
+    line(
+        &plan(root),
+        "src/big.c changed and is cut again, into 3 parts",
+    );
+    assert_eq!(asks("u-big-1"), None);
+
+    // A part that is not the harness's own text.
     common::write(&part(root, 3), "int nothing;\n");
     assert_eq!(
         asks("u-big-1").as_deref(),

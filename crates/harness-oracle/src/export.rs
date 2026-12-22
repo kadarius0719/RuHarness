@@ -452,7 +452,8 @@ fn export_inner(
 struct Standing {
     /// The pieces that are behind, in the plan's order.
     behind: Vec<String>,
-    /// Those whose test program's own check does not count.
+    /// Those whose test program's own check does not count, or could not say
+    /// how strong it is.
     test_programs: Vec<TestProgram>,
 }
 
@@ -500,12 +501,14 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
         if behind {
             out.behind.push(unit.id.clone());
         }
-        if let (Some(leaning), Some(words)) =
-            (&report.test_program_leaning, report.test_program_words())
-        {
+        if let Some(words) = report.test_program_attention() {
+            let why = match report.test_program_leaning {
+                Some(leaning) => leaning.why,
+                None => words.clone(),
+            };
             out.test_programs.push(TestProgram {
                 unit: unit.id.clone(),
-                why: leaning.why.clone(),
+                why,
                 words,
             });
         }

@@ -238,6 +238,9 @@ impl Cause {
             Cause::PartOutOfDate(part) if part.kept => {
                 "the file its C was cut from changed — press i: its card says what to do".into()
             }
+            Cause::PartOutOfDate(part) if part.scan_first => {
+                "what its C is compiled with changed — Scan the project again".into()
+            }
             Cause::PartOutOfDate(_) => {
                 "its C is a part of a file that changed — Refresh the plan".into()
             }
@@ -300,6 +303,9 @@ impl Cause {
             // Its reason is the line above it.
             Cause::PartOutOfDate(part) if part.kept => {
                 "press i: its card says what to do about its C".into()
+            }
+            Cause::PartOutOfDate(part) if part.scan_first => {
+                "Scan the project again, then refresh the plan: it checks the parts again".into()
             }
             Cause::PartOutOfDate(_) => "Refresh the plan: the parts are written again".into(),
             Cause::StaleVerdict => "its last check is out of date — Re-check it".into(),

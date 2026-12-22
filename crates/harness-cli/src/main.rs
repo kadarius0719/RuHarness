@@ -1784,10 +1784,12 @@ fn cut_files(
 fn cmd_plan(target: TargetArg, cut_again: Option<&str>) -> Result<u8> {
     let _lock = lock_ledger(&Ledger::of(&target.load()?), "plan")?;
     let (ctx, cuts) = cut_files(&target, cut_again)?;
-    let (mut changes, order_line, units) = plan_target(&ctx)?;
+    // Before the plan is made: it may stop at a scan that is out of date,
+    // and what became of the cut files says why and what to do.
     for note in &cuts.notes {
         out(format!("plan: {note}"));
     }
+    let (mut changes, order_line, units) = plan_target(&ctx)?;
     changes.splice(0..0, cuts.changes);
     if changes.is_empty() {
         out(format!("plan: no changes ({units} units)"));

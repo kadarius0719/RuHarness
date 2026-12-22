@@ -423,6 +423,54 @@ fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
     );
     assert!(!all.stdout.contains("accepted"), "{}", all.stdout);
 
+    // Its C and its Rust read the program's environment, and nobody allowed
+    // that: a re-check would pass it over, so it is not counted for one, and
+    // its own command is named.
+    let facts = root.join("migration/facts.jsonl");
+    let lib = std::fs::read_dir(root.join("migration/units/u-mix"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("src/lib.rs"))
+        .find(|p| p.is_file())
+        .expect("its Rust");
+    let was = [&facts, &lib].map(|p| std::fs::read_to_string(p).unwrap());
+    let mut read = harness_core::Facts::load(&facts).unwrap();
+    let mix = read.symbols.iter().find(|s| s.name == "mix").unwrap();
+    read.refs.push(harness_core::facts::RefRecord {
+        from: "mix".into(),
+        file: mix.file.clone(),
+        to: "getenv".into(),
+        refkind: "call".into(),
+        resolved: false,
+    });
+    read.store(&facts).unwrap();
+    std::fs::write(
+        &lib,
+        format!(
+            "{}\nextern \"C\" {{\n    #[allow(dead_code)]\n    fn getenv(name: *const \
+             core::ffi::c_char) -> *mut core::ffi::c_char;\n}}\n",
+            was[1]
+        ),
+    )
+    .unwrap();
+    for args in [&["--list"][..], &[]] {
+        let said = run(root, args);
+        assert_eq!(said.code, 0, "{}{}", said.stdout, said.stderr);
+        assert!(
+            said.stdout.contains(
+                "run: 1 piece in Rust cannot be checked again yet:\nrun:   u-mix was not checked, \
+                 and its Rust stays in use: its Rust reads the program's environment"
+            ) && said.stdout.contains("`harness allow u-mix environment`")
+                // The two that are checked with that Rust are, and it is not
+                // counted with them.
+                && said.stdout.contains("run: 2 pieces in Rust are not yet checked")
+                && !said.stdout.contains("run:   u-mix — "),
+            "{args:?}: {}",
+            said.stdout
+        );
+    }
+    std::fs::write(&facts, &was[0]).unwrap();
+    std::fs::write(&lib, &was[1]).unwrap();
+
     // The C of another changed and was planned again: its re-check says
     // that its test program's own check waits, and with which command.
     edit("src/twist.c", "\n", "\n/* changed */\n");
@@ -488,11 +536,6 @@ fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
 
     // Its Rust edited, or its test program gone: for a person to put right,
     // said the same everywhere.
-    let lib = std::fs::read_dir(root.join("migration/units/u-mix"))
-        .unwrap()
-        .map(|e| e.unwrap().path().join("src/lib.rs"))
-        .find(|p| p.is_file())
-        .expect("its Rust");
     let rust = std::fs::read_to_string(&lib).unwrap();
     std::fs::write(&lib, format!("{rust}// edited\n")).unwrap();
     let edited = "the plan calls it verified, but its Rust is not the Rust that was checked; put \

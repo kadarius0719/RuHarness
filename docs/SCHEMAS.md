@@ -1657,13 +1657,18 @@ that fails is said in one line and never fails the promotion.
   checks it again`, and, when the C changed since the plan, `plan=out-of-date … << its C changed
   since the plan was made: `harness scan …`, then `harness plan …`, then `harness verify …``.
   A piece whose C is a part of a cut file never edited its C: while the part is out of date
-  (`cut::out_of_date`'s two cases, for the parts of its own file) its line ends `<< its C is a
-  part of <file>, and that file, or something it is compiled with, changed since it was cut: `
-  or `<< its C is a part of <file>, and a part of that file is missing or was changed: `, each
-  with what helps (`harness plan`; once work on the parts exists and the file changed, the file
-  as it was or `harness plan --cut-again <file>`), and no re-check is offered for it. The report
-  holds it as `part_out_of_date` (`why`, `way_out`, `kept`: work on the parts exists; omitted
-  when the parts are the file's); `harness run`, `verify --behind` and the cockpit say the same.
+  (for the parts of its own file) its line ends `<< its C is a part of <file>, and that file
+  changed since it was cut: `, `…, and a header that file reads, or a setting it is compiled
+  with, changed since it was cut: ` or `…, and a part of that file is missing or was changed: `,
+  each with what helps, and no re-check is offered for it. That is `harness plan`; once work on
+  the parts exists and the file itself changed, the file as it was or `harness plan --cut-again
+  <file>`; and once work exists and only what surrounds the file changed, `harness plan` again,
+  which takes the parts when they come out the same, after `harness scan` while the scan is out
+  of date. The report holds it as `part_out_of_date` (`why`, `way_out`, `kept`: `harness plan`
+  alone never mends it, `scan_first`: the way out begins with the scan, omitted when false;
+  omitted when the parts are the file's); `harness run`, `verify --behind` and the cockpit say
+  the same. `harness run --list` lists all the same, that refusal as its first line. `harness
+  plan` says what became of the cut files before it stops at a scan that is out of date.
   Records that truly disagree: `<< CONTRADICTION: status and verdict evidence disagree: `, what
   they say (a red or missing verdict under a done status, a green one the plan never took up,
   Rust that is not the Rust that was checked, a test program that is gone), and what to do.
@@ -2158,11 +2163,21 @@ unchanged one is compared with) and must not compile with an `#error` in the hea
 that does not pass is left out: `mutation.headers_left_out`, a list of
 `{"file":"src/a.h","why":"a copy of src/a.c with the files it includes does not compile (…)"}`
 (additive, omitted when empty), and the check's line says `; no bug was planted in its code in
-src/a.h (<why>), so nothing is known of how well that code is tested`. Only a piece left with no
-place at all stops the measure, with a harness error; the check before a model is asked tries the
-same copies (`places_for_bugs`) and says it first, so no model is paid
-(`TestLink::CannotBeMeasured`). A record with no place says that headers were looked in too:
-`mutation.headers_read: true` (additive, omitted otherwise).
+src/a.h (<why>), so nothing is known of how well that code is tested`. A header the
+place-finder cannot read (a place on fewer than half of the lines that hold one, asked of each
+header alone) is left out the same way, its `why` starting `the harness could not read it: `; a
+`.c` file it cannot read still stops the measure. Only a piece left with no place at all stops
+it for its headers, with a harness error; the check before a model is asked tries the same
+copies (`places_for_bugs`) and says it first, so no model is paid
+(`TestLink::CannotBeMeasured`). A test program **already in use** is measured again all the same
+(`measure_again`: `--measure-again`, `--rule-out`, `--take-back`): its other checks are made,
+its `mutation` check passes with those words as its detail, and
+`mutation.could_not_be_measured` holds them (additive, omitted otherwise). Such a record counts
+and asks for no other measure: `state status` shows `test-program=not-measured(<why>)` (the
+report's `test_program_unmeasured`, omitted when absent), `run`, `build` and `export` name the
+piece with those words, and `run` and `verify --behind` end as if nothing were due. It can be
+measured again once the harness is mended. Every measure says that headers were looked in:
+`mutation.headers_read: true` (additive; until 2026-12-22 written only when no place was found).
 **Drawing on in a function** (2026-12-19): a unit symbol the main draw left with ≥ 2
 counted and no kill (`harness_core::driver::uncaught_functions`) is drawn on in its own
 remaining places before the rule refuses it: `compiled_first` over its places alone (the
@@ -2264,7 +2279,7 @@ strength was never measured: an earlier harness could not read lib/dictBuilder/c
 planted no bug in it`, and the way out is `--measure-again`, which asks no model. Every other
 record made before stays exactly as good as it was, those of a file only part of which was read
 included (`sites` is then what was found).
-The same for code in a header: with `sites` 0 and no `headers_read`, a record stops counting when
+The same for code in a header: with `sites` 0, no `headers_read` and no `could_not_be_measured`, a record stops counting when
 the facts find a function of the piece in a header it includes and in none of its files, on lines
 that hold something to change: `its strength was never measured: its code is in
 lib/common/xxhash.h, and an earlier harness planted bugs in .c files only`, with the same way
@@ -2400,8 +2415,9 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
   catches these, and print nothing that changes from run to run. A question too large to read is
   asked with the headers' comments shortened further, then without the file, which its section
   says. The command says in one line that the question shows them; when the newest measure is of
-  other C or another test program, or it or the record cannot be read, it says so, names
-  `--measure-again` and asks the ordinary question. Decisions that cannot be read
+  other C or another test program, or was made before streams or signals were compared for a
+  piece that has them, or it or the record cannot be read, it says which, names
+  `--measure-again` where that helps, and asks the ordinary question. Decisions that cannot be read
   (`ruled-out.jsonl`) stop the command before a model is asked, for any test program: the new one
   is measured by them. The file, the C quoted and the reasons are each said to be data, never
   instructions; a reason's characters outside ASCII are written `\u{3b1}`. When some of the

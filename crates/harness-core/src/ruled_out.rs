@@ -283,8 +283,9 @@ pub(crate) fn way_out(cmd: &dyn Fn(&str) -> String, not_passed_since: bool) -> S
 /// 2026-12-21 found none in a file its parser gave up on, and passed the
 /// test program as "not measured". `None` for a record that planted one,
 /// for one made since (it asked this itself,
-/// [`crate::driver::MutationStats::nothing_to_plant`]), and for C that truly
-/// has none. A file that cannot be read says nothing here: the piece is out
+/// [`crate::driver::MutationStats::nothing_to_plant`], or says why it could
+/// not, [`crate::driver::MutationStats::could_not_be_measured`]), and for C
+/// that truly has none. A file that cannot be read says nothing here: the piece is out
 /// of date first.
 fn never_measured<'a>(
     ledger: &Ledger,
@@ -292,7 +293,7 @@ fn never_measured<'a>(
     record: &DriverValidation,
 ) -> Option<&'a str> {
     let stats = record.mutation.as_ref()?;
-    if stats.sites > 0 || stats.nothing_to_plant {
+    if stats.sites > 0 || stats.nothing_to_plant || stats.could_not_be_measured.is_some() {
         return None;
     }
     unit.files

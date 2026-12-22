@@ -179,6 +179,11 @@ pub struct Check {
     /// Why its check does not count, and what to do: there exactly when
     /// `state` is [`TestProgramState::OutOfDate`].
     pub out_of_date: Option<Leaning>,
+    /// Its check counts, and says that its strength could not be measured,
+    /// and why ([`crate::driver::MutationStats::could_not_be_measured`]): a
+    /// fault of the harness that another measure would only meet again, so
+    /// none is asked for.
+    pub unmeasured: Option<String>,
 }
 
 /// The test program of `unit` as `now` finds it, by its recorded check
@@ -194,6 +199,7 @@ pub fn check(
     let of = |state| Check {
         state,
         out_of_date: None,
+        unmeasured: None,
     };
     let complete = unit.oracle_kind() == Some("c-abi-differential")
         && unit.oracle_param_str("driver").is_some()
@@ -207,10 +213,15 @@ pub fn check(
         return of(TestProgramState::Ready);
     }
     match why_not(ledger, unit, now, record, recorded, tool) {
-        None => of(TestProgramState::Ready),
+        None => Check {
+            unmeasured: record
+                .and_then(|r| r.mutation.as_ref())
+                .and_then(|m| m.could_not_be_measured.clone()),
+            ..of(TestProgramState::Ready)
+        },
         why => Check {
-            state: TestProgramState::OutOfDate,
             out_of_date: why,
+            ..of(TestProgramState::OutOfDate)
         },
     }
 }
@@ -476,6 +487,17 @@ mod tests {
         assert_eq!(now.otherwise(&good), None);
         // The other way counts: a yes taken back asks nothing of the check.
         assert_eq!(why(&now, Some(&looked)), None);
+        // Its strength could not be measured, by the harness's fault: that
+        // is said, and no other measure is asked for.
+        let mut fault = good.clone();
+        let (stats, _) = crate::driver::not_measurable("the harness could not read a.c");
+        fault.mutation = Some(stats);
+        let c = check(&ledger, &unit, &now, Some(&fault), None);
+        assert_eq!(c.state, TestProgramState::Ready);
+        assert_eq!(
+            c.unmeasured.as_deref(),
+            Some("the harness could not read a.c")
+        );
         // Measured on today's inputs and red: a measure more helps nothing.
         let mut red = good.clone();
         red.green = false;

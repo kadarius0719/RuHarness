@@ -133,6 +133,9 @@ pub struct Lookup<'p> {
     parts: std::cell::RefCell<std::collections::HashMap<String, Option<crate::cut::PartsNow>>>,
     /// [`rust_digest`] by crate folder.
     rust_digests: std::cell::RefCell<std::collections::HashMap<PathBuf, String>>,
+    /// Whether a scan would record what the facts hold
+    /// ([`Lookup::scan_is_current`]).
+    scan_current: std::cell::OnceCell<bool>,
     /// What leads to a thread ([`crate::threads::ToThreads`]), found on
     /// first use.
     to_threads: std::cell::OnceCell<crate::threads::ToThreads>,
@@ -158,6 +161,7 @@ impl<'p> Lookup<'p> {
             whole: Default::default(),
             parts: Default::default(),
             rust_digests: Default::default(),
+            scan_current: std::cell::OnceCell::new(),
             to_threads: std::cell::OnceCell::new(),
         }
     }
@@ -380,6 +384,14 @@ impl<'p> Lookup<'p> {
         now
     }
 
+    /// Whether a scan would record what `facts` hold
+    /// ([`crate::features::since_scan`]), asked once.
+    pub(crate) fn scan_is_current(&self, ctx: &TargetContext, facts: &Facts) -> bool {
+        *self
+            .scan_current
+            .get_or_init(|| crate::features::since_scan(ctx, facts).is_empty())
+    }
+
     /// [`rust_digest`] of `crate_dir`, hashed once.
     pub fn rust_digest(&self, ctx: &TargetContext, crate_dir: &std::path::Path) -> String {
         if let Some(d) = self.rust_digests.borrow().get(crate_dir) {
@@ -565,22 +577,6 @@ fn one_now(
             kind: DependencyKind::C,
             digest: lookup.c_digest(ctx, facts, dep),
         },
-    }
-}
-
-/// [`as_recorded`] for a caller that holds no plan, read as
-/// [`now_or_none`] reads it.
-pub fn as_recorded_or_none(
-    ctx: &TargetContext,
-    facts: &Facts,
-    unit: &Unit,
-    stand: Stand,
-    recorded: &[Dependency],
-) -> Option<Vec<Dependency>> {
-    match plan_for(&Ledger::of(ctx), unit) {
-        Ok(None) => Some(Vec::new()),
-        Ok(Some(plan)) => as_recorded(ctx, facts, &Lookup::new(&plan), unit, stand, recorded),
-        Err(_) => None,
     }
 }
 

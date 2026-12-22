@@ -24,6 +24,10 @@ pub(crate) struct Behind {
     /// Those it leaves, each with what a person has to do
     /// ([`UnitReport::needs_a_person`]).
     pub left: Vec<(String, String)>,
+    /// Those that ask for nothing and are still named: how strong their test
+    /// program is could not be measured, and why
+    /// ([`UnitReport::test_program_unmeasured`]).
+    pub unmeasured: Vec<(String, String)>,
 }
 
 impl Behind {
@@ -65,6 +69,11 @@ pub(crate) fn read(target: &TargetArg) -> Result<Behind> {
     pieces_where(target, |ledger, unit, report: &UnitReport| {
         let due = status::needs_recheck(ledger, unit, report);
         let needs = report.needs_a_person(ctx.tool.as_deref());
+        let in_rust = harness_core::allowed::in_rust(unit);
+        if let Some(why) = report.test_program_unmeasured.as_ref().filter(|_| in_rust) {
+            let mut found = found.borrow_mut();
+            found.unmeasured.push((unit.id.clone(), why.clone()));
+        }
         if !due && needs.is_empty() {
             return false;
         }
@@ -127,6 +136,7 @@ pub(crate) fn cmd_verify_behind(target: TargetArg, allow_unsandboxed: bool) -> R
         due,
         passed_over,
         left,
+        ..
     } = read(&target)?;
     // Named at the end, whichever way the others end.
     let say_the_rest = || {

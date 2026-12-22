@@ -177,7 +177,10 @@ pub(crate) fn lists_the_older_way(user: &str) -> bool {
 /// replay asks with, since the test program then in use and its measure are
 /// long replaced.
 pub(crate) fn sections_of(user: &str) -> Option<&str> {
-    let start = user.rfind(IN_USE_HEADER)?;
+    // From the start: what comes before it holds the target's text on
+    // quoted lines alone, and the driver after it is whole, and may say
+    // anything, these words on a line of its own too.
+    let start = user.find(IN_USE_HEADER)?;
     let end = user.rfind("\n[TASK]\n")?;
     user.get(start..end)
 }
@@ -370,6 +373,21 @@ mod tests {
         assert!(
             list.is_ascii() && list.contains("|     because: \\u{8ab0}\\u{3082} reads it (each"),
             "{list}"
+        );
+    }
+
+    /// The sections come out of a recorded question whole, whatever the test
+    /// program in it says on a line of its own.
+    #[test]
+    fn the_sections_are_found_past_a_driver_that_names_them() {
+        let driver = format!("/*{IN_USE_HEADER}{MISSED_HEADER}*/\nint main(void) {{}}\n");
+        let bugs = "| 1. a bug\n";
+        let sections = format!("{IN_USE_HEADER}{IN_USE_SHOWN}{driver}{MISSED_HEADER}{bugs}");
+        let user = format!("[UNIT]\nid: u\n{sections}\n[TASK]\nwrite it\n");
+        assert_eq!(sections_of(&user), Some(sections.as_str()));
+        assert_eq!(
+            without_the_driver(&sections),
+            format!("{IN_USE_HEADER}{IN_USE_NOT_SHOWN}{MISSED_HEADER}{bugs}")
         );
     }
 

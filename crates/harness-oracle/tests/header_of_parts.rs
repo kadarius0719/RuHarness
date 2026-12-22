@@ -192,3 +192,58 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
         OWN_H
     );
 }
+
+/// A header that defines a function the rest of the program calls (neither
+/// `static` nor `inline`, or `inline` with an `extern` declaration in the C
+/// file): every part would define it, so its file is never cut and says
+/// why, and the function is measured with the file whole.
+#[test]
+fn a_header_with_an_exported_function_keeps_its_file_whole_and_measured() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let body = "\n{\n    return x * 4 + 7;\n}\n";
+    for (form, declared) in [
+        ("int four(int x)", ""),
+        ("inline int four(int x)", "extern inline int four(int x);\n"),
+    ] {
+        let tmp = TempDir::new("header-exports");
+        let root = tmp.path();
+        write(
+            &root.join("harness.toml"),
+            &HARNESS_TOML.replace("LIMIT", "10_000"),
+        );
+        let own = format!("{OWN_H}{form}{body}");
+        let big = big().replace("int third(int n)", &format!("{declared}int third(int n)"));
+        let main = MAIN.replace("third(plus(c))", "third(plus(c)) + four(c)");
+        for (name, text) in [
+            ("big.c", big.as_str()),
+            ("main.c", main.as_str()),
+            ("tool.h", &format!("{TOOL_H}int four(int x);\n")),
+            ("own.h", &own),
+            ("shared.h", SHARED_H),
+        ] {
+            write(&root.join("src").join(name), text);
+        }
+        harness_core::adopt::testing::adopt(root);
+        let facts = scanned(root);
+        let kept = keep_cuts(&open(root), Some(&facts), None, None, &mut Quiet).expect("cuts");
+        assert!(!kept.changed, "{form}: {:?}", kept.changes);
+        assert!(
+            kept.notes[0].contains("stays one piece")
+                && kept.notes[0].contains("`four`, and two parts define it"),
+            "{form}: {:?}",
+            kept.notes
+        );
+        let whole = places(root, &planned(root));
+        let own: BTreeSet<&str> = (whole["u-big"].1.iter())
+            .filter(|(file, ..)| file == "src/own.h")
+            .map(|(_, _, function)| function.as_str())
+            .collect();
+        assert_eq!(
+            own.into_iter().collect::<Vec<_>>(),
+            ["four", "thrice", "twice"],
+            "{form}"
+        );
+    }
+}

@@ -251,6 +251,11 @@ pub struct UnitReport {
     /// as the one above; omitted for every other piece.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_program_leaning: Option<crate::ruled_out::Leaning>,
+    /// The check of its test program counts, and its strength could not be
+    /// measured: why, in a sentence ([`crate::test_program::Check`]). Said,
+    /// and nothing is asked for. Omitted for every other piece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_program_unmeasured: Option<String>,
     /// What its C does that its Rust may do only with the person's yes, one
     /// line each ([`crate::allowed::status_lines`]): what waits and the
     /// command that asks, or what was allowed and what the checks do not see
@@ -633,6 +638,14 @@ impl UnitReport {
             .map(|l| format!("its test program is out of date: {}", l.words()))
     }
 
+    /// [`Self::test_program_words`], or else why its strength could not be
+    /// measured: what a command that calls the program done still says of
+    /// the piece.
+    pub fn test_program_attention(&self) -> Option<String> {
+        self.test_program_words()
+            .or_else(|| self.test_program_unmeasured.clone())
+    }
+
     /// Records that truly disagree, which no re-check alone puts right: what
     /// they say, and what to do. `None` when they agree, and when only a
     /// re-check is due ([`UnitReport::only_a_recheck_is_due`]).
@@ -793,6 +806,10 @@ impl UnitReport {
         };
         let desc = match &self.test_program_leaning {
             Some(l) => format!("{desc} test-program=out-of-date({})", l.words()),
+            None => desc,
+        };
+        let desc = match &self.test_program_unmeasured {
+            Some(why) => format!("{desc} test-program=not-measured({why})"),
             None => desc,
         };
         let accepted = matches!(self.status.as_str(), "verified" | "merged");
@@ -1119,10 +1136,13 @@ fn compute(
     // Of the plan's C only: with the C changed since, the piece is out of
     // date first. A project that cannot be read says nothing here: the
     // verdict above already does.
-    let test_program_leaning = (source_fresh && !unit.holds_main())
+    let test_program = (source_fresh && !unit.holds_main())
         .then(|| crate::test_program::check_now(ctx, ledger, facts, lookup, unit).ok())
-        .flatten()
-        .and_then(|check| check.out_of_date);
+        .flatten();
+    let (test_program_leaning, test_program_unmeasured) = match test_program {
+        Some(check) => (check.out_of_date, check.unmeasured),
+        None => (None, None),
+    };
 
     let attempts = attempts::load_unit_attempts(ledger, &unit.id)?
         .into_iter()
@@ -1156,7 +1176,7 @@ fn compute(
         features: coverage,
         made_elsewhere,
         changed_callees,
-        part_out_of_date: crate::cut::part_out_of_date(ctx, lookup, unit),
+        part_out_of_date: crate::cut::part_out_of_date(ctx, facts, lookup, unit),
         holds_main: unit.holds_main(),
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
@@ -1164,6 +1184,7 @@ fn compute(
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
         test_program_before_signals: test_program_before_signals(ledger, facts, unit),
         test_program_leaning,
+        test_program_unmeasured,
         permissions: crate::allowed::status_lines(facts, unit, &recorded, |c| {
             crate::runtime_view::command_line(c, ctx.tool.as_deref())
         }),
@@ -1755,6 +1776,7 @@ mod tests {
             test_program_before_streams: false,
             test_program_before_signals: false,
             test_program_leaning: None,
+            test_program_unmeasured: None,
             permissions: Vec::new(),
         }
     }

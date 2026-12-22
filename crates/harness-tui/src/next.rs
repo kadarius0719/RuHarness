@@ -165,6 +165,16 @@ fn capital_first(text: &str) -> String {
     }
 }
 
+/// The act that starts on a part that is out of date: its way out's first
+/// command, or none where the person has to say which way.
+pub fn part_action(part: &harness_core::cut::PartOutOfDate) -> Option<Action> {
+    match (part.kept, part.scan_first) {
+        (true, _) => None,
+        (false, true) => Some(Action::Act(Act::Scan)),
+        (false, false) => Some(Action::Act(Act::Plan)),
+    }
+}
+
 /// The act that answers a cause, if a menu item does.
 pub fn cause_action(cause: &Cause) -> Option<Action> {
     match cause {
@@ -175,7 +185,7 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
         | Cause::ExportsChanged { .. }
         | Cause::MadeElsewhere { .. } => Some(Action::Act(Act::Verify)),
         Cause::SourceChanged => Some(Action::Act(Act::Plan)),
-        Cause::PartOutOfDate(part) => (!part.kept).then_some(Action::Act(Act::Plan)),
+        Cause::PartOutOfDate(part) => part_action(part),
         Cause::TestProgramCheck { measure: true, .. } => Some(Action::Act(Act::MeasureTestProgram)),
         Cause::ChangedOutside | Cause::NoEvidence | Cause::TestProgramCheck { .. } => None,
     }
@@ -400,6 +410,13 @@ impl App {
                 .owning_unit(sel)
                 .and_then(|u| self.attempt_advice(u, id)),
             Selection::File(path) | Selection::Function(path, _) => {
+                // A part of a cut file is the plan's to write again: the
+                // scan stops at one that is missing.
+                if let Some(u) = self.snapshot.units.iter().position(|u| {
+                    u.report.part_out_of_date.is_some() && u.unit.files.iter().any(|f| f == path)
+                }) {
+                    return Some(self.unit_advice(u).unwrap_or_else(|| idle("")));
+                }
                 match self.files.file(path).map(|f| &f.state) {
                     Some(FileState::Changed | FileState::New | FileState::Missing) => Some(advice(
                         "the scan does not reflect this file — Scan the project",

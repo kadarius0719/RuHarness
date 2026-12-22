@@ -1510,6 +1510,12 @@ impl App {
         let Some(since) = self.snapshot.since_scan() else {
             return Some("nothing is scanned".into());
         };
+        // The way out of a part that is out of date is the plan's, or names
+        // the scan itself.
+        let unit = self.snapshot.unit(id);
+        if let Some(part) = unit.and_then(|u| u.report.part_out_of_date.as_ref()) {
+            return Some(format!("{id}: {}", part.words()));
+        }
         let changed = since.total();
         if changed > 0 {
             return Some(format!(
@@ -1517,12 +1523,9 @@ impl App {
                 if changed == 1 { "" } else { "s" }
             ));
         }
-        let Some(u) = self.snapshot.unit(id) else {
+        let Some(u) = unit else {
             return Some(format!("{id} is no longer in the plan"));
         };
-        if let Some(part) = &u.report.part_out_of_date {
-            return Some(format!("{id}: {}", part.words()));
-        }
         if !u.report.source_fresh {
             return Some(format!("{id}'s C changed since the plan was made"));
         }

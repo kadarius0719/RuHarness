@@ -6113,6 +6113,17 @@ impl App {
                 Some(Action::Act(Act::Scan)),
             );
         };
+        // Before the scan: a scan stops at a part that is missing, and the
+        // part's own way out names the scan where it is needed.
+        if let Some((u, part)) = (self.snapshot.units.iter())
+            .filter(|u| u.report.status != "blocked")
+            .find_map(|u| Some((u, u.report.part_out_of_date.as_ref()?)))
+        {
+            return say(
+                format!("{}: {}", u.unit.id, part.words()),
+                crate::next::part_action(part),
+            );
+        }
         if since.total() > 0 {
             // A file the scan never saw is never called changed.
             let (n, what) = match (since.changed, since.new) {
@@ -6156,15 +6167,6 @@ impl App {
                 })
         {
             return say(b.next(&u.unit.id), None);
-        }
-        if let Some((u, part)) = (self.snapshot.units.iter())
-            .filter(|u| u.report.status != "blocked")
-            .find_map(|u| Some((u, u.report.part_out_of_date.as_ref()?)))
-        {
-            return say(
-                format!("{}: {}", u.unit.id, part.words()),
-                (!part.kept).then_some(Action::Act(Act::Plan)),
-            );
         }
         // A blocked unit's files left: refreshing the plan never makes it
         // fresh, so it is no next step.
