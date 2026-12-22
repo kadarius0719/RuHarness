@@ -1021,8 +1021,8 @@ fn why_not(ledger: &Ledger, id: &str, test_program: bool) -> String {
         }
         "red" => "the judge said no: its Rust does not behave like the C".into(),
         "truncated" => format!(
-            "the model's reply for {what} was cut short at the reply limit (the lines above \
-             say which setting to raise)"
+            "the model's reply for {what} was cut short (the lines above say what to do about \
+             it)"
         ),
         "format" => format!("the model's replies for {what} were not in the layout asked for"),
         "green" if !test_program => {

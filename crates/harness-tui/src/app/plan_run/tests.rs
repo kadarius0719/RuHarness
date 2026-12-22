@@ -4463,8 +4463,8 @@ fn a_bare_exit_gives_way_to_the_tries_outcome() {
     for (outcome, want) in [
         (
             "truncated",
-            "its Rust was not made: the model's answer was cut short at its length limit — the \
-             piece's card says what to raise",
+            "its Rust was not made: the model's answer was cut short — the piece's card says \
+             what to do",
         ),
         (
             "format",
@@ -5491,15 +5491,15 @@ fn only_a_run_that_finished_the_program_goes_on() {
     assert!(last(&a).contains("three pieces in a row"), "{}", last(&a));
 }
 
-/// A try cut short at its length limit: the run's reason says so in plain
-/// words, and that the piece's card says what to raise.
+/// A try cut short: the run's reason says so in plain words, and that the
+/// piece's card says what to do.
 #[test]
-fn a_try_cut_short_says_the_card_has_what_to_raise() {
+fn a_try_cut_short_says_the_card_has_what_to_do() {
     assert_eq!(
         outcome_reason("its Rust", "truncated").as_deref(),
         Some(
-            "its Rust was not made: the model's answer was cut short at its length limit — the \
-             piece's card says what to raise"
+            "its Rust was not made: the model's answer was cut short — the piece's card says \
+             what to do"
         )
     );
 }

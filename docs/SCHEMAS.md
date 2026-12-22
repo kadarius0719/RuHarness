@@ -58,6 +58,17 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   the request's key: name who answers with `--model` on the run that writes the request,
   never after (a later `--model` writes a new request).
 
+  **There is no reply limit here** (2026-12-22). `max_tokens` in the request is what a direct
+  call would be given; nothing stops a handed-off answer at that number, and the awaiting line
+  says so ("the harness sets no limit on the reply's length here: `max_tokens` in the request is
+  what a direct call would be given"). A count written into `output_tokens` is recorded nowhere
+  and never makes the answer cut short, however large. What still ends such a try as cut short:
+  a `stop_reason` that says so, and text that stops inside a code block. Whether a limit is real
+  is asked in one place, `harness_core::config::reply_limit_is_real`: for every provider the
+  harness calls itself, never for `external`, `human` and `replay`. (A file is read up to 16 MiB;
+  `--answer` and the chat file at most 512 KiB.) A try that an earlier harness ended as
+  `truncated` for its count replays as it was recorded.
+
 ## facts.jsonl (committed, canonical; scanner-output-only)
 
 Written only by `harness scan` (full regeneration, byte-identical on no-op).
@@ -1616,7 +1627,8 @@ wins). Under `external` the whole reply is the `text` of the hand-off envelope (
 rules). `<blocked>reason</blocked>` instead of code = outcome `blocked`; `migrate` and
 `gen-driver` then print the reason in full (`harness_core::status::attempt_blocked_reason`,
 at most 1,200 characters) and one line on what to do next (2026-12-19). Truncation
-(stop kind MaxTokens, `output_tokens >= max_tokens - 8`, or EOF inside a block) →
+(stop kind MaxTokens; `output_tokens >= max_tokens - 8`, where the reply limit was real: never
+under `external`, see "The hand-off envelope"; or EOF inside a block) →
 nothing is written, outcome `truncated`. Leading `<think>…</think>` spans are
 stripped.
 
@@ -3148,7 +3160,12 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   the run goes on. Request bytes are unchanged. After a `truncated` outcome (not on
   `replay`) `harness migrate` and `harness gen-driver` print one more `message` line,
   "<command>: the model's answer was cut short at the reply limit of L tokens (max_tokens):
-  set max_tokens = 2L (at most 65 536) under [llm] … in <harness.toml> and run again".
+  set max_tokens = 2L (at most 65 536) under [llm] … in <harness.toml> and run again, or answer
+  through the hand-off …". *Since 2026-12-22*, for an answer that came through `external`, which
+  has no such limit: "<command>: the model's answer was cut short: it stops before its end, or
+  whoever wrote it says so. No reply limit cut it: a handed-off answer has none. The same
+  question keeps the answer it has; to ask anew, set max_tokens to another number (2L, say)
+  under [llm] … in <harness.toml> and run again" (the number is part of the request's key).
 - *Since 2026-12-01:* attempt record: additive, optional **`note_by`** — closed set
   `speed`: the steer note was written by the harness from the Speed measurement
   (`--steer-speed`). Omitted otherwise (older and other records byte-identical); not an input
@@ -4884,7 +4901,8 @@ Under `external`, each reply below is written as the `text` of the hand-off enve
   answer again"; `replay`: "record a live run". The awaiting line says how to answer: "project
   ask: external provider mode — write each response beside its request under
   migration/map/traces as {"text": <the reply>, "input_tokens": 0, "output_tokens": 0,
-  "stop_reason": "end_turn"}, then re-run (the answer is recorded as `<model>`'s; if another
+  "stop_reason": "end_turn"} (the harness sets no limit on the reply's length here: …), then
+  re-run (the answer is recorded as `<model>`'s; if another
   model or a person answers, first run it with --model naming who answers: that writes the
   request to answer): <the resume command>" — the model is part of the request's key, so a
   request written under one model is not answered under another. The traces (`<key>.request.json`,

@@ -1243,30 +1243,30 @@ fn unit(app: &App, id: &str) -> Explained {
         card.push(format!("The model's reason: {reason}"));
     }
     // Its newest try at its Rust (or, before any, at its test program) was
-    // cut short at its length limit: what to raise, and where.
+    // cut short: what to do, and where.
     let cut = match u.tries_newest_first().first() {
-        Some(a) if a.record.outcome == "truncated" => Some((a.record.id.clone(), false)),
+        Some(a) if a.record.outcome == "truncated" => Some((a.record.clone(), false)),
         Some(_) => None,
         None => {
             harness_core::status::newest_driver_attempt(&app.snapshot.ledger(), &u.driver_attempts)
                 .filter(|d| d.outcome == "truncated")
-                .map(|d| (d.id.clone(), true))
+                .map(|d| (d.clone(), true))
         }
     };
     if let Some((a, driver)) = cut {
         // The command line's own sentence when it was kept (it says the
-        // same, and what to raise); else the words, then where to raise.
-        match app.cut_short.get(&a) {
+        // same, and what to do); else the words, then what to do.
+        match app.cut_short.get(&a.id) {
             Some(said) => card.push(format!(
                 "Its last try ({}): {}{}",
-                short_id(&a),
+                short_id(&a.id),
                 said[..1].to_lowercase(),
                 &said[1..]
             )),
             None => {
                 card.push(format!(
                     "Its last try ({}): {}.",
-                    short_id(&a),
+                    short_id(&a.id),
                     crate::app::CUT_SHORT_WORDS
                 ));
                 card.push(app.cut_short_card(&a, driver));
@@ -1674,11 +1674,10 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
         "Asked from the cockpit or the command line.".into()
     });
     let outcome_line = outcome.to_string();
-    // Cut short at its length limit: the command line's own sentence,
-    // which says it and what to raise, when it was kept; else the outcome,
-    // then where the setting is.
+    // Cut short: the command line's own sentence, which says it and what to
+    // do, when it was kept; else the outcome, then where the setting is.
     if at.record.outcome == "truncated" && app.cut_short.contains_key(a) {
-        card.push(app.cut_short_card(a, false));
+        card.push(app.cut_short_card(&at.record, false));
     } else {
         card.push(format!(
             "{}{}.",
@@ -1686,7 +1685,7 @@ fn attempt(app: &App, unit_id: &str, a: &str) -> Explained {
             &outcome_line[1..]
         ));
         if at.record.outcome == "truncated" {
-            card.push(app.cut_short_card(a, false));
+            card.push(app.cut_short_card(&at.record, false));
         }
     }
     if let Some(t) = tag_clause {

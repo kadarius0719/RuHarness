@@ -483,14 +483,14 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     for line in crate::blocked_lines(&ctx, &ledger, record, &unit_id, true) {
         out(line);
     }
-    // A reply cut at the limit: where to raise it (never on a replay,
+    // A reply cut short: what to do about it (never on a replay,
     // which only re-judges what was recorded).
     if record.outcome == "truncated" && resolved.kind != "replay" {
         out(crate::reply_size::cut_short_line(
             "gen-driver",
             max_tokens,
             &crate::reply_size::setting(&ctx, "driver", stage),
-            resolved.live,
+            &record.provider_kind,
         ));
     }
     if let Some(drifted) = &outcome.drifted {

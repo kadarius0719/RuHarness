@@ -1040,14 +1040,14 @@ impl App {
                 Some(Action::Act(Act::Accept)),
             ),
             "in-progress" => self.waiting_advice(unit),
-            // Cut short at its length limit: its card says what to raise;
+            // Cut short: its card says what to do;
             // then the same request again (a hand-off's try, which Retry
             // never runs again, with a note).
             "truncated" if !a.is_human() => {
                 if crate::app::blind(r) {
                     advice(
                         format!(
-                            "{} — its card (i) says what to raise; then Modify it with a note",
+                            "{} — its card (i) says what to do; then Modify it with a note",
                             crate::app::CUT_SHORT_WORDS
                         ),
                         Some(Action::Modify),
@@ -1055,7 +1055,7 @@ impl App {
                 } else {
                     advice(
                         format!(
-                            "{} — its card (i) says what to raise; then Retry it",
+                            "{} — its card (i) says what to do; then Retry it",
                             crate::app::CUT_SHORT_WORDS
                         ),
                         Some(Action::Act(Act::Retry)),

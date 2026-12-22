@@ -219,8 +219,9 @@ fn full_pipeline_on_zopfli() {
     // The awaiting line names the envelope the reply is written in.
     assert!(
         r.stderr.contains(&format!(
-            "as the envelope {ENVELOPE} (the model's reply as its \"text\"), then re-run: \
-             harness observe --target="
+            "as the envelope {ENVELOPE} (the model's reply as its \"text\"; the harness sets no \
+             limit on the reply's length here: `max_tokens` in the request is what a direct call \
+             would be given), then re-run: harness observe --target="
         )),
         "{}",
         r.stderr

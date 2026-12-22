@@ -1977,7 +1977,19 @@ impl Run<'_> {
                 }
             };
 
-            let reported = (response.output_tokens > 0).then_some(response.output_tokens);
+            // A count the answer reports says that it was cut short only
+            // where something would have cut it: a whole answer handed off
+            // by someone who honestly counted 16,380 tokens is whole. A
+            // recorded turn an earlier harness read as cut short for its
+            // count (before 2026-12-22) stays what it was: such a try ended
+            // there with no Rust, so believing its record gives nothing away.
+            let recorded_cut_short = self
+                .verifying
+                .and_then(|recorded| recorded.turns.get(index))
+                .is_some_and(|turn| turn.result == "truncated");
+            let counts = recorded_cut_short
+                || harness_core::config::reply_limit_is_real(&record.provider_kind);
+            let reported = (counts && response.output_tokens > 0).then_some(response.output_tokens);
             let parsed = emission::parse_spec(
                 &response.text,
                 response.stop(),

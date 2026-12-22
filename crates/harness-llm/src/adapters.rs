@@ -527,6 +527,13 @@ impl TraceAdapter {
 pub const ENVELOPE: &str =
     r#"{"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"}"#;
 
+/// What the awaiting lines say of a hand-off's length, beside the
+/// [`ENVELOPE`]: the request file carries `max_tokens`, and whoever answers
+/// must not take it for a limit of theirs
+/// ([`harness_core::config::reply_limit_is_real`]).
+pub const NO_LIMIT_HERE: &str = "the harness sets no limit on the reply's length here: \
+     `max_tokens` in the request is what a direct call would be given";
+
 /// Read a response file's bytes as the [`ENVELOPE`]. A file that is not
 /// the envelope (a bare reply, a missing field, not JSON) is refused with
 /// one sentence saying what to write, and what the file held instead: what

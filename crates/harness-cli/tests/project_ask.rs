@@ -259,7 +259,9 @@ fn ask_is_refused_while_the_configuration_is_a_guess_unless_allowed() {
     assert!(
         run.stderr.contains(
             "as {\"text\": <the reply>, \"input_tokens\": 0, \"output_tokens\": 0, \
-             \"stop_reason\": \"end_turn\"}, then re-run (the answer is recorded as \
+             \"stop_reason\": \"end_turn\"} (the harness sets no limit on the reply's length \
+             here: `max_tokens` in the request is what a direct call would be given), then \
+             re-run (the answer is recorded as \
              `claude-sonnet-5`'s; if another model or a person answers, first run it with \
              --model naming who answers: that writes the request to answer)"
         ),

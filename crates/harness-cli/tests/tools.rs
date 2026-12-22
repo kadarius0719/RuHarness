@@ -559,8 +559,9 @@ fn gen_driver_names_the_envelope_and_says_while_it_checks() {
     assert!(
         r.stderr.contains(&format!(
             "as the envelope {{\"text\": <the reply>, \"input_tokens\": 0, \"output_tokens\": \
-             0, \"stop_reason\": \"end_turn\"}} (the model's reply as its \"text\"), then \
-             re-run: harness gen-driver {unit} --target="
+             0, \"stop_reason\": \"end_turn\"}} (the model's reply as its \"text\"; the harness \
+             sets no limit on the reply's length here: `max_tokens` in the request is what a \
+             direct call would be given), then re-run: harness gen-driver {unit} --target="
         )) && r.stderr.contains(
             "(the answer is recorded as `claude-sonnet-5`'s; if another model or a person \
              answers, first run it with --model naming who answers: that writes the request \

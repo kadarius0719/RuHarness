@@ -32,7 +32,7 @@
 
 use crate::adapters::TraceAdapter;
 use crate::providers::{checked_complete, ResolvedProvider};
-use harness_core::config::TargetContext;
+use harness_core::config::{reply_limit_is_real, TargetContext};
 use harness_core::error::Error;
 use harness_core::facts::Facts;
 use harness_core::observer::{Finding, FindingsFile, TriageFile, TriageVerdict, VerdictRecord};
@@ -555,7 +555,7 @@ fn validate_response(
 /// so the guarantee the Anthropic adapter used to give — only a normally
 /// finished turn is a usable triage reply — is enforced here, with the same
 /// messages: truncation ([`StopKind::MaxTokens`]) tells the user to raise
-/// the budget; anything else that is not [`StopKind::EndTurn`] (refusal,
+/// the budget where one is real, and to answer again where none is; anything else that is not [`StopKind::EndTurn`] (refusal,
 /// unknown) names the raw stop reason. Such a reply is a hard error: it is
 /// never validated, retried, or recorded.
 fn check_stop(adapter: &dyn ProviderAdapter, response: &CompletionResponse) -> Result<(), Error> {
@@ -563,8 +563,14 @@ fn check_stop(adapter: &dyn ProviderAdapter, response: &CompletionResponse) -> R
     let raw = &response.stop_reason;
     match response.stop() {
         StopKind::EndTurn => Ok(()),
-        StopKind::MaxTokens => Err(Error::Invariant(format!(
+        StopKind::MaxTokens if reply_limit_is_real(name) => Err(Error::Invariant(format!(
             "{name}: response truncated (stop_reason `{raw}`) — raise [llm] max_tokens"
+        ))),
+        // Nothing stopped a handed-off answer at the limit: no setting helps.
+        StopKind::MaxTokens => Err(Error::Invariant(format!(
+            "{name}: the response file says the reply was cut short (stop_reason `{raw}`); no \
+             limit cut it here — delete the file, then answer again with the whole reply and \
+             stop_reason \"end_turn\""
         ))),
         StopKind::Refusal | StopKind::Other => Err(Error::Invariant(format!(
             "{name}: model did not complete normally (stop_reason `{raw}`)"
@@ -1330,7 +1336,9 @@ files = ["src/unit.c"]
         .to_string();
         assert_eq!(
             err,
-            "external: response truncated (stop_reason `max_tokens`) — raise [llm] max_tokens"
+            "external: the response file says the reply was cut short (stop_reason \
+             `max_tokens`); no limit cut it here — delete the file, then answer again with the \
+             whole reply and stop_reason \"end_turn\""
         );
     }
 

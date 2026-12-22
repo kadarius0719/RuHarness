@@ -14,7 +14,7 @@ The **key** (question's eight-character name), such as `aaa26e46`, is computed f
 
 ## The envelope
 
-An answer is not plain text. The reply must sit in a small **envelope** (the answer's wrapper): `{"text": …, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"}`. The reply goes in `"text"`; the other three fields are bookkeeping a paid service fills in, and for an answer written by hand they are `0`, `0` and `"end_turn"`. A bare answer is refused with "the response file must hold the envelope …". The harness's own waiting message spells the envelope out, and one line writes it for a reply saved in a file: `jq -Rs '{text: ., input_tokens: 0, output_tokens: 0, stop_reason: "end_turn"}' ~/lzg-practice/handoff/1.answer.txt > "$RESP"`, where `RESP` holds the answer file's name. The reply itself must follow the layout the question asks for: each file's name, its code between lines of three backticks, and the end line `RUHARNESS_END_OF_OUTPUT`.
+An answer is not plain text. The reply must sit in a small **envelope** (the answer's wrapper): `{"text": …, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"}`. The reply goes in `"text"`; the other three fields are bookkeeping a paid service fills in, and for an answer written by hand they are `0`, `0` and `"end_turn"`. A bare answer is refused with "the response file must hold the envelope …". The harness's own waiting message spells the envelope out, and one line writes it for a reply saved in a file: `jq -Rs '{text: ., input_tokens: 0, output_tokens: 0, stop_reason: "end_turn"}' ~/lzg-practice/handoff/1.answer.txt > "$RESP"`, where `RESP` holds the answer file's name. The reply may be as long as it needs to be: the harness sets no limit on its length here. The question file holds a number, `max_tokens`; that is what a model called directly would be given, and it stops nobody who writes the answer by hand or through an agent. Whatever you put in `"output_tokens"`, a whole answer is taken as whole. Only an answer that says it was cut (`"stop_reason": "max_tokens"`), or that stops inside its code, is not. The reply itself must follow the layout the question asks for: each file's name, its code between lines of three backticks, and the end line `RUHARNESS_END_OF_OUTPUT`.
 
 ## Naming who answers
 
@@ -75,7 +75,7 @@ context_tokens = 32768
 
 Then add `--provider ollama-anthropic --model <model>`. `kind` is how the server is spoken to: `anthropic`, or `openai-compat` for servers that speak OpenAI's way (`providers.example.toml` shows one). `context_tokens`, how much text the model can read at once, may be left out. A server that wants a key gets `api_key_env = "MY_KEY"`: the name of the variable that holds the key, never the key itself. The names `external`, `replay` and `anthropic` are taken.
 
-**Large pieces need a larger reply limit.** A model's reply is counted in **tokens** (small pieces of words). RuHarness asks for at most 8,192 tokens per reply. The largest pieces of a real project needed over 20,000. A reply cut at the limit is not a whole answer. Raise it in the project's `harness.toml` (for a mapped project, the tool's: `migration/tools/<id>/harness.toml`):
+**Large pieces need a larger reply limit.** This is about a model the harness calls itself, with a key or through a providers file; the hand-off and the chat have no such limit. A model's reply is counted in **tokens** (small pieces of words). The harness tells the model how many it may write: 16,384 for a program accepted from the project map, 8,192 where `harness.toml` names no number. The largest pieces of a real project needed over 20,000. A reply cut at the limit is not a whole answer. Raise it in the project's `harness.toml` (for a mapped project, the tool's: `migration/tools/<id>/harness.toml`):
 
 ```toml
 [llm]
@@ -84,7 +84,7 @@ max_tokens = 32768
 
 `[llm.migrate]` and `[llm.driver]` take their own `max_tokens`, for translations and for test programs. The harness refuses more than 65,536.
 
-Before a translation is sent, `harness migrate` guesses the size of the piece's Rust from its C: when it cannot fit the limit, nothing is sent and it tells you the setting and a value that would fit; when it may not fit, it says so in one line and goes on. When a reply is cut short anyway, the line that says so names the setting and a value to try (twice the limit).
+Before a translation is sent, `harness migrate` guesses the size of the piece's Rust from its C: when it cannot fit the limit, nothing is sent and it tells you the setting and a value that would fit; when it may not fit, it says so in one line and goes on. When a reply is cut short anyway, the line that says so names the setting and a value to try (twice the limit). For a handed-off answer that stopped early, the line says that no limit did it, and how to ask the question anew.
 
 **Where do you stand?** Run `harness doctor`. Its line `who writes the Rust` lists every way it found: the chat, the key (never its value) and the providers file with its profiles. It contacts nothing.
 

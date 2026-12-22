@@ -5326,16 +5326,84 @@ int add(int a, int b) { return a + b; }\n";
         assert!(oracle.calls.borrow().is_empty());
     }
 
+    /// A count near the limit says a reply was cut short where something
+    /// would have cut it, whether it was asked live or is read back.
     #[test]
     fn reported_output_tokens_near_the_cap_are_truncated_even_in_replayed_traces() {
         let fx = fixture("token-cap");
         let mut response = good().unwrap();
         response.output_tokens = 4090; // max_tokens is 4096
-        let (provider, _) = scripted("external", false, vec![Ok(response)]);
+        let (provider, _) = scripted("anthropic", false, vec![Ok(response)]);
         let outcome = run_with(&fx, &provider, &oracle(vec![]), 3, &[]).unwrap();
         assert_eq!(outcome.record.outcome, "truncated");
         // …while the journaled usage of a non-live provider stays unknown.
         assert_eq!(outcome.record.turns[0].output_tokens, None);
+    }
+
+    /// Nothing cuts a handed-off answer at the request's `max_tokens`: one
+    /// whose writer counted as many tokens, or more, is judged like any
+    /// other, now and when it is replayed. One that says itself that it was
+    /// cut, or stops inside its code, is still no answer.
+    #[test]
+    fn a_handed_off_answer_is_never_cut_short_by_its_count() {
+        for (tag, tokens) in [("near", 4090), ("over", 20_000)] {
+            let fx = fixture(&format!("handed-off-count-{tag}"));
+            let mut response = good().unwrap();
+            response.output_tokens = tokens;
+            let (provider, seen) = scripted("external", false, vec![Ok(response.clone())]);
+            let outcome = run_with(&fx, &provider, &oracle(vec![green()]), 0, &[]).unwrap();
+            assert_eq!(outcome.record.outcome, "green");
+            TraceAdapter::record(&fx.traces, &seen.borrow()[0], &response).unwrap();
+            let (replay, _) = scripted("replay", false, vec![]);
+            let id = Some(outcome.record.id.as_str());
+            let again = run_opts(&fx, &replay, &oracle(vec![green()]), 0, &[], false, id).unwrap();
+            assert_eq!(again.drifted, Some(vec![]));
+        }
+        let whole = emit(LOGIC, FFI);
+        for (tag, text, stop) in [
+            ("says-so", whole.as_str(), "max_tokens"),
+            ("open-block", &whole[..whole.len() - 40], "end_turn"),
+        ] {
+            let fx = fixture(&format!("handed-off-cut-{tag}"));
+            let response = CompletionResponse {
+                text: text.to_string(),
+                input_tokens: 0,
+                output_tokens: 0,
+                stop_reason: stop.into(),
+            };
+            let (provider, _) = scripted("external", false, vec![Ok(response)]);
+            let outcome = run_with(&fx, &provider, &oracle(vec![]), 0, &[]).unwrap();
+            assert_eq!(outcome.record.outcome, "truncated", "{tag}");
+        }
+    }
+
+    /// A hand-off an earlier harness read as cut short for its count alone
+    /// is judged again exactly as it was recorded, though today it would be
+    /// taken for the whole answer it is.
+    #[test]
+    fn a_hand_off_recorded_as_cut_short_for_its_count_replays_as_it_was() {
+        let fx = fixture("handed-off-count-recorded");
+        let mut response = good().unwrap();
+        response.output_tokens = 4090;
+        response.stop_reason = "max_tokens".into();
+        let (provider, seen) = scripted("external", false, vec![Ok(response.clone())]);
+        let outcome = run_with(&fx, &provider, &oracle(vec![]), 0, &[]).unwrap();
+        assert_eq!(outcome.record.outcome, "truncated");
+        // What that harness had: the count was the only sign.
+        response.stop_reason = "end_turn".into();
+        TraceAdapter::record(&fx.traces, &seen.borrow()[0], &response).unwrap();
+        let (replay, _) = scripted("replay", false, vec![]);
+        let id = Some(outcome.record.id.as_str());
+        let again = run_opts(&fx, &replay, &oracle(vec![]), 0, &[], false, id).unwrap();
+        assert_eq!(again.record.outcome, "truncated");
+        assert_eq!(again.drifted, Some(vec![]));
+        // The record alone never makes a whole answer cut short: without the
+        // count it is judged, and the record is contradicted.
+        response.output_tokens = 0;
+        TraceAdapter::record(&fx.traces, &seen.borrow()[0], &response).unwrap();
+        let refused =
+            run_opts(&fx, &replay, &oracle(vec![green()]), 0, &[], false, id).unwrap_err();
+        assert!(matches!(refused, Error::Diverged { .. }), "{refused:?}");
     }
 
     #[test]

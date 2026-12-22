@@ -325,7 +325,7 @@ fn outcome_reason(step: &str, outcome: &str) -> Option<String> {
         "red" => format!("{step} did not pass the checks"),
         "blocked" => format!("{step} was not made: the model answered that it cannot make it"),
         "truncated" => {
-            format!("{step} was not made: {CUT_SHORT_WORDS} — the piece's card says what to raise")
+            format!("{step} was not made: {CUT_SHORT_WORDS} — the piece's card says what to do")
         }
         "format" => {
             format!("{step} was not made: the model's answers were not in the form asked for")

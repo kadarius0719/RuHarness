@@ -1698,9 +1698,10 @@ pub(crate) fn handoff_line(
     };
     format!(
         "{cmd}: external provider mode — write the reply beside its request under {} as the \
-         envelope {} (the model's reply as its \"text\"), then re-run: {resume}{who}",
+         envelope {} (the model's reply as its \"text\"; {}), then re-run: {resume}{who}",
         traces.display(),
-        harness_llm::adapters::ENVELOPE
+        harness_llm::adapters::ENVELOPE,
+        harness_llm::adapters::NO_LIMIT_HERE
     )
 }
 
@@ -3962,14 +3963,14 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         for line in blocked_lines(&ctx, &ledger, record, &unit_id, false) {
             out(line);
         }
-        // A reply cut at the limit: where to raise it (never on a replay,
+        // A reply cut short: what to do about it (never on a replay,
         // which only re-judges what was recorded).
         if record.outcome == "truncated" && resolved.kind != "replay" {
             out(reply_size::cut_short_line(
                 "migrate",
                 max_tokens,
                 &reply_size::setting(&ctx, "migrate", stage),
-                resolved.live,
+                &record.provider_kind,
             ));
         }
         if let Some(drifted) = &outcome.drifted {

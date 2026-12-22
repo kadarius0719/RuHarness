@@ -1,6 +1,6 @@
 //! Ways out: every Next line has a step Space can do (a difference with
 //! nothing to compare, a test program's hand-off, a try that has not
-//! finished), an answer cut short says what to raise, and the card's
+//! finished), an answer cut short says what to do, and the card's
 //! terminal command carries the cockpit's own provider. Each drawn at 80
 //! columns; `RUHARNESS_SHOW_DRAWINGS=1` prints them.
 
@@ -348,7 +348,7 @@ fn a_test_programs_hand_off_here_is_asked_again_with_space() {
 /// A model's answer cut short at its reply limit: the command line's
 /// sentence (the setting, the file, a value to try) is kept for its try
 /// when it ends here; the bottom line says it in plain words and that
-/// the card says what to raise; the try's card and the piece's card say
+/// the card says what to do; the try's card and the piece's card say
 /// the sentence; the try's Next line offers Retry.
 #[test]
 fn an_answer_cut_short_says_what_to_raise_on_the_card() {
@@ -386,7 +386,7 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
     record.store(&dir).unwrap();
     // The command that made it, as the cockpit reads it.
     let said = format!(
-        "migrate: {} 8,192 tokens (max_tokens): set max_tokens = 16384 under [llm] (or \
+        "migrate: {} at the reply limit of 8,192 tokens (max_tokens): set max_tokens = 16384 under [llm] (or \
          [llm.migrate], for this stage alone) in harness.toml and run again, or answer \
          through the hand-off (--provider external), which has no such limit",
         harness_core::config::REPLY_CUT_SHORT
@@ -422,8 +422,8 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
     let last = app.last.clone().unwrap_or_default();
     assert!(
         last.starts_with(
-            "Retry a-0000 — the model's answer was cut short at its length limit; the piece's \
-             card (i) says what to raise ("
+            "Retry a-0000 — the model's answer was cut short; the piece's card (i) says what to \
+             do ("
         ),
         "{last}"
     );
@@ -444,8 +444,7 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
     let next = app.advice(&at).unwrap();
     assert_eq!(
         next.text,
-        "the model's answer was cut short at its length limit — its card (i) says what to \
-         raise; then Retry it"
+        "the model's answer was cut short — its card (i) says what to do; then Retry it"
     );
     assert_eq!(next.action, Some(crate::menu::Action::Act(Act::Retry)));
     let card = crate::explain::explain(&app, &at).card;
@@ -485,8 +484,38 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
         "{card:#?}"
     );
     assert_eq!(
-        app.cut_short_card(id, false),
+        app.cut_short_card(&record, false),
         "Its length limit is the setting max_tokens under [llm] (or [llm.migrate], for this \
          stage alone) in harness.toml: raise it, then ask again."
     );
+    // The same of an answer the chat or a person wrote: no limit was real,
+    // so none is to be raised; the card says how to ask anew.
+    let handed_off = harness_core::attempts::AttemptRecord {
+        provider: "external".into(),
+        provider_kind: "external".into(),
+        ..record
+    };
+    handed_off.store(&dir).unwrap();
+    assert!(app.reload(true));
+    let anew = "No length limit cut it: it stopped before its end by itself. The same question \
+                keeps the answer it has; to ask anew, set max_tokens to another number under \
+                [llm] (or [llm.migrate], for this stage alone) in harness.toml, then ask again.";
+    for selected in [&at, &unit] {
+        let card = crate::explain::explain(&app, selected).card;
+        assert!(card.iter().any(|line| line == anew), "{card:#?}");
+        assert!(
+            !card.iter().any(|line| line.contains("raise it")),
+            "{card:#?}"
+        );
+    }
+    app.select(at.clone());
+    crate::app::tests::key(&mut app, 'i');
+    let screen = text(&render(&mut app, 80, 30));
+    show(
+        "a handed-off answer cut short: its card, 80 columns",
+        &screen,
+    );
+    let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("No length limit cut it"), "{screen}");
+    assert!(words.contains("then ask again."), "{screen}");
 }

@@ -2460,8 +2460,8 @@ impl App {
                 {
                     run.plan_changes += 1;
                 }
-                // A model's answer cut short at its reply limit: the
-                // sentence that says what to raise, kept for its try.
+                // A model's answer cut short: the sentence that says what
+                // to do, kept for its try.
                 if let Some((_, rest)) = text
                     .split_once(": ")
                     .filter(|(_, rest)| rest.starts_with(harness_core::config::REPLY_CUT_SHORT))
@@ -3008,10 +3008,10 @@ impl App {
             if let Some(w) = &waiting {
                 self.last = Some(format!("{} — {w}", run.narrator.label));
             } else if run.cut_short.is_some() && signal.is_none() {
-                // A model's answer cut short at its reply limit: said in
-                // plain words; what to raise is on the card.
+                // A model's answer cut short: said in plain words; what to
+                // do is on the card.
                 self.last = Some(format!(
-                    "{} — {CUT_SHORT_WORDS}; the piece's card (i) says what to raise ({})",
+                    "{} — {CUT_SHORT_WORDS}; the piece's card (i) says what to do ({})",
                     run.narrator.label,
                     crate::narrate::elapsed_words(run.started.elapsed())
                 ));
@@ -8706,29 +8706,42 @@ pub fn short_file(path: &std::path::Path) -> String {
     format!("…/{}", parts[parts.len() - 3..].join("/"))
 }
 
-/// What a try whose model's answer was cut short at its reply limit says,
-/// in plain words, where a line names it (its row's gloss, the bottom line,
-/// a plan run's reason); its card says what to raise
-/// ([`App::cut_short_card`]).
-pub const CUT_SHORT_WORDS: &str = "the model's answer was cut short at its length limit";
+/// What a try whose model's answer was cut short says, in plain words, where
+/// a line names it (its row's gloss, the bottom line, a plan run's reason);
+/// its card says what to do ([`App::cut_short_card`]). No limit is named:
+/// an answer the chat or a person wrote has none.
+pub const CUT_SHORT_WORDS: &str = "the model's answer was cut short";
 
 impl App {
-    /// The card's line of try `attempt` whose model's answer was cut short
-    /// at its reply limit: the command line's own sentence when this
-    /// session kept it (the setting, the file and a value to try), else
-    /// where that setting is (`driver`: a test program's try).
-    pub fn cut_short_card(&self, attempt: &str, driver: bool) -> String {
-        if let Some(said) = self.cut_short.get(attempt) {
+    /// The card's line of `attempt`, whose model's answer was cut short:
+    /// the command line's own sentence when this session kept it (what to do
+    /// and where), else where the setting is (`driver`: a test program's
+    /// try). Where no limit was real, the setting only makes the question
+    /// another one ([`harness_core::config::reply_limit_is_real`]).
+    pub fn cut_short_card(
+        &self,
+        attempt: &harness_core::attempts::AttemptRecord,
+        driver: bool,
+    ) -> String {
+        if let Some(said) = self.cut_short.get(&attempt.id) {
             return said.clone();
         }
         let file = self.config.config_file();
         let file = file.strip_prefix(&self.config.target).unwrap_or(&file);
-        format!(
-            "Its length limit is the setting max_tokens under [llm] (or [llm.{}], for this stage \
-             alone) in {}: raise it, then ask again.",
+        let place = format!(
+            "under [llm] (or [llm.{}], for this stage alone) in {}",
             if driver { "driver" } else { "migrate" },
             file.display()
-        )
+        );
+        if harness_core::config::reply_limit_is_real(&attempt.provider_kind) {
+            format!("Its length limit is the setting max_tokens {place}: raise it, then ask again.")
+        } else {
+            format!(
+                "No length limit cut it: it stopped before its end by itself. The same question \
+                 keeps the answer it has; to ask anew, set max_tokens to another number {place}, \
+                 then ask again."
+            )
+        }
     }
 }
 

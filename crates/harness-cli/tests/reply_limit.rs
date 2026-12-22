@@ -2,7 +2,8 @@
 //! temp copy of the vendored zopfli target: a first translation whose Rust
 //! cannot fit a direct model connection's limit is refused before anything
 //! is sent or recorded, one that may not fit is warned of, the hand-off is
-//! never checked, and a reply cut short names the setting to raise.
+//! never checked, no count an answer reports makes a handed-off one cut
+//! short, and one that says it was cut short is told no limit did it.
 //!
 //! The direct connection is the built-in `anthropic` with no key in the
 //! environment: any request would fail at its missing key, so a refusal in
@@ -218,18 +219,47 @@ fn a_first_translation_too_large_for_the_reply_limit() {
         r.stderr
     );
 
-    // ---- a reply cut short: the line names the setting and a value.
-    let request = pending_request(&traces).expect("a request was posed");
-    let response = PathBuf::from(
-        request
-            .to_string_lossy()
-            .replace(".request.json", ".response.json"),
+    // ---- a whole answer whose writer honestly counted more tokens than the
+    // request's limit is whole: it is judged (here refused for what it holds,
+    // before anything is built), never thrown away as cut short.
+    let answer = |text: &str, output_tokens: u32, stop: &str| {
+        let request = pending_request(&traces).expect("a request was posed");
+        let response = PathBuf::from(
+            request
+                .to_string_lossy()
+                .replace(".request.json", ".response.json"),
+        );
+        assert!(!response.exists(), "a new question was posed");
+        let body = serde_json::json!({
+            "text": text, "input_tokens": 0, "output_tokens": output_tokens, "stop_reason": stop
+        });
+        std::fs::write(response, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+        std::fs::remove_file(request).unwrap();
+    };
+    let whole = "src/logic.rs\n```rust\n// unsafe is not for this file\n```\n\
+                 src/ffi.rs\n```rust\n// nothing yet\n```\nRUHARNESS_END_OF_OUTPUT\n";
+    answer(whole, 5000, "end_turn");
+    let r = migrate("external");
+    let turns: Vec<String> = events(&r)
+        .iter()
+        .filter(|e| e["k"] == "turn-end")
+        .filter_map(|e| e["result"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(turns, ["check"], "{}\n{}", r.stdout, r.stderr);
+    assert!(!r.stdout.contains("cut short"), "{}", r.stdout);
+    // The awaiting line says that the number in the request is no limit.
+    assert!(
+        r.stderr.contains(
+            "the harness sets no limit on the reply's length here: `max_tokens` in the request \
+             is what a direct call would be given"
+        ),
+        "{}",
+        r.stderr
     );
-    let body = serde_json::json!({
-        "text": "src/logic.rs\n```rust\npub fn half(",
-        "input_tokens": 0, "output_tokens": 0, "stop_reason": "max_tokens"
-    });
-    std::fs::write(response, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+
+    // ---- a reply that says it was cut short: no limit is named, and the
+    // way out works: another number makes it another question.
+    answer("src/logic.rs\n```rust\npub fn half(", 0, "max_tokens");
     let r = migrate("external");
     assert_eq!(
         r.code,
@@ -245,11 +275,21 @@ fn a_first_translation_too_large_for_the_reply_limit() {
     assert_eq!(attempt["outcome"], "truncated");
     assert!(
         messages(&r).iter().any(|m| m
-            == "migrate: the model's answer was cut short at the reply limit of 1,000 tokens \
-             (max_tokens): set max_tokens = 2000 under [llm] (or [llm.migrate], for this stage \
-             alone) in harness.toml and run again"),
+            == "migrate: the model's answer was cut short: it stops before its end, or whoever \
+             wrote it says so. No reply limit cut it: a handed-off answer has none. The same \
+             question keeps the answer it has; to ask anew, set max_tokens to another number \
+             (2000, say) under [llm] (or [llm.migrate], for this stage alone) in harness.toml \
+             and run again"),
         "{}",
         r.stdout
+    );
+    limit(2000);
+    let r = migrate("external");
+    assert!(
+        events(&r).iter().any(|e| e["k"] == "awaiting"),
+        "{}\n{}",
+        r.stdout,
+        r.stderr
     );
     std::fs::write(&toml, &config).unwrap();
 }

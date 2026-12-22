@@ -1,12 +1,14 @@
 //! How long a model's reply will be, against the reply limit a request
 //! carries (`max_tokens`): the counting a "make it faster" try's check and a
 //! first translation's check share, and the words that say where the limit
-//! is set. Only a direct model connection cuts a reply at the limit; the
-//! `external` hand-off (the chat, or a person) and `replay` are never
-//! checked here.
+//! is set. Only a direct model connection cuts a reply at the limit
+//! ([`reply_limit_is_real`]); the `external` hand-off (the chat, or a
+//! person) and `replay` are never checked here.
 
 use anyhow::{bail, Result};
-use harness_core::config::{MigrateSection, CONFIG_FILE, MAX_TOKENS_LIMIT, REPLY_CUT_SHORT};
+use harness_core::config::{
+    reply_limit_is_real, MigrateSection, CONFIG_FILE, MAX_TOKENS_LIMIT, REPLY_CUT_SHORT,
+};
 use harness_core::inputs_check::thousands;
 use harness_core::{TargetContext, Unit};
 
@@ -174,7 +176,7 @@ pub(crate) fn check_first_reply(
     max_tokens: u32,
     stage: Option<&MigrateSection>,
 ) -> Result<()> {
-    if !is_direct(provider) {
+    if !reply_limit_is_real(provider) {
         return Ok(());
     }
     let at = setting(ctx, "migrate", stage);
@@ -188,39 +190,43 @@ pub(crate) fn check_first_reply(
     }
 }
 
-/// Whether `provider` is a direct model connection (a live one): any but the
-/// `external` hand-off and `replay`.
-pub(crate) fn is_direct(provider: &str) -> bool {
-    provider != harness_core::attempts::EXTERNAL_KIND && provider != "replay"
-}
-
-/// The line said when a reply was cut short at `max_tokens`: the setting,
-/// where it is, and a value to try. `prefix` is the command's (`migrate`).
-/// `direct`: the reply came from a direct model connection, for which the
-/// hand-off is the other way.
-pub(crate) fn cut_short_line(prefix: &str, max_tokens: u32, at: &Setting, direct: bool) -> String {
+/// The line said when a reply was cut short: at `max_tokens`, the setting,
+/// where it is, and a value to try, with the hand-off as the other way; for
+/// a reply that came through `provider` with no limit of its own
+/// ([`reply_limit_is_real`]), that nothing is to be raised, and how to ask
+/// anew. `prefix` is the command's (`migrate`).
+pub(crate) fn cut_short_line(
+    prefix: &str,
+    max_tokens: u32,
+    at: &Setting,
+    provider: &str,
+) -> String {
     let limit = u64::from(max_tokens);
     let Setting { table, file } = at;
-    let handoff = if direct {
-        ", or answer through the hand-off (--provider external), which has no such limit"
-    } else {
-        ""
-    };
-    if limit >= MAX_TOKENS_LIMIT {
+    let more = limit.saturating_mul(2).min(MAX_TOKENS_LIMIT);
+    if !reply_limit_is_real(provider) {
+        // The number is part of the question: another one asks it anew,
+        // where the same question finds the answer it already has.
+        let other = if more == limit { limit / 2 } else { more };
         return format!(
-            "{prefix}: {REPLY_CUT_SHORT} {} tokens (max_tokens), the most the harness allows{}",
-            thousands(limit),
-            if direct {
-                ": answer through the hand-off (--provider external), which has no such limit"
-            } else {
-                ""
-            }
+            "{prefix}: {REPLY_CUT_SHORT}: it stops before its end, or whoever wrote it says so. \
+             No reply limit cut it: a handed-off answer has none. The same question keeps the \
+             answer it has; to ask anew, set max_tokens to another number ({other}, say) under \
+             {table} in {file} and run again"
         );
     }
-    let more = limit.saturating_mul(2).min(MAX_TOKENS_LIMIT);
+    if limit >= MAX_TOKENS_LIMIT {
+        return format!(
+            "{prefix}: {REPLY_CUT_SHORT} at the reply limit of {} tokens (max_tokens), the most \
+             the harness allows: answer through the hand-off (--provider external), which has no \
+             such limit",
+            thousands(limit)
+        );
+    }
     format!(
-        "{prefix}: {REPLY_CUT_SHORT} {} tokens (max_tokens): set max_tokens = {more} under \
-         {table} in {file} and run again{handoff}",
+        "{prefix}: {REPLY_CUT_SHORT} at the reply limit of {} tokens (max_tokens): set \
+         max_tokens = {more} under {table} in {file} and run again, or answer through the \
+         hand-off (--provider external), which has no such limit",
         thousands(limit)
     )
 }
@@ -341,45 +347,48 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_off_and_replay_are_never_checked() {
-        assert!(!is_direct("external"));
-        assert!(!is_direct("replay"));
-        assert!(is_direct("anthropic"));
-        assert!(is_direct("my-gateway"));
-    }
-
-    #[test]
     fn a_cut_short_answer_names_the_setting_and_a_value_to_try() {
         // The cockpit keeps this line for the try's card by its opening
         // words, after the command's name: the shared constant.
-        for direct in [true, false] {
+        for provider in ["anthropic", "external"] {
             for limit in [8192, 65_536] {
-                assert!(cut_short_line("migrate", limit, &at(), direct)
-                    .starts_with(&format!("migrate: {REPLY_CUT_SHORT} ")));
+                assert!(cut_short_line("migrate", limit, &at(), provider)
+                    .starts_with(&format!("migrate: {REPLY_CUT_SHORT}")));
             }
         }
         assert_eq!(
-            cut_short_line("migrate", 8192, &at(), true),
+            cut_short_line("migrate", 8192, &at(), "anthropic"),
             "migrate: the model's answer was cut short at the reply limit of 8,192 tokens \
              (max_tokens): set max_tokens = 16384 under [llm] (or [llm.migrate], for this stage \
              alone) in harness.toml and run again, or answer through the hand-off (--provider \
              external), which has no such limit"
         );
+        assert_eq!(
+            cut_short_line("migrate", 65_536, &at(), "my-gateway"),
+            "migrate: the model's answer was cut short at the reply limit of 65,536 tokens \
+             (max_tokens), the most the harness allows: answer through the hand-off \
+             (--provider external), which has no such limit"
+        );
+    }
+
+    /// A handed-off answer that is not whole was cut by nothing the harness
+    /// set: no limit is named, only how to ask anew, with a number that is
+    /// another one even at the most the harness allows.
+    #[test]
+    fn a_handed_off_answer_that_is_not_whole_names_no_limit() {
         let own = Setting {
             table: "[llm.driver]".into(),
             file: "migration/tools/zopfli/harness.toml".into(),
         };
         assert_eq!(
-            cut_short_line("gen-driver", 40_000, &own, false),
-            "gen-driver: the model's answer was cut short at the reply limit of 40,000 tokens \
-             (max_tokens): set max_tokens = 65536 under [llm.driver] in \
-             migration/tools/zopfli/harness.toml and run again"
+            cut_short_line("gen-driver", 40_000, &own, "external"),
+            "gen-driver: the model's answer was cut short: it stops before its end, or whoever \
+             wrote it says so. No reply limit cut it: a handed-off answer has none. The same \
+             question keeps the answer it has; to ask anew, set max_tokens to another number \
+             (65536, say) under [llm.driver] in migration/tools/zopfli/harness.toml and run again"
         );
-        assert_eq!(
-            cut_short_line("migrate", 65_536, &at(), true),
-            "migrate: the model's answer was cut short at the reply limit of 65,536 tokens \
-             (max_tokens), the most the harness allows: answer through the hand-off \
-             (--provider external), which has no such limit"
+        assert!(
+            cut_short_line("migrate", 65_536, &at(), "external").contains("number (32768, say)")
         );
     }
 }
