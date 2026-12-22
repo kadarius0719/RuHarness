@@ -5922,8 +5922,8 @@ moved, as a new test program that does not, and the next run asks for a new one.
 about a test program holds a piece up only while a new test program is what comes first: with
 one that counts today, or one that is measured again first, the piece goes on, here and in the
 cockpit. A measure that could not be made (`Error::CannotMeasure`: no copy of the C with a bug in
-it compiles, say) leaves the piece not moved, is tried again by the next run, and does not count
-towards the three in a row below.
+it compiles, say) leaves the piece not moved and is tried again by the next run. Neither counts
+towards the three in a row below: a measure is a result, and says nothing against the set-up.
 
 Each piece left out is named with its reason, one line each (`run: left out: <UNIT> — <why>`):
 stays C; set aside; another harness command is working on it; cannot move (the plan's own
@@ -5944,8 +5944,8 @@ judged (<the refusal's first line>); …`), the project is locked, its records a
 stale, the run is interrupted, the model provider fails (`harness_llm::providers::
 is_provider_failure`: an error status after the retry — a rate or usage limit, a sign-in or key
 refused, the server down — or no answer at all; the provider's own words are the error line), or
-three pieces in a row were not moved (`run harness doctor`; one whose test program could not be
-measured does not count, nor does it end such a row). Facts that no longer describe the
+three pieces in a row were not moved (`run harness doctor`; one whose test program was measured
+again and did not pass, or could not be measured, does not count, nor does it end such a row). Facts that no longer describe the
 C, or no plan, are refused before anything runs.
 
 **After the last piece.** When every piece is in Rust (at the end of a run, or at its start), the

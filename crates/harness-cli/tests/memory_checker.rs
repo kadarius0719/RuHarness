@@ -1182,7 +1182,52 @@ fn what_a_kept_answer_promises_holds_for_whoever_goes_on() {
 /// the piece after them.
 #[test]
 fn a_measure_that_cannot_be_made_stops_no_run() {
-    let flag = std::env::temp_dir().join(format!("ruharness-no-notes-{}", std::process::id()));
+    let said = three_measured_then_one(
+        "no-measure",
+        "#if __has_include(\"FLAG\") && !__has_include(\"notes.txt\")\n#error no notes\n#endif\n",
+        "",
+    );
+    for (i, name) in ["one", "three", "two"].iter().enumerate() {
+        has(
+            &said,
+            &[&format!(
+                "run: piece {} of 4, u-{name}: not moved — `u-{name}` cannot be tested yet: the \
+                 strength of its test program could not be measured",
+                i + 1
+            )],
+        );
+    }
+}
+
+/// The same when the measure is made and does not pass, as after a change in
+/// a header they share: a result, which says nothing against the set-up.
+#[test]
+fn three_measures_that_do_not_pass_stop_no_run() {
+    let said = three_measured_then_one(
+        "red-measures",
+        "",
+        "#if __has_include(\"FLAG\")\n  int two[2] = {1, 2};\n  volatile int third = 2;\n  \
+         s += two[third] & 0;\n#endif\n",
+    );
+    for (i, name) in ["one", "three", "two"].iter().enumerate() {
+        has(
+            &said,
+            &[&format!(
+                "run: piece {} of 4, u-{name}: not moved — its test program, measured again, did \
+                 not pass the checks against the C",
+                i + 1
+            )],
+        );
+    }
+}
+
+/// What a run says of three pieces in a row whose test programs are measured
+/// again, and of a fourth it must reach. The header of each of the three has
+/// `on_top` before its function and `inside` in it, which say something else
+/// once the file they name `FLAG` is there: it is, for the run alone.
+fn three_measured_then_one(tag: &str, on_top: &str, inside: &str) -> String {
+    let flag = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
+    let [on_top, inside] = [on_top, inside].map(|c| c.replace("FLAG", &flag.to_string_lossy()));
     let names = ["one", "three", "two"];
     let mut files: Vec<(String, String)> = vec![
         ("src/deep/notes.txt".into(), String::new()),
@@ -1200,10 +1245,8 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
         files.push((
             format!("src/deep/{name}.h"),
             format!(
-                "#if __has_include(\"{}\") && !__has_include(\"notes.txt\")\n#error no notes\n\
-                 #endif\nstatic int {name}_in(int n) {{\n  int s = n * 3;\n  if (n > 4) s += 7;\n  \
-                 return s;\n}}\n",
-                flag.display()
+                "{on_top}static int {name}_in(int n) {{\n  int s = n * 3;\n  if (n > 4) s += 7;\n\
+                 {inside}  return s;\n}}\n"
             ),
         ));
         files.push((
@@ -1217,7 +1260,7 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
     let files: Vec<(&str, &str)> = (files.iter())
         .map(|(a, b)| (a.as_str(), b.as_str()))
         .collect();
-    let (tmp, _) = project_with("cli-checker-no-measure", &files);
+    let (tmp, _) = project_with(&format!("cli-checker-{tag}"), &files);
     let root = tmp.path();
     set_aside(root, "u-area");
     set_aside(root, "u-store");
@@ -1233,16 +1276,6 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
     let r = ask(root, &["run"]);
     std::fs::remove_file(&flag).unwrap();
     assert_eq!(r.code, 1, "{}", r.said);
-    for (i, name) in names.iter().enumerate() {
-        has(
-            &r.said,
-            &[&format!(
-                "run: piece {} of 4, u-{name}: not moved — `u-{name}` cannot be tested yet: the \
-                 strength of its test program could not be measured",
-                i + 1
-            )],
-        );
-    }
     assert!(!r.said.contains("doctor"), "{}", r.said);
     has(
         &r.said,
@@ -1251,6 +1284,7 @@ fn a_measure_that_cannot_be_made_stops_no_run() {
             "awaiting response",
         ],
     );
+    r.said
 }
 
 /// The plan sets `unit` aside.

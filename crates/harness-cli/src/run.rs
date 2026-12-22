@@ -50,10 +50,11 @@ enum Ended {
     /// whose Rust was found to have a part in that. No fault of the set-up,
     /// which made that Rust and judged it as far as it goes.
     NotJudged(Vec<String>),
-    /// Its test program could not be measured, for a reason of its own C's:
-    /// why, in a sentence. Neither the set-up's fault nor a piece moved, so
-    /// it counts for nothing in [`NOT_MOVED_IN_A_ROW`].
-    NotMeasured(String),
+    /// The measure of its test program says why it is not moved, in a
+    /// sentence: it did not pass, or could not be made for a reason of the
+    /// piece's own C. A result, and no fault of the set-up, so it counts for
+    /// nothing in [`NOT_MOVED_IN_A_ROW`].
+    Measured(String),
     /// The run stops here, for a reason that is not the piece's: what to
     /// say, its kind for a script, and the step's own error.
     Stop(String, &'static str, anyhow::Error),
@@ -480,7 +481,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 // What comes next is read from what the measure left.
                 match step_now(&args.target, &t.id, &asks)? {
                     Ok(Step::Measure { .. }) => {
-                        ended = Ended::NotMoved(
+                        ended = Ended::Measured(
                             "its test program was measured again, and its check still does not \
                              count"
                                 .into(),
@@ -503,7 +504,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             ended = rust(&args, &t.id);
         }
         let took = spoken(piece_started.elapsed());
-        let set_up_in_doubt = !matches!(ended, Ended::NotMeasured(_));
+        let set_up_in_doubt = !matches!(ended, Ended::Measured(_));
         match ended {
             Ended::Done => {
                 in_a_row = 0;
@@ -571,7 +572,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     );
                 }
             }
-            Ended::NotMoved(why) | Ended::NotMeasured(why) => {
+            Ended::NotMoved(why) | Ended::Measured(why) => {
                 if set_up_in_doubt {
                     in_a_row += 1;
                     kept_in_a_row.clear();
@@ -866,7 +867,7 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             }
             Ended::NotJudged(pieces.clone())
         }
-        Some(Error::CannotMeasure(why)) => Ended::NotMeasured(first_line(why)),
+        Some(Error::CannotMeasure(why)) => Ended::Measured(first_line(why)),
         Some(Error::Interrupted) => Ended::Stop("stopped".into(), "interrupted", e),
         Some(err) if harness_llm::providers::is_provider_failure(err) => Ended::Stop(
             "stopped: the model provider failed, not the piece (its own words are below); \
@@ -1049,7 +1050,7 @@ fn test_program(args: &RunArgs, ledger: &Ledger, id: &str, put_in_place: bool) -
 fn measure(args: &RunArgs, id: &str) -> Ended {
     match gen_driver::cmd_measure_again(id, &args.target, args.allow_unsandboxed) {
         Ok(0) => Ended::Done,
-        Ok(code) if code == EXIT_ORACLE_RED => Ended::NotMoved(
+        Ok(code) if code == EXIT_ORACLE_RED => Ended::Measured(
             "its test program, measured again, did not pass the checks against the C (the lines \
              above say which)"
                 .into(),
