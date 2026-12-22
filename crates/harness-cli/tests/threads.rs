@@ -853,32 +853,42 @@ fn one_run_that_does_not_end_varies_only_the_second_time() {
     known_to_vary(root);
 }
 
-/// A run that ended and printed something else with the memory checker on is
-/// a result at once, whatever became of the runs beside it: no busy machine
-/// does that.
+/// A run that ended and printed something else with the memory checker on, or
+/// without optimisation, is a result at once, whatever became of the runs
+/// beside it: no busy machine does that.
 #[test]
 fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
-    let only_checked = format!(
-        "\n#if defined(__SANITIZE_ADDRESS__)\n#define CHECKED 1\n#elif defined(__has_feature)\n\
-         #if __has_feature(address_sanitizer)\n#define CHECKED 1\n#endif\n#endif\n\
-         #ifdef CHECKED\n  {ONE_RUN_ENDS}\n  puts(\"other\");\n#endif\n"
-    );
-    let (tmp, busy) = busy_when_told("cli-threads-differs", &only_checked);
-    let root = tmp.path();
-    let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
-    one_run_ends(&busy);
-    let r = measured_again(root);
-    calm(&busy);
-    assert_eq!(r.code, 10, "{}", r.said);
-    assert!(
-        r.said
-            .contains(harness_core::verdict::CHECKED_DIFFERS_LEAD_IN)
-            && !r.said.contains("could not be measured"),
-        "{}",
-        r.said
-    );
-    assert!(!unit.join("driver-not-measured.json").exists());
+    let checked = "\n#if defined(__SANITIZE_ADDRESS__)\n#define HERE 1\n\
+         #elif defined(__has_feature)\n#if __has_feature(address_sanitizer)\n#define HERE 1\n\
+         #endif\n#endif\n";
+    let not_optimised = "\n#ifndef __OPTIMIZE__\n#define HERE 1\n#endif\n";
+    let differs = harness_core::verdict::CHECKED_DIFFERS_LEAD_IN;
+    for (tag, here, said) in [
+        ("cli-threads-differs", checked, differs),
+        (
+            "cli-threads-differs-o0",
+            not_optimised,
+            "did not pass: opt-levels",
+        ),
+    ] {
+        let in_sum = format!("{here}#ifdef HERE\n  {ONE_RUN_ENDS}\n  puts(\"other\");\n#endif\n");
+        let (tmp, busy) = busy_when_told(tag, &in_sum);
+        let root = tmp.path();
+        let unit = root.join("migration/units/u-work");
+        std::fs::write(&busy, "").unwrap();
+        one_run_ends(&busy);
+        let r = measured_again(root);
+        calm(&busy);
+        assert_eq!(r.code, 10, "{}", r.said);
+        assert!(
+            r.said.contains(said)
+                && !r.said.contains("could not be measured")
+                && !r.said.contains("the same result on every run"),
+            "{}",
+            r.said
+        );
+        assert!(!unit.join("driver-not-measured.json").exists());
+    }
 }
 
 /// While the Rust is judged, a run of the test program with the C that does
