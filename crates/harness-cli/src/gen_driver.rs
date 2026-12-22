@@ -301,6 +301,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     } else {
         None
     };
+    let repairs: [std::cell::OnceCell<crate::speed::Posed>; varies::MOST_REPAIRS] =
+        Default::default();
     let mut params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
         layouts: Some(harness_llm::CompilerProbe {
@@ -385,17 +387,15 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         )
     };
     let mut run = ask(&params);
-    // Or the finished try this command re-verified is found to vary.
-    let repair = match &run {
-        Err(
-            harness_core::Error::Varies { attempt, words }
-            | harness_core::Error::CheckedDiffers { attempt, words },
-        ) if resolved.kind != "replay" => {
-            Some(varies::after(&ledger, unit, of, attempt, words, &asker)?)
-        }
-        _ => None,
-    };
-    if let Some(repair) = &repair {
+    // Or the finished try this command re-verified is found to vary, and
+    // then its repair, already asked for and finished, may be too.
+    for place in &repairs {
+        let found = varies::of_a_finished_try(&run).filter(|_| resolved.kind != "replay");
+        let Some((attempt, words)) = found else {
+            break;
+        };
+        let repair = varies::after(&ledger, unit, of, &attempt, &words, &asker)?;
+        let repair = place.get_or_init(|| repair);
         out(repair.said.clone());
         params.attempt = None;
         params.steer = Some(repair.steer());
@@ -759,15 +759,15 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     let validation_path = ledger.driver_validation_path(unit_id);
     let lookup = piece.lookup();
     let now = piece.now(unit, &lookup)?;
+    let how_to_mend = |did: &str| varies::how_to_mend(ctx, ledger, &piece.facts, unit, did);
     if let Some(found) = known_to_vary(ledger, unit_id, &now)? {
         let words = found.words();
         out(format!(
             "gen-driver: {unit_id}'s test program was found not to print the same on every run \
              ({words}), and the piece's C, the test program's text and the pieces it is linked \
              with are the same as then. A check of them that passes now would prove nothing, so \
-             it is not measured again, and no Rust is judged by it; `{}` asks for a repair of \
-             it, told what varied",
-            crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"))
+             it is not measured again, and no Rust is judged by it; {}",
+            how_to_mend("varied")?
         ));
         return Ok(EXIT_ORACLE_RED);
     }
@@ -890,7 +890,8 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         out(format!("gen-driver: {words}"));
         out(format!(
             "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
-             counts; `{ask}` asks for a repair of it, told what varied"
+             counts; {}",
+            how_to_mend("varied")?
         ));
         return Ok(EXIT_ORACLE_RED);
     }
@@ -899,14 +900,16 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         if in_rust {
             out(format!(
                 "gen-driver: {unit_id} is in Rust, and stays so: its Rust was held to the C byte \
-                 for byte without the memory checker, and its earlier record is kept; `{ask}` \
-                 asks for a repair of the test program, told what differed"
+                 for byte without the memory checker, and its earlier record is kept. To mend the \
+                 test program, {}",
+                how_to_mend("differed")?
             ));
             return Ok(EXIT_ORACLE_RED);
         }
         out(format!(
             "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
-             counts; `{ask}` asks for a repair of it, told what differed"
+             counts; {}",
+            how_to_mend("differed")?
         ));
         if let Some(line) = switch_offered(&piece.ctx, &piece.facts, unit) {
             out(format!("gen-driver: {line}"));

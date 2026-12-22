@@ -2442,7 +2442,7 @@ fn verify_outcome(
             }
             _ => out(format!("verify: {unit_id} RED")),
         }
-        if let Some(line) = varies::next_step(ctx, unit_id, verdict, seen_twice) {
+        if let Some(line) = varies::next_step(ctx, ledger, facts, unit, verdict, seen_twice)? {
             out(line);
         }
         Ok(EXIT_ORACLE_RED)
@@ -3720,6 +3720,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
         }
         Ok(found)
     };
+    let repairs: [std::cell::OnceCell<speed::Posed>; varies::MOST_REPAIRS] = Default::default();
     let mut params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
         layouts: Some(harness_llm::CompilerProbe {
@@ -3751,14 +3752,14 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     );
     // The finished try this command re-verified gives a result that varies:
     // its repair is what the command asks for now, told what varied.
-    let repair =
-        match &run {
-            Err(Error::Varies { attempt, words }) if resolved.kind != "replay" => Some(
-                varies::after(&ledger, unit, varies::Of::Rust, attempt, words, &asker)?,
-            ),
-            _ => None,
+    // That repair may be finished and vary too: then its own is.
+    for place in &repairs {
+        let found = varies::of_a_finished_try(&run).filter(|_| resolved.kind != "replay");
+        let Some((attempt, words)) = found else {
+            break;
         };
-    if let Some(repair) = &repair {
+        let repair = varies::after(&ledger, unit, varies::Of::Rust, &attempt, &words, &asker)?;
+        let repair = place.get_or_init(|| repair);
         out(repair.said.clone());
         speed::answer_fits(
             &ctx,

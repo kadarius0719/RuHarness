@@ -2488,7 +2488,10 @@ whatever its record says; `--measure-again` measures nothing, says so, names the
 place or an earlier one, keeps that finding as its result, so the next turn asks for a repair told
 what varied. The way on is a new test program (`gen-driver <unit> --promote`), or a mended one:
 once any of the three is another, the measure is offered again. Any change of their bytes makes
-them others, a comment too. A finding made on runs built with the memory checker is of those builds:
+them others, a comment too. `gen-driver <unit> --promote` asks for a repair told what varied when a try
+made the text in place; of a text a person edited it asks for a new test program, and the commands say
+that this question says nothing of the edit. When a finished try it goes back to varies, and so does the
+repair of that one, the command goes on to a repair of the last. A finding made on runs built with the memory checker is of those builds:
 with other `memory_checker_defines` it is measured again.
 
 **A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The

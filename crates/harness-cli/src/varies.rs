@@ -146,6 +146,44 @@ fn found(note_by: &str) -> &'static str {
     }
 }
 
+/// How the test program of `unit` in place is mended, in words that follow a
+/// comma: by a repair told what `did` (`varied`, `differed`) when a try of the
+/// harness made it, as [`due`] looks for one. A text a person edited is of no
+/// try, so the command asks the ordinary question; one a person wrote, the
+/// command never replaces.
+pub(crate) fn how_to_mend(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+    did: &str,
+) -> Result<String> {
+    if let Some(path) = harness_core::driver::written_by_hand(ledger, unit) {
+        return Ok(format!(
+            "by hand, as it was written: edit it in {}, since the harness never replaces one a \
+             person wrote",
+            harness_core::text::safe_line(&path)
+        ));
+    }
+    let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
+    let of_a_try = (records(ledger, unit, Of::TestProgram)?.iter())
+        .any(|r| r.unit_source == unit_source && made(r, &driver));
+    let ask = model_hint(ctx, &format!("gen-driver {} --promote", unit.id));
+    Ok(if of_a_try {
+        format!("`{ask}` asks for a repair of it, told what {did}")
+    } else {
+        format!(
+            "`{ask}` asks for a new one; no try of the harness made the text in place, so the \
+             question says nothing of what {did} in it"
+        )
+    })
+}
+
+/// Whether the finished try `r` made the text or the Rust of `digest`.
+fn made(r: &AttemptRecord, digest: &str) -> bool {
+    r.outcome == "green" && r.candidate_digest == digest && !digest.is_empty()
+}
+
 /// The refusal of `migrate` when the piece's last check says its test
 /// program varies, or prints something else with the memory checker on: no
 /// Rust can be judged by it, so none is asked for. The second is no reason
@@ -160,7 +198,6 @@ pub(crate) fn test_program_first(
     let (unit_source, driver) = attempts::current_binding(ctx, facts, unit)?;
     let now = (unit_source.as_str(), driver.as_str());
     if let Some(words) = last_check_says(ctx, ledger, facts, unit, Of::TestProgram, now)? {
-        let mend = model_hint(ctx, &format!("gen-driver {} --promote", unit.id));
         if note_by(&words) == attempts::NOTE_BY_MEMORY_CHECKER {
             // Whether that counts against it is not decided here: this only
             // says more than the refusal every command gives.
@@ -171,19 +208,19 @@ pub(crate) fn test_program_first(
             }
             bail!(
                 "{}'s test program prints something else when the C is built with the memory \
-                 checker, so no Rust can match both builds: mend the test program first, \
-                 `{mend}` asks for a repair of it, told what differed. The judge said: {words}{}",
+                 checker, so no Rust can match both builds: mend the test program first, {}. The \
+                 judge said: {words}{}",
                 unit.id,
+                how_to_mend(ctx, ledger, facts, unit, "differed")?,
                 (crate::gen_driver::switch_offered(ctx, facts, unit))
                     .map_or_else(String::new, |line| format!("\n{line}"))
             );
         }
         bail!(
             "{}'s test program does not give the same result on every run with the C itself, so \
-             no Rust can be judged by it: mend the test program first, `{}` asks for a repair of \
-             it, told what varied. The judge said: {words}",
+             no Rust can be judged by it: mend the test program first, {}. The judge said: {words}",
             unit.id,
-            mend
+            how_to_mend(ctx, ledger, facts, unit, "varied")?
         );
     }
     Ok(())
@@ -232,9 +269,7 @@ pub(crate) fn due(
         };
         return Ok(Some(resumed(unit, of, w, from, note)));
     }
-    let made_it = |r: &&AttemptRecord| {
-        r.outcome == "green" && r.candidate_digest == in_place && !in_place.is_empty()
-    };
+    let made_it = |r: &&AttemptRecord| made(r, &in_place);
     let Some(words) = last_check_says(ctx, ledger, facts, unit, of, (&unit_source, &driver))?
     else {
         // A repair that is in place stands for the piece: the try it
@@ -267,6 +302,26 @@ pub(crate) fn after(
 ) -> Result<Posed> {
     let records = records(ledger, unit, of)?;
     Ok(over(unit, of, &records, attempt, words, asker))
+}
+
+/// Most repairs one command goes on to by itself, each over a finished try
+/// that was found to vary. Each is of another try than the one before, so
+/// this only stops a chain nobody would have made.
+pub(crate) const MOST_REPAIRS: usize = 8;
+
+/// The finished try whose re-verification found that its result varies, or
+/// that its test program prints something else with the memory checker on,
+/// and the judge's words.
+pub(crate) fn of_a_finished_try<T>(
+    run: &Result<T, harness_core::Error>,
+) -> Option<(String, String)> {
+    match run {
+        Err(
+            harness_core::Error::Varies { attempt, words }
+            | harness_core::Error::CheckedDiffers { attempt, words },
+        ) => Some((attempt.clone(), words.clone())),
+        _ => None,
+    }
 }
 
 fn records(ledger: &Ledger, unit: &Unit, of: Of) -> Result<Vec<AttemptRecord>> {
@@ -388,31 +443,34 @@ fn note(of: Of, words: &str) -> String {
 /// test program were cut off, and so they were in the check before.
 pub(crate) fn next_step(
     ctx: &TargetContext,
-    unit: &str,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
     verdict: &Verdict,
     seen_twice: bool,
-) -> Option<String> {
-    let check = verdict.what_varies()?;
+) -> Result<Option<String>> {
+    let Some(check) = verdict.what_varies() else {
+        return Ok(None);
+    };
     if says_only_cut_off(&check.detail) && !seen_twice {
-        return Some(format!(
+        return Ok(Some(format!(
             "verify: next: a run of the test program with the C itself did not end in time or \
              could not be started, which a busy machine does too: `{}` checks it again, best \
              when the machine has little else to do",
-            crate::hint(ctx, &format!("verify {unit}"))
-        ));
+            crate::hint(ctx, &format!("verify {}", unit.id))
+        )));
     }
-    Some(if says_test_varies(&check.detail) {
+    Ok(Some(if says_test_varies(&check.detail) {
         format!(
-            "verify: next: the test program is what must be mended, not the Rust: `{}` asks for \
-             a repair of it, told what varied",
-            model_hint(ctx, &format!("gen-driver {unit} --promote"))
+            "verify: next: the test program is what must be mended, not the Rust: {}",
+            how_to_mend(ctx, ledger, facts, unit, "varied")?
         )
     } else {
         format!(
             "verify: next: `{}` asks for a repair of the Rust, told what varied",
-            model_hint(ctx, &format!("migrate {unit}"))
+            model_hint(ctx, &format!("migrate {}", unit.id))
         )
-    })
+    }))
 }
 
 #[cfg(test)]

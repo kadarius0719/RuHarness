@@ -860,6 +860,79 @@ fn rust_given(root: &Path) -> Run {
     ask(root, &["migrate", "u-work"])
 }
 
+/// The list says that `texts` were found to vary on the piece's C.
+fn list_as_varying(unit: &Path, texts: &[&str]) {
+    let record = DriverValidation::load(&unit.join("driver-validation.json")).unwrap();
+    let lines: String = (texts.iter())
+        .map(|text| {
+            let line = serde_json::json!({
+                "unit_source": record.inputs.unit_source,
+                "driver": harness_core::hash::bytes_hash(text.as_bytes()),
+                "check": "determinism", "on": "2026-12-22",
+                "detail": format!(
+                    "{}4 of 20 runs differed", harness_core::verdict::TEST_VARIES_LEAD_IN
+                ),
+            });
+            format!("{line}\n")
+        })
+        .collect();
+    std::fs::write(unit.join("found-to-vary.jsonl"), lines).unwrap();
+}
+
+/// A model's test program varied, so did its repair, and so does the
+/// person's own edit of it, which no try made: the command goes on to a
+/// repair of the last one, and does not end with nothing to do.
+#[test]
+fn a_repair_that_varies_too_is_repaired_in_its_turn() {
+    let tmp = with_a_test_program("cli-threads-chain");
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let traces = unit.join("driver-traces");
+    let ask_again = || ask(root, &["gen-driver", "u-work", "--promote"]);
+    let [repair, by_hand] = ["i < 11", "i < 12"].map(|to| STEADY_DRIVER.replace("i < 9", to));
+    list_as_varying(&unit, &[STEADY_DRIVER]);
+    let measured = || {
+        let r = harness(
+            root,
+            &["gen-driver", "u-work", "--measure-again", "--target", "."],
+        );
+        assert_eq!(r.code, 10, "{}", r.said);
+        r.said
+    };
+    assert!(
+        measured().contains("asks for a repair of it, told what varied"),
+        "a try made the text in place"
+    );
+    assert!(ask_again().said.contains("awaiting response"));
+    answer(&question(&traces).0, &[("driver.c", "c", &repair)]);
+    let r = ask_again();
+    assert_eq!(r.code, 0, "{}", r.said);
+
+    std::fs::write(unit.join("driver.c"), &by_hand).unwrap();
+    list_as_varying(&unit, &[STEADY_DRIVER, &repair, &by_hand]);
+    // No try made this text: nothing said promises that its fault is told.
+    let r = ask(root, &["migrate", "u-work"]);
+    for said in [measured(), r.said] {
+        assert!(
+            said.contains("asks for a new one; no try of the harness made the text in place")
+                && !said.contains("told what varied"),
+            "{said}"
+        );
+    }
+    let r = ask_again();
+    assert!(
+        r.said.contains("awaiting response")
+            && r.said.matches("so a repair is asked for").count() == 2,
+        "{}",
+        r.said
+    );
+    let (_, user) = question(&traces);
+    assert!(
+        user.contains("4 of 20 runs differed") && user.contains("i < 11"),
+        "{user}"
+    );
+}
+
 /// A test program that varies and passed its own check on a lucky run: the
 /// judge finds it out while it judges the Rust. No other piece has a part in
 /// it, so it is as good as the test program's own check: it goes on the list,
@@ -913,13 +986,7 @@ fn a_passing_verdict_is_held_to_what_was_found_of_its_test_program() {
     assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
 
     // Found once, and the last verdict says nothing of it.
-    let record = DriverValidation::load(&unit.join("driver-validation.json")).unwrap();
-    let line = serde_json::json!({
-        "unit_source": record.inputs.unit_source, "driver": record.inputs.driver,
-        "check": "determinism", "on": "2026-12-22",
-        "detail": format!("{}4 of 20", harness_core::verdict::TEST_VARIES_LEAD_IN),
-    });
-    std::fs::write(unit.join("found-to-vary.jsonl"), format!("{line}\n")).unwrap();
+    list_as_varying(&unit, &[STEADY_DRIVER]);
     let r = verify();
     assert!(
         r.code == 10
