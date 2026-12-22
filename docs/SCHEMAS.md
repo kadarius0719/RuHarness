@@ -429,7 +429,7 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
   "files": [{
     "file": "lib/compress/zstd_compress.c", "bytes": 370532,
     "piece": "u-zstd_compress", "whole": "blake3:…",
-    "rules": 1, "part_bytes": 40000,
+    "rules": 2, "part_bytes": 40000,
     "made_from": { "file": "blake3:…", "headers": { "lib/zstd.h": "blake3:…" },
                    "arguments": "blake3:…" },
     "parts": [{ "path": "migration/cut/lib/compress/zstd_compress.c/zstd_compress-1.c",
@@ -442,7 +442,7 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
       "inputs": 150, "inputs_left": 0, "inputs_unreadable": 0, "inputs_too_large": 0,
       "ways": 8, "ways_left": 0, "skipped": 0 }
   }],
-  "refused": [{ "file": "…", "made_from": { }, "part_bytes": 40000, "rules": 1, "why": "…" }]
+  "refused": [{ "file": "…", "made_from": { }, "part_bytes": 40000, "rules": 2, "why": "…" }]
 }
 ```
 
@@ -451,7 +451,8 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
   cut only when nothing in `made_from` changed.
 - `rules` is the number of the harness's own rules for cutting (`cut::RULES`), beside
   `made_from` and no part of it: when it grows, a file once refused is tried again and a cut
-  nobody worked on is made again; parts someone worked on stay. A refusal whose `made_from`,
+  nobody worked on is made again; parts someone worked on stay. 2 since 2026-12-22: the
+  declaration of a function or a variable of another part keeps the comment above it. A refusal whose `made_from`,
   `part_bytes` and `rules` are the same today is repeated and not tried again.
 - `renamed`: the private names another file of the program has too, with the name each has in
   the build. The first lines of a part define the one as the other; the facts, the plan, the

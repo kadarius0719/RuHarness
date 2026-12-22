@@ -10,7 +10,8 @@
 //!   its range that is no function body (directives, types, declarations)
 //!   stays, in order, so the preprocessor and the types stand where they stood
 //!   in the original; what comes after its range is left out.
-//! - A function of another range leaves a prototype where its body stood, and
+//! - A function of another range leaves a prototype where its body stood,
+//!   under the comment that stood above it (what it asks of its callers), and
 //!   only in the parts that name it. A `static` function named by another part
 //!   loses `static`; one that only its own part names keeps it.
 //! - An inline function, and a table that never changes, is repeated in each
@@ -2031,7 +2032,9 @@ impl Planner<'_> {
                 token: t,
                 put,
                 first,
-                comments: matches!(act, Act::Whole | Act::Public),
+                // What stands above a declaration is what its callers must
+                // know; what stands inside the body goes with the body.
+                comments: matches!(act, Act::Whole | Act::Public) || act == Act::Declared && first,
             });
             if !source.is(t, Is::Directive) || !variable {
                 first = false;

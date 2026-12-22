@@ -40,10 +40,16 @@ fn big() -> String {
         ("int second(int n)", "    return step(n) ^ 31;\n"),
         ("int third(int n)", "    return n + calls;\n"),
     ] {
+        if head.contains("step") {
+            text.push_str(STEP_ASKS);
+        }
         text.push_str(&padded(head, body));
     }
     text
 }
+
+/// What `step` asks of its callers.
+const STEP_ASKS: &str = "/* step(): `n` must be small, and nobody checks it. */\n";
 
 const TOOL_H: &str = "int first(int n);\nint second(int n);\nint third(int n);\n";
 
@@ -515,6 +521,26 @@ fn a_new_cut_that_fails_leaves_the_parts_someone_worked_on() {
         again.changes,
         again.notes
     );
+
+    // What the rules before these did: a part named `step` and did not say
+    // what it asks of its callers. Such parts stay while someone works on
+    // them, to the byte, and are made anew once nobody does.
+    let mut cuts = harness_core::cut::read(&root.join("migration")).expect("the record");
+    cuts.files[0].rules = harness_core::cut::RULES - 1;
+    let before = std::fs::read_to_string(&part).expect("the part");
+    assert_eq!(before.matches(STEP_ASKS).count(), 1, "{before}");
+    let older = before.replace(STEP_ASKS, "\n");
+    write(&part, &older);
+    cuts.files[0].parts[1].digest = harness_core::hash::bytes_hash(older.as_bytes());
+    harness_core::cut::write(&root.join("migration"), &cuts).expect("written");
+    write(&driver, "int main(void) { return 0; }\n");
+    let left = kept(root, honest, Some(&plan), false);
+    assert!(!left.changed && left.notes.is_empty(), "{:?}", left.notes);
+    assert_eq!(std::fs::read_to_string(&part).expect("the part"), older);
+    std::fs::remove_file(&driver).expect("removed");
+    let again = kept(root, honest, Some(&plan), false);
+    assert_eq!(again.changes.len(), 1, "{:?}", again.notes);
+    assert_eq!(std::fs::read_to_string(&part).expect("the part"), before);
 
     // A folder of the work that cannot be read counts as work.
     write(

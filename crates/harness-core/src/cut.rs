@@ -56,7 +56,10 @@ const MAX_RECORD_BYTES: u64 = 16 << 20;
 /// what a cut was made from, never in it: a file once refused is tried again
 /// and a cut nobody worked on is made again under the new rules, while the
 /// parts someone worked on are as good as they were when they were checked.
-pub const RULES: u64 = 1;
+///
+/// 2 (2026-12-22): a part's declaration of what stands in another part keeps
+/// the comment above it.
+pub const RULES: u64 = 2;
 
 /// Every cut of one target, and every file that could not be cut.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -106,6 +106,69 @@ fn a_prototype_above_its_body_is_public_with_it() {
     );
 }
 
+/// What a function asks of its callers stands above its body: a part that
+/// only declares it shows that comment too, whole and on its own lines. What
+/// the body says stays with the body, and so does a comment on a function the
+/// part does not name.
+#[test]
+fn the_comment_above_a_function_stays_above_its_prototype() {
+    let text = "/* unnamed(): \n * asks for nothing */\n\
+                int unnamed(void) { return 0; }\n\
+                #define TWO(a) \\\n    ((a) + \\\n     (a)) /* twice,\n  as said */\n\n\
+                /* half():\n * `n` must be even: \"half\" { is\n * not checked. */\n\
+                // The caller frees nothing. \\\n   Really.\n\
+                static int half(int n) /* in the head */\n{\n\
+                #define DEEP 1 /* in the body */\n    /* the body's own */\n    return TWO(n) / 4;\n}\n\n\
+                /* How often: only half() counts. */\n\
+                static int count = 1; /* one */\n\
+                int f(void) { return count++; }\n\
+                int g(void) { return half(8) + count + DEEP; }\n";
+    let done = cut_all(text).expect("cut");
+    let last = done.parts.last().expect("a part");
+    let last = String::from_utf8_lossy(&last.text).into_owned();
+    let above = "/* half():\n * `n` must be even: \"half\" { is\n * not checked. */\n\
+                 // The caller frees nothing. \\\n   Really.\n";
+    let at = last.find(above).expect("the comment, whole");
+    assert!(
+        plain(&last[at + above.len()..]).starts_with("int half(int n)"),
+        "{last}"
+    );
+    assert!(last.contains("/* How often: only half() counts. */\nextern int count"));
+    for gone in ["unnamed", "the body's own", "return TWO(n)"] {
+        assert!(!last.contains(gone), "{gone}: {last}");
+    }
+    // The macro above it is as it was, and the comment is none of it.
+    assert!(last.contains("#define TWO(a) \\\n    ((a) + \\\n     (a)) /* twice,\n  as said */\n"));
+    // The compiler counts the lines as in the file.
+    let numbered = |text: &str, words: &str| {
+        let mut n = 0;
+        for line in text.lines() {
+            n += 1;
+            if let Some(rest) = line.strip_prefix("#line ") {
+                let to = rest.split(' ').next().unwrap_or("");
+                n = to.parse::<usize>().expect("a number") - 1;
+            }
+            if line.contains(words) {
+                return n;
+            }
+        }
+        panic!("{words} not in {text}")
+    };
+    for words in [
+        "* `n` must be even",
+        "Really.",
+        "int half(int n)",
+        "How often",
+        "int g(void)",
+    ] {
+        assert_eq!(
+            numbered(&last, words),
+            numbered(text, words),
+            "{words}: {last}"
+        );
+    }
+}
+
 /// The macros that say `static` and `inline` are found in the headers.
 #[test]
 fn an_inline_function_is_repeated_whole() {

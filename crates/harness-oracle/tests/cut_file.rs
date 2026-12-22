@@ -22,13 +22,24 @@ static int calls;
 static const int table[] = { 1, 2, 3 };
 static const char *names[] = { "a", "bc", NULL };
 static int later(State *s, int x);
+#define ADD(a, b) \
+    ((a) + \
+     (b)) /* a macro of several lines,
+             and a comment that goes on */
+// add_3(): a line that goes on \
+   on the next, with a " and a { in it
 FNS(3)
+/* twice(): counts its calls. */
 static inline int twice(int x) { calls++; return 2 * x; }
-static int first(State *s, int x)
+
+/** first():
+ * `s` must have been set up; "x" must not be negative: '{' and #define are only words here.
+ */
+static int first(State *s, int x) /* later() calls it back */
 {
 #undef LIMIT
 #define LIMIT 20
-    s->kept += table[x % 3];
+    s->kept += ADD(table[x % 3], 0);
     return x > 5 ? later(s, x - 1) : twice(x);
 }
 #if defined(NEVER)
@@ -40,6 +51,9 @@ static int branch(int a) {
 #endif
         1;
 }
+/* later():
+#error a comment is not read by the preprocessor
+ * x is lowered until it is 5. */
 static int
 later(State *s, int x)
 {
@@ -70,6 +84,18 @@ fn a_small_program_cut_in_parts_is_the_same_program() {
     };
     let proved = prove(&file, &[], 100, dir);
     assert!(proved.cut.parts.len() >= 4, "{:#?}", proved.cut.decisions);
+    // What a function asks of its callers is in every part that names it, and
+    // what `later` says is no part of a macro or of a string there: the parts
+    // compiled, and print what the file prints.
+    for part in &proved.cut.parts {
+        let text = String::from_utf8_lossy(&part.text);
+        for (name, words) in [
+            ("first(s, ", "`s` must have been set up"),
+            ("later(&s", "x is lowered until it is 5"),
+        ] {
+            assert!(!text.contains(name) || text.contains(words), "{text}");
+        }
+    }
     let (whole, cut) = (dir.join("whole"), dir.join("cut"));
     link(&[dir.join("small.o")], &whole);
     link(&proved.objects, &cut);
