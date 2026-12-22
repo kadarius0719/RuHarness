@@ -42,6 +42,10 @@ pub fn recheck_here_title(n: usize) -> String {
 /// step is its re-check here: "Step 8 of 8: Re-check on this computer".
 pub const RECHECK_HERE_STEP: &str = "Re-check on this computer";
 
+/// What is said of a piece whose re-check ended with no verdict.
+pub const NO_VERDICT: &str = "the judge could say nothing of it: its card says what stands in the \
+                              way";
+
 /// One piece's outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -49,6 +53,9 @@ pub enum Outcome {
     Passed,
     /// Not green here: why, in a few words.
     Failed(String),
+    /// Its check ended with no verdict: neither green nor red
+    /// ([`NO_VERDICT`]).
+    NotJudged,
 }
 
 /// A run of re-checks in hand.
@@ -101,9 +108,17 @@ impl RecheckRun {
 
     /// The pieces that failed, in order.
     pub fn failed(&self) -> Vec<&str> {
-        self.done
-            .iter()
-            .filter(|(_, o)| *o != Outcome::Passed)
+        self.of(|o| matches!(o, Outcome::Failed(_)))
+    }
+
+    /// The pieces whose check ended with no verdict, in order.
+    pub fn not_judged(&self) -> Vec<&str> {
+        self.of(|o| *o == Outcome::NotJudged)
+    }
+
+    fn of(&self, which: impl Fn(&Outcome) -> bool) -> Vec<&str> {
+        (self.done.iter())
+            .filter(|(_, o)| which(o))
             .map(|(id, _)| id.as_str())
             .collect()
     }
@@ -131,15 +146,17 @@ impl RecheckRun {
         let n = self.pieces.len();
         let passed = self.passed();
         let failed = self.failed();
+        let not_judged = self.not_judged();
         let took = crate::narrate::elapsed_words(now.saturating_duration_since(self.began));
-        let failed_words = match failed.as_slice() {
+        let say = |pieces: &[&str], what: &str| match pieces {
             [] => String::new(),
-            [one] => format!(" — {one} failed: open it to see why"),
+            [one] => format!(" — {one} {what}: open it to see why"),
             many => format!(
-                " — {} failed: open them to see why",
+                " — {} {what}: open them to see why",
                 super::plan_run::named(&many.iter().map(|s| s.to_string()).collect::<Vec<_>>())
             ),
         };
+        let failed_words = say(&failed, "failed") + &say(&not_judged, "could not be judged");
         let left = n - self.done.len();
         if left > 0 {
             let how = if self.cancelled {
@@ -153,7 +170,7 @@ impl RecheckRun {
                 self.done.len()
             );
         }
-        if failed.is_empty() {
+        if failed_words.is_empty() {
             format!(
                 "{n} piece{} checked ✓ on this computer ({took})",
                 if n == 1 { "" } else { "s" }
@@ -319,6 +336,7 @@ impl App {
                         runlog::Tone::Good,
                     ),
                     Outcome::Failed(why) => (format!("{id} failed: {why}"), runlog::Tone::Warn),
+                    Outcome::NotJudged => (format!("{id}: {NO_VERDICT}"), runlog::Tone::Warn),
                 };
                 self.runlog
                     .push(runlog::Kind::Cockpit, Some(&id), text, None, tone);
@@ -376,6 +394,14 @@ impl App {
         if green && here {
             return Outcome::Passed;
         }
+        // Neither green nor red: the check before stays, and its card says
+        // what stands in the way.
+        let not_judged = i
+            .and_then(|i| self.snapshot.units.get(i))
+            .is_some_and(|u| u.report.not_judged.is_some());
+        if not_judged {
+            return Outcome::NotJudged;
+        }
         let red = i
             .and_then(|i| self.snapshot.units.get(i))
             .is_some_and(|u| u.report.verdict.green == Some(false));
@@ -398,7 +424,7 @@ impl App {
         let line = run.end_line(now);
         // The start screen says how a re-check it started ended.
         self.start_recheck_ended(&run, &line);
-        let all = run.done.len() == run.pieces.len() && run.failed().is_empty();
+        let all = run.passed() == run.pieces.len();
         self.runlog.push(
             runlog::Kind::Cockpit,
             None,

@@ -75,6 +75,7 @@ impl App {
                 .iter()
                 .filter_map(|(id, o)| match o {
                     Outcome::Failed(why) => Some((id.clone(), failed_words(why))),
+                    Outcome::NotJudged => Some((id.clone(), recheck_run::NO_VERDICT.into())),
                     Outcome::Passed => None,
                 })
                 .collect(),
@@ -219,6 +220,10 @@ impl App {
             let (words, state) = match o {
                 Outcome::Passed => (format!("{id} is checked on this computer"), State::Good),
                 Outcome::Failed(why) => (format!("{id}: {}", failed_words(why)), State::Attention),
+                Outcome::NotJudged => (
+                    format!("{id}: {}", recheck_run::NO_VERDICT),
+                    State::Attention,
+                ),
             };
             rows.push(fact("Last", words, state));
         }

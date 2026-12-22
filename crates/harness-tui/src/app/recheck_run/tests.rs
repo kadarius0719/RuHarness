@@ -75,6 +75,40 @@ fn a_failure_does_not_stop_the_others() {
     assert!(app.last_bad && !app.last_good);
 }
 
+/// A re-check that ended with no verdict leaves the last one, green as it
+/// is, on record: that is no pass here.
+#[test]
+fn a_recheck_with_no_verdict_is_no_pass() {
+    let (mut app, green, _) = zopfli("recheck-run-no-verdict");
+    let u = (app.snapshot.units.iter_mut())
+        .find(|u| u.unit.id == green)
+        .unwrap();
+    u.report.verdict.stale = vec![harness_core::status::NOT_JUDGED.into()];
+    u.report.not_judged = Some(harness_core::not_judged::Recheck {
+        unit: green.clone(),
+        when: "2026-12-22T10:00:00Z".into(),
+        switches: None,
+        pieces: vec![],
+        why: "seen".into(),
+        verdict: String::new(),
+    });
+    let i = (app.snapshot.units.iter())
+        .position(|u| u.unit.id == green)
+        .unwrap();
+    app.files.units[i].state = crate::files::unit_state(&app.snapshot.units[i]);
+    let mut run = run_of(&[&green]);
+    run.started = true;
+    app.recheck_run = Some(run);
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    assert_eq!(
+        app.last.as_deref(),
+        Some(
+            format!("0 of 1 checked ✓ — {green} could not be judged: open it to see why").as_str()
+        )
+    );
+    assert!(!app.last_good && !app.last_bad);
+}
+
 /// The end line's words: all, one failed, several failed, Esc, a stopped
 /// command.
 #[test]
@@ -94,6 +128,13 @@ fn the_end_line_sums_up_in_one_line() {
     assert_eq!(
         run.end_line(now),
         "2 of 3 checked ✓ — u-b failed: open it to see why"
+    );
+    // One that ended with no verdict did not fail, and did not pass.
+    run.done[2].1 = Outcome::NotJudged;
+    assert_eq!(
+        run.end_line(now),
+        "1 of 3 checked ✓ — u-b failed: open it to see why — u-c could not be judged: open it to \
+         see why"
     );
     // Stopped after the second piece: how far it got, and the way on.
     let mut run = run_of(&["u-a", "u-b", "u-c"]);
