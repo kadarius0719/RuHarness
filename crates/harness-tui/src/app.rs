@@ -8747,11 +8747,8 @@ impl App {
         if !harness_core::config::harness_calls_the_model(&attempt.provider_kind) {
             let ledger = self.snapshot.ledger();
             let (way, _) = self.asks_again(attempt);
-            let words =
-                harness_core::cut_short::hand_off_words(&ledger, attempt, &way, |request| {
-                    self.of_todays_c(attempt)
-                        && harness_core::cut_short::begins_as_today(attempt, request)
-                });
+            let today = self.of_today(attempt);
+            let words = harness_core::cut_short::hand_off_words(&ledger, attempt, &way, today);
             let mut first = words.chars();
             return first
                 .next()
@@ -8768,15 +8765,17 @@ impl App {
         )
     }
 
-    /// Whether `attempt` was asked about the piece's C (and, at its Rust, its
-    /// test program) as they are now.
-    fn of_todays_c(&self, attempt: &harness_core::attempts::AttemptRecord) -> bool {
-        self.snapshot
-            .unit(&attempt.unit)
-            .is_some_and(|u| match attempt.stage {
-                None => (u.attempts.iter()).any(|a| a.record.id == attempt.id && a.bound),
-                Some(_) => u.unit.source_hash == attempt.unit_source,
-            })
+    /// Whether an answer of `attempt` can be judged today: it was asked about
+    /// the piece's C as it is now, and, when it began from an earlier try at
+    /// the Rust, about its test program too
+    /// ([`harness_core::waiting::beyond`]).
+    fn of_today(&self, attempt: &harness_core::attempts::AttemptRecord) -> bool {
+        self.snapshot.unit(&attempt.unit).is_some_and(|u| {
+            let bound = |a: &crate::model::AttemptView| a.record.id == attempt.id && a.bound;
+            let from_another = attempt.stage.is_none() && attempt.seeded_from.is_some();
+            u.unit.source_hash == attempt.unit_source
+                && (!from_another || u.attempts.iter().any(bound))
+        })
     }
 
     /// The one way to ask the question of `attempt` again, a hand-off whose

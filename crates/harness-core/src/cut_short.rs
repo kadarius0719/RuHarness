@@ -82,36 +82,20 @@ pub fn last_answer(
     crate::waiting::recorded_answer(ledger, record, (&turn.request_key, &turn.response_hash))
 }
 
-/// Whether the answer `record` ended with was judged by another try of
-/// `others`, its piece's, whatever this one took it for.
-pub fn judged_since(record: &AttemptRecord, others: &[AttemptRecord]) -> bool {
-    let Some(last) = record.turns.last() else {
-        return false;
-    };
-    (others.iter().filter(|r| r.id != record.id))
-        .flat_map(|r| &r.turns)
-        .any(|t| {
+/// The try of `others`, its piece's, that had the answer `record` ended with
+/// judged, whatever `record` took it for.
+pub fn judged_since<'a>(
+    record: &AttemptRecord,
+    others: &'a [AttemptRecord],
+) -> Option<&'a AttemptRecord> {
+    let last = record.turns.last()?;
+    (others.iter().filter(|r| r.id != record.id)).find(|r| {
+        r.turns.iter().any(|t| {
             t.request_key == last.request_key
                 && t.response_hash == last.response_hash
                 && t.result != "truncated"
         })
-}
-
-/// blake3 of the fixed text ("system") that every question begins with
-/// today: one at a piece's Rust, one at its test program. The texts are
-/// harness-llm's, which the cockpit does not hold; a test there keeps these
-/// theirs, and says the new one when a text changes.
-pub const RULES_TODAY: [&str; 2] = [
-    "blake3:272e253e3d942384f2a44fa655107ac8d68c682288c4ba49b9b8e0c05b0acb5d",
-    "blake3:8bedea8b72f56680705beaf0855effa9890953ea4fc2b9578cae82c6b42b1697",
-];
-
-/// Whether `request`, a question of `record`, begins with the text such a
-/// question begins with today. If not, the same command asks another
-/// question.
-pub fn begins_as_today(record: &AttemptRecord, request: &CompletionRequest) -> bool {
-    let stage = usize::from(record.stage.is_some());
-    crate::hash::bytes_hash(request.system.as_bytes()) == RULES_TODAY[stage]
+    })
 }
 
 /// What a hand-off's try that ended as cut short says after "the model's
@@ -120,15 +104,12 @@ pub fn begins_as_today(record: &AttemptRecord, request: &CompletionRequest) -> b
 ///
 /// An older harness ended a try so for the count alone its writer honestly
 /// gave (before 2026-12-22): such an answer is whole, which its text shows,
-/// so the words say that instead, and where it is. What `way` does with it
-/// depends on whether its question is still the one that is asked today
-/// (`same`): then it is judged; else a new question is asked.
-pub fn hand_off_words(
-    ledger: &Ledger,
-    record: &AttemptRecord,
-    way: &str,
-    same: impl FnOnce(&CompletionRequest) -> bool,
-) -> String {
+/// so the words say that instead, and where it is. `way` has it judged,
+/// whatever its question would say today, while `today`: the piece's C is the
+/// one it was given for, and its command goes on with it
+/// ([`crate::waiting::beyond`]). Else a new question is asked. Once another
+/// try had it judged, that one is named and nothing is left to do.
+pub fn hand_off_words(ledger: &Ledger, record: &AttemptRecord, way: &str, today: bool) -> String {
     let counted = last_answer(ledger, record).filter(|(_, request, answer)| {
         let limit = request.max_tokens.saturating_sub(TOKEN_CAP_MARGIN);
         answer.output_tokens >= u64::from(limit) && !shows_a_cut(answer)
@@ -142,17 +123,37 @@ pub fn hand_off_words(
     };
     let file = file.strip_prefix(ledger.root()).unwrap_or(&file);
     let file = crate::text::safe_line(&file.display().to_string());
-    let then = if same(&request) {
-        format!("To have it judged, {way}: no model is asked")
-    } else {
-        format!(
-            "The question has changed since, so this answer is not judged any more, and stays \
-             where it is. To ask the question of today, {way}"
-        )
+    let others = match record.stage {
+        None => crate::attempts::load_unit_attempts(ledger, &record.unit),
+        Some(_) => crate::attempts::load_unit_driver_attempts(ledger, &record.unit),
+    };
+    let since = judged_since(record, &others.unwrap_or_default()).map(|r| r.id.clone());
+    let (never, then) = match since {
+        Some(id) => (
+            "",
+            format!(
+                "The try {} had it judged since: what came of it is there",
+                crate::text::safe_line(&id)
+            ),
+        ),
+        None if today => (
+            ", and never judged it",
+            format!(
+                "To have it judged, {way}, which {}",
+                crate::waiting::KEPT_ASKS_ONLY
+            ),
+        ),
+        None => (
+            ", and never judged it",
+            format!(
+                "What it was asked about has changed since, so this answer is not judged any \
+                 more, and stays where it is. To ask the question of today, {way}"
+            ),
+        ),
     };
     format!(
-        "an earlier harness cut it off, for its count of {} tokens at a limit of {}, and never \
-         judged it. The answer itself looks whole: it is in {file}. {then}",
+        "an earlier harness cut it off, for its count of {} tokens at a limit of {}{never}. The \
+         answer itself looks whole: it is in {file}. {then}",
         answer.output_tokens, request.max_tokens,
     )
 }

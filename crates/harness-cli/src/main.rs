@@ -3992,7 +3992,6 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 &ledger,
                 record,
                 &reply_size::with_retry(&resume, retry),
-                outcome.drifted.as_deref(),
             ));
         }
         if let Some(drifted) = &outcome.drifted {

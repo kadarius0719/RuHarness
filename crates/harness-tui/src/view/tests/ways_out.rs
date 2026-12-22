@@ -532,22 +532,15 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
 
     // An answer an older harness cut off for its count is whole: the card
     // says so, with the count and where it is.
-    // What is done with it: judged, with no model, while its question is the
-    // one asked today (a saved question shows how that begins); asked anew
-    // once the words every question begins with, or the piece's C, are others.
-    let saved = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../harness-llm/tests/prompt-fixtures/migrate-translate.txt"
-    );
-    let saved = std::fs::read_to_string(saved).unwrap();
-    let (_, rules) = saved.split_once("=== SYSTEM ===\n").unwrap();
-    let (rules, _) = rules.split_once("\n=== USER ===\n").unwrap();
+    // What is done with it: judged, whatever the words of its question and
+    // the test program are by now; asked anew once the piece's C is another.
     let traces = harness_core::waiting::traces_dir(&ledger, &handed_off);
     std::fs::create_dir_all(&traces).unwrap();
-    let judged = format!("To have it judged, {again}: no model is asked.");
+    let judged =
+        format!("To have it judged, {again}, which asks a model only if the judge says no to it.");
     let asked_anew = format!(
-        "The question has changed since, so this answer is not judged any more, and stays where \
-         it is. To ask the question of today, {again}."
+        "What it was asked about has changed since, so this answer is not judged any more, and \
+         stays where it is. To ask the question of today, {again}."
     );
     let now = app.snapshot.unit("u-cache").unwrap();
     let now = now.attempts.iter().find(|a| a.record.id == id).unwrap();
@@ -558,14 +551,20 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
     let piece = plan.units.iter().find(|u| u.id == "u-cache").unwrap();
     let lookup = harness_core::deps::Lookup::new(&plan);
     let now = harness_core::test_program::Now::read(&ctx, &facts, &lookup, piece).unwrap();
-    for (what, begins, source, then) in [
-        ("judged", rules, &now.unit_source, &judged),
-        ("other rules", "the rules", &now.unit_source, &asked_anew),
-        ("another C", rules, &handed_off.unit_source, &asked_anew),
+    let another = String::from("another");
+    for (what, driver, source, then) in [
+        ("judged", &now.driver, &now.unit_source, &judged),
+        ("another test program", &another, &now.unit_source, &judged),
+        (
+            "another C",
+            &now.driver,
+            &handed_off.unit_source,
+            &asked_anew,
+        ),
     ] {
         let request = harness_core::traits::CompletionRequest {
             model: "m".into(),
-            system: begins.into(),
+            system: "words of an earlier day".into(),
             user: "translate".into(),
             max_tokens: 16_384,
         };
@@ -581,7 +580,7 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
         write("response", answer.to_string());
         let mut counted = handed_off.clone();
         counted.unit_source = source.clone();
-        counted.driver = now.driver.clone();
+        counted.driver = driver.clone();
         counted.turns.truncate(1);
         counted.turns[0].request_key = key.clone();
         counted.turns[0].response_hash = harness_core::hash::bytes_hash(reply.as_bytes());

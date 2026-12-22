@@ -493,7 +493,6 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
             &ledger,
             record,
             &crate::reply_size::with_retry(&resume, retry),
-            outcome.drifted.as_deref(),
         ));
     }
     if let Some(drifted) = &outcome.drifted {

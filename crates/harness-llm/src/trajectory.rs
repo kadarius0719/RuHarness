@@ -1256,7 +1256,7 @@ impl<'a> Job<'a> {
                     .is_some_and(|(question, answer)| !self.reads_cut_short(question, answer));
                 if !whole
                     || !(params.retry || first.is_some_and(begins_otherwise))
-                    || harness_core::cut_short::judged_since(of, &records)
+                    || harness_core::cut_short::judged_since(of, &records).is_some()
                 {
                     continue;
                 }

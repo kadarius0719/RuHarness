@@ -86,8 +86,8 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   those words unless the files fail in another way by then. A response
   file that holds another answer by then (the whole one, written over it) stays and is judged.
   So is the answer of a try an earlier harness cut off for its count: it is whole, so it stays
-  where it is and `--retry` has it judged, asking nothing, unless the question's words have
-  changed since: then it is a new question. No setting is part of this: `max_tokens` is in every
+  where it is and `--retry` has it judged, whatever the question's words are by now, while the
+  piece's C is the same: a model is asked only if the judge says no to it. No setting is part of this: `max_tokens` is in every
   piece's request, so another number would leave every other waiting question and kept answer
   behind. A triage or a `project ask` call makes no try and has no `--retry`: there the whole
   reply goes into the same response file and the same command reads it.
@@ -3247,13 +3247,12 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   piece's question changes". For a try an earlier harness ended for its count: "…: an earlier
   harness cut it off, for its count of N tokens at a limit of L, and never judged it. The answer
   itself looks whole: it is in <response file>." Then what the command does with it: "To have it
-  judged, run `…`: no model is asked" while its question is the one asked today, else "The
-  question has changed since, so this answer is not judged any more, and stays where it is. To
-  ask the question of today, run `…`" (told from the recorded answer:
-  `harness_core::cut_short::hand_off_words`, which the cockpit's card says too). The command
-  line has built today's question and compares it whole. The cockpit compares the text every
-  question begins with, by its digest (`cut_short::RULES_TODAY`), and the C and the test program
-  the try is of. The command the card and `state status` name for a test program's try has
+  judged, run `…`, which asks a model only if the judge says no to it" while the piece's C is the
+  one it was given for; "What it was asked about has changed since, so this answer is not judged
+  any more, and stays where it is. To ask the question of today, run `…`" once it is another; and,
+  without "and never judged it", "The try <id> had it judged since: what came of it is there"
+  (told from the recorded answer: `harness_core::cut_short::hand_off_words`, which the cockpit's
+  card says too). The command the card and `state status` name for a test program's try has
   `--promote` where that try is to take the place of one in use, and never a note's flag.
 - *Since 2026-12-01:* attempt record: additive, optional **`note_by`** — closed set
   `speed`: the steer note was written by the harness from the Speed measurement

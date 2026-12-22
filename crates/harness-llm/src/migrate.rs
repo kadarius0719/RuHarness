@@ -5597,8 +5597,7 @@ int add(int a, int b) { return a + b; }\n";
         // As that harness left it: the count the only sign, and one copy.
         let ledger = Ledger::new(fx.target.root.clone());
         let words = |record: &AttemptRecord| {
-            use harness_core::cut_short::{begins_as_today, hand_off_words};
-            hand_off_words(&ledger, record, "run `it`", |r| begins_as_today(record, r))
+            harness_core::cut_short::hand_off_words(&ledger, record, "run `it`", true)
         };
         assert!(words(&ended.record).starts_with("it stops before its end, or whoever wrote it"));
         std::fs::remove_dir_all(fx.traces.join(&ended.record.id)).unwrap();
@@ -5609,7 +5608,7 @@ int add(int a, int b) { return a + b; }\n";
             format!(
                 "an earlier harness cut it off, for its count of 4090 tokens at a limit of 4096, \
                  and never judged it. The answer itself looks whole: it is in {}. To have it \
-                 judged, run `it`: no model is asked",
+                 judged, run `it`, which asks a model only if the judge says no to it",
                 path.strip_prefix(ledger.root()).unwrap().display()
             )
         );
@@ -5619,6 +5618,13 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(done.record.id, format!("{}.r2", ended.record.id));
         assert!(unanswered_keys(&fx.traces).is_empty(), "nothing was asked");
         assert!(path.exists(), "the answer stays where it was");
+        // The earlier try says no longer that nobody judged it.
+        let words = words(&ended.record);
+        let since = format!("The try {} had it judged since:", done.record.id);
+        assert!(
+            words.contains(&since) && !words.contains("never"),
+            "{words}"
+        );
     }
 
     #[test]
