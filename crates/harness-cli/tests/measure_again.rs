@@ -538,6 +538,46 @@ fn the_question_for_a_stronger_test_program_shows_what_the_old_one_missed() {
         r.stderr
     );
     assert!(!question(&r).contains("[DRIVER IN USE]"));
+
+    // A measure or a record that cannot be read: the ordinary question, and
+    // the line says so.
+    std::fs::write(unit.join("driver.c"), &driver).unwrap();
+    let record = std::fs::read(unit.join("driver-validation.json")).unwrap();
+    for name in ["driver-measure.json", "driver-validation.json"] {
+        // The second is read where the first is not there.
+        let _ = std::fs::remove_file(unit.join("driver-measure.json"));
+        std::fs::write(unit.join(name), "{ damaged").unwrap();
+        let r = ask();
+        assert_eq!(r.code, 1, "{}\n{}", r.stdout, r.stderr);
+        assert!(
+            r.stdout
+                .contains("the measure of u-lib's test program cannot be read (parse error in ")
+                && r.stdout.contains("so the question is the ordinary one")
+                && r.stdout.contains("--measure-again"),
+            "{name}: {}\n{}",
+            r.stdout,
+            r.stderr
+        );
+        assert!(!question(&r).contains("[DRIVER IN USE]"), "{name}");
+    }
+    std::fs::write(unit.join("driver-validation.json"), &record).unwrap();
+
+    // The person's own decisions that cannot be read: what a new test
+    // program is measured by, so nothing is asked, and the way out is said.
+    std::fs::write(unit.join("ruled-out.jsonl"), "{}\n").unwrap();
+    let r = ask();
+    refused(
+        &r,
+        "your decisions on u-lib's planted bugs cannot be read",
+        "line 1",
+    );
+    assert!(
+        r.stderr
+            .contains("Put that file back (git) or mend the line")
+            && !r.stderr.contains("awaiting"),
+        "{}",
+        r.stderr
+    );
 }
 
 /// `harness <words> --target <t>`, one line of its output: the one that

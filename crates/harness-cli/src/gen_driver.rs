@@ -178,6 +178,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         );
     }
 
+    crate::missed::decisions_must_read(&ledger, &unit_id)?;
+
     // Stage routing (§13.2): flag > [llm.driver] > [llm].
     let llm = &ctx.config.llm;
     let stage = llm.driver.as_ref();

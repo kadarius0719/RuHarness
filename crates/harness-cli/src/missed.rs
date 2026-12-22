@@ -72,9 +72,9 @@ impl Newest {
 /// What the question for a stronger test program is asked with: the one
 /// `unit` has, whole, with its newest measure and the person's decisions.
 /// `None`, and the ordinary question, when the piece has none of the
-/// harness's, or its newest measure is of other C or another test program,
-/// stopped before any bug was planted, or missed none: the lines said here
-/// tell which, and what would show more.
+/// harness's, or its newest measure cannot be read, is of other C or another
+/// test program, stopped before any bug was planted, or missed none: the
+/// lines said here tell which, and what would show more.
 pub(crate) fn in_use(
     ctx: &TargetContext,
     ledger: &Ledger,
@@ -85,8 +85,22 @@ pub(crate) fn in_use(
         return Ok(None);
     }
     let piece = Piece::load(ctx.clone(), id)?;
-    let newest = Newest::of(&piece, unit)?;
     let again = crate::hint(ctx, &format!("gen-driver {id} --measure-again"));
+    let newest = match Newest::of(&piece, unit) {
+        Ok(newest) => newest,
+        // A damaged record is no reason not to ask: the question is then
+        // the ordinary one.
+        Err(e) if is_damaged(&e) => {
+            out(format!(
+                "gen-driver: the measure of {id}'s test program cannot be read ({}), so the \
+                 question is the ordinary one, without that test program and what it missed; \
+                 `{again}` measures it anew",
+                safe_line(&e.to_string())
+            ));
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
     if !newest.fresh {
         out(format!(
             "gen-driver: the newest measure of {id}'s test program is of other C or another test \
@@ -113,10 +127,11 @@ pub(crate) fn in_use(
     let bugs = |n: usize| format!("{n} planted bug{}", if n == 1 { "" } else { "s" });
     out(format!(
         "gen-driver: {id} has a test program, which caught {} of {}; the question for a stronger \
-         one shows it, and the {} it missed{}",
+         one shows it, and the {} it missed{}{}",
         stats.killed,
         bugs(usize::try_from(stats.compiled).unwrap_or(usize::MAX)),
         bugs(missed),
+        beyond_words(in_use.beyond_the_count(), stats.compiled),
         match ruled_out {
             0 => String::new(),
             n => format!(", and the {} you ruled out", bugs(n)),
@@ -129,6 +144,41 @@ pub(crate) fn in_use(
         ));
     }
     Ok(Some(in_use))
+}
+
+/// Why what was caught and what was missed do not add up: `n` of the missed
+/// ones were tried after the `counted` that make the count.
+fn beyond_words(n: usize, counted: u32) -> String {
+    match n {
+        0 => String::new(),
+        n => format!(
+            " ({n} of them tried beyond those {counted}, in functions where it had caught none)"
+        ),
+    }
+}
+
+/// Whether `e` says that a record is there and cannot be read.
+fn is_damaged(e: &anyhow::Error) -> bool {
+    use harness_core::Error;
+    matches!(
+        e.downcast_ref::<Error>(),
+        Some(Error::Parse { .. } | Error::SchemaTooNew { .. } | Error::Io { .. })
+    )
+}
+
+/// Refuse to ask for a test program of `id` while the person's decisions on
+/// its planted bugs cannot be read: the new one is measured by them, and a
+/// question would send the model after bugs they ruled out.
+pub(crate) fn decisions_must_read(ledger: &Ledger, id: &str) -> Result<()> {
+    if let Err(e) = ruled_out::load(ledger, id) {
+        bail!(
+            "your decisions on {id}'s planted bugs cannot be read, and its test program is \
+             measured by them, so no model is asked: {}. Put that file back (git) or mend the \
+             line; without the file, every decision in it is gone and those bugs count again",
+            safe_line(&e.to_string())
+        );
+    }
+    Ok(())
 }
 
 /// The three commands as a person types them for this piece.

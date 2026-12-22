@@ -731,7 +731,8 @@ pub fn run_driver_generation_checked(
     // The last sections of a question for a stronger driver: with the one in
     // use shown, and without it.
     let stronger = |shown| match (&recorded, in_use) {
-        (Some(sections), _) => sections.clone(),
+        (Some(sections), _) if shown => sections.clone(),
+        (Some(sections), _) => missed_bugs::without_the_driver(sections),
         (None, Some(in_use)) => in_use.sections(&unit.files, &sources, shown),
         (None, None) => String::new(),
     };
@@ -749,7 +750,7 @@ pub fn run_driver_generation_checked(
     if let Some((text, view)) = &strict {
         smaller.push((format!("{text}{}", stronger(true)), *view));
     }
-    if recorded.is_none() && in_use.is_some() {
+    if asks_stronger {
         let (text, view) = strict
             .as_ref()
             .map_or((&plain, &views.main), |(t, v)| (t, *v));
@@ -3329,6 +3330,108 @@ return 0;\n}\n";
             "{shown}"
         );
         assert!(section(&user, "PLANTED BUGS IT MISSED").contains("| 1. line 3 in add"));
+    }
+
+    /// The most bytes a question may have here.
+    fn limit() -> usize {
+        3 * usize::try_from(crate::slim::DEFAULT_MAX_QUESTION_TOKENS).unwrap()
+    }
+
+    /// Record the turns `seen` as a hand-off's files hold them, and replay
+    /// `outcome`'s attempt: the turns that drifted.
+    fn replayed(
+        fx: &Fx,
+        outcome: &DriverOutcome,
+        seen: &[CompletionRequest],
+        verdicts: Vec<DriverValidation>,
+        in_use: &InUse,
+    ) -> Option<Vec<usize>> {
+        std::fs::create_dir_all(&fx.traces).unwrap();
+        for request in seen {
+            TraceAdapter::record(&fx.traces, request, &good().unwrap()).unwrap();
+        }
+        let replay = resolved(
+            Box::new(TraceAdapter::new(&fx.traces, false)),
+            "replay",
+            false,
+        );
+        run_stronger(
+            fx,
+            &replay,
+            &FakeJudge::with(verdicts),
+            in_use,
+            Some(&outcome.record.id),
+        )
+        .unwrap()
+        .drifted
+    }
+
+    /// A repair carries the first question, the last reply and what is
+    /// wrong with it: where that is too large, the turn is asked without
+    /// the driver in use, and the attempt goes on instead of closing on its
+    /// size after a paid answer. Its replay asks the same.
+    #[test]
+    fn a_repair_too_large_with_the_driver_in_use_is_asked_without_it() {
+        let fx = fixture("stronger-grows");
+        let mut in_use = in_use();
+        let (provider, seen) = scripted("external", false, vec![good()]);
+        let judge = FakeJudge::with(vec![green()]);
+        run_stronger(&fixture("stronger-size"), &provider, &judge, &in_use, None).unwrap();
+        let first = seen.borrow()[0].clone();
+        let left = limit() - first.user.len() - first.system.len();
+        // The first question just fits; one more line would not.
+        in_use.program = format!("/* {} */\n{}", "x".repeat(left - 200), in_use.program);
+
+        let (provider, seen) = scripted("external", false, vec![good(), good()]);
+        let judge = FakeJudge::with(vec![weak(3), green()]);
+        let outcome = run_stronger(&fx, &provider, &judge, &in_use, None).unwrap();
+        assert_eq!(
+            results(&outcome.record),
+            [("generate", "oracle"), ("repair", "green")]
+        );
+        let seen = seen.borrow().clone();
+        assert!(section(&seen[0].user, "DRIVER IN USE").contains("```c"));
+        let repair = section(&seen[1].user, "DRIVER IN USE");
+        assert!(
+            repair.contains("It is not shown here") && !repair.contains("```c"),
+            "{} bytes",
+            repair.len()
+        );
+        assert!(section(&seen[1].user, "PLANTED BUGS IT MISSED").contains("| 1. "));
+        assert_eq!(
+            replayed(&fx, &outcome, &seen, vec![weak(3), green()], &in_use),
+            Some(vec![])
+        );
+    }
+
+    /// An attempt asked with the headers at their shortest and the driver in
+    /// use left out: today that question would fit with fuller headers, as
+    /// the driver is not in it, but the replay asks what was asked.
+    #[test]
+    fn a_replay_of_a_shortened_question_asks_it_as_shortened() {
+        let mut fx = fixture("stronger-shortened");
+        let header = fx.target.root.join("src/unit.h");
+        std::fs::write(
+            &header,
+            format!(
+                "/* {} */\nextern int a;\n{H_SOURCE}",
+                "about a ".repeat(crate::slim::SLIM_ABOVE_BYTES / 7)
+            ),
+        )
+        .unwrap();
+        fx.facts.files[1].hash = hash::file_hash(&header).unwrap();
+        let mut in_use = in_use();
+        in_use.program = format!("{DRIVER}/* {} */\n", "x".repeat(limit()));
+        let (provider, seen) = scripted("external", false, vec![good()]);
+        let judge = FakeJudge::with(vec![green()]);
+        let outcome = run_stronger(&fx, &provider, &judge, &in_use, None).unwrap();
+        let seen = seen.borrow().clone();
+        assert!(!seen[0].user.contains("about a about a"));
+        assert!(section(&seen[0].user, "DRIVER IN USE").contains("It is not shown here"));
+        assert_eq!(
+            replayed(&fx, &outcome, &seen, vec![green()], &in_use),
+            Some(vec![])
+        );
     }
 
     /// An attempt whose repair listed ten missed bugs by kind alone, as a

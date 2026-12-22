@@ -480,7 +480,9 @@ pub(crate) struct Job<'a> {
     /// too large to read ([`Job::readable`]) or for the provider's window
     /// ([`preflight`]). First the strictest shortening of the headers
     /// ([`crate::slim`]'s level 3) when it shows something different; the
-    /// driver stage adds its own. Empty: nothing smaller to ask.
+    /// driver stage adds its own. Empty: nothing smaller to ask. A repair
+    /// turn, which quotes the last reply and what is wrong with it, chooses
+    /// again among them ([`Run::next_request`]).
     pub(crate) smaller: &'a [(&'a str, &'a SourceView)],
 }
 
@@ -592,32 +594,33 @@ impl<'a> Job<'a> {
         }
         let first = self.first_request()?;
         // Before any record exists; `checked_complete` repeats it per call.
-        // A first request too large to read is asked with the next smaller
-        // one instead, while there is one: decided by the first request
-        // alone, so every turn and every later run asks the same.
-        let fits = self
-            .readable(&first)
-            .and_then(|()| preflight(provider, &first));
-        if let Err(e) = fits {
-            match self.smaller.split_first() {
-                Some((&(pinned, shown), smaller))
-                    if crate::slim::is_too_large(&e) || is_context_error(&e) =>
-                {
-                    return Job {
-                        pinned,
-                        shown,
-                        smaller,
-                        unit_source: self.unit_source.clone(),
-                        driver: self.driver.clone(),
-                        program: self.program.clone(),
-                        ..*self
-                    }
-                    .run();
+        let first_key = TraceAdapter::request_key(&first)?;
+        // A replay asks with the one the pinned attempt was asked with: the
+        // size that chose it then was its provider's to say.
+        let recorded = self.recorded_first_key();
+        if recorded.as_ref().is_some_and(|key| *key != first_key) {
+            for at in 0..self.smaller.len() {
+                let job = self.with_smaller(at);
+                let key = TraceAdapter::request_key(&job.first_request()?)?;
+                if recorded.as_ref() == Some(&key) {
+                    return job.run();
                 }
-                _ => return Err(e),
             }
         }
-        let first_key = TraceAdapter::request_key(&first)?;
+        // A first request too large to read is asked with the next smaller
+        // one instead, while there is one.
+        let fits = if recorded.as_ref() == Some(&first_key) {
+            Ok(())
+        } else {
+            self.readable(&first)
+                .and_then(|()| preflight(provider, &first))
+        };
+        if let Err(e) = fits {
+            if !self.smaller.is_empty() && is_a_size(&e) {
+                return self.with_smaller(0).run();
+            }
+            return Err(e);
+        }
 
         if provider.kind == REPLAY_KIND {
             let recorded = self.find_recorded(&first_key)?;
@@ -755,6 +758,40 @@ impl<'a> Job<'a> {
             drifted: None,
             verdict,
         })
+    }
+
+    /// This job asked with the smaller request `at`, those after it left.
+    fn with_smaller(&self, at: usize) -> Job<'a> {
+        let (pinned, shown) = self.smaller[at];
+        Job {
+            pinned,
+            shown,
+            smaller: &self.smaller[at + 1..],
+            unit_source: self.unit_source.clone(),
+            driver: self.driver.clone(),
+            program: self.program.clone(),
+            ..*self
+        }
+    }
+
+    /// The key of the first request the attempt a replay pins was asked
+    /// with; `None` for any other run, and for a record that says none.
+    fn recorded_first_key(&self) -> Option<String> {
+        let (true, Some(id)) = (
+            self.params.provider.kind == REPLAY_KIND,
+            self.params.attempt,
+        ) else {
+            return None;
+        };
+        if !harness_core::plan::is_clean_segment(id) {
+            return None;
+        }
+        // A record that cannot be read says nothing here: the replay names
+        // what is wrong with it.
+        load_record(&self.attempts_dir().join(id), id)
+            .ok()
+            .flatten()
+            .and_then(|record| record.turns.first().map(|t| t.request_key.clone()))
     }
 
     /// `migration/units/<unit>/<attempts subdir>/`.
@@ -1760,7 +1797,8 @@ impl Run<'_> {
         let mut index = 0usize;
         loop {
             if index > 0 {
-                request = self.repair_request(&state, &record.turns);
+                let (next, fits) = self.next_request(&state, &record.turns, index);
+                request = next;
                 // R-3 render invariant: evidence is machine-independent. A
                 // path the scrub list names surviving into [EVIDENCE] is a
                 // harness bug — it would reach the provider and make the
@@ -1772,15 +1810,7 @@ impl Run<'_> {
                         index + 1
                     )));
                 }
-                // Verifying sends nothing, so no profile limit applies.
-                let checked = if self.verifying.is_none() {
-                    self.job
-                        .readable(&request)
-                        .and_then(|()| preflight(provider, &request))
-                } else {
-                    Ok(())
-                };
-                if let Err(e) = checked {
+                if let Err(e) = fits {
                     // Not a model outcome — but under this profile the
                     // trajectory cannot continue, so it is over, and the
                     // ledger must not claim it is still in progress.
@@ -2142,8 +2172,13 @@ impl Run<'_> {
 
     /// The stateless repair request: the pinned sections again, then the
     /// current files, the failure, and the turn history.
-    fn repair_request(&self, state: &RepairState, turns: &[Turn]) -> CompletionRequest {
-        let texts = self.job.stage.texts();
+    fn repair_request(
+        &self,
+        job: &Job<'_>,
+        state: &RepairState,
+        turns: &[Turn],
+    ) -> CompletionRequest {
+        let texts = job.stage.texts();
         let current = match &state.files {
             Some(files) => emission::render_spec(texts.spec, files),
             None => texts.no_current.to_string(),
@@ -2173,16 +2208,69 @@ impl Run<'_> {
             .collect();
         // Every turn of a steer attempt carries the note: a stateless repair
         // turn must not lose what the reviewer asked for.
-        self.job.request(render_turn(
-            self.job.pinned,
+        job.request(render_turn(
+            job.pinned,
             texts,
             &current,
             (class, explanation, &evidence),
             &history.concat(),
-            self.job.steer().map(|seed| seed.note.as_str()),
+            job.steer().map(|seed| seed.note.as_str()),
             texts.repair_task,
         ))
     }
+
+    /// The request of repair turn `index`, and whether it can be sent. It
+    /// carries what the first one did, the last reply and what is wrong with
+    /// it, so it can be too large where the first was not: then it is asked
+    /// with the next smaller one ([`Job::smaller`]) that fits, chosen anew at
+    /// each turn, so that a paid answer is not lost to the size of the
+    /// question after it. Verifying sends nothing: the one the recorded turn
+    /// was asked with, whatever its size.
+    fn next_request(
+        &self,
+        state: &RepairState,
+        turns: &[Turn],
+        index: usize,
+    ) -> (CompletionRequest, Result<(), Error>) {
+        let asked = |at: usize| {
+            let smaller = at.checked_sub(1).map(|at| self.job.with_smaller(at));
+            let job = smaller.as_ref().unwrap_or(self.job);
+            let request = self.repair_request(job, state, turns);
+            let fits = job
+                .readable(&request)
+                .and_then(|()| preflight(self.provider, &request));
+            (request, fits)
+        };
+        if self.verifying.is_some() {
+            let recorded = self.recorded_pairs.get(index).map(|(r, _)| r.user.as_str());
+            let at = (0..=self.job.smaller.len())
+                .find(|at| {
+                    let pinned = match at.checked_sub(1) {
+                        Some(at) => self.job.smaller[at].0,
+                        None => self.job.pinned,
+                    };
+                    recorded.is_some_and(|user| {
+                        (user.strip_prefix(pinned)).is_some_and(|rest| rest.starts_with("\n["))
+                    })
+                })
+                .unwrap_or(0);
+            return (asked(at).0, Ok(()));
+        }
+        let mut last = asked(0);
+        for at in 1..=self.job.smaller.len() {
+            match &last.1 {
+                Err(e) if is_a_size(e) => last = asked(at),
+                _ => break,
+            }
+        }
+        last
+    }
+}
+
+/// Whether `e` says that a request is too large, for a model to read or for
+/// the provider's window: a smaller one may still be asked.
+fn is_a_size(e: &Error) -> bool {
+    crate::slim::is_too_large(e) || is_context_error(e)
 }
 
 /// The user text of a repair-shaped turn. `[GUIDANCE]` (a steer attempt's

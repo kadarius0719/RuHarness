@@ -600,6 +600,17 @@ impl MutationStats {
         all
     }
 
+    /// How many of `missed` ([`MutationStats::told`]) are not of the main
+    /// draw but of a function's own, tried after it: the counts `compiled`
+    /// and `killed` do not hold those, so what was caught and what was
+    /// missed need not add up to what counted.
+    pub fn beyond_the_count(&self, missed: &[&Survivor]) -> usize {
+        let counted = |bug: &Survivor| {
+            self.survivors.contains(bug) || self.ruled_out.iter().any(|r| r.bug == *bug)
+        };
+        missed.iter().filter(|bug| !counted(bug)).count()
+    }
+
     /// What this measure has to say to whoever writes the next test
     /// program: the bugs it missed that a test program should catch, and
     /// the ones the person ruled out, each with their reason, both by file
@@ -2305,6 +2316,9 @@ mod tests {
         assert_eq!(all[0], "line 1 in f: the number 1 made 2");
         assert!(all.contains(&"line 5 in w: `+` made `-`".to_string()));
         assert_eq!(all[12], "line 21 in w: `<` made `<=`");
+        // One of them is of the function's own draw, which no count holds.
+        assert_eq!((stats.compiled, stats.killed), (13, 1));
+        assert_eq!(stats.beyond_the_count(&stats.all_missed()), 1);
         assert_eq!(
             without_missed(&c.detail),
             c.detail.split("; missed: ").next().unwrap()
