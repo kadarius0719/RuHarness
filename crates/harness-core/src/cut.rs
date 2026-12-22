@@ -163,6 +163,9 @@ pub struct Checked {
     pub scenarios: u64,
     /// The input files the others ran on, and in how many ways.
     pub inputs: usize,
+    /// The input files there were beside them: not run, for time.
+    #[serde(default)]
+    pub inputs_left: usize,
     /// The ways the program was run on each input file.
     pub ways: usize,
     /// The runs that could not be compared (the original itself does not

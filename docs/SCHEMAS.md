@@ -399,7 +399,8 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
       "shared": ["…"], "uses": ["…"], "defines": ["…"], "variables": [], "needs": ["…"] }],
     "checked": { "at": "…", "names_before": 176, "names_after": 230,
       "functions_shared": 54, "variables_shared": 0, "renamed": {}, "runs": 1200,
-      "scenarios": 12, "inputs": 150, "ways": 8, "skipped": 0 }
+      "scenarios": 12, "inputs": 150, "inputs_left": 0, "ways": 8,
+      "skipped": 0 }
   }],
   "refused": [{ "file": "…", "made_from": { }, "part_bytes": 40000, "why": "…" }]
 }
@@ -414,8 +415,8 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
   outside them is repeated from other parts. Bugs are planted in `own` only.
 - `shared` and `uses`: the names that were private to the file and that a part defines for,
   or takes from, another. `defines`, `variables`, `needs`: what its object says.
-- `runs` counts comparisons that gave the same result; `skipped`, runs the original itself
-  does not repeat.
+- `runs` counts comparisons that gave the same result; `inputs_left`, the input files not run,
+  for time; `skipped`, runs the original itself does not repeat.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
 

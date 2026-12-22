@@ -295,12 +295,26 @@ fn checked_words(checked: &Checked) -> String {
         on.push(format!("{} of its scenarios", thousands(checked.scenarios)));
     }
     if checked.inputs > 0 {
+        let all = checked.inputs + checked.inputs_left;
+        let (of, others) = match checked.inputs_left {
+            0 => (String::new(), ""),
+            _ => (
+                format!("{} of ", thousands(checked.inputs as u64)),
+                ", the others left out for time",
+            ),
+        };
         on.push(format!(
-            "{} input file{} in {} way{}",
-            thousands(checked.inputs as u64),
-            if checked.inputs == 1 { "" } else { "s" },
+            "{of}{} input file{} in {} way{}{others}",
+            thousands(all as u64),
+            if all == 1 { "" } else { "s" },
             checked.ways,
             if checked.ways == 1 { "" } else { "s" }
+        ));
+    }
+    if checked.skipped > 0 {
+        on.push(format!(
+            "{} more could not be compared: the original does not repeat them, or does not finish",
+            thousands(checked.skipped)
         ));
     }
     format!(
@@ -947,6 +961,7 @@ impl Work<'_> {
             }
             checked.inputs += inputs.len();
         }
+        checked.inputs_left = gathered.found.saturating_sub(checked.inputs);
         checked.ways = shapes.len();
         checked.at = harness_core::ledger::now_utc();
         if checked.runs == 0 {
@@ -1189,5 +1204,36 @@ fn without_column(line: &str) -> String {
             format!("{file}:{row}:{rest}")
         }
         _ => line.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What was left out of the check is said beside what was run.
+    #[test]
+    fn the_line_says_what_was_not_run() {
+        let mut checked = Checked {
+            runs: 3530,
+            scenarios: 10,
+            inputs: 440,
+            ways: 8,
+            ..Checked::default()
+        };
+        assert_eq!(
+            checked_words(&checked),
+            "The program built from the parts gave the same result as the original on 3,530 runs \
+             (10 of its scenarios, 440 input files in 8 ways)"
+        );
+        checked.inputs_left = 72;
+        checked.skipped = 3;
+        assert_eq!(
+            checked_words(&checked),
+            "The program built from the parts gave the same result as the original on 3,530 runs \
+             (10 of its scenarios, 440 of 512 input files in 8 ways, the others left out for \
+             time, 3 more could not be compared: the original does not repeat them, or does not \
+             finish)"
+        );
     }
 }
