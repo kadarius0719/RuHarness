@@ -162,8 +162,9 @@ The screen and the command line use different words for the same things:
   once; a plan run does it by itself at its end.
 - `⚑ Rust kept, not judged yet`: the piece's test program already does something else
   with the memory checker on before that Rust is part of it. That is no verdict on
-  the Rust, and no model is asked for it again: the card (`i`) says what stands in the
-  way and what judges it then ([the judge page](judge.md)).
+  the Rust, and the answer is kept: the card (`i`) says what stands in the way and what
+  judges it then. A model is asked only if the judge says no to it, or if its question
+  has changed since ([the judge page](judge.md)).
 - `⚑ waiting for your answer`: a model asked a question. Answer it in the
   chat (`Tab`), or drop the waiting try from the piece's menu.
 - `✗ failing`: the judge's last check failed; `v` shows each check, the failed

@@ -1833,10 +1833,14 @@ C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-mark
 `attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
 "response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}]}`. The next `migrate`
 judges the same answer again: from the traces for a hand-off, and for a live provider from the kept
-attempt's own traces (same provider and model). `--retry` asks for a new sample only once that
-answer is judged: while the newest sample is the one whose answer waits, it goes on with it (and
-`harness run`, which passes `--retry` as soon as a piece has a finished attempt, asks no model for
-it either). **Once the answer is judged, green or red**, the file moves to the attempt's
+attempt's own traces (same provider and model). That asks a model in two cases only, and every
+place that speaks of it says so in the same words (`harness_core::waiting::KEPT_ASKS_ONLY`:
+`asks a model only if the judge says no to it or its question has changed since`): the judge says
+no, and a repair is asked for as after any answer; or the question is no longer the one that was
+answered (a piece it calls is in Rust now, say). `--retry` asks for a new sample only once that
+answer is judged: while the newest sample is the one whose answer waits, it goes on with it, also
+when the test program was written anew in between (and so does `harness run`, which passes
+`--retry` as soon as a piece has a finished attempt). **Once the answer is judged, green or red**, the file moves to the attempt's
 `withdrawn/not-judged.json` (`not-judged-2.json`, … when there is one), and so does the file of any
 other attempt of the piece that waited with the same `answer` (the test program changed in
 between, so another attempt judged it); nothing reads it there.
@@ -1861,6 +1865,15 @@ piece's C as it is now. Once that changed, no command or screen says that it wai
 `harness run` says the refusal whole, leaves the piece out as not moved and goes on with the next.
 Run again, it measures the piece's test program first when that is due (a switch was set), then
 judges the answer.
+**Its own answers only** (2026-12-22): a run asks with no label, no note, and the provider and
+model it was given (else the configured ones), so it finds only what was kept so. A kept answer
+that the cockpit's chat asked for (its traces are in `traces/chat/`), that began from an earlier
+try with a note, or that another provider or model gave, is left out with that reason and the
+command that judges it, after `gen-driver <UNIT> --measure-again` when its test program comes
+first: `its Rust is kept, not judged yet; a run goes on with its own tries only, and this one was
+asked for in the cockpit's chat: `harness migrate <UNIT> --requester=chat …` judges it, and asks
+a model only if …`. The words of the refusal name `harness run` only when a run would take the
+piece and judge that answer.
 After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
 are, never that the set-up may be at fault: they do not count towards the three that stop it for
 that. `run --list` and `state status` say that the answer is kept, and the command that judges it
@@ -2443,12 +2456,22 @@ u-b`), or when it rests on what no longer stands (below). `state status` then ad
 `test-program=out-of-date(<why>; <what to do>)` with the command that clears it: `gen-driver
 <unit> --measure-again` (no model), or `--promote` when the test program itself must change.
 `migrate` refuses with the same words. What comes first is one answer too
-(`Leaning::comes_first`), and of a piece still C `harness run` does it: `--measure-again` when
-that may be enough, else a new test program; it leaves the piece out as needing attention only
-when what helps is the person's to do (a switch its C offers), or when a green try waits that a
-new test program would throw away. A piece in Rust it leaves out. When the new test program is the
-one in place, byte for byte, its new check is recorded in place of the one that did not count
-(`gen-driver`, with or without `--promote`). Nothing is said while the C changed since the plan: that comes first.
+(`Leaning::comes_first`), and it is the one the words name: where the way out names
+`--measure-again`, the measure (of other C, another test program or other linked pieces than the
+record's, a record that cannot be read, a decision taken back); once a measure of the same inputs
+did not pass, a new test program. Of a piece still C `harness run` does it; it leaves the piece
+out as needing attention only when what helps is the person's to do (a switch its C offers), or
+when a green try waits that a new test program would throw away. A piece in Rust it leaves out.
+When the new test program is the one in place, byte for byte, its new check is recorded in place
+of the one that did not count (`gen-driver`, with or without `--promote`), and nothing is said to
+be replaced.
+
+**The same text never clears "varies"** (2026-12-22). While the record or the newest measure says
+that the test program did not print the same on every run, of the same C, the same `driver.c` and
+the same linked pieces, one check that passes proves nothing: `--measure-again` measures nothing,
+says so and exits 10, with both records as they were; and a try whose answer is that text keeps
+the earlier refusal as its result, so the next turn asks for a repair told what varied. The way
+on is a new test program (`gen-driver <unit> --promote`). Nothing is said while the C changed since the plan: that comes first.
 
 **A record rests on the decisions it was made with** (`harness_core::ruled_out::leaning`). The
 bugs a record left out are the ones in its `ruled_out` lists (the main draw's and each
@@ -5880,11 +5903,15 @@ Rust try made for today's C and test program — a run leaves such a piece out (
 the person's call, with `migrate <UNIT> --retry`); the cockpit's run tries it again.
 
 **A test program measured again** (2026-12-22) is a step of the run's own. After it the piece is
-read again, and the run does what it needs then: its Rust, where a kept answer is judged and no
-model asked. When a try of it waits for the person (one that passed, or one the judge said no
+read again, and the run does what it needs then: its Rust, where a kept answer of the run's own
+is judged ("The answer is kept", above). When a try of it waits for the person (one that passed, or one the judge said no
 to), it is `left-for-later` with that reason. A measure that does not pass leaves the piece not
 moved, as a new test program that does not, and the next run asks for a new one. A question
-about a test program that counts today holds nothing up: the piece goes on to its Rust.
+about a test program holds a piece up only while a new test program is what comes first: with
+one that counts today, or one that is measured again first, the piece goes on, here and in the
+cockpit. A measure that could not be made (`Error::CannotMeasure`: no copy of the C with a bug in
+it compiles, say) leaves the piece not moved, is tried again by the next run, and does not count
+towards the three in a row below.
 
 Each piece left out is named with its reason, one line each (`run: left out: <UNIT> — <why>`):
 stays C; set aside; another harness command is working on it; cannot move (the plan's own
@@ -5905,7 +5932,8 @@ judged (<the refusal's first line>); …`), the project is locked, its records a
 stale, the run is interrupted, the model provider fails (`harness_llm::providers::
 is_provider_failure`: an error status after the retry — a rate or usage limit, a sign-in or key
 refused, the server down — or no answer at all; the provider's own words are the error line), or
-three pieces in a row were not moved (`run harness doctor`). Facts that no longer describe the
+three pieces in a row were not moved (`run harness doctor`; one whose test program could not be
+measured does not count, nor does it end such a row). Facts that no longer describe the
 C, or no plan, are refused before anything runs.
 
 **After the last piece.** When every piece is in Rust (at the end of a run, or at its start), the
@@ -5916,7 +5944,8 @@ found a difference (the lines above say where): the program is not written`, and
 it agrees and `--to <dir>` was given or an earlier export is on record (`<ledger>/export.json`),
 the program is written by `export::cmd_export` with `--to` and `--name` as given (export's own
 lines, refusals and exit); without either, the run ends naming the command
-(`harness export --to <folder>`, with `--name` when given).
+(`harness export --to <folder>`, with `--name` when given; every line of the run that names this
+command gives the `--to` and `--name` that were typed).
 
 **Pieces in Rust that ask for something** (2026-12-21) are named wherever the run says it is
 done: at its start with nothing to move (`run: every piece is in Rust — nothing to move`), with
