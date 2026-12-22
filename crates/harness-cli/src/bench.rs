@@ -1406,8 +1406,10 @@ fn replay_all(suite_dir: &Path) -> Result<Vec<String>> {
                     // to show whole shows its headers as this build
                     // compiles them.
                     let as_built = || harness_oracle::directive_pass(&ctx, unit);
+                    let layouts = || harness_oracle::layouts(&ctx, unit);
                     let params = harness_llm::MigrateParams {
                         as_built: Some(harness_llm::DirectivePass(&as_built)),
+                        layouts: Some(harness_llm::LayoutProbe(&layouts)),
                         requester: rec.requester.as_deref(),
                         answer_key: None,
                         provider: &resolved,

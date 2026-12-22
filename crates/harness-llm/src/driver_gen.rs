@@ -1114,6 +1114,7 @@ return 0;\n}\n";
     ) -> Result<DriverOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,
@@ -1267,6 +1268,7 @@ return 0;\n}\n";
         let judge = FakeJudge::with(validations);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -1404,6 +1406,7 @@ return 0;\n}\n";
         let judge = FakeJudge::with(validations);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -1618,6 +1621,7 @@ return 0;\n}\n";
         let judge = FakeJudge::with(vec![green()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -2460,6 +2464,7 @@ return 0;\n}\n";
     ) -> Result<DriverOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,
@@ -2681,6 +2686,7 @@ return 0;\n}\n";
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -2718,6 +2724,7 @@ return 0;\n}\n";
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -2788,6 +2795,7 @@ return 0;\n}\n";
         let (provider, _) = scripted("external", false, vec![reply(text)]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,

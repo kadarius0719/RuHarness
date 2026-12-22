@@ -253,6 +253,8 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     let as_built = || harness_oracle::directive_pass(&ctx, unit);
     let params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
+        // A test program is C: it reads the headers themselves.
+        layouts: None,
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
         provider: &resolved,

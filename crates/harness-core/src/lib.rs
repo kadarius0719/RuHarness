@@ -24,6 +24,7 @@ pub mod features;
 pub mod grants;
 pub mod hash;
 pub mod inputs_check;
+pub mod layouts;
 pub mod ledger;
 pub mod observer;
 pub mod perf;

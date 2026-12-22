@@ -38,6 +38,7 @@ use harness_core::error::Error;
 use harness_core::facts::Facts;
 use harness_core::features::{FeatureSnapshot, FeaturesNow};
 use harness_core::hash;
+use harness_core::layouts::Layouts;
 use harness_core::ledger::Ledger;
 use harness_core::observer::Finding;
 use harness_core::plan::{is_clean_segment, Plan, Unit};
@@ -86,9 +87,9 @@ pub const CANDIDATE_LIB_RS_WITH_SYS: &str = "#![deny(unsafe_code)]\n\
 #[allow(unsafe_code)] mod ffi;\n\
 #[allow(unsafe_code)] mod sys;\n";
 
-/// The line a candidate's `src/lib.rs` ends with when the harness carries
-/// tables of the piece's C ([`TABLES_PATH`]): the module of plain data,
-/// with unsafe code forbidden in it.
+/// The line a candidate's `src/lib.rs` has when the harness carries tables
+/// of the piece's C ([`TABLES_PATH`]): the module of plain data, with unsafe
+/// code forbidden in it. Last, but for [`crate::layouts::LAYOUT_LIB_LINE`].
 pub const TABLES_LIB_LINE: &str = "#[forbid(unsafe_code)] mod tables;\n";
 
 /// The line a candidate's `src/lib.rs` has when the candidate holds the
@@ -105,7 +106,9 @@ pub const CMEM_LIB_LINE: &str = "#[allow(unsafe_code)] mod cmem;\n";
 /// carries (`tables`). Every other unit's crate is byte for byte what it
 /// was, and so is a candidate recorded before the memory grant (`cmem`
 /// false: it holds no `src/cmem.rs`) or before the module stood for more
-/// than files (`sys` false: it holds no `src/sys.rs`).
+/// than files (`sys` false: it holds no `src/sys.rs`). A candidate asked
+/// with the C compiler's numbers has one line more after these,
+/// [`crate::layouts::LAYOUT_LIB_LINE`].
 pub fn candidate_lib_rs(sys: bool, cmem: bool, tables: bool) -> String {
     let mut out = if sys {
         CANDIDATE_LIB_RS_WITH_SYS
@@ -1039,6 +1042,24 @@ pub struct MigrateParams<'a> {
     /// them. `None`: never asked; such a request's headers lose their
     /// comments only.
     pub as_built: Option<crate::slim::DirectivePass<'a>>,
+    /// The C compiler's sizes and field offsets of the types the piece's C
+    /// uses ([`crate::layouts`]), asked once a run for a piece's Rust (never
+    /// for a test program, nor for the piece holding `main`). `None`: never
+    /// asked, and the request has no `[LAYOUTS]`.
+    pub layouts: Option<LayoutProbe<'a>>,
+}
+
+/// Asks the C compiler for the layouts of the types the piece's C uses:
+/// `Ok(None)` when it refuses the piece's C itself (the request then goes
+/// without the section). An error stops the run: a request that sometimes
+/// lacked the section would be another request.
+#[derive(Clone, Copy)]
+pub struct LayoutProbe<'a>(pub &'a dyn Fn() -> Result<Option<Layouts>, Error>);
+
+impl std::fmt::Debug for LayoutProbe<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LayoutProbe")
+    }
 }
 
 /// The seed and note of a steer attempt.
@@ -1244,6 +1265,12 @@ pub fn run_migration(
     } else {
         Vec::new()
     };
+    // The piece holding `main` gets none of the harness's modules over C.
+    let layouts = match params.layouts {
+        Some(LayoutProbe(ask)) if program.is_none() => ask()?.unwrap_or_default(),
+        _ => Layouts::default(),
+    };
+    let layouts_section = crate::layouts::section(&layouts);
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
     let thread_calls = harness_core::grants::class_calls(facts, unit, "thread");
@@ -1262,6 +1289,7 @@ pub fn run_migration(
         threads: &thread_calls,
         program: program.as_ref().map(|p| p.root.as_str()),
         shown: &views.main,
+        layouts: &layouts_section,
         build: &build,
     };
     let pinned_with = |shown| {
@@ -1297,6 +1325,7 @@ pub fn run_migration(
         memory_grant,
         human_edit_cmem: None,
         tables_rs: (!tables.is_empty()).then(|| harness_scan::tables_rs(&tables)),
+        layout_rs: crate::layouts::module(&layouts),
         program,
         check_times: RefCell::default(),
     };
@@ -1489,6 +1518,10 @@ pub struct HumanEdit<'a> {
     /// edit, whose candidate gets it when the unit does
     /// ([`harness_core::grants::sys_module`]).
     pub recorded_without_sys: bool,
+    /// The `src/layout.rs` its candidate gets ([`crate::layouts::module`]),
+    /// under today's rule on mirrors; `None` for a piece with no listed
+    /// type, and for an edit made on a crate recorded without the module.
+    pub layout_rs: Option<&'a str>,
 }
 
 /// `response_hash` (and the id's last input) of a human attempt:
@@ -1578,6 +1611,10 @@ pub fn record_human_attempt(
         memory_grant,
         human_edit_cmem: Some(memory_grant && !edit.recorded_without_cmem),
         tables_rs,
+        layout_rs: edit
+            .layout_rs
+            .filter(|_| program.is_none())
+            .map(str::to_string),
         program,
         check_times: RefCell::default(),
     };
@@ -1781,6 +1818,13 @@ struct MigrateStage<'a> {
     /// The unit's C has tables the harness carries: the candidate gets this
     /// text as [`TABLES_PATH`] and the `lib.rs` that declares it.
     tables_rs: Option<String>,
+    /// The request has `[LAYOUTS]`: a new attempt's candidate gets this text
+    /// as [`crate::layouts::LAYOUT_PATH`] and the `lib.rs` line that
+    /// declares it, and the screen asks for a layout line beside every
+    /// `#[repr(C)]` type. An attempt keeps the shape it was asked in: one
+    /// recorded before the section is judged again without either
+    /// ([`MigrateStage::judge`]).
+    layout_rs: Option<String>,
     /// The piece holding `main`: its candidate is the program crate
     /// (`Cargo.toml` and `src/main.rs` the harness's, for where it stands)
     /// and its own deny scan applies ([`emission::deny_scan_program`]).
@@ -1927,7 +1971,35 @@ impl Stage for MigrateStage<'_> {
                     }
                     None => true,
                 });
+        // Likewise the C compiler's numbers. An attempt recorded with them
+        // is judged again on the very numbers it was built with.
+        let layout_rs = if ctx.verifying {
+            match ctx.recorded_first_user {
+                Some(user) if crate::layouts::asked(user) => {
+                    let text = recorded_layout_rs(ctx.recorded_candidate)
+                        .or_else(|| self.layout_rs.clone());
+                    Some(text.ok_or_else(|| {
+                        Error::Invariant(
+                            "this attempt was asked with the C compiler's layouts, but its \
+                             recorded src/layout.rs is not one the harness wrote and the \
+                             compiler gives none for this piece today: it cannot be judged again"
+                                .into(),
+                        )
+                    })?)
+                }
+                _ => None,
+            }
+        } else {
+            self.layout_rs.clone()
+        };
         let mut harness_files = Vec::new();
+        if layout_rs.is_some() && emission::emits_layout_or_lib_file(ctx.reply) {
+            harness_files.push(format!(
+                "{}: the harness owns this file and src/lib.rs and writes them itself — emit \
+                 only src/logic.rs and src/ffi.rs, and use crate::layout as it is",
+                crate::layouts::LAYOUT_PATH
+            ));
+        }
         if sys && emission::emits_sys_file(ctx.reply) {
             harness_files.push(format!(
                 "{SYS_PATH}: the harness owns this file (and src/lib.rs) and writes it \
@@ -1959,6 +2031,10 @@ impl Stage for MigrateStage<'_> {
         }
         if rust_allocator_screen {
             violations.extend(emission::rust_allocator_hits(logic, ffi));
+        }
+        if let Some(module) = &layout_rs {
+            let listed = crate::layouts::names_in(module);
+            violations.extend(emission::layout_hits(logic, ffi, &listed));
         }
         violations.splice(0..0, harness_files);
         if !violations.is_empty() {
@@ -2009,6 +2085,7 @@ impl Stage for MigrateStage<'_> {
                 sys_rs.as_deref(),
                 cmem_rs.as_deref(),
                 self.tables_rs.as_deref(),
+                layout_rs.as_deref(),
             )?,
         };
         let (verdict, times) = self.verify(&format!("{}/candidate", ctx.work_rel), ctx.features)?;
@@ -2718,6 +2795,9 @@ struct OtherCode<'a> {
     program: Option<&'a str>,
     /// How `[C SOURCE]` shows the files ([`crate::slim`]).
     shown: &'a crate::slim::SourceView,
+    /// The `[LAYOUTS]` section ([`crate::layouts::section`]); empty for a
+    /// unit whose C uses no type worth listing.
+    layouts: &'a str,
     /// The `[BUILD AND MACHINE]` section ([`crate::build_words`]).
     build: &'a str,
 }
@@ -2734,7 +2814,8 @@ struct OtherCode<'a> {
 /// other pieces), `[WHAT THIS PIECE'S C USES OF OTHER PIECES]` (only when
 /// it has `uses_functions` or `uses_variables`), `[HELPERS WRITTEN IN
 /// HEADERS]` (only when it calls
-/// helpers written `static` in headers), `[BUILD AND MACHINE]`
+/// helpers written `static` in headers), `[LAYOUTS]` (only when its C uses
+/// structs: [`crate::layouts`]), `[BUILD AND MACHINE]`
 /// ([`crate::build_words`]), `[C SOURCE]`.
 fn pinned_sections(
     unit: &Unit,
@@ -2759,6 +2840,7 @@ fn pinned_sections(
         threads,
         program,
         shown,
+        layouts,
         build,
     } = other;
     let mut out = unit_section(unit, unit_source);
@@ -2855,6 +2937,7 @@ fn pinned_sections(
             &crate::trajectory::source_nonce(&unit.id, sources),
         )?);
     }
+    out.push_str(layouts);
     out.push_str(build);
     out.push_str(&c_source_section(&unit.id, sources, shown)?);
     Ok(out)
@@ -3244,8 +3327,9 @@ fn recorded_manifest(recorded_candidate: Option<&Path>, crate_name: &str) -> Str
 /// and the `lib.rs` that declares it; so does a candidate of the memory grant (`cmem_rs` given:
 /// [`CMEM_RS`], or an older text a replay rebuilds); a unit whose C has
 /// tables the harness carries (`tables_rs` given) gets [`TABLES_PATH`] and
-/// the `lib.rs` that declares it too; any other unit's crate is exactly the
-/// four files it always was. Its `Cargo.toml` is `manifest`: the harness's
+/// the `lib.rs` that declares it too, and one asked with the C compiler's
+/// numbers (`layout_rs` given) [`crate::layouts::LAYOUT_PATH`]; any other
+/// unit's crate is exactly the four files it always was. Its `Cargo.toml` is `manifest`: the harness's
 /// ([`candidate_manifest`], or the older one a replay rebuilds).
 #[allow(clippy::too_many_arguments)]
 fn write_candidate(
@@ -3256,11 +3340,15 @@ fn write_candidate(
     sys_rs: Option<&str>,
     cmem_rs: Option<&str>,
     tables_rs: Option<&str>,
+    layout_rs: Option<&str>,
 ) -> Result<PathBuf, Error> {
     let dir = fresh_candidate_dir(work_dir)?;
     let src = dir.join("src");
     std::fs::create_dir(&src).map_err(|e| Error::io(&src, e))?;
-    let lib_rs = candidate_lib_rs(sys_rs.is_some(), cmem_rs.is_some(), tables_rs.is_some());
+    let mut lib_rs = candidate_lib_rs(sys_rs.is_some(), cmem_rs.is_some(), tables_rs.is_some());
+    if layout_rs.is_some() {
+        lib_rs.push_str(crate::layouts::LAYOUT_LIB_LINE);
+    }
     for (path, content) in [
         (dir.join("Cargo.toml"), manifest),
         (src.join("lib.rs"), lib_rs.as_str()),
@@ -3277,6 +3365,9 @@ fn write_candidate(
     }
     if let Some(tables_rs) = tables_rs {
         write_new(&dir.join(TABLES_PATH), tables_rs)?;
+    }
+    if let Some(layout_rs) = layout_rs {
+        write_new(&dir.join(crate::layouts::LAYOUT_PATH), layout_rs)?;
     }
     Ok(dir)
 }
@@ -3361,6 +3452,24 @@ fn recorded_cmem_rs(recorded_candidate: Option<&Path>) -> String {
     recorded_module(recorded_candidate, CMEM_PATH, PAST_CMEM_RS_DIGESTS, CMEM_RS)
 }
 
+/// The `src/layout.rs` of a recorded candidate, when it is one the harness
+/// wrote ([`crate::layouts::is_harness_module`]): a replay is judged on the
+/// numbers its attempt was built with, whatever the compiler says today.
+fn recorded_layout_rs(recorded_candidate: Option<&Path>) -> Option<String> {
+    regular_text(&recorded_candidate?.join(crate::layouts::LAYOUT_PATH))
+        .filter(|text| crate::layouts::is_harness_module(text))
+}
+
+/// The text of a regular file (never through a link); `None` when it is
+/// not one or cannot be read.
+fn regular_text(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 /// The harness-owned module at `rel` that a replay builds: the recorded
 /// candidate's copy when its digest is one of `past`, else `current`.
 fn recorded_module(
@@ -3370,12 +3479,7 @@ fn recorded_module(
     current: &str,
 ) -> String {
     let recorded = recorded_candidate.and_then(|dir| {
-        let path = dir.join(rel);
-        let meta = std::fs::symlink_metadata(&path).ok()?;
-        if !meta.file_type().is_file() {
-            return None;
-        }
-        let text = std::fs::read_to_string(&path).ok()?;
+        let text = regular_text(&dir.join(rel))?;
         past.contains(&hash::bytes_hash(text.as_bytes()).as_str())
             .then_some(text)
     });
@@ -3775,6 +3879,7 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,
@@ -5543,6 +5648,7 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: Some(attempts::REQUESTER_CHAT),
             answer_key,
             provider,
@@ -5837,6 +5943,7 @@ int add(int a, int b) { return a + b; }\n";
         let (p, _) = with_answer(&key);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: Some(&key),
             provider: &p,
@@ -5946,6 +6053,7 @@ int add(int a, int b) { return a + b; }\n";
         // A requester outside the closed set: refused first.
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: Some("robot"),
             answer_key: None,
             provider: &external,
@@ -6317,6 +6425,7 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,
@@ -7053,6 +7162,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, replies);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -7150,6 +7260,16 @@ int add(int a, int b) { return a + b; }\n";
         crate::trajectory::check_prompt_fixture(
             "migrate-translate-tables.txt",
             &crate::trajectory::fixture_text(&r[0]),
+        );
+
+        // A unit whose C uses structs: [LAYOUTS], before [BUILD AND MACHINE].
+        let fx = fixture("pf-layouts");
+        let (provider, seen) = scripted("anthropic", false, vec![reply(emit(PAIR_LOGIC, FFI))]);
+        let ask = || Ok(Some(crate::layouts::sample()));
+        layouts_run(&fx, &provider, &oracle(vec![green()]), &ask, 0, None).unwrap();
+        crate::trajectory::check_prompt_fixture(
+            "migrate-translate-layouts.txt",
+            &crate::trajectory::fixture_text(&seen.borrow()[0]),
         );
 
         let fx = fixture("pf-stderr");
@@ -7545,6 +7665,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, vec![good(), good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -7605,6 +7726,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -7843,6 +7965,7 @@ int add(int a, int b) { return a + b; }\n";
             let (provider, seen) = scripted("anthropic", false, vec![good()]);
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider: &provider,
@@ -7887,6 +8010,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, _) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8397,6 +8521,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, _) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8461,6 +8586,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, vec![good()]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8588,6 +8714,7 @@ int add(int a, int b) { return a + b; }\n";
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(!std::fs::symlink_metadata(&written)
@@ -8625,6 +8752,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, vec![reply(emit(LOGIC, ffi))]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -8709,6 +8837,7 @@ int add(int a, int b) { return a + b; }\n";
         let run = |facts: &Facts| {
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider: &provider,
@@ -8842,6 +8971,7 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,
@@ -9095,6 +9225,7 @@ int add(int a, int b) { return a + b; }\n";
             note: Some("hand-fixed the carry"),
             recorded_without_cmem: false,
             recorded_without_sys: false,
+            layout_rs: None,
         };
         let green_run = record_human_attempt(
             &oracle(vec![green()]),
@@ -9237,6 +9368,7 @@ int add(int a, int b) { return a + b; }\n";
                 note: Some("two\nlines"),
                 recorded_without_cmem: false,
                 recorded_without_sys: false,
+                layout_rs: None,
             },
         )
         .unwrap_err();
@@ -9257,6 +9389,7 @@ int add(int a, int b) { return a + b; }\n";
             note: None,
             recorded_without_cmem: false,
             recorded_without_sys: false,
+            layout_rs: None,
         };
         let record = |logic: &'static str, verdicts: Vec<Verdict>| {
             record_human_attempt(
@@ -9499,6 +9632,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, seen) = scripted("anthropic", false, replies);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -9559,6 +9693,7 @@ int add(int a, int b) { return a + b; }\n";
         let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -9827,6 +9962,7 @@ int add(int a, int b) { return a + b; }\n";
             &candidate_manifest("unit_rs"),
             LOGIC,
             FFI,
+            None,
             None,
             None,
             None,
@@ -10371,6 +10507,7 @@ int add(int a, int b) { return a + b; }\n";
         let run = |facts: &Facts, provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -10429,10 +10566,223 @@ int add(int a, int b) { return a + b; }\n";
                 note: None,
                 recorded_without_cmem: false,
                 recorded_without_sys,
+                layout_rs: None,
             };
             record_human_attempt(&fake, &fx.target, &library, &fx.plan, fx.unit(), &edit).unwrap();
             assert_eq!(fake.calls.borrow()[0].files.len(), files);
         }
+    }
+
+    // ---------- the C compiler's sizes and offsets ----------
+
+    /// [`LOGIC`] with a mirror of `Pair` ([`crate::layouts::sample`]) and
+    /// the line that compares it.
+    const PAIR_LOGIC: &str = "pub fn add(a: i32, b: i32) -> i32 { a.wrapping_add(b) }\n\
+        #[repr(C)]\npub struct Couple { pub len: u32, pub data: usize }\n\
+        crate::layout::check!(Couple { len, data });\n";
+
+    /// The files of a new candidate asked with the numbers, and nothing else.
+    const LAYOUT_CRATE_FILES: [&str; 5] = [
+        "Cargo.toml",
+        "src/ffi.rs",
+        "src/layout.rs",
+        "src/lib.rs",
+        "src/logic.rs",
+    ];
+
+    type Ask<'a> = &'a dyn Fn() -> Result<Option<Layouts>, Error>;
+
+    fn layouts_run(
+        fx: &Fx,
+        provider: &ResolvedProvider,
+        fake: &FakeOracle,
+        ask: Ask,
+        max_repairs: u32,
+        attempt: Option<&str>,
+    ) -> Result<MigrationOutcome, Error> {
+        let params = MigrateParams {
+            as_built: None,
+            layouts: Some(LayoutProbe(ask)),
+            requester: None,
+            answer_key: None,
+            provider,
+            model: "fixture-model",
+            max_tokens: 4096,
+            max_repairs,
+            traces_dir: &fx.traces,
+            retry: false,
+            attempt,
+            steer: None,
+        };
+        run_migration(
+            &params,
+            fake,
+            &fx.target,
+            &fx.facts,
+            &fx.plan,
+            fx.unit(),
+            &[],
+        )
+    }
+
+    /// The numbers reach the request and the crate, and a mirror without
+    /// its line is refused in words that say what to add.
+    #[test]
+    fn a_unit_with_layouts_is_told_them_and_its_mirrors_are_asked_for_lines() {
+        let fx = fixture("layouts");
+        let bare = PAIR_LOGIC.replace("crate::layout::check!(Couple { len, data });\n", "");
+        let (provider, seen) = scripted(
+            "anthropic",
+            false,
+            vec![
+                reply(emit(&bare, FFI)),
+                reply(emit(&format!("{PAIR_LOGIC}mod layout {{}}\n"), FFI)),
+                reply(format!(
+                    "{}\n### `src/layout.rs`\n\n```rust\nfn f() {{}}\n```\n",
+                    emit(PAIR_LOGIC, FFI)
+                )),
+                reply(emit(PAIR_LOGIC, FFI)),
+            ],
+        );
+        let asked = std::cell::Cell::new(0);
+        let ask = || {
+            asked.set(asked.get() + 1);
+            Ok(Some(crate::layouts::sample()))
+        };
+        let fake = oracle(vec![green()]);
+        let outcome = layouts_run(&fx, &provider, &fake, &ask, 3, None).unwrap();
+        assert_eq!(outcome.record.outcome, "green");
+        assert_eq!(asked.get(), 1, "asked once a run");
+        let seen = seen.borrow();
+        let turn = |i: usize| seen[i].user.clone();
+        let first = &seen[0].user;
+        let section = crate::layouts::section(&crate::layouts::sample());
+        assert!(first.contains(&section));
+        assert!(
+            turn(1).contains("add after it `crate::layout::check!(Couple { len, data });`"),
+            "{}",
+            turn(1)
+        );
+        assert!(turn(2).contains("never define a module of that name"));
+        assert!(turn(3).contains("src/layout.rs: the harness owns this file"));
+        let calls = fake.calls.borrow();
+        assert_eq!(calls.len(), 1, "only the last reply was built");
+        assert_eq!(calls[0].files, LAYOUT_CRATE_FILES);
+        assert_eq!(
+            calls[0].lib_rs,
+            format!("{CANDIDATE_LIB_RS}{}", crate::layouts::LAYOUT_LIB_LINE)
+        );
+    }
+
+    /// Nothing to list, or C the compiler refuses: the request and the crate
+    /// of a unit never asked about. A probe that could not run stops the run.
+    #[test]
+    fn a_unit_with_nothing_to_list_asks_what_it_always_did() {
+        let first = |tag: &str, ask: Ask| {
+            let fx = fixture(tag);
+            let (provider, seen) = scripted("anthropic", false, vec![good()]);
+            let fake = oracle(vec![green()]);
+            layouts_run(&fx, &provider, &fake, ask, 0, None).unwrap();
+            assert_eq!(fake.calls.borrow()[0].files, PLAIN_CRATE_FILES);
+            let text = crate::trajectory::fixture_text(&seen.borrow()[0]);
+            text
+        };
+        let fx = fixture("layouts-never");
+        let never = requests_of(&fx, &fx.facts, &[], vec![good()], vec![green()]);
+        let never = crate::trajectory::fixture_text(&never[0]);
+        assert_eq!(
+            first("layouts-empty", &|| Ok(Some(Layouts::default()))),
+            never
+        );
+        assert_eq!(first("layouts-refused", &|| Ok(None)), never);
+
+        let fx = fixture("layouts-no-compiler");
+        let (provider, seen) = scripted("anthropic", false, vec![good()]);
+        let failing = || Err(Error::Invariant("no compiler".into()));
+        let run = layouts_run(&fx, &provider, &oracle(vec![]), &failing, 0, None);
+        assert!(run.unwrap_err().to_string().contains("no compiler"));
+        assert!(seen.borrow().is_empty(), "nothing was asked of a model");
+    }
+
+    /// An attempt recorded before the section is judged as it was: no
+    /// module, no line asked of its `#[repr(C)]` types. One asked with it is
+    /// judged again on the numbers it was built with, whatever the compiler
+    /// says today.
+    #[test]
+    fn an_attempt_keeps_the_layouts_it_was_asked_with() {
+        let fx = fixture("layouts-old-shape");
+        let bare = PAIR_LOGIC.replace("crate::layout::check!(Couple { len, data });\n", "");
+        let today = || Ok(Some(crate::layouts::sample()));
+        let nothing = || Ok(None);
+        let run = |provider: &ResolvedProvider, ask: Ask, attempt: Option<&str>| {
+            let fake = oracle(vec![green()]);
+            let outcome = layouts_run(&fx, provider, &fake, ask, 0, attempt).unwrap();
+            (outcome, fake)
+        };
+        let (provider, _) = handoff(&fx, vec![reply(emit(&bare, FFI))]);
+        let (old, _) = run(&provider, &nothing, None);
+        assert_eq!(old.record.outcome, "green");
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&replay_provider(&fx), &today, Some(&old.record.id));
+        assert_eq!(replayed.record, old.record);
+        assert_eq!(replayed.drifted, Some(vec![0]), "HEAD would ask more");
+        assert_eq!(fake.calls.borrow()[0].files, PLAIN_CRATE_FILES);
+        assert_eq!(snapshot(&fx.unit_dir()), before);
+
+        let (provider, _) = handoff(&fx, vec![reply(emit(PAIR_LOGIC, FFI))]);
+        let (new, _) = run(&provider, &today, None);
+        assert_ne!(new.record.id, old.record.id);
+        let before = snapshot(&fx.unit_dir());
+        let (replayed, fake) = run(&replay_provider(&fx), &today, Some(&new.record.id));
+        assert_eq!(replayed.record, new.record);
+        assert_eq!(replayed.drifted, Some(vec![]));
+        assert_eq!(fake.calls.borrow()[0].files, LAYOUT_CRATE_FILES);
+        // The compiler gives other numbers now, or none.
+        let moved = || {
+            let mut layouts = crate::layouts::sample();
+            layouts.types.truncate(1);
+            layouts.types[0].size = 24;
+            Ok(Some(layouts))
+        };
+        for ask in [&moved as Ask, &nothing] {
+            let (replayed, fake) = run(&replay_provider(&fx), ask, Some(&new.record.id));
+            assert_eq!(replayed.record, new.record);
+            assert_eq!(replayed.drifted, Some(vec![0]));
+            assert_eq!(fake.calls.borrow()[0].files, LAYOUT_CRATE_FILES);
+            assert_eq!(snapshot(&fx.unit_dir()), before);
+        }
+    }
+
+    /// A hand edit gets the module and the rule, unless it was made on a
+    /// crate recorded without them.
+    #[test]
+    fn a_hand_edit_keeps_or_gets_the_layouts() {
+        let fx = fixture("layouts-hand");
+        let bare = PAIR_LOGIC.replace("crate::layout::check!(Couple { len, data });\n", "");
+        let text = crate::layouts::module(&crate::layouts::sample()).unwrap();
+        let record = |logic: &str, layout_rs: Option<&str>| {
+            let fake = oracle(vec![green()]);
+            let edit = HumanEdit {
+                logic,
+                ffi: FFI,
+                note: None,
+                recorded_without_cmem: false,
+                recorded_without_sys: false,
+                layout_rs,
+            };
+            let outcome =
+                record_human_attempt(&fake, &fx.target, &fx.facts, &fx.plan, fx.unit(), &edit);
+            let files = fake.calls.borrow().first().map(|c| c.files.clone());
+            (outcome, files)
+        };
+        let (outcome, files) = record(&bare, None);
+        outcome.unwrap();
+        assert_eq!(files.unwrap(), PLAIN_CRATE_FILES);
+        let (outcome, files) = record(PAIR_LOGIC, Some(&text));
+        outcome.unwrap();
+        assert_eq!(files.unwrap(), LAYOUT_CRATE_FILES);
+        let (_, files) = record(&format!("{bare}// again\n"), Some(&text));
+        assert_eq!(files, None, "refused before a build");
     }
 
     // ---------- the memory grant (DECISIONS 2026-12-15) ----------
@@ -10475,6 +10825,7 @@ int add(int a, int b) { return a + b; }\n";
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,
@@ -10795,6 +11146,7 @@ int add(int a, int b) { return a + b; }\n";
         let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -10910,6 +11262,7 @@ int add(int a, int b) { return a + b; }\n";
         let run = |facts: &Facts, provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -11033,6 +11386,7 @@ int add(int a, int b) { return a + b; }\n";
                     note: None,
                     recorded_without_cmem,
                     recorded_without_sys: false,
+                    layout_rs: None,
                 },
             )
             .unwrap()
@@ -11109,6 +11463,7 @@ int add(int a, int b) { return a + b; }\n";
         let run = |provider: &ResolvedProvider, attempt: Option<&str>| {
             let params = MigrateParams {
                 as_built: None,
+                layouts: None,
                 requester: None,
                 answer_key: None,
                 provider,
@@ -11640,6 +11995,7 @@ int add(int a, int b) { return a + b; }\n";
         let (provider, _) = handoff(&fx, vec![reply(emit(LOGIC, &ffi))]);
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider: &provider,
@@ -11669,6 +12025,7 @@ int add(int a, int b) { return a + b; }\n";
             note: None,
             recorded_without_cmem: false,
             recorded_without_sys: false,
+            layout_rs: None,
         };
         let fx = fixture("streams-human");
         let green_run = record_human_attempt(
@@ -11903,6 +12260,7 @@ let _ = out.flush();\n    \
     ) -> Result<MigrationOutcome, Error> {
         let params = MigrateParams {
             as_built: None,
+            layouts: None,
             requester: None,
             answer_key: None,
             provider,

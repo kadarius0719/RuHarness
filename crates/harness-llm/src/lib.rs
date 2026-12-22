@@ -47,6 +47,7 @@ pub mod adapters;
 mod build_words;
 pub mod driver_gen;
 pub mod emission;
+pub mod layouts;
 pub mod migrate;
 mod openai_compat;
 pub mod progress;
@@ -62,9 +63,10 @@ pub use emission::{deny_scan, parse_emission, EmissionResult};
 pub use migrate::{
     candidate_lib_rs, candidate_manifest, cmem_items, human_edit_hash, is_harness_cmem_rs,
     is_harness_manifest, record_human_attempt, run_migration, sys_items, unit_tables_rs,
-    validate_note, HumanEdit, MigrateParams, MigrationOutcome, SteerArgs, CANDIDATE_LIB_RS,
-    CANDIDATE_LIB_RS_WITH_SYS, CMEM_LIB_LINE, CMEM_PATH, CMEM_RS, EXPORTED_STATIC_FORM,
-    MAX_HUMAN_NOTE_BYTES, MAX_STEER_NOTE_BYTES, SYS_PATH, SYS_RS, TABLES_LIB_LINE, TABLES_PATH,
+    validate_note, HumanEdit, LayoutProbe, MigrateParams, MigrationOutcome, SteerArgs,
+    CANDIDATE_LIB_RS, CANDIDATE_LIB_RS_WITH_SYS, CMEM_LIB_LINE, CMEM_PATH, CMEM_RS,
+    EXPORTED_STATIC_FORM, MAX_HUMAN_NOTE_BYTES, MAX_STEER_NOTE_BYTES, SYS_PATH, SYS_RS,
+    TABLES_LIB_LINE, TABLES_PATH,
 };
 pub use progress::Progress;
 pub use providers::{checked_complete, ProviderProfile, ResolvedProvider};

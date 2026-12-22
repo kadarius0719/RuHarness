@@ -94,6 +94,7 @@ mod fresh_build;
 mod include_rule;
 mod inputs_check;
 mod kept_c;
+mod layouts;
 mod left;
 mod link_failure;
 mod objsyms;
@@ -130,6 +131,7 @@ pub use featuremap::{map_features, remove_live_scratch_dirs, MapProgress, FEATUR
 pub use inputs_check::{
     inputs_check, InputsCheck, InputsProgress, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,
 };
+pub use layouts::layouts;
 pub use perf::load::{cores_now, load_now, perf_busy_now_words};
 pub use perf::measure::C_ONLY_ALONE as PERF_C_ONLY_ALONE;
 pub use perf::measure::{

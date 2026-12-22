@@ -41,6 +41,14 @@ pub(crate) fn cmd_override(
     let memory = !program && harness_core::grants::memory_grant(&facts, unit);
     let file = !program && harness_core::grants::file_grant(&facts, unit);
     let library = !program && !file && harness_core::grants::sys_module(&facts, unit);
+    // The C compiler's numbers for the types its C uses, as a model's
+    // attempt gets them.
+    let layout_rs = match program {
+        true => None,
+        false => harness_oracle::layouts(&ctx, unit)?
+            .as_ref()
+            .and_then(harness_llm::layouts::module),
+    };
     let (logic, ffi, mut entries) = read_hand_edit(
         &ctx,
         unit,
@@ -49,6 +57,7 @@ pub(crate) fn cmd_override(
             file,
             library,
             memory,
+            layout: layout_rs.is_some(),
         },
         tables_rs.as_deref(),
     )?;
@@ -59,6 +68,21 @@ pub(crate) fn cmd_override(
     }
     if library && !entries.has_lib {
         entries.without_sys = crate_in_use_without(&ledger, unit, "sys.rs");
+    }
+    if layout_rs.is_some() && !entries.has_lib {
+        entries.without_layout = crate_in_use_without(&ledger, unit, "layout.rs");
+    }
+    if entries.without_layout {
+        out(
+            "override: this piece's Rust was made before the harness compared its structs with \
+             the C compiler's sizes; the edit is judged as that crate was, without src/layout.rs"
+                .to_string(),
+        );
+    } else if entries.layout_differs {
+        out(
+            "override: the harness wrote its own src/layout.rs; the copy in the edit is not used"
+                .to_string(),
+        );
     }
     if entries.without_sys {
         out(
@@ -127,6 +151,7 @@ pub(crate) fn cmd_override(
         note: note.as_deref(),
         recorded_without_cmem: entries.without_cmem,
         recorded_without_sys: entries.without_sys,
+        layout_rs: layout_rs.as_deref().filter(|_| !entries.without_layout),
     };
     let outcome = harness_llm::record_human_attempt(oracle, &ctx, &facts, &plan_doc, unit, &edit)?;
     let record = &outcome.record;
@@ -183,7 +208,8 @@ pub(crate) fn cmd_override(
 /// `Cargo.toml` that differs from the
 /// harness-owned manifest; a symlink, a non-regular file, or a file over
 /// 1 MiB. For a unit with the memory grant, `lib.rs` may be the one with or
-/// without the `mod cmem;` line, and its `cmem.rs` is never taken either.
+/// without the `mod cmem;` line, and its `cmem.rs` is never taken either; the
+/// same of `layout.rs` and its line for a unit whose C uses structs.
 /// The flags: what [`EditEntries`] says of DIR's `src/`.
 fn read_hand_edit(
     ctx: &TargetContext,
@@ -242,6 +268,10 @@ struct Grants {
     /// The memory grant ([`harness_core::grants::memory_grant`]): a
     /// `cmem.rs`, and a `lib.rs` with or without its line.
     memory: bool,
+    /// The C compiler gave sizes for the types its C uses
+    /// ([`harness_oracle::layouts`]): a `layout.rs`, and a `lib.rs` with or
+    /// without its line.
+    layout: bool,
 }
 
 /// What a hand edit's `src/` says beyond its two files.
@@ -263,6 +293,12 @@ struct EditEntries {
     /// stands for, without the file grant: its `lib.rs` is the harness's
     /// text without the `mod sys;` line.
     without_sys: bool,
+    /// It holds a `layout.rs` the harness did not write; never taken.
+    layout_differs: bool,
+    /// The same for a unit whose C uses structs: its `lib.rs` has no
+    /// `mod layout;` line, the one of a crate recorded before the harness
+    /// compared structs with the C compiler's numbers.
+    without_layout: bool,
     /// It holds a `lib.rs` (one of the harness's texts): that decides the
     /// shape. Without one, the crate in use does
     /// ([`crate_in_use_without`]).
@@ -369,19 +405,24 @@ fn check_entries(
                 } else {
                     &[false]
                 };
+                let (bare, layout) = match lib.strip_suffix(harness_llm::layouts::LAYOUT_LIB_LINE) {
+                    Some(bare) if grants.layout => (bare, true),
+                    _ => (lib.as_str(), false),
+                };
                 let owned = sys_lines
                     .iter()
                     .flat_map(|&sys| cmem_lines.iter().map(move |&cmem| (sys, cmem)))
                     .find(|&(sys, cmem)| {
                         table_lines
                             .iter()
-                            .any(|&tables| lib == harness_llm::candidate_lib_rs(sys, cmem, tables))
+                            .any(|&tables| bare == harness_llm::candidate_lib_rs(sys, cmem, tables))
                     });
                 match owned {
                     Some((sys, cmem)) => {
                         entries.has_lib = true;
                         entries.without_sys = grants.library && !sys;
                         entries.without_cmem = grants.memory && !cmem;
+                        entries.without_layout = grants.layout && !layout;
                     }
                     None => bail!(
                         "src/lib.rs differs from the harness-owned one: a hand edit is exactly \
@@ -395,6 +436,11 @@ fn check_entries(
             "cmem.rs" if grants.memory && !program => {
                 entries.cmem_differs = read_edit_file(&src.join("cmem.rs"))
                     .map_or(true, |text| !harness_llm::is_harness_cmem_rs(&text));
+            }
+            // The C compiler's numbers, as `cmem.rs`.
+            "layout.rs" if grants.layout && !program => {
+                entries.layout_differs = read_edit_file(&src.join("layout.rs"))
+                    .map_or(true, |text| !harness_llm::layouts::is_harness_module(&text));
             }
             // A crate that holds the module, copied as it is: it is the
             // harness's, written anew into the candidate; only whether this
@@ -643,6 +689,60 @@ mod tests {
             assert_eq!(entries.sys_differs, differs);
             // The piece holding `main` has no such module.
             assert!(check_entries(&src, library, None, true).is_err());
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+    }
+
+    /// A unit whose C uses structs: the same of `layout.rs`, whose copy is
+    /// never taken; without the numbers, both it and its line are refused.
+    #[test]
+    fn a_layout_units_edit_keeps_the_shape_of_its_crate() {
+        let layout = Grants {
+            layout: true,
+            ..Grants::default()
+        };
+        let plain = harness_llm::candidate_lib_rs(false, false, false);
+        let with = format!("{plain}{}", harness_llm::layouts::LAYOUT_LIB_LINE);
+        let numbers = harness_llm::layouts::module(&harness_core::layouts::Layouts {
+            types: vec![harness_core::layouts::TypeLayout {
+                name: "Pair".into(),
+                c_words: None,
+                aliases: vec![],
+                size: 8,
+                align: 4,
+                fields: None,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        for (files, without_layout, layout_differs) in [
+            (vec![("lib.rs", plain.as_str())], true, false),
+            (
+                vec![("lib.rs", with.as_str()), ("layout.rs", numbers.as_str())],
+                false,
+                false,
+            ),
+            (
+                vec![("lib.rs", with.as_str()), ("layout.rs", "fn mine() {}\n")],
+                false,
+                true,
+            ),
+        ] {
+            let src = edit_src("layout", &files);
+            assert_eq!(
+                check_entries(&src, layout, None, false).unwrap(),
+                EditEntries {
+                    without_layout,
+                    layout_differs,
+                    has_lib: true,
+                    ..EditEntries::default()
+                }
+            );
+            std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+        }
+        for file in [("lib.rs", with.as_str()), ("layout.rs", numbers.as_str())] {
+            let src = edit_src("layout-none", &[file]);
+            assert!(check_entries(&src, Grants::default(), None, false).is_err());
             std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
         }
     }

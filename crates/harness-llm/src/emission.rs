@@ -1596,6 +1596,334 @@ fn path_at(code: &str, path: &str) -> Option<usize> {
     })
 }
 
+/// The emission layout of the files the harness writes for a unit asked
+/// with the C compiler's numbers, for [`emits_layout_or_lib_file`].
+const LAYOUT_SPEC: FileSpec = FileSpec {
+    paths: &["src/layout.rs", "src/lib.rs"],
+    fence_lang: "rust",
+    language: "Rust",
+};
+
+/// True when a reply holds a code block for `src/layout.rs` or
+/// `src/lib.rs`, the harness's files of a unit whose request has
+/// `[LAYOUTS]`, found by the same path rules as [`emits_sys_file`].
+pub fn emits_layout_or_lib_file(reply: &str) -> bool {
+    emits_spec_file(reply, &LAYOUT_SPEC)
+}
+
+/// Most mirrors without their check a refusal names in one file.
+const MAX_LAYOUT_HITS: usize = 12;
+
+/// The rule of `[LAYOUTS]` on a reply's text: every `#[repr(C)]` struct or
+/// union in either file has, in the same file, a line that compares it with
+/// the C compiler's numbers (`layout::check!`) and names every field it
+/// declares, or one that says it stands for no listed type
+/// (`layout::not_listed!`, refused for a type with a listed name). A field
+/// whose name begins with `_` need not be named. `listed` is every C name a
+/// check may use.
+///
+/// Every `#[repr(C)]` type is asked for a line, not only one with a listed
+/// name: of the 131 such types in zstd's accepted Rust, all but a few have
+/// a Rust name of their own (`CustomMem` for `ZSTD_customMem`), and a rule
+/// that went by name would have seen none of those.
+///
+/// Whether the numbers agree is not this scan's business: the line itself
+/// stops the build when they do not. Read from the code alone, comments and
+/// strings blanked; a mirror made by a macro of the reply's own is refused
+/// where the macro names it, since its fields cannot be read. A type marked
+/// `not_listed!` that does mirror a listed one is out of the scan's reach.
+pub fn layout_hits(logic: &str, ffi: &str, listed: &[String]) -> Vec<String> {
+    let mut hits = Vec::new();
+    for (path, text) in [(LOGIC_PATH, logic), (FFI_PATH, ffi)] {
+        let words = rust_words(&harness_core::worth_knowing::code_only(text));
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        if words
+            .windows(3)
+            .any(|w| w[0] == "mod" && w[1] == "layout" && matches!(w[2], "{" | ";"))
+        {
+            hits.push(format!(
+                "{path}: `mod layout` — the harness owns src/layout.rs and declares it in \
+                 src/lib.rs: use crate::layout, never define a module of that name"
+            ));
+        }
+        let lines = layout_lines(&words);
+        let mut found: Vec<String> = Vec::new();
+        for mirror in mirrors(&words) {
+            let Some(name) = mirror.name else {
+                found.push(format!(
+                    "{path}: a `#[repr(C)]` struct or union whose name a macro supplies — write \
+                     it out, so that its `crate::layout::check!` line can be written after it"
+                ));
+                continue;
+            };
+            let listed_name = listed.iter().any(|l| l == name);
+            let own: Vec<&LayoutLine> = lines.iter().filter(|l| l.rust == name).collect();
+            if own.is_empty() {
+                let example = if listed_name {
+                    format!(
+                        "`crate::layout::check!({name} {{ {} }});`",
+                        mirror.fields.join(", ")
+                    )
+                } else {
+                    format!(
+                        "`crate::layout::check!({name} as C_NAME {{ … }});`, C_NAME being the type \
+                         under [LAYOUTS] it mirrors and every field named, or \
+                         `crate::layout::not_listed!({name});` when it mirrors none of them"
+                    )
+                };
+                found.push(format!(
+                    "{path}: `{name}` is `#[repr(C)]` and has no layout line — add after it \
+                     {example}"
+                ));
+                continue;
+            }
+            if mirror.unnamed_fields > 1 {
+                found.push(format!(
+                    "{path}: `{name}` is a `#[repr(C)]` struct with several fields and no names \
+                     for them, so its layout line cannot name them — give each field a name"
+                ));
+            }
+            if listed_name && own.iter().all(|l| l.fields.is_none()) {
+                found.push(format!(
+                    "{path}: `not_listed!({name})` — {name} is listed under [LAYOUTS]: use \
+                     `crate::layout::check!({name} {{ … }});` with every field it declares"
+                ));
+                continue;
+            }
+            // One line that checks it whole is enough, whatever others say.
+            let unnamed = own
+                .iter()
+                .filter_map(|l| l.fields.as_ref())
+                .map(|named| {
+                    let left: Vec<&str> = mirror
+                        .fields
+                        .iter()
+                        .copied()
+                        .filter(|f| !f.starts_with('_') && !named.contains(f))
+                        .collect();
+                    left
+                })
+                .min_by_key(Vec::len)
+                .unwrap_or_default();
+            if !unnamed.is_empty() {
+                found.push(format!(
+                    "{path}: the layout line of `{name}` leaves out `{}` — name every field the \
+                     type declares (`rust_field: c_field` where the C has another name for it); \
+                     only a field that stands for no field of the C type (unused bytes, a value \
+                     of your own in its place) is left out, and its name begins with `_`",
+                    unnamed.join("`, `")
+                ));
+            }
+        }
+        let more = found.len().saturating_sub(MAX_LAYOUT_HITS);
+        found.truncate(MAX_LAYOUT_HITS);
+        hits.append(&mut found);
+        if more > 0 {
+            hits.push(format!("{path}: {more} more of the same"));
+        }
+    }
+    hits
+}
+
+/// The words of Rust code (comments and strings already blanked): names (a
+/// raw one, `r#type`, without its `r#`), `::`, and every other character on
+/// its own.
+fn rust_words(code: &str) -> Vec<String> {
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out: Vec<String> = Vec::new();
+    let mut chars = code.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        let mut word = c.to_string();
+        if is_name(c) {
+            while let Some(next) = chars.next_if(|n| is_name(*n)) {
+                word.push(next);
+            }
+            // `r#name`: the name alone.
+            if word == "r" && chars.peek() == Some(&'#') {
+                chars.next();
+                word.clear();
+                while let Some(next) = chars.next_if(|n| is_name(*n)) {
+                    word.push(next);
+                }
+                if word.is_empty() {
+                    out.push("r".to_string());
+                    word.push('#');
+                }
+            }
+        } else if c == ':' && chars.next_if_eq(&':').is_some() {
+            word.push(':');
+        }
+        out.push(word);
+    }
+    out
+}
+
+/// Whether a word of [`rust_words`] is a name.
+fn is_rust_name(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_alphabetic() || c == '_')
+}
+
+/// The place just past the bracket that closes the one at `open` (the end
+/// when it never closes).
+fn past_group(words: &[&str], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, word) in words.iter().enumerate().skip(open) {
+        match *word {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    words.len()
+}
+
+/// A `#[repr(C)]` struct or union a file defines.
+struct Mirror<'a> {
+    /// `None` when a macro supplies it (`struct $name`).
+    name: Option<&'a str>,
+    /// The names of its fields, in order.
+    fields: Vec<&'a str>,
+    /// How many fields it has without a name (`struct A(u32, u32);`).
+    unnamed_fields: usize,
+}
+
+/// The `#[repr(C)]` structs and unions of a file's code.
+fn mirrors<'a>(words: &[&'a str]) -> Vec<Mirror<'a>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        // The attributes of one item, then its visibility, then its word.
+        let mut repr_c = false;
+        let start = at;
+        while words.get(at) == Some(&"#") && words.get(at + 1) == Some(&"[") {
+            let end = past_group(words, at + 1);
+            let attribute = &words[at + 1..end];
+            repr_c |= attribute.contains(&"repr") && attribute.contains(&"C");
+            at = end;
+        }
+        if at == start {
+            at += 1;
+            continue;
+        }
+        if words.get(at) == Some(&"pub") {
+            at += 1;
+            if words.get(at) == Some(&"(") {
+                at = past_group(words, at);
+            }
+        }
+        if !repr_c || !matches!(words.get(at), Some(&"struct" | &"union")) {
+            continue;
+        }
+        at += 1;
+        let name = words.get(at).copied().filter(|w| is_rust_name(w));
+        // Past the name and any `<…>` or `where`, to the body.
+        while at < words.len() && !matches!(words[at], "{" | "(" | ";") {
+            at += 1;
+        }
+        let end = match words.get(at) {
+            Some(&"{" | &"(") => past_group(words, at),
+            _ => at,
+        };
+        let named = words.get(at) == Some(&"{");
+        let body = words.get(at + 1..end.saturating_sub(1)).unwrap_or_default();
+        let (fields, unnamed_fields) = if named {
+            (field_names(body), 0)
+        } else {
+            (Vec::new(), places(body))
+        };
+        out.push(Mirror {
+            name,
+            fields,
+            unnamed_fields,
+        });
+        at = end;
+    }
+    out
+}
+
+/// The field names of a struct's body: at its own level, each name with a
+/// `:` after it that starts a field.
+fn field_names<'a>(body: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < body.len() {
+        let starts = i == 0 || matches!(body[i - 1], "," | "]" | "pub" | ")");
+        if starts && is_rust_name(body[i]) && body.get(i + 1) == Some(&":") {
+            out.push(body[i]);
+        }
+        i = if matches!(body[i], "(" | "[" | "{") {
+            past_group(body, i)
+        } else {
+            i + 1
+        };
+    }
+    out
+}
+
+/// How many fields the body of `struct A(…);` has.
+fn places(body: &[&str]) -> usize {
+    let mut count = usize::from(!body.is_empty());
+    let mut i = 0;
+    while i < body.len() {
+        if body[i] == "," && i + 1 < body.len() {
+            count += 1;
+        }
+        i = if matches!(body[i], "(" | "[" | "{") {
+            past_group(body, i)
+        } else {
+            i + 1
+        };
+    }
+    count
+}
+
+/// One `check!` or `not_listed!` line.
+struct LayoutLine<'a> {
+    /// The Rust type it is about.
+    rust: &'a str,
+    /// The Rust fields it names (the first name of a path); `None` for
+    /// `not_listed!`.
+    fields: Option<Vec<&'a str>>,
+}
+
+/// The layout lines of a file's code, however their macro is reached
+/// (`crate::layout::check!`, `layout::check!`, `check!` once imported).
+fn layout_lines<'a>(words: &[&'a str]) -> Vec<LayoutLine<'a>> {
+    let mut out = Vec::new();
+    for (i, pair) in words.windows(2).enumerate() {
+        if !matches!(pair[0], "check" | "not_listed") || pair[1] != "!" {
+            continue;
+        }
+        let end = past_group(words, i + 2);
+        let inside = words.get(i + 3..end.saturating_sub(1)).unwrap_or_default();
+        let Some(rust) = inside.first().copied().filter(|w| is_rust_name(w)) else {
+            continue;
+        };
+        let fields = (pair[0] == "check").then(|| {
+            let from = inside
+                .iter()
+                .position(|w| *w == "{")
+                .map_or(inside.len(), |p| p + 1);
+            let list = &inside[from..];
+            (0..list.len())
+                .filter(|&k| k == 0 || list[k - 1] == ",")
+                .map(|k| list[k])
+                .filter(|w| is_rust_name(w))
+                .collect()
+        });
+        out.push(LayoutLine { rust, fields });
+    }
+    out
+}
+
 /// True when a reply holds a code block for one of `spec`'s paths.
 fn emits_spec_file(reply: &str, spec: &FileSpec) -> bool {
     let normalized = reply.replace("\r\n", "\n");
@@ -3062,5 +3390,132 @@ mod tests {
         for open in ["/* a", "/* /* */", "\"abc", "r#\"abc\"", "'\\"] {
             assert_eq!(without_comments(open), None, "{open}");
         }
+    }
+
+    /// The hits of `[LAYOUTS]`'s rule on one file's text (`logic.rs`), the
+    /// listed names being `Pair`, `Big` and `FILE_t`.
+    fn layout_rule(logic: &str) -> Vec<String> {
+        let listed = ["Pair", "Big", "FILE_t"].map(String::from);
+        let hits = layout_hits(logic, "", &listed);
+        assert_eq!(
+            layout_hits("", logic, &listed),
+            hits.iter()
+                .map(|h| h.replace("src/logic.rs", "src/ffi.rs"))
+                .collect::<Vec<_>>(),
+            "both files are read alike"
+        );
+        hits
+    }
+
+    #[test]
+    fn a_mirror_without_its_layout_line_is_refused_with_what_to_add() {
+        // A type with a listed name: the very line.
+        let hits = layout_rule("#[repr(C)]\npub struct Pair { pub len: u32, data: *mut u8 }\n");
+        assert_eq!(
+            hits,
+            [
+                "src/logic.rs: `Pair` is `#[repr(C)]` and has no layout line — add after it \
+                 `crate::layout::check!(Pair { len, data });`"
+            ]
+        );
+        // One with a name of its own: both forms.
+        let hits = layout_rule(
+            "#[derive(Clone, Copy)]\n#[repr(C, align(8))]\npub(crate) union Mine { a: u32 }\n",
+        );
+        assert_eq!(hits.len(), 1);
+        for words in [
+            "`Mine` is `#[repr(C)]` and has no layout line",
+            "`crate::layout::check!(Mine as C_NAME { … });`",
+            "`crate::layout::not_listed!(Mine);`",
+        ] {
+            assert!(hits[0].contains(words), "{hits:?}");
+        }
+        // A line in a comment or a string is no line.
+        for hidden in [
+            "// crate::layout::check!(Pair { len });",
+            "const S: &str = \"crate::layout::check!(Pair { len });\";",
+        ] {
+            let text = format!("#[repr(C)] struct Pair {{ len: u32 }}\n{hidden}\n");
+            assert_eq!(layout_rule(&text).len(), 1, "{hidden}");
+        }
+        // Nor one in the other file: the type is this file's.
+        let listed = ["Pair".to_string()];
+        let line = "crate::layout::check!(Pair { len });";
+        assert_eq!(
+            layout_hits("#[repr(C)] struct Pair { len: u32 }", line, &listed).len(),
+            1
+        );
+        // The list of a reply that has none at all is cut.
+        let many: String = (0..20)
+            .map(|i| format!("#[repr(C)] struct T{i} {{ a: u8 }}\n"))
+            .collect();
+        let hits = layout_rule(&many);
+        assert_eq!(hits.len(), 13);
+        assert_eq!(hits[12], "src/logic.rs: 8 more of the same");
+    }
+
+    #[test]
+    fn a_mirror_with_its_layout_line_passes() {
+        for text in [
+            "",
+            "struct Plain { a: u32 }\n#[repr(u8)] enum E { A }\n#[repr(C)] enum F { A }\n",
+            "#[repr(C)] pub struct Pair { pub len: u32, data: *mut u8 }\n\
+             crate::layout::check!(Pair { len, data });\n",
+            // Renamed fields, a path into a field, padding, any order.
+            "crate::layout::check!(Mine as Pair { count: len, part.first: data, });\n\
+             #[repr(C)]\nstruct Mine { count: u32, _pad: [u8; 4], part: Part }\n\
+             #[repr(C)] struct Part { first: *const u8 }\n\
+             crate::layout::not_listed!(Part);\n",
+            "use crate::layout::check;\n#[repr(C)] struct Early<'a> where u8: Copy { len: &'a u32 }\n\
+             check!(Early as prefix of Big { len });\n",
+            "#[repr(C, align(8))] struct Block { _bytes: [u8; 64] }\n\
+             crate::layout::check!(Block as FILE_t {});\n",
+            // A pointer to a function, an attribute on a field, a raw name.
+            "#[repr(C)] struct Pair { #[allow(dead_code)] r#type: u32, \
+             f: Option<unsafe extern \"C\" fn(a: u32, b: u8) -> u8>, pub(crate) c: [u8; 4] }\n\
+             crate::layout::check!(Pair { r#type, f, c });\n",
+            "#[repr(C)] struct One(u32);\ncrate::layout::not_listed!(One);\n",
+            "#[repr(C)] pub struct Opaque;\ncrate::layout::not_listed!(Opaque);\n",
+        ] {
+            assert_eq!(layout_rule(text), Vec::<String>::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_layout_line_that_leaves_something_out_is_refused() {
+        let hit = |text: &str, words: &str| {
+            let hits = layout_rule(text);
+            assert!(hits.len() == 1 && hits[0].contains(words), "{hits:?}");
+        };
+        hit(
+            "#[repr(C)] struct Mine { a: u32, b: u32, _c: u8, d: u8 }\n\
+             crate::layout::check!(Mine as Pair { a });\n",
+            "the layout line of `Mine` leaves out `b`, `d`",
+        );
+        hit(
+            "#[repr(C)] struct Pair { a: u32 }\ncrate::layout::not_listed!(Pair);\n",
+            "Pair is listed under [LAYOUTS]: use `crate::layout::check!(Pair { … });`",
+        );
+        hit(
+            "#[repr(C)] struct Mine(u32, u32);\ncrate::layout::check!(Mine as Pair {});\n",
+            "several fields and no names for them",
+        );
+        hit(
+            "macro_rules! t { ($n:ident) => { #[repr(C)] struct $n { a: u32 } } }\n",
+            "whose name a macro supplies",
+        );
+        hit("mod layout { }\n", "the harness owns src/layout.rs");
+        assert_eq!(
+            layout_rule("mod layouts {}\nuse crate::layout;\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_reply_with_the_harness_s_layout_files_is_seen() {
+        let block = |path: &str| format!("### `{path}`\n\n```rust\nfn f() {{}}\n```\n");
+        assert!(emits_layout_or_lib_file(&block("src/layout.rs")));
+        assert!(emits_layout_or_lib_file(&block("src/lib.rs")));
+        assert!(!emits_layout_or_lib_file(&block("src/logic.rs")));
     }
 }

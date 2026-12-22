@@ -88,6 +88,7 @@ fn migrate(
     let traces = root.join("migration/units/u-main/traces");
     let params = MigrateParams {
         as_built: None,
+        layouts: None,
         requester: None,
         answer_key: None,
         provider: &provider,

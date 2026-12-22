@@ -956,6 +956,63 @@ shadowing forging green — all fixed below).
   and its traces stay where they are), and a replay finds no attempt recorded before under
   the new key; no verdict and no validated test program goes out of date (neither reads
   the request).
+- **The C compiler's sizes and offsets** (2026-12-21, the zstd run: five writers worked a
+  struct's layout out by hand, or took a lock's size from memory, and nothing compared what
+  they wrote with the C). Before a piece's Rust is asked for, `harness_oracle::layouts` asks
+  the C compiler, in the sandbox, under `migration/build/<unit>/layouts/` (made fresh), for
+  each of the piece's C files: `cc -E` with exactly the file's own flags and folders;
+  `harness_scan::layouts` reads that text, chooses the types and appends one constant a
+  number (`sizeof`, `_Alignof`, `__builtin_offsetof`); `cc -S -O0` of it, and the values are
+  read from the assembly. Nothing is linked and nothing runs. A line the compiler refuses
+  (a type nobody may use, a field misread) is left out and the rest asked again; what was
+  left out is named in the section. When the compiler refuses the C file itself, `migrate`
+  says so in one line and asks without the section; a compiler that could not be run at all
+  stops the step before a model is asked.
+  - *Which types*: those the piece's own code names, those held by value in a type listed
+    with its fields, those a function or variable that code uses is declared to hold, take
+    or give by value, and those behind a pointer field when that code names both the field
+    and one of the type's (`ctx->next->rep`). The piece's own code is its `.c` files and
+    the functions of the project's headers its Rust writes too: the `static` and `inline`
+    ones it calls, through every call, and any that is neither. A type is listed with its
+    fields when that code names one of them, or when it is the project's own and has at most
+    `LARGE_FIELDS` (24) fields; otherwise by size and alignment alone. One of the computer's
+    own types the C only points to (`FILE *`) is not listed. Fields of a member with no name
+    are the outer type's own, as C reaches them; a type with no name that is a field's is
+    `<Outer>__<field>`; a bit-field is listed as one, with no offset. Two of the piece's
+    files that give one name different layouts: the name is left out.
+  - *The request*: `[LAYOUTS]` (`harness_llm::layouts::section`), right before
+    `[BUILD AND MACHINE]`, on every turn: `- <type> (struct <tag>; also <alias>): size N,
+    alignment N`, then `    <field>: at N, size N` in the C's order; the sizes of the
+    fields' other named types; the rule below. A piece whose C uses no such type gets the
+    request and crate it got before, byte for byte, and so do test-program requests and the
+    piece holding `main`.
+  - *The crate* has one more harness-owned file, `src/layout.rs`
+    (`harness_llm::layouts::LAYOUT_PATH`: `crates/harness-llm/src/harness_files/layout.rs`,
+    then the numbers), and one more last `lib.rs` line, `#[forbid(unsafe_code)] mod layout;`
+    (`LAYOUT_LIB_LINE`). Its macros are worked out while the crate is compiled and leave
+    nothing in it: `check!(Rust as C { field, rust_field: c_field })` (or `check!(C { … })`
+    for a type with the C's name) compares the size, the alignment and each named field's
+    offset and size; `check!(Rust as prefix of C { … })`, for a type that stops early,
+    compares the fields and asks only that it be no longer and no more strictly aligned
+    than the C's; `not_listed!(Rust)` says a type stands for none of the listed ones and
+    checks nothing. A difference is a `rust-build` failure, "layout: the C compiler has
+    field `dictID` of `ZSTD_DCtx` at byte 30200; your `DCtx.dict_id` is at byte 30192",
+    which the repair turn shows under `[EVIDENCE]`.
+  - *The reply's screen* (`emission::layout_hits`), only for a reply asked with the section:
+    every `#[repr(C)]` struct or union in `logic.rs` and `ffi.rs` has one of those lines in
+    the same file, whatever its name (of 131 such types in zstd's accepted Rust nearly all
+    have a Rust name of their own), and the line names every field the type declares but
+    those whose name begins with `_`; `not_listed!` is refused for a type with a listed
+    name. A reply holding a `src/layout.rs` or `src/lib.rs` block, or a `mod layout` of its
+    own, is refused too. That a type marked `not_listed!` really stands for none is not
+    checked, and a `prefix` type must only be used through a pointer to a value the C made:
+    the section says so, nothing checks it.
+  - *Attempts and crates recorded before* have neither the file nor the line, are never
+    asked for either and stay as they are. An attempt asked with the section is judged again
+    on its own recorded `src/layout.rs` when that is a text the harness wrote
+    (`is_harness_module`; an outgoing head's digest is kept in `PAST_HEAD_DIGESTS`),
+    whatever the compiler says today. A hand edit gets the file and the rule, unless it was
+    made on a crate without them.
 - **Symbol-set check** (oracle check `symbol-set`, applies to every verification):
   the candidate staticlib's defined external symbols that are not Rust-mangled, minus
   a baseline captured from an empty harness-owned crate built with the same
@@ -1975,6 +2032,7 @@ runner}` + `heldout/tools/…` (never inside a target root), `scores.json`.
 |---|---|
 | `units/<id>/driver-attempts/**`, `driver-traces/**` | `gen-driver` |
 | `migration/build/<unit>/test-link/**` (fresh each check, gitignored) | `gen-driver` (the check before the first question) |
+| `migration/build/<unit>/layouts/**` (fresh each time, gitignored) | `migrate`, `override`, `bench --replay` (the C compiler's sizes and offsets) |
 | `units/<id>/driver.c`, `driver-validation.json` | `gen-driver` (promotion; the record also by a green `--measure-again`, `--rule-out` or `--take-back`) |
 | `units/<id>/driver-measure.json` | `gen-driver` (promotion, `--measure-again`, `--rule-out`, `--take-back`) |
 | `units/<id>/ruled-out.jsonl` | `gen-driver --rule-out`, `--take-back` (append only) |
@@ -2202,7 +2260,8 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   judged as the crate it was made on was, without `src/cmem.rs`, and says so in one
   line; with no `lib.rs` at all, the crate in use decides the same way; and, for a piece
   without the file grant whose C calls what `src/sys.rs` stands for, the same of `sys.rs`
-  and its `mod sys;` line); a `Cargo.toml` that differs from the harness-owned manifest (today's, or the one before 2026-12-18); a symlink or non-regular file; a file over 1 MiB; a
+  and its `mod sys;` line; and, for a piece whose request has `[LAYOUTS]`, the same of
+  `layout.rs` and its `mod layout;` line); a `Cargo.toml` that differs from the harness-owned manifest (today's, or the one before 2026-12-18); a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
   attempt bound to the current inputs ("identical to attempt …; nothing to record").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan

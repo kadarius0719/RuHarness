@@ -35,6 +35,7 @@
 #![deny(missing_docs)]
 
 mod interface;
+pub mod layouts;
 mod lint;
 mod mutate;
 mod probe;

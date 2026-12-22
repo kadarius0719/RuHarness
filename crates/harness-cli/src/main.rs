@@ -3277,8 +3277,21 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     // Asked only when the question would be too large to show whole: the
     // piece's C files as this build reads them, from the compiler.
     let as_built = || harness_oracle::directive_pass(&ctx, unit);
+    // The sizes and field offsets of the types its C uses, from the same
+    // compiler with the same flags.
+    let layouts = || {
+        let found = harness_oracle::layouts(&ctx, unit)?;
+        if found.is_none() {
+            eprintln!(
+                "migrate: the C compiler refused this piece's C when asked for the sizes of its \
+                 types, so the question goes without them"
+            );
+        }
+        Ok(found)
+    };
     let params = harness_llm::migrate::MigrateParams {
         as_built: Some(harness_llm::DirectivePass(&as_built)),
+        layouts: Some(harness_llm::LayoutProbe(&layouts)),
         requester: requester.as_deref(),
         answer_key: slot.as_ref().map(|s| s.key.as_str()),
         provider: &resolved,
