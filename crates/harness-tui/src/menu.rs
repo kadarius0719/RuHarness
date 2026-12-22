@@ -548,8 +548,12 @@ impl App {
     pub fn question_open_refusal(&self) -> Option<String> {
         let open = self.open_questions();
         let (first, answering) = open.first()?;
+        let goes_on = (self.snapshot.unit(first)).is_some_and(|u| u.held_up_by().next().is_none());
         let way = if *answering {
             "wait for it, or stop the chat with Esc in the chat pane"
+        } else if goes_on {
+            // The piece's own Next step is another: its card says where.
+            "answer it first (`i` on the piece says where), or drop the waiting try"
         } else {
             "answer it first (open the piece), or drop the waiting try"
         };

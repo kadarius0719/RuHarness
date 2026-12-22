@@ -557,6 +557,15 @@ fn a_piece_no_test_program_can_check_stays_c() {
             && card[3].contains("first put on the command line is asked anew"),
         "{card:#?}"
     );
+    // With a model connected directly, asking again is a new call.
+    let hand_off = std::mem::replace(&mut app.config.providers, vec!["anthropic".into()]);
+    let card = crate::explain::explain(&app, &sel).card;
+    assert_eq!(
+        card[3],
+        "To ask again: Make the test program — a new call to the model, also when nothing changed.",
+        "{card:#?}"
+    );
+    app.config.providers = hand_off;
     // With the model's recorded reason read, the card gives it, in the
     // model's words, before what follows from it.
     app.snapshot.units[i].no_test_reason = Some("it prints only speeds".into());

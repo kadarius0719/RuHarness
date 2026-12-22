@@ -1100,6 +1100,8 @@ pub(crate) fn waiting_try(app: &App, unit: &str, id: &str, driver: bool) {
         promoted: false,
         seeded_from: None,
         steer_note: None,
+        // Its question is a file beside it: a hand-off's.
+        provider_kind: harness_core::attempts::EXTERNAL_KIND.into(),
         ..seed
     };
     let dir = if driver {

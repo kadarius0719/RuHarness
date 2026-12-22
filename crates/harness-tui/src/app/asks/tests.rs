@@ -2911,6 +2911,30 @@ fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
         next.text
     );
     a.chat_migrate_argv("u-cache", MODEL).expect("allowed");
+    // Scan and Refresh the plan wait for it all the same, since its answer
+    // would have no home: the piece's card says where to answer, and its menu
+    // drops it.
+    let of_question = |a: &App| -> Vec<String> {
+        let card = crate::explain::explain(a, &Selection::Unit("u-cache".into())).card;
+        (card.into_iter())
+            .filter(|l| l.contains("another test program"))
+            .collect()
+    };
+    let said = of_question(&a);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(
+        said[0].contains("the piece goes on without it. Its answer goes in ")
+            && said[0].contains("/units/u-cache/driver-traces/0badf00d.response.json: write it")
+            && said[0].ends_with("Or Drop the waiting try, on this piece's menu."),
+        "{said:#?}"
+    );
+    let grey = a.question_open_refusal().expect("a question is open");
+    assert!(
+        grey.contains("answer it first (`i` on the piece says where), or drop the waiting try"),
+        "{grey}"
+    );
+    a.act_argv(Act::DropTry, Some("u-cache"), Some("d-000000000001"), None)
+        .expect("it can be dropped");
 
     // Its check out of date in a way a measure clears: the measure waits for
     // nobody's answer either.
@@ -2935,9 +2959,11 @@ fn an_open_question_about_a_test_program_that_counts_holds_nothing_up() {
     // Only a new test program helps: the question is about that one, and the
     // piece waits for its answer.
     v.green = false;
+    (v.inputs.toolchain).push(harness_core::memory_checker::COMPARED_ENTRY.into());
     v.store(&path).unwrap();
     a.reload(true);
     let (state, now, next) = of(&a);
+    assert_eq!(of_question(&a), Vec::<String>::new());
     assert_eq!(state, UnitState::Waiting);
     assert!(
         matches!(now, Now::Waiting(Step::TestProgram { .. })),

@@ -8,7 +8,7 @@
 //! terms: never the harness's own names for its files and states (the
 //! build configuration's file name only on a tool's card, its path line).
 
-use crate::app::App;
+use crate::app::{Act, App};
 use crate::featmap::Group as FeatureGroup;
 use crate::files::{Cause, FileState, UnitState};
 use crate::model::{short_id, ProvenanceView, UnitView};
@@ -705,13 +705,59 @@ fn function(app: &App, p: &str, name: &str) -> Explained {
 const NO_TEST_POSSIBLE_NOW: &str = "it stays in C — asked for its test program, the model \
                                     answered that none can check this piece";
 
-/// The card's way out for it: asking again replays the recorded answer
-/// while the question and the chat's model are what they were (a try at
-/// the test program asked in chat is re-verified from its traces first).
+/// The card's way out for it, while the chat answers the cockpit's questions
+/// itself (the hand-off): asking again replays the recorded answer while the
+/// question and the chat's model are what they were (a try at the test
+/// program asked in chat is re-verified from its traces first).
 const NO_TEST_POSSIBLE_AGAIN: &str = "To ask again: Make the test program — the same model, \
                                       asked in the chat before, gives its recorded answer back \
                                       at no cost; another model, a changed piece, or a question \
                                       first put on the command line is asked anew.";
+
+/// The same with a model connected directly: a finished try asked again is a
+/// new sample of its question.
+const NO_TEST_POSSIBLE_CALLED_AGAIN: &str = "To ask again: Make the test program — a new call to \
+                                             the model, also when nothing changed.";
+
+/// The question about another test program that is open on a piece which goes
+/// on without its answer ([`crate::model::UnitView::held_up_by`]): where the
+/// answer goes, or how to be rid of it. No other line of such a piece says
+/// that it is there, and Scan and Refresh the plan wait for it.
+fn open_question_lines(app: &App, u: &UnitView) -> Vec<String> {
+    let drop = Act::DropTry.label();
+    let holds_up = |id: &str| u.held_up_by().any(|w| w.record.id == id);
+    (u.waiting.iter())
+        .filter(|w| w.is_driver() && !holds_up(&w.record.id))
+        .map(|w| {
+            let by_hand = w.record.provider_kind == harness_core::attempts::EXTERNAL_KIND;
+            let chats = w.record.requester.is_some();
+            match w.response_path().filter(|_| by_hand) {
+                Some(_) if chats => format!(
+                    "An earlier chat left a question about another test program open. The piece \
+                     goes on without it, and nobody answers it now: {drop}, on this piece's menu, \
+                     ends it."
+                ),
+                Some(path) => format!(
+                    "A question about another test program is open, and the piece goes on without \
+                     it. Its answer goes in {}: write it there, then run the same gen-driver \
+                     command again in the terminal where it was started. Or {drop}, on this \
+                     piece's menu.",
+                    rel(app, &path)
+                ),
+                None if by_hand && !chats => format!(
+                    "A try at another test program has not finished, and the piece goes on \
+                     without it. If its answer is written, run the same gen-driver command again \
+                     in the terminal where it was started. Or {drop}, on this piece's menu."
+                ),
+                None => format!(
+                    "A try at another test program has not finished, and the piece goes on \
+                     without it: it may still be running elsewhere. {drop}, on this piece's menu, \
+                     ends it."
+                ),
+            }
+        })
+        .collect()
+}
 
 fn units(app: &App) -> Explained {
     let (_, _, stay) = piece_counts(app);
@@ -1113,7 +1159,17 @@ fn unit(app: &App, id: &str) -> Explained {
             card.push(format!("The model's reason: {reason}"));
         }
         card.push("Nothing else is affected: the program runs it in C as before.".into());
-        card.push(NO_TEST_POSSIBLE_AGAIN.into());
+        // The recorded answer is found again only by the way it was asked.
+        let by_hand = |kind: &str| kind == harness_core::attempts::EXTERNAL_KIND;
+        let replays = (app.config.providers.first()).is_some_and(|p| by_hand(p))
+            && (u.driver_attempts.iter()).any(|a| by_hand(&a.provider_kind));
+        card.push(match replays {
+            true => NO_TEST_POSSIBLE_AGAIN.into(),
+            false => NO_TEST_POSSIBLE_CALLED_AGAIN.into(),
+        });
+    }
+    if !app.chat_answering(id) && !matches!(state, UnitState::Busy(_)) {
+        card.extend(open_question_lines(app, u));
     }
     if needs_override(&state) {
         card.push(OVERRIDE_WORDS.into());
