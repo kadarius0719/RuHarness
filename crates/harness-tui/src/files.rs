@@ -1968,10 +1968,11 @@ mod tests {
             cause.words("migration"),
             "its last check was not made on this computer — Re-check with the judge"
         );
-        // Written here, after the adoption: no longer a claim.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Written here, after the adoption: no longer a claim, though it says
+        // the same.
         let verdict = Ledger::new(&t.0).verdict_latest_path(&id);
         std::fs::write(&verdict, std::fs::read(&verdict).unwrap()).unwrap();
+        harness_core::adopt::made_here(&t.0, &verdict).unwrap();
         assert_eq!(t.unit(&id).state, UnitState::Migrated(Origin::Pipeline));
     }
 

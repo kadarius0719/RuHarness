@@ -1961,7 +1961,11 @@ pub fn record_human_attempt(
     let program = FeaturesNow::compute(target, facts, &features)
         .map(|now| now.program)
         .unwrap_or_default();
+    let step = attempts::next_step(&ledger.unit_dir(&unit.id));
     let mut record = AttemptRecord {
+        step,
+        began: step,
+        awaiting: None,
         linked: Vec::new(),
         driver_rules: 0,
         features: features.digest().to_string(),
@@ -6300,12 +6304,20 @@ int add(int a, int b) { return a + b; }\n";
             let err = run_worded(&fx, &provider, &cannot_judge(), 4096, false).unwrap_err();
             assert_eq!(err.to_string(), "the C alone prints otherwise");
             let ledger = Ledger::new(fx.target.root.clone());
-            let kept = harness_core::not_judged::kept(&ledger, UNIT).unwrap();
+            // Whatever its place in the order of the piece's records.
+            let kept_now = || {
+                let mut kept = harness_core::not_judged::kept(&ledger, UNIT).unwrap();
+                for (record, note) in &mut kept {
+                    (record.step, note.step) = (0, None);
+                }
+                kept
+            };
+            let kept = kept_now();
             let id = kept[0].0.id.clone();
             // Still not judged: kept as it was, and nobody is asked.
             let (provider, seen) = asks(vec![]);
             run_worded(&fx, &provider, &cannot_judge(), 8192, retry).unwrap_err();
-            assert_eq!(harness_core::not_judged::kept(&ledger, UNIT).unwrap(), kept);
+            assert_eq!(kept_now(), kept);
             // Judged, and not what the C does: its repair is asked.
             let judge = oracle(vec![diff_failure()]);
             run_worded(&fx, &provider, &judge, 8192, retry).unwrap_err();

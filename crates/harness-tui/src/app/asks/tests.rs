@@ -52,6 +52,9 @@ pub(crate) fn test_program_blocked(a: &mut App, unit: &str, source: Option<&str>
         str::to_string,
     );
     let record = attempts::AttemptRecord {
+        step: 0,
+        began: 0,
+        awaiting: None,
         linked: Vec::new(),
         driver_rules: 0,
         features: String::new(),
@@ -198,6 +201,9 @@ pub(crate) fn stream_piece_with_old_test_program(a: &mut App, unit: &str) {
 /// turn and no inputs: the record a test stores where it wants a try.
 pub(crate) fn finished_rust_try(unit: &str, id: &str) -> attempts::AttemptRecord {
     attempts::AttemptRecord {
+        step: 0,
+        began: 0,
+        awaiting: None,
         linked: Vec::new(),
         driver_rules: 0,
         features: String::new(),
@@ -2500,6 +2506,9 @@ fn a_finished_test_program_try_makes_the_run_a_retry() {
     let ledger = Ledger::new(&a.config.target);
     let id = "d-00000000beef";
     let rec = AttemptRecord {
+        step: 0,
+        began: 0,
+        awaiting: None,
         linked: Vec::new(),
         driver_rules: 0,
         schema: "ruharness-attempt".into(),

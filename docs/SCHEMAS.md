@@ -1892,7 +1892,8 @@ C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-mark
 
 **The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
 `attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
-"response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}]}`. The next `migrate`
+"response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}], "step"?: <n>}` (`step`:
+its place in the order of the piece's records, "attempt record" below). The next `migrate`
 judges the same answer again, whatever its question would say today: it goes on with the question
 as it was recorded (`<key>.request.json`) and its answer, the way a replay does, so new words in
 the harness, another setting or another piece in Rust ask nothing anew. It is looked for before
@@ -1939,9 +1940,11 @@ piece's C as it is now. Once that changed, no command or screen says that it wai
 `harness drop-try` sets it aside.
 
 **Until a later try has finished** (2026-12-22): once a later try for the same C ended, green, red
-or otherwise (a later sample of the same question, or an attempt whose record was written after the
-answer was kept), the piece reads as that try left it, in `state status`, `run` and on every
-screen, and no longer as kept. The same holds once another try had that answer judged, and when the
+or otherwise (a later sample of the same question, or an attempt whose `step` is higher than the
+answer's; where neither has one, only an attempt that was accepted), the piece reads as that try left
+it, in `run` and on every screen, and no longer as kept; while the piece is not in Rust, `state
+status` adds one line, `its answer was never judged, and a later try has finished since: …`, with the
+command that judges it. The same holds once another try had that answer judged, and when the
 question or the answer cannot be read any more. The file stays: `migrate`, asked for the same way,
 still judges that answer before it asks a model anew, since nobody ever judged it.
 
@@ -2254,6 +2257,20 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   it). Omitted when 0; never written by a migrate attempt; a record without it reads as 0.
   Not an input of the id. A `blocked` answer given after a refused turn binds only under
   these same rules ("Pieces no test program can check", below).
+- *Since 2026-12-22:* attempt record (both stages): additive, optional **`step`**, **`began`** and
+  **`awaiting`**. `step` is the order in which the piece's records were last written: one more than
+  the highest `step` in its `attempts/*/attempt.json`, `driver-attempts/*/attempt.json` and
+  `attempts/*/not-judged.json` when this one was, so also when a try is accepted (`promoted`).
+  `began` is what `step` was when the record was first written. `awaiting` is the key of the
+  question the try waits on, written when a hand-off stopped there and gone once the try goes on.
+  Omitted when 0 or absent; a record without them (an earlier harness's) says nothing of the kind.
+  Not inputs of the id. **What came after what is read from these numbers, never from a file's
+  time**, which a copy, a restored backup or a new checkout changes: which try is the newest, whether
+  a later one finished, which one a command goes on with, which question it waits on. Between
+  records without a number, what they say of themselves decides: for the newest, the one made for
+  today's inputs, then the higher `driver_rules`, then one that began from another try, then the
+  later sample, then the larger id. A file's time only orders or shows where nothing follows from
+  it (how long a question has been open, the age of a try).
 - *Since 2026-12-09:* **the request names the variables of other pieces.** For a unit whose
   plan entry has `uses_variables`, the generate request and every repair request gain a
   `[LINKED VARIABLES]` section after `[C SOURCE]` (and `[DRIVER FILES]`): one line per
@@ -4056,7 +4073,9 @@ tool's under `<path>/migration/tools/`; `suite`: every ledger under `<path>`, a 
 suite), `how` (`created`: a command on this computer made its first ledger; `adopted`: the
 person's `--adopt` or the cockpit's dialog), and for an adopted root `adopted_ms` (when it was
 adopted, milliseconds since 1970 UTC; absent for a root made here and for an adoption recorded
-before the time was kept). One `[[yes]]` (2026-12-21) per yes of the person's to `harness
+before the time was kept) and a table `[root.came_with]` (2026-12-22): every `oracle-latest.json` and
+`export.json` that came with it, `"<path from the root>" = "blake3:<hex>"`. A verdict stored here
+takes its line out. One `[[yes]]` (2026-12-21) per yes of the person's to `harness
 allow`: `path` (the project's canonical root), `tool` (absent for the project's own plan),
 `piece`, `allowed` (`environment` or `signals`), `text` (2026-12-22; only for a piece that is a part
 of a cut file: `blake3:<hex>` of the part's C when it was said, without the harness's own first line
@@ -4104,24 +4123,25 @@ given). On a root already listed with its token it deletes nothing. `--adopt` is
 into a resume command. The cockpit asks the same question in a dialog before it takes the
 terminal (only a typed `y` adopts; declining names the way back: start the cockpit again).
 
-**Made elsewhere** — a verdict whose file was written before the adoption's time is a claim
-made elsewhere until `verify` writes it here: `state status` adds `made-elsewhere` to its unit
+**Made elsewhere** — a verdict that came with the project (listed in `came_with`, and still the same
+byte for byte) is a claim made elsewhere until `verify` writes it here: `state status` adds `made-elsewhere` to its unit
 line (and `"made_elsewhere": true` to the `unit` event and to harness-mcp's status), then one
 line naming those units and the one command to run: "status: 2 verdicts (u-a, u-b) were made
 elsewhere, before you adopted this folder; run `harness verify --made-elsewhere` to make them
 here" (for one verdict, "1 verdict (u-a) was …; run `harness verify u-a` to make it here");
 the cockpit shows the unit as needing attention, "its verdict was made elsewhere, before you
 adopted this folder — Re-check it to make it here". A record of the Rust program's last write
-(`export.json`) written before the adoption was made elsewhere the same way: `state status`
+(`export.json`) that came with it was made elsewhere the same way: `state status`
 says "status: the Rust program: written to <folder> on another computer, before you adopted
 this folder; `harness export --to <folder>` writes it here" instead of the export line,
 `export` without `--to` refuses rather than write into the folder the record names ("export:
 the program was written to <folder> on another computer, before you adopted this folder: say
 where to write it here: --to <folder>"), and the cockpit counts the program as not written
-here. A verdict records no time of its own (it binds content, never timestamps), so
-the verdict file's modification time stands in: a copy or a checkout gives it the time of the
-copy, before the adoption, as it should; a tool that sets file times, or a clock set back, can
-mislead it. A root made here, or adopted before the time was kept, marks nothing.
+here. A verdict records no time of its own (it binds content, never timestamps), and the file's time
+is that of the copy, the checkout or the backup, so neither is asked. Only an adoption an earlier
+harness recorded, with a time and no list, still goes by the files' times, until the next change of
+the adoption file (any verdict stored here makes one) lists what they say then. A root made here, or
+adopted before the time was kept, marks nothing.
 
 **Created here** — a command that finds no results in `migration/` when it starts trusts what
 it writes there for the rest of its run and, when it ends with a `migration/` (the first `scan`,
@@ -4892,8 +4912,9 @@ is the journey line of the eight stages — Map, Configure, Accept program (the 
 Plan (the tool's), Test program, Rust, Accept Rust (each unit's): on a unit's screen its own last
 three, on the tool's whole screen the pieces that can move past each ("Test program 2/4 · Rust
 1/4 ○ · Accept Rust 1/4": every piece but the one holding `main` and the blocked; none before a plan, "Scan ○" or "Plan ○" alone), the `○` on the stage
-the Next line's act belongs to (fix pass 2026-10-20), "Map again" while the build configuration is
-newer than the map, folded to "Step N of 8: <stage>" under 100 columns or where it does not fit.
+the Next line's act belongs to (fix pass 2026-10-20), "Map again" while the build configuration
+says something else than the one the map was made under (by the map's `configuration.digest`, never by
+which file is the later one), folded to "Step N of 8: <stage>" under 100 columns or where it does not fit.
 A unit's state word says its stage: "◇ no test program", "◇ test program out of date", "◈ test
 program ready", "◐ Rust tried", "⚑ waiting for your answer" (a try in progress), "✓? Rust green —
 accept it", "✓ done" ("(edited by hand)" after a hand edit, else nothing; a verified one no try is
@@ -4903,8 +4924,8 @@ set up; its card: "It holds the program's start: it moves last, when every other
 Rust." with the pieces still C), "◈ ready — the last piece" (the same piece once every other
 piece is accepted: it has no test program, its Rust is checked as the whole program, and from
 there it takes the stage words of any piece), "· stays C (no test found)" (pending, no test
-program, none of its test-program tries in progress, and the newest of them — by when its
-`attempt.json` was written — `blocked` on the plan's `source_hash` and on what its test links today (its `linked`): the model answered that none
+program, none of its test-program tries in progress, and the newest of them for the plan's
+`source_hash` — by its record's `step` — `blocked` and on what its test links today (its `linked`): the model answered that none
 can check it; counted like "holds main", never the next step; Migrate greyed "it stays in C: no
 test program can check it", Make the test program still offered), besides "✗ failing", "⚠ needs
 attention" and "⊘ set aside" (its card and step line say the plan's reason); under about 36 columns the short forms "no test", "outdated",
@@ -5520,8 +5541,7 @@ boundary check. Callee C files come before staticlibs, staticlibs callers' first
   move whatever it calls.
 - **Pieces no test program can check** (2026-11-29). A pending unit that does not hold `main`,
   has no test program, has no test-program try in progress, and whose newest test-program try
-  (the one whose `attempt.json` was written last) ended `blocked` with its `unit_source` equal to
-  the plan's `source_hash` and (since 2026-12-09) its `linked` equal to the pieces its test
+  for the plan's `source_hash` (its `unit_source`; the newest by `step`) ended `blocked` with (since 2026-12-09) its `linked` equal to the pieces its test
   links under today's plan (a record without `linked` holds only while the test links no other
   piece; a plan whose links cannot be worked out binds nothing), and (since 2026-12-09) either
   at most one turn (the model's first answer: no check had refused anything) or its
@@ -5559,10 +5579,10 @@ boundary check. Callee C files come before staticlibs, staticlibs callers' first
 A **waiting try** is an attempt record of either stage whose `outcome` is `in-progress`. The
 request it waits on is read from its record (harness-core `waiting`), never "the newest
 request without a response": in its own traces folder (`traces/` or `driver-traces/`, with
-`chat/` under it for a `requester: chat` try), the request its id was derived from while that
-one has no response; otherwise (a repair: the record holds no key for its next turn) the
-newest unanswered request there that is no other waiting try's first request and is not older
-than the record's last write. A request file with no waiting try behind it is nobody's: no
+`chat/` under it for a `requester: chat` try), the one the record names (`awaiting`, 2026-12-22)
+while it has no response. A record that names none: the request its id was derived from while that
+one has no response; otherwise (a repair) the unanswered request there whose `[HISTORY]` is the
+record's turns and that is no other waiting try's, the last by key of several. A request file with no waiting try behind it is nobody's: no
 piece waits on it. A human try poses no request.
 
 `harness drop-try <UNIT> [--attempt <ID>]` sets the unit's waiting tries aside, both stages

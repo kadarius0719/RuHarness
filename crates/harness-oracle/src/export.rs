@@ -442,7 +442,10 @@ fn export_inner(
             pieces: assembled.record_pieces,
             files: files.len(),
         };
-        harness_core::ledger::write_atomic(&ex::record_path(&ledger), &record.to_bytes()?)?;
+        let path = ex::record_path(&ledger);
+        harness_core::ledger::write_atomic(&path, &record.to_bytes()?)?;
+        // As for a verdict ([`harness_core::not_judged::store_verdict`]).
+        let _ = harness_core::adopt::made_here(ledger.root(), &path);
     }
     Ok(ExportOutcome::Written(Box::new(Exported {
         dir,

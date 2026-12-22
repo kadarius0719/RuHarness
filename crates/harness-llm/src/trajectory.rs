@@ -1147,16 +1147,19 @@ impl<'a> Job<'a> {
             self.stage.before_asking()?;
         }
         let mut judged_before = Vec::new();
-        let (linked, driver_rules) = match resumed {
+        let (linked, driver_rules, began) = match resumed {
             Some(earlier) => {
                 judged_before = earlier.turns;
-                (earlier.linked, earlier.driver_rules)
+                (earlier.linked, earlier.driver_rules, earlier.began)
             }
-            None => (self.stage.linked(), self.stage.driver_rules()),
+            None => (self.stage.linked(), self.stage.driver_rules(), 0),
         };
         let mut record = AttemptRecord {
             linked,
             driver_rules,
+            began,
+            step: 0,
+            awaiting: None,
             features: String::new(),
             program: String::new(),
             schema: ATTEMPT_SCHEMA_NAME.to_string(),
@@ -1215,7 +1218,7 @@ impl<'a> Job<'a> {
         run.asked = asked;
         run.took_over = took_over;
         run.judged_before = std::cell::RefCell::new(judged_before);
-        run.store(&record)?;
+        run.store(&mut record)?;
         let (wrote_candidate, verdict) = run.drive(&mut record, first)?;
 
         Ok(Outcome {
@@ -1342,11 +1345,9 @@ impl<'a> Job<'a> {
                 continue;
             }
             let of_today = of.driver == self.driver;
-            let written = std::fs::metadata(self.attempts_dir().join(&of.id).join("attempt.json"))
-                .and_then(|m| m.modified())
-                .ok();
             let of = of.clone();
-            found.push(((rank, of_today, written), GoingOn { of, asked }));
+            let last = (rank, of_today, of.step, of.id.clone());
+            found.push((last, GoingOn { of, asked }));
         }
         found.sort_by(|(a, _), (b, _)| a.cmp(b));
         Ok(found.pop().map(|(_, going_on)| going_on))
@@ -1426,7 +1427,10 @@ impl<'a> Job<'a> {
                 _ => None,
             }
         });
-        let history = format!("\n[HISTORY]\n{}\n", history(&record.turns));
+        let history = format!(
+            "\n[HISTORY]\n{}\n",
+            harness_core::attempts::history(&record.turns)
+        );
         let mut dir = self.params.traces_dir.to_path_buf();
         if self.params.provider.live {
             dir.push(&record.id);
@@ -1475,8 +1479,9 @@ impl<'a> Job<'a> {
                     && question.user.contains(&history)
                     && files.as_ref().is_none_or(|f| question.user.contains(f));
             if its_own {
-                let posed = entry.metadata().and_then(|m| m.modified()).ok();
-                let rank = (answer.is_some(), posed, key.to_string());
+                // Of several, the one the try stopped at.
+                let stopped_at = record.awaiting.as_deref() == Some(key);
+                let rank = (answer.is_some(), stopped_at, key.to_string());
                 found.push((rank, (key.to_string(), question, answer)));
             }
         }
@@ -3384,13 +3389,20 @@ impl Run<'_> {
     /// - Every other adapter error (the `external` hand-off's "awaiting
     ///   response" above all) is propagated unchanged; the record says
     ///   `in-progress`, which is exactly right.
-    fn call_failed(&self, record: &AttemptRecord, index: usize, e: Error) -> Error {
-        // The hand-off names the attempt it resumes (the adapter cannot).
+    fn call_failed(&self, record: &mut AttemptRecord, index: usize, e: Error) -> Error {
+        // The hand-off names the attempt it resumes (the adapter cannot), and
+        // the record the question it waits on.
         if let Error::Awaiting {
             path,
             attempt: None,
         } = e
         {
+            record.awaiting = (path.file_name().and_then(|n| n.to_str()))
+                .and_then(|n| n.strip_suffix(".response.json"))
+                .map(str::to_string);
+            if let Err(e) = self.store_as_it_is(record) {
+                return e;
+            }
             return Error::Awaiting {
                 path,
                 attempt: Some(record.id.clone()),
@@ -3426,9 +3438,21 @@ impl Run<'_> {
 
     /// Journal the record (a no-op while verifying), with the turns of a try
     /// gone on with that are not judged again yet.
-    fn store(&self, record: &AttemptRecord) -> Result<(), Error> {
+    fn store(&self, record: &mut AttemptRecord) -> Result<(), Error> {
+        record.awaiting = None;
+        self.store_as_it_is(record)
+    }
+
+    /// [`Run::store`] of a try that waits on the question it names.
+    fn store_as_it_is(&self, record: &mut AttemptRecord) -> Result<(), Error> {
         if self.verifying.is_some() {
             return Ok(());
+        }
+        let unit_dir = self.job.ledger.unit_dir(&record.unit);
+        let first = record.step == 0;
+        record.step = harness_core::attempts::next_step(&unit_dir);
+        if first && record.began == 0 {
+            record.began = record.step;
         }
         let before = self.judged_before.borrow();
         let later = before.iter().skip(record.turns.len());
@@ -3491,7 +3515,7 @@ impl Run<'_> {
             texts,
             &current,
             (class, explanation, &evidence),
-            &history(turns),
+            &harness_core::attempts::history(turns),
             job.steer().map(|seed| seed.note.as_str()),
             texts.repair_task,
         ))
@@ -3543,13 +3567,6 @@ impl Run<'_> {
         }
         last
     }
-}
-
-/// The `[HISTORY]` of the question that comes after `turns`.
-fn history(turns: &[Turn]) -> String {
-    (turns.iter().enumerate())
-        .map(|(i, turn)| format!("{}. {} -> {}\n", i + 1, turn.kind, turn.result))
-        .collect()
 }
 
 /// Whether `e` says that a request is too large, for a model to read or for

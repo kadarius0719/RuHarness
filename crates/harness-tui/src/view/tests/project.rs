@@ -662,10 +662,21 @@ fn the_build_configuration_is_written_from_the_cockpit() {
     choose(&mut app, "Map the project again");
     let Mode::Dialog(c) = &app.mode else { panic!() };
     assert_eq!(c.title, "Map the project again?");
-    // Mapped again under it: the map is newer, the Next step moves on.
+    // Mapped again under it: the map says so, the Next step moves on.
     app.mode = Mode::Normal;
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    write_map(&root, &map_text("stated", false));
+    let made_under = harness_oracle::projectmap::config::digest(
+        "make",
+        harness_core::config::ConfigurationFrom::Make,
+        &["-Isrc/include".into()],
+        &[],
+    );
+    let map = map_text("stated", false).replacen(
+        "\"name\": \"make\",",
+        &format!("\"name\": \"make\", \"digest\": \"{made_under}\","),
+        1,
+    );
+    assert!(map.contains(&made_under));
+    write_map(&root, &map);
     app.reload_project();
     // A program that links comes before one that needs a decision.
     let next = app.project_next().unwrap();

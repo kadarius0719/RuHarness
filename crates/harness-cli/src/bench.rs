@@ -1566,6 +1566,9 @@ mod tests {
 
     fn rec(id: &str, kind: &str) -> AttemptRecord {
         AttemptRecord {
+            step: 0,
+            began: 0,
+            awaiting: None,
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),

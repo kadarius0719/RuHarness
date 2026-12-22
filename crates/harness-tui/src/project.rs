@@ -266,6 +266,8 @@ pub struct MapView {
     pub build_made: Vec<(String, String)>,
     /// The configuration's name.
     pub configuration: String,
+    /// Its digest, and whether it was made from no configuration at all.
+    pub made_from: (String, bool),
     /// It came with the project and is only proposed.
     pub proposed: bool,
     /// It is a guess.
@@ -825,6 +827,10 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
         offered,
         not_compiled: list(&v["programs_not_compiled"]).iter().map(s).collect(),
         configuration: s(&c["name"]),
+        made_from: (
+            s(&c["digest"]),
+            c["name"].as_str() == Some(harness_oracle::projectmap::config::GUESSED_NAME),
+        ),
         proposed: c["proposed"].as_bool().unwrap_or(false),
         guessed: c["source"].as_str() == Some("guessed"),
         guess_without_flags: c["source"].as_str() == Some("guessed")

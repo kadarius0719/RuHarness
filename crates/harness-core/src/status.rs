@@ -414,21 +414,25 @@ pub fn test_program_present(root: &std::path::Path, unit: &Unit) -> bool {
             .is_some_and(|rel| root.join(rel).exists())
 }
 
-/// The newest of a unit's driver attempts: the one whose `attempt.json` was
-/// written last (its modification time — records carry no clock), ties and
-/// unreadable times broken by the larger id. `None` without any.
+/// The newest of a unit's driver attempts ([`attempts::newest`]). `None`
+/// without any.
 pub fn newest_driver_attempt<'a>(
-    ledger: &Ledger,
+    _: &Ledger,
     records: &'a [attempts::AttemptRecord],
 ) -> Option<&'a attempts::AttemptRecord> {
-    records.iter().max_by_key(|r| {
-        let written = std::fs::metadata(
-            attempts::driver_attempt_dir(ledger, &r.unit, &r.id).join("attempt.json"),
-        )
-        .and_then(|m| m.modified())
-        .ok();
-        (written, r.id.clone())
-    })
+    attempts::newest(records, |_| true, |_| true)
+}
+
+/// The newest of `unit`'s driver attempts made for its C as it is today: one
+/// made for other C says nothing about it.
+pub fn newest_on_todays_c<'a>(
+    unit: &Unit,
+    records: &'a [attempts::AttemptRecord],
+) -> Option<&'a attempts::AttemptRecord> {
+    let today = |a: &attempts::AttemptRecord| {
+        !unit.source_hash.is_empty() && a.unit_source == unit.source_hash
+    };
+    attempts::newest(records, today, |_| true)
 }
 
 /// The ids of the other pieces `unit`'s test program links today
@@ -446,8 +450,8 @@ pub fn linked_ids(plan: &Plan, unit: &Unit) -> Option<Vec<String>> {
 /// hold `main` (that state wins), has no test program today
 /// (`test_program`, see [`test_program_present`]), none of its driver
 /// attempts (`driver_attempts`) is in progress (a waiting question wins),
-/// and the newest of them ([`newest_driver_attempt`]) ended `blocked` on
-/// today's C (its `unit_source` is the plan's `source_hash`) and with the
+/// and the newest of them made for today's C ([`newest_on_todays_c`]: its
+/// `unit_source` is the plan's `source_hash`) ended `blocked` with the
 /// test linked as it is linked today (its `linked` is `linked_now`, see
 /// [`linked_ids`]; `None`, not known, binds nothing): the model, asked for
 /// its test program, answered that none can check it. That answer binds
@@ -462,13 +466,12 @@ pub fn linked_ids(plan: &Plan, unit: &Unit) -> Option<Vec<String>> {
 /// existed reads as linked with nothing: it holds only while the piece's
 /// test links nothing else.)
 pub fn no_test_possible(
-    ledger: &Ledger,
     unit: &Unit,
     test_program: bool,
     driver_attempts: &[attempts::AttemptRecord],
     linked_now: Option<&[String]>,
 ) -> bool {
-    blocked_on_today(ledger, unit, test_program, driver_attempts, || {
+    blocked_on_today(unit, test_program, driver_attempts, || {
         linked_now.map(<[String]>::to_vec)
     })
 }
@@ -477,7 +480,6 @@ pub fn no_test_possible(
 /// when everything else already says yes: a refresh asks it of every piece,
 /// and only a blocked one needs it.
 fn blocked_on_today(
-    ledger: &Ledger,
     unit: &Unit,
     test_program: bool,
     driver_attempts: &[attempts::AttemptRecord],
@@ -487,10 +489,8 @@ fn blocked_on_today(
         && !unit.holds_main()
         && !test_program
         && !driver_attempts.iter().any(|a| a.outcome == "in-progress")
-        && newest_driver_attempt(ledger, driver_attempts).is_some_and(|a| {
+        && newest_on_todays_c(unit, driver_attempts).is_some_and(|a| {
             a.outcome == "blocked"
-                && !unit.source_hash.is_empty()
-                && a.unit_source == unit.source_hash
                 && (a.turns.len() <= 1 || a.driver_rules == crate::driver::DRIVER_RULES)
                 && linked_now().is_some_and(|now| now == a.linked)
         })
@@ -508,7 +508,6 @@ pub fn no_test_possible_in(ledger: &Ledger, plan: &Plan, unit: &Unit) -> bool {
 fn no_test_possible_lookup(ledger: &Ledger, lookup: &crate::deps::Lookup<'_>, unit: &Unit) -> bool {
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     blocked_on_today(
-        ledger,
         unit,
         test_program_present(ledger.target_root(), unit),
         &driver_attempts,
@@ -527,7 +526,6 @@ fn no_test_possible_lookup(ledger: &Ledger, lookup: &crate::deps::Lookup<'_>, un
 pub fn no_test_possible_now(ledger: &Ledger, unit: &Unit) -> bool {
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     blocked_on_today(
-        ledger,
         unit,
         test_program_present(ledger.target_root(), unit),
         &driver_attempts,
@@ -545,14 +543,13 @@ pub const NO_TEST_REASON_MAX: usize = 1200;
 /// The model's own reason for a piece that stays C for lack of a test
 /// program: the words inside the first `<blocked>…</blocked>` of the reply
 /// recorded for the last turn of the newest driver attempt
-/// ([`newest_driver_attempt`]), runs of white space made one space, cut at
+/// ([`newest_on_todays_c`]), runs of white space made one space, cut at
 /// [`NO_TEST_REASON_MAX`] chars. `None` when that attempt did not end
 /// `blocked`, or its reply cannot be read or holds no such words: the
 /// reason is an explanation shown to a person, never evidence.
 pub fn no_test_possible_reason(ledger: &Ledger, unit: &Unit) -> Option<String> {
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).ok()?;
-    let newest = newest_driver_attempt(ledger, &driver_attempts)?;
-    attempt_blocked_reason(ledger, newest)
+    attempt_blocked_reason(ledger, newest_on_todays_c(unit, &driver_attempts)?)
 }
 
 /// The model's own reason for a try that ended `blocked` (of either
@@ -2464,8 +2461,8 @@ mod tests {
     }
 
     /// A driver attempt of `unit` stored under the ledger, its
-    /// `attempt.json` written at `at` seconds past the epoch.
-    fn driver_try(ledger: &Ledger, unit: &str, id: &str, outcome: &str, source: &str, at: u64) {
+    /// record the `at`th written.
+    fn driver_try(ledger: &Ledger, unit: &str, id: &str, outcome: &str, source: &str, at: u32) {
         driver_try_linked(ledger, unit, id, outcome, source, at, &[]);
     }
 
@@ -2476,7 +2473,7 @@ mod tests {
         id: &str,
         outcome: &str,
         source: &str,
-        at: u64,
+        at: u32,
         linked: &[&str],
     ) {
         driver_try_ruled(ledger, unit, id, outcome, source, at, linked, &[], 0);
@@ -2492,7 +2489,7 @@ mod tests {
         id: &str,
         outcome: &str,
         source: &str,
-        at: u64,
+        at: u32,
         linked: &[&str],
         turns: &[&str],
         driver_rules: u32,
@@ -2514,6 +2511,9 @@ mod tests {
             })
             .collect();
         let record = attempts::AttemptRecord {
+            step: at,
+            began: 0,
+            awaiting: None,
             linked: linked.iter().map(|s| s.to_string()).collect(),
             driver_rules,
             features: String::new(),
@@ -2544,12 +2544,6 @@ mod tests {
         let dir = attempts::driver_attempt_dir(ledger, unit, id);
         std::fs::create_dir_all(&dir).expect("dir");
         record.store(&dir).expect("stored");
-        std::fs::File::options()
-            .write(true)
-            .open(dir.join("attempt.json"))
-            .expect("open")
-            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
-            .expect("mtime");
     }
 
     fn bench(status: &str, symbol: &str, source: &str, extra: &str) -> Unit {
@@ -2623,8 +2617,8 @@ mod tests {
         assert!(test_program_present(&root, &named));
         assert!(!no_test_possible_now(&ledger, &named));
         std::fs::remove_file(root.join("migration/units/u-bench/driver.c")).expect("removed");
-        // A newer try that is red: the newest decides, by when it was
-        // written, not by its id.
+        // A newer try that is red: the newest decides, by the order the
+        // records say, not by its id.
         driver_try(
             &ledger,
             "u-bench",
@@ -2751,13 +2745,12 @@ mod tests {
         let records = attempts::load_unit_driver_attempts(&ledger, "u-bench").expect("records");
         let unit = needs.unit("u-bench").expect("unit");
         assert!(no_test_possible(
-            &ledger,
             unit,
             false,
             &records,
             Some(&["u-cmark".to_string()])
         ));
-        assert!(!no_test_possible(&ledger, unit, false, &records, None));
+        assert!(!no_test_possible(unit, false, &records, None));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2995,6 +2988,7 @@ mod tests {
         // Written again here, after the adoption: this computer's write.
         std::thread::sleep(std::time::Duration::from_millis(20));
         write_record();
+        crate::adopt::made_here(&ctx.root, &crate::export::record_path(&ledger)).expect("listed");
         assert!(!crate::export::written_elsewhere(&ctx));
         assert_ne!(
             export_line_now(&ctx)

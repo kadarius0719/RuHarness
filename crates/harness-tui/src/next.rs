@@ -793,8 +793,8 @@ impl App {
     /// The try of a unit left waiting on a hand-off, and the answer file it
     /// waits for — read from the try's own record
     /// ([`harness_core::waiting`]), never "the newest request without a
-    /// response": a stray request file names nothing. The most recently
-    /// written such try when several wait (a test program's hand-off waits
+    /// response": a stray request file names nothing. The last one written
+    /// (by the order the records say) when several wait (a test program's hand-off waits
     /// under driver-traces/, the whole-journey check, item 7).
     pub fn pending_answer<'u>(
         &self,
@@ -802,7 +802,7 @@ impl App {
     ) -> Option<(&'u harness_core::waiting::WaitingTry, std::path::PathBuf)> {
         unit.held_up_by()
             .filter_map(|w| w.response_path().map(|p| (w, p)))
-            .max_by_key(|(w, _)| w.written)
+            .max_by_key(|(w, _)| (w.record.step, w.record.id.clone()))
     }
 
     /// A waiting piece's Next step (while the chat answers it, that it

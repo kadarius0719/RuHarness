@@ -756,8 +756,9 @@ fn now_of(
     // is the person's call). A try made before either changed is old news.
     // The cockpit's own reading does not say this: its run tries the piece
     // again.
-    let said_no = newest_try(ledger, &records)
-        .is_some_and(|a| a.outcome == "red" && a.unit_source == unit_source && a.driver == driver);
+    let of_today = |a: &AttemptRecord| a.unit_source == unit_source && a.driver == driver;
+    let said_no = attempts::newest(&records, |a| a.outcome != "in-progress", of_today)
+        .is_some_and(|a| a.outcome == "red" && of_today(a));
     if let Some(start) = start {
         if let Some(a) = green {
             return Ok(Now::GreenWaits(a.id.clone()));
@@ -793,24 +794,6 @@ fn now_of(
         TestProgramState::Ready => rust_step(!records.is_empty()),
         _ => test_step,
     }))
-}
-
-/// The newest of a unit's Rust tries, as
-/// [`status::newest_driver_attempt`] finds the newest test-program try:
-/// the one whose `attempt.json` was written last, ties broken by the
-/// larger id. Tries still waiting for an answer are not counted.
-fn newest_try<'a>(ledger: &Ledger, records: &'a [AttemptRecord]) -> Option<&'a AttemptRecord> {
-    records
-        .iter()
-        .filter(|r| r.outcome != "in-progress")
-        .max_by_key(|r| {
-            let written = std::fs::metadata(
-                attempts::attempt_dir(ledger, &r.unit, &r.id).join("attempt.json"),
-            )
-            .and_then(|m| m.modified())
-            .ok();
-            (written, r.id.clone())
-        })
 }
 
 #[cfg(test)]

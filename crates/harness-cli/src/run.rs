@@ -956,20 +956,6 @@ fn first_line(text: &str) -> String {
     report::terminal_safe(text.lines().next().unwrap_or_default())
 }
 
-/// The newest of `records`: the one whose `attempt.json` was written last
-/// (its folder found by `dir`).
-fn newest(
-    records: &[AttemptRecord],
-    dir: impl Fn(&AttemptRecord) -> std::path::PathBuf,
-) -> Option<&AttemptRecord> {
-    records.iter().max_by_key(|r| {
-        let written = std::fs::metadata(dir(r).join("attempt.json"))
-            .and_then(|m| m.modified())
-            .ok();
-        (written, r.id.clone())
-    })
-}
-
 /// The model's own reason in a blocked try's last reply, cut short.
 fn blocked_reason(ledger: &Ledger, record: &AttemptRecord) -> Option<String> {
     let words = harness_core::status::attempt_blocked_reason(ledger, record)?;
@@ -990,13 +976,7 @@ fn why_not(ledger: &Ledger, id: &str, test_program: bool) -> String {
         attempts::load_unit_attempts(ledger, id)
     }
     .unwrap_or_default();
-    let last = newest(&records, |r| {
-        if test_program {
-            attempts::driver_attempt_dir(ledger, id, &r.id)
-        } else {
-            attempts::attempt_dir(ledger, id, &r.id)
-        }
-    });
+    let last = attempts::newest(&records, |_| true, |_| true);
     let what = if test_program {
         "its test program"
     } else {

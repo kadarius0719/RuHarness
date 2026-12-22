@@ -239,6 +239,15 @@ fn a_try_that_has_not_finished_leads_to_its_menu() {
     assert!(app.reload(true));
     assert_eq!(of_u_cache(&app), crate::files::UnitState::Kept);
     // Judged since: the note is moved away, and no screen shows its reason.
+    record.turns.push(harness_core::attempts::Turn {
+        kind: "translate".into(),
+        result: "oracle".into(),
+        request_key: answer.request.clone(),
+        response_hash: answer.response_hash.clone(),
+        input_tokens: None,
+        output_tokens: None,
+    });
+    record.store(&dir).unwrap();
     let ledger = app.config.ledger();
     harness_core::not_judged::settle(&ledger, "u-cache", &dir, &answer, false).unwrap();
     assert!(app.reload(true));

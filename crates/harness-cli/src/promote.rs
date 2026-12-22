@@ -246,6 +246,7 @@ fn finish(
     if !record.promoted {
         let mut promoted = record.clone();
         promoted.promoted = true;
+        promoted.step = attempts::next_step(&ledger.unit_dir(&unit.id));
         promoted.store(&attempts::attempt_dir(ledger, &unit.id, &record.id))?;
     }
     if p.prev.exists() {

@@ -1163,6 +1163,7 @@ fn what_a_kept_answer_promises_holds_for_whoever_goes_on() {
             if !same_c {
                 a["unit_source"] = "blake3:other".into();
             }
+            // Which question it waits on is told by what the question lists.
             a["turns"] = serde_json::json!([{
                 "kind": "translate", "request_key": key, "response_hash": "blake3:x",
                 "input_tokens": 0, "output_tokens": 0, "result": "oracle",
@@ -1170,7 +1171,11 @@ fn what_a_kept_answer_promises_holds_for_whoever_goes_on() {
         });
         red.store(&try_dir.join("attempt-verdict.json")).unwrap();
         let wrong = traces.join(format!("{name}.request.json"));
-        std::fs::write(wrong, std::fs::read(&asked).unwrap()).unwrap();
+        std::fs::write(&wrong, std::fs::read(&asked).unwrap()).unwrap();
+        edit_json(&wrong, |q| {
+            let user = q["user"].as_str().unwrap().to_string();
+            q["user"] = (user + "\n[HISTORY]\n1. translate -> oracle\n\n").into();
+        });
         let r = ask(root, &["migrate", "u-store"]);
         has(&r.said, &["The question is taken back", says]);
         assert_eq!(r.said.contains("judges it"), same_c, "{}", r.said);
@@ -1267,6 +1272,116 @@ fn a_piece_whose_later_try_ended_red_does_not_read_as_kept() {
     assert_eq!(r.code, 0, "{}", r.said);
     has(&r.said, &["is judged now", "promoted and verified"]);
     assert_eq!(requests(&traces), 2, "no question was put");
+}
+
+/// Every file under `dir` and what it holds.
+fn all_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            out.extend(all_files(&path));
+        } else {
+            out.push((path.clone(), std::fs::read(&path).unwrap()));
+        }
+    }
+    out
+}
+
+/// A project that is copied, restored or checked out again has other times on
+/// its files: all the same, or in another order. Nothing that decides reads
+/// them: what is said of an answer that is kept, of one a later try took the
+/// place of, and what each command does are the same.
+#[test]
+fn the_times_of_the_files_decide_nothing() {
+    let (tmp, _) = one_kept_answer("cli-checker-times", &[]);
+    let root = tmp.path();
+    let traces = unit_dir(root, "u-store").join("traces");
+    let time_of = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+    // What is said with the times as they are, all one instant, and
+    // reversed; then what `command` says and leaves, each time from the same
+    // files.
+    let reads_the_same = |command: &[&str], masked: &str| {
+        let files = all_files(&root.join("migration"));
+        let mut by_time: Vec<&Path> = files.iter().map(|(p, _)| p.as_path()).collect();
+        by_time.sort_by_key(|p| time_of(p));
+        let last = by_time.len() as u64;
+        let mut said = Vec::new();
+        for times in ["as they are", "one instant", "reversed"] {
+            for (path, bytes) in &files {
+                if std::fs::read(path).ok().as_ref() != Some(bytes) {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, bytes).unwrap();
+                }
+            }
+            for extra in all_files(&root.join("migration")) {
+                if !files.iter().any(|(p, _)| *p == extra.0) {
+                    std::fs::remove_file(extra.0).unwrap();
+                }
+            }
+            for (n, path) in by_time.iter().enumerate() {
+                let secs = match times {
+                    "as they are" => n as u64,
+                    "one instant" => 0,
+                    _ => last - n as u64,
+                };
+                let at =
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + secs);
+                let file = std::fs::File::options().append(true).open(path).unwrap();
+                file.set_modified(at).unwrap();
+            }
+            let status = harness(root, &["state", "status", "--target", "."]).said;
+            let list = ask(root, &["run", "--list"]).said;
+            let r = ask(root, command);
+            let does = r.said.contains(masked);
+            assert!(does, "{times}: no {masked:?} in:\n{}", r.said);
+            said.push((status, list, r.code, requests(&traces)));
+        }
+        assert_eq!(said[0], said[1], "all one instant");
+        assert_eq!(said[0], said[2], "reversed");
+        said.remove(0)
+    };
+    let (status, _, code, _) =
+        reads_the_same(&["migrate", "u-store"], "is kept, and is judged now");
+    has(&status, &["is kept, not judged yet"]);
+    assert_eq!(code, 1);
+
+    // A later try for the same C ends red.
+    set(root, SETTING);
+    let r = harness(
+        root,
+        &["gen-driver", "u-store", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 0, "{}", r.said);
+    let text = std::fs::read_to_string(root.join("harness.toml")).unwrap();
+    std::fs::write(
+        root.join("harness.toml"),
+        text + "\n[llm.migrate]\nmax_repairs = 0\n",
+    )
+    .unwrap();
+    let other = [
+        "migrate",
+        "u-store",
+        "--target=.",
+        "--provider=external",
+        "--model=another",
+    ];
+    harness(root, &other);
+    let (asked, _) = question(&traces);
+    let wrong = STORE_LOGIC.replace("& 0xff", "& 0x7f");
+    answer(
+        &asked,
+        &[
+            ("src/logic.rs", "rust", &wrong),
+            ("src/ffi.rs", "rust", STORE_FFI),
+        ],
+    );
+    assert_eq!(harness(root, &other).code, 10);
+    let (status, list, code, asked) =
+        reads_the_same(&["migrate", "u-store", "--retry"], "is judged now");
+    has(&list, &["u-store — the judge said no at its last check"]);
+    assert!(!status.contains("is kept, not judged yet"), "{status}");
+    assert_eq!((code, asked), (0, 2));
 }
 
 /// Three pieces in a row whose test program cannot be measured, for a reason

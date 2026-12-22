@@ -302,9 +302,26 @@ pub struct AttemptRecord {
     /// attempt's id.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub driver_rules: u32,
+    /// The order in which the piece's tries were last written: one more than
+    /// the highest there was in its records then ([`next_step`]). What came
+    /// after what is read from this number, never from a file's time, which a
+    /// copy, a checkout or a backup changes. Additive and optional: omitted
+    /// when 0, a record from before it was kept. Not an input of the
+    /// attempt's id.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub step: u32,
+    /// [`AttemptRecord::step`] as it was when the record was first written.
+    /// Additive and optional, in the same way.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub began: u32,
+    /// The key of the question the try waits on, written when a hand-off
+    /// stopped there and gone once its answer is judged. Additive and
+    /// optional: a record without it says nothing about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaiting: Option<String>,
 }
 
-/// `skip_serializing_if` for [`AttemptRecord::driver_rules`].
+/// `skip_serializing_if` for the numbers of [`AttemptRecord`].
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -356,6 +373,84 @@ pub fn attempt_id_with(
         hasher.update(requester.as_bytes());
     }
     format!("a-{}", &hasher.finalize().to_hex().to_string()[..12])
+}
+
+/// The number the next record written in `unit_dir` gets
+/// ([`AttemptRecord::step`]): one more than the highest in its tries, at its
+/// Rust and at its test program, and in what was kept of them
+/// ([`crate::not_judged::NotJudged::step`]). A file that cannot be read has
+/// none.
+pub fn next_step(unit_dir: &Path) -> u32 {
+    #[derive(Deserialize)]
+    struct Step {
+        #[serde(default)]
+        step: u32,
+    }
+    let step = |path: PathBuf| {
+        let bytes = crate::ledger::read_regular(&path, MAX_RECORD_BYTES).ok()?;
+        serde_json::from_slice::<Step>(&bytes).ok().map(|s| s.step)
+    };
+    ["attempts", "driver-attempts"]
+        .iter()
+        .filter_map(|stage| std::fs::read_dir(unit_dir.join(stage)).ok())
+        .flat_map(|entries| entries.flatten())
+        .flat_map(|e| {
+            ["attempt.json", crate::not_judged::NOT_JUDGED_FILE].map(|f| e.path().join(f))
+        })
+        .filter_map(step)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+/// Most bytes of a record [`next_step`] reads.
+const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The newest of `records`, tries of one piece and one stage, among those
+/// `counts` says: the one written last ([`AttemptRecord::step`]). Records from
+/// before that number was kept come first, and among them what they say of
+/// themselves decides: those made for today's inputs (`today`) come after
+/// the others, then the ones checked by later rules, then a try that began
+/// from another one, a later sample of a question, and the larger id.
+pub fn newest<'a>(
+    records: &'a [AttemptRecord],
+    counts: impl Fn(&AttemptRecord) -> bool,
+    today: impl Fn(&AttemptRecord) -> bool,
+) -> Option<&'a AttemptRecord> {
+    let seeds = |r: &AttemptRecord| {
+        let mut from = r.seeded_from.as_deref();
+        let mut n = 0;
+        while let Some(id) = from.filter(|_| n < records.len()) {
+            n += 1;
+            from = (records.iter().find(|r| r.id == id)).and_then(|r| r.seeded_from.as_deref());
+        }
+        n
+    };
+    records.iter().filter(|r| counts(r)).max_by_key(|r| {
+        (
+            r.step,
+            today(r),
+            r.driver_rules,
+            seeds(r),
+            sample_of(&r.id),
+            r.id.as_str(),
+        )
+    })
+}
+
+/// Which sample of its question the try `id` is, from 1.
+pub fn sample_of(id: &str) -> u32 {
+    (id.strip_prefix(sample_base(id)))
+        .and_then(|n| n.strip_prefix(".r"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1)
+}
+
+/// The `[HISTORY]` of the question that comes after `turns`.
+pub fn history(turns: &[Turn]) -> String {
+    (turns.iter().enumerate())
+        .map(|(i, turn)| format!("{}. {} -> {}\n", i + 1, turn.kind, turn.result))
+        .collect()
 }
 
 /// The base id of an attempt id: `<base>` for a sample `<base>.r<N>` (N ≥ 2,
@@ -1156,6 +1251,9 @@ mod tests {
     fn a_driver_attempts_first_request_is_recognised() {
         let key = "abcd1234";
         let base = AttemptRecord {
+            step: 0,
+            began: 0,
+            awaiting: None,
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),
@@ -1227,6 +1325,9 @@ mod tests {
     #[test]
     fn migrate_records_omit_stage() {
         let rec = AttemptRecord {
+            step: 0,
+            began: 0,
+            awaiting: None,
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),
@@ -1283,6 +1384,9 @@ mod tests {
 
     fn prov_rec(id: &str, kind: &str, outcome: &str, digest: &str) -> AttemptRecord {
         AttemptRecord {
+            step: 0,
+            began: 0,
+            awaiting: None,
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),

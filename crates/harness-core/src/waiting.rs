@@ -42,7 +42,8 @@ pub struct WaitingTry {
     /// The key of the request it waits on, when one is found there
     /// ([`waiting_request`]).
     pub request: Option<String>,
-    /// When its record was last written (after its last turn).
+    /// The time of its record's file, to show how long it has waited. Nothing
+    /// is decided by it: a copy of the project gives it another one.
     pub written: Option<SystemTime>,
     /// Why the judge could say nothing of its last answer, when that is why
     /// it is in progress with no question open: the answer is kept
@@ -235,13 +236,13 @@ pub fn record_dir(ledger: &Ledger, record: &AttemptRecord) -> PathBuf {
     }
 }
 
-/// The unanswered requests in `traces` (key, modified), at most
-/// [`MAX_SCAN`] entries looked at.
-fn unanswered(traces: &Path) -> Vec<(String, Option<SystemTime>)> {
+/// The keys of the unanswered requests in `traces`, at most [`MAX_SCAN`]
+/// entries looked at.
+fn unanswered(traces: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(traces) else {
         return Vec::new();
     };
-    let mut out: Vec<(String, Option<SystemTime>)> = entries
+    let mut out: Vec<String> = entries
         .flatten()
         .take(MAX_SCAN)
         .filter_map(|e| {
@@ -252,8 +253,7 @@ fn unanswered(traces: &Path) -> Vec<(String, Option<SystemTime>)> {
             {
                 return None;
             }
-            let modified = e.metadata().ok().and_then(|m| m.modified().ok());
-            Some((key, modified))
+            Some(key)
         })
         .collect();
     out.sort();
@@ -264,42 +264,49 @@ fn unanswered(traces: &Path) -> Vec<(String, Option<SystemTime>)> {
 /// record (`others`: the unit's other tries in progress, whose requests are
 /// theirs):
 ///
-/// - While the request the record's id was derived from is there with no
-///   response, that request — the exact tie ([`attempts::first_request_of`]).
-/// - Otherwise the record holds no key for its next turn (a repair's
-///   request is posed after the record is stored, and the schema names only
-///   the turns that were answered): the newest unanswered request there
-///   that is no other try's first request and was written no earlier than
-///   the record — a request older than the try's last turn was not posed by
-///   it.
+/// - The one the record names ([`AttemptRecord::awaiting`]), while it has no
+///   response.
+/// - In a record that names none (an earlier harness wrote it, or its run
+///   was cut short before it stopped at the question): the request its id was
+///   derived from, while that one has no response
+///   ([`attempts::first_request_of`]); otherwise (a repair) the unanswered
+///   request there that lists the record's turns as what came before it and
+///   is no other try's. Of several, the last by key.
 ///
 /// `None`: no request of it was found (a human try poses none; a request
-///   removed by hand). A request file with no try in progress behind it is
-///   never anyone's.
+/// removed by hand). A request file with no try in progress behind it is
+/// never anyone's.
 pub fn waiting_request(
     traces: &Path,
     record: &AttemptRecord,
-    written: Option<SystemTime>,
     others: &[&AttemptRecord],
 ) -> Option<String> {
     if record.provider_kind == attempts::HUMAN_KIND {
         return None;
     }
     let open = unanswered(traces);
-    if let Some((key, _)) = open
-        .iter()
-        .find(|(k, _)| attempts::first_request_of(record, k))
-    {
+    if let Some(named) = &record.awaiting {
+        return open.contains(named).then(|| named.clone());
+    }
+    if let Some(key) = open.iter().find(|k| attempts::first_request_of(record, k)) {
         return Some(key.clone());
     }
-    open.into_iter()
-        .filter(|(k, _)| !others.iter().any(|o| attempts::first_request_of(o, k)))
-        .filter(|(_, when)| match (when, written) {
-            (Some(when), Some(written)) => *when >= written,
-            _ => true,
+    let turns = format!("\n[HISTORY]\n{}\n", attempts::history(&record.turns));
+    let its_own = |key: &String| {
+        !others.iter().any(|o| {
+            attempts::first_request_of(o, key) || o.awaiting.as_deref() == Some(key.as_str())
         })
-        .max_by_key(|(k, when)| (*when, k.clone()))
-        .map(|(k, _)| k)
+    };
+    // One that cannot be read says nothing about whose it is.
+    let read = |key: &String| match crate::traces::load_pending(traces, key) {
+        Ok(asked) => asked.user.contains(&turns).then_some(true),
+        Err(_) => Some(false),
+    };
+    open.into_iter()
+        .filter(its_own)
+        .filter_map(|key| read(&key).map(|read| (read, key)))
+        .max()
+        .map(|(_, key)| key)
 }
 
 /// When the record in `dir` was last written.
@@ -354,20 +361,19 @@ pub fn beyond(record: &AttemptRecord, driver_now: &str) -> Option<&'static str> 
 
 /// Whether a try of `others` made for the same C as `record`, in progress,
 /// has finished since: a later sample of its question, or one whose record
-/// was written after the last answer of `record`. Not the try it began from.
+/// was written after the last answer of `record`, by the numbers both hold
+/// ([`AttemptRecord::step`]). Of two from before those were kept nothing
+/// says which came later: only one that was accepted counts then, so that an
+/// answer that was paid for is judged rather than lost. Not the try it began
+/// from.
 pub fn finished_since(ledger: &Ledger, record: &AttemptRecord, others: &[AttemptRecord]) -> bool {
     let sample = |r: &AttemptRecord| {
-        let base = attempts::sample_base(&r.id);
-        let number = r.id.strip_prefix(base).and_then(|n| n.strip_prefix(".r"));
-        let number = number.and_then(|n| n.parse::<u32>().ok()).unwrap_or(1);
-        (base.to_string(), number)
+        let base = attempts::sample_base(&r.id).to_string();
+        (base, attempts::sample_of(&r.id))
     };
     let (base, number) = sample(record);
-    let dir = record_dir(ledger, record);
-    let kept = std::fs::metadata(dir.join(crate::not_judged::NOT_JUDGED_FILE))
-        .and_then(|m| m.modified())
-        .ok();
-    let last = written(&dir).max(kept);
+    let kept = crate::not_judged::NotJudged::of(&record_dir(ledger, record));
+    let last = record.step.max(kept.and_then(|n| n.step).unwrap_or(0));
     others
         .iter()
         .filter(|r| r.outcome != "in-progress" && r.stage == record.stage)
@@ -375,7 +381,7 @@ pub fn finished_since(ledger: &Ledger, record: &AttemptRecord, others: &[Attempt
         .filter(|r| record.seeded_from.as_ref() != Some(&r.id))
         .any(|r| match sample(r) {
             (of, n) if of == base => n > number,
-            _ => written(&record_dir(ledger, r)) > last,
+            _ => r.step > last || (last == 0 && r.promoted && record.seeded_from.is_none()),
         })
 }
 
@@ -508,7 +514,7 @@ pub fn kept_for(
         .filter_map(|r| kept_pairs(ledger, &r).map(|pairs| (r, pairs)))
         .max_by_key(|(r, _)| {
             let of_today = r.driver == driver_now;
-            (of_today, written(&record_dir(ledger, r)), r.id.clone())
+            (of_today, r.step, r.id.clone())
         }))
 }
 
@@ -535,7 +541,7 @@ fn in_progress_of(
                 .copied()
                 .filter(|o| o.id != record.id && traces_dir(ledger, o) == traces)
                 .collect();
-            let request = waiting_request(&traces, record, written, &others);
+            let request = waiting_request(&traces, record, &others);
             WaitingTry {
                 not_judged: (request.is_none())
                     .then(|| crate::not_judged::NotJudged::of(&dir))
@@ -654,6 +660,9 @@ mod tests {
 
     fn record(id: &str, unit: &str, outcome: &str) -> AttemptRecord {
         AttemptRecord {
+            step: 0,
+            began: 0,
+            awaiting: None,
             linked: Vec::new(),
             driver_rules: 0,
             schema: attempts::ATTEMPT_SCHEMA_NAME.into(),
@@ -772,11 +781,48 @@ mod tests {
             w[0].response_path().unwrap(),
             traces.join(format!("{first}.response.json"))
         );
-        // Answered: the try waits on a later request (a repair), the newest
-        // not older than its record.
+        // Answered: the try waits on a later request (a repair): one that
+        // cannot be read may be it, and one that lists its turns is.
         std::fs::write(traces.join(format!("{first}.response.json")), "{}").unwrap();
         let w = waiting_tries(&ledger, "u").unwrap();
         assert_eq!(w[0].request.as_deref(), Some("ffffffff"));
+        let turn = attempts::Turn {
+            kind: "translate".into(),
+            result: "oracle".into(),
+            request_key: first.into(),
+            response_hash: String::new(),
+            input_tokens: None,
+            output_tokens: None,
+        };
+        let mut rec = rec;
+        rec.turns = vec![turn];
+        rec.store(&dir).unwrap();
+        let ask = |user: &str| {
+            let asked = CompletionRequest {
+                model: "m".into(),
+                system: "s".into(),
+                user: user.into(),
+                max_tokens: 9,
+            };
+            let key = crate::traces::request_key(&asked).unwrap();
+            let text = serde_json::to_string(&asked).unwrap();
+            std::fs::write(traces.join(format!("{key}.request.json")), text).unwrap();
+            key
+        };
+        let waits_on = || waiting_tries(&ledger, "u").unwrap()[0].request.clone();
+        let its = ask("x\n[HISTORY]\n1. translate -> oracle\n\n[TASK]\n");
+        ask("x\n[HISTORY]\n1. translate -> build\n\n[TASK]\n");
+        assert_eq!(waits_on(), Some(its));
+        // The record names it: that one and no other, for as long as it has
+        // no answer.
+        for words in ["y", "z"] {
+            let named = ask(&format!("{words}\n[HISTORY]\n1. translate -> oracle\n\n"));
+            rec.awaiting = Some(named.clone());
+            rec.store(&dir).unwrap();
+            assert_eq!(waits_on(), Some(named.clone()));
+            std::fs::write(traces.join(format!("{named}.response.json")), "{}").unwrap();
+            assert_eq!(waits_on(), None);
+        }
         // No try in progress: nothing waits, whatever request is there.
         let mut done = rec.clone();
         done.outcome = "red".into();
@@ -895,42 +941,52 @@ mod tests {
             waiting.iter().any(|(_, seen, _)| seen.is_some())
         };
         let dir_of = |id: &str| attempts::attempt_dir(&ledger, "u", id);
-        // `id` finished `after` seconds from when the answer was kept.
+        // `id` finished `after` steps from when the answer was kept. Its file
+        // is the newest of all either way: nothing is read from that.
         let finish = |id: &str, source: &str, outcome: &str, after: i64| {
+            let note = crate::not_judged::NotJudged::of(&dir_of(&kept.id)).unwrap();
             let mut other = record(id, "u", outcome);
             other.unit_source = source.into();
+            other.step = u32::try_from(i64::from(note.step.unwrap()) + after).unwrap();
             let dir = dir_of(id);
             std::fs::create_dir_all(&dir).unwrap();
             other.store(&dir).unwrap();
-            let note = dir_of(&kept.id).join(crate::not_judged::NOT_JUDGED_FILE);
-            let at = std::fs::metadata(note).unwrap().modified().unwrap();
-            let by = std::time::Duration::from_secs(after.unsigned_abs());
-            let at = if after < 0 { at - by } else { at + by };
-            let file = std::fs::File::options()
-                .append(true)
-                .open(dir.join("attempt.json"));
-            file.unwrap().set_modified(at).unwrap();
         };
         assert!(counts());
-        finish("a-other", "s", "red", -60);
+        finish("a-other", "s", "red", -1);
         assert!(counts(), "it finished before");
-        finish("a-other", "s2", "red", 60);
+        finish("a-other", "s2", "red", 1);
         assert!(counts(), "it was made for other C");
-        finish("a-other", "s", "in-progress", 60);
+        finish("a-other", "s", "in-progress", 1);
         assert!(counts(), "it has not finished");
         for outcome in ["red", "green", "truncated"] {
-            finish("a-other", "s", outcome, 60);
+            finish("a-other", "s", outcome, 1);
             assert!(!counts(), "{outcome}");
-            finish("a-other", "s", outcome, -60);
+            finish("a-other", "s", outcome, -1);
             assert!(counts(), "{outcome}");
         }
-        // A later sample of the same question is later whatever the clock
-        // says of its files.
+        // A later sample of the same question is later whatever the numbers
+        // say.
         let second = format!("{}.r2", kept.id);
-        finish(&second, "s", "red", -60);
+        finish(&second, "s", "red", -1);
         assert!(!counts());
-        finish(&second, "s", "in-progress", -60);
+        finish(&second, "s", "in-progress", -1);
         assert!(counts());
+
+        // Neither says when it was written: the answer is judged rather than
+        // lost, but for a try whose Rust is in use.
+        let note = dir_of(&kept.id).join(crate::not_judged::NOT_JUDGED_FILE);
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(text.contains(",\n  \"step\": 1"), "{text}");
+        std::fs::write(&note, text.replace(",\n  \"step\": 1", "")).unwrap();
+        let mut old = record("a-other", "u", "green");
+        for promoted in [false, true] {
+            old.promoted = promoted;
+            old.store(&dir_of("a-other")).unwrap();
+            assert_eq!(counts(), !promoted);
+        }
+        std::fs::write(&note, text).unwrap();
+        old.store(&dir_of("a-other")).unwrap();
 
         // Judged by another try, or gone: nothing is there to judge.
         let traces = ledger.unit_dir("u").join("traces");

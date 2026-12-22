@@ -185,6 +185,34 @@ pub fn read_entries(root: &Path) -> Result<ConfigFile, Error> {
     })
 }
 
+/// Whether [`CONFIG_FILE`] says another configuration than the one a map was
+/// made under, so that the map is to be made again: `map_digest` is what the
+/// map recorded of it, `guessed` that it was made from no entry at all, and
+/// `proposed` that its entry came with the project, which a file changed here
+/// since states. By what the two say, never by which file is the later one.
+/// Without the file nothing is said; one that does not read says something
+/// else.
+pub fn says_otherwise(root: &Path, map_digest: &str, guessed: bool, proposed: bool) -> bool {
+    if std::fs::symlink_metadata(root.join(CONFIG_FILE)).is_err() {
+        return false;
+    }
+    let Ok(file) = root
+        .canonicalize()
+        .map_err(|e| Error::io(root, e))
+        .and_then(|root| read_entries(&root))
+    else {
+        return true;
+    };
+    if proposed && file.hash != harness_core::adopt::shipped_config_hash(root) {
+        return true;
+    }
+    match file.entries.is_empty() {
+        true => !guessed,
+        false => !(file.entries.iter())
+            .any(|e| digest(&e.name, e.from, &e.flags, &e.system_headers) == map_digest),
+    }
+}
+
 /// `config.toml`'s text, checked as [`read_entries`] checks the file (its
 /// shape, each entry's name, flags and `system_headers`, no two entries of
 /// one name): its entries, or the refusal in one sentence (without the

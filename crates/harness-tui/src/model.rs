@@ -128,23 +128,11 @@ pub struct AttemptView {
     /// recorded for its last turn ([`status::blocked_words`]); `None` for
     /// every other try, or when the reply cannot be read.
     pub blocked_reason: Option<String>,
-    /// When it was made: its folder's creation time (its record holds no
-    /// time of its own; `attempt.json` is rewritten later, by an Accept
-    /// for one), else its record's file time. `None` when neither reads.
-    pub made: Option<std::time::SystemTime>,
     /// Why its Rust cannot be accepted now, with the way out: it does
     /// something that waits for the person's yes
     /// ([`harness_core::allowed::does_without_a_yes`]), taken back since the
     /// try was made, say. `harness promote` refuses it with the same words.
     pub waits_for_a_yes: Option<String>,
-}
-
-/// When the try in `dir` was made ([`AttemptView::made`]).
-pub fn made_time(dir: &Path) -> Option<std::time::SystemTime> {
-    std::fs::symlink_metadata(dir)
-        .and_then(|m| m.created())
-        .or_else(|_| std::fs::symlink_metadata(dir.join("attempt.json")).and_then(|m| m.modified()))
-        .ok()
 }
 
 impl AttemptView {
@@ -534,10 +522,13 @@ impl UnitView {
     }
 
     /// Its tries as a person lists them, newest first (fix 8 of the
-    /// newcomer walk): by when each was made ([`AttemptView::made`]); a try
-    /// made from another ([`AttemptRecord::seeded_from`]), or one that
-    /// superseded another, before it when the times tie or cannot be read;
-    /// then by id, the later first.
+    /// newcomer walk): by the order their records say they were made in
+    /// ([`AttemptRecord::began`]). Among those from before that was kept, the
+    /// ones made for today's C first, then a try made from another
+    /// ([`AttemptRecord::seeded_from`]), or one that superseded another,
+    /// before it, then the later sample, then by id. Never by a file's time,
+    /// which a copy of the project changes: what a card says of the last try
+    /// goes by this order.
     pub fn tries_newest_first(&self) -> Vec<&AttemptView> {
         // A try's generation: one past the try it was made from and past
         // every try it superseded — both came before it. Relaxed at most
@@ -567,21 +558,10 @@ impl UnitView {
             }
         }
         let mut out: Vec<(&AttemptView, usize)> = self.attempts.iter().zip(gen).collect();
-        // Whole seconds: tries copied together (a copied project, a test's
-        // fixture) tie, and fall to the chain and the id, not to the order
-        // a copy happened to make them in.
-        let secs = |a: &AttemptView| {
-            a.made.and_then(|t| {
-                t.duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .map(|d| d.as_secs())
-            })
-        };
-        out.sort_by(|(a, da), (b, db)| {
-            secs(b)
-                .cmp(&secs(a))
-                .then(db.cmp(da))
-                .then(b.record.id.cmp(&a.record.id))
+        out.sort_by_key(|(a, generation)| {
+            let id = a.record.id.clone();
+            let sample = attempts::sample_of(&id);
+            std::cmp::Reverse((a.record.began, a.bound, *generation, sample, id))
         });
         out.into_iter().map(|(a, _)| a).collect()
     }
@@ -1188,7 +1168,6 @@ fn unit_view(
                         status::blocked_words(&reply.text)
                     })
                     .flatten(),
-                made: made_time(&dir),
                 record,
             }
         })
@@ -1209,7 +1188,7 @@ fn unit_view(
     let today = (unit_source.as_str(), driver.as_str());
     let waiting = harness_core::waiting::waiting_of(ledger, &records, &driver_attempts, today);
     let no_test_by_hand_off = report.no_test_possible
-        && harness_core::status::newest_driver_attempt(ledger, &driver_attempts)
+        && harness_core::status::newest_on_todays_c(unit, &driver_attempts)
             .is_some_and(|said| said.provider_kind == attempts::EXTERNAL_KIND);
     let no_test_reason = report
         .no_test_possible

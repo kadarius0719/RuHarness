@@ -51,6 +51,10 @@ pub struct NotJudged {
     /// the turn that had been counted as failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withdrawn: Vec<Withdrawn>,
+    /// When it was written, in the order of the piece's tries
+    /// ([`AttemptRecord::step`]); absent when an earlier harness wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
 }
 
 /// An answer that was paid for, by what it answers and what it says.
@@ -97,9 +101,17 @@ pub fn keep(dir: &Path, why: &str, answer: Answer) -> Result<(), Error> {
     NotJudged {
         why: why.to_string(),
         answer: Some(answer),
+        step: next_step(dir),
         ..NotJudged::of(dir).unwrap_or_default()
     }
     .store(dir)
+}
+
+/// The number the note of the try recorded in `dir`
+/// (`units/<unit>/attempts/<id>/`) gets when it is written now.
+fn next_step(dir: &Path) -> Option<u32> {
+    let unit_dir = dir.parent()?.parent()?;
+    Some(attempts::next_step(unit_dir))
 }
 
 /// The tries of `unit` in progress whose last answer got no verdict, with
@@ -286,7 +298,11 @@ impl Recheck {
 /// piece's [`WITHDRAWN_DIR`]. The one way a command stores a piece's latest
 /// verdict. The caller holds the writer lock.
 pub fn store_verdict(ledger: &Ledger, unit: &str, verdict: &Verdict) -> Result<(), Error> {
-    verdict.store(&ledger.verdict_latest_path(unit))?;
+    let path = ledger.verdict_latest_path(unit);
+    verdict.store(&path)?;
+    // The verdict stands whether or not this computer's list can be changed:
+    // one made elsewhere is then only checked once more.
+    let _ = crate::adopt::made_here(ledger.root(), &path);
     move_away(&ledger.unit_dir(unit).join(RECHECK_FILE))
 }
 
@@ -407,6 +423,7 @@ pub fn withdraw(ledger: &Ledger, unit: &str) -> Result<Vec<Taken>, Error> {
              though the C alone already failed or printed something else with the memory checker \
              on: {said}"
         );
+        file.step = next_step(&waiting.dir);
         file.answer = Some(Answer {
             request: turn.request_key.clone(),
             response_hash: turn.response_hash.clone(),
@@ -422,6 +439,7 @@ pub fn withdraw(ledger: &Ledger, unit: &str) -> Result<Vec<Taken>, Error> {
         std::fs::rename(&from, &to).map_err(|e| Error::io(&from, e))?;
         let mut record = record.clone();
         record.turns.pop();
+        record.awaiting = None;
         record.store(&waiting.dir)?;
         taken.push(Taken {
             attempt: record.id,
@@ -453,6 +471,7 @@ fn finish_taking_back(waiting: &crate::waiting::WaitingTry) -> Result<(), Error>
         .is_ok_and(|verdict| verdict.c_asked_first);
     if cut_short && !judged_since {
         record.turns.pop();
+        record.awaiting = None;
         record.store(&waiting.dir)?;
     }
     Ok(())

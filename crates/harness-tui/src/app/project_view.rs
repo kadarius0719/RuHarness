@@ -94,8 +94,9 @@ pub struct ProjectState {
     pub pick: Option<Pick>,
     /// The model's labels of the map's programs, by id.
     pub labels: BTreeMap<String, project::Label>,
-    /// `migration/map/config.toml` was written after the map was made: the
-    /// map does not use it yet (Map the project again does).
+    /// `migration/map/config.toml` says another configuration than the one
+    /// the map was made under: the map does not use it yet (Map the project
+    /// again does).
     pub config_newer: bool,
     /// The tool an Accept just made, until it is opened: the Next step.
     pub just_accepted: Option<String>,
@@ -331,19 +332,10 @@ impl ProjectState {
             Ok(Some(m)) => (project::read_advice(root, m), project::read_labels(root, m)),
             _ => (BTreeMap::new(), BTreeMap::new()),
         };
-        let modified = |rel: &str| {
-            std::fs::symlink_metadata(root.join(rel))
-                .ok()
-                .filter(|m| m.file_type().is_file())
-                .and_then(|m| m.modified().ok())
-        };
-        let config_newer = match (
-            modified(super::features_edit::CONFIG_FILE),
-            modified(project::MAP_FILE),
-        ) {
-            (Some(config), Some(map)) => config > map,
-            _ => false,
-        };
+        let config_newer = map.as_ref().ok().and_then(Option::as_ref).is_some_and(|m| {
+            let (digest, guessed) = &m.made_from;
+            harness_oracle::projectmap::config::says_otherwise(root, digest, *guessed, m.proposed)
+        });
         let tools = harness_core::config::mapped_tools(root);
         let progress = tools
             .iter()

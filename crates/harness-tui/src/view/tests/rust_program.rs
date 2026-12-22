@@ -1207,6 +1207,8 @@ fn a_write_recorded_before_the_adoption_is_not_this_projects() {
     // Written here, after the adoption: this project's write.
     std::thread::sleep(std::time::Duration::from_millis(20));
     write_record(&root, &original, "cjson-demo", false, 0);
+    let record = ex::record_path(&harness_core::ledger::Ledger::of(&ctx));
+    harness_core::adopt::made_here(&root, &record).unwrap();
     assert!(!crate::rust_program::written_elsewhere(&ctx));
     assert!(crate::rust_program::read(&ctx).written.is_some());
     let _ = std::fs::remove_dir_all(&root);

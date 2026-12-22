@@ -22,7 +22,7 @@
 //! project's own first. [`adopt`] and [`adopt_suite`] are the person's
 //! `--adopt` (a project's adoption always writes a fresh token);
 //! [`record_created`] is the first command that makes a ledger. An adoption
-//! records its time; a verdict written before it is shown as made
+//! lists the verdicts that came with the project; each is shown as made
 //! elsewhere until `harness verify` runs it here ([`made_before_adoption`]).
 //! The same file holds each yes of the person's to what a piece's Rust may
 //! do (`harness allow`, [`say_yes`], [`said_here`]): a yes in a plan alone
@@ -34,6 +34,7 @@ use crate::error::Error;
 use crate::ledger::{read_regular, write_atomic, MIGRATION_DIR};
 use crate::plan::{Plan, UnitStatus};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -117,11 +118,19 @@ struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shipped_config: Option<String>,
     /// When the person adopted it, in milliseconds since 1970 (UTC): a
-    /// verdict written before this was made elsewhere ([`adopted_at`]).
+    /// verdict written before this was made elsewhere.
     /// Absent for a root made here, and for an adoption recorded before the
     /// time was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     adopted_ms: Option<u64>,
+    /// What came with the project when the person adopted it and says that
+    /// something was checked or written ([`came_with`]): each file by its
+    /// path from here, with the digest of its bytes. One that still has them
+    /// was made elsewhere ([`made_before_adoption`]); one made here since is
+    /// taken out ([`made_here`]). Absent for a root made here, and until the
+    /// next change of the adoption file for one adopted before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    came_with: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -748,6 +757,15 @@ fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Resul
     let out = change(&mut file)?;
     file.roots
         .retain(|e| std::fs::symlink_metadata(&e.path).is_ok());
+    // One adopted before what came with it was listed: its files' times are
+    // read once more, and never again.
+    for e in file.roots.iter_mut().filter(|e| e.came_with.is_none()) {
+        if let (How::Adopted, Some(ms)) = (e.how, e.adopted_ms) {
+            let came = came_with(&e.path, e.scope);
+            let old = |name: &str| older_than(&e.path.join(name), ms);
+            e.came_with = Some(came.into_iter().filter(|(name, _)| old(name)).collect());
+        }
+    }
     // A yes goes with the root it was said under.
     let tokens: Vec<String> = file.roots.iter().map(|e| e.token.clone()).collect();
     file.yeses.retain(|y| tokens.contains(&y.token));
@@ -839,6 +857,7 @@ fn upsert(file: &mut AdoptedFile, root: &Path, token: String, scope: Scope, how:
             _ => None,
         },
         adopted_ms: None,
+        came_with: None,
     });
     file.roots.sort_by(|a, b| a.path.cmp(&b.path));
 }
@@ -1117,43 +1136,116 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// When the person adopted the root that covers `root` (the project
-/// itself, or a benchmark suite above it), as recorded in the adoption
-/// file; `None` when it was made here, is not listed with the token it
-/// holds, or was adopted before the time was kept. A verdict written before
-/// this time was made elsewhere until `harness verify` runs it here.
-pub fn adopted_at(root: &Path) -> Option<std::time::SystemTime> {
-    let root = root.canonicalize().ok()?;
-    let file = read_adopted(&adoption_file().ok()?).ok()?;
-    let entry = root.ancestors().find_map(|a| {
-        let scope = if a == root {
-            Scope::Project
-        } else {
-            Scope::Suite
-        };
-        listed(&file, a, scope)
-            .then(|| file.roots.iter().find(|e| e.path == a && e.scope == scope))
-            .flatten()
-    })?;
-    let ms = entry.adopted_ms.filter(|_| entry.how == How::Adopted)?;
-    Some(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms))
+/// The files under the adopted `root` that say something was checked or
+/// written: the latest verdict of every piece and the record of the Rust
+/// program's last write, in each of its ledgers, a mapped tool's too. Each by
+/// its path from `root`, with the digest of its bytes.
+fn came_with(root: &Path, scope: Scope) -> BTreeMap<String, String> {
+    let projects = match scope {
+        Scope::Project => vec![root.to_path_buf()],
+        Scope::Suite => case_ledgers(root),
+    };
+    let ledgers = projects.iter().flat_map(|project| {
+        let own = project.join(MIGRATION_DIR);
+        let tools = real_dirs(&own.join(crate::config::TOOLS_DIR));
+        std::iter::once(own).chain(tools)
+    });
+    ledgers
+        .flat_map(|ledger| {
+            let verdicts = real_dirs(&ledger.join("units"));
+            let verdicts = verdicts.into_iter().map(|u| u.join("oracle-latest.json"));
+            std::iter::once(ledger.join(crate::export::RECORD_FILE)).chain(verdicts)
+        })
+        .filter_map(|path| {
+            let name = path.strip_prefix(root).ok()?.to_str()?.to_string();
+            Some((name, crate::hash::file_hash(&path).ok()?))
+        })
+        .collect()
 }
 
-/// Was the verdict file at `verdict` written before the person adopted
-/// `root` ([`adopted_at`])? A verdict records no time of its own (it binds
-/// content, never timestamps: docs/SCHEMAS.md "Verdicts"), so its file's
-/// modification time stands in. That is the weakness: a tool that sets
-/// times (`touch`, an unpacker that restores none) can make a verdict made
-/// elsewhere look made here, and a clock set back can do the opposite; a
-/// copy or a checkout gives it the time of the copy, which comes before
-/// the adoption, as it should.
-pub fn made_before_adoption(root: &Path, verdict: &Path) -> bool {
-    let Some(adopted) = adopted_at(root) else {
-        return false;
-    };
-    std::fs::symlink_metadata(verdict)
+/// The entry of the root the person adopted that covers `root` (the project
+/// itself, or a benchmark suite above it); `None` when it was made here, or
+/// is not listed with the token it holds.
+fn adopted_entry<'a>(file: &'a AdoptedFile, root: &Path) -> Option<&'a Entry> {
+    root.ancestors()
+        .find_map(|a| {
+            let scope = if a == root {
+                Scope::Project
+            } else {
+                Scope::Suite
+            };
+            listed(file, a, scope)
+                .then(|| file.roots.iter().find(|e| e.path == a && e.scope == scope))
+                .flatten()
+        })
+        .filter(|e| e.how == How::Adopted)
+}
+
+/// Whether the file at `path` was last written before `ms` (milliseconds
+/// since 1970), by its time.
+fn older_than(path: &Path, ms: u64) -> bool {
+    let adopted = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+    std::fs::symlink_metadata(path)
         .and_then(|m| m.modified())
         .is_ok_and(|written| written < adopted)
+}
+
+/// Did the verdict (or the record of the program's last write) at `path` come
+/// with `root` when the person adopted it: is it one of the files listed then,
+/// byte for byte ([`came_with`])? A verdict records no time of its own (it
+/// binds content, never timestamps: docs/SCHEMAS.md "Verdicts"), and its
+/// file's time says when the project was copied, checked out or restored, so
+/// neither is asked. Only for a root adopted by an earlier harness, which
+/// listed nothing, the file's time stands in, until the next change of the
+/// adoption file lists what it says then.
+pub fn made_before_adoption(root: &Path, path: &Path) -> bool {
+    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else {
+        return false;
+    };
+    let Ok(file) = adoption_file().and_then(|p| read_adopted(&p)) else {
+        return false;
+    };
+    let Some(entry) = adopted_entry(&file, &root) else {
+        return false;
+    };
+    let Some(came) = &entry.came_with else {
+        return entry.adopted_ms.is_some_and(|ms| older_than(&path, ms));
+    };
+    (path.strip_prefix(&entry.path).ok())
+        .and_then(|name| came.get(name.to_str()?))
+        .is_some_and(|digest| crate::hash::file_hash(&path).is_ok_and(|now| now == *digest))
+}
+
+/// The file at `path` was just written here: it is no longer one that came
+/// with `root`, though it may be the same byte for byte
+/// ([`made_before_adoption`]).
+pub fn made_here(root: &Path, path: &Path) -> Result<(), Error> {
+    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else {
+        return Ok(());
+    };
+    let listed_in = |entry: &Entry| match &entry.came_with {
+        Some(came) => {
+            let name = path.strip_prefix(&entry.path).ok()?.to_str()?;
+            came.contains_key(name)
+                .then(|| (entry.path.clone(), Some(name.to_string())))
+        }
+        None => entry.adopted_ms.map(|_| (entry.path.clone(), None)),
+    };
+    let file = read_adopted(&adoption_file()?)?;
+    let Some((at, name)) = adopted_entry(&file, &root).and_then(listed_in) else {
+        return Ok(());
+    };
+    update(|file| {
+        let came = (file.roots.iter_mut())
+            .filter(|e| e.path == at)
+            .filter_map(|e| e.came_with.as_mut());
+        for came in came {
+            if let Some(name) = &name {
+                came.remove(name);
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Record that a command on this computer created `root`'s first ledger
@@ -1264,10 +1356,11 @@ fn adopt_inner(root: &Path, scope: Scope, delete: bool) -> Result<Adoption, Erro
         }
         let token = token_for(&root, scope)?;
         upsert(file, &root, token, scope, How::Adopted);
-        // The adoption's time: every verdict written before it is shown as
-        // made elsewhere until `verify` runs it here.
+        // What came with it: every verdict there is now is shown as made
+        // elsewhere until `verify` runs it here.
         if let Some(entry) = file.roots.iter_mut().find(|e| e.path == root) {
             entry.adopted_ms = Some(now_ms());
+            entry.came_with = Some(came_with(&root, scope));
         }
         adoption.newly = true;
         adoption.asks_again = ledgers
@@ -1992,9 +2085,11 @@ mod tests {
         assert_eq!(adopt(&root).unwrap().describe(None).len(), 1, "said once");
     }
 
-    /// An adoption records its time; a verdict file written before it is
-    /// made elsewhere, one written after it (by `verify` here) is not, and
-    /// a root made here has no adoption time at all.
+    /// An adoption lists what came with the project; a verdict in the list is
+    /// made elsewhere until one is stored here, though it says the same byte
+    /// for byte and whatever the files' times say. A root made here lists
+    /// nothing; one an earlier harness adopted goes by the times until the
+    /// adoption file is next written.
     #[test]
     fn a_verdict_older_than_the_adoption_is_made_elsewhere() {
         testing::adoption_file();
@@ -2003,22 +2098,53 @@ mod tests {
         let verdict = root.join("migration/units/u1/oracle-latest.json");
         std::fs::create_dir_all(verdict.parent().unwrap()).unwrap();
         std::fs::write(&verdict, "{}").unwrap();
-        assert_eq!(adopted_at(&root), None, "not adopted yet");
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let other = root.join("migration/units/u2/oracle-latest.json");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, "{}").unwrap();
+        assert!(!made_before_adoption(&root, &verdict), "not adopted yet");
         adopt(&root).unwrap();
-        assert!(adopted_at(&root).is_some());
-        assert!(made_before_adoption(&root, &verdict));
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let at = |path: &Path, secs: u64| {
+            let file = std::fs::File::options().append(true).open(path).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        let late = now_ms() / 1000 + 3600;
+        for secs in [1_000, late] {
+            at(&verdict, secs);
+            assert!(made_before_adoption(&root, &verdict), "{secs}");
+        }
         std::fs::write(&verdict, "{}").unwrap();
-        assert!(!made_before_adoption(&root, &verdict), "verified here");
-        // A ledger made here: no time, nothing made elsewhere.
+        made_here(&root, &verdict).unwrap();
+        for secs in [1_000, late] {
+            at(&verdict, secs);
+            assert!(!made_before_adoption(&root, &verdict), "{secs}");
+        }
+        std::fs::write(&other, "{} ").unwrap();
+        assert!(!made_before_adoption(&root, &other), "another one by now");
+        std::fs::write(&other, "{}").unwrap();
+
+        // As an earlier harness left it, with no list: that very change of
+        // the file lists what the times say, once.
+        at(&other, 1_000);
+        update(|file| {
+            for e in file.roots.iter_mut().filter(|e| e.path == root) {
+                e.came_with = None;
+            }
+            Ok(())
+        })
+        .unwrap();
+        at(&other, late);
+        assert!(made_before_adoption(&root, &other));
+        at(&verdict, 1_000);
+        assert!(!made_before_adoption(&root, &verdict));
+
+        // A ledger made here: nothing made elsewhere.
         let here = tmp("made-here");
         std::fs::create_dir_all(here.join("migration/units/u1")).unwrap();
         let old = here.join("migration/units/u1/oracle-latest.json");
         std::fs::write(&old, "{}").unwrap();
         std::fs::write(here.join("migration/facts.jsonl"), "").unwrap();
         record_created(&here, Scope::Project).unwrap();
-        assert_eq!(adopted_at(&here), None);
         assert!(!made_before_adoption(&here, &old));
     }
 
