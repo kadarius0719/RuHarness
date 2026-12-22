@@ -775,18 +775,18 @@ fn a_recheck_that_ends_with_no_verdict_is_said_everywhere_until_there_is_one() {
     has(&line, &["[verified]", "green (fresh)"]);
 }
 
-/// Three answers in a row the judge can say nothing of: `run` says what
-/// they are, and blames no set-up. Once the switch is set, the same command
-/// measures each test program again and judges each answer, and asks no model.
-#[test]
-fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
+/// Three pieces, u-one, u-two and u-three, whose C is `c` with a name of its
+/// own, each with its test program in place and an answer for its Rust on
+/// file; u-area is in Rust. The harness.toml gets the lines `more`, and
+/// `setting` while the test programs are made.
+fn three_answered(tag: &str, c: &str, more: &str, setting: &str) -> TempDir {
     let mut files: Vec<(String, String)> = Vec::new();
     for name in ["one", "two", "three"] {
         files.push((
             format!("src/{name}.c"),
             format!(
                 "#include \"sums.h\"\n{}",
-                STORE_C.replace("store_sum", &format!("{name}_sum"))
+                c.replace("store_sum", &format!("{name}_sum"))
             ),
         ));
     }
@@ -798,14 +798,15 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
         .iter()
         .map(|(a, b)| (a.as_str(), b.as_str()))
         .collect();
-    let (tmp, _) = project_with("cli-checker-three", &files);
+    let (tmp, _) = project_with(tag, &files);
     let root = tmp.path();
+    set(root, more);
     set(root, SETTING);
     let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
     assert_eq!(r.code, 0, "{}", r.said);
     let r = give_rust(root, "u-area", AREA_LOGIC, AREA_FFI);
     assert_eq!(r.code, 0, "{}", r.said);
-    set(root, "");
+    set(root, setting);
     // Each piece's test program, and its answer on file.
     for name in ["one", "two", "three"] {
         let unit = format!("u-{name}");
@@ -827,6 +828,16 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
             ],
         );
     }
+    tmp
+}
+
+/// Three answers in a row the judge can say nothing of: `run` says what
+/// they are, and blames no set-up. Once the switch is set, the same command
+/// measures each test program again and judges each answer, and asks no model.
+#[test]
+fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
+    let tmp = three_answered("cli-checker-three", STORE_C, "", "");
+    let root = tmp.path();
     // u-store comes in between with no test program: set it aside.
     set_aside(root, "u-store");
     let r = ask(root, &["run"]);
@@ -837,7 +848,7 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
             "run: stopped after the Rust of 3 pieces in a row could not be judged",
             "the set-up is not the cause, and this is no verdict on that Rust",
             "the Rust of u-area has a part in that",
-            "Their answers are kept. Once what the lines above say is done",
+            "Their answers are kept: once what the lines above say is done",
             "judges those answers, which asks a model only if the judge says no",
         ],
     );
@@ -893,6 +904,48 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
     }
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
     has(&r.said, &[": 3 pieces moved"]);
+}
+
+/// On a machine that ends no run of the C in time, a run stops after three
+/// pieces whose Rust could not be judged, and names the machine and the time
+/// limit: with a connected model each further one would be paid for in vain.
+#[test]
+fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
+    let turns = common::Turns::new("cli-checker-slow");
+    let busy = turns.dir().join("busy");
+    // Asked as it runs, so the question for the Rust stays what it was.
+    let wait = format!(
+        "if (access(\"{}\", F_OK) == 0) for (;;) sleep(1);\n  int size = area_need(n);",
+        busy.display()
+    );
+    let c = format!(
+        "#include <unistd.h>\n{}",
+        STORE_C.replace("int size = area_need(n);", &wait)
+    );
+    let tmp = three_answered("cli-checker-slow", &c, "timeout_secs = 20\n", SETTING);
+    let root = tmp.path();
+    set_aside(root, "u-store");
+    std::fs::write(&busy, "").unwrap();
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "run: stopped after the Rust of 3 pieces in a row could not be judged",
+            "with the C itself did not end in time or could not be started, so this machine is \
+             too busy",
+            "`timeout_secs` under `[oracle]` in harness.toml",
+            "the Rust of u-area was linked here: if it passes, that Rust is the suspect",
+        ],
+    );
+    let last = r.said.lines().last().unwrap();
+    assert!(!last.contains("memory checker"), "{last}");
+    // The machine has time again: the same answers are judged.
+    std::fs::remove_file(&busy).unwrap();
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(&r.said, &[": 3 pieces moved"]);
+    assert!(!r.said.contains("awaiting response"), "{}", r.said);
 }
 
 /// An answer is kept for the C it was given: the C changed, nothing of it is

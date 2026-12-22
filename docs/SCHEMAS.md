@@ -1892,8 +1892,10 @@ asked for in the cockpit's chat: `harness migrate <UNIT> --requester=chat …` j
 a model only if …`. The words of the refusal name `harness run` only when a run would take the
 piece and judge that answer.
 After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
-are, never that the set-up may be at fault: they do not count towards the three that stop it for
-that. `run --list` and `state status` say that the answer is kept, and the command that judges it
+are: where the C did not end, that this machine is too busy or too slow or `[oracle] timeout_secs`
+too short, since every further answer would be paid for and judged no better; else that the set-up
+is not at fault. They do not count towards the three that stop it for that. A measure of a test
+program that could not be made asks no model, and counts for neither. `run --list` and `state status` say that the answer is kept, and the command that judges it
 (with `--retry` for a second or later sample, which no command goes on with otherwise); the
 report's attempt summary carries that command as `kept`. The cockpit's state of such a piece is
 `Rust kept, not judged yet`, and harness-mcp's `harness_status` and `harness_unit` give

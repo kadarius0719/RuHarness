@@ -46,10 +46,14 @@ enum Ended {
     Done,
     /// The piece was not moved: why, in a sentence.
     NotMoved(String),
-    /// Its Rust is kept, and the judge could say nothing of it: the pieces
-    /// whose Rust was found to have a part in that. No fault of the set-up,
-    /// which made that Rust and judged it as far as it goes.
-    NotJudged(Vec<String>),
+    /// Its Rust is kept, and the judge could say nothing of it. No fault of
+    /// the set-up, which made that Rust and judged it as far as it goes.
+    NotJudged {
+        /// The pieces whose Rust was found to have a part in that.
+        pieces: Vec<String>,
+        /// A run of the C did not end ([`harness_core::did_not_end`]).
+        cut_off: bool,
+    },
     /// The measure of its test program says why it is not moved, in a
     /// sentence: it did not pass, or could not be made for a reason of the
     /// piece's own C. A result, and no fault of the set-up, so it counts for
@@ -434,7 +438,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let mut doctor_named = false;
     // The pieces, one after another, whose Rust could not be judged, and
     // those whose Rust has a part in that.
-    let mut kept_in_a_row: Vec<&str> = Vec::new();
+    let mut kept_in_a_row: Vec<(String, bool)> = Vec::new();
     let mut stand_in_the_way: Vec<String> = Vec::new();
     let end = |moved: &[String], not_moved: &[String], stopped: Option<&'static str>| {
         report::event(&EndEvent {
@@ -529,7 +533,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     seconds: piece_started.elapsed().as_secs(),
                 });
             }
-            Ended::NotJudged(pieces) => {
+            Ended::NotJudged { pieces, cut_off } => {
                 let why = "its Rust could not be judged yet, and is kept: the lines above say \
                            what stands in the way";
                 // The set-up made it and judged it as far as it goes.
@@ -537,7 +541,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 if kept_in_a_row.is_empty() {
                     stand_in_the_way.clear();
                 }
-                kept_in_a_row.push(&t.id);
+                kept_in_a_row.push((t.id.clone(), cut_off));
                 for piece in pieces {
                     if !stand_in_the_way.contains(&piece) {
                         stand_in_the_way.push(piece);
@@ -559,27 +563,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     ));
                     count_behind_now(&args.target, tool);
                     end(&moved, &not_moved, Some("not-judged-in-a-row"));
-                    anyhow::bail!(
-                        "the set-up is not the cause, and this is no verdict on that Rust: the \
-                         test programs of {} already do something else with the memory checker \
-                         on before it is part of them{}. Their answers are kept. Once what the \
-                         lines above say is done, the same command measures their test programs \
-                         again where that is due, judges those answers, which {KEPT_ASKS_ONLY}, \
-                         and goes on",
-                        plan_run::named(
-                            &kept_in_a_row
-                                .iter()
-                                .map(|p| p.to_string())
-                                .collect::<Vec<_>>()
-                        ),
-                        match stand_in_the_way.as_slice() {
-                            [] => String::new(),
-                            pieces => format!(
-                                ", and the Rust of {} has a part in that",
-                                plan_run::named(pieces)
-                            ),
-                        }
-                    );
+                    anyhow::bail!(three_not_judged(&kept_in_a_row, &stand_in_the_way));
                 }
             }
             Ended::NotMoved(why) | Ended::Measured(why) | Ended::MeasuredRed(why) => {
@@ -852,6 +836,57 @@ pub(crate) fn judges_the_kept_answer(target: &TargetArg, id: &str, asks: &Asks) 
     run.taken.iter().any(|t| t.id == id && t.kept)
 }
 
+/// Why a run stops after the Rust of these `pieces`, one after another, could
+/// not be judged (each with whether the C did not end), and what to do. The
+/// Rust of `others` was found to have a part in it.
+fn three_not_judged(pieces: &[(String, bool)], others: &[String]) -> String {
+    let named = |cut_off: bool| {
+        let these: Vec<String> = (pieces.iter())
+            .filter(|(_, c)| *c == cut_off)
+            .map(|(id, _)| id.clone())
+            .collect();
+        (!these.is_empty()).then(|| plan_run::named(&these))
+    };
+    let mut why = Vec::new();
+    let checked = named(false);
+    if let Some(these) = &checked {
+        let part = match others {
+            [] => String::new(),
+            others => format!(
+                ", and the Rust of {} has a part in that",
+                plan_run::named(others)
+            ),
+        };
+        why.push(format!(
+            "the test programs of {these} already do something else with the memory checker on \
+             before it is part of them{part}"
+        ));
+    }
+    let mut first = Vec::new();
+    if let Some(these) = named(true) {
+        why.push(format!(
+            "runs of the test programs of {these} with the C itself did not end in time or could \
+             not be started, so this machine is too busy or too slow for them, or the time one \
+             run may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
+        ));
+        first.push("once the machine has little else to do, or that time is longer");
+    }
+    if checked.is_some() {
+        first.push("once what the lines above say is done");
+    }
+    let cause = match named(true) {
+        Some(_) => "",
+        None => "the set-up is not the cause, and ",
+    };
+    format!(
+        "{cause}this is no verdict on that Rust: {}. Their answers are kept: {}, the same command \
+         measures their test programs again where that is due, judges those answers, which \
+         {KEPT_ASKS_ONLY}, and goes on",
+        why.join("; "),
+        first.join(", and ")
+    )
+}
+
 /// The step's error, sorted: a reason the run stops (with its words and
 /// kind), or the reason this piece was not moved.
 fn sort_error(e: anyhow::Error, again: &str) -> Ended {
@@ -884,7 +919,10 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             for line in words.lines() {
                 out(report::terminal_safe(line));
             }
-            Ended::NotJudged(pieces.clone())
+            Ended::NotJudged {
+                pieces: pieces.clone(),
+                cut_off: harness_core::did_not_end::says_so(words),
+            }
         }
         Some(Error::CannotMeasure(why)) => Ended::Measured(first_line(why)),
         Some(Error::Interrupted) => Ended::Stop("stopped".into(), "interrupted", e),
@@ -1144,6 +1182,38 @@ fn rust(args: &RunArgs, id: &str) -> Ended {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Three in a row that could not be judged: what is behind it is said of
+    /// each piece as it was, the machine only where the C did not end.
+    #[test]
+    fn three_not_judged_names_the_machine_only_where_the_c_did_not_end() {
+        let said = |cut_off: [bool; 3], others: &[String]| {
+            let pieces = ["u-a", "u-b", "u-c"].map(str::to_string);
+            let pieces: Vec<_> = pieces.into_iter().zip(cut_off).collect();
+            three_not_judged(&pieces, others)
+        };
+        let slow = said([true; 3], &[]);
+        assert!(
+            slow.contains("test programs of u-a, u-b and u-c with the C itself did not end")
+                && slow.contains("`timeout_secs` under `[oracle]`")
+                && !slow.contains("memory checker")
+                && !slow.contains("not the cause"),
+            "{slow}"
+        );
+        let checked = said([false; 3], &["u-d".to_string()]);
+        assert!(
+            checked.starts_with("the set-up is not the cause")
+                && checked.contains("the Rust of u-d has a part in that")
+                && !checked.contains("machine"),
+            "{checked}"
+        );
+        let both = said([true, false, true], &[]);
+        assert!(
+            both.contains("test programs of u-b already do something else")
+                && both.contains("test programs of u-a and u-c with the C itself"),
+            "{both}"
+        );
+    }
 
     /// The line before "waits for an answer" when the question was written
     /// because an answer was refused: the judge's check and its first
