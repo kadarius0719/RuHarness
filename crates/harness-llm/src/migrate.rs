@@ -6430,6 +6430,23 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(done.record.outcome, "green");
         assert!(unanswered_keys(&fx.traces).is_empty());
 
+        // The same, when today's words were asked beside it before the
+        // answer came: a late answer is judged, not lost.
+        let fx = fixture("unread-reworded-late");
+        let provider = external(&fx);
+        run_worded(&fx, &provider, &oracle(vec![]), 4096, false).unwrap_err();
+        let old = unanswered_keys(&fx.traces).remove(0);
+        run_worded(&fx, &provider, &oracle(vec![]), 8192, false).unwrap_err();
+        assert_eq!(unanswered_keys(&fx.traces).len(), 2);
+        std::fs::write(
+            fx.traces.join(format!("{old}.response.json")),
+            serde_json::to_string(&good().unwrap()).unwrap(),
+        )
+        .unwrap();
+        let done = run_worded(&fx, &provider, &oracle(vec![green()]), 8192, false).unwrap();
+        assert_eq!(done.record.outcome, "green");
+        assert_eq!(done.record.turns[0].request_key, old);
+
         // Cut short while it judged.
         let fx = fixture("cut-short-judging");
         let (provider, _) = scripted("anthropic", true, vec![good()]);

@@ -596,8 +596,10 @@ fn real_dir(path: &Path) -> Result<bool, Error> {
 /// was set aside before), and the request it waits on to
 /// `dropped/<id>/unanswered/`. Nothing is deleted: its turns, its candidate
 /// and what it cost stay readable there. The answered request/response
-/// pairs of its earlier turns stay in the traces folder — the record/replay
-/// store a new try of the same question replays for free. An `attempts/`
+/// pairs of its earlier turns stay in the traces folder: a hand-off's new try
+/// of the same question reads them there and costs nothing. A live provider's
+/// new try does not (its answers lie in a folder of the old try's own): it asks
+/// the model again. An `attempts/`
 /// or `driver-attempts/` folder left empty is removed, so a unit whose only
 /// test-program try was set aside reads as before it (a `driver-attempts/`
 /// folder marks a generated driver). The caller holds the writer lock.
