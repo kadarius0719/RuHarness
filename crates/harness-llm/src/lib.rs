@@ -45,6 +45,7 @@
 
 pub mod adapters;
 mod build_words;
+mod checker_asked;
 pub mod driver_gen;
 pub mod emission;
 pub mod layouts;
