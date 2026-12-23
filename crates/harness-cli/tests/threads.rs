@@ -1046,6 +1046,62 @@ fn a_c_that_never_ends_says_nothing_of_the_rust() {
     ok(root, &["verify", "u-work", "--target", "."]);
 }
 
+/// A piece in Rust checked again while the machine is busy: one run of its C
+/// in many is cut off. That says nothing of its Rust, which keeps its verdict
+/// and its place, and `verify --behind` goes on. The second time in a row it
+/// is the test program that varies, and that is what is said.
+#[test]
+fn a_verify_with_one_run_of_the_c_cut_off_keeps_the_verdict() {
+    let (tmp, turns) = busy_when_told("cli-threads-verify-busy", WAITS_FOR_ITS_TURN);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let r = rust_given(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let verdict = std::fs::read(unit.join("oracle-latest.json")).unwrap();
+    let status = || ok(root, &["state", "status", "--target", "."]);
+    busy(&turns);
+    turns.say("x");
+    let r = harness(root, &["verify", "u-work", "--target", "."]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    assert!(
+        r.said
+            .contains("could not be judged: a run of its test program with the C itself did not")
+            && r.said.contains("its last verdict stays on record")
+            && !r.said.contains("demoted"),
+        "{}",
+        r.said
+    );
+    assert!(std::fs::read(unit.join("oracle-latest.json")).unwrap() == verdict);
+    assert_eq!(found(&unit), Vec::<String>::new());
+    let said = status();
+    assert!(
+        said.contains("[verified; not judged since]")
+            && said.contains("which a busy machine does too")
+            && said.contains("if it happens again, `harness gen-driver u-work --measure-again"),
+        "{said}"
+    );
+    turns.say("x");
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    calm(&turns);
+    assert_eq!(r.code, 1, "{}", r.said);
+    for words in [
+        "could not be judged: for the second time in a row, a run of its test program with the C",
+        "the test program is what must be mended, not the Rust: `harness gen-driver u-work",
+        "its last verdict stays on record",
+    ] {
+        assert!(r.said.contains(words), "{words}: {}", r.said);
+    }
+    let refused = r.said.lines().find(|l| l.contains("could not be judged: "));
+    assert!(!refused.unwrap().contains("busy machine"), "{}", r.said);
+    assert!(std::fs::read(unit.join("oracle-latest.json")).unwrap() == verdict);
+    assert_eq!(found(&unit).len(), 1);
+    let said = status();
+    assert!(
+        said.contains("[verified; not judged since]") && said.contains("for the second time in a"),
+        "{said}"
+    );
+}
+
 /// A text a model hands over that does not end is the model's to mend: a
 /// result at once.
 #[test]

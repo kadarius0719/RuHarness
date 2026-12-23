@@ -284,6 +284,7 @@ fn a_piece_whose_newest_check_ended_with_no_verdict_is_never_done() {
         pieces: vec!["u-room".into()],
         why: "With the memory checker on it fails already:\n  in work_sum".into(),
         verdict: String::new(),
+        cut_off: None,
     });
     let state = crate::files::unit_state(&app.snapshot.units[at]);
     assert!(!state.in_rust() && state.word() == "needs attention");
@@ -306,4 +307,21 @@ fn a_piece_whose_newest_check_ended_with_no_verdict_is_never_done() {
         .join("\n");
     assert!(card.contains("in work_sum"), "{card}");
     assert!(app.behind_pieces().contains(&first));
+
+    // Ended so twice since a run of the C was cut off: the card names the
+    // measure that settles it.
+    let report = &mut app.snapshot.units[at].report;
+    report.not_judged.as_mut().unwrap().cut_off = Some(harness_core::not_judged::CutOff {
+        again: true,
+        ..Default::default()
+    });
+    let card = crate::explain::explain(&app, &app.selection)
+        .card
+        .join("\n");
+    assert!(
+        card.contains(&format!(
+            "What to do, in a terminal: `harness gen-driver {first} --measure-again"
+        )),
+        "{card}"
+    );
 }

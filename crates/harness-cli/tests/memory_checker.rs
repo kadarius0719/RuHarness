@@ -940,12 +940,62 @@ fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
     );
     let last = r.said.lines().last().unwrap();
     assert!(!last.contains("memory checker"), "{last}");
+
+    // The test program ends with the C of every piece: a second time, it is
+    // the Rust linked with it that is named, not the machine.
+    let measure = || {
+        std::fs::remove_file(&busy).unwrap();
+        let r = harness(
+            root,
+            &["gen-driver", "u-one", "--measure-again", "--target", "."],
+        );
+        assert_eq!(r.code, 0, "{}", r.said);
+        std::fs::write(&busy, "").unwrap();
+    };
+    measure();
+    let suspect = [
+        "ended with the C of every piece when it was measured since",
+        "the Rust of u-area, linked here, is the suspect",
+        "`harness verify u-area",
+    ];
+    let r = ask(root, &["migrate", "u-one"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &suspect);
+    assert!(!r.said.contains("A busy machine does that"), "{}", r.said);
+
     // The machine has time again: the same answers are judged.
     std::fs::remove_file(&busy).unwrap();
     let r = ask(root, &["run"]);
     assert_eq!(r.code, 0, "{}", r.said);
     has(&r.said, &[": 3 pieces moved"]);
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
+
+    // The same of a piece in Rust that is checked again.
+    std::fs::write(&busy, "").unwrap();
+    let verify = || {
+        let r = harness(root, &["verify", "u-one", "--target", "."]);
+        assert_eq!(r.code, 1, "{}", r.said);
+        r.said
+    };
+    has(&verify(), &["A busy machine does that too"]);
+    has(
+        &verify(),
+        &[
+            "for the second time in a row",
+            "`harness gen-driver u-one --measure-again",
+            "if it passes, the Rust of u-area, linked here, is the suspect",
+        ],
+    );
+    measure();
+    let said = harness(root, &["state", "status", "--target", "."]).said;
+    let line = said.lines().find(|l| l.contains("u-one ["));
+    has(
+        line.unwrap(),
+        &[
+            "it ended with the C of every piece when it was measured since",
+            "the Rust of u-area, linked here, is the suspect",
+        ],
+    );
 }
 
 /// An answer is kept for the C it was given: the C changed, nothing of it is

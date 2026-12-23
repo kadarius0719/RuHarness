@@ -1944,6 +1944,7 @@ mod tests {
             pieces: vec!["u-room".into()],
             why: "what was seen".into(),
             verdict: String::new(),
+            cut_off: None,
         });
         assert_eq!(
             r.render_line(Some("t-x")),

@@ -213,6 +213,30 @@ pub fn not_judged(tool: Option<&str>, unit: &str, said: &str, linked: &[Dependen
     }
 }
 
+/// [`not_judged`] once the test program ended with the C of every piece: what
+/// did not end is the Rust of `pieces`, linked here, as far as is known.
+pub(crate) fn the_linked_rust_is_the_suspect(
+    tool: Option<&str>,
+    unit: &str,
+    said: &str,
+    pieces: &[String],
+) -> String {
+    let look = match pieces {
+        [one] => {
+            let command = format!("verify {}", crate::text::safe_line(one));
+            format!(" (`{}`)", crate::runtime_view::command_line(&command, tool))
+        }
+        _ => String::new(),
+    };
+    format!(
+        "the Rust of `{unit}` could not be judged: a run of its test program {OF_THE_C}, though \
+         that test program ended with the C of every piece when it was measured since. So the \
+         Rust of {}, linked here, is the suspect, not a busy machine: look at it first{look}. The \
+         same command judges this Rust again then. The judge said: {said}",
+        crate::plan_run::named(pieces)
+    )
+}
+
 /// The pieces of `linked` that are in Rust.
 pub(crate) fn in_rust(linked: &[Dependency]) -> Vec<String> {
     (linked.iter())

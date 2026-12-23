@@ -2294,7 +2294,7 @@ fn verify_after(
         ),
     };
     if let Some(none) = harness_core::did_not_end::no_verdict(ctx.tool.as_deref(), &verdict) {
-        return Err(cut_off(&ctx, &ledger, unit, none)?.into());
+        return Err(cut_off(&ctx, &ledger, &facts, unit, &verdict, none)?.into());
     }
     announce_skips(&verdict);
     // Where the check's time went: beside the verdict, never in it, and
@@ -2321,12 +2321,7 @@ fn not_judged(
         let switches =
             harness_core::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
         harness_core::not_judged::Recheck::keep(ledger, &id, &switches, &pieces, &words)?;
-        format!(
-            "{words}\n{id}'s Rust stays in use, and its last verdict stays on record. But it does \
-             not count as checked, and every output of the harness says so, until a check of it \
-             ends with a verdict: once that is done, `{}` makes one.",
-            hint(ctx, &format!("verify {id}"))
-        )
+        stays_in_use(ctx, &id, &words)
     } else {
         words
     };
@@ -2337,12 +2332,15 @@ fn not_judged(
     })
 }
 
-/// [`not_judged`] of the check of `unit` that ended as `none`, since runs of
-/// the C were cut off.
+/// [`not_judged`] of the check of `unit`, `verdict`, that ended as `none`
+/// since runs of the C were cut off. The second time in a row, or once its
+/// test program ended with nothing but C, it says what the first could not.
 fn cut_off(
     ctx: &TargetContext,
     ledger: &Ledger,
+    facts: &Facts,
     unit: &harness_core::Unit,
+    verdict: &harness_core::Verdict,
     none: Error,
 ) -> Result<Error> {
     let Error::NotJudged {
@@ -2353,7 +2351,50 @@ fn cut_off(
     else {
         return Ok(none);
     };
-    not_judged(ctx, ledger, unit, id, words, pieces)
+    if harness_core::deps::accepted_crate(ledger, unit).is_none() {
+        return Ok(Error::NotJudged {
+            unit: id,
+            words,
+            pieces,
+        });
+    }
+    let switches =
+        harness_core::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
+    let kept = harness_core::not_judged::Recheck::keep_cut_off(ledger, &switches, &words, verdict)?;
+    let words = match kept.more_than_a_busy_machine() {
+        None => words,
+        Some(seen) => {
+            let on_the_list = kept.cut_off.as_ref().is_some_and(|c| c.on_the_list);
+            let next = match on_the_list {
+                true => format!(
+                    "the test program is what must be mended, not the Rust: {}",
+                    varies::how_to_mend(ctx, ledger, facts, unit, "varied")?
+                ),
+                false => kept.to_do(ctx.tool.as_deref()),
+            };
+            let said = words.split_once("The judge said: ").map_or("", |(_, s)| s);
+            format!(
+                "the Rust of `{id}` could not be judged: {seen}. What to do: {next}. The judge \
+                 said: {said}"
+            )
+        }
+    };
+    Ok(Error::NotJudged {
+        words: stays_in_use(ctx, &id, &words),
+        unit: id,
+        pieces,
+    })
+}
+
+/// `words` of a check of `id` that ended without a verdict, and what that
+/// makes of its Rust, which is in use.
+fn stays_in_use(ctx: &TargetContext, id: &str, words: &str) -> String {
+    format!(
+        "{words}\n{id}'s Rust stays in use, and its last verdict stays on record. But it does not \
+         count as checked, and every output of the harness says so, until a check of it ends with \
+         a verdict: once that is done, `{}` makes one.",
+        hint(ctx, &format!("verify {id}"))
+    )
 }
 
 /// What was once found of `unit`'s test program that `verdict`, which
@@ -2407,10 +2448,8 @@ fn verify_outcome(
     // What was found of the test program is held against it the same way,
     // whatever verdict came in between.
     let has_a_test_program = !harness_core::program::is_program_unit(unit);
-    let mut seen_twice = false;
     if has_a_test_program {
-        seen_twice =
-            harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
+        harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
         if verdict.green && held.is_none() {
             if let Some(found) = known_of_the_test(ctx, ledger, plan_path, facts, unit, verdict)? {
                 held = Some(verdict.clone().held_to(&found));
@@ -2464,7 +2503,7 @@ fn verify_outcome(
             }
             _ => out(format!("verify: {unit_id} RED")),
         }
-        if let Some(line) = varies::next_step(ctx, ledger, facts, unit, verdict, seen_twice)? {
+        if let Some(line) = varies::next_step(ctx, ledger, facts, unit, verdict)? {
             out(line);
         }
         Ok(EXIT_ORACLE_RED)
@@ -3414,7 +3453,11 @@ impl OracleStrategy for TellsTheList<'_> {
         unit: &harness_core::Unit,
         features: &harness_core::features::FeatureSnapshot,
     ) -> Result<(harness_core::Verdict, harness_core::timings::RunTimes), Error> {
-        let judged = harness_oracle::CAbiDifferential.verify_timed(target, unit, features)?;
+        let judged = harness_oracle::CAbiDifferential.verify_after(target, unit, features, &[])?;
+        let tool = target.tool.as_deref();
+        if let Some(none) = harness_core::not_judged::no_verdict(self.0, tool, &judged.0) {
+            return Err(none);
+        }
         harness_core::found_to_vary::add_judged(self.0, &unit.id, &judged.0, None)?;
         Ok(judged)
     }
