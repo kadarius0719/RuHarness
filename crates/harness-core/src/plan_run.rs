@@ -574,18 +574,6 @@ fn piece_now(
     })
 }
 
-/// Whether the last verdict of `unit`, red, says nothing against its Rust yet
-/// ([`crate::rust_varied::only_to_check_again`]).
-fn only_to_check_again(ctx: &TargetContext, ledger: &Ledger, unit: &Unit) -> Result<bool, Error> {
-    let Some(krate) = unit.oracle_param_str("rust_crate") else {
-        return Ok(false);
-    };
-    let verdict = crate::Verdict::load(&ledger.verdict_latest_path(&unit.id))?;
-    let dir = ledger.unit_dir(&unit.id).join(krate);
-    let limit = ctx.config.run_limit_secs();
-    crate::rust_varied::only_to_check_again(ledger, &unit.id, &dir, &verdict, limit)
-}
-
 /// What `unit` is now: the cockpit's states (its `unit_state`), read from
 /// the same records, folded into the rule's.
 fn now_of(
@@ -695,15 +683,10 @@ fn now_of(
     }
     if present && r.verdict.green == Some(false) {
         // What its next Rust is judged by, before it is left to the person.
-        return Ok(match measure {
-            true => Now::Next(Step::Measure { then_rust: false }),
-            false if only_to_check_again(ctx, ledger, unit)? => Now::NeedsAttention(format!(
-                "a run of its test program with its Rust did not end in time or could not be \
-                 started, and nothing else was wrong. A busy machine does that too: {} checks it \
-                 again and asks no model",
-                cmd(&format!("verify {id}"))
-            )),
-            false => Now::Failing,
+        return Ok(match (measure, r.only_cut_off_words(ctx.tool.as_deref())) {
+            (true, _) => Now::Next(Step::Measure { then_rust: false }),
+            (false, Some(words)) => Now::NeedsAttention(words),
+            (false, None) => Now::Failing,
         });
     }
     if done && r.fresh_green() {

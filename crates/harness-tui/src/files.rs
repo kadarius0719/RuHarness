@@ -180,6 +180,10 @@ pub enum Cause {
         /// The other pieces whose Rust has a part in it.
         pieces: Vec<String>,
     },
+    /// Its last check is red only for runs of its Rust that did not end, and
+    /// that is not held against it yet ("Re-check")
+    /// ([`harness_core::status::UnitReport::rust_only_cut_off`]).
+    OnlyCutOff,
     /// The verdict is out of date only because a piece the unit calls
     /// changed — its Rust was accepted, or its code changed since
     /// (docs/BEYOND-LEAVES-DESIGN.md §4) ("Re-check"): which ones, in the
@@ -210,6 +214,10 @@ pub enum Cause {
     },
 }
 
+/// [`Cause::OnlyCutOff`] in a few words.
+pub const ONLY_CUT_OFF: &str =
+    "a run with its Rust did not end in time, and nothing else was wrong";
+
 impl Cause {
     /// The cause alone, plainly, for the unit's one state line ("needs
     /// attention: its verdict was made on another computer, not here yet").
@@ -221,6 +229,7 @@ impl Cause {
             Cause::PartOutOfDate(part) => part.why.clone(),
             Cause::StaleVerdict => "its last check is out of date".into(),
             Cause::NotJudged { why, .. } => why.clone(),
+            Cause::OnlyCutOff => ONLY_CUT_OFF.into(),
             Cause::TestProgramCheck { why, .. } => {
                 format!("its test program is out of date: {why}")
             }
@@ -261,6 +270,7 @@ impl Cause {
                 "{} — press i: its card says what to do",
                 harness_core::status::NOT_JUDGED_WORDS
             ),
+            Cause::OnlyCutOff => format!("{ONLY_CUT_OFF} — Re-check with the judge"),
             // Its reason is on the piece's own line and card: here it would
             // push what to do off the row.
             Cause::TestProgramCheck { measure: true, .. } => {
@@ -334,6 +344,12 @@ impl Cause {
                 "look at the Rust of {} first, then Re-check it",
                 harness_core::memory_checker::some_of(pieces, 3)
             ),
+            // Its reason is the line above it.
+            Cause::OnlyCutOff => {
+                "a busy machine does that too — Re-check it when it has little else to do; no \
+                 model is asked"
+                    .into()
+            }
             // Its reason is the line above it.
             Cause::TestProgramCheck { measure: true, .. } => {
                 "Measure its test program again — no model is asked".into()
@@ -1361,7 +1377,10 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
         return UnitState::Attention(Cause::Contradiction);
     }
     if present && r.verdict.green == Some(false) {
-        return UnitState::Failing;
+        return match r.rust_only_cut_off {
+            true => UnitState::Attention(Cause::OnlyCutOff),
+            false => UnitState::Failing,
+        };
     }
     let done = matches!(status, "verified" | "merged");
     if done && r.fresh_green() {
@@ -2786,6 +2805,17 @@ mod tests {
         assert_eq!(
             unit_state(&contradictory),
             UnitState::Attention(Cause::Contradiction)
+        );
+        // Red only for runs that did not end: to check again, not failing.
+        let mut red = clean.clone();
+        red.report.status = "pending".into();
+        red.report.verdict.green = Some(false);
+        assert_eq!(unit_state(&red), UnitState::Failing);
+        red.report.rust_only_cut_off = true;
+        assert_eq!(unit_state(&red), UnitState::Attention(Cause::OnlyCutOff));
+        assert_eq!(
+            crate::next::cause_action(&Cause::OnlyCutOff),
+            Some(crate::menu::Action::Act(crate::app::Act::Verify))
         );
         for mut u in [stale, contradictory, clean.clone()] {
             u.report.write_in_flight = Some(accepting.clone());

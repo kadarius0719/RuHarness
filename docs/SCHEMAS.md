@@ -1932,8 +1932,9 @@ feature's scenario or on a real input, which is passed over and said.
 
 **The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
 `attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
-"response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}], "step"?: <n>}` (`step`:
-its place in the order of the piece's records, "attempt record" below). The next `migrate`
+"response_hash": "…"}, "withdrawn"?: [{"request": "<key>", "turn": {…}}], "step"?: <n>, "ended_with_c_alone"?: true}`
+(`step`: its place in the order of the piece's records, "attempt record" below; `ended_with_c_alone`:
+the measure that `why` names was made since and passed, which is said with `why` from then on). The next `migrate`
 judges the same answer again, whatever its question would say today: it goes on with the question
 as it was recorded (`<key>.request.json`) and its answer, the way a replay does, so new words in
 the harness, another setting or another piece in Rust ask nothing anew. It is looked for before
@@ -2890,7 +2891,9 @@ What happens to the Rust that time:
 - a finished green try that is judged again: `Error::CannotMeasure`, and no repair is asked for;
 - a hand edit: `Error::CannotMeasure`, and no attempt is recorded, so that the same command can
   record it later;
-- the Rust in place (`verify`): red, and the line under it names `verify` itself;
+- the Rust in place (`verify`): red, and the line under it names `verify` itself; `state status` says
+  it too (`"rust_only_cut_off": true` in its `unit` event), and the cockpit shows the piece as one to
+  check again, not as failing;
 - a try put in place (`promote`, `migrate`): red, rolled back, and the words name `promote` for that
   try, which asks no model.
 

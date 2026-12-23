@@ -1335,6 +1335,12 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
             "{said}"
         );
         assert!(marked(root).is_empty());
+        let said = ok(root, &["state", "status", "--target", "."]);
+        assert!(
+            said.contains("a run with its Rust did not end in time or could not be started")
+                && said.contains("`harness verify u-work` checks it again and asks no model"),
+            "{said}"
+        );
         let r = verify();
         assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
     }

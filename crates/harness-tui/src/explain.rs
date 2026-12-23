@@ -938,6 +938,7 @@ fn cause_words(c: &Cause) -> String {
         Cause::PartOutOfDate(part) => part.why.clone(),
         Cause::StaleVerdict => "the judge's check is out of date".into(),
         Cause::NotJudged { why, .. } => why.clone(),
+        Cause::OnlyCutOff => crate::files::ONLY_CUT_OFF.into(),
         Cause::TestProgramCheck { why, .. } => {
             format!("its test program is out of date: {why}")
         }

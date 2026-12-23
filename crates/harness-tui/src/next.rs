@@ -183,6 +183,7 @@ pub fn cause_action(cause: &Cause) -> Option<Action> {
         | Cause::PromotionInterrupted { .. }
         | Cause::StaleVerdict
         | Cause::NotJudged { .. }
+        | Cause::OnlyCutOff
         | Cause::CalleeChanged(_)
         | Cause::ExportsChanged { .. }
         | Cause::MadeElsewhere { .. } => Some(Action::Act(Act::Verify)),

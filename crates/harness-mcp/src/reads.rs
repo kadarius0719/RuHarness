@@ -1149,6 +1149,7 @@ mod tests {
             linked_folder: None,
             changed_callees: vec![],
             not_judged: None,
+            rust_only_cut_off: false,
             part_out_of_date: None,
             files_cut: Vec::new(),
             holds_main: false,

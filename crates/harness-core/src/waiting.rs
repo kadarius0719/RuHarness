@@ -676,7 +676,7 @@ fn in_progress_of(
                 not_judged: (request.is_none())
                     .then(|| crate::not_judged::NotJudged::of(&dir))
                     .flatten()
-                    .map(|n| n.why),
+                    .map(crate::not_judged::NotJudged::words),
                 request,
                 record: (*record).clone(),
                 dir,

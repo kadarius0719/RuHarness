@@ -1032,7 +1032,16 @@ fn a_kept_answer_whose_test_program_ends_with_the_c_alone_names_the_linked_rust(
     let r = ask(root, &["migrate", "u-one"]);
     assert_eq!(r.code, 1, "{}", r.said);
     has(&r.said, &["A busy machine does that too"]);
+    // What the cockpit's card and an MCP client are told of it.
+    let ledger = harness_core::ledger::Ledger::new(root.to_path_buf());
+    let told = || {
+        let waiting = harness_core::waiting::waiting_tries(&ledger, "u-one").unwrap();
+        waiting[0].not_judged.clone().unwrap()
+    };
+    let since = "That measure was made since, and it passed.";
+    assert!(!told().contains(since), "{}", told());
     slow.measure_one(root);
+    has(&told(), &["if it passes, that Rust is the suspect.", since]);
     let r = ask(root, &["migrate", "u-one"]);
     assert_eq!(r.code, 1, "{}", r.said);
     has(

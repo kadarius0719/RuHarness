@@ -235,6 +235,11 @@ pub struct UnitReport {
     /// `stale`. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_judged: Option<crate::not_judged::Recheck>,
+    /// Its last check is red, and all that was wrong is that runs of its Rust
+    /// were cut off, which is not held against it yet
+    /// ([`crate::rust_varied::only_to_check_again`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rust_only_cut_off: bool,
     /// The pieces it calls whose code, or whose form (C or accepted Rust),
     /// differs from what its verdict was built with, in the plan's
     /// execution order: why `dependencies` is in `stale`
@@ -863,6 +868,9 @@ impl UnitReport {
                 "CONTRADICTION: status and verdict evidence disagree: {said}; {to_do}"
             ));
         }
+        if let Some(words) = self.only_cut_off_words(tool) {
+            return Some(words);
+        }
         if !self.contradiction {
             return None;
         }
@@ -877,6 +885,19 @@ impl UnitReport {
         }
         let verify = crate::runtime_view::command_line(&format!("verify {}", self.id), tool);
         Some(format!("{first}`{verify}` checks it again"))
+    }
+
+    /// That its last check, red, says nothing against its Rust yet, and what
+    /// checks it again ([`Self::rust_only_cut_off`]).
+    pub fn only_cut_off_words(&self, tool: Option<&str>) -> Option<String> {
+        let verify = crate::runtime_view::command_line(&format!("verify {}", self.id), tool);
+        self.rust_only_cut_off.then(|| {
+            format!(
+                "a run with its Rust did not end in time or could not be started, and nothing \
+                 else was wrong. A busy machine does that too: `{verify}` checks it again and \
+                 asks no model"
+            )
+        })
     }
 
     /// The human status line, exactly as `harness state status` prints it.
@@ -1322,6 +1343,16 @@ fn compute(
     };
 
     let recorded = crate::allowed::Recorded::of(&ctx.root, ledger, unit, judged.as_ref());
+    let red = (judged.as_ref()).filter(|v| !v.green && verdict.stale.is_empty());
+    let rust_only_cut_off =
+        red.zip(unit.oracle_param_str("rust_crate"))
+            .is_some_and(|(v, krate)| {
+                let dir = ledger.unit_dir(&unit.id).join(krate);
+                let limit = ctx.config.run_limit_secs();
+                // A list that cannot be read is said by the command that asks it.
+                crate::rust_varied::only_to_check_again(ledger, &unit.id, &dir, v, limit)
+                    .unwrap_or(false)
+            });
 
     // Of the plan's C only: with the C changed since, the piece is out of
     // date first. A project that cannot be read says nothing here: the
@@ -1422,6 +1453,7 @@ fn compute(
         made_elsewhere,
         linked_folder,
         not_judged,
+        rust_only_cut_off,
         changed_callees,
         part_out_of_date: crate::cut::part_out_of_date(ctx, facts, lookup, unit),
         holds_main: unit.holds_main(),
@@ -2020,6 +2052,7 @@ mod tests {
             made_elsewhere: false,
             linked_folder: None,
             not_judged: None,
+            rust_only_cut_off: false,
             changed_callees: Vec::new(),
             part_out_of_date: None,
             files_cut: Vec::new(),

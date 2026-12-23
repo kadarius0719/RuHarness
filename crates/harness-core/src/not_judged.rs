@@ -89,6 +89,18 @@ impl NotJudged {
         serde_json::from_slice(&bytes).ok()
     }
 
+    /// Why it got no verdict, in the words that were said, and that the measure
+    /// they name was made since and passed, when it was.
+    pub fn words(self) -> String {
+        const SAID: &str = " The judge said: ";
+        const MEASURED: &str = " That measure was made since, and it passed.";
+        match self.why.split_once(SAID) {
+            _ if !self.ended_with_c_alone => self.why,
+            Some((why, said)) => format!("{why}{MEASURED}{SAID}{said}"),
+            None => self.why + MEASURED,
+        }
+    }
+
     fn store(&self, dir: &Path) -> Result<(), Error> {
         self.store_in(&dir.join(NOT_JUDGED_FILE))
     }
