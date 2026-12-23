@@ -937,10 +937,19 @@ pub fn summary_line(report: &Report) -> String {
         };
         let verb = if c.identical == 0 && c.runs > 0 {
             "no run could be compared".to_string()
-        } else if let Some(partly) = partly_rust(report) {
-            format!("{partly} and the all-C program agree on every one")
         } else {
-            "the Rust program and the C program agree on every one".to_string()
+            format!(
+                "{} agree on every one{}",
+                match partly_rust(report) {
+                    Some(partly) => format!("{partly} and the all-C program"),
+                    None => "the Rust program and the C program".to_string(),
+                },
+                // One that was skipped says nothing of the two.
+                match c.skipped_total() {
+                    0 => "",
+                    _ => " that could be compared",
+                }
+            )
         };
         return format!("inputs check: {runs}: {verb}{tail}");
     }
@@ -1461,8 +1470,15 @@ mod tests {
         assert_eq!(
             summary_line(&r),
             "inputs check: 17,825 runs (713 inputs, 25 ways): the Rust program and the C program \
-             agree on every one (412 ended with an error on both sides; 3 skipped: the C program \
-             did not finish in 10 s)"
+             agree on every one that could be compared (412 ended with an error on both sides; 3 \
+             skipped: the C program did not finish in 10 s)"
+        );
+        let mut whole = r.clone();
+        whole.counts.skipped.clear();
+        assert_eq!(
+            summary_line(&whole),
+            "inputs check: 17,825 runs (713 inputs, 25 ways): the Rust program and the C program \
+             agree on every one (412 ended with an error on both sides)"
         );
         r.counts.different = 3;
         r.shapes[0].args = vec!["-t".into(), "xml".into(), "{input}".into()];
@@ -1534,6 +1550,16 @@ mod tests {
             "inputs check: 20 runs (10 inputs, 1 way): the program as it stands (2 of 30 pieces \
              in Rust) and the all-C program agree on every one"
         );
+        r.counts.skipped.insert("c-crashed".into(), 1);
+        assert!(
+            summary_line(&r).contains(
+                "(2 of 30 pieces in Rust) and the all-C program agree on every one that could be \
+                 compared (1 skipped: "
+            ),
+            "{}",
+            summary_line(&r)
+        );
+        r.counts.skipped.clear();
         // A piece whose Rust did not build is counted as C.
         r.pieces[1].in_use = "c".into();
         assert!(summary_line(&r).contains("(1 of 30 pieces in Rust)"));
