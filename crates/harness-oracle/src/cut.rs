@@ -1681,9 +1681,12 @@ impl Bench {
 
     /// `file`'s own arguments, `__FILE__` reading as the project names the
     /// file: a part says the original's name that way too, wherever the
-    /// project stands. Where the project's builds cannot name it so, a
-    /// part's could differ from the file's unseen: the flag is given all the
-    /// same, and the build then fails, which leaves the file whole.
+    /// project stands. Where the project's builds cannot name it so, the
+    /// flag is given all the same: a compiler that does not know it, or C
+    /// that includes itself, then fails to build, which leaves the file
+    /// whole. With `=` in the project's path nothing fails: `__FILE__` is then
+    /// neither the full path nor the part's name, and only a program that
+    /// prints it is seen to differ.
     fn args(&self, file: &Path) -> Result<FileArgs, Error> {
         let mut args = self.base.file_args(file)?;
         if args.names.is_empty() {

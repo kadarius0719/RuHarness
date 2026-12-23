@@ -46,13 +46,11 @@ pub struct InBuild {
     /// with the value it stands for: those that do not change within the
     /// piece's code and whose text is a value once every macro in it is put in.
     pub outside: BTreeMap<String, String>,
-    /// The piece's C files, and the headers of the project it compiles,
-    /// root-relative, whose text uses `__FILE__` the same way, and what it
-    /// stands for there in every build: the path from the project's root (a
-    /// part of a cut file names the original; a header, as the C asked for
-    /// it). `None` where the compiler could not be made to: it is then the
-    /// full path it is handed, another on every computer.
-    pub file_names: BTreeMap<String, Option<String>>,
+    /// The project's files whose code, as compiled here, holds `__FILE__`:
+    /// the piece's C files, and every header or `.c` file they include,
+    /// root-relative; each with what it stands for there, read from what the
+    /// compiler printed.
+    pub file_names: BTreeMap<String, FileName>,
 }
 
 /// What a failed `assert` of `<assert.h>` calls, by C library: Apple's,
@@ -68,6 +66,19 @@ pub struct Helper {
     pub header: String,
     /// Its name.
     pub name: String,
+}
+
+/// What `__FILE__` stands for in one file ([`InBuild::file_names`]), at every
+/// place the build compiles. Empty when it is used there and could not be
+/// read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileName {
+    /// The names, as C writes them in quotes: more than one where a `#line`
+    /// gives another, or the C asks for a header in two ways.
+    pub names: BTreeSet<String>,
+    /// Somewhere it is the file's full path on this computer, another on the
+    /// next: which one is not said.
+    pub full_path: bool,
 }
 
 impl InBuild {
@@ -102,7 +113,11 @@ impl InBuild {
             out.files.extend(file.files);
             out.asserting.extend(file.asserting);
             out.outside.extend(file.outside);
-            out.file_names.extend(file.file_names);
+            for (name, is) in file.file_names {
+                let all = out.file_names.entry(name).or_default();
+                all.names.extend(is.names);
+                all.full_path |= is.full_path;
+            }
         }
         out.helpers.sort();
         out.helpers.dedup();

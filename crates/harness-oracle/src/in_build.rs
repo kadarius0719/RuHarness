@@ -23,13 +23,12 @@
 //! when the judge's object prints at all) or taken out (C's allocator).
 
 use crate::exec::Runner;
-use crate::file_names::FileNames;
 use crate::layouts::{already_preprocessed, asking, compile};
 use crate::{objsyms, shape, Base, FileArgs};
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::grants::{MEMORY_FNS, STDIO_OUTPUT_FNS};
-use harness_core::in_build::{Helper, InBuild};
+use harness_core::in_build::{FileName, Helper, InBuild};
 use harness_core::plan::Unit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -84,10 +83,10 @@ fn of_file(
         &plain,
         harness_scan::in_build::without_macros(&text).as_bytes(),
     )?;
-    let args = already_preprocessed(&args);
+    let as_text = already_preprocessed(&args);
     let object = |name: &str, flags: &[&str]| {
         let object = dir.join(format!("{n}-{name}.o"));
-        compiled(runner, &args, flags, &plain, &object)
+        compiled(runner, &as_text, flags, &plain, &object)
     };
     let Some(judged) = object("judged", &["-c", "-x", "cpp-output"])? else {
         return Ok(None);
@@ -96,8 +95,8 @@ fn of_file(
     // C that only compiles with the optimiser on (an assembler operand that
     // must be a constant) is told by the judge's object alone.
     let flags = ["-c", "-O0", "-fno-builtin", "-x", "cpp-output"];
-    let mut helpers = read.helpers;
-    let mut asserting = read.asserting;
+    let mut helpers = read.helpers.clone();
+    let mut asserting = read.asserting.clone();
     let names = match object("plain", &flags)? {
         Some(plain) => {
             // A helper called only where the C's own text says never (an
@@ -129,23 +128,36 @@ fn of_file(
         let rel = canon.strip_prefix(&base.root).ok()?;
         Some(rel.to_str()?.to_string())
     };
-    let mut outside = read.outside;
+    let mut outside = read.outside.clone();
     outside.retain(|name, _| used.contains(name));
-    let from_root = base.file_names()? == FileNames::FromRoot;
-    let mut file_names = BTreeMap::new();
-    if let Some(file) = rel(crate::path_str(c)?).filter(|_| used.contains("__FILE__")) {
-        // Elsewhere a `#line` names what follows it and no more.
-        let name = match base.part(c) {
-            Some(_) => named_by_its_line(&written),
-            None => from_root.then(|| file.clone()),
-        };
-        file_names.insert(file, name);
-    }
-    if from_root {
-        let root = crate::path_str(&base.root)?;
-        let headers = harness_scan::in_build::headers_naming_themselves(&text, root);
-        file_names
-            .extend((headers.iter()).filter_map(|(h, name)| Some((rel(h)?, Some(name.clone())))));
+    let printed = match asked == c {
+        true => Some(text.into_owned()),
+        // A part's name is the one its `#line` gives.
+        false => preprocessed(runner, &args, c, &dir.join(format!("{n}-own.i")))?,
+    };
+    let mut marked = args.clone();
+    (marked.names).push(format!("-D__FILE__={}", harness_scan::in_build::FILE_MARK));
+    let marked = preprocessed(runner, &marked, c, &dir.join(format!("{n}-names.i")))?;
+    let (root, own) = (crate::path_str(&base.root)?, crate::path_str(c)?);
+    let found = printed.as_ref().and_then(|printed| {
+        (marked.and_then(|m| harness_scan::in_build::file_names(printed, Some(&m), root, own)))
+            .or_else(|| {
+                // The mark could not be put in: what is not found is not told
+                // to be absent.
+                let mut seen = harness_scan::in_build::file_names(printed, None, root, own)?;
+                seen.entry(own.to_string()).or_default();
+                Some(seen)
+            })
+    });
+    let mut file_names: BTreeMap<String, FileName> = BTreeMap::new();
+    for (file, is) in found.unwrap_or_default() {
+        // The C library's `assert` may hold it too: that is no use of the
+        // file's own.
+        if let Some(file) = rel(&file).filter(|f| names_file(base, &read, f)) {
+            let all = file_names.entry(file).or_default();
+            all.names.extend(is.names);
+            all.full_path |= is.full_path;
+        }
     }
     Ok(Some(InBuild {
         names,
@@ -168,14 +180,30 @@ fn of_file(
     }))
 }
 
-/// The name a C file's first `#line` gives it, where that is a path from the
-/// project's root: what the harness writes at the head of a part of a cut
-/// file. A full path of the computer's is not told.
-fn named_by_its_line(written: &str) -> Option<String> {
-    let line = written.lines().find_map(|l| l.strip_prefix("#line "))?;
-    let (_, name) = line.split_once(' ')?;
-    let name = name.trim().strip_prefix('"')?.strip_suffix('"')?;
-    (!name.contains('\\') && Path::new(name).is_relative()).then(|| name.to_string())
+/// Whether the text of the project's file `rel` uses `__FILE__`, itself or
+/// through a macro of the project.
+fn names_file(base: &Base, read: &harness_scan::in_build::Read, rel: &str) -> bool {
+    let Ok(text) = std::fs::read(base.root.join(rel)) else {
+        return false;
+    };
+    let text = harness_core::sources::strip_comments(&text);
+    read.names_used(&String::from_utf8_lossy(&text))
+        .contains("__FILE__")
+}
+
+/// What the compiler prints of the C file `c` with `args`, through the file
+/// `to`; `None` when it refuses.
+fn preprocessed(
+    runner: &Runner,
+    args: &FileArgs,
+    c: &Path,
+    to: &Path,
+) -> Result<Option<String>, Error> {
+    if compile(runner, args, &["-E", "-dD"], to, c)?.is_err() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(to).map_err(|e| Error::io(to, e))?;
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// What one object says of itself, its names as C writes them.

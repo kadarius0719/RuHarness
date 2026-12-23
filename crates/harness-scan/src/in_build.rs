@@ -13,6 +13,7 @@
 use crate::layouts::{
     code_lines, declared_name, line_marker, lines, own_in_headers, shared_only, Origin,
 };
+use harness_core::in_build::FileName;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one preprocessed file holds. Files are named as the compiler's line
@@ -256,28 +257,106 @@ pub fn read(preprocessed: &str, own_file: &str) -> Option<Read> {
     Some(out)
 }
 
-/// The project's headers whose text, as `preprocessed` holds it, names the
-/// header itself: `__FILE__` in a function of theirs, in a build that takes
-/// the folder `root` away from it. Each with its path as the compiler was
-/// asked for it, and what `__FILE__` is there.
-pub fn headers_naming_themselves(preprocessed: &str, root: &str) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let mut now: Option<(&str, String)> = None;
-    for line in preprocessed.split('\n') {
+/// The name put in the place of `__FILE__` to find where the C holds it
+/// ([`file_names`]).
+pub const FILE_MARK: &str = "ruharness_file_name";
+
+/// What `__FILE__` stands for in every project file (one under `root`) whose
+/// code holds it, by the path the compiler was asked for it, `c` being the C
+/// file compiled. `preprocessed` is what the compiler printed of it, `marked`
+/// what it printed with `__FILE__` defined as [`FILE_MARK`]: where the second
+/// has the mark the first has the name, whatever gave it. `None` when the two
+/// do not read as one text.
+///
+/// Without `marked` (C that includes itself by `__FILE__` does not compile
+/// so) a name is found where a string is what the compiler calls the file
+/// there, whole or from `root`: a string the C writes itself can pass for it,
+/// and one nobody foresaw is missed.
+pub fn file_names(
+    preprocessed: &str,
+    marked: Option<&str>,
+    root: &str,
+    c: &str,
+) -> Option<BTreeMap<String, FileName>> {
+    let mut out: BTreeMap<String, FileName> = BTreeMap::new();
+    // Directives and empty lines are left out: the mark's own definition
+    // moves them.
+    let code = |line: &&str| !line.starts_with('#') && !line.trim().is_empty();
+    let mut marked = marked.map(|m| m.lines().filter(code));
+    // The files being read, the innermost last, and the name the last marker
+    // gave: another than the innermost's own is a `#line`'s.
+    let mut open = vec![c];
+    let mut called = c;
+    for line in preprocessed.lines() {
         if let Some((name, flags)) = line_marker(line) {
-            let system = flags.split_whitespace().any(|f| f == "3");
-            let rel = name.strip_prefix(root).and_then(|r| r.strip_prefix('/'));
-            now = rel
-                .filter(|rel| !system && !rel.ends_with(".c"))
-                // The compiler leaves out a folder that is only a dot.
-                .map(|rel| (name, format!("\"{}\"", rel.replace("/./", "/"))));
-        } else if let Some((name, literal)) = &now {
-            if !line.starts_with('#') && line.contains(literal.as_str()) {
-                out.insert(name.to_string(), literal.trim_matches('"').to_string());
+            let mut flags = flags.split_whitespace();
+            match flags.next() {
+                Some("1") => open.push(name),
+                Some("2") if open.len() > 1 => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            called = name;
+        }
+        if !code(&line) {
+            continue;
+        }
+        let names = match &mut marked {
+            Some(marked) => match marked.next()? {
+                held if held == line => continue,
+                held => names_at_marks(line, held)?,
+            },
+            None => {
+                let from_root = called.strip_prefix(root).and_then(|r| r.strip_prefix('/'));
+                [Some(called.to_string()), from_root.map(str::to_string)]
+                    .into_iter()
+                    .chain([from_root.map(|r| r.replace("/./", "/"))])
+                    .flatten()
+                    .filter(|name| line.contains(&format!("\"{name}\"")))
+                    .collect()
+            }
+        };
+        let file = open.last()?;
+        if !file.strip_prefix(root).is_some_and(|r| r.starts_with('/')) {
+            continue;
+        }
+        for name in names {
+            let here = out.entry((*file).to_string()).or_default();
+            // A full path a `#line` of the C's own gives is in the C, and the
+            // same on every computer; any other is this computer's.
+            let own_line = called != *file && called == name;
+            let under = name.strip_prefix(root).is_some_and(|r| r.starts_with('/'));
+            if under || (name.starts_with('/') && !own_line) {
+                here.full_path = true;
+            } else {
+                here.names.insert(name);
             }
         }
     }
-    out
+    let left = marked.is_some_and(|mut m| m.next().is_some());
+    (!left).then_some(out)
+}
+
+/// The names `line` has where `marked`, the same line, has [`FILE_MARK`].
+fn names_at_marks(line: &str, marked: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut rest = line;
+    for (n, between) in marked.split(FILE_MARK).enumerate() {
+        if n > 0 {
+            let name = rest.trim_start().strip_prefix('"')?;
+            let mut escaped = false;
+            let end = name.find(|c| {
+                let ends = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                ends
+            })?;
+            names.push(name[..end].to_string());
+            rest = &name[end + 1..];
+        }
+        rest = rest.trim_start().strip_prefix(between.trim())?;
+    }
+    rest.trim().is_empty().then_some(names)
 }
 
 /// `text` on one line, each run of white space one space.
@@ -449,22 +528,60 @@ int f(void) { return 200112L; }
     }
 
     #[test]
-    fn a_header_that_names_itself_is_found_by_what_it_says() {
-        let printed = "\
-# 1 \"/p/src/x.c\"
-# 1 \"/p/src/../inc/x.h\" 1
-#define WHERE \"src/../inc/x.h\"
-# 1 \"/p/src/./y.h\" 1
-static const char *y(void) { return \"src/y.h\"; }
-# 3 \"/p/src/../inc/x.h\" 2
-static int quiet(void) { return 1; }
-# 1 \"/usr/include/z.h\" 1 3
-# 2 \"/p/src/x.c\" 2
-const char *c = \"src/x.c\";
-";
+    fn what_file_stands_for_is_read_at_every_place_it_is_used() {
+        // `NAME` is what the compiler put there, the mark in the other text.
+        let text = |name: [&str; 6]| {
+            let [x, y, code, later, again, abs] = name;
+            format!(
+                "# 1 \"/p/src/x.c\"\n# 1 \"<command line>\" 1\n# 1 \"/p/src/x.c\" 2\n\
+                 # 1 \"/p/src/../inc/x.h\" 1\n#define WHERE __FILE__\n\
+                 # 1 \"/p/src/./y.h\" 1\nstatic const char *y(void) {{ return {y}; }}\n\
+                 # 3 \"/p/src/../inc/x.h\" 2\nstatic int quiet(void) {{ return 1; }}\n\
+                 # 1 \"/usr/include/z.h\" 1 3\nconst char *z = {x};\n\
+                 # 4 \"/p/src/../inc/x.h\" 2\n# 2 \"/p/src/x.c\" 2\n\n\
+                 const char *c = {x}, *path = \"src/x.c\";\n\
+                 # 12 \"parser.y\"\nvoid f(void) {{ say({later} \":\", {later}); }}\n\
+                 # 1 \"/p/src/code.c\" 1\nint n = sizeof({code});\n\
+                 # 14 \"parser.y\" 2\nconst char *d = {again};\n\
+                 # 1 \"/home/other/a.y\"\nconst char *e = {abs};\n"
+            )
+        };
+        let marked = format!("#define __FILE__ {FILE_MARK}\n{}", text([FILE_MARK; 6]));
+        let printed = text([
+            "\"src/x.c\"",
+            "\"src/./y.h\"",
+            "\"/p/src/code.c\"",
+            "\"parser.y\"",
+            "\"parser.y\"",
+            "\"/home/other/a.y\"",
+        ]);
+        let is = |names: &[&str], full_path| FileName {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            full_path,
+        };
         assert_eq!(
-            headers_naming_themselves(printed, "/p"),
-            [("/p/src/./y.h".to_string(), "src/y.h".to_string())].into()
+            file_names(&printed, Some(&marked), "/p", "/p/src/x.c"),
+            Some(
+                [
+                    (
+                        "/p/src/x.c".to_string(),
+                        is(&["src/x.c", "parser.y", "/home/other/a.y"], false)
+                    ),
+                    ("/p/src/./y.h".to_string(), is(&["src/./y.h"], false)),
+                    // Never the path itself.
+                    ("/p/src/code.c".to_string(), is(&[], true)),
+                ]
+                .into()
+            )
+        );
+        // Read without the mark: the same, but for the second name on a line.
+        let read = file_names(&printed, None, "/p", "/p/src/x.c").expect("read");
+        assert_eq!(read["/p/src/code.c"], is(&[], true));
+        assert!(read["/p/src/x.c"].names.contains("parser.y"));
+        // Another text says nothing.
+        assert_eq!(
+            file_names(&printed, Some("int other;\n"), "/p", "/p/src/x.c"),
+            None
         );
     }
 

@@ -173,9 +173,13 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
         built.expect("compiled").file_names
     };
     let plan = planned(root);
+    let big = harness_core::in_build::FileName {
+        names: ["src/big.c".to_string()].into(),
+        full_path: false,
+    };
     assert_eq!(
         named(&plan, "u-big"),
-        [("src/big.c".to_string(), Some("src/big.c".to_string()))].into()
+        [("src/big.c".to_string(), big.clone())].into()
     );
 
     // Cut: the units folder holds only what this test wrote for `u-big`.
@@ -188,7 +192,7 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
     let plan = planned(root);
     assert_eq!(plan.units[0].cut_from, "src/big.c", "{plan:?}");
     let of_part: Vec<_> = named(&plan, "u-big-2").into_values().collect();
-    assert_eq!(of_part, [Some("src/big.c".to_string())]);
+    assert_eq!(of_part, [big]);
     assert!(named(&plan, "u-big-1").is_empty());
     let parts = places(root, &plan);
     assert_eq!(parts.len(), 3, "{:?}", parts.keys());

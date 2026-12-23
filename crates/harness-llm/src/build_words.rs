@@ -106,38 +106,66 @@ pub(crate) fn outside_words(built: &InBuild) -> String {
             ));
         }
         let more = built.outside.len() - shown.len();
-        if more > 0 {
-            out.push_str(&format!("{more} more are not shown.\n"));
-        }
-        out.push_str("A macro not listed here is one whose value could not be told.\n");
+        out.push_str(&match more {
+            0 => "A macro not listed here is one whose value could not be told.\n".to_string(),
+            _ => format!(
+                "{more} more have a value too, and are left out of this list. Any other macro not \
+                 listed here is one whose value could not be told.\n"
+            ),
+        });
     }
     out.push_str(&file_name_words(built, true));
     out
 }
 
 /// What `__FILE__` is in the piece's C as the judge builds it, for the Rust's
-/// question (`rust`) or the test program's. Empty where the piece does not
-/// use it.
+/// question (`rust`) or the test program's: what was read from the build
+/// ([`FileName`]), and never a path of this computer's. Empty where the piece
+/// does not use it.
 pub(crate) fn file_name_words(built: &InBuild, rust: bool) -> String {
     let mut out = String::new();
-    for (file, name) in &built.file_names {
+    for (file, is) in &built.file_names {
         let file = crate::printable(file, FLAG_MAX);
-        out.push_str(&match (name, rust) {
-            (Some(name), _) => format!(
-                "__FILE__ in {file} stands for \"{}\" in every build of the judge's, on every \
-                 computer.\n",
-                crate::printable(name, FLAG_MAX)
+        let names: Vec<String> = (is.names.iter())
+            .map(|name| format!("\"{}\"", crate::printable(name, FLAG_MAX)))
+            .collect();
+        let names = names.join(", ");
+        let known = !is.full_path && !is.names.is_empty();
+        out.push_str(&match (is.names.len(), is.full_path) {
+            (0, true) => format!(
+                "__FILE__ in {file} stands for the full path the judge hands the compiler, another \
+                 on every machine: this request leaves it out."
             ),
-            (None, true) => format!(
-                "__FILE__ in {file} stands for the full path the judge hands the compiler, on the \
-                 machine it runs on: this request leaves it out, and another build has another. \
-                 Where the C prints it, write \"{file}\", and say so in your notes.\n"
+            (0, false) => format!(
+                "__FILE__ is used in {file}, and what it stands for as the judge compiles the C \
+                 here could not be read: it may be the full path of the file on this machine."
             ),
-            (None, false) => format!(
-                "__FILE__ in {file} stands for the full path of the file on the machine the judge \
-                 runs on, another in every build: no Rust can print it. Leave out every call that \
-                 makes the unit print a message holding __FILE__, and say so in the notes.\n"
+            (1, false) => {
+                format!("__FILE__ in {file} stands for {names} as the judge compiles the C here.")
+            }
+            (_, false) => format!(
+                "__FILE__ in {file} is not one name as the judge compiles the C here: it stands \
+                 for {names}, in one place or another. A #line gives the name of the code after \
+                 it; a header has the name it was included by."
             ),
+            (_, true) => format!(
+                "__FILE__ in {file} is not one name as the judge compiles the C here: in one place \
+                 or another it stands for {names} (what a #line above the place says), and \
+                 elsewhere for the full path the judge hands the compiler, another on every \
+                 machine, which this request leaves out."
+            ),
+        });
+        out.push_str(&match (known, rust) {
+            (true, _) => "\n".to_string(),
+            (false, true) => format!(
+                " Where the C prints such a path, write \"{file}\", and say so in your notes.\n"
+            ),
+            (false, false) => {
+                " No Rust can print such a path. Leave out every call that makes the \
+                               unit print a message holding __FILE__ there, and say so in the \
+                               notes.\n"
+                    .to_string()
+            }
         });
     }
     out
@@ -467,5 +495,52 @@ mod tests {
         assert_eq!(os_words("linux"), "Linux");
         assert_eq!(os_words("freebsd"), "FreeBSD");
         assert_eq!(os_words("plan9"), "plan9");
+    }
+
+    /// Only what is so is said of the macros left out, and of `__FILE__` only
+    /// what was read.
+    #[test]
+    fn what_is_not_shown_and_what_was_not_read_are_said_as_they_are() {
+        let mut built = InBuild::default();
+        for n in 0..SHOWN_OUTSIDE {
+            built.outside.insert(format!("SIZE_{n:02}"), "1".into());
+        }
+        let unknown = "A macro not listed here is one whose value could not be told.\n";
+        assert!(outside_words(&built).ends_with(unknown));
+        built.outside.insert("SIZE_99".into(), "1".into());
+        let says = outside_words(&built);
+        assert!(!says.contains(unknown), "{says}");
+        assert!(
+            says.ends_with(
+                "1 more have a value too, and are left out of this list. Any other macro not \
+                 listed here is one whose value could not be told.\n"
+            ),
+            "{says}"
+        );
+
+        let named = |names: &[&str], full_path| {
+            let names = names.iter().map(|n| n.to_string()).collect();
+            let is = harness_core::in_build::FileName { names, full_path };
+            let built = InBuild {
+                file_names: [("a.c".to_string(), is)].into(),
+                ..InBuild::default()
+            };
+            (
+                file_name_words(&built, true),
+                file_name_words(&built, false),
+            )
+        };
+        for (names, full_path, said) in [
+            (&[][..], false, "could not be read"),
+            (&[][..], true, "stands for the full path"),
+            (&["a.y"][..], true, "stands for \"a.y\" (what a #line"),
+        ] {
+            let (rust, test) = named(names, full_path);
+            assert!(rust.contains(said) && test.contains(said), "{rust}{test}");
+            assert!(rust.contains("write \"a.c\", and say so"), "{rust}");
+            assert!(test.contains("Leave out every call"), "{test}");
+        }
+        let (rust, test) = named(&["a.y", "b.y"], false);
+        assert!(rust.contains("\"a.y\", \"b.y\"") && rust == test, "{rust}");
     }
 }

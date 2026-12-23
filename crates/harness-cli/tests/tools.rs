@@ -552,22 +552,18 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
         let r = harness(&[cmd, "--target", target, "--tool", "t-a"]);
         assert_eq!(r.code, 0, "{cmd}: {}\n{}", r.stdout, r.stderr);
     }
-    let bin = tmp("older-cc-bin");
-    let cc = bin.join("cc");
-    std::fs::write(
-        &cc,
-        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in -fmacro-prefix-map=*)\n\
-         echo \"cc: error: unrecognized command line option '$a'\" >&2; exit 1;; esac; done\n\
-         exec /usr/bin/cc \"$@\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A `cc` found before the computer's: `script`, then the real one.
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let old = std::env::join_paths(
-        std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
-    )
-    .unwrap();
-    let asked = |path: &std::ffi::OsStr, model: &str| {
+    let stand_in = |tag: &str, script: &str| {
+        let bin = tmp(tag);
+        let cc = bin.join("cc");
+        std::fs::write(&cc, format!("#!/bin/sh\n{script}exec /usr/bin/cc \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let first = std::iter::once(bin.to_path_buf());
+        let path = std::env::join_paths(first.chain(std::env::split_paths(&path))).unwrap();
+        (bin, path)
+    };
+    let run = |path: &std::ffi::OsStr, model: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_harness"))
             .args(["gen-driver", "u-a", "--target", target, "--tool", "t-a"])
             .args(["--model", model])
@@ -578,7 +574,10 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
             )
             .output()
             .expect("spawn harness");
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let asked = |path: &std::ffi::OsStr, model: &str| {
+        let said = run(path, model);
         let traces = root.join("migration/tools/t-a/units/u-a/driver-traces");
         let requests = std::fs::read_dir(&traces).unwrap_or_else(|e| panic!("{e}: {said}"));
         let text = requests
@@ -588,13 +587,41 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
     };
     let new = asked(&path, "with-the-flag");
     assert!(
-        new.contains("__FILE__ in src/a/a.c stands for \\\"src/a/a.c\\\" in every build"),
+        new.contains("__FILE__ in src/a/a.c stands for \\\"src/a/a.c\\\" as the judge"),
         "{new}"
     );
+    let leave_out = "Leave out every call that makes the unit print a message holding __FILE__";
+    let (_bin, old) = stand_in(
+        "older-cc-bin",
+        "for a in \"$@\"; do case \"$a\" in -fmacro-prefix-map=*)\n\
+         echo \"cc: error: unrecognized command line option '$a'\" >&2; exit 1;; esac; done\n",
+    );
     let old = asked(&old, "without-the-flag");
+    assert!(old.contains(leave_out), "{old}");
+
+    // One that takes the flag and does nothing with it: the full path is in
+    // the build, so that is what is said, and never which one.
+    let (_bin, deaf) = stand_in(
+        "deaf-cc-bin",
+        "n=$#; i=0; while [ $i -lt $n ]; do a=$1; shift; i=$((i+1))\n\
+         case \"$a\" in -fmacro-prefix-map=*) ;; *) set -- \"$@\" \"$a\";; esac; done\n",
+    );
+    let deaf = asked(&deaf, "deaf-to-the-flag");
+    assert!(deaf.contains(leave_out), "{deaf}");
+    assert!(!deaf.contains("stands for \\\"src/a/a.c"), "{deaf}");
+    let here = root.canonicalize().unwrap();
+    assert!(!deaf.contains(here.to_str().unwrap()), "{deaf}");
+
+    // One that fails with and without the flag has said nothing of it.
+    let (_bin, broken) = stand_in(
+        "broken-cc-bin",
+        "case \"$*\" in *\" -E -x c /dev/null\") echo 'cc: no licence today' >&2; exit 1;; esac\n\
+         case \"$*\" in \"-E -x c /dev/null\") echo 'cc: no licence today' >&2; exit 1;; esac\n",
+    );
+    let said = run(&broken, "broken");
     assert!(
-        old.contains("Leave out every call that makes the unit print a message holding __FILE__"),
-        "{old}"
+        said.contains("the C compiler does not work here") && said.contains("no licence today"),
+        "{said}"
     );
 }
 

@@ -24,9 +24,9 @@
 //! full path only.
 
 use crate::exec::{ChildEnd, Runner};
-use crate::{path_str, Base, FileArgs, Layout};
+use crate::{path_str, Base, ConfigFlag, FileArgs, Layout};
 use harness_core::error::Error;
-use harness_core::sources::{include_names, includes_by_macro};
+use harness_core::sources::{include_names, includes_by_macro, names_in};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -117,9 +117,11 @@ impl Base {
     }
 
     /// Whether a C file of the program, or a project file it can reach,
-    /// includes a file by `__FILE__`: `#include __FILE__`, or by a macro one
-    /// of them defines as it. Read from the text, every branch of every `#if`; an include is looked
-    /// up in every folder any file of the program searches.
+    /// includes a file by `__FILE__` or `__BASE_FILE__`: by the name itself,
+    /// or by a macro one of them or the configuration defines with it, through
+    /// as many macros as there are. Read from the text, every branch of every
+    /// `#if`; an include is looked up in every folder any file of the program
+    /// searches.
     fn includes_itself(&self) -> bool {
         let mut folders: BTreeSet<PathBuf> = self.include_flag_folders().into_iter().collect();
         let mut waiting: Vec<PathBuf> = self.forced_includes();
@@ -146,7 +148,17 @@ impl Base {
         }
         let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
         let mut included: BTreeSet<String> = BTreeSet::new();
-        let mut stands_for_it: BTreeSet<String> = BTreeSet::from(["__FILE__".to_string()]);
+        let mut macros: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for flag in &self.flags {
+            if let ConfigFlag::Plain(flag) = flag {
+                let define = flag.strip_prefix("-D").and_then(|d| d.split_once('='));
+                if let Some((name, value)) = define {
+                    let name = name.split('(').next().unwrap_or(name).to_string();
+                    let names = names_in(value.as_bytes());
+                    macros.entry(name).or_default().extend(names);
+                }
+            }
+        }
         while let Some(path) = waiting.pop() {
             let Ok(path) = path.canonicalize() else {
                 continue;
@@ -160,7 +172,9 @@ impl Base {
             };
             let (by_macro, defined) = includes_by_macro(&text);
             included.extend(by_macro);
-            stands_for_it.extend(defined);
+            for (name, names) in defined {
+                macros.entry(name).or_default().extend(names);
+            }
             for (name, _) in include_names(&text) {
                 let own = path.parent().map(Path::to_path_buf);
                 waiting.extend(
@@ -170,12 +184,23 @@ impl Base {
                 );
             }
         }
-        !included.is_disjoint(&stands_for_it)
+        // From the included names through what each macro is written with.
+        let mut waiting: Vec<String> = included.into_iter().collect();
+        while let Some(name) = waiting.pop() {
+            if name == "__FILE__" || name == "__BASE_FILE__" {
+                return true;
+            }
+            // Each macro once: a second time it is gone.
+            waiting.extend(macros.remove(&name).into_iter().flatten());
+        }
+        false
     }
 }
 
 /// Whether the compiler `runner` finds takes the flag, asked once for each
-/// `PATH`: a process meets one compiler a `PATH`.
+/// `PATH`: a process meets one compiler a `PATH`. One that refuses the same
+/// line without the flag too says nothing of it: an `Err` with its words, and
+/// the next build asks again.
 fn takes_flag(runner: &Runner) -> Result<bool, Error> {
     static ASKED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
     let path = crate::exec::child_path(std::env::var_os("PATH"), &runner.root)
@@ -184,21 +209,26 @@ fn takes_flag(runner: &Runner) -> Result<bool, Error> {
     if let Some(takes) = asked.get(&path) {
         return Ok(*takes);
     }
-    let argv = [
-        "cc",
-        "-fmacro-prefix-map=/ruharness/=",
-        "-E",
-        "-x",
-        "c",
-        "/dev/null",
-    ];
-    let ran = runner.tool_run(&argv.map(str::to_string))?;
+    let line = |flag: Option<&str>| -> Vec<String> {
+        (["cc"].into_iter().chain(flag))
+            .chain(["-E", "-x", "c", "/dev/null"])
+            .map(str::to_string)
+            .collect()
+    };
+    let ran = runner.tool_run(&line(Some("-fmacro-prefix-map=/ruharness/=")))?;
     let takes = match ran.end {
-        ChildEnd::Exited(status) => status.success(),
+        ChildEnd::Exited(status) if status.success() => true,
         // It says nothing of the flag, and a build without it is another
         // program: better none.
         ChildEnd::TimedOut => return Err(Error::Invariant(runner.tool_timed_out("cc"))),
-        ChildEnd::OutputOverflow => false,
+        ChildEnd::Exited(_) | ChildEnd::OutputOverflow => match runner.tool_outcome(&line(None))? {
+            Ok(_) => false,
+            Err(words) => {
+                return Err(Error::Invariant(format!(
+                    "the C compiler does not work here, asked to preprocess an empty file: {words}"
+                )))
+            }
+        },
     };
     asked.insert(path, takes);
     Ok(takes)

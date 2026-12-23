@@ -979,35 +979,34 @@ pub fn include_names(src: &[u8]) -> Vec<(String, bool)> {
     names.into_iter().collect()
 }
 
-/// The macros `src` includes a file by (`#include CONFIG`, `#include
-/// __FILE__`), and the macros it defines as `__FILE__` and no more, in any
-/// `#if` branch.
-pub fn includes_by_macro(src: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let word = |text: &[u8]| -> String {
-        let text = trim_start(text);
-        let end = text
-            .iter()
-            .position(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
-            .unwrap_or(text.len());
-        String::from_utf8_lossy(&text[..end]).into_owned()
-    };
-    let (mut included, mut defined) = (BTreeSet::new(), BTreeSet::new());
+/// The names `src` includes a file by (`#include CONFIG`, `#include
+/// __FILE__`), and every macro it defines, each with the names in its text;
+/// in any `#if` branch.
+pub fn includes_by_macro(src: &[u8]) -> (BTreeSet<String>, Vec<(String, BTreeSet<String>)>) {
+    let (mut included, mut defined) = (BTreeSet::new(), Vec::new());
     for line in strip_comments(&splice(src)).split(|&b| b == b'\n') {
-        if let Some(rest) = include_head(line) {
-            included.insert(word(rest));
+        if let Some(rest) = include_head(line).map(trim_start) {
+            if !rest.starts_with(b"\"") && !rest.starts_with(b"<") {
+                included.extend(names_in(rest));
+            }
         } else if let Some(rest) = trim_start(line).strip_prefix(b"#") {
-            let Some(rest) = trim_start(rest).strip_prefix(b"define") else {
-                continue;
-            };
-            let name = word(rest);
-            let value = &trim_start(rest)[name.len()..];
-            if value.trim_ascii() == b"__FILE__" {
-                defined.insert(name);
+            if let Some(rest) = trim_start(rest).strip_prefix(b"define") {
+                let mut names = names_in(rest).into_iter();
+                if let Some(name) = names.next() {
+                    defined.push((name, names.collect()));
+                }
             }
         }
     }
-    included.remove("");
     (included, defined)
+}
+
+/// The names in a line of C, in order.
+pub fn names_in(line: &[u8]) -> Vec<String> {
+    line.split(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+        .filter(|w| w.first().is_some_and(|b| !b.is_ascii_digit()))
+        .map(|w| String::from_utf8_lossy(w).into_owned())
+        .collect()
 }
 
 /// The name an include line writes, and whether it is quoted; `None` for
