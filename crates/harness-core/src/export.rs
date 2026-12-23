@@ -341,8 +341,9 @@ pub struct ReadmePiece {
 pub struct ReadmeRealInputs {
     /// Every run agreed: the row gets its tick.
     pub agree: bool,
-    /// The result in a few words: `458 runs: 229 files in 2 forms, all
-    /// agree`, `3 of 458 runs differ (229 files in 2 forms)`.
+    /// The result in a few words: `458 runs: 229 files, 3 of them the
+    /// judge's own samples, in 2 forms, all agree`, `3 of 458 runs differ (229
+    /// files, …)`.
     pub result: String,
 }
 
@@ -354,8 +355,8 @@ pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInp
     let c = &report.counts;
     let runs = plural(c.runs, "run", "runs");
     let of = format!(
-        "{} in {}",
-        plural(c.inputs_run as u64, "file", "files"),
+        "{}, in {}",
+        crate::inputs_check::files_words(c),
         plural(report.shapes.len() as u64, "form", "forms")
     );
     let not_compared = match c.skipped_total() {
@@ -1224,7 +1225,7 @@ On 2026-12-13 UTC.\n\
 |---|---|---|\n\
 | ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
 | ✓ | The whole program against the C program | same output on 3 samples and 2 scenarios |\n\
-| ✓ | The whole program on many real inputs | 12 runs: 6 files in 2 forms, all agree |\n\
+| ✓ | The whole program on many real inputs | 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree |\n\
 \n\
 ## How far the checks reach\n\
 \n\
@@ -1240,7 +1241,7 @@ All of this is counted from the tool's own records, as they were when this file 
 \n\
 A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.\n\
 \n\
-**The real inputs.** 12 runs: 6 files in 2 forms of the command. 4 runs ended with the same error on both sides (an exit code other than 0): such a run compares an error message, not the program's work.\n\
+**The real inputs.** 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms of the command. 4 runs ended with the same error on both sides (an exit code other than 0): such a run compares an error message, not the program's work. The pieces' Rust is the same as when this check ran; the C or the scenarios may have changed since.\n\
 \n\
 | Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |\n\
 |---|---|---|---|\n\
@@ -1249,7 +1250,7 @@ A way of calling the program that is neither listed here nor among the forms bel
 \n\
 **How much of the C the scenarios run.** Together they ran 2 of the 3 functions in the program's C that the tool could watch. Functions that this build leaves out may be among them: the record does not tell. 1 could not be watched, so whether a scenario runs it is not known.\n\
 \n\
-1 piece has no function that any scenario runs. As far as the records tell, only its own test program checked it (whether a run on a real input reaches one is not recorded): `pieces/caller_rs`.\n\
+1 piece has no function that any scenario runs. As far as the records tell, only its own test program checked it (whether one of the judge's three samples or a run on a real input reaches one is not recorded): `pieces/caller_rs`.\n\
 \n\
 **The program's start.** It has no test program of its own: only runs of the whole program checked it.\n\
 \n\
@@ -1296,7 +1297,7 @@ This is a translation of the original program, and its licence terms apply. The 
         // command names the tool; one behind a link is not sent to it.
         f.checked_elsewhere = 3;
         f.tool = Some("t-cli".into());
-        let said = "12 runs: 6 files in 2 forms, all agree |\n\nOf the 3 pieces, the program's start counted, 3 were \
+        let said = "12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree |\n\nOf the 3 pieces, the program's start counted, 3 were \
                     last checked elsewhere, not in the project's folder on the computer this was \
                     written on: `harness verify --made-elsewhere --tool t-cli`, in that folder, \
                     checks them there.\n\n## How far";
@@ -1562,8 +1563,8 @@ This is a translation of the original program, and its licence terms apply. The 
         let text = readme_text(&f);
         assert!(
             text.contains(
-                "|   | The whole program on many real inputs | 3 of 12 runs differ (6 files in 2 \
-                 forms) |\n"
+                "|   | The whole program on many real inputs | 3 of 12 runs differ (6 files, 3 of \
+                 them the judge's own samples, in 2 forms) |\n"
             ),
             "{text}"
         );
@@ -1592,7 +1593,7 @@ This is a translation of the original program, and its licence terms apply. The 
         let agrees = |words: &str| (true, words.to_string());
         assert_eq!(
             row(&report),
-            agrees("229 runs: 229 files in 1 form, all agree")
+            agrees("229 runs: 229 files, 3 of them the judge's own samples, in 1 form, all agree")
         );
         // Several forms, thousands of runs.
         let mut many = report.clone();
@@ -1601,14 +1602,16 @@ This is a translation of the original program, and its licence terms apply. The 
         (many.counts.runs, many.counts.identical) = (5784, 5784);
         assert_eq!(
             row(&many),
-            agrees("5,784 runs: 723 files in 8 forms, all agree")
+            agrees(
+                "5,784 runs: 723 files, 3 of them the judge's own samples, in 8 forms, all agree"
+            )
         );
         // Some were not compared: never "all".
         many.counts.identical = 5780;
         many.counts.skipped.insert("c-timed-out".into(), 4);
         assert_eq!(
             row(&many),
-            agrees("5,784 runs: 723 files in 8 forms, 5,780 agree, 4 could not be compared")
+            agrees("5,784 runs: 723 files, 3 of them the judge's own samples, in 8 forms, 5,780 agree, 4 could not be compared")
         );
         many.counts.identical = 5778;
         many.counts.different = 2;
@@ -1616,7 +1619,7 @@ This is a translation of the original program, and its licence terms apply. The 
             row(&many),
             (
                 false,
-                "2 of 5,784 runs differ (723 files in 8 forms), 4 could not be compared"
+                "2 of 5,784 runs differ (723 files, 3 of them the judge's own samples, in 8 forms), 4 could not be compared"
                     .to_string()
             )
         );
@@ -1624,14 +1627,17 @@ This is a translation of the original program, and its licence terms apply. The 
         let mut one = report.clone();
         (one.counts.runs, one.counts.identical) = (1, 1);
         one.counts.inputs_run = 1;
-        assert_eq!(row(&one), agrees("1 run: 1 file in 1 form, it agrees"));
+        assert_eq!(
+            row(&one),
+            agrees("1 run: 1 file, one of the judge's own samples, in 1 form, it agrees")
+        );
         // Every input gave the same output: said in the row.
         report.shapes[0].one_result = Some(true);
         assert_eq!(
             row(&report),
             (
                 true,
-                "229 runs: 229 files in 1 form, all agree; every input gave the same output: \
+                "229 runs: 229 files, 3 of them the judge's own samples, in 1 form, all agree; every input gave the same output: \
                  this program does not seem to read its input, so these runs show one \
                  behaviour, not 229"
                     .to_string()
@@ -1643,7 +1649,8 @@ This is a translation of the original program, and its licence terms apply. The 
             row(&report),
             (
                 false,
-                "3 of 229 runs differ (229 files in 1 form)".to_string()
+                "3 of 229 runs differ (229 files, 3 of them the judge's own samples, in 1 form)"
+                    .to_string()
             )
         );
         report.counts.different = 1;
@@ -1651,7 +1658,8 @@ This is a translation of the original program, and its licence terms apply. The 
             row(&report),
             (
                 false,
-                "1 of 229 runs differs (229 files in 1 form)".to_string()
+                "1 of 229 runs differs (229 files, 3 of them the judge's own samples, in 1 form)"
+                    .to_string()
             )
         );
         report.counts.different = 0;

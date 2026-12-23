@@ -293,6 +293,8 @@ fn strength(ledger: &Ledger, unit: &Unit) -> Strength {
         places: m.sites,
         ruled_out: m.ruled_out.len() as u32,
         permille: record.policy.min_kill_permille,
+        extra: m.drawn_on.iter().map(|f| f.tried).sum(),
+        headers_left_out: m.headers_left_out.len() as u32,
     })
 }
 
@@ -431,7 +433,9 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use harness_core::config::DriverPolicy;
-    use harness_core::driver::{DriverValidationInputs, MutationStats, RuledOutBug};
+    use harness_core::driver::{
+        DriverValidationInputs, FunctionDrawn, HeaderLeftOut, MutationStats, RuledOutBug,
+    };
     use harness_core::verdict::Check;
 
     fn unit(more: &str) -> Unit {
@@ -475,7 +479,7 @@ mod tests {
                 .store(&ledger.driver_validation_path("u1"))
                 .expect("stored");
         };
-        // 24 tried: one gone for changing nothing, one ruled out by a
+        // 24 tried (and 7 in two functions after them): one gone for changing nothing, one ruled out by a
         // person, 22 counted and 20 caught.
         let ruled: RuledOutBug = serde_json::from_str(
             r#"{"file": "src/u.c", "line": 3, "function": "u", "operator": "+ to -", "original": "+",
@@ -489,6 +493,17 @@ mod tests {
             equivalent: 1,
             killed: 20,
             ruled_out: vec![ruled],
+            drawn_on: [3, 4]
+                .map(|tried| FunctionDrawn {
+                    function: "u".into(),
+                    tried,
+                    ..FunctionDrawn::default()
+                })
+                .into(),
+            headers_left_out: vec![HeaderLeftOut {
+                file: "src/u.h".into(),
+                why: "a copy does not compile".into(),
+            }],
             ..MutationStats::default()
         };
         store(true, Some(stats.clone()));
@@ -501,6 +516,8 @@ mod tests {
                 places: 300,
                 ruled_out: 1,
                 permille: 600,
+                extra: 7,
+                headers_left_out: 1,
             })
         );
         // A red one, one that holds no measure, one that counted nothing.

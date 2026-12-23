@@ -11,7 +11,7 @@
 
 use crate::attempts::Asked;
 use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
-use crate::inputs_check::{skipped_words, thousands, Report, Shape};
+use crate::inputs_check::{files_words, skipped_words, thousands, Report, Shape};
 use crate::runtime_view::shell_quote;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -146,6 +146,12 @@ pub struct Caught {
     pub ruled_out: u32,
     /// Of 1,000 counted ones, how many had to be caught.
     pub permille: u32,
+    /// Tried beside them in single functions, after the rest: in none of the
+    /// counts above.
+    pub extra: u32,
+    /// The headers with code of the piece's own in which none could be
+    /// planted: nothing above is of their code.
+    pub headers_left_out: u32,
 }
 
 /// Files of one kind, and the uses of `unsafe` in them.
@@ -241,9 +247,20 @@ pub enum Writer {
     NotRecorded,
 }
 
-/// `text` in a code span: no backtick and no control character in it.
+/// `text` in a code span, a backtick in it as it was typed: the span is then
+/// fenced by more of them than stand together in the text. No control
+/// character in it.
 fn code(text: &str) -> String {
-    format!("`{}`", crate::text::safe_line(text).replace('`', "'"))
+    let text = crate::text::safe_line(text);
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    // Markdown takes one space off each end of a span that has one at both.
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
 }
 
 /// `n` and its noun: "1 run", "5,784 runs".
@@ -465,9 +482,9 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     let c = &report.counts;
     let forms = count(report.shapes.len() as u64, "form", "forms");
     let mut text = format!(
-        "{TITLE} {}: {} in {forms} of the command.",
+        "{TITLE} {}: {}, in {forms} of the command.",
         count(c.runs, "run", "runs"),
-        count(c.inputs_run as u64, "file", "files"),
+        files_words(c),
     );
     if c.different > 0 {
         text.push_str(&format!(
@@ -512,6 +529,11 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
             )
         ));
     }
+    // What makes the report current is the Rust alone.
+    text.push_str(
+        " The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
+         changed since.",
+    );
     match by_form(name, report) {
         Some(table) => text.push_str(&format!("\n\n{table}")),
         None => {
@@ -616,10 +638,14 @@ fn functions(reach: &Reach) -> Option<String> {
         ));
         return Some(text);
     }
-    let also = if matches!(reach.real_inputs, RealInputs::Current(_)) {
-        " (whether a run on a real input reaches one is not recorded)"
+    // The map holds what the scenarios ran, and no other run.
+    let files_ran = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
+        || reach.start.real_inputs.is_some();
+    let also = if files_ran {
+        " (whether one of the judge's three samples or a run on a real input reaches one is not \
+         recorded)"
     } else {
-        ""
+        " (whether one of the judge's three samples reaches one is not recorded)"
     };
     if !never_run.is_empty() {
         let only = match never_run.len() {
@@ -666,7 +692,8 @@ fn start(start: &Start) -> Option<String> {
     });
     if let Some(said) = &start.real_inputs {
         text.push_str(&format!(
-            " When it was last checked, the whole program was run on real inputs too: {}.",
+            " When it was last checked, the whole program was run on real inputs too, the \
+             judge's three samples among them: {}.",
             crate::text::safe_line(said).trim_end_matches('.')
         ));
     }
@@ -739,6 +766,22 @@ fn test_programs(all: &[(String, Strength)]) -> Option<String> {
                 " {} more were missed and do not count: a person ruled that no test can see them.",
                 thousands(n)
             )),
+        }
+        let mut apart: Vec<String> = Vec::new();
+        if sum(|c| c.extra) > 0 {
+            apart.push(format!(
+                "{} made after the rest, in single functions",
+                count(sum(|c| c.extra), "more try", "more tries")
+            ));
+        }
+        if sum(|c| c.headers_left_out) > 0 {
+            apart.push(format!(
+                "the code in {}, where the tool could plant no mistake",
+                count(sum(|c| c.headers_left_out), "header", "headers")
+            ));
+        }
+        if !apart.is_empty() {
+            text.push_str(&format!(" Not in these numbers: {}.", apart.join("; ")));
         }
         // The smallest share caught first; the sort keeps the plan's order.
         let mut weakest: Vec<&(&String, &Caught)> = measured
@@ -969,6 +1012,11 @@ fn environment(reach: &Reach) -> Option<String> {
 /// The three widest facts in one line, for the end of `harness export`.
 pub fn one_line(reach: &Reach) -> String {
     let scenarios = match reach.scenarios.compared.len() as u64 {
+        _ if reach.scenarios.unreadable.is_some() => {
+            "the judge's 3 samples, and no scenario is counted because the file that describes \
+             them could not be read"
+                .to_string()
+        }
         0 => "the judge's 3 samples and no scenario".to_string(),
         n => format!(
             "the judge's 3 samples and {}",
@@ -986,13 +1034,26 @@ pub fn one_line(reach: &Reach) -> String {
         RealInputs::Current(r) if r.mixed_link.is_some() => {
             "not run on many real inputs: it did not link".to_string()
         }
-        RealInputs::Current(r) => format!(
-            "on real inputs {} of the command, {}, {} of them ending with the same error on both \
-             sides",
-            count(r.shapes.len() as u64, "form", "forms"),
-            count(r.counts.runs, "run", "runs"),
-            thousands(r.counts.identical_both_error)
-        ),
+        RealInputs::Current(r) => {
+            let c = &r.counts;
+            let mut said = format!(
+                "on real inputs {} ({}, in {} of the command), {} ending with the same error on \
+                 both sides",
+                count(c.runs, "run", "runs"),
+                files_words(c),
+                count(r.shapes.len() as u64, "form", "forms"),
+                thousands(c.identical_both_error)
+            );
+            for (n, what) in [
+                (c.different, "with different results"),
+                (c.skipped_total(), "skipped"),
+            ] {
+                if n > 0 {
+                    said.push_str(&format!(", {} {what}", thousands(n)));
+                }
+            }
+            said
+        }
     };
     format!("how far the checks reach: {scenarios}; {real}. The README says the rest")
 }
@@ -1017,7 +1078,7 @@ pub(crate) mod fixture {
     }
 
     /// `LEVEL=9 two --best <16 KiB of random bytes>`, its output to a file.
-    fn to_a_file() -> Scenario {
+    pub(crate) fn to_a_file() -> Scenario {
         Scenario {
             stdout: Stdout::File,
             env: [("LEVEL".to_string(), "9".to_string())].into(),
@@ -1092,6 +1153,7 @@ pub(crate) mod fixture {
                         places: 1040,
                         ruled_out: 0,
                         permille: 600,
+                        ..Caught::default()
                     }),
                 ),
                 ("pieces/callee_rs".into(), Strength::ByHand),
@@ -1115,7 +1177,7 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{reach, report, scenario};
+    use super::fixture::{reach, report, scenario, to_a_file};
     use super::*;
 
     /// The section of `r`, which holds `said`.
@@ -1278,9 +1340,11 @@ mod tests {
         r.real_inputs = RealInputs::Current(Box::new(old));
         says(
             &r,
-            "**The real inputs.** 12 runs: 6 files in 2 forms of the command. 4 runs ended with \
-             the same error on both sides (an exit code other than 0): such a run compares an \
-             error message, not the program's work. What the runs of each form came to is not \
+            "**The real inputs.** 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms \
+             of the command. 4 runs ended with the same error on both sides (an exit code other \
+             than 0): such a run compares an error message, not the program's work. The pieces' \
+             Rust is the same as when this check ran; the C or the scenarios may have changed \
+             since. What the runs of each form came to is not \
              recorded: an older version of the tool made the check. The forms (`FILE` is each \
              file in turn):\n\n\
              - `two -c FILE`\n\
@@ -1311,6 +1375,13 @@ mod tests {
         odd.shapes_left_out = 3;
         let mut r = reach();
         r.real_inputs = RealInputs::Current(Box::new(odd));
+        assert_eq!(
+            one_line(&r),
+            "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 12 \
+             runs (6 files, 3 of them the judge's own samples, in 2 forms of the command), 0 \
+             ending with the same error on both sides, 1 with different results, 2 skipped. The \
+             README says the rest"
+        );
         says(
             &r,
             "In 1 run the two programs gave different results. 2 skipped: the C program did not \
@@ -1321,8 +1392,56 @@ mod tests {
     }
 
     #[test]
+    fn a_check_of_the_judges_samples_alone_does_not_read_as_one_of_other_files() {
+        for (files, said) in [
+            (
+                3,
+                "3 files, all of them the judge's own samples, in 2 forms",
+            ),
+            (1, "1 file, one of the judge's own samples, in 2 forms"),
+            (4, "4 files, 3 of them the judge's own samples, in 2 forms"),
+        ] {
+            let mut few = report();
+            few.counts.inputs_run = files;
+            let mut r = reach();
+            r.real_inputs = RealInputs::Current(Box::new(few));
+            says(&r, said);
+        }
+    }
+
+    /// A command is shown as it was typed, a backtick in it too.
+    #[test]
+    fn a_command_with_a_backtick_or_a_bar_is_shown_as_typed() {
+        let mut r = reach();
+        let mut s = scenario("odd", &["-c", INPUT_ARG], Some(Sample::Text));
+        s.env = [("MARK".to_string(), "a`b|c".to_string())].into();
+        let mut r_ = report();
+        let counts = r_.shapes[0].counts;
+        r_.shapes = crate::inputs_check::shapes(&["-c".into()], std::slice::from_ref(&s)).0;
+        (r_.shapes[0].counts, r_.shapes[1].counts) = (counts, counts);
+        r_.counts.identical_both_error = 0;
+        r.real_inputs = RealInputs::Current(Box::new(r_));
+        r.scenarios.compared = vec![s];
+        says(&r, "\n- ``MARK='a`b|c' two -c sample_text.txt``\n");
+        says(&r, "\n| ``MARK='a`b\\|c' two -c FILE`` | 6 | 6 | 0 |\n");
+        assert_eq!(code("a``"), "``` a`` ```");
+        assert_eq!(code("plain"), "`plain`");
+    }
+
+    #[test]
     fn a_map_that_is_missing_or_in_part_says_no_more_than_it_holds() {
         let mut r = reach();
+        says(
+            &r,
+            "1 piece has no function that any scenario runs. As far as the records tell, only its \
+             own test program checked it (whether one of the judge's three samples or a run on a \
+             real input reaches one is not recorded): `pieces/caller_rs`.\n\n",
+        );
+        r.real_inputs = RealInputs::NotRun;
+        says(
+            &r,
+            "checked it (whether one of the judge's three samples reaches one is not recorded): ",
+        );
         r.functions = Functions::NotRecorded("the program's C changed since".into());
         says(
             &r,
@@ -1339,6 +1458,7 @@ mod tests {
             no_function: Vec::new(),
         };
         let text = section("two", &r);
+        assert!(!text.contains("As far as the records tell"), "{text}");
         assert!(
             text.contains(
                 "Of 1 scenario what ran is not recorded whole, so the first number may be too \
@@ -1414,7 +1534,8 @@ mod tests {
             &r,
             "**The program's start.** It has no test program of its own: only runs of the whole \
              program checked it. When it was last checked, the whole program was run on real \
-             inputs too: 7 runs (7 inputs, 1 way): they agree.\n\n",
+             inputs too, the judge's three samples among them: 7 runs (7 inputs, 1 way): they \
+             agree.\n\n",
         );
         r.start = Start {
             test_program: true,
@@ -1436,6 +1557,7 @@ mod tests {
             places: 100,
             ruled_out: 0,
             permille: 600,
+            ..Caught::default()
         })
     }
 
@@ -1463,6 +1585,37 @@ mod tests {
              `pieces/b` (18 of 24). No measure that counts today, so how strong the test program \
              is is not known: `pieces/f`. No place in the C to plant a mistake: `pieces/g`.\n\n",
         );
+        // What was tried beside those numbers, and what they say nothing of.
+        let apart = |extra, headers_left_out| {
+            let counted = Caught {
+                caught: 23,
+                counted: 24,
+                extra,
+                headers_left_out,
+                ..Caught::default()
+            };
+            let mut r = reach();
+            r.test_programs = vec![
+                ("pieces/a".into(), Strength::Measured(counted)),
+                ("pieces/b".into(), Strength::Measured(counted)),
+            ];
+            section("two", &r)
+        };
+        for (text, said) in [
+            (
+                apart(2, 1),
+                " Not in these numbers: 4 more tries made after the rest, in single functions; \
+                 the code in 2 headers, where the tool could plant no mistake. The weakest: ",
+            ),
+            (
+                apart(0, 1),
+                " Not in these numbers: the code in 2 headers, where the tool could plant no \
+                 mistake. The weakest: ",
+            ),
+            (apart(0, 0), "one could be planted). The weakest: "),
+        ] {
+            assert!(text.contains(said), "not in it: {said}\n---\n{text}");
+        }
         // Another share was asked of one piece, and a person ruled some out.
         r.test_programs = vec![
             ("pieces/a".into(), measured(24, 24)),
@@ -1475,6 +1628,7 @@ mod tests {
                     places: 12,
                     ruled_out: 2,
                     permille: 755,
+                    ..Caught::default()
                 }),
             ),
         ];
@@ -1610,13 +1764,212 @@ mod tests {
         );
     }
 
+    /// The whole section, of a program whose records hold as many of the cases
+    /// above as one program's can.
+    #[test]
+    fn the_whole_section_with_most_of_its_cases() {
+        use crate::inputs_check::WayCounts;
+        let mut marked = scenario("text", &["-c", INPUT_ARG], Some(Sample::Text));
+        marked.env = [("MARK".to_string(), "a`b".to_string())].into();
+        let gone = scenario("old", &["--old", INPUT_ARG], Some(Sample::Text));
+        let mut real = report();
+        let scenarios = [marked.clone(), to_a_file(), gone];
+        real.shapes = crate::inputs_check::shapes(&["-c".into()], &scenarios).0;
+        for (shape, (identical, identical_both_error, skipped, different)) in real
+            .shapes
+            .iter_mut()
+            .zip([(6, 0, 0, 0), (6, 0, 0, 0), (5, 4, 1, 0), (5, 0, 0, 1)])
+        {
+            shape.counts = Some(WayCounts {
+                runs: 6,
+                identical,
+                identical_both_error,
+                skipped,
+                different,
+            });
+        }
+        let c = &mut real.counts;
+        (c.runs, c.identical, c.identical_both_error, c.different) = (24, 22, 4, 1);
+        c.skipped.insert("c-timed-out".into(), 1);
+        let caught = |caught, tried, places, extra, headers_left_out| {
+            Strength::Measured(Caught {
+                caught,
+                counted: 24,
+                tried,
+                places,
+                permille: 600,
+                extra,
+                headers_left_out,
+                ..Caught::default()
+            })
+        };
+        let model = |name: &str, asked| Writer::Model {
+            name: name.into(),
+            asked,
+        };
+        let folder = |name: &str| format!("pieces/{name}");
+        let r = Reach {
+            scenarios: Scenarios {
+                compared: vec![marked],
+                not_compared: vec![(to_a_file(), "the C program gives two results".into())],
+                unreadable: None,
+            },
+            real_inputs: RealInputs::Current(Box::new(real)),
+            start: Start {
+                real_inputs: Some(
+                    "36 runs (9 inputs, 4 ways): the Rust program and the C program agree on \
+                     every one that could be compared (3 skipped: the C program did not finish in \
+                     10 s)"
+                        .into(),
+                ),
+                ..Start::default()
+            },
+            functions: Functions::Recorded {
+                ran: 5,
+                watched: 7,
+                unwatched: 2,
+                incomplete: 0,
+                never_run: vec![folder("a")],
+                not_known: vec![folder("b")],
+                no_function: vec![folder("tables")],
+            },
+            test_programs: vec![
+                (folder("a"), caught(18, 26, 100, 3, 1)),
+                (folder("b"), caught(24, 24, 50, 0, 0)),
+                (folder("c"), Strength::NotKnown),
+                (folder("d"), Strength::ByHand),
+                (folder("tables"), Strength::NothingToPlant),
+            ],
+            speed: Speed::DoesNotCount(vec![(2, NotCounted::InC(1))]),
+            writers: vec![
+                ("two".into(), model("model-one", Asked::Called)),
+                (folder("a"), model("model-one", Asked::HandedOver)),
+                (
+                    folder("b"),
+                    model("written-beforehand", Asked::WrittenBeforehand),
+                ),
+                (folder("c"), model("model-two", Asked::Replayed)),
+                (folder("d"), Writer::ByHand),
+                (folder("tables"), model("model-three", Asked::NotRecorded)),
+            ],
+            reads_environment: vec![folder("a")],
+            ..reach()
+        };
+        assert_eq!(
+            section("two", &r),
+            "\
+## How far the checks reach
+
+All of this is counted from the tool's own records, as they were when this file was written.
+
+**The runs of the whole program.** 1 scenario and the judge's three samples were run by the C \
+program and by this one, with the same result:
+
+- `two -c sample_text.txt`, about 30 000 bytes of repeated English text
+- `two -c sample_rand.bin`, 16 KiB of pseudo-random bytes
+- `two -c sample_empty`, an empty file
+- ``MARK='a`b' two -c sample_text.txt``
+
+Described, and not compared with the C:
+
+- `LEVEL=9 two --best sample_rand.bin` (output to a file): the C program gives two results; this \
+form of the command was run on real inputs, told of below
+
+A way of calling the program that is neither listed here nor among the forms below was not \
+compared in any run counted here.
+
+**The real inputs.** 24 runs: 6 files, 3 of them the judge's own samples, in 4 forms of the \
+command. In 1 run the two programs gave different results. 1 skipped: the C program did not \
+finish in 10 s. 4 runs ended with the same error on both sides (an exit code other than 0): such \
+a run compares an error message, not the program's work. The pieces' Rust is the same as when \
+this check ran; the C or the scenarios may have changed since.
+
+| Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |
+|---|---|---|---|
+| `two -c FILE` | 6 | 6 | 0 |
+| ``MARK='a`b' two -c FILE`` | 6 | 6 | 0 |
+| `LEVEL=9 two --best FILE` (output to a file) | 6 | 5 | 4 |
+| `two --old FILE` | 6 | 5 | 0 |
+
+**How much of the C the scenarios run.** Together they ran 5 of the 7 functions in the program's \
+C that the tool could watch. Functions that this build leaves out may be among them: the record \
+does not tell. 2 could not be watched, so whether a scenario runs them is not known.
+
+1 piece has no function that any scenario runs. As far as the records tell, only its own test \
+program checked it (whether one of the judge's three samples or a run on a real input reaches one \
+is not recorded): `pieces/a`.
+
+Of 1 piece no function was seen to run, and some could not be watched, so whether a scenario runs \
+one is not known: `pieces/b`.
+
+1 piece holds no function the tool could watch: `pieces/tables`.
+
+**The program's start.** It has no test program of its own: only runs of the whole program \
+checked it. When it was last checked, the whole program was run on real inputs too, the judge's \
+three samples among them: 36 runs (9 inputs, 4 ways): the Rust program and the C program agree on \
+every one that could be compared (3 skipped: the C program did not finish in 10 s).
+
+**The pieces' test programs.** To see whether a test program notices a mistake, the tool plants \
+mistakes in the piece's C and counts those it catches. A test program was taken when it caught at \
+least 60 of 100 of the mistakes that counted, or all but one where fewer than 10 counted, and at \
+least one in each function that other files call and in which two or more counted. Over the 2 \
+pieces measured, 42 of the 48 mistakes that counted were caught (50 were tried, of 150 places in \
+the C where one could be planted). Not in these numbers: 3 more tries made after the rest, in \
+single functions; the code in 1 header, where the tool could plant no mistake. Only one missed \
+any: `pieces/a` (18 of 24). No measure that counts today, so how strong the test program is is \
+not known: `pieces/c`. Written by a person and never measured: `pieces/d`. No place in the C to \
+plant a mistake: `pieces/tables`.
+
+**`unsafe` Rust.** How often the word stands in the code of this folder, comments and texts not \
+counted:
+
+- what the pieces do (`logic.rs`, 3 files): none; the tool takes no answer that has it there
+- what joins a piece to the others (`ffi.rs`, 3 files): 14
+- what the tool writes itself (4 files): 9
+
+**Speed.** It was measured beside the C, and the measure does not count for the program as it \
+stands: on 2 workloads, 1 piece was still in C, the program's start not counted.
+
+**Who wrote the Rust.** As the accepted answers are recorded, of the 6 pieces (the program's \
+start is one):
+
+- `model-one`: 1. The tool called it.
+- `model-one`: 1. Its answers were handed to the tool as files, so the name is the one given with \
+them: the tool did not call the model.
+- `written-beforehand`: 1. What it gave was written beforehand for the demonstration: no model \
+was asked.
+- `model-two`: 1. An answer kept from an earlier run was used again: how it was first asked is \
+not recorded.
+- `model-three`: 1. How it was asked is not recorded.
+- written or changed by a person: 1 (`pieces/d`)
+
+**The environment.** Allowed to read environment variables: `pieces/a`. The runs listed here set \
+`LEVEL`, `MARK` and no other variable of the program's own (a run is given only `PATH` and \
+`TMPDIR` beside).
+
+"
+        );
+    }
+
     #[test]
     fn the_one_line_gives_the_three_widest_facts() {
         assert_eq!(
             one_line(&reach()),
-            "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 2 \
-             forms of the command, 12 runs, 4 of them ending with the same error on both sides. \
-             The README says the rest"
+            "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 12 \
+             runs (6 files, 3 of them the judge's own samples, in 2 forms of the command), 4 \
+             ending with the same error on both sides. The README says the rest"
+        );
+        let mut r = reach();
+        r.scenarios = Scenarios {
+            unreadable: Some("line 3 is wrong".into()),
+            ..Scenarios::default()
+        };
+        r.real_inputs = RealInputs::NotRun;
+        assert_eq!(
+            one_line(&r),
+            "how far the checks reach: the judge's 3 samples, and no scenario is counted because \
+             the file that describes them could not be read; not run on many real inputs. The \
+             README says the rest"
         );
     }
 }

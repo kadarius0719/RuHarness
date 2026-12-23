@@ -748,6 +748,21 @@ fn count(n: u64, one: &str, many: &str) -> String {
     format!("{} {}", thousands(n), if n == 1 { one } else { many })
 }
 
+/// The files a check ran, the judge's own samples among them said to be so:
+/// `723 files, 3 of them the judge's own samples`. [`gather`] puts the samples
+/// first, so a check of fewer files than there are samples ran only those.
+pub fn files_words(counts: &Counts) -> String {
+    let all = counts.inputs_run;
+    let samples = Sample::ALL.len();
+    let files = count(all as u64, "file", "files");
+    match all {
+        0 => files,
+        1 => format!("{files}, one of the judge's own samples"),
+        _ if all <= samples => format!("{files}, all of them the judge's own samples"),
+        _ => format!("{files}, {samples} of them the judge's own samples"),
+    }
+}
+
 /// The skips in words: `3 skipped: the C program did not finish in 10 s`,
 /// several reasons each with its count; empty when none.
 pub fn skipped_words(counts: &Counts) -> String {

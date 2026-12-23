@@ -385,7 +385,8 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     );
     assert!(
         readme.contains(
-            "| ✓ | The whole program on many real inputs | 4 runs: 4 files in 1 form, all agree |\n"
+            "| ✓ | The whole program on many real inputs | 4 runs: 4 files, 3 of them the judge's \
+             own samples, in 1 form, all agree |\n"
         ),
         "{readme}"
     );
@@ -601,9 +602,9 @@ fn the_readme_says_how_far_the_checks_reach() {
     let done = written(run(&target, &to, Some("two")));
     assert_eq!(
         done.reaches,
-        "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 1 form \
-         of the command, 4 runs, 0 of them ending with the same error on both sides. The README \
-         says the rest"
+        "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 4 \
+         runs (4 files, 3 of them the judge's own samples, in 1 form of the command), 0 ending \
+         with the same error on both sides. The README says the rest"
     );
     assert_eq!(
         section(&done),
@@ -624,8 +625,10 @@ program and by this one, with the same result:
 A way of calling the program that is neither listed here nor among the forms below was not \
 compared in any run counted here.
 
-**The real inputs.** 4 runs: 4 files in 1 form of the command. None ended with the same error on \
-both sides. 5 files were left out by the check's limit on files.
+**The real inputs.** 4 runs: 4 files, 3 of them the judge's own samples, in 1 form of the \
+command. None ended with the same error on both sides. 5 files were left out by the check's limit \
+on files. The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
+changed since.
 
 | Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |
 |---|---|---|---|
@@ -636,8 +639,8 @@ C that the tool could watch. Functions that this build leaves out may be among t
 does not tell. Every piece that has functions of its own had at least one of them run.
 
 **The program's start.** It has no test program of its own: only runs of the whole program \
-checked it. When it was last checked, the whole program was run on real inputs too: 9 runs (9 \
-inputs, 1 way): the Rust program and the C program agree on every one.
+checked it. When it was last checked, the whole program was run on real inputs too, the judge's \
+three samples among them: 9 runs (9 inputs, 1 way): the Rust program and the C program agree on every one.
 
 **The pieces' test programs.** To see whether a test program notices a mistake, the tool plants \
 mistakes in the piece's C and counts those it catches. No record of that counts for any piece of \
