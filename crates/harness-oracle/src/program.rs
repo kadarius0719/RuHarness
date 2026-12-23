@@ -661,7 +661,7 @@ fn real_inputs(ctx: &RealInputs<'_>) -> Result<Check, Error> {
         ..Counts::default()
     };
     let mut kept: BTreeMap<usize, Difference> = BTreeMap::new();
-    let mut one = crate::inputs_check::OneResult::new(shapes.len(), gathered.inputs.len());
+    let mut ways = crate::inputs_check::Ways::new(shapes.len(), gathered.inputs.len());
     let runs = Runs {
         confined: &confined,
         c_bin: &c_bin,
@@ -670,10 +670,10 @@ fn real_inputs(ctx: &RealInputs<'_>) -> Result<Check, Error> {
         inputs: &gathered.inputs,
     };
     run_all(&runs, jobs, &mut Quiet, |i, outcome| {
-        tally(&mut counts, &mut kept, &mut one, i, outcome)
+        tally(&mut counts, &mut kept, &mut ways, i, outcome)
     })?;
     let mut shapes = shapes;
-    one.mark(&mut shapes);
+    ways.mark(&mut shapes);
     // Without the sandbox a run could have rewritten the C program.
     if harness_core::hash::file_hash(&c_bin)? != c_digest {
         return Ok(failed(crate::C_PROGRAM_CHANGED.into()));
@@ -768,6 +768,7 @@ mod tests {
                 from: vec![ic::WHOLE_PROGRAM_FROM.into()],
                 env: Default::default(),
                 one_result: None,
+                counts: None,
             }],
             shapes_left_out: 0,
             counts: Counts {

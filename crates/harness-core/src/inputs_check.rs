@@ -292,6 +292,26 @@ pub struct Shape {
     /// read: an older report says nothing here until the check runs again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub one_result: Option<bool>,
+    /// What this way's own runs came to; the same counts over every way are
+    /// [`Counts`]. `None` in a report made before 2026-12-23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<WayCounts>,
+}
+
+/// What the runs of one way came to: `runs` is the sum of `identical`,
+/// `skipped` and `different`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WayCounts {
+    /// Its runs, one an input.
+    pub runs: u64,
+    /// Same result on both programs.
+    pub identical: u64,
+    /// Of those, both ended with a non-zero exit.
+    pub identical_both_error: u64,
+    /// Not compared, whatever the reason.
+    pub skipped: u64,
+    /// Different results.
+    pub different: u64,
 }
 
 impl Shape {
@@ -362,6 +382,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
         env: BTreeMap::new(),
         from: vec![WHOLE_PROGRAM_FROM.to_string()],
         one_result: None,
+        counts: None,
     };
     out.push(first);
     for s in scenarios
@@ -390,6 +411,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             env: s.env.clone(),
             from: vec![from],
             one_result: None,
+            counts: None,
         });
     }
     (out, left_out)
@@ -986,6 +1008,7 @@ mod tests {
                     from: vec![],
                     env: Default::default(),
                     one_result: *o,
+                    counts: None,
                 })
                 .collect(),
             shapes_left_out: 0,
@@ -1417,6 +1440,7 @@ mod tests {
                 from: vec![],
                 env: Default::default(),
                 one_result: None,
+                counts: None,
             })
             .collect();
         assert_eq!(
@@ -1482,6 +1506,7 @@ mod tests {
             from: vec![],
             env: Default::default(),
             one_result: None,
+            counts: None,
         }];
         let finished = "inputs check: 20 runs (10 inputs, 1 way): the Rust program and the C \
                         program agree on every one";

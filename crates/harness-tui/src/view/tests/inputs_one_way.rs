@@ -58,6 +58,7 @@ fn two_ways(tag: &str) -> App {
             from: vec!["compress/zlib".into()],
             env: Default::default(),
             one_result: None,
+            counts: None,
         });
         r.counts.runs = 1662;
         r.counts.identical = 1662;

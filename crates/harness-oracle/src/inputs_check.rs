@@ -439,11 +439,11 @@ fn check_inner(
         inputs: &gathered.inputs,
     };
     let mut kept: BTreeMap<usize, Difference> = BTreeMap::new();
-    let mut one = OneResult::new(report.shapes.len(), gathered.inputs.len());
+    let mut ways = Ways::new(report.shapes.len(), gathered.inputs.len());
     run_all(&runs, jobs, progress, |i, outcome| {
-        tally(&mut report.counts, &mut kept, &mut one, i, outcome)
+        tally(&mut report.counts, &mut kept, &mut ways, i, outcome)
     })?;
-    one.mark(&mut report.shapes);
+    ways.mark(&mut report.shapes);
     // Without the sandbox a run could have rewritten the C program; its
     // results would then mean nothing.
     if harness_core::hash::file_hash(&c_bin)? != c_digest {
@@ -511,21 +511,19 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     )
 }
 
-/// Count job `i`'s `outcome` in `counts`, and keep a difference in `kept`
-/// (the first [`ic::KEPT_DIFFERENCES`] by job number).
+/// Count job `i`'s `outcome` in `counts` and under its way in `ways`, and
+/// keep a difference in `kept` (the first [`ic::KEPT_DIFFERENCES`] by job
+/// number).
 pub(crate) fn tally(
     counts: &mut Counts,
     kept: &mut BTreeMap<usize, Difference>,
-    one: &mut OneResult,
+    ways: &mut Ways,
     i: usize,
     outcome: Outcome,
 ) {
+    ways.count(i, &outcome);
     match outcome {
-        Outcome::Identical {
-            both_error,
-            c_result,
-        } => {
-            one.see(i, c_result);
+        Outcome::Identical { both_error, .. } => {
             counts.identical += 1;
             if both_error {
                 counts.identical_both_error += 1;
@@ -534,8 +532,7 @@ pub(crate) fn tally(
         Outcome::Skipped(skip) => {
             *counts.skipped.entry(skip.token().to_string()).or_default() += 1;
         }
-        Outcome::Different(d, c_result) => {
-            one.see(i, c_result);
+        Outcome::Different(d, _) => {
             counts.different += 1;
             kept.insert(i, *d);
             if kept.len() > ic::KEPT_DIFFERENCES {
@@ -621,42 +618,76 @@ fn c_result(c: &ScenarioRun) -> u64 {
     h.finish()
 }
 
-/// Whether each way gave the C program one result on every input
-/// ([`ic::Shape::one_result`]): seen run by run, in any order.
-pub(crate) struct OneResult {
+/// What each way's runs came to ([`ic::Shape::counts`]), and whether every
+/// input gave the C program one result ([`ic::Shape::one_result`]): seen run
+/// by run, in any order.
+pub(crate) struct Ways {
     /// Inputs per way: job `i` is way `i / inputs`.
     inputs: usize,
-    /// Per way: the first result seen, whether all were the same, how many.
-    ways: Vec<(u64, bool, usize)>,
+    /// Every way.
+    ways: Vec<Way>,
 }
 
-impl OneResult {
+/// One way of [`Ways`].
+#[derive(Clone, Default)]
+struct Way {
+    /// The first result the C program gave, once a run was compared.
+    first: Option<u64>,
+    /// A later one was another.
+    another: bool,
+    /// Its runs.
+    counts: ic::WayCounts,
+}
+
+impl Ways {
     /// For `ways` ways of `inputs` inputs each.
-    pub(crate) fn new(ways: usize, inputs: usize) -> OneResult {
-        OneResult {
+    pub(crate) fn new(ways: usize, inputs: usize) -> Ways {
+        Ways {
             inputs: inputs.max(1),
-            ways: vec![(0, true, 0); ways],
+            ways: vec![Way::default(); ways],
         }
     }
 
-    /// Job `i`'s C run gave `result`.
-    fn see(&mut self, i: usize, result: u64) {
-        if let Some(way) = self.ways.get_mut(i / self.inputs) {
-            if way.2 == 0 {
-                way.0 = result;
-            } else if way.0 != result {
-                way.1 = false;
+    /// Job `i` came to `outcome`.
+    fn count(&mut self, i: usize, outcome: &Outcome) {
+        let Some(way) = self.ways.get_mut(i / self.inputs) else {
+            return;
+        };
+        way.counts.runs += 1;
+        let c_result = match outcome {
+            Outcome::Identical {
+                both_error,
+                c_result,
+            } => {
+                way.counts.identical += 1;
+                way.counts.identical_both_error += u64::from(*both_error);
+                *c_result
             }
-            way.2 += 1;
-        }
+            Outcome::Skipped(_) => {
+                way.counts.skipped += 1;
+                return;
+            }
+            Outcome::Different(_, c_result) => {
+                way.counts.different += 1;
+                *c_result
+            }
+        };
+        way.another |= *way.first.get_or_insert(c_result) != c_result;
     }
 
-    /// Each way's [`ic::Shape::one_result`]: true only when there was more
-    /// than one input, every one of them was compared (a skipped run says
-    /// nothing of what its input gives) and all gave the same.
+    /// Each way's [`ic::Shape::counts`] and [`ic::Shape::one_result`]: the
+    /// second true only when there was more than one input, every one of
+    /// them was compared (a skipped run says nothing of what its input
+    /// gives) and all gave the same.
     pub(crate) fn mark(&self, shapes: &mut [ic::Shape]) {
-        for (shape, (_, same, seen)) in shapes.iter_mut().zip(&self.ways) {
-            shape.one_result = Some(*same && *seen > 1 && *seen == self.inputs);
+        for (shape, way) in shapes.iter_mut().zip(&self.ways) {
+            shape.counts = Some(way.counts);
+            shape.one_result = Some(
+                !way.another
+                    && self.inputs > 1
+                    && way.counts.runs == self.inputs as u64
+                    && way.counts.skipped == 0,
+            );
         }
     }
 }
@@ -1005,31 +1036,62 @@ mod tests {
         // result on every input, the second two; of the third one input was
         // compared, of the fourth two, alike (the others skipped: nobody
         // knows what they give).
-        let mut one = OneResult::new(4, 3);
-        for (i, out) in [
-            (2, 7),
-            (0, 7),
-            (1, 7),
-            (3, 1),
-            (5, 2),
-            (4, 1),
-            (6, 9),
-            (9, 4),
-            (11, 4),
+        let same = |c_result| Outcome::Identical {
+            both_error: c_result == 1,
+            c_result,
+        };
+        let not = || Outcome::Skipped(Skip::CTimedOut);
+        let mut ways = Ways::new(4, 3);
+        for (i, outcome) in [
+            (2, same(7)),
+            (0, same(7)),
+            (1, same(7)),
+            (3, same(1)),
+            (5, same(2)),
+            (4, same(1)),
+            (6, same(9)),
+            (7, not()),
+            (8, not()),
+            (9, same(4)),
+            (10, not()),
+            (11, same(4)),
         ] {
-            one.see(i, out);
+            ways.count(i, &outcome);
         }
-        one.mark(&mut shapes);
+        ways.mark(&mut shapes);
         let marks: Vec<Option<bool>> = shapes.iter().map(|s| s.one_result).collect();
         assert_eq!(marks, [Some(true), Some(false), Some(false), Some(false)]);
+        // Each way's own counts.
+        let counts: Vec<[u64; 5]> = shapes
+            .iter()
+            .filter_map(|s| s.counts)
+            .map(|c| {
+                [
+                    c.runs,
+                    c.identical,
+                    c.identical_both_error,
+                    c.skipped,
+                    c.different,
+                ]
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                [3, 3, 0, 0, 0],
+                [3, 3, 2, 0, 0],
+                [3, 1, 0, 2, 0],
+                [3, 2, 0, 1, 0]
+            ]
+        );
         // Identical and different runs both count, by their C result.
         let mut counts = Counts::default();
         let mut kept = BTreeMap::new();
-        let mut one = OneResult::new(1, 2);
+        let mut ways = Ways::new(1, 2);
         tally(
             &mut counts,
             &mut kept,
-            &mut one,
+            &mut ways,
             0,
             Outcome::Identical {
                 both_error: false,
@@ -1039,7 +1101,7 @@ mod tests {
         tally(
             &mut counts,
             &mut kept,
-            &mut one,
+            &mut ways,
             1,
             Outcome::Different(
                 Box::new(Difference {
@@ -1052,8 +1114,12 @@ mod tests {
             ),
         );
         let mut shapes = ic::shapes(&[], &[]).0;
-        one.mark(&mut shapes);
+        ways.mark(&mut shapes);
         assert_eq!(shapes[0].one_result, Some(true));
+        assert_eq!(
+            shapes[0].counts.map(|c| (c.identical, c.different)),
+            Some((1, 1))
+        );
         assert_eq!((counts.identical, counts.different), (1, 1));
     }
 

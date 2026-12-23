@@ -54,6 +54,10 @@ fn a_faithful_program_agrees_on_every_run() {
     assert_eq!(report.counts.inputs_run, 6);
     assert_eq!(report.counts.runs, 6);
     assert_eq!(report.counts.identical, 6);
+    // The one way's own counts are the whole check's.
+    let way = report.shapes[0].counts.expect("counted by way");
+    assert_eq!((way.runs, way.identical), (6, 6));
+    assert_eq!((way.skipped, way.different), (0, 0));
     assert!(report.differences.is_empty() && report.named.is_none());
     assert_eq!(seen.last, Some((6, 6)));
     let pieces: Vec<(&str, &str)> = report
