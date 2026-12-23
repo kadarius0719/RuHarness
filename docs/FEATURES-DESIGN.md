@@ -506,8 +506,11 @@ harness features map [--target DIR] [--allow-unsandboxed] [--json]
   so they count toward no limit (review M6); at most 20 000 files and 256 MiB — past
   either, the map refuses and says so), and each file the facts record that has a watched
   function replaced by its probed version. The compile uses `-I` the mirror's `source_dir`
-  and `include_dirs`, `-fmacro-prefix-map=<mirror>=<canonical root>` (so `__FILE__` reads as
-  in the plain build, which compiles canonical paths), `-include <build>/fnprobe.h`,
+  and `include_dirs`, two `-fmacro-prefix-map` flags (since 2026-12-23, gate `q49`: the project's
+  root taken away, then the mirror's own folder named as the original's, given last; so
+  `__FILE__` reads as in the plain build, which is the path from the project's root, unless
+  `[oracle] full_file_paths` asks for full paths; `crates/harness-oracle/src/file_names.rs`),
+  `-include <build>/fnprobe.h`,
   `-ffp-contract=off` and `extra_link_args`; every tool child has `SOURCE_DATE_EPOCH=0`, so the
   plain and probed builds (and verify's all-C and mixed ones) print the same `__DATE__`,
   `__TIME__` and `__TIMESTAMP__` (review M5; not recorded in a verdict's evidence — a C unit
