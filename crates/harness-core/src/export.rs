@@ -709,12 +709,18 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             named.join(", ")
         ));
     }
-    text.push_str(if crate::reach::tells_of_a_difference(&facts.reach) {
-        "It is meant to be a faithful translation, and a check found it behaving differently from \
-         the C, in this Rust or in an earlier one: \"How far the checks reach\" tells of it."
-    } else {
-        "It is a faithful translation: it behaves like the C wherever it was compared."
-    });
+    // The first sentence claims nothing of what was compared, so it holds
+    // whatever the tool's records say.
+    text.push_str(
+        "It is meant as a faithful translation of the C. \"How far the checks reach\", above, \
+         says what was compared with the C and what was found.",
+    );
+    if crate::reach::tells_of_a_difference(&facts.reach) {
+        text.push_str(
+            " At least one check found it behaving differently from the C, in the Rust that is \
+             here or in an earlier one: that section tells of it.",
+        );
+    }
     text.push_str(
         " Inside, the pieces still call each other through C-shaped functions, and the code \
          reads like the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\n\
@@ -1282,7 +1288,7 @@ A way of calling the program that is neither listed here nor among the forms bel
 \n\
 The judge compares the C and the Rust from outside, so it cannot see this.\n\
 \n\
-It is a faithful translation: it behaves like the C wherever it was compared. Inside, the pieces still call each other through C-shaped functions, and the code reads like the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\
+It is meant as a faithful translation of the C. \"How far the checks reach\", above, says what was compared with the C and what was found. Inside, the pieces still call each other through C-shaped functions, and the code reads like the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\
 \n\
 ## Pieces\n\
 \n\
@@ -1375,7 +1381,7 @@ This is a translation of the original program, and its licence terms apply. The 
                  (`cmem::finish` at ffi.rs:1). The compiler cannot check that each release is \
                  right. The judge ran the test program under a memory checker with this Rust \
                  linked, which sees what that program does and no more.\n\
-                 \nIt is a faithful translation:"
+                 \nIt is meant as a faithful translation of the C. "
             ),
             "{text}"
         );
@@ -1412,7 +1418,7 @@ This is a translation of the original program, and its licence terms apply. The 
                  program catches mistakes is not known today: it was checked on other C.\n\n\
                  The judge compares the C and the Rust from outside. What a note describes was \
                  not checked unless the note says how.\n\n\
-                 It is a faithful translation:"
+                 It is meant as a faithful translation of the C. "
             )),
             "{text}"
         );
@@ -1442,7 +1448,7 @@ This is a translation of the original program, and its licence terms apply. The 
         assert!(
             readme_text(&f).contains(
                 "\n## Worth knowing\n\n- `pieces/callee_rs/`\n  - How well its test program catches \
-                 mistakes is not known today: it was checked on other C.\n\nIt is a faithful"
+                 mistakes is not known today: it was checked on other C.\n\nIt is meant as a faithful"
             ),
             "{}",
             readme_text(&f)
@@ -1488,7 +1494,7 @@ This is a translation of the original program, and its licence terms apply. The 
                 "\n## Worth knowing\n\n- `pieces/callee_rs/`\n  - The writer of this Rust said: \
                  `guessed 'V' is <b>2</b> [x](http://y)`\n  - The writer of its test program said \
                  of an earlier answer: `never calls close`\n\nWhat a writer said is its own word: \
-                 no check looked at it.\n\nIt is a faithful"
+                 no check looked at it.\n\nIt is meant as a faithful"
             ),
             "{said}"
         );
@@ -1530,17 +1536,19 @@ This is a translation of the original program, and its licence terms apply. The 
         let odd = readme_text(&odd);
         assert!(
             odd.contains(
-                "## Worth knowing\n\nIt is meant to be a faithful translation, and a check found it \
-                 behaving differently from the C, in this Rust or in an earlier one: \"How far the \
-                 checks reach\" tells of it. Inside, the pieces still call"
-            ) && !odd.contains("wherever it was compared"),
+                "## Worth knowing\n\nIt is meant as a faithful translation of the C. \"How far the \
+                 checks reach\", above, says what was compared with the C and what was found. At \
+                 least one check found it behaving differently from the C, in the Rust that is \
+                 here or in an earlier one: that section tells of it. Inside, the pieces still call"
+            ),
             "{odd}"
         );
         // Worth knowing holds only what the translation is and is not.
         assert!(
             text.contains(
-                "## Worth knowing\n\nIt is a faithful translation: it behaves like the C \
-                 wherever it was compared."
+                "## Worth knowing\n\nIt is meant as a faithful translation of the C. \"How far the \
+                 checks reach\", above, says what was compared with the C and what was found. \
+                 Inside, the pieces still call"
             ),
             "{text}"
         );

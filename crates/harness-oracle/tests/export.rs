@@ -255,7 +255,10 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     // Nothing worth knowing in these pieces: the section holds only what
     // the translation is and is not.
     assert!(
-        readme.contains("## Worth knowing\n\nIt is a faithful translation:"),
+        readme.contains(
+            "## Worth knowing\n\nIt is meant as a faithful translation of the C. \"How far the \
+             checks reach\", above, says what was compared with the C and what was found. Inside,"
+        ),
         "{readme}"
     );
     assert_eq!(done.worth_knowing, 0);
