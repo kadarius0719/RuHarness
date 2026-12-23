@@ -9,10 +9,11 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, written out. The critic's review (`docs/reviews/2026-12-23-…`): real, and told
-  too strongly. Say with it: eight forms of the command, 86 of 5,784 runs really decompress, most
-  options never compared; the session wrote the scenarios and inputs, not the person; `unsafe` used
-  2,130 times in code; no signal, no speed, no review by a person.
+- **zstd, 46 of 46**, written out. Compared more widely on 2026-12-23: 32 scenarios; 19,680 runs,
+  which are 820 files in 24 forms, about 700 of them really decompressing, testing or listing;
+  nothing differs. Say with it: the session wrote the scenarios and inputs, not the person; most
+  options never compared; `unsafe` used 2,130 times in code; no signal, no speed, no review by a
+  person. The critic's review: `docs/reviews/2026-12-23-…`.
 - **The trial runs the `q49` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
@@ -20,40 +21,37 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Next, in order
 
-1. **Make the zstd claim true, or smaller: compare what never was.** Scenarios and forms for the
-   start's options: `-h`, `-V -vv`, `-l`, `-o`, writing `file.zst` beside the input, `--rm`, `-f`,
-   `-r`, `-q`/`-v`, `--long`, `-T`, `--ultra`, `--fast`, `-D`, `--patch-from`, stdin, the names
-   `zstdcat` and `unzstd`, `ZSTD_CLEVEL`, `ZSTD_NBTHREADS`. Real decompression at size: compress all
-   723 inputs with the C at several levels, then compare `-d -c` and `-t`. zstd's own tests with the
-   Rust program as the zstd under test. The scenarios are the person's to own: the session drafts,
-   says the draft is its own, the person decides.
-2. **The tool says by itself how narrow its checks were,** in the written-out README and in
-   `status`: the forms of the command that ran; how many runs did real work and how many ended in
-   the same error on both sides; speed not measured; variables no run set; the count of `unsafe`;
-   and that only whole-program runs checked the piece with the program's start.
+1. **What is left of the zstd comparison** (`DECISIONS.md`, 2026-12-23, "The wider comparison"): the
+   person chooses among the 32 scenarios, all of them the session's drafts; a scenario learns to say
+   stdin, a second file, the program's name and a folder; zstd's own tests with the Rust program as
+   the zstd under test; the program is written out again once gate `q50` is in, not before (the
+   false remark would go into its README).
+2. **With a builder, gate `q50`:** the tool says by itself how far its checks reach, in the
+   written-out README and in `status` (forms of the command, runs that did real work against runs
+   with the same error on both sides, speed not measured, variables no run set, the count of
+   `unsafe`, the start checked by whole-program runs only); the false "does not seem to read its
+   input"; the fingerprint in `features save`'s refusal; the race in the tests' set-up; the
+   reviewer's three points on `__FILE__`. Until it is in, a gate failure with "already holds
+   migration results made elsewhere" is read against the entry of gate `q49`.
 3. **The gate:** the script's list still names six crates (`harness-scan` and `harness-detect` are
    run beside it by hand); the guide's check on the pushed commit.
 4. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
    keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
    once on a NEW project: the second is told `--adopt`, which would delete build folders.
-5. **The race in the tests' set-up** (same entry): `testing::adopt` always calls `record`; a test
-   that needs no luck. Until then: a gate failure with "already holds migration results made
-   elsewhere" is read against that entry, which says from which tests it fits.
-6. **Left of `__FILE__`** (same entry): `plan`'s line on a file cut this minute names no way back
-   (`cut.rs`); "if it is `__FILE__` that prints it" (`gen_driver.rs`); "so no Rust can print it"
-   (`judge.md`); gcc's order of two flags; files a test program leaves are not read.
-7. **Still open from zstd's writers:** C's three standard streams as values; `malloc` through a
+5. **Left of `__FILE__`:** which of two flags gcc takes; files a test program leaves are not looked
+   into.
+6. **Still open from zstd's writers:** C's three standard streams as values; `malloc` through a
    helper that zeroes; "logic may not release C memory" where C frees inside the creating call.
    Untested: `run`'s closing re-read; a kept answer beside an old-style request in `migrate`; Linux.
-8. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
-9. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
-10. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.
-11. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
-12. **Scale.** NOT measured since the map compiles files side by side: the 3,000-file probe
+7. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
+8. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
+9. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.
+10. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
+11. **Scale.** NOT measured since the map compiles files side by side: the 3,000-file probe
     (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
-13. **Structure**, left: `view/tests/` that remove folders by hand; typed messages for three lines
+12. **Structure**, left: `view/tests/` that remove folders by hand; typed messages for three lines
     the cockpit matches; advice chosen by an error's words (`view.rs`); a "to check" start cell.
-14. **Smaller:** `u-pool`'s locks never dropped; the cockpit's actions for missed bugs;
+13. **Smaller:** `u-pool`'s locks never dropped; the cockpit's actions for missed bugs;
     `u-benchzstd`'s answer refused when judged again; "made elsewhere" by what THIS computer made.
 
 ## Waiting on the person

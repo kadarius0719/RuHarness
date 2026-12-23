@@ -5,14 +5,15 @@ from a dated entry in [DECISIONS.md](../DECISIONS.md). Last updated 2026-12-23.
 
 **In one line.** RuHarness has moved three C programs to Rust whole: two small ones (cmark, cJSON)
 and, since the evening of 2026-12-22, a large one (zstd's command-line program, about 45,000
-lines), which was compared with its C on eight forms of its command and no more. Most of a fourth
-is done (lz4). No one outside this project has used it yet.
+lines). That one gave the same result as its C in 24 forms of its command, all of them chosen by
+the session that did the work; most of its options were never compared. Most of a fourth is done
+(lz4). No one outside this project has used it yet.
 
 ## Real programs
 
 | Program | Size | How far | What proves it | When |
 |---|---|---|---|---|
-| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 5,784 runs: 723 files, eight forms of the command, 86 of the runs really decompressing or testing a file | 2026-12-22 |
+| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 19,680 runs: 820 files, 24 forms of the command, about 700 of the runs really decompressing, testing or listing a file | 2026-12-22, compared more widely on 2026-12-23 |
 | **cmark** (Markdown) | 19 C files, about 7,000 lines | All 19 pieces in Rust on a working copy; 18 of 19 on its owner's own project | Builds with cargo alone; same output as the C on 21,606 runs over 831 real files; cmark's own tests pass | December 2026 |
 | **cJSON** (JSON library) | 1 file, 3,206 lines | 2 of 2 pieces | Builds with cargo alone; 107 of 107 of cJSON's own public tests | December 2026 |
 | **lz4** (compression) | 12 files, about 14,000 lines | 8 of 10 pieces | Each piece by its own test program, and the program as it stands on its command-line scenarios | November 2026 |
@@ -25,11 +26,11 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
 **What these numbers do not say.**
 
 - *zstd:* see the section below. In short: most of the program's options were never compared with
-  the C; its own tests and its speed were never run; no test sends it a signal; the Rust holds
-  much `unsafe` outside the pieces' logic, and no person has reviewed it; and at least ten pieces
-  rest on their own test programs alone. An independent critic was asked whether the result is
-  real: it is, and it had been told too strongly in places ([the
-  report](reviews/2026-12-23-critic-is-the-result-real.md)). This page has its numbers.
+  the C, and the session chose those that were; its own tests and its speed were never run; no
+  test sends it a signal; the Rust holds much `unsafe` outside the pieces' logic, and no person
+  has reviewed it; and at least ten pieces rest on their own test programs alone. An independent
+  critic was asked whether the result is real: it is, and it had been told too strongly in places
+  ([the report](reviews/2026-12-23-critic-is-the-result-real.md)). This page has its numbers.
 - *cmark:* the last piece (the program's start) is moved only on the working copy. A crate that
   other Rust code can use as a library is not made.
 - *cJSON:* the small program around the library takes no input, so its "real inputs" are one run
@@ -39,7 +40,7 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
   (the program's start, and one for which no test program could be made).
 - *liblzg, zopfli:* small, and never finished.
 
-## zstd, the first program over a hundred files (2026-12-19 to 2026-12-22)
+## zstd, the first program over a hundred files (2026-12-19 to 2026-12-23)
 
 zstd 1.6.0 (its development branch), downloaded for this run, on one Mac (Apple silicon). Nothing
 was written by hand: every test program and every piece's Rust came from a model (Opus) through
@@ -82,8 +83,13 @@ files, 70,651 lines with the helper modules the tool writes itself, and no C fil
 cargo alone. Its README says what was checked and names 13 pieces with something worth knowing,
 most of them because their Rust gives C's memory back itself. That README does not say everything
 this page does: not how few forms of the command were compared, not that speed was never measured,
-not the two variables no run set, not the lines the start's writer guessed, and not that the file
-handling reads a dictionary into memory where the C maps the file.
+not which variables the runs set, not the lines the start's writer guessed, and not that the file
+handling reads a dictionary into memory where the C maps the file. The program was last written
+out at 11:00 on 2026-12-23, before the wider comparison below, so its README still says 10
+scenarios and 5,784 runs. That was true then and is less than what is checked now. It is not
+written out again yet, because the tool would put a false sentence into it: that the program "does
+not seem to read its input" when it is run so that it writes a file. The tool looks only at what
+is printed.
 
 **How much of it is `unsafe`.** The keyword is used 2,130 times in the Rust's code (the critic's
 2,325 counts every mention, among them the lines that forbid it and comments). Each piece has two
@@ -174,25 +180,32 @@ accepted, first on copies and then on the real run.
   afternoon of 2026-12-21. 130 of them were then compared with what the C compiler says, and all
   agree; the last one copies nothing the C has. A piece asked for since then is checked when its
   Rust is built.
-- *The whole program, ten named ways.* Compress one generated text at levels 1, 5, 9, 13 and 19,
-  decompress four of the project's own compressed files (tiny ones), test one. The session that
-  ran the work wrote these ten on 2026-12-20, not the person, and they are narrow. On 2026-12-21,
-  after the last piece went in, the 34 others were checked again one by one on the program as it
-  stands, these ten ways included, and the last piece three times: all green. After the cut all 35
-  were checked again, then 37 when three of its parts were in Rust, then the 38 others when the
-  fourth was: all green, the last time at 00:17 on 2026-12-22. At the end of that day all 46 stood
-  green and current.
-- *The whole program on real files.* The all-C program and the finished Rust program ran on 723
-  files in 8 forms of the command: 5,784 runs, the same result on every one. The forms are `-c`,
-  `-c` at levels 1, 5, 9, 13 and 19, `-d -c` and `-t`, always writing to a pipe. (The same check
-  also agreed after 27 pieces, 29, 32, 33, 34 and 35, on fewer files at first, and after 38 and
-  39.) The files are three samples, 678 of the project's own files, and 42 the same session made:
-  38 compressed by the zstd already installed on this Mac (version 1.5.7, four levels), and four
-  larger ones (0.7, 3, 4 and 8.3 million bytes) put together from zstd's own source files. Most
-  are small: by the critic's count 449 of 676 project files are under 4 KB.
-- *What those runs did.* 4,338 of them compress. Of the 1,446 that decompress or test, 1,360 end
-  with the same error on both sides, because the file is not a compressed one. That leaves 86
-  runs, on 43 files, that really decompress or test something.
+- *The whole program, 32 named ways (scenarios).* Each is one command on one small input, or on
+  none. The session that did the work wrote them all; the person has not chosen any yet. The first
+  ten, of 2026-12-20: compress one generated text at levels 1, 5, 9, 13 and 19, decompress four of
+  the project's own compressed files (tiny ones), test one. The other 22 were added on 2026-12-23,
+  after the critic's review: help and version (`-h`, `-H`, `-V`, `-v -v -V`); writing a file
+  (`file.zst` beside the input, `--rm`, `-o`, and `-v -c`); settings (`--ultra -22`, `--fast=3`,
+  `--long`, `-T2`, `--no-check`, and one `--zstd=` with three values); an unknown option and a
+  file that is not there; `-l`, `-l -v`, and `-d` to a file; and the two variables the start reads
+  (`ZSTD_CLEVEL` as 19 and as `abc`, `ZSTD_NBTHREADS` as 2). On 2026-12-23 all 46 pieces were
+  checked again with these: 1,472 comparisons (46 times 32) of exit status, output, error output
+  and the files left, all the same. Before that, the ten were part of every re-check from
+  2026-12-21 on.
+- *The whole program on many files.* The all-C program and the finished Rust program ran on 820
+  files in 24 forms of the command: 19,680 runs, the same result on every one. The forms are the 8
+  of the first check (`-c`, `-c` at levels 1, 5, 9, 13 and 19, `-d -c`, `-t`) and the 16 of the
+  new scenarios that take a file. (The first check, on 723 files in 8 forms, was 5,784 runs; it
+  also agreed on the way, from 27 pieces on.) The files are three samples, 678 of the project's
+  own, and 139 the session made: four larger ones (0.7, 3, 4 and 8.3 million bytes) put together
+  from zstd's own source files, and 135 compressed by the zstd already installed on this Mac
+  (version 1.5.7). Of those, 97 were added on 2026-12-23, from files of 64 KB to 8.3 MB. Most of
+  the project's files are small: by the critic's count 449 of 676 are under 4 KB.
+- *What those runs did.* 19 of the forms compress: 15,580 runs. The other five (`-d -c`, `-t`,
+  `-d`, `-l`, `-l -v`) expect a compressed file: 4,100 runs. Over all, 3,395 runs ended with the
+  same error on both sides; the tool does not say in which forms. By the session's own reckoning,
+  not the tool's, about 140 of the files are compressed ones that can be read, so about 700 runs
+  really decompressed, tested or listed something, against 86 in the first check.
 
 **What it does not prove**
 
@@ -201,14 +214,17 @@ accepted, first on copies and then on the real run.
   arrives was never compared: Ctrl-C in the middle of work, for one.
 - **The program's start is the least checked piece.** It has about 2,800 lines and takes about 68
   long options and 29 short ones. It has no test program and no planted bugs: only the runs above
-  check it. Never compared with the C: `-h`, `-H`, `-V`, `-l`, `-b`, `--train`, `-o`, writing
-  `file.zst` beside the input, `--rm`, `-f`, `-r`, `-q` and `-v`, `--long`, `-T`, `--ultra`,
-  `--fast`, `-D`, `--patch-from`, input that comes through a pipe, and the names `zstdcat` and
-  `unzstd`. One case is known: for `-V -vv` the Rust prints `200112L` for `_POSIX_VERSION` as
-  fixed text, a guess of its writer, where the C prints what the build defines. No run says
-  whether they match.
-- **No run set a variable the program's start reads** (`ZSTD_CLEVEL`, `ZSTD_NBTHREADS`). The judge
-  starts every run with a small environment of its own, so a Rust that ignored them would pass.
+  check it. Still never compared with the C, because a scenario cannot say it today: input that
+  comes through a pipe, a dictionary (`-D`), `--patch-from`, the names `zstdcat` and `unzstd`, a
+  folder (`-r`), `--filelist`, `--output-dir-*`, `--train`, the benchmark (`-b`). And not tried
+  though it could be: `-q`, `-f`, `-k`, `-M`, `--adapt`, `--rsyncable`, `--single-thread`, output
+  straight into a file.
+- **The lines its writer guessed are right on this Mac, and still fixed text.** `-v -v -V` prints
+  the same 245 bytes as the C. But the Rust always prints `200112L` for `_POSIX_VERSION`, where
+  the C prints what the build defines.
+- **The Rust was not run on what the trial's own C had compressed.** The compressed files were
+  made by zstd 1.5.7 or came with the project. What is shown is that both programs give the same
+  compressed bytes in every form that compresses.
 - **Thirteen pieces give C's memory back themselves,** and can do it wrongly in a way the compiler
   cannot see. The memory checker watched them only on what their test programs do.
 - **No person has reviewed the Rust,** and it reads like the C it came from. In the program's
@@ -222,12 +238,13 @@ accepted, first on copies and then on the real run.
   dictionary builder's three files). The ninth cuts compressed blocks to a size the user asks for,
   an option no named way uses. The tenth is part 8 of the main compression file, which compresses
   data that was already taken apart by someone else's code: the `zstd` program never calls it. All
-  ten rest on their own test programs. The four larger files change nothing here: they are
-  compressed, decompressed and tested in the same eight ways.
-- **Five more were only touched.** Of part 9 of that file, the named ways reach the few functions
-  that look up a level's settings. Most of the benchmark itself never runs, nor most of the
-  long-distance matching (`--long`), nor the ready-made decompression dictionary (`-D`). The
-  tracing piece is called and does nothing in this build.
+  ten rest on their own test programs. The wider comparison of 2026-12-23 uses none of these
+  options either.
+- **Five more were only touched** (counted at 39 pieces). Of part 9 of that file, the first ten
+  ways reach the few functions that look up a level's settings. Most of the benchmark itself never
+  runs, nor the ready-made decompression dictionary (`-D`). The long-distance matching has its
+  option (`--long`) among the forms since 2026-12-23; how much of it those runs reach was not
+  measured. The tracing piece is called and does nothing in this build.
 - **zstd's own tests were never run** against the finished program.
 - **A test program that hangs once in very many runs could count as good.** A run that does not end
   is first only noted, because a busy machine does that too. It is held against the test program
@@ -238,15 +255,18 @@ accepted, first on copies and then on the real run.
 - **The Rust is not the C line for line.** Three large pieces came out at half the C's length
   or less (the C repeats code through macros). What is proven is what the test programs and the
   runs show.
-- **Compressing with several threads was barely run in the whole program.** By zstd's own C, the
-  program hands its work to worker threads only for a file above 512 KB, and none of the first
-  719 files is that large. The four larger ones were added for this: 24 runs compress them. Two
-  things limit what they show. That these runs go through the worker threads is our reading of
-  the C, not something the tool reports. And by the same reading only three of the 24 (the three
-  largest files at the fastest level) cut the file into more than one job; in the others one
-  worker does it all. (The largest, 8,300,000 bytes, is just under the 8,388,608 at which the
-  usual level would make a second job.) No named way asks for a number of threads. Several
-  workers at once rest mostly on the piece's own test program.
+- **Compressing with several threads was little run in the whole program.** By zstd's own C, the
+  program hands its work to worker threads only for a file above 512 KB. Only the four larger
+  files are that large among those that are not compressed yet, so 24 runs of the first check met
+  this. In the wider one 76 runs compress these four (19 forms), and some more compress again
+  those of the compressed files that are as large, which nobody has counted. Two things limit what
+  they show. That these runs go through the worker threads is our reading of the C, not something
+  the tool reports. And by the same reading only three of the first 24 (the three largest files at
+  the fastest level) cut the file into more than one job; in the others one worker does it all.
+  (The largest, 8,300,000 bytes, is just under the 8,388,608 at which the usual level would make a
+  second job.) Since 2026-12-23 two forms ask for two threads (`-T2` and `ZSTD_NBTHREADS=2`); how
+  many of the new runs make a second job was not worked out. Several workers at once rest mostly
+  on the piece's own test program.
 
 **What it cost, and what it found wrong with the tool.** On the first day the set-up took three
 readings of the project, two tries at accepting it and eight answers to a question the tool

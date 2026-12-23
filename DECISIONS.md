@@ -148,6 +148,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-23, the morning — **What a writer had to guess is kept and shown as its own word, and the questions give facts from the C as built** — gate `q48`; `RUHARNESS_NOTES`; `assert` as built; macro values; a map that cannot be read is asked for first.
 - 2026-12-23 — **The critic's review: the result is real, two things said were not true, and the numbers were read too strongly** — the person asked for an independent critic; the verdict; thirteen corrections of the record with their numbers (who wrote the scenarios, eight forms of the command, 86 runs that really decompress, `unsafe` used 2,130 times in code, writers that had file tools, planted bugs in sum); what held; what only a run can tell; three rules on how a result is told.
 - 2026-12-23 — **The C's own file name is the same on every computer (gate `q49`)** — `__FILE__` is the path from the project's root in the judge's builds; its value is read from the build; `full_file_paths` as the way on; a test program whose output holds the project's folder is refused; what two refusals before the gate caught; a race in the tests' set-up; two faults of the adoption list a person can meet; what is not proved.
+- 2026-12-23 — **The wider comparison: 32 scenarios and 19,680 runs, nothing differs, and a false sentence of the tool's own** — the comparison the critic asked for, on the finished zstd: whose the scenarios and inputs are, what each number counts, what is still never compared; the tool said of a program that writes a file that it does not read its input; the program is not written out again until that is mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9466,3 +9467,87 @@ more than is true.
 
 **Revisit when** a project is built with gcc; when a person meets either fault of the list of trusted
 folders; or when a piece is refused for real because its test program prints the project's folder.
+
+## 2026-12-23 — The wider comparison: 32 scenarios and 19,680 runs, nothing differs, and a false sentence of the tool's own
+
+**Seen.** The critic's review said that zstd's start had been compared with the C in eight forms of its
+command only, that 86 runs really decompressed or tested something, and that nobody knew whether some lines
+a writer had guessed were right. The entry on it asked for a wider comparison, and to say here what it
+found, whichever way it came out. It was run the same day on the finished program, by the main session. **It
+found no difference.** Nothing had to be repaired, and no model was asked.
+
+**The scenarios, and whose they are.** The trial's file went from 10 to 32, the most the tool takes. The
+first ten are the session's, of 2026-12-20. The 22 new ones are the session's drafts too, and the file
+itself now says so. The person has not chosen any. The 22:
+- *Help and version:* `-h`, `-H`, `-V`, and `-v -v -V`, whose output holds lines the critic named as a
+  guess.
+- *Writing a file:* the input alone, which writes `.zst` beside it; `--rm`; `-o out.zst`; and `-v -c`.
+- *Settings:* `--ultra -22`, `--fast=3`, `--long`, `-T2`, `--no-check`, `--zstd=wlog=20,hlog=18,strategy=6`.
+- *Two wrong uses:* an unknown option, a file that is not there.
+- *Looking inside:* `-l`, `-l -v`, and `-d` to a file.
+- *The environment:* `ZSTD_CLEVEL=19`, `ZSTD_NBTHREADS=2`, `ZSTD_CLEVEL=abc`.
+
+**What was run.**
+- `harness features map`, 11:02:54 to 11:03:46: all 32 scenarios ran on the C.
+- `harness verify --behind`, 11:03:57 to 11:24:02: all 46 pieces checked again, all green. That is 1,472
+  comparisons of the whole program (46 times 32), each of exit status, output, error output and the files
+  left. Each scenario runs on one small input, or on none.
+- 97 larger compressed files were added to the inputs. The session made them with the zstd installed on this
+  Mac (1.5.7), not with the trial's own C: 76 from 38 of the project's files of 64 KB to 420 KB (levels 3
+  and 19), 16 from the session's four large files of 0.7 to 8.3 MB (levels 1, 3, 9 and 19), four more of the
+  largest (`--ultra -22`, `--long=27`, `--fast=5`, `--no-check`), and one file that holds two compressed
+  ones. The inputs are now 820: 3 samples, 678 of the project's files, 139 made by the session.
+- `harness inputs check`, 11:24:38 to 11:35:09: 19,680 runs, which are 820 inputs in 24 forms of the
+  command, the 8 of before and 16 from the new scenarios. The Rust program and the C program agree on every
+  one, and none was skipped.
+
+**What those runs did.** 19 of the 24 forms compress: 15,580 runs. Five expect a compressed file (`-d -c`,
+`-t`, `-d`, `-l`, `-l -v`): 4,100 runs. In all, 3,395 runs ended with the same error on both sides; the tool
+does not record in which forms. By the session's own reckoning about 140 inputs are compressed files that
+can be read (135 it made, 5 of the project's), so about 700 runs of those five forms did their work, against
+86 before, and now on files of up to 8.3 MB. (4,100 less 3,395 is 705, so the reckoning is five runs off or
+an input more counts; nobody has looked which.)
+
+**What it shows.**
+- The program's start behaves like the C in 32 scenarios and 24 forms, where it had been eight forms. Both
+  variables it reads were set, and a wrong value was tried.
+- The guessed lines are right on this Mac: the long version text is the same 245 bytes. They are still fixed
+  text, where the C prints what the build defines.
+- In every form that compresses, both programs give the same bytes.
+
+**What it does not show.**
+- Never compared, because a scenario cannot say it today: input on stdin; a dictionary (`-D`);
+  `--patch-from`; the names `zstdcat` and `unzstd`; a folder (`-r`), `--filelist`, `--output-dir-*`;
+  `--train`; the benchmark (`-b`).
+- Not tried, though it could be: `-q`, `-f`, `-k`, `-M`, `--adapt`, `--rsyncable`, `--single-thread`, output
+  straight into a file.
+- zstd's own tests were not run on the Rust program. No signal was sent and no speed was measured. It is one
+  Mac.
+- That the Rust reads what the trial's own C wrote was not run as such: the compressed inputs come from zstd
+  1.5.7 or from the project.
+- The session chose the scenarios and the inputs. Until the person has decided which stay, "the same as the
+  C" means the same on what the session chose.
+
+**Two faults of the tool, found by this.**
+- *It said something false.* The check ended with "run with no flags or with --rm or with -o out.zst, every
+  input gave the same output: the program does not seem to read its input that way". Run so, the program
+  writes a file and its standard output is empty, whatever the input. The tool makes that remark from the
+  exit code and what is printed alone, and does not look at the files left. The same words would go into the
+  README of the written-out program.
+- *No way to a fingerprint it asks for.* `harness features save --expect` wants the fingerprint of the
+  scenario file as it is, and nothing on the command line gives a person that one. So the file was written
+  by hand, as the first ten were.
+
+**Decided: the program is not written out again until the false remark is mended** (gate `q50`, with a
+builder). *Why.* The README travels with the program. The one written at 11:00 says 10 scenarios and 5,784
+runs. That was true when it was written, and it says less than is checked now, which is better than one
+false sentence.
+
+**Decided: the scenarios stay the session's drafts until the person has chosen,** and are called so wherever
+the result is said.
+
+**On whose word.** The times and counts of the real run come from its logs, as the main session gives them.
+What the tool counts as a form, the limit of 32 and both faults were checked in the code for this entry.
+
+**Revisit when** the person has chosen among the scenarios; when a scenario can give stdin or a second file;
+and when zstd's own tests are run on the Rust program.
