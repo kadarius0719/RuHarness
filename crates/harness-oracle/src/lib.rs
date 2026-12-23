@@ -2490,8 +2490,12 @@ pub(crate) fn stopped_after_another_line(c: &repeat::Run, rs: &repeat::Run) -> O
         a: "the C side",
         b: "the Rust side",
     };
-    repeat::printed_otherwise(c, rs, sides)
-        .map(|differs| format!("before it was stopped it had printed something else, {differs}"))
+    repeat::printed_otherwise(c, rs, sides).map(|differs| {
+        format!(
+            "{}{differs}",
+            harness_core::verdict::RUST_PRINTED_OTHERWISE_THEN_STOPPED
+        )
+    })
 }
 
 /// A failed check for a run where at least one side did not exit cleanly

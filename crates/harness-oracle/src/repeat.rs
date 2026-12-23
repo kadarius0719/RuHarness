@@ -24,7 +24,8 @@ use harness_core::did_not_end::DidNotEnd;
 use harness_core::error::Error;
 use harness_core::threads::RUNS;
 use harness_core::verdict::{
-    Check, FAULT_ON_SOME_RUNS, RUST_VARIES_LEAD_IN, SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
+    Check, FAULT_ON_SOME_RUNS, PRINTED_OTHERWISE_THEN_STOPPED, RUST_VARIES_LEAD_IN,
+    SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
 };
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -477,9 +478,7 @@ fn difference(usual: &Run, odd: &Run) -> String {
             b: "that run",
         };
         if let (Err(e), Some(differs)) = (stopped, printed_otherwise(ended, stopped, sides)) {
-            return format!(
-                "one run was stopped, and what it had printed differs, {differs} ({e})"
-            );
+            return format!("{PRINTED_OTHERWISE_THEN_STOPPED}{differs} ({e})");
         }
     }
     let (Ok(a), Ok(b)) = (usual, odd) else {

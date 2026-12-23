@@ -190,13 +190,26 @@ pub const ANOTHER_RUN_LEFT_OTHERWISE: &str = "left other files than run 1";
 /// prints otherwise built at `-O0`. The lines the two builds printed follow.
 pub const O0_PRINTS_OTHERWISE: &str = "the -O0 build prints something else than -O2";
 
+/// How the words of a run of a test program with the C go on that was stopped
+/// after it had printed another line than the runs that ended: what they
+/// printed follows. No busy machine does that, so it is certain
+/// ([`says_only_cut_off`]).
+pub const PRINTED_OTHERWISE_THEN_STOPPED: &str =
+    "one run was stopped, and what it had printed differs, ";
+
+/// The same of a run with the Rust.
+pub const RUST_PRINTED_OTHERWISE_THEN_STOPPED: &str =
+    "before it was stopped it had printed something else, ";
+
 /// A check's `detail` up to where it shows what the program printed: the
 /// compares show the differing lines of both sides after `outputs differ (`
 /// or `stderr differs (`, the memory-checker check shows the C's own after
 /// [`C_PRINTS_OTHERWISE_CHECKED`], and a test program's own check shows them
 /// after [`ANOTHER_RUN_PRINTS_OTHERWISE`] or [`O0_PRINTS_OTHERWISE`], or,
 /// where its runs do not agree ([`TEST_VARIES_LEAD_IN`]), after `The first
-/// difference: at line`. A printed line that happens to hold "timed out" or
+/// difference: at line`; a run stopped after another line shows it after
+/// [`PRINTED_OTHERWISE_THEN_STOPPED`] or
+/// [`RUST_PRINTED_OTHERWISE_THEN_STOPPED`]. A printed line that happens to hold "timed out" or
 /// "run failed" is the program's text, not how a run ended: whoever asks how
 /// it ended reads only what comes before.
 pub fn before_printed_lines(detail: &str) -> &str {
@@ -208,6 +221,8 @@ pub fn before_printed_lines(detail: &str) -> &str {
         O0_PRINTS_OTHERWISE,
         "The first difference: at line ",
         "The first difference: on stderr, at line ",
+        PRINTED_OTHERWISE_THEN_STOPPED,
+        RUST_PRINTED_OTHERWISE_THEN_STOPPED,
     ]
     .iter()
     .filter_map(|marker| detail.find(marker))
@@ -866,6 +881,11 @@ mod varying_tests {
             format!("run 12 {ANOTHER_RUN_PRINTS_OTHERWISE} on stderr (lens 9 vs 9) {lines}"),
             format!("{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: {lines}"),
             format!("{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: on stderr, {lines}"),
+            format!(
+                "{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: \
+                 {PRINTED_OTHERWISE_THEN_STOPPED}{lines}"
+            ),
+            format!("{RUST_PRINTED_OTHERWISE_THEN_STOPPED}{lines}"),
         ] {
             let read = before_printed_lines(&detail);
             assert!(
@@ -879,6 +899,24 @@ mod varying_tests {
              run timed out (timed out after 5s)"
         );
         assert!(before_printed_lines(&ended).contains("timed out"));
+    }
+
+    /// A run that printed another line and then hung is certain, with the C and
+    /// with the Rust: neither list reads it as merely cut off.
+    #[test]
+    fn a_run_stopped_after_another_line_is_certain() {
+        let stopped = "at line 2: the one printed \"b\", the other \"x\"";
+        let of_the_test = format!(
+            "{TEST_VARIES_LEAD_IN}1 of 20 runs. The first difference: \
+             {PRINTED_OTHERWISE_THEN_STOPPED}{stopped} (timed out after 9s)"
+        );
+        assert!(says_test_varies(&of_the_test) && !says_only_cut_off(&of_the_test));
+        let of_the_rust = format!(
+            "{RUST_VARIES_LEAD_IN}1 of 20 runs.{ONE_RUN_THAT_DID_NOT_MATCH}candidate run failed: \
+             {RUST_PRINTED_OTHERWISE_THEN_STOPPED}{stopped}; timed out after 9s"
+        );
+        assert!(says_rust_varies_for_certain(&of_the_rust));
+        assert!(!says_rust_only_cut_off(&of_the_rust));
     }
 
     #[test]

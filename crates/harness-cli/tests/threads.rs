@@ -1177,40 +1177,60 @@ fn rust_on_the_list_and_its_repair_are_repaired_with_one_question() {
 
 /// A project whose runs may take [`TIME_LIMIT`] with a question for the Rust of
 /// `u-work` out, and a Rust for it that waits for its turn while the machine
-/// is [`busy`], and never ends when told otherwise than to go on.
+/// is [`busy`]: `x` lets it go on, `w` lets it go on and give a wrong sum, and
+/// with any other letter it never ends.
 fn rust_that_can_be_busy(tag: &str) -> (TempDir, Turns, String) {
+    rust_that_can_be_busy_beside(tag, (WORK_C, "  given = n;\n"), LOGIC)
+}
+
+/// [`rust_that_can_be_busy`] beside the C `c`, where a file is opened after
+/// `opens`, for the Rust `logic`.
+fn rust_that_can_be_busy_beside(
+    tag: &str,
+    (c, opens): (&str, &str),
+    logic: &str,
+) -> (TempDir, Turns, String) {
     // The C opens a file, so that its Rust may.
-    let c = WORK_C.replace(
-        "#include <time.h>\n",
-        "#include <time.h>\n#include <stdio.h>\n",
+    let c = format!(
+        "#include <stdio.h>\n{}",
+        c.replace(
+            opens,
+            &format!("{opens}  FILE* f = fopen(\"/nonexistent/f\", \"r\");\n  if (f) fclose(f);\n"),
+        )
     );
-    let c = c.replace(
-        "  given = n;\n",
-        "  given = n;\n  FILE* f = fopen(\"/nonexistent/f\", \"r\");\n  if (f) fclose(f);\n",
-    );
+    assert!(c.contains("fopen"));
     let tmp = with_a_test_program_of(tag, &c);
     run_limit(tmp.path(), TIME_LIMIT);
     let turns = Turns::new(tag);
-    let logic = LOGIC.replace(
-        "pub fn sum(n: i32) -> Option<i32> {\n",
-        &format!(
-            "pub fn sum(n: i32) -> Option<i32> {{\n    \
-             static ONCE: std::sync::Once = std::sync::Once::new();\n    \
-             ONCE.call_once(|| {{\n        \
-             if std::fs::File::open({:?}).is_err() {{\n            return;\n        }}\n        \
-             if let Ok(mut f) = std::fs::File::open({:?}) {{\n            \
-             let mut got = [0u8; 1];\n            \
-             let _ = std::io::Read::read(&mut f, &mut got);\n            \
-             while got != *b\"x\" {{\n                std::thread::park();\n            }}\n        \
-             }}\n    }});\n",
-            turns.dir().join("busy").display().to_string(),
-            turns.dir().join("turns").display().to_string()
-        ),
+    // A capability check lets a piece without threads name none.
+    let never = if logic.contains("thread") {
+        "std::thread::park()"
+    } else {
+        "std::hint::spin_loop()"
+    };
+    let waits = format!(
+        "pub fn sum(n: i32) -> Option<i32> {{\n    \
+         static ONCE: std::sync::Once = std::sync::Once::new();\n    \
+         static WRONG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n    \
+         ONCE.call_once(|| {{\n        \
+         if std::fs::File::open({:?}).is_err() {{\n            return;\n        }}\n        \
+         if let Ok(mut f) = std::fs::File::open({:?}) {{\n            \
+         let mut got = [0u8; 1];\n            \
+         let _ = std::io::Read::read(&mut f, &mut got);\n            \
+         while got != *b\"x\" && got != *b\"w\" {{\n                \
+         {never};\n            }}\n            \
+         WRONG.store(got == *b\"w\", std::sync::atomic::Ordering::SeqCst);\n        \
+         }}\n    }});\n    \
+         if WRONG.load(std::sync::atomic::Ordering::SeqCst) {{\n        \
+         return Some(1);\n    }}\n",
+        turns.dir().join("busy").display().to_string(),
+        turns.dir().join("turns").display().to_string()
     );
-    assert_ne!(logic, LOGIC);
+    let with_turns = logic.replace("pub fn sum(n: i32) -> Option<i32> {\n", &waits);
+    assert_ne!(with_turns, logic);
     let r = ask(tmp.path(), &["migrate", "u-work"]);
     assert!(r.said.contains("awaiting response"), "{}", r.said);
-    (tmp, turns, logic)
+    (tmp, turns, with_turns)
 }
 
 /// While the machine is busy, `command` runs: one run of the Rust in it goes
@@ -1221,6 +1241,17 @@ fn cut_off_once(turns: &Turns, command: &dyn Fn() -> Run) -> Run {
     turns.say("x");
     let r = command();
     calm(turns);
+    r
+}
+
+/// While the machine is busy, `command` runs: the first runs of the Rust in it
+/// do what `first` says, one letter each, and every one after that goes on.
+fn told(turns: &Turns, first: &str, command: &dyn Fn() -> Run) -> Run {
+    busy(turns);
+    turns.say(&format!("{first}{}", "x".repeat(400)));
+    let r = command();
+    calm(turns);
+    turns.take_back();
     r
 }
 
@@ -1398,6 +1429,79 @@ fn a_new_answer_or_a_try_put_in_place_that_is_cut_off_once_is_tried_again() {
     assert!(marked(root).is_empty());
 }
 
+/// The first run of the Rust is cut off, and one after it ends with a wrong
+/// sum. That one is certain, whichever came first: it is on the list, held for
+/// good, and its repair is asked for at once.
+#[test]
+fn a_wrong_run_after_a_cut_off_one_counts_at_once() {
+    let (tmp, turns, logic) = rust_that_can_be_busy("cli-threads-busy-then-wrong");
+    let root = tmp.path();
+    let traces = root.join("migration/units/u-work/traces");
+    answer_rust(&question(&traces).0, &logic);
+    let r = told(&turns, "nw", &|| ask(root, &["migrate", "u-work"]));
+    assert!(
+        r.said.contains("awaiting response") && !r.said.contains("could not be judged"),
+        "{}",
+        r.said
+    );
+    let (_, user) = question(&traces);
+    assert!(
+        user.contains(RUST_VARIES) && user.contains("One run that did not match: outputs differ"),
+        "{user}"
+    );
+    // Certain, so it is not marked as seen twice.
+    assert_eq!(marked(root), [false]);
+    let notes = root.join("migration/units/u-work/rust-not-ended");
+    assert!(!notes.exists(), "no first time is noted");
+}
+
+/// The Rust of [`PLAIN_C`].
+const PLAIN_LOGIC: &str = "use std::sync::atomic::{AtomicI32, Ordering};\n\
+/// The last number given.\nstatic LAST: AtomicI32 = AtomicI32::new(0);\n\
+/// The sum for `n`.\npub fn sum(n: i32) -> Option<i32> {\n    \
+LAST.store(n, Ordering::Relaxed);\n    \
+let sum: i32 = n * 3 + 1 + (0..5).map(|i| (n + i) * (i + 2)).sum::<i32>();\n    \
+Some(if n > 3 { sum - 7 } else { sum })\n}\n\
+/// The last number given.\npub fn seen() -> i32 {\n    LAST.load(Ordering::Relaxed)\n}\n";
+
+/// A piece that starts no thread: the first run of its Rust is cut off, and
+/// the second matches the C. A first time like any other, whichever command
+/// sees it: the answer is kept, a check of it in its place is red and names
+/// itself, and no repair is asked for.
+#[test]
+fn without_threads_a_first_run_that_is_cut_off_is_a_first_time_too() {
+    let c = (PLAIN_C, "  last = n;\n");
+    let (tmp, turns, logic) = rust_that_can_be_busy_beside("cli-no-threads-busy", c, PLAIN_LOGIC);
+    let root = tmp.path();
+    answer_rust(
+        &question(&root.join("migration/units/u-work/traces")).0,
+        &logic,
+    );
+    let r = told(&turns, "n", &|| ask(root, &["migrate", "u-work"]));
+    assert!(
+        r.code == 1
+            && r.said.contains("could not be judged yet")
+            && r.said.contains("candidate run failed: timed out after")
+            && !r.said.contains("awaiting"),
+        "{}",
+        r.said
+    );
+    let r = ask(root, &["migrate", "u-work"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let verify = || harness(root, &["verify", "u-work", "--target", "."]);
+    let r = told(&turns, "n", &verify);
+    assert!(
+        r.code == 10
+            && r.said.contains("checks it again, best when the machine")
+            && !r.said.contains("asks for a repair"),
+        "{}",
+        r.said
+    );
+    assert!(marked(root).is_empty());
+    let r = verify();
+    assert_eq!(r.code, 0, "{}", r.said);
+}
+
 /// The C with the memory checker, in `busy_when_told`'s words: goes on in as
 /// many runs as were told to, and never in another.
 fn waits_when_checked() -> String {
@@ -1449,6 +1553,8 @@ fn a_fault_of_the_rust_seen_beside_a_cut_off_run_of_the_c_stays_red() {
         assert_eq!(user.contains(RUST_VARIES), varies, "{user}");
         assert!(!user.contains("timed out"), "it proves nothing: {user}");
         assert_eq!(found(&unit), Vec::<String>::new());
+        // Certain, so held against the Rust for good.
+        assert_eq!(marked(root), if varies { vec![false] } else { Vec::new() });
         // The machine has time again.
         turns.say(&"x".repeat(4000));
         let r = ask(root, &["migrate", "u-work"]);
