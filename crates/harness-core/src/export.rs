@@ -1250,7 +1250,7 @@ A way of calling the program that is not listed here was never compared with the
 \n\
 **The program's start.** It has no test program of its own: only runs of the whole program checked it.\n\
 \n\
-**The pieces' test programs.** To see whether a test program notices a mistake, the tool plants mistakes in the piece's C and counts those it catches. A test program was taken when it caught at least 60 of 100 of the mistakes that counted, or all but one where fewer than 10 counted. Over the 1 piece measured, 20 of the 22 mistakes that counted were caught (24 were tried; the C has 1,040 places where one could be planted). Only one missed any: `pieces/caller_rs` (20 of 22). Written by a person and never measured: `pieces/callee_rs`.\n\
+**The pieces' test programs.** To see whether a test program notices a mistake, the tool plants mistakes in the piece's C and counts those it catches. A test program was taken when it caught at least 60 of 100 of the mistakes that counted, or all but one where fewer than 10 counted, and at least one in each function that other files call and in which two or more counted. Over the 1 piece measured, 20 of the 22 mistakes that counted were caught (24 were tried, of 1,040 places in the C where one could be planted). Only one missed any: `pieces/caller_rs` (20 of 22). Written by a person and never measured: `pieces/callee_rs`.\n\
 \n\
 **`unsafe` Rust.** How often the word stands in the code of this folder, comments and texts not counted:\n\
 \n\

@@ -595,7 +595,8 @@ fn rule(all: &[(&String, &Caught)]) -> String {
     };
     format!(
         "A test program was taken when it caught at least {asked} of the mistakes that counted, \
-         or all but one where fewer than {few} counted."
+         or all but one where fewer than {few} counted, and at least one in each function that \
+         other files call and in which two or more counted."
     )
 }
 
@@ -620,7 +621,7 @@ fn test_programs(all: &[(String, Strength)]) -> Option<String> {
         };
         text.push_str(&format!(
             " {} Over the {} measured, {} of the {} mistakes that counted were caught ({} were \
-             tried; the C has {} where one could be planted).",
+             tried, of {} in the C where one could be planted).",
             rule(&measured),
             count(measured.len() as u64, "piece", "pieces"),
             thousands(sum(|c| c.caught)),
@@ -1200,9 +1201,10 @@ mod tests {
             "**The pieces' test programs.** To see whether a test program notices a mistake, the \
              tool plants mistakes in the piece's C and counts those it catches. A test program \
              was taken when it caught at least 60 of 100 of the mistakes that counted, or all \
-             but one where fewer than 10 counted. Over the 5 pieces measured, 82 of the 99 \
-             mistakes that counted were caught (104 were tried; the C has 500 places where one \
-             could be planted). The weakest: `pieces/e` (15 of 24), `pieces/c` (2 of 3), \
+             but one where fewer than 10 counted, and at least one in each function that other \
+             files call and in which two or more counted. Over the 5 pieces measured, 82 of the 99 \
+             mistakes that counted were caught (104 were tried, of 500 places in the C where \
+             one could be planted). The weakest: `pieces/e` (15 of 24), `pieces/c` (2 of 3), \
              `pieces/b` (18 of 24). No measure that counts today, so how strong the test program \
              is is not known: `pieces/f`. No place in the C to plant a mistake: `pieces/g`.\n\n",
         );
