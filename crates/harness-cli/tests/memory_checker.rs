@@ -495,6 +495,52 @@ fn a_kept_test_program_is_held_to_it_again_and_its_repair_is_told() {
     );
 }
 
+/// The kept answer of `unit`'s one try as an earlier harness left it: a failed
+/// turn, and a repair of the Rust that waits for an answer, whose file is
+/// given back. The note that it is kept stays.
+fn as_an_earlier_harness_left_it(root: &Path, unit: &str) -> PathBuf {
+    let dir = unit_dir(root, unit);
+    let traces = dir.join("traces");
+    let a_try = std::fs::read_dir(dir.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .next()
+        .unwrap();
+    let asked = std::fs::read_dir(&traces)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with(".request.json"))
+        .unwrap();
+    let key = asked.file_name().unwrap().to_string_lossy()[..8].to_string();
+    let response = std::fs::read(traces.join(format!("{key}.response.json"))).unwrap();
+    let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    let text = response["text"].as_str().unwrap();
+    edit_json(&a_try.join("attempt.json"), |a| {
+        a["turns"] = serde_json::json!([{
+            "kind": "translate",
+            "request_key": key,
+            "response_hash": harness_core::hash::bytes_hash(text.as_bytes()),
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "result": "oracle",
+        }]);
+    });
+    let red = harness_core::Verdict::new(
+        unit,
+        harness_core::verdict::VerdictInputs::default(),
+        vec![harness_core::verdict::Check {
+            name: "sanitizers".into(),
+            passed: false,
+            detail: "sanitizer reported errors:\nERROR: AddressSanitizer: heap-buffer-overflow"
+                .into(),
+        }],
+    );
+    red.store(&a_try.join("attempt-verdict.json")).unwrap();
+    let wrong = traces.join("deadbeef.request.json");
+    std::fs::write(&wrong, std::fs::read(&asked).unwrap()).unwrap();
+    wrong
+}
+
 #[test]
 fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be() {
     let (tmp, _) = project("cli-checker-judge");
@@ -569,38 +615,7 @@ fn a_rust_beside_c_that_differs_when_checked_is_kept_and_judged_once_it_can_be()
     assert_eq!(turns(), 0, "the answer is no failed turn");
     assert!(!r.said.contains("no model can"), "{}", r.said);
 
-    // As an earlier harness left it: a failed turn, and a repair of the
-    // Rust that waits for an answer.
-    let asked = std::fs::read_dir(&traces)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with(".request.json"))
-        .unwrap();
-    let key = asked.file_name().unwrap().to_string_lossy()[..8].to_string();
-    let response = std::fs::read(traces.join(format!("{key}.response.json"))).unwrap();
-    edit_json(&record, |a| {
-        a["turns"] = serde_json::json!([{
-            "kind": "translate",
-            "request_key": key,
-            "response_hash": harness_core::hash::bytes_hash(&response),
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "result": "oracle",
-        }]);
-    });
-    let red = harness_core::Verdict::new(
-        "u-store",
-        harness_core::verdict::VerdictInputs::default(),
-        vec![harness_core::verdict::Check {
-            name: "sanitizers".into(),
-            passed: false,
-            detail: "sanitizer reported errors:\nERROR: AddressSanitizer: heap-buffer-overflow"
-                .into(),
-        }],
-    );
-    red.store(&tries[0].join("attempt-verdict.json")).unwrap();
-    let wrong = traces.join("deadbeef.request.json");
-    std::fs::write(&wrong, std::fs::read(&asked).unwrap()).unwrap();
+    let wrong = as_an_earlier_harness_left_it(root, "u-store");
     let r = ask(root, &["migrate", "u-store", "--promote"]);
     assert_eq!(r.code, 1, "{}", r.said);
     has(
@@ -911,6 +926,36 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
     }
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
     has(&r.said, &[": 3 pieces moved"]);
+}
+
+/// Three pieces in a row whose wrong question for a repair, of an earlier
+/// harness, is taken back: their answers were there before, so the run bought
+/// nothing and goes past them.
+#[test]
+fn answers_kept_again_after_a_wrong_question_stop_no_run() {
+    let tmp = three_answered("cli-checker-taken-back", STORE_C, "", "");
+    let root = tmp.path();
+    set_aside(root, "u-store");
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &["run: stopped after the Rust of 3 pieces in a"]);
+    let units = ["u-one", "u-two", "u-three"];
+    for unit in units {
+        let wrong = as_an_earlier_harness_left_it(root, unit);
+        // It kept no answer.
+        let attempts = unit_dir(root, unit).join("attempts");
+        let a_try = std::fs::read_dir(attempts).unwrap().next().unwrap();
+        std::fs::remove_file(a_try.unwrap().path().join("not-judged.json")).unwrap();
+        assert!(wrong.exists());
+    }
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 10, "{}", r.said);
+    for unit in units {
+        has(&r.said, &[&format!("{unit}: not moved — its Rust could")]);
+    }
+    let taken = r.said.matches("The question is taken back").count();
+    assert_eq!(taken, 3, "{}", r.said);
+    assert!(!r.said.contains("run: stopped"), "{}", r.said);
 }
 
 /// The C of [`answered`]'s pieces, which waits for ever while the file

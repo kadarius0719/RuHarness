@@ -467,7 +467,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     for (i, t) in rp.taken.iter().enumerate() {
         let at = format!("run: piece {} of {n}, {}", i + 1, t.id);
         let piece_started = Instant::now();
-        let kept_before = answers_kept(&ledger, &t.id);
+        let had_before = answers_had(&ledger, &t.id);
         let left_for_later = |why: &str| {
             report::shown(format!("{at}: left for later — {why}"));
             report::event(&ResultEvent {
@@ -554,9 +554,10 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 // The set-up made it and judged it as far as it goes.
                 in_a_row = 0;
                 // Only an answer that is new to this run counts: one that was
-                // kept before it cost nothing now, and pieces that can never
-                // be judged keep no run from the ones after them.
-                let new = (answers_kept(&ledger, &t.id).iter()).any(|a| !kept_before.contains(a));
+                // there before it cost nothing now, kept or (its question for
+                // a repair taken back on the way) not yet, and pieces that can
+                // never be judged keep no run from the ones after them.
+                let new = (answers_kept(&ledger, &t.id).iter()).any(|a| !had_before.contains(a));
                 if new {
                     if kept_in_a_row.is_empty() {
                         stand_in_the_way.clear();
@@ -869,6 +870,21 @@ fn answers_kept(ledger: &Ledger, id: &str) -> Vec<harness_core::not_judged::Answ
     kept.into_iter()
         .filter_map(|(_, note)| note.answer)
         .collect()
+}
+
+/// Every answer for the Rust of piece `id` that is there: those kept, and
+/// those a try counted, which `migrate` keeps again when it takes back a wrong
+/// question for a repair ([`harness_core::not_judged::withdraw`]).
+fn answers_had(ledger: &Ledger, id: &str) -> Vec<harness_core::not_judged::Answer> {
+    let mut had = answers_kept(ledger, id);
+    let tries = harness_core::attempts::load_unit_attempts(ledger, id).unwrap_or_default();
+    had.extend(tries.into_iter().flat_map(|a| a.turns).map(|turn| {
+        harness_core::not_judged::Answer {
+            request: turn.request_key,
+            response_hash: turn.response_hash,
+        }
+    }));
+    had
 }
 
 /// Why a run stops after the Rust of these `pieces`, one after another, could
