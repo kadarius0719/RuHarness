@@ -1884,19 +1884,22 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     // Planning from stale facts would write stale hashes and strand verify
     // in a refusal loop — refuse up front instead.
     facts_are_current(ctx, &facts)?;
-    let planned = planner::plan_in_memory(ctx, &facts)?;
-    if let Some(why) = &planned.map_unread {
+    let mut planned = planner::plan_in_memory(ctx, &facts)?;
+    // Never an accepted piece set aside for a map that says nothing of it.
+    harness_core::program::map_holds_the_plan_back(ctx, &facts, &planned)?;
+    if let planner::MapRead::Unread(why) = &planned.map {
         let _ = writeln!(
             std::io::stderr(),
             "harness: {}; planning from the scan alone",
             report::terminal_safe(why)
         );
     }
+    let mut changes = std::mem::take(&mut planned.changes);
+    say_why_set_aside(ctx, &facts, &planned, &mut changes);
     let planner::Planned {
         before,
         plan: reconciled,
         content,
-        mut changes,
         yeses_gone,
         units,
         ..
@@ -1907,7 +1910,6 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     let order = reconciled
         .execution_order()
         .context("reconciled plan failed validation; plan.toml was NOT modified")?;
-    say_why_set_aside(ctx, &facts, before.as_ref(), &reconciled, &mut changes);
     let order_line = order
         .iter()
         .map(|u| u.id.as_str())
@@ -1932,18 +1934,19 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
 
 /// Put after the change line of each unit this plan set aside why no piece is
 /// made of its files and what a person can do about it: the words `harness
-/// state status` has from then on. A unit whose C other pieces hold has them
-/// in its line already.
+/// state status` has from then on, but where the project map does not speak
+/// of its C as it is. A unit whose C other pieces hold has them in its line
+/// already.
 fn say_why_set_aside(
     ctx: &TargetContext,
     facts: &Facts,
-    before: Option<&Plan>,
-    now: &Plan,
+    planned: &planner::Planned,
     changes: &mut Vec<String>,
 ) {
-    use harness_core::program::{no_piece, stands_still, way_back, NoPiece};
+    use harness_core::program::{map_behind, no_piece, stands_still, way_back, NoPiece};
+    let (before, now) = (&planned.before, &planned.plan);
     let was_aside = |id: &str| {
-        before.is_some_and(|plan| {
+        before.as_ref().is_some_and(|plan| {
             (plan.units.iter()).any(|u| u.id == id && u.status == harness_core::UnitStatus::Blocked)
         })
     };
@@ -1958,7 +1961,17 @@ fn say_why_set_aside(
                 harness_core::status::NO_PIECE_WORDS,
                 way_back(ctx, unit, &none)
             ),
-            (None, Some(still)) => format!("{}; {}", still.words(), still.way_on(now, ctx)),
+            (None, Some(still)) => {
+                match map_behind(ctx, facts, planned, std::iter::once(unit.id.as_str())) {
+                    Some(behind) => format!(
+                        "{}: {}; run {} and plan again",
+                        harness_core::ledger::PROJECT_MAP_FILE,
+                        behind.words(),
+                        behind.commands(ctx)
+                    ),
+                    None => format!("{}; {}", still.words(), still.way_on(now, ctx)),
+                }
+            }
             _ => continue,
         };
         let line = plan::set_aside_line(&unit.id);

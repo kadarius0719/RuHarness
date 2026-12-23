@@ -118,8 +118,20 @@ pub struct Planned {
     pub yeses_gone: Vec<crate::plan::YesGone>,
     /// How many units the C makes.
     pub units: usize,
-    /// Why the project map could not be read: planned from the scan alone.
-    pub map_unread: Option<String>,
+    /// What the project map said of the C the plan is made from.
+    pub map: MapRead,
+}
+
+/// What the project map gave a plan ([`built_symbols_in`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapRead {
+    /// Read, but for these C files, whose size is not the one it was made
+    /// with: the scan alone spoke of them.
+    Read(BTreeSet<String>),
+    /// There is none: planned from the scan alone.
+    Missing,
+    /// It could not be read (why, in a sentence): planned from the scan alone.
+    Unread(String),
 }
 
 /// The plan of `ctx`'s target from its `facts`, which must be up to date, and
@@ -134,9 +146,13 @@ pub fn plan_in_memory(ctx: &crate::TargetContext, facts: &Facts) -> Result<Plann
     // It is the authority on the names of a unit's exported variables too,
     // on what a unit's objects need that other units define, and on which C
     // file compiles the functions a header defines.
-    let (built, map_unread) = match built_symbols_in(ctx) {
-        Ok(built) => (built, None),
-        Err(why) => (None, Some(why)),
+    let (built, map) = match built_symbols_in(ctx) {
+        Ok(Some(built)) => {
+            let changed = built.changed.clone();
+            (Some(built), MapRead::Read(changed))
+        }
+        Ok(None) => (None, MapRead::Missing),
+        Err(why) => (None, MapRead::Unread(why)),
     };
     // The plan as it stands: a call circle already worked on as one piece
     // stays one.
@@ -182,7 +198,7 @@ pub fn plan_in_memory(ctx: &crate::TargetContext, facts: &Facts) -> Result<Plann
         changes,
         yeses_gone,
         units: computed.len(),
-        map_unread,
+        map,
     })
 }
 
@@ -983,6 +999,9 @@ pub struct Built {
     /// The names each file's object needs from elsewhere (its undefined
     /// symbols), weak references left out ([`keep_needed`]).
     pub needed: BTreeMap<String, BTreeSet<String>>,
+    /// The files the map compiled whose size is another today: it says
+    /// nothing of them.
+    pub changed: BTreeSet<String>,
 }
 
 /// [`built_symbols`] for the target `ctx`: what the map says of a file the
@@ -1056,6 +1075,7 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
         }
         let on_disk = std::fs::symlink_metadata(root.join(&file.path)).map(|m| m.len());
         if on_disk.ok() != Some(file.bytes) {
+            built.changed.insert(file.path);
             continue;
         }
         let (functions, variables): (Vec<Defined>, Vec<Defined>) = file
@@ -1946,6 +1966,7 @@ mod tests {
                 .collect()
         };
         Built {
+            changed: BTreeSet::new(),
             functions: map(&[
                 ("a.c", &["a_get"]),
                 ("b.c", &["b_use"]),
@@ -1993,6 +2014,7 @@ mod tests {
             names.iter().map(|n| (*n).to_string()).collect()
         };
         let built = Built {
+            changed: BTreeSet::new(),
             functions: [
                 ("pool.c".to_string(), set(&["POOL_create"])),
                 ("own.c".to_string(), set(&["open"])),
@@ -2802,6 +2824,7 @@ mod tests {
         };
         let map = |a_needs: Option<&[&str]>, b_defines: &[&str]| {
             let mut map = Built {
+                changed: BTreeSet::new(),
                 functions: built(&[("b.c", b_defines)]),
                 variables: built(&[("b.c", &[])]),
                 needed: built(&[("b.c", &["a_one"])]),

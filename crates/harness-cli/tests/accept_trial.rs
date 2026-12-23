@@ -10,7 +10,7 @@
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A fresh, canonical temporary folder, removed on drop.
@@ -863,5 +863,248 @@ fn without_a_sandbox_accept_needs_allow_unsandboxed() {
         run.stdout.contains("the whole-program check is on."),
         "{}",
         run.stdout
+    );
+}
+
+/// A function of 2 400 bytes, most of them a comment in its body.
+fn padded(head: &str, body: &str) -> String {
+    format!("{head}\n{{\n    /* {} */\n{body}}}\n", "x".repeat(2_400))
+}
+
+/// `harness` run in `dir`, its target.
+fn harness_in(dir: &Path, args: &[&str]) -> Run {
+    let file = harness_core::adopt::testing::adoption_file();
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(args)
+        .args(["--target", "."])
+        .current_dir(dir)
+        .env(harness_core::adopt::ADOPTED_ENV, file)
+        .output()
+        .expect("spawn harness");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// The shape of zstd's finished trial: an accepted program from the project
+/// map, chosen with `--tool`, one piece of it a file whose functions a header
+/// defines (`xxhash.c`), another file cut into parts. `plan` run again writes
+/// the same bytes, and what finishes the program finds nothing to plan. When
+/// the map cannot be read, is gone, or was made before that file changed, the
+/// scan alone would leave no function in the piece: the refusal names the map
+/// first, and `plan` writes nothing rather than set an accepted piece aside.
+#[test]
+fn a_map_that_does_not_speak_of_the_c_sets_no_accepted_piece_aside() {
+    let main_c =
+        "#include <stdio.h>\n#include \"big.h\"\n#include \"hash.h\"\n#include \"add.h\"\n\
+        int main(int argc, char **argv) {\n\
+            FILE *f; int c; int n = 0;\n\
+            if (argc < 2) return 2;\n\
+            f = fopen(argv[argc - 1], \"rb\");\n\
+            if (!f) return 1;\n\
+            while ((c = fgetc(f)) != EOF) n = add(big_one(n), hash_mix(big_two(c)));\n\
+            fclose(f);\n    printf(\"%d\\n\", big_three(n));\n    return 0;\n}\n";
+    let dir = common::TempDir::new("accept-map-behind");
+    let root = dir.path();
+    let hash_c = "#define HASH_IMPLEMENTATION\n#include \"hash.h\"\n";
+    let big_c = [
+        "#include \"big.h\"\n".to_string(),
+        padded("int big_one(int a)", "    return (a * 31 + 7) & 0xffff;\n"),
+        padded("int big_two(int a)", "    return a ^ 0x55;\n"),
+        padded(
+            "int big_three(int a)",
+            "    return big_one(a) + big_two(a);\n",
+        ),
+    ]
+    .concat();
+    for (rel, text) in [
+        (
+            "src/hash.h",
+            "#ifndef HASH_H\n#define HASH_H\nint hash_mix(int a);\n\
+             #ifdef HASH_IMPLEMENTATION\nint hash_mix(int a)\n{\n    return (a ^ 13) & 0xffff;\n}\n\
+             #endif\n#endif\n",
+        ),
+        ("src/hash.c", hash_c),
+        (
+            "src/big.h",
+            "int big_one(int a);\nint big_two(int a);\nint big_three(int a);\n",
+        ),
+        ("src/big.c", &big_c),
+        ("src/add.h", "int add(int a, int b);\n"),
+        (
+            "src/add.c",
+            "#include \"add.h\"\nint add(int a, int b) { return (a + b) & 0xffff; }\n",
+        ),
+        ("src/main.c", main_c),
+        (
+            "migration/map/config.toml",
+            "[[configuration]]\nname = \"plain\"\nfrom = \"stated\"\nflags = []\n",
+        ),
+    ] {
+        common::write(&root.join(rel), text);
+    }
+    harness_core::adopt::testing::adopt(root);
+    let ok = |args: &[&str]| {
+        let run = harness_in(root, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.all());
+        run.all()
+    };
+    ok(&["project", "map"]);
+    ok(&["project", "accept", "t-main"]);
+    let toml = std::fs::read_to_string(root.join(TOOL)).unwrap();
+    common::write(
+        &root.join(TOOL),
+        &format!("{toml}\n[plan]\ncut_files_above_bytes = 10_000\ncut_part_bytes = 2_500\n"),
+    );
+    // The limit is at least 10 000 bytes.
+    let longer = format!("{big_c}/* {} */\n", "y".repeat(4_000));
+    common::write(&root.join("src/big.c"), &longer);
+    ok(&["project", "map"]);
+    ok(&["project", "accept", "t-main"]);
+    let scan = ["scan", "--tool", "t-main"];
+    let plan = ["plan", "--tool", "t-main"];
+    ok(&scan);
+    let said = ok(&plan);
+    if harness_oracle::sandbox_mode() != "none" {
+        assert!(said.contains("unit u-big-1: added (pending)"), "{said}");
+    }
+    assert!(said.contains("unit u-hash: added (pending)"), "{said}");
+    let plan_path = root.join("migration/tools/t-main/plan.toml");
+    let text = || std::fs::read_to_string(&plan_path).unwrap();
+    let first = text();
+    let said = ok(&plan);
+    assert!(said.contains("plan: no changes"), "{said}");
+    assert_eq!(text(), first);
+    let list = [
+        "run",
+        "--list",
+        "--provider",
+        "external",
+        "--model",
+        "m",
+        "--tool",
+        "t-main",
+    ];
+    ok(&list);
+
+    // The piece accepted.
+    let at = first.find("id = \"u-hash\"").unwrap();
+    let accepted = first[at..].replacen("status = \"pending\"", "status = \"verified\"", 1);
+    let accepted = format!("{}{accepted}", &first[..at]);
+    std::fs::write(&plan_path, &accepted).unwrap();
+    ok(&list);
+    let map_path = root.join("migration/map/project-map.json");
+    let map = std::fs::read_to_string(&map_path).unwrap();
+    let ways = "run `harness project map`, then `harness project accept t-main`, then `harness \
+                plan --tool t-main`";
+    let held = |why: &str| {
+        for (args, ending) in [
+            (&list[..], ", first"),
+            (&plan[..], " again. Nothing was planned"),
+        ] {
+            let run = harness_in(root, args);
+            assert_eq!(run.code, 1, "{args:?}: {}", run.all());
+            let says = format!(
+                "migration/map/project-map.json is stale: {why}, and without it the harness \
+                 cannot tell what to make of u-hash; {ways}{ending}"
+            );
+            assert!(run.stderr.contains(&says), "{args:?}: {}", run.stderr);
+        }
+        assert_eq!(text(), accepted);
+    };
+    std::fs::write(&map_path, "{").unwrap();
+    held("it could not be read");
+    std::fs::rename(&map_path, root.join("migration/map/moved.json")).unwrap();
+    held("it is not there");
+    std::fs::write(&map_path, &map).unwrap();
+    ok(&list);
+    common::write(
+        &root.join("src/hash.c"),
+        &format!("/* The hash. */\n{hash_c}"),
+    );
+    ok(&scan);
+    held("it was made before src/hash.c changed");
+
+    // As it says.
+    ok(&["project", "map"]);
+    ok(&["project", "accept", "t-main"]);
+    let said = ok(&plan);
+    assert!(!said.contains("set aside"), "{said}");
+    ok(&list);
+}
+
+/// The same in a project set up by hand, whose map was deleted: nothing says
+/// there was one, but the piece's C is the C it was planned from, so its
+/// functions did not go. Only the map is asked for. Without a map a file
+/// whose last function other files can call did go is set aside as ever.
+#[test]
+fn a_deleted_map_sets_no_accepted_piece_aside() {
+    let dir = common::TempDir::new("accept-map-deleted");
+    let root = dir.path();
+    let hash_h = "int hash_mix(int a);\n#ifdef HASH_IMPLEMENTATION\n\
+                  int hash_mix(int a) { return a ^ 13; }\n#endif\n";
+    for (rel, text) in [
+        (
+            "harness.toml",
+            "schema_version = 1\n\n[target]\nname = \"hash\"\nsource_dir = \"src\"\n",
+        ),
+        ("src/hash.h", hash_h),
+        (
+            "src/hash.c",
+            "#define HASH_IMPLEMENTATION\n#include \"hash.h\"\n",
+        ),
+        (
+            "src/main.c",
+            "#include \"hash.h\"\nint main(int argc, char **argv) { return hash_mix(argc); }\n",
+        ),
+        (
+            "migration/map/config.toml",
+            "[[configuration]]\nname = \"plain\"\nfrom = \"stated\"\nflags = []\n",
+        ),
+    ] {
+        common::write(&root.join(rel), text);
+    }
+    harness_core::adopt::testing::adopt(root);
+    let ok = |args: &[&str]| {
+        let run = harness_in(root, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.all());
+        run.all()
+    };
+    for cmd in [&["project", "map"][..], &["scan"], &["plan"]] {
+        ok(cmd);
+    }
+    let plan_path = root.join("migration/plan.toml");
+    let text = std::fs::read_to_string(&plan_path).unwrap();
+    let at = text.find("id = \"u-hash\"").unwrap();
+    let accepted = text[at..].replacen("status = \"pending\"", "status = \"verified\"", 1);
+    let accepted = format!("{}{accepted}", &text[..at]);
+    std::fs::write(&plan_path, &accepted).unwrap();
+    std::fs::rename(
+        root.join("migration/map/project-map.json"),
+        root.join("migration/map/moved.json"),
+    )
+    .unwrap();
+    let run = harness_in(root, &["plan"]);
+    assert_eq!(run.code, 1, "{}", run.all());
+    assert!(
+        run.stderr.contains(
+            "migration/map/project-map.json is stale: it is not there, and without it the harness \
+             cannot tell what to make of u-hash; run `harness project map`, then `harness plan` \
+             again. Nothing was planned"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(std::fs::read_to_string(&plan_path).unwrap(), accepted);
+
+    // Its function did go.
+    common::write(&root.join("src/hash.h"), "int hash_mix(int a);\n");
+    ok(&["scan"]);
+    let said = ok(&["plan"]);
+    assert!(
+        said.contains("unit u-hash: set aside (blocked): src/hash.c stays in the program, but"),
+        "{said}"
     );
 }

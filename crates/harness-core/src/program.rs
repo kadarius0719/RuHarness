@@ -588,11 +588,15 @@ pub fn is_scanned(ctx: &crate::TargetContext, facts: &crate::Facts) -> Result<()
 /// makes no piece of (variables or private functions alone) are none here.
 pub fn is_planned(ctx: &crate::TargetContext, facts: &crate::Facts) -> Result<(), Error> {
     let planned = crate::planner::plan_in_memory(ctx, facts)?;
-    let before = planned.before.map(|plan| plan.units).unwrap_or_default();
-    let differ = plan_differences(facts, &before, &planned.plan);
-    let Some(first) = differ.first() else {
+    let before: &[Unit] = planned.before.as_ref().map_or(&[], |plan| &plan.units);
+    let differ = plan_differences(facts, before, &planned.plan);
+    let Some((_, first)) = differ.first() else {
         return Ok(());
     };
+    // What a plan makes of the C without the map is no reason to plan.
+    if let Some(behind) = map_behind(ctx, facts, &planned, differ.iter().map(|(id, _)| *id)) {
+        return Err(behind.stale(ctx, true));
+    }
     let more = match differ.len() - 1 {
         0 => String::new(),
         n => format!(" (and {n} more)"),
@@ -606,57 +610,218 @@ pub fn is_planned(ctx: &crate::TargetContext, facts: &crate::Facts) -> Result<()
     })
 }
 
+/// The project map does not speak of the C as it is, and the units it is
+/// needed for ([`map_behind`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapBehind {
+    /// What is wrong with it, a clause.
+    why: String,
+    /// The units.
+    units: Vec<String>,
+}
+
+impl MapBehind {
+    /// What is wrong and what cannot be told for it, after the map's name.
+    pub fn words(&self) -> String {
+        format!(
+            "{}, and without it the harness cannot tell what to make of {}",
+            self.why,
+            crate::plan_run::named(&self.units)
+        )
+    }
+
+    /// The commands that make it anew, in order, for `ctx`.
+    pub fn commands(&self, ctx: &crate::TargetContext) -> String {
+        let map = crate::runtime_view::command_line("project map", None);
+        // Its file list came from the map: it is accepted again.
+        let mapped = ctx
+            .config
+            .target
+            .file_list()
+            .is_some_and(|l| l.map.is_some());
+        match ctx.tool.as_deref().filter(|_| mapped) {
+            Some(id) => {
+                let accept = format!("project accept {id}");
+                let accept = crate::runtime_view::command_line(&accept, None);
+                format!("`{map}`, then `{accept}`")
+            }
+            None => format!("`{map}`"),
+        }
+    }
+
+    /// The typed refusal, ending with `harness plan`; `check`: of a command
+    /// that needs today's plan, not of `plan` itself.
+    fn stale(&self, ctx: &crate::TargetContext, check: bool) -> Error {
+        let plan = crate::runtime_view::command_line("plan", ctx.tool.as_deref());
+        let ending = match check {
+            true => format!("then `{plan}`, first"),
+            false => format!("then `{plan}` again. Nothing was planned"),
+        };
+        Error::Stale {
+            subject: crate::ledger::PROJECT_MAP_FILE.into(),
+            hint: format!("{}; run {}, {ending}", self.words(), self.commands(ctx)),
+        }
+    }
+}
+
+/// Whether the project map is what stands between the C and a right plan of
+/// the units `ids`, of `planned`: it could not be read; it is gone, though
+/// this program's file list was made from it or a unit's C is what it was
+/// when the plan on disk was made; or it was made with another of a unit's C
+/// files. Then what the scan alone makes of them is not to be trusted: a
+/// piece whose functions a header defines (zstd's `xxhash.c`) looks as if no
+/// function were left in it. Never of a unit whose files left the program:
+/// the scan sees that.
+pub fn map_behind<'a>(
+    ctx: &crate::TargetContext,
+    facts: &crate::Facts,
+    planned: &crate::planner::Planned,
+    ids: impl Iterator<Item = &'a str>,
+) -> Option<MapBehind> {
+    use crate::planner::MapRead;
+    let before = |id: &str| planned.before.as_ref()?.units.iter().find(|u| u.id == id);
+    let files = |id: &str| -> Vec<String> {
+        let now = planned.plan.units.iter().find(|u| u.id == id);
+        (before(id).into_iter().chain(now))
+            .flat_map(|u| u.files.iter().cloned())
+            .collect()
+    };
+    let now = |id: &str| planned.plan.units.iter().find(|u| u.id == id);
+    let left = |id: &str| {
+        now(id).is_some_and(|u| {
+            matches!(
+                no_piece(Some(facts), &planned.plan, u),
+                Some(NoPiece::Left(_))
+            )
+        })
+    };
+    let ids = ids.filter(|id| !left(id));
+    let (why, units): (String, Vec<&str>) = match &planned.map {
+        MapRead::Unread(_) => ("it could not be read".into(), ids.collect()),
+        MapRead::Missing => {
+            let mapped = ctx
+                .config
+                .target
+                .file_list()
+                .is_some_and(|l| l.map.is_some());
+            // Set aside, its C the same: planned with a map that is not there
+            // now.
+            let same_c = |id: &&str| {
+                let aside = now(id).is_some_and(|u| u.status == UnitStatus::Blocked);
+                before(id).filter(|_| aside).is_some_and(|u| {
+                    let closure = crate::sources::unit_closure(ctx, facts, &u.files);
+                    crate::hash::file_set_hash_on_disk(&ctx.root, &closure)
+                        .is_ok_and(|hash| hash == u.source_hash)
+                })
+            };
+            let units = ids.filter(|id| mapped || same_c(id)).collect();
+            ("it is not there".into(), units)
+        }
+        MapRead::Read(changed) => {
+            let mut which = BTreeSet::new();
+            let units = ids
+                .filter(|id| {
+                    let own: Vec<String> = files(id);
+                    let other: Vec<_> = own.iter().filter(|f| changed.contains(*f)).collect();
+                    which.extend(other.iter().map(|f| (*f).clone()));
+                    !other.is_empty()
+                })
+                .collect();
+            let which: Vec<String> = which.into_iter().collect();
+            let which = crate::text::safe_line(&crate::plan_run::named(&which));
+            (format!("it was made before {which} changed"), units)
+        }
+    };
+    if units.is_empty() {
+        return None;
+    }
+    Some(MapBehind {
+        why,
+        units: units.into_iter().map(str::to_string).collect(),
+    })
+}
+
+/// Refuse to write `planned` when it would set aside a piece whose Rust is
+/// accepted only because the project map does not speak of its C
+/// ([`map_behind`]). A piece whose files left the program is set aside as
+/// ever: no map is needed to see that.
+pub fn map_holds_the_plan_back(
+    ctx: &crate::TargetContext,
+    facts: &crate::Facts,
+    planned: &crate::planner::Planned,
+) -> Result<(), Error> {
+    let accepted = |u: &&Unit| matches!(u.status, UnitStatus::Verified | UnitStatus::Merged);
+    let lost = |u: &&Unit| {
+        let now = planned.plan.units.iter().find(|n| n.id == u.id);
+        now.is_some_and(|now| now.status == UnitStatus::Blocked)
+    };
+    let units = planned.before.iter().flat_map(|plan| &plan.units);
+    let ids = units.filter(accepted).filter(lost).map(|u| u.id.as_str());
+    match map_behind(ctx, facts, planned, ids) {
+        Some(behind) => Err(behind.stale(ctx, false)),
+        None => Ok(()),
+    }
+}
+
 /// What `now`, the plan `harness plan` would write over `before`, makes of
-/// the pieces that `before` does not: a clause each, the C no piece holds
-/// first. Nothing else a plan changes (a hash, a signature, a call) is one.
-fn plan_differences(facts: &crate::Facts, before: &[Unit], now: &Plan) -> Vec<String> {
+/// the pieces that `before` does not: a clause each with its unit, the C no
+/// piece holds first. Nothing else a plan changes (a hash, a signature, a call) is one.
+fn plan_differences<'p>(
+    facts: &crate::Facts,
+    before: &'p [Unit],
+    now: &'p Plan,
+) -> Vec<(&'p str, String)> {
     let names = |files: &[String]| crate::text::safe_line(&crate::plan_run::named(files));
     let was = |id: &str| before.iter().find(|u| u.id == id);
     let aside = |u: &Unit| u.status == UnitStatus::Blocked;
     let set = |files: &[String]| files.iter().cloned().collect::<BTreeSet<String>>();
     let (mut added, mut other) = (Vec::new(), Vec::new());
     for unit in &now.units {
-        let id = &unit.id;
+        let id = unit.id.as_str();
         let Some(old) = was(id) else {
             let held = |f: &String| {
                 (before.iter()).any(|u| !aside(u) && (u.files.contains(f) || &u.cut_from == f))
             };
             let new: Vec<String> = unit.files.iter().filter(|f| !held(f)).cloned().collect();
-            added.push(match new.len() {
-                0 => format!("{} would be a piece of its own, {id}", names(&unit.files)),
-                1 => format!("{} is in the program and no piece holds it", names(&new)),
-                _ => format!("{} are in the program and no piece holds them", names(&new)),
-            });
+            added.push((
+                id,
+                match new.len() {
+                    0 => format!("{} would be a piece of its own, {id}", names(&unit.files)),
+                    1 => format!("{} is in the program and no piece holds it", names(&new)),
+                    _ => format!("{} are in the program and no piece holds them", names(&new)),
+                },
+            ));
             continue;
         };
         if aside(unit) && !aside(old) {
-            other.push(match no_piece(Some(facts), now, unit) {
-                Some(NoPiece::Left(n)) => format!(
-                    "{} {} no longer among the program's files, and {id} still counts",
-                    names(&unit.files),
-                    if n == 1 { "is" } else { "are" }
-                ),
-                Some(held) => format!("{id} still counts, and {}", held.words()),
-                None => format!(
-                    "no function other files can call is left in {}, and {id} still counts",
-                    names(&unit.files)
-                ),
-            });
+            other.push((
+                id,
+                match no_piece(Some(facts), now, unit) {
+                    Some(NoPiece::Left(n)) => format!(
+                        "{} {} no longer among the program's files, and {id} still counts",
+                        names(&unit.files),
+                        if n == 1 { "is" } else { "are" }
+                    ),
+                    Some(held) => format!("{id} still counts, and {}", held.words()),
+                    None => format!(
+                        "no function other files can call is left in {}, and {id} still counts",
+                        names(&unit.files)
+                    ),
+                },
+            ));
         } else if aside(old) && !aside(unit) {
-            other.push(format!(
-                "{} can be a piece again, and {id} is still set aside",
-                names(&unit.files)
-            ));
+            let files = names(&unit.files);
+            let says = format!("{files} can be a piece again, and {id} is still set aside");
+            other.push((id, says));
         } else if set(&unit.files) != set(&old.files) {
-            other.push(format!(
-                "{id} holds {} in the plan, and would hold {}",
-                names(&old.files),
-                names(&unit.files)
-            ));
+            let (was, now) = (names(&old.files), names(&unit.files));
+            let says = format!("{id} holds {was} in the plan, and would hold {now}");
+            other.push((id, says));
         }
     }
     for old in (before.iter()).filter(|u| now.units.iter().all(|n| n.id != u.id)) {
-        other.push(format!("{} would be cut into other pieces", old.id));
+        let says = format!("{} would be cut into other pieces", old.id);
+        other.push((&old.id, says));
     }
     added.extend(other);
     added
@@ -1484,7 +1649,9 @@ use u_blocks_rs as _;\n";
                 let text = format!("schema_version = 1\n{}", units.concat());
                 Plan::parse(Path::new("plan.toml"), &text).expect("plan")
             };
-            plan_differences(&facts, &plan(before).units, &plan(now))
+            let (before, now) = (plan(before), plan(now));
+            let differ = plan_differences(&facts, &before.units, &now);
+            differ.into_iter().map(|(_, says)| says).collect::<Vec<_>>()
         };
         let a = unit("u-a", LIVE, "\"a.c\"");
         let b = unit("u-b", LIVE, "\"b.c\"");
