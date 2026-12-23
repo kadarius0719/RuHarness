@@ -995,21 +995,9 @@ fn three_pieces_not_judged_for_two_reasons_are_told_apart() {
 /// limit: with a connected model each further one would be paid for in vain.
 #[test]
 fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
-    let turns = common::Turns::new("cli-checker-slow");
-    let busy = turns.dir().join("busy");
-    // Asked as it runs, so the question for the Rust stays what it was.
-    let wait = format!(
-        "if (access(\"{}\", F_OK) == 0) for (;;) sleep(1);\n  int size = area_need(n);",
-        busy.display()
-    );
-    let c = format!(
-        "#include <unistd.h>\n{}",
-        STORE_C.replace("int size = area_need(n);", &wait)
-    );
-    let tmp = three_answered("cli-checker-slow", &c, "timeout_secs = 20\n", SETTING);
+    let (tmp, slow) = answered_slowly("cli-checker-slow", &["one", "two", "three"]);
     let root = tmp.path();
-    set_aside(root, "u-store");
-    std::fs::write(&busy, "").unwrap();
+    slow.busy();
     let r = ask(root, &["run"]);
     assert_eq!(r.code, 1, "{}", r.said);
     has(
@@ -1025,37 +1013,47 @@ fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
     let last = r.said.lines().last().unwrap();
     assert!(!last.contains("memory checker"), "{last}");
 
-    // The test program ends with the C of every piece: a second time, it is
-    // the Rust linked with it that is named, not the machine.
-    let measure = || {
-        std::fs::remove_file(&busy).unwrap();
-        let r = harness(
-            root,
-            &["gen-driver", "u-one", "--measure-again", "--target", "."],
-        );
-        assert_eq!(r.code, 0, "{}", r.said);
-        std::fs::write(&busy, "").unwrap();
-    };
-    measure();
-    let suspect = [
-        "ended with the C of every piece when it was measured since",
-        "the Rust of u-area, linked here, is the suspect",
-        "`harness verify u-area",
-    ];
-    let r = ask(root, &["migrate", "u-one"]);
-    assert_eq!(r.code, 1, "{}", r.said);
-    has(&r.said, &suspect);
-    assert!(!r.said.contains("A busy machine does that"), "{}", r.said);
-
     // The machine has time again: the same answers are judged.
-    std::fs::remove_file(&busy).unwrap();
+    slow.calm();
     let r = ask(root, &["run"]);
     assert_eq!(r.code, 0, "{}", r.said);
     has(&r.said, &[": 3 pieces moved"]);
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
+}
 
-    // The same of a piece in Rust that is checked again.
-    std::fs::write(&busy, "").unwrap();
+/// The test program of a kept answer ends with the C of every piece: a second
+/// time, it is the Rust linked with it that is named, not the machine. Before
+/// that, status says that the measure passed.
+#[test]
+fn a_kept_answer_whose_test_program_ends_with_the_c_alone_names_the_linked_rust() {
+    let (tmp, slow) = answered_slowly("cli-checker-slow-kept", &["one"]);
+    let root = tmp.path();
+    slow.busy();
+    let r = ask(root, &["migrate", "u-one"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(&r.said, &["A busy machine does that too"]);
+    slow.measure_one(root);
+    let r = ask(root, &["migrate", "u-one"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "ended with the C of every piece when it was measured since",
+            "the Rust of u-area, linked here, is the suspect",
+            "`harness verify u-area",
+        ],
+    );
+    assert!(!r.said.contains("A busy machine does that"), "{}", r.said);
+}
+
+/// The same of a piece in Rust that is checked again.
+#[test]
+fn a_piece_in_rust_whose_test_program_ends_with_the_c_alone_names_the_linked_rust() {
+    let (tmp, slow) = answered_slowly("cli-checker-slow-in-rust", &["one"]);
+    let root = tmp.path();
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    slow.busy();
     let verify = || {
         let r = harness(root, &["verify", "u-one", "--target", "."]);
         assert_eq!(r.code, 1, "{}", r.said);
@@ -1070,7 +1068,7 @@ fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
             "if it passes, the Rust of u-area, linked here, is the suspect",
         ],
     );
-    measure();
+    slow.measure_one(root);
     let said = harness(root, &["state", "status", "--target", "."]).said;
     let line = said.lines().find(|l| l.contains("u-one ["));
     has(
@@ -1082,80 +1080,50 @@ fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
     );
 }
 
-/// On a machine too busy for the Rust of three pieces in a row, one run of
-/// each is cut off where the C ended: a run stops there too, since every
-/// further answer would be paid for and judged no better, and names the
-/// machine, never the memory checker. Judged again, the answers it had count
-/// for nothing.
-#[test]
-fn three_pieces_whose_rust_does_not_end_stop_the_run_and_name_the_machine() {
-    let names = ["one", "two", "three"];
-    let turns = names.map(|name| common::Turns::new(&format!("cli-checker-rust-{name}")));
-    // The C opens a file, so that its Rust may.
-    let c = format!(
-        "#include <stdio.h>\n{}",
-        STORE_C.replace(
-            "  int sum = 0;\n",
-            "  int sum = 0;\n  FILE* f = fopen(\"/nonexistent/f\", \"r\");\n  if (f) fclose(f);\n"
-        )
-    );
-    let tmp = three_answered("cli-checker-rust-slow", &c, "timeout_secs = 20\n", SETTING);
-    let root = tmp.path();
-    set_aside(root, "u-store");
-    for (name, turns) in names.iter().zip(&turns) {
-        // In the place of the answer on file.
-        let traces = unit_dir(root, &format!("u-{name}")).join("traces");
-        let asked = std::fs::read_dir(traces)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .find(|p| p.to_string_lossy().ends_with(".request.json"))
-            .unwrap();
-        let logic = STORE_LOGIC.replace(
-            "pub fn sum(n: i32) -> i32 {\n",
-            &format!(
-                "pub fn sum(n: i32) -> i32 {{\n    \
-                 static ONCE: std::sync::Once = std::sync::Once::new();\n    \
-                 ONCE.call_once(|| {{\n        \
-                 if let Ok(mut f) = std::fs::File::open({:?}) {{\n            \
-                 let mut got = [0u8; 1];\n            \
-                 let _ = std::io::Read::read(&mut f, &mut got);\n            \
-                 while got != *b\"x\" {{\n                std::hint::spin_loop();\n            \
-                 }}\n        }}\n    }});\n",
-                turns.dir().join("turns").display().to_string()
-            ),
-        );
-        assert_ne!(logic, STORE_LOGIC);
-        let ffi = STORE_FFI.replace("store_sum", &format!("{name}_sum"));
-        answer(
-            &asked,
-            &[
-                ("src/logic.rs", "rust", &logic),
-                ("src/ffi.rs", "rust", &ffi),
-            ],
-        );
-        turns.say(&format!("n{}", "x".repeat(400)));
-    }
-    let r = ask(root, &["run"]);
-    assert_eq!(r.code, 1, "{}", r.said);
-    has(
-        &r.said,
-        &[
-            "run: stopped after the Rust of 3 pieces in a row could not be judged",
-            "runs with the Rust of u-one, u-three and u-two did not end in time or could not be \
-             started, for the first time, where the C ended, so this machine is too busy",
-        ],
-    );
-    let last = r.said.lines().last().unwrap();
-    for not in ["memory checker", "the C itself", "not the cause"] {
-        assert!(!last.contains(not), "{not}: {last}");
-    }
-    assert!(!r.said.contains("doctor"), "{}", r.said);
+/// Whether the C of [`answered_slowly`]'s pieces ends: it does not while a
+/// file is there.
+struct Slow(common::Turns);
 
-    // The machine has time again: the same answers are judged.
-    let r = ask(root, &["run"]);
-    assert_eq!(r.code, 0, "{}", r.said);
-    has(&r.said, &[": 3 pieces moved"]);
-    assert!(!r.said.contains("awaiting response"), "{}", r.said);
+impl Slow {
+    fn file(&self) -> std::path::PathBuf {
+        self.0.dir().join("busy")
+    }
+
+    fn busy(&self) {
+        std::fs::write(self.file(), "").unwrap();
+    }
+
+    fn calm(&self) {
+        std::fs::remove_file(self.file()).unwrap();
+    }
+
+    /// Measure u-one's test program while the machine has time.
+    fn measure_one(&self, root: &Path) {
+        self.calm();
+        let r = harness(
+            root,
+            &["gen-driver", "u-one", "--measure-again", "--target", "."],
+        );
+        assert_eq!(r.code, 0, "{}", r.said);
+        self.busy();
+    }
+}
+
+/// [`answered`] with C that does not end while the machine is busy.
+fn answered_slowly(tag: &str, names: &[&str]) -> (TempDir, Slow) {
+    let slow = Slow(common::Turns::new(tag));
+    // Asked as it runs, so the question for the Rust stays what it was.
+    let wait = format!(
+        "if (access(\"{}\", F_OK) == 0) for (;;) sleep(1);\n  int size = area_need(n);",
+        slow.file().display()
+    );
+    let c = format!(
+        "#include <unistd.h>\n{}",
+        STORE_C.replace("int size = area_need(n);", &wait)
+    );
+    let tmp = answered(tag, names, &c, "timeout_secs = 20\n", SETTING);
+    set_aside(tmp.path(), "u-store");
+    (tmp, slow)
 }
 
 /// An answer is kept for the C it was given: the C changed, nothing of it is
