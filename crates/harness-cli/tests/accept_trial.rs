@@ -734,6 +734,46 @@ fn a_trial_that_hangs_or_cannot_run_never_fails_the_accept() {
     assert_eq!(args_of(&tmp).as_deref(), Some("[\"-c\"]"));
 }
 
+/// Rust that does not end on one sample and prints something else on another
+/// is red for certain: it does not end in the words for a busy machine, which
+/// one that only did not end gets.
+#[test]
+fn rust_wrong_on_one_sample_is_not_put_down_to_a_busy_machine() {
+    const COUNT_C: &str = "#include <stdio.h>\n#include \"add.h\"\n\
+        int main(int argc, char **argv) {\n    FILE *f; int n = 0;\n\
+        if (argc < 2) return 2;\n    f = fopen(argv[argc - 1], \"rb\");\n\
+        if (!f) return 1;\n    while (fgetc(f) != EOF) n = add(n, 1);\n\
+        fclose(f);\n    printf(\"%d\\n\", n);\n    return 0;\n}\n";
+    let tmp = project(COUNT_C);
+    tmp.write(TOOL, "[oracle]\ntimeout_secs = 5\n");
+    accepted(&tmp, &[]);
+    // The text sample has 30,014 bytes, the other 16,384.
+    let never_ends = ADD_RS.replace(
+        "a.wrapping_add(b)",
+        "while a == 20_000 {\n        std::hint::spin_loop();\n    }\n    a.wrapping_add(b)",
+    );
+    prepare_piece_with(&tmp, &never_ends);
+    let busy = "verify: next: a run with this Rust did not end in time or could not be started";
+    let v = verify(&tmp);
+    assert_eq!(v.code, 10, "{}", v.all());
+    assert!(v.all().contains(busy), "{}", v.all());
+    let wrong_too = never_ends.replace(
+        "a.wrapping_add(b)",
+        "if a == 16_383 { 16_385 } else { a.wrapping_add(b) }",
+    );
+    let lib = "migration/tools/t-main/units/u-add/add_rs/src/lib.rs";
+    tmp.write(lib, &wrong_too);
+    let v = verify(&tmp);
+    assert_eq!(v.code, 10, "{}", v.all());
+    for words in [
+        "[FAIL] whole-program:sample_text.txt — candidate run failed: it was cut off both times",
+        "[FAIL] whole-program:sample_rand.bin — outputs differ",
+    ] {
+        assert!(v.all().contains(words), "{words}: {}", v.all());
+    }
+    assert!(!v.all().contains("verify: next: "), "{}", v.all());
+}
+
 /// `--run-with` is held to the whole-program check's own rule, each
 /// refusal one sentence with the way out, nothing written; a library has no
 /// such check.

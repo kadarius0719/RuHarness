@@ -542,7 +542,8 @@ fn note(of: Of, words: &str) -> String {
 }
 
 /// The line that says what to run next after a check that found a result
-/// that varies; `None` for every other verdict.
+/// that varies; `None` for every other verdict, one that is red for something
+/// certain beside runs that were only cut off included.
 pub(crate) fn next_step(
     ctx: &TargetContext,
     ledger: &Ledger,
@@ -560,6 +561,11 @@ pub(crate) fn next_step(
         return Ok(None);
     };
     if says_rust_only_cut_off(&check.detail) {
+        // Another check failed for certain: a red as any other, which no check
+        // again will change.
+        if !harness_core::rust_varied::only_the_rust_cut_off(verdict) {
+            return Ok(None);
+        }
         let verify = crate::hint(ctx, &format!("verify {}", unit.id));
         if !rust_holds(ctx, ledger, unit, &verdict.inputs)? {
             return Ok(Some(format!(
