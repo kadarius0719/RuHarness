@@ -3339,8 +3339,9 @@ impl Run<'_> {
     ///   question made from them is `answered`; otherwise in today's, which
     ///   take their place;
     /// - a failure that says a result varies is kept in `varied.turns`, and
-    ///   explained as what it is; so is a test program that printed otherwise
-    ///   on another run or in another build, in the words its check has. Any
+    ///   explained as what it is, unless its runs were only cut off and
+    ///   another check failed for certain; so is a test program that printed
+    ///   otherwise on another run or in another build, in the words its check has. Any
     ///   other is kept in `varied.seen`, and so is Rust that varies only
     ///   because runs were cut off: whether that holds is the list's to say;
     /// - runs of the Rust that were only cut off say nothing against what was
@@ -3529,8 +3530,17 @@ impl Run<'_> {
                 });
             }
         }
-        let explanation = varying_words(&failure.evidence)
-            .map_or(explanation, |(_, words)| self.job.varies_explanation(words));
+        // Runs that were only cut off beside a check that failed for certain:
+        // the ordinary words speak of both, those of a wait of one.
+        let explanation = match varying_words(&failure.evidence) {
+            Some((_, words))
+                if says_rust_only_cut_off(words) && !nothing_but_cut_off(&failure.evidence) =>
+            {
+                failure.explanation.clone()
+            }
+            Some((_, words)) => self.job.varies_explanation(words).into(),
+            None => explanation.into(),
+        };
         if let Some((of_the_test, said)) = said {
             if self.job.stage.texts().stage.is_none() && of_the_test {
                 // How it is followed up, with the commands, is the caller's to
@@ -3557,10 +3567,10 @@ impl Run<'_> {
                 }
                 Some(was) => {
                     failure.class = failed_class(&was.result).unwrap_or(failure.class);
-                    failure.explanation = explanation.into();
+                    failure.explanation = explanation;
                     return Ok(Some(failure));
                 }
-                None => failure.explanation = explanation.into(),
+                None => failure.explanation = explanation,
             }
         }
         let first_seen = varied.first_seen(index, reply.response_hash);

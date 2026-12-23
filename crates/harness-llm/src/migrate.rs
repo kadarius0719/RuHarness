@@ -8129,6 +8129,36 @@ int add(int a, int b) { return a + b; }\n";
         let done = run_with(&fx, &provider, &oracle(vec![wrong, green()]), 1, &[]).unwrap();
         assert_eq!(done.record.turns.len(), 2);
         assert_eq!((asked.borrow().len(), listed(&fx)), (2, (vec![], 0)));
+        let ordinary = format!(
+            "\n[FAILURE CLASS]\ncrash-timeout — {}\n",
+            class_explanation("crash-timeout")
+        );
+        let question = asked.borrow()[1].user.clone();
+        assert!(!question.contains("does not give the same result on every run, where"));
+        // The same of the whole program: one sample wrong, one not ended. It
+        // is told of both, where one that was only cut off is told of a wait.
+        let not_ended = harness_core::verdict::Check::rust_cut_off(
+            "whole-program:two",
+            "The first run timed out after 9s, the second timed out after 9s",
+        );
+        let not_ended = ("whole-program:two", false, not_ended.detail.as_str());
+        let wrong = ("whole-program:one", false, "outputs differ at line 1");
+        for (tag, checks, of_a_wait) in [
+            ("cut-off-and-wrong-sample", vec![wrong, not_ended], false),
+            ("cut-off-sample", vec![not_ended], true),
+        ] {
+            let fx = fixture(tag);
+            let (provider, asked) = scripted("anthropic", true, vec![good(), good()]);
+            let run = |judge| run_with(&fx, &provider, &oracle(judge), 1, &[]);
+            if of_a_wait {
+                run(vec![verdict(&checks)]).unwrap_err();
+            }
+            run(vec![verdict(&checks), green()]).unwrap();
+            let question = asked.borrow()[1].user.clone();
+            assert_eq!(question.contains("a wait that nothing ends"), of_a_wait);
+            assert_eq!(question.contains(&ordinary), !of_a_wait, "{question}");
+            assert_eq!(question.contains("outputs differ at line 1"), !of_a_wait);
+        }
     }
 
     /// Rust whose runs were only cut off is held to it once that was seen
