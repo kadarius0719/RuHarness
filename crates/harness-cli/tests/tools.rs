@@ -601,17 +601,16 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
 
     // One that takes the flag and does nothing with it: the full path is in
     // the build, so that is what is said, and never which one.
-    let (_bin, deaf) = stand_in(
+    let (_bin, deaf_path) = stand_in(
         "deaf-cc-bin",
         "n=$#; i=0; while [ $i -lt $n ]; do a=$1; shift; i=$((i+1))\n\
          case \"$a\" in -fmacro-prefix-map=*) ;; *) set -- \"$@\" \"$a\";; esac; done\n",
     );
-    let deaf = asked(&deaf, "deaf-to-the-flag");
+    let deaf = asked(&deaf_path, "deaf-to-the-flag");
     assert!(deaf.contains(leave_out), "{deaf}");
     assert!(!deaf.contains("stands for \\\"src/a/a.c"), "{deaf}");
     let here = root.canonicalize().unwrap();
     assert!(!deaf.contains(here.to_str().unwrap()), "{deaf}");
-
     // One that fails with and without the flag has said nothing of it.
     let (_bin, broken) = stand_in(
         "broken-cc-bin",
@@ -623,6 +622,53 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
         said.contains("the C compiler does not work here") && said.contains("no licence today"),
         "{said}"
     );
+    // Nor has one that is stopped from outside, though it takes the line
+    // without the flag.
+    let (_bin, stopped) = stand_in(
+        "stopped-cc-bin",
+        "case \"$*\" in \"-fmacro-prefix-map=/ruharness/= -E -x c /dev/null\") kill -9 $$;; esac\n",
+    );
+    let said = run(&stopped, "stopped");
+    assert!(
+        said.contains("the C compiler does not work here") && said.contains("it was stopped"),
+        "{said}"
+    );
+    // Stopped once and then well: asked once more, it takes the flag.
+    let (_bin, once) = stand_in(
+        "once-cc-bin",
+        "case \"$*\" in \"-fmacro-prefix-map=/ruharness/= -E -x c /dev/null\")\n\
+         mkdir \"${0%/*}/once\" 2>/dev/null && kill -9 $$;; esac\n",
+    );
+    let text = asked(&once, "stopped-once");
+    assert!(_bin.join("once").exists(), "never stopped: {text}");
+    assert!(
+        text.contains("__FILE__ in src/a/a.c stands for \\\"src/a/a.c\\\" as the judge"),
+        "{text}"
+    );
+
+    // C that does not compile without its full path: the refusal before any
+    // question names the setting, after the compiler's word; with it, the
+    // question is asked.
+    std::fs::write(
+        root.join("src/a/a.c"),
+        "#ifndef AGAIN\n#define AGAIN\n#define PASTE(a, b) a##b\n#include PASTE(__FI, LE__)\n\
+         #else\nint a_twice(int x) { return 2 * x; }\n#endif\n",
+    )
+    .unwrap();
+    for cmd in ["scan", "plan"] {
+        let r = harness(&[cmd, "--target", target, "--tool", "t-a"]);
+        assert_eq!(r.code, 0, "{cmd}: {}\n{}", r.stdout, r.stderr);
+    }
+    let said = run(&path, "pasted");
+    let line = "If the C names itself with __FILE__ in a way the tool did not see, try \
+                full_file_paths = true under [oracle] in migration/tools/t-a/harness.toml";
+    let (error, way_on) = (said.find("file not found"), said.find(line));
+    assert!(error.is_some() && error < way_on, "{said}");
+    let config = harness_core::config::tool_dir(&root, "t-a").join("harness.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text + "full_file_paths = true\n").unwrap();
+    let said = run(&path, "pasted-full");
+    assert!(said.contains("awaiting response"), "{said}");
 }
 
 /// `gen-driver` through the hand-off: the awaiting line names the envelope

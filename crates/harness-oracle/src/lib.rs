@@ -347,8 +347,8 @@ pub(crate) struct FileArgs {
     /// then a copy's folder named as the original's, in this order.
     pub names: Vec<String>,
     /// What a failed compile with these arguments says after the compiler's
-    /// own words: the project's own C where `names` holds its root
-    /// ([`harness_core::file_names::way_on`]). Never of what the harness
+    /// own words: the project's own C where `names` holds its root and its
+    /// text has to do with that ([`harness_core::file_names::way_on`]). Never of what the harness
     /// wrote, a copy or a test program.
     pub way_on: Option<String>,
 }
@@ -767,8 +767,10 @@ impl Base {
     /// include dirs); a listed file's own folders after the configuration's
     /// flags. A file that is not listed is refused by name.
     pub(crate) fn file_args(&self, file: &Path) -> Result<FileArgs, Error> {
-        let names = self.file_names()?.flags(&self.root)?;
-        let way_on = (!names.is_empty()).then(|| harness_core::file_names::way_on(&self.config));
+        let learnt = self.file_names()?;
+        let names = learnt.flags(&self.root)?;
+        let way_on = matches!(learnt, file_names::FileNames::FromRoot { may_be_why: true })
+            .then(|| harness_core::file_names::way_on(&self.config));
         match &self.layout {
             Layout::Folder {
                 source_dir,

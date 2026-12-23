@@ -218,6 +218,21 @@ fn c_that_needs_its_full_path_is_told_of_the_setting_and_judged_with_it() {
     assert!(green, "{said}");
     assert!(made.contains(&entry), "{made:?}");
 
+    // Nor of C that has nothing to do with its own name.
+    let tmp = TempDir::new("mini-no-header");
+    let (target, unit) = mini_target(tmp.path(), "", GOOD_LIB);
+    write(
+        &tmp.path().join("src/mini/unit.c"),
+        "/* no __FILE__ here */\n#include \"unit.h\"\n#include \"nowhere.h\"\n\
+         int unit_add(int a, int b) { return a + b; }\n",
+    );
+    let said = match CAbiDifferential.verify(&target, &unit) {
+        Ok(verdict) => describe(&verdict),
+        Err(e) => e.to_string(),
+    };
+    assert!(said.contains("nowhere.h"), "{said}");
+    assert!(!said.contains("full_file_paths"), "{said}");
+
     let bad = "#include \"nowhere.h\"\nint main(void) { return 0; }\n";
     let (green, said, _) = judged("mini-pasted-driver", "", Some(bad));
     assert!(!green && said.contains("nowhere.h"), "{said}");

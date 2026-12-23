@@ -955,7 +955,8 @@ fn read_link_failure(words: &str) -> TestLink {
 /// What a failed compile says, for [`TestLink::DoesNotCompile`]: its first
 /// line that names an error (`error:`), else its first meaningful line —
 /// the compiler driver's own `cc failed (…)` line left out — cut to a sane
-/// length.
+/// length, and the harness's own last line
+/// ([`harness_core::file_names::way_on`]) whole after it.
 fn read_compile_failure(words: &str) -> TestLink {
     let meaningful = || {
         words
@@ -967,7 +968,10 @@ fn read_compile_failure(words: &str) -> TestLink {
         .find(|l| l.contains("error:"))
         .or_else(|| meaningful().next())
         .unwrap_or("the compiler said nothing more");
-    TestLink::DoesNotCompile(bounded(line))
+    TestLink::DoesNotCompile(harness_core::file_names::kept_on_the_line(
+        bounded(line),
+        words,
+    ))
 }
 
 /// `line` cut to [`TEST_LINK_LINE_CHARS`] chars, `…` marking a cut.

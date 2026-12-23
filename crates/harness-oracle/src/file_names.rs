@@ -29,7 +29,7 @@
 use crate::exec::{ChildEnd, Runner};
 use crate::{path_str, Base, ConfigFlag, FileArgs, Layout};
 use harness_core::error::Error;
-use harness_core::sources::{include_names, includes_by_macro, names_in};
+use harness_core::sources::{by_macro, include_names, names_a_file_in, names_in};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -38,7 +38,12 @@ use std::sync::Mutex;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileNames {
     /// The file's path from the project's root.
-    FromRoot,
+    FromRoot {
+        /// The project's text uses `__FILE__` or `__BASE_FILE__`, or includes
+        /// a file by a macro: the shorter name may be why its C does not
+        /// compile.
+        may_be_why: bool,
+    },
     /// The full path the compiler is handed. `copies`: the flag can still
     /// name a copy's folder as the original's.
     Full {
@@ -51,7 +56,7 @@ impl FileNames {
     /// The flags every compile of the project's C gets.
     pub(crate) fn flags(self, root: &Path) -> Result<Vec<String>, Error> {
         Ok(match self {
-            FileNames::FromRoot => vec![format!("-fmacro-prefix-map={}/=", path_str(root)?)],
+            FileNames::FromRoot { .. } => vec![format!("-fmacro-prefix-map={}/=", path_str(root)?)],
             FileNames::Full { .. } => Vec::new(),
         })
     }
@@ -70,10 +75,14 @@ impl Base {
     pub(crate) fn learn_file_names(&self, runner: &Runner) -> Result<(), Error> {
         let names = if self.root.to_str().is_none_or(|r| r.contains('=')) || !takes_flag(runner)? {
             FileNames::Full { copies: false }
-        } else if self.full_paths || self.includes_itself() {
+        } else if self.full_paths {
             FileNames::Full { copies: true }
         } else {
-            FileNames::FromRoot
+            match self.names_itself() {
+                NamesItself::Includes => FileNames::Full { copies: true },
+                NamesItself::Somehow => FileNames::FromRoot { may_be_why: true },
+                NamesItself::Nowhere => FileNames::FromRoot { may_be_why: false },
+            }
         };
         // A second call learns the same.
         let _ = self.file_names.set(names);
@@ -108,7 +117,7 @@ impl Base {
         let mut args = args.harness_written();
         let (from, to) = (path_str(copy)?, path_str(original)?);
         let named = match self.file_names()? {
-            FileNames::FromRoot => {
+            FileNames::FromRoot { .. } => {
                 let rel = original.strip_prefix(&self.root).unwrap_or(original);
                 match path_str(rel)? {
                     "" => Some(format!("{from}/=")),
@@ -125,13 +134,13 @@ impl Base {
         Ok(args)
     }
 
-    /// Whether a C file of the program, or a project file it can reach,
-    /// includes a file by `__FILE__` or `__BASE_FILE__`: by the name itself,
+    /// What the C files of the program, and the project files they can reach,
+    /// do with `__FILE__` and `__BASE_FILE__`. One includes itself by the name,
     /// or by a macro one of them or the configuration defines with it, through
     /// as many macros as there are. Read from the text, every branch of every
     /// `#if`; an include is looked up in every folder any file of the program
     /// searches.
-    fn includes_itself(&self) -> bool {
+    fn names_itself(&self) -> NamesItself {
         let mut folders: BTreeSet<PathBuf> = self.include_flag_folders().into_iter().collect();
         let mut waiting: Vec<PathBuf> = self.forced_includes();
         match &self.layout {
@@ -158,8 +167,10 @@ impl Base {
         let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
         let mut included: BTreeSet<String> = BTreeSet::new();
         let mut macros: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut somehow = false;
         for flag in &self.flags {
             if let ConfigFlag::Plain(flag) = flag {
+                somehow = somehow || names_a_file_in(flag.as_bytes());
                 let define = flag.strip_prefix("-D").and_then(|d| d.split_once('='));
                 if let Some((name, value)) = define {
                     let name = name.split('(').next().unwrap_or(name).to_string();
@@ -179,9 +190,10 @@ impl Base {
             let Ok(text) = harness_core::ledger::read_regular(&path, limit) else {
                 continue;
             };
-            let (by_macro, defined) = includes_by_macro(&text);
-            included.extend(by_macro);
-            for (name, names) in defined {
+            let read = by_macro(&text);
+            somehow = somehow || read.names_a_file || !read.included.is_empty();
+            included.extend(read.included);
+            for (name, names) in read.defined {
                 macros.entry(name).or_default().extend(names);
             }
             for (name, _) in include_names(&text) {
@@ -197,19 +209,34 @@ impl Base {
         let mut waiting: Vec<String> = included.into_iter().collect();
         while let Some(name) = waiting.pop() {
             if name == "__FILE__" || name == "__BASE_FILE__" {
-                return true;
+                return NamesItself::Includes;
             }
             // Each macro once: a second time it is gone.
             waiting.extend(macros.remove(&name).into_iter().flatten());
         }
-        false
+        match somehow {
+            true => NamesItself::Somehow,
+            false => NamesItself::Nowhere,
+        }
     }
 }
 
+/// What a project's C does with its own files' names ([`Base::names_itself`]).
+enum NamesItself {
+    /// It includes a file by one: only the full path finds it.
+    Includes,
+    /// It uses one, or includes a file by a macro.
+    Somehow,
+    /// Neither.
+    Nowhere,
+}
+
 /// Whether the compiler `runner` finds takes the flag, asked once for each
-/// `PATH`: a process meets one compiler a `PATH`. One that refuses the same
-/// line without the flag too says nothing of it: an `Err` with its words, and
-/// the next build asks again.
+/// `PATH`: a process meets one compiler a `PATH`. Only a compiler that ends by
+/// itself with an error, and takes the same line without the flag, says that
+/// it does not know it. One stopped from outside is asked once more, and then
+/// it is an `Err`; so is one that refuses the line without the flag too, with
+/// its words. Neither is remembered: the next build asks again.
 fn takes_flag(runner: &Runner) -> Result<bool, Error> {
     static ASKED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
     let path = crate::exec::child_path(std::env::var_os("PATH"), &runner.root)
@@ -218,27 +245,55 @@ fn takes_flag(runner: &Runner) -> Result<bool, Error> {
     if let Some(takes) = asked.get(&path) {
         return Ok(*takes);
     }
-    let line = |flag: Option<&str>| -> Vec<String> {
-        (["cc"].into_iter().chain(flag))
-            .chain(["-E", "-x", "c", "/dev/null"])
-            .map(str::to_string)
-            .collect()
-    };
-    let ran = runner.tool_run(&line(Some("-fmacro-prefix-map=/ruharness/=")))?;
-    let takes = match ran.end {
-        ChildEnd::Exited(status) if status.success() => true,
-        // It says nothing of the flag, and a build without it is another
-        // program: better none.
-        ChildEnd::TimedOut => return Err(Error::Invariant(runner.tool_timed_out("cc"))),
-        ChildEnd::Exited(_) | ChildEnd::OutputOverflow => match runner.tool_outcome(&line(None))? {
-            Ok(_) => false,
-            Err(words) => {
-                return Err(Error::Invariant(format!(
-                    "the C compiler does not work here, asked to preprocess an empty file: {words}"
-                )))
-            }
+    let takes = match probe(runner, Some("-fmacro-prefix-map=/ruharness/="))? {
+        Probe::Taken => true,
+        Probe::Refused(_) => match probe(runner, None)? {
+            Probe::Taken => false,
+            Probe::Refused(words) => return Err(does_not_work(&words)),
         },
     };
     asked.insert(path, takes);
     Ok(takes)
+}
+
+/// What a compiler that ended by itself says to an empty file.
+enum Probe {
+    Taken,
+    /// Its words.
+    Refused(String),
+}
+
+/// Have the compiler preprocess an empty file, with `flag` or without; once
+/// more when it was stopped from outside, since that says nothing of it.
+fn probe(runner: &Runner, flag: Option<&str>) -> Result<Probe, Error> {
+    let argv: Vec<String> = (["cc"].into_iter().chain(flag))
+        .chain(["-E", "-x", "c", "/dev/null"])
+        .map(str::to_string)
+        .collect();
+    let mut ended = String::new();
+    for _ in 0..2 {
+        let ran = runner.tool_run(&argv)?;
+        let said = String::from_utf8_lossy(&ran.stderr);
+        ended = match ran.end {
+            ChildEnd::Exited(status) if status.success() => return Ok(Probe::Taken),
+            ChildEnd::Exited(status) if crate::cut::stopped(status, &said) => {
+                format!("it was stopped ({status})")
+            }
+            ChildEnd::Exited(status) => {
+                return Ok(Probe::Refused(format!(
+                    "cc failed ({status}):\n{}",
+                    crate::exec::stderr_excerpt(&ran.stderr)
+                )))
+            }
+            ChildEnd::TimedOut => return Err(Error::Invariant(runner.tool_timed_out("cc"))),
+            ChildEnd::OutputOverflow => "it printed too much".to_string(),
+        };
+    }
+    Err(does_not_work(&ended))
+}
+
+fn does_not_work(words: &str) -> Error {
+    Error::Invariant(format!(
+        "the C compiler does not work here, asked to preprocess an empty file: {words}"
+    ))
 }

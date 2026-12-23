@@ -221,7 +221,7 @@ fn run_trial(
             let why = cut_line(error_line(&scrubber.apply(&words)), MAX_WHY);
             return Ok(Outcome::NotTried(format!(
                 "it did not build: {}",
-                harness_core::file_names::kept(why, &words).replace('\n', ". ")
+                harness_core::file_names::kept_on_the_line(why, &words)
             )));
         }
     }

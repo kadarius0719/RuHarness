@@ -979,12 +979,24 @@ pub fn include_names(src: &[u8]) -> Vec<(String, bool)> {
     names.into_iter().collect()
 }
 
-/// The names `src` includes a file by (`#include CONFIG`, `#include
-/// __FILE__`), and every macro it defines, each with the names in its text;
-/// in any `#if` branch.
-pub fn includes_by_macro(src: &[u8]) -> (BTreeSet<String>, Vec<(String, BTreeSet<String>)>) {
+/// What one file's text has to do with its own name ([`by_macro`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ByMacro {
+    /// The names it includes a file by (`#include CONFIG`, `#include
+    /// __FILE__`).
+    pub included: BTreeSet<String>,
+    /// Every macro it defines, with the names in its text.
+    pub defined: Vec<(String, BTreeSet<String>)>,
+    /// It uses `__FILE__` or `__BASE_FILE__`.
+    pub names_a_file: bool,
+}
+
+/// Read a file's text for [`ByMacro`], in any `#if` branch.
+pub fn by_macro(src: &[u8]) -> ByMacro {
     let (mut included, mut defined) = (BTreeSet::new(), Vec::new());
+    let mut names_a_file = false;
     for line in strip_comments(&splice(src)).split(|&b| b == b'\n') {
+        names_a_file = names_a_file || names_a_file_in(line);
         if let Some(rest) = include_head(line).map(trim_start) {
             if !rest.starts_with(b"\"") && !rest.starts_with(b"<") {
                 included.extend(names_in(rest));
@@ -998,7 +1010,29 @@ pub fn includes_by_macro(src: &[u8]) -> (BTreeSet<String>, Vec<(String, BTreeSet
             }
         }
     }
-    (included, defined)
+    ByMacro {
+        included,
+        defined,
+        names_a_file,
+    }
+}
+
+/// Whether a line of C uses `__FILE__` or `__BASE_FILE__`.
+pub fn names_a_file_in(line: &[u8]) -> bool {
+    line.windows(b"FILE__".len()).any(|w| w == b"FILE__")
+        && (names_in(line).iter()).any(|n| n == "__FILE__" || n == "__BASE_FILE__")
+}
+
+/// The code of `src`: no comment and no directive, those as empty lines.
+pub fn without_directives(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len());
+    for line in strip_comments(&splice(src)).split(|&b| b == b'\n') {
+        if !trim_start(line).starts_with(b"#") {
+            out.extend_from_slice(line);
+        }
+        out.push(b'\n');
+    }
+    out
 }
 
 /// The names in a line of C, in order.

@@ -143,9 +143,15 @@ fn of_file(
         (marked.and_then(|m| harness_scan::in_build::file_names(printed, Some(&m), root, own)))
             .or_else(|| {
                 // The mark could not be put in: what is not found is not told
-                // to be absent.
+                // to be absent, in the file or in any it includes.
                 let mut seen = harness_scan::in_build::file_names(printed, None, root, own)?;
-                seen.entry(own.to_string()).or_default();
+                let told: BTreeSet<_> = seen.keys().filter_map(|f| rel(f)).collect();
+                for file in read.files.iter().map(String::as_str).chain([own]) {
+                    let new = rel(file).filter(|f| !told.contains(f));
+                    if new.is_some_and(|f| code_names_file(base, &read, &f)) {
+                        seen.entry(file.to_string()).or_default();
+                    }
+                }
                 Some(seen)
             })
     });
@@ -183,12 +189,25 @@ fn of_file(
 /// Whether the text of the project's file `rel` uses `__FILE__`, itself or
 /// through a macro of the project.
 fn names_file(base: &Base, read: &harness_scan::in_build::Read, rel: &str) -> bool {
-    let Ok(text) = std::fs::read(base.root.join(rel)) else {
-        return false;
-    };
-    let text = harness_core::sources::strip_comments(&text);
-    read.names_used(&String::from_utf8_lossy(&text))
-        .contains("__FILE__")
+    uses(base, read, rel, harness_core::sources::strip_comments)
+}
+
+/// [`names_file`] of the file's code alone: a macro only defined there, or an
+/// include by that name, is no use.
+fn code_names_file(base: &Base, read: &harness_scan::in_build::Read, rel: &str) -> bool {
+    uses(base, read, rel, harness_core::sources::without_directives)
+}
+
+fn uses(
+    base: &Base,
+    read: &harness_scan::in_build::Read,
+    rel: &str,
+    of: impl Fn(&[u8]) -> Vec<u8>,
+) -> bool {
+    std::fs::read(base.root.join(rel)).is_ok_and(|text| {
+        read.names_used(&String::from_utf8_lossy(&of(&text)))
+            .contains("__FILE__")
+    })
 }
 
 /// What the compiler prints of the C file `c` with `args`, through the file

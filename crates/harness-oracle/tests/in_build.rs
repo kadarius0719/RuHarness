@@ -659,6 +659,21 @@ fn c_that_includes_itself_is_still_built() {
     assert_eq!(built.helpers.len(), 1, "{built:?}");
     assert_eq!(built.file_names, named(&[("lib/piece.c", &[], true)]));
 
+    // A name the header holds in a form no search finds (here: made a string
+    // once more) is said to be used, and not to be read.
+    write(
+        &tmp.path().join("inc/help.h"),
+        "#ifndef HELP_AGAIN\n#define HELP_AGAIN\n#include __FILE__\n#else\n\
+         #define TEXT_(x) #x\n#define TEXT(x) TEXT_(x)\n\
+         static inline int help_width(int v) { return v + (int)sizeof(TEXT(__FILE__)); }\n\
+         #endif\n",
+    );
+    let built = harness_oracle::in_build(&target, unit).expect("asked");
+    assert_eq!(
+        built.expect("it compiles").file_names,
+        named(&[("inc/help.h", &[], false), ("lib/piece.c", &[], true)])
+    );
+
     // A macro that stands for another file is no such thing.
     write(
         &tmp.path().join("inc/help.h"),

@@ -1567,7 +1567,7 @@ fn out_of_date(shown: &str, parts: usize, why: &str, plan: &str) -> String {
 /// Whether a compiler or a linker that failed was stopped from outside (a
 /// signal, no room left), itself or the program it had started, which it
 /// then only reports: that is not a word about what it was given.
-fn stopped(status: std::process::ExitStatus, said: &str) -> bool {
+pub(crate) fn stopped(status: std::process::ExitStatus, said: &str) -> bool {
     // A shell's way of saying that a signal ended its child.
     status.code().is_none_or(|code| code > 128)
         || [
@@ -1702,7 +1702,7 @@ impl Bench {
     fn args(&self, file: &Path) -> Result<FileArgs, Error> {
         let mut args = self.base.file_args(file)?;
         if args.names.is_empty() {
-            args.names = FileNames::FromRoot.flags(&self.base.root)?;
+            args.names = FileNames::FromRoot { may_be_why: false }.flags(&self.base.root)?;
         }
         Ok(args)
     }

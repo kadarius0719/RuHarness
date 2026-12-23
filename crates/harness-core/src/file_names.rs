@@ -59,6 +59,11 @@ pub fn kept(said: String, words: &str) -> String {
     }
 }
 
+/// [`kept`] for a sentence that is shown on one line.
+pub fn kept_on_the_line(said: String, words: &str) -> String {
+    kept(said, words).replace('\n', ". ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

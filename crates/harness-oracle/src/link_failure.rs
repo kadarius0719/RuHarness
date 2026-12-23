@@ -208,7 +208,7 @@ fn fallback(words: &str) -> String {
         Some((at, _)) => format!("{}…", &quoted[..at]),
         None => quoted,
     };
-    format!("{LEAD}: {cut}")
+    harness_core::file_names::kept_on_the_line(format!("{LEAD}: {cut}"), words)
 }
 
 #[cfg(test)]
@@ -349,5 +349,12 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
         assert!(d.ends_with('…'), "{d}");
         assert_eq!(d.chars().count(), LEAD.len() + 2 + FALLBACK_CHARS + 1);
         assert_eq!(detail("cc failed (exit status: 1):\n", &[]), LEAD);
+        // The harness's own last line is kept whole, once.
+        let way_on = harness_core::file_names::way_on("harness.toml");
+        for more in ["", "a\nb\nc\nd\n", &long] {
+            let d = detail(&format!("x.c:1:1: error: no\n{more}\n{way_on}"), &[]);
+            assert!(d.ends_with(&way_on) && !d.contains('\n'), "{d}");
+            assert_eq!(d.matches(&way_on).count(), 1, "{d}");
+        }
     }
 }

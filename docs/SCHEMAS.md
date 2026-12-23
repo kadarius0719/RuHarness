@@ -1441,7 +1441,9 @@ shadowing forging green — all fixed below).
       spells it), and a part of a cut file its original's. A file with several values names them
       all and says that it is not one name. (Where the mark cannot be put in, as in C that
       includes itself by `__FILE__`, the value is looked for as a string that is the file's own
-      name; one that is not found is said to be unread.)
+      name; one that is not found, in the C file or in a header it includes, is said to be
+      unread.) A `#line` of the C's own that names a full path outside the project is shown as
+      the C has it.
       Where a value is the full path on the judge's machine (the builds do not take the folder
       away, or a compiler took the flag and did nothing with it), the Rust's request says so,
       never which path, and that the Rust writes the path from the root and says so in its notes;
@@ -2291,15 +2293,17 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   part of a cut file has its original's name from its `#line`.
   The builds stay as they were, full paths and all, where the compiler does not know the flag
   (gcc before 8, clang before 10; asked once, `cc -fmacro-prefix-map=… -E -x c /dev/null`; when
-  that fails the same line is asked without the flag, and when that fails too the command stops
-  with the compiler's own words), where the project's path holds `=` (the flag's own separator),
+  the compiler ends with an error the same line is asked without the flag, and when that fails too
+  the command stops with the compiler's own words; one stopped from outside is asked once more,
+  and then the command stops too), where the project's path holds `=` (the flag's own separator),
   where the C includes a file by `__FILE__` or `__BASE_FILE__` (by the name, or by a macro of the
   C or of the configuration's `-D` flags that is written with it, through as many macros as there
   are), which finds a file by a full path only, and where the project asks for it:
   `[oracle] full_file_paths = true` (below). It is one decision for the whole project, never one
   file at a time. The questions then say so.
   A compile of the project's own C that the compiler refuses while the folder is taken away says
-  the compiler's words first, then one line that names `full_file_paths` as something to try.
+  the compiler's words first, then one line that names `full_file_paths` as something to try; only
+  where the project's text uses `__FILE__` or `__BASE_FILE__`, or includes a file by a macro.
   Which of two such flags counts is proved for Apple clang only (the longest match); that gcc
   takes the last one given is from memory of its sources, and not proved.
   No record names the flag and none went out of date with it: a verdict, a test program's
