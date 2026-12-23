@@ -147,6 +147,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-23 — **What finishes a program asks for a current scan, and a unit that is no piece is refused by every command that could accept it** — gate `q46`; the reviewer's six smaller findings built; one way left to finish with C nobody checked, next.
 - 2026-12-23, the morning — **What a writer had to guess is kept and shown as its own word, and the questions give facts from the C as built** — gate `q48`; `RUHARNESS_NOTES`; `assert` as built; macro values; a map that cannot be read is asked for first.
 - 2026-12-23 — **The critic's review: the result is real, two things said were not true, and the numbers were read too strongly** — the person asked for an independent critic; the verdict; thirteen corrections of the record with their numbers (who wrote the scenarios, eight forms of the command, 86 runs that really decompress, `unsafe` used 2,130 times in code, writers that had file tools, planted bugs in sum); what held; what only a run can tell; three rules on how a result is told.
+- 2026-12-23 — **The C's own file name is the same on every computer (gate `q49`)** — `__FILE__` is the path from the project's root in the judge's builds; its value is read from the build; `full_file_paths` as the way on; a test program whose output holds the project's folder is refused; what two refusals before the gate caught; a race in the tests' set-up; two faults of the adoption list a person can meet; what is not proved.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9362,3 +9363,106 @@ the only page that travels with the program, and nobody who gets the program has
 the tool and is not built; so is the wider comparison. Both stand first in the kickoff.
 
 **Revisit when** the wider comparison has been run: say then what it found, whichever way it comes out.
+
+## 2026-12-23 — The C's own file name is the same on every computer (gate `q49`)
+
+**Seen.** C can print the name of its own source file: `__FILE__`, in an error message or a failed `assert`.
+The judge gave the compiler each file by its full path, so such C printed this computer's folders. No Rust
+could print the same, and on the next computer the C itself would print something else. A piece that did so
+could never pass, and each answer would have been paid for in vain.
+
+**Decided: in every build of the project's C whose program is run or whose code is compared, `__FILE__` is
+the file's path from the project's root** (the compiler's flag `-fmacro-prefix-map`). *Why.* The Rust can
+print that, and every computer gives the same answer. The full path stays, for the whole project, where the
+flag cannot be used: a compiler that does not know it (gcc before 8, clang before 10), a project path with
+`=` in it, and C that includes itself.
+
+**Decided: the questions give the value read from the build, never one worked out from the file's place.**
+*Why.* It can differ: generated C may name another file, and a compiler may take the flag and do nothing
+with it. Both questions say it, the one for the test program and the one for the Rust.
+
+**Decided: C that includes itself is recognised,** by `#include __FILE__`, by `__BASE_FILE__`, through a
+chain of macros or a `-D` flag. *Why.* Such an include finds its file by the full path only, and the C would
+stop compiling.
+
+**Decided: there is a way on for what we did not foresee:** `[oracle] full_file_paths = true` in
+`harness.toml`. It is off by default, and then nothing is recorded and nothing goes out of date. Changing it
+puts the verdicts behind, and `harness verify --behind` settles them with no model. One case does ask a
+model: a test program, of a piece not yet in Rust, whose output then holds the project's folder is refused,
+and a new one is asked for. *The setting does not touch how a file is cut:* the parts of a cut file name it
+by its path from the root in any case.
+
+**Decided: a test program whose output holds the project's folder on this computer is refused,** with the
+setting on or off. *Why.* The C agrees with itself here, yet the same check in another folder would not give
+the same answer. *These words are not said of a red sample of the whole program.* A program that prints the
+name of its input file prints the folder on both sides, and rightly.
+
+**No verdict made before is put behind.** *Why.* No Rust knew the full path, so a piece that was green
+cannot have had it in an output that was compared.
+
+**The road, and what the review before the gate is for.** The first five commits had a yes from the
+reviewer, with smaller points. The main session held them back all the same: the question stated a value of
+`__FILE__` that nobody had read, and a project that includes itself would have stopped compiling with no way
+on. With that added, the reviewer said no twice.
+- *The first no, for two things.* The builder had added a rule of its own: no cutting of a file that uses
+  `__FILE__` while the setting is on. It also stopped a cut that existed from being made again, a dead end.
+  And one refusal had lost the line that names the setting. The ruling: the setting does not touch cutting
+  at all.
+- *The second no, for one thing.* The words about the project's folder had been added to a red sample of the
+  whole program, where they can be false. The ruling: they come out whole. A sentence that can be false, in
+  a question that costs money, is worse than none.
+Then came the yes, and nothing had reached `main` before it. *The lesson:* both times the fault was in what
+had been added to mend something else, so the mend is read again too.
+
+**A test that failed once.** In the builder's full run the cockpit's test
+`view::tests::map::no_act_or_item_lacks_a_line` failed with "this folder already holds migration results
+made elsewhere", and passed when it was repeated. It was not put on the list of timed tests. The reviewer
+found a cause by reading; no run has shown it. The walk over all screens (`each_fixture`) makes the same
+scratch folder 21 times. Any command that writes the list of trusted folders drops each entry whose folder
+is not there at that moment, and writes the list a little later. The tests' own helper (`testing::adopt`)
+first reads the list without the lock, and may still see the entry that is about to go. The helper and the
+dropping are from 2026-10-08, the walk from 2026-12-02. The mend, not done: the helper always records the
+folder, under the lock.
+
+*Until it is mended, in a gate:* that sentence from a test that makes the same scratch folder again (the
+three walks: "line-walk", which is this one, "space-walk" and "words-walk") fits the cause, so the suite is
+run again and it is noted. From any other test it is not explained, and it counts. In gate `q49` it did not
+happen.
+
+**Two faults a person can meet,** found on the way, on `main` before this round and not mended:
+- *A project whose folder is missing for a while is forgotten.* It was moved, or its disk is not plugged in,
+  while any command writes the list. Its entry is dropped. Later the project reads as "made elsewhere", and
+  the yeses given with `harness allow` are gone too.
+- *Two commands at once on a new project.* The first records the project only when it ends. The second is
+  refused as "made elsewhere" and told to add `--adopt`, which would delete build folders and mark the
+  verdicts as made elsewhere.
+
+**The gate.** `q49` on `1f90b5d7` (thirteen commits), 10:13:02 to 10:55:31, clean, no test run twice: core
+561, llm 489, oracle 820, cli 367, tui 1011, mcp 102. Beside it, by hand: `harness-scan` 160 and, for the
+first time, `harness-detect` 13. Pushed at 10:55.
+
+**On the real zstd run.** Before the gate the new programs read it with no line of its status different.
+They went to it at 10:56:43. From 10:56:49 to 11:00:28 the check on real inputs agreed again: 5,784 runs,
+which are 723 files in 8 forms of the command, 1,360 of them ending in the same error on both sides. It is
+the same narrow check as before (the critic's entry, above). `u-fileio` was judged again, green; the program
+was written out again, with its three samples identical; 46 of 46, and no line of the status different. That
+shows only that nothing compared there depended on the full path.
+
+**Not proved.**
+- Which of two matching flags gcc takes. Only Apple clang 21 was tried; for gcc it rests on memory of how it
+  is written.
+- Anything on Linux.
+- The refusal looks at what a test program prints, not inside the files it leaves in its folder. A path to
+  the project that goes through a link is not noticed either.
+- A red from `harness verify --behind` after the setting is turned on says nothing of why.
+- The cause of the test that failed once was read, not reproduced.
+
+**Next, after the critic's items:** the two faults and the race above. And three small points of the
+reviewer's. When a file was cut only this minute, `harness plan` says how to keep a file whole but not how
+to undo the cut (`crates/harness-oracle/src/cut.rs`): it should name the way, or say plainly that this cut
+stays. The advice to take `full_file_paths` out (`crates/harness-cli/src/gen_driver.rs`) should begin "if it
+is `__FILE__` that prints it". And `docs/topics/judge.md` still says "so no Rust can print it", which is
+more than is true.
+
+**Revisit when** a project is built with gcc; when a person meets either fault of the list of trusted
+folders; or when a piece is refused for real because its test program prints the project's folder.
