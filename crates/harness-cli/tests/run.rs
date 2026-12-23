@@ -1022,6 +1022,7 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
     for (cmd, extra) in [
         ("verify", &asks[..0]),
         ("gen-driver", &asks),
+        ("gen-driver", &["--measure-again"]),
         ("migrate", &asks),
         ("promote", &["0123456789abcdef"]),
         ("override", &["src"]),

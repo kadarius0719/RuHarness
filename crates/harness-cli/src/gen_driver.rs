@@ -747,6 +747,11 @@ pub fn cmd_measure_again(unit_id: &str, target: &TargetArg, allow_unsandboxed: b
         &Ledger::of(&ctx),
         &format!("gen-driver {unit_id} --measure-again"),
     )?;
+    // Before the piece's files are read, which may not be there.
+    let ledger = Ledger::of(&ctx);
+    let plan = Plan::load(&ledger.plan_path())?;
+    let facts = crate::load_facts(&ctx, &ledger)?;
+    crate::no_piece_first(&ctx, &facts, &plan, plan.unit(unit_id)?)?;
     let piece = Piece::load(ctx, unit_id)?;
     let unit = piece.plan.unit(unit_id)?;
     piece.must_be_planned_on_todays_c(unit)?;
