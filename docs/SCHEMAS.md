@@ -253,9 +253,10 @@ replaces = ["src/zopfli/katajainen.c"]
   `no_piece`. A line under it, `status:   <how it comes back>`, is the event's and harness-mcp's
   `way_on` (fenced there: it can name files; `program::way_back`, read from the disk and `harness.toml`): put its C back, then `scan`
   and `plan`; or, for a file that is there, that the program's file list (`files`) or folder
-  (`source_dir`) leaves it out, and what puts it back in. A list `project accept` wrote from the
-  project map holds what the program needs: no command puts one file into it, `project map` and
-  `project accept <id>` make it anew. For a unit whose C other pieces hold: what is left to do is
+  (`source_dir`) leaves it out, and what puts it back in. No command puts one file into a list
+  `project accept` wrote from the project map: `project map` and `project accept <id>` make it anew,
+  and for a file that defines the same functions as one that was kept, `project accept <id> --keep
+  <set>=<file>` keeps it instead. For a unit whose C other pieces hold: what is left to do is
   done there, its work stays in its folder, and it comes back by itself if its files are one piece
   again.
   Every command that can make a unit `verified`, ask a model about it or give it a yes is refused
@@ -263,14 +264,30 @@ replaces = ["src/zopfli/katajainen.c"]
   `migrate`, `gen-driver` (`--measure-again` too), `promote`, `override`, and `allow`
   (`--take-back` is not); so is every act of the cockpit and of its chat on it, but setting a
   waiting try aside.
-- **What finishes the program asks on a current scan (2026-12-22).** Which units are pieces is read
-  from the facts, so C that came back since the scan would be left out and nobody told. `verify`,
-  `migrate`, `promote` and `override` of the piece holding `main`, `export`, and `inputs check` and
-  `build --to` once that piece is accepted, are refused while a file of the program was edited, added
-  or removed since the scan, as `plan` and `run` are (`features::whole_program_is_scanned`; exit 1,
-  kind `stale`: `facts.jsonl is stale: 1 file has changed since the scan (edited, added or removed);
-  run `harness scan` first`), or while a cut file's parts are out of date. The check of any other
-  piece does not read the whole program.
+- **What finishes the program asks on today's scan and today's plan (2026-12-22, the plan
+  2026-12-23).** Which units are pieces is read from the facts and the plan, so C that came in since
+  would be left out with nobody told, and a piece whose C left would still count. `verify`, `migrate`,
+  `promote` and `override` of the piece holding `main`, its judge, `export`, `inputs check` and
+  `build --to` once that piece is accepted, and `run` (when it starts, `--list` too, and before it
+  says what is left) ask first (`program::is_todays`), exit 1, kind `stale`:
+  - the scan: refused while a file of the program was edited, added or removed since, or a cut
+    file's parts are out of date: `facts.jsonl is stale: 1 file has changed since the scan (edited,
+    added or removed); run `harness scan`, then `harness plan`, first`;
+  - the plan: worked out in memory as `harness plan` does (`planner::plan_in_memory`, the one way of
+    planning; nothing is built or written), and refused when a piece would be added, set aside,
+    brought back or given other files. The first difference is named, a file no piece holds before
+    any other: `plan.toml is stale: src/new.c is in the program and no piece holds it (and 1 more);
+    run `harness plan` first`, or `src/old.c is no longer among the program's files, and u-old still
+    counts`.
+
+  What `plan` keeps of a person's hand is no difference: a status (their own `blocked`), notes,
+  comments, the order, what is allowed; nor is a hash, a signature or a call it would write anew (an
+  edited piece is out of date by its own check), nor a file that makes no piece (variables or private
+  functions alone). A hand edit `plan` would undo (another `files`, a `[[unit]]` deleted, one it set
+  aside made `pending`) cannot be told from an old plan and is refused as one. Not found here: that
+  `plan` would only now cut a file one piece holds already (a limit lowered since), which is known
+  only by building it; its C is held either way. The check of any other piece does not read the whole
+  program.
 - **A set-aside unit that is a piece still.** A `blocked` unit one of whose files is still in the
   program and held by no such unit, whoever set it aside, holds the piece with `main` back as any
   piece still C. When the plan set it aside itself (one of its two comments stands there) because no
@@ -279,7 +296,8 @@ replaces = ["src/zopfli/katajainen.c"]
   [blocked] src/x.c stays in the program, but no function other files can call is left in it, so no
   piece can be made of it plan=…`, the event's and harness-mcp's `stands_still`, with `way_on` what a
   person can do: move what the program still needs of it into a C file that has a piece, take it out
-  of the program, then `scan` and `plan`; or give it a function other files call. `plan`'s change
+  of the program (where `project accept` wrote the file list, `project map` and `project accept
+  <id>` do that), then `scan` and `plan`; or give it a function other files call. `plan`'s change
   line (`unit u-x: set aside (blocked): <why>; <what to do>`), `run`'s line for it, the `moves last`
   refusals of `migrate`, `verify` and `export`, and the cockpit's card say the same.
 - **A C file that is too large (2026-12-21).** `harness plan` cuts a listed C file above
@@ -3718,9 +3736,10 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   compares the C and the Rust from outside, so it cannot see this.`) is said only when a note
   of another kind is among them (`worth_knowing::says_closing`, `Kind::closes`), right after
   those notes and before this kind's long form (`long_lines`: on the command line, in the
-  cockpit's card). The exported README writes two lists, each crate under its folder: the
-  notes the closing sentence applies to, then that sentence, then this kind's notes (a crate
-  holding both is named in each list). Never asked for, with or without the memory grant: no
+  cockpit's card). The exported README writes one entry a piece, with this kind's notes after
+  the others, and the sentence once after the list; when the list also holds notes it is not true
+  of, it reads `The judge compares the C and the Rust from outside. What a note describes was not
+  checked unless the note says how.` Never asked for, with or without the memory grant: no
   paragraph in the note to a model, no cost, no caution; `ask_line` names only the kinds
   asked for beside it, and is `None` for it alone. With it the only note,
   `--steer-worth-knowing` is refused, nothing written (exit 1): `<UNIT>'s Rust gives memory
@@ -3741,7 +3760,9 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
 - `state status` / the `unit` event: additive `promotion_interrupted` — the attempt id of
   a `.promote-<id>/` marker, or `legacy` for a bare `.<crate>.prev`, reported only when no
   live writer holds the ledger, INSTEAD of `contradiction`; human line `<< promotion of
-  <id> interrupted — the next writing command recovers it`.
+  <id> interrupted — the next writing command recovers it`. Those commands refuse a unit that is
+  no piece of the program, so its line ends `interrupted — left as it is while this is no piece;
+  once it is one again, the next writing command recovers it`.
 
 ## Writer table additions
 
@@ -6015,9 +6036,9 @@ Every piece crate it depends on is checked as `verify` checks a piece's crate fi
 
 **`harness verify <main unit>`.** Refused, before anything is built, when the whole-program
 check is not configured, when a piece of the plan is not yet accepted
-(`u-main moves last: these pieces are still C: a, b, c, d, e and 3 more`), when the scan is out of
-date, or when the crate
-folder or one of its two model-written files is missing. Then `cargo build --release --offline`
+(`u-main moves last: these pieces are still C: a, b, c, d, e and 3 more`, then for a set-aside
+unit that is a piece still why it stands still and what to do), when the scan or the plan is out
+of date, or when the crate folder or one of its two model-written files is missing. Then `cargo build --release --offline`
 in the tool sandbox (writes only this crate's `target/` and `Cargo.lock`; no C is compiled
 for it, the system's `cc` only links), the binary `target/release/<program name>`. A build
 that fails is one red `rust-build` check. Else the checks, in order:
@@ -6116,8 +6137,8 @@ new record replaces the old.
 - a piece behind: its verdict missing, red or out of date (the staleness `state status` reads),
   its status contradicting it, or one `verify --behind` would re-check —
   `re-check first: a, b, c, d, e and 3 more are behind …`;
-- the scan is out of date (`facts.jsonl is stale: …`, "What finishes the program asks on a
-  current scan" above);
+- the scan or the plan is out of date (`facts.jsonl is stale: …`, `plan.toml is stale: …`, "What
+  finishes the program asks on today's scan and today's plan" above);
 - the name: `--name`, else the record's, else the stem of the file holding `main`, refused
   when that is `main`
   (`the program's name is not known: main.c does not say it. Give it with --name, for example
