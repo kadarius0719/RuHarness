@@ -324,4 +324,15 @@ fn a_piece_whose_newest_check_ended_with_no_verdict_is_never_done() {
         )),
         "{card}"
     );
+    // In a cockpit opened on a tool, the command is the tool's.
+    app.config.tool = Some("t-cli".into());
+    let card = crate::explain::explain(&app, &app.selection)
+        .card
+        .join("\n");
+    assert!(
+        card.contains(&format!(
+            "`harness gen-driver {first} --measure-again --tool t-cli`"
+        )),
+        "{card}"
+    );
 }
