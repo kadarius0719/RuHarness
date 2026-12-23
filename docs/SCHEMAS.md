@@ -1325,13 +1325,13 @@ shadowing forging green — all fixed below).
   up defined (the last `-D`/`-U` of it), so whether the `assert()` of `<assert.h>` checks,
   after the sentence that comes first since 2026-12-22: where the C or a header of its own
   defines `assert` itself, only that definition counts, and it may check nothing (zstd's does
-  at its usual debug level; the harness does not look for such a definition); that the optimisation
+  at its usual debug level). Those two sentences are for a request made without asking the
+  compiler; with its answer (next entry) the request says what the compiled C holds instead; that the optimisation
   level is the harness's own (the build's `-O` named as not used) with `-ffp-contract=off`;
   and the machine: the project map's `toolchain.target` without its system's version
   (`arm64-apple-darwin27.0.0` reads `arm64-apple-darwin`,
   `harness_core::ledger::map_compiler_target`), else the harness's own processor and
-  system, with the pointer size and byte order the harness is built for. Nothing is
-  compiled to say it. Every request's text, so its key, changed once with it: an attempt
+  system, with the pointer size and byte order the harness is built for. Every request's text, so its key, changed once with it: an attempt
   waiting for an answer to the older text is asked again under a new id (the old question
   and its traces stay where they are), and a replay finds no attempt recorded before under
   the new key; no verdict and no validated test program goes out of date (neither reads
@@ -1362,7 +1362,11 @@ shadowing forging green — all fixed below).
     function reached only through a macro (zstd's `DISPLAY`) when nothing else says how to do
     it. A new attempt has the module exactly when its request has the section or the file grant.
   - `[STDERR]`: new; for a piece without `[FILES]` and `[STDOUT]` whose C writes to C's standard
-    error through a macro: byte for byte, with `eprint!`.
+    error through a macro: byte for byte. `[STDOUT]` and `[FILES]` say how to write there too,
+    and since 2026-12-23 all three in the same words: `std::io::stderr()` with the write's
+    result left alone; `eprint!` only for text that is always UTF-8 where a write cannot fail
+    (it ends the program there); C's own stream (`sys::standard_error`) to hand on, to compare,
+    or to write to where the C chose it among several.
   - `[NO PERMISSION]`: new; the calls of a refused class, or of the allocator, that the build
     makes and neither the facts nor the plan know, with the answer blocked naming them.
   - `[FUNCTIONS OF OTHER PIECES YOU MAY CALL]`: those the compiled files take from elsewhere; left
@@ -1408,10 +1412,36 @@ shadowing forging green — all fixed below).
   - `[BUILD AND MACHINE]`: says that the lists come from the source when the compiler refused,
     or when `cc` is not on the `[oracle]` allowlist (the question is put all the same, as before;
     the judge refuses the setting in its own words).
+    Since 2026-12-23 it also says:
+    - whether `assert` checks (both requests): the function a failed `assert` of `<assert.h>`
+      calls (`harness_core::in_build::ASSERT_FAILS`: `__assert_rtn` on macOS, `__assert_fail`
+      with glibc and musl, the BSDs' and Android's) is among the undefined symbols of the
+      compiled piece, or is not. Where it is, the functions whose preprocessed text names it
+      are listed (at most 12), and a failed check writes C's own message to the error stream and ends the
+      program as `abort()` does. So a header's `assert` that does nothing and a later
+      `#include <assert.h>` that turns the real one on are both told right. On a system whose C
+      library is not known, a piece with none of these names keeps the older sentences.
+    - values from outside the project (the Rust's request only): the macros without arguments
+      that the piece's own text uses, itself or through a macro of the project's files, and that
+      the computer's headers or the compiler define (`_POSIX_VERSION`, `EINTR`), one line each,
+      `- <name> = <value>`, with every macro in the value put in. Left out: one that changes
+      within the piece's code, and one whose text is no value (it names a function, a variable or
+      a struct). At most 60, by name; a value over 100 characters is not shown; the number not
+      shown is said.
+    - `__FILE__`, where the piece's text uses it (the Rust's request only): the original's name
+      for a part of a cut file (its `#line`); for any other file, that it is the full path on the
+      judge's machine, which the request never shows, and that the Rust writes the path from the
+      project's root and says so in its notes. A run that prints it differs there.
+    - a memory checker the C asks about (the test program's request only): the lines of the
+      piece's own files that name `__SANITIZE_ADDRESS__`, `address_sanitizer`,
+      `memory_sanitizer` or `undefined_behavior_sanitizer`, or a macro the project defines by one
+      of them (in its words, or under an `#if` that asks one), at most 10 as `file:line (name)`;
+      and that the test program prints nothing that differs with the checker. It is a search of
+      the text, every branch of every `#if`, and the request calls it one.
 
   A repair question shows the same sections, the repair of a test program whose result varied
-  (`note_by = "varies"`) too. Where the source and the build agree the request is byte for byte
-  what it was. A test program validated or accepted before is not asked again and nothing of its record changes;
+  (`note_by = "varies"`) too. Where the source and the build agree the request differs only in
+  what `[BUILD AND MACHINE]` says. A test program validated or accepted before is not asked again and nothing of its record changes;
   a unit still waiting for an answer to an older text is asked again under a new id.
 - **A piece whose C locks** (2026-12-21, the zstd run: five writers each worked out alone what
   stands for a `pthread_mutex_t`, and one left what its locks held behind at every use). The
@@ -1750,7 +1780,10 @@ For each file: the path alone on a line, a column-0 ` ```rust ` fence, the ENTIR
 file, a closing fence; then a final line `RUHARNESS_END_OF_OUTPUT`. Exactly
 `src/logic.rs` and `src/ffi.rs` are accepted (exact allowlist match; last duplicate
 wins). Under `external` the whole reply is the `text` of the hand-off envelope (Global
-rules). `<blocked>reason</blocked>` instead of code = outcome `blocked`; `migrate` and
+rules). For a C call the request offers no way to make (`mmap`), the Rust does the same with
+what is offered where nothing outside the unit can tell, and says so in its notes; where that
+cannot be, the answer is blocked and names the call (said once, in the system text, since
+2026-12-23). `<blocked>reason</blocked>` instead of code = outcome `blocked`; `migrate` and
 `gen-driver` then print the reason in full (`harness_core::status::attempt_blocked_reason`,
 at most 1,200 characters) and one line on what to do next (2026-12-19). Truncation
 (stop kind MaxTokens; `output_tokens >= max_tokens - 8`, where the reply limit was real: never
