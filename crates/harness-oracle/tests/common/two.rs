@@ -143,6 +143,19 @@ fn call(from: &str, path: &str, to: &str, resolved: bool) -> RefRecord {
     }
 }
 
+/// What a scan would record of today's files and of the `new` ones: what
+/// finishes the program refuses facts of any others.
+#[allow(dead_code)] // Not every test file changes the C.
+pub fn scanned(root: &Path, new: &[&str]) {
+    let path = root.join("migration/facts.jsonl");
+    let mut facts = Facts::load(&path).expect("facts");
+    facts.files.extend(new.iter().map(|path| file(path, &[])));
+    for file in &mut facts.files {
+        file.hash = harness_core::hash::file_hash(&root.join(&file.path)).expect("hash");
+    }
+    facts.store(&path).expect("facts stored");
+}
+
 /// Lay out the whole fixture under `root` (the whole-program check on,
 /// `-c <sample>`), the callee and the caller both pending, the caller's Rust
 /// [`CALLER_RS`]; returns the target.
@@ -196,6 +209,7 @@ pub fn lay_out(root: &Path) -> TargetContext {
     facts
         .store(&root.join("migration/facts.jsonl"))
         .expect("facts stored");
+    scanned(root, &[]);
     harness_core::adopt::testing::adopt(root);
     TargetContext::load(root).expect("target loads")
 }

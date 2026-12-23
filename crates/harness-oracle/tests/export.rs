@@ -76,14 +76,6 @@ fn accepted(root: &Path, ffi_rs: &str, forge_main: bool) -> TargetContext {
     two::set_plan_with_main(root, "verified", "verified", "verified");
     write(&root.join("migration/features/features.toml"), FEATURES);
     two::place_main(root, ffi_rs);
-    // The facts as a scan records them, each file with its hash: without
-    // them the program the features run on reads as changed since the facts.
-    let facts_path = root.join("migration/facts.jsonl");
-    let mut facts = harness_core::Facts::load(&facts_path).expect("facts");
-    for file in &mut facts.files {
-        file.hash = harness_core::hash::file_hash(&root.join(&file.path)).expect("hashed");
-    }
-    facts.store(&facts_path).expect("stored");
     verify_and_store(root, &target, &CAbiDifferential, "u-callee", false);
     verify_and_store(root, &target, &CAbiDifferential, "u-caller", false);
     verify_and_store(root, &target, &ProgramDifferential, "u-main", forge_main);
@@ -513,12 +505,8 @@ fn an_export_passes_over_the_units_that_are_no_piece() {
     }
 
     // Set aside, its C still its own.
-    let facts_path = root.join("migration/facts.jsonl");
-    let mut facts = harness_core::Facts::load(&facts_path).expect("facts");
-    let mut own = facts.files[0].clone();
-    own.path = "src/two/own.c".into();
-    facts.files.push(own);
-    facts.store(&facts_path).expect("stored");
+    write(&root.join("src/two/own.c"), "int own(void) { return 1; }\n");
+    two::scanned(root, &["src/two/own.c"]);
     with(&[("u-own", "src/two/own.c", "own")]);
     let words = refused(run(&target, &out, Some("two")));
     assert!(

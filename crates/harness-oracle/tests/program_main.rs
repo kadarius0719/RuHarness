@@ -105,6 +105,7 @@ fn start_judged_cut_off_once(tag: &str, ffi_rs: &str) -> Result<Verdict, harness
         &main,
         &format!("#include <fcntl.h>\n#include <unistd.h>\n{waits}"),
     );
+    two::scanned(root, &[]);
     let toml = root.join("harness.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
     write(
@@ -402,6 +403,7 @@ fn the_harness_files_are_written_fresh_and_a_stray_file_is_refused() {
         &root.join("src/two/extra.c"),
         "int extra_fn(int a) { return a + 1; }\n",
     );
+    two::scanned(root, &["src/two/extra.c"]);
     two::write_piece_crate(
         root,
         "u-extra",

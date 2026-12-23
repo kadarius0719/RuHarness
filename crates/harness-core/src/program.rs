@@ -322,8 +322,8 @@ pub fn way_back(ctx: &crate::TargetContext, unit: &Unit, none: &NoPiece) -> Stri
     let cut = format!("{}/{}/", ctx.ledger_rel(), crate::cut::CUT_DIR);
     if unit.files.iter().all(|f| f.starts_with(&cut)) {
         return "it was a part the harness cut out of a larger file, and that file is not cut \
-                into this part any more, so there is nothing to put back; it comes back by \
-                itself if the file is cut that way again"
+                that way any more, so there is nothing to put back; it comes back by itself if \
+                the file is cut that way again"
             .into();
     }
     let is_there = |f: &String| ctx.root.join(f).is_file();
@@ -1317,9 +1317,9 @@ use u_blocks_rs as _;\n";
         );
         assert_eq!(
             back(&folder, "\"migration/cut/big.c/a.c\""),
-            "it was a part the harness cut out of a larger file, and that file is not cut into \
-             this part any more, so there is nothing to put back; it comes back by itself if the \
-             file is cut that way again"
+            "it was a part the harness cut out of a larger file, and that file is not cut that \
+             way any more, so there is nothing to put back; it comes back by itself if the file \
+             is cut that way again"
         );
         let listed = "schema_version = 2\n[target]\nname = \"t\"\n\
                       files = [{ path = \"src/in.c\" }]\n[target.configuration]\nname = \"t\"\nfrom = \"stated\"\nflags = []\n";
