@@ -188,12 +188,16 @@ In the cockpit, the `Inputs` row under `Speed` shows the last check and **Check 
 
 ## The program's start
 
-The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness migrate` and `harness verify` on it refuse and name the pieces still C (not a unit the plan only keeps, set aside, because each of its files has left the project or belongs to another piece now: such a unit is counted nowhere and holds nothing back); `harness migrate` also refuses while the whole-program check is off. That check is the only judge this piece has, and it is on once the tool's `harness.toml` (for an accepted program, the one in `migration/tools/<its id>/`) says the flags the program is run with on a sample file:
+The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness migrate` and `harness verify` on it refuse and name the pieces still C (not a unit the plan only keeps, set aside, because each of its files is no longer among the program's files or belongs to another piece now: such a unit is counted nowhere, holds nothing back, and no command moves it or accepts Rust for it, so `verify`, `migrate`, `gen-driver`, `promote`, `override` and `allow` refuse it and say how it comes back); `harness migrate` also refuses while the whole-program check is off. That check is the only judge this piece has, and it is on once the tool's `harness.toml` (for an accepted program, the one in `migration/tools/<its id>/`) says the flags the program is run with on a sample file:
 
 ```toml
 [oracle.whole_program]
 args = ["-9"]
 ```
+
+What finishes the program is done on the C as it is now: moving, checking or accepting the last piece and `harness export` refuse while a file has changed since the scan (`run harness scan first`), so a file you put back cannot be left out without a word.
+
+A file can stay in the program with no function left that other files can call. No piece can be made of it, no other piece holds it, and the last piece waits: `harness state status`, `harness run`, `harness plan` and the piece's card in the cockpit say so, and what you can do. Move what the program still needs of it into a C file that has a piece and take the file out of the program, or give it a function that other files call; then `harness scan` and `harness plan`.
 
 For an accepted program you never write this by hand: `harness project accept` tries the program with no flags and writes `args = []` when that works, and `harness project accept <id> --run-with=-9` writes the flags you give (map page, "Accept, tool and target"). Up to four flags, flags only: the harness adds the sample's path after them. A program that takes only the file gets an empty list, `args = []`. (A folder-form target adds the section to its own `harness.toml`; in the cockpit, press `g` after.) While the check is off, the lines that find it off (verify's `[SKIP] whole-program` line, `harness inputs check`, and `harness migrate` on this piece) end with the way out: for an accepted program, "turn it on by saying how the program is run:" and the command `harness project accept <id> --run-with=<flags>`, or `--run-with=""` when it takes only the file; for a folder-form target, the section to add to its `harness.toml`.
 

@@ -233,25 +233,54 @@ replaces = ["src/zopfli/katajainen.c"]
   units. The change line says which: `unit u-a-b: set aside (blocked). Its files no longer
   call each other in a circle, so each is now a piece of its own: u-a, u-b. The work done on
   it as one piece stays in its folder and no longer counts` (or `Its files are now part of
-  <id>`, or `Some of its files are no longer in the facts; the others are now in <ids>`).
+  <id>`, or `Some of its files are no longer among the
+  program's files; the others are now in <ids>`).
   Either comment marks the block as the planner's to lift: a unit computed again is `pending`
   again, with a change line; a `blocked` without one is a person's and stays.
   A `blocked` unit is no piece of the program when none of its `files` is C of its own any more
   (2026-12-22; `harness_core::program::no_piece`, the one question every reader asks): each file
-  has either left the project (it is not among the facts' files) or is held by a unit that is not
-  `blocked`, in its `files` or as its `cut_from` (a circle that came apart, a file cut into
-  parts). It is not
-  counted, it does not hold back the piece holding `main` (`program::still_c`), it stops no
-  export and is not in one, and where it is named it is said why: `its file is no longer in the
-  project`, or `its C now belongs to other pieces: u-a and u-b` (at most five named), or both:
-  `one of its files is no longer in the project, and the rest now belongs to another piece: u-a`.
-  Its status
-  line is `status: u-parent-race [blocked] its file is no longer in the project, so it is no piece
-  of the program plan=… verdict=…`; the `unit` event has those first words as `no_piece`, omitted
-  for every piece, and harness-mcp's status gives the whole sentence as `no_piece`. `verify`,
-  `gen-driver` and `migrate` on it are refused with that and what helps. A `blocked` unit one of
-  whose files is still in the project and held by no such unit, whoever set it aside, holds that
-  piece back as any piece still C.
+  has either left the program (it is not among the facts' files; it may be on disk still) or is
+  held by a unit that is not `blocked`, in its `files` or as its `cut_from` (a circle that came
+  apart, a file cut into parts). It is not counted, it does not hold back the piece holding `main`
+  (`program::still_c`), it stops no export and is not in one, no permission is asked for it (`plan`,
+  `allow` and the status lines name none), and where it is named it is said why: `its file is no
+  longer among the program's files`, or `its C now belongs to other pieces: u-a and u-b` (at most
+  five named), or both: `one of its files is no longer among the program's files, and the rest now
+  belongs to another piece: u-a`.
+  Its status line is `status: u-parent-race [blocked] its file is no longer among the program's
+  files, so it is no piece of the program plan=… verdict=…`; the `unit` event has those first words
+  as `no_piece`, omitted for every piece, and harness-mcp's status gives the whole sentence as
+  `no_piece`. A line under it, `status:   <how it comes back>`, is the event's and harness-mcp's
+  `way_on` (fenced there: it can name files; `program::way_back`, read from the disk and `harness.toml`): put its C back, then `scan`
+  and `plan`; or, for a file that is there, that the program's file list (`files`) or folder
+  (`source_dir`) leaves it out, and what puts it back in. A list `project accept` wrote from the
+  project map holds what the program needs: no command puts one file into it, `project map` and
+  `project accept <id>` make it anew. For a unit whose C other pieces hold: what is left to do is
+  done there, its work stays in its folder, and it comes back by itself if its files are one piece
+  again.
+  Every command that can make a unit `verified`, ask a model about it or give it a yes is refused on
+  such a unit with that and the way back (`program::no_piece_refusal`, exit 1): `verify`, `migrate`,
+  `gen-driver`, `promote`, `override`, and `allow` (`--take-back` is not); so is every act of the
+  cockpit and of its chat on it, but setting a waiting try aside.
+- **What finishes the program asks on a current scan (2026-12-22).** Which units are pieces is read
+  from the facts, so C that came back since the scan would be left out and nobody told. `verify`,
+  `migrate`, `promote` and `override` of the piece holding `main`, `export`, and `inputs check` and
+  `build --to` once that piece is accepted, are refused while a file of the program was edited, added
+  or removed since the scan, as `plan` and `run` are (`features::whole_program_is_scanned`; exit 1,
+  kind `stale`: `facts.jsonl is stale: 1 file has changed since the scan (edited, added or removed);
+  run `harness scan` first`), or while a cut file's parts are out of date. The check of any other
+  piece does not read the whole program.
+- **A set-aside unit that is a piece still.** A `blocked` unit one of whose files is still in the
+  program and held by no such unit, whoever set it aside, holds the piece with `main` back as any
+  piece still C. When the plan set it aside itself (one of its two comments stands there) because no
+  function other files can call is left in its files, no command can move it and nothing lifts that but
+  a change of the C, so it is said why it stands still (`program::stands_still`): `status: u-x
+  [blocked] src/x.c stays in the program, but no function other files can call is left in it, so no
+  piece can be made of it plan=…`, the event's and harness-mcp's `stands_still`, with `way_on` what a
+  person can do: move what the program still needs of it into a C file that has a piece, take it out
+  of the program, then `scan` and `plan`; or give it a function other files call. `plan`'s change
+  line (`unit u-x: set aside (blocked): <why>; <what to do>`), `run`'s line for it, the `moves last`
+  refusals of `migrate`, `verify` and `export`, and the cockpit's card say the same.
 - **A C file that is too large (2026-12-21).** `harness plan` cuts a listed C file above
   `[plan] cut_files_above_bytes` of `harness.toml` (default 110,000 bytes; `0` = never; 1 to
   9,999 is refused when the file is read) into C files that are together the same program,
@@ -647,8 +676,8 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   computer` (`1 piece …`), exit 0; or `verify: 17 of 18 pieces checked on this computer; u-x
   failed: `harness verify u-x` shows why` (several: `u-x, u-y and u-z failed: `harness verify
   <unit>` on each shows why`), with the first failing piece's own exit code (1 for one that
-  could not run). Nothing made elsewhere: `verify: nothing here was checked on another
-  computer: there is nothing to re-check`, exit 0. With a UNIT, or with `--behind`, it is a
+  could not run). Nothing made elsewhere: `verify: every check here was made in
+  this folder on this computer: there is nothing to re-check`, exit 0. With a UNIT, or with `--behind`, it is a
   usage error (exit 2) that says what to type. With `--json` the stream is as `--behind`'s:
   each verify's usual events (their `check` and `verdict` events carry `unit`), the lines above
   as `message` events, between one header and one result; a verify that cannot run gives no
@@ -5985,7 +6014,8 @@ Every piece crate it depends on is checked as `verify` checks a piece's crate fi
 
 **`harness verify <main unit>`.** Refused, before anything is built, when the whole-program
 check is not configured, when a piece of the plan is not yet accepted
-(`u-main moves last: these pieces are still C: a, b, c, d, e and 3 more`), or when the crate
+(`u-main moves last: these pieces are still C: a, b, c, d, e and 3 more`), when the scan is out of
+date, or when the crate
 folder or one of its two model-written files is missing. Then `cargo build --release --offline`
 in the tool sandbox (writes only this crate's `target/` and `Cargo.lock`; no C is compiled
 for it, the system's `cc` only links), the binary `target/release/<program name>`. A build
@@ -6003,7 +6033,7 @@ each in one sentence with the way out: the whole-program check not configured (`
 move yet: it is judged as the whole program, and the whole-program check is not configured
 for this target (<way out>)`, the way out of "Without `[oracle.whole_program]`" above); a
 piece still C
-(the `moves last` sentence above); then the refusals every piece has (unfollowed names, what
+(the `moves last` sentence above); a scan that is out of date; then the refusals every piece has (unfollowed names, what
 the rules cannot grant). It asks for no test program. With no `[unit.oracle]` yet, migrate
 writes `oracle_entries` into the plan (never under `replay`); a table naming a `driver`, or
 of kind `c-abi-differential`, is refused in the `… holds the program's main …` words.
@@ -6085,6 +6115,8 @@ new record replaces the old.
 - a piece behind: its verdict missing, red or out of date (the staleness `state status` reads),
   its status contradicting it, or one `verify --behind` would re-check —
   `re-check first: a, b, c, d, e and 3 more are behind …`;
+- the scan is out of date (`facts.jsonl is stale: …`, "What finishes the program asks on a
+  current scan" above);
 - the name: `--name`, else the record's, else the stem of the file holding `main`, refused
   when that is `main`
   (`the program's name is not known: main.c does not say it. Give it with --name, for example
@@ -6102,7 +6134,7 @@ new record replaces the old.
 | File | What |
 |---|---|
 | `Cargo.toml` | `[workspace] members = ["<name>", "pieces/*"]`, `resolver = "2"`, `[profile.release] panic = "abort"` |
-| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (each crate's notes from `harness_core::worth_knowing`, with its folder, then what the translation is and is not), the pieces and their C files, the licence |
+| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known; then, once, what the judge cannot see, when a note asks for that sentence; then what the translation is and is not), the pieces and their C files, the licence |
 | licence files | each regular file of the project's root whose name starts (ASCII, case ignored) with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, at most 1 MiB, byte for byte |
 | `<name>/Cargo.toml` | package and `[[bin]]` named `<name>`, version `0.1.0`, edition 2021, `path = "src/main.rs"`, one `<crate> = { path = "../pieces/<crate>" }` per piece in the plan's order |
 | `<name>/src/main.rs` | `harness_core::program::root_text` |
@@ -6485,9 +6517,9 @@ runs of the Rust that were cut off, for the first time: `verify` checks it again
 asked); the judge said no at its last check
 (with the `--retry` command); a try passed and waits (with the `promote <UNIT> <ATTEMPT>`
 command); the piece holding `main` while others are still C. After them, a unit that is no piece
-of the program any more (`program::no_piece`) is named the same way (`set aside: its file
-is no longer in the project, so it is no piece of the program`, or `set aside: its C now belongs
-to other pieces: …`): it is not one of the pieces left
+of the program any more (`program::no_piece`) is named the same way (`set aside: its file is no
+longer among the program's files, so it is no piece of the program`, or `set aside: its C now
+belongs to other pieces: …`): it is not one of the pieces left
 out, so a run that leaves no other out has every piece in Rust and goes on as below.
 
 **How a piece ends.** Moved: in Rust and accepted (`migrate` ended 0 and the plan says
