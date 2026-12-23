@@ -145,6 +145,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-22, the afternoon — **What once varied varies for good, and a run that did not end proves nothing the first time** — a list in the piece's folder of every test program found to vary, only added to; a time-out is first a note, then a result; the free measure before a paid question once the files were mended; when what the judge finds of a test program is recorded, and a decision reversed the same day; in a question of trust every doubt answers "made elsewhere" (not on `main` yet); gates `q41` and `q42`; the copies and the real run (still 39 of 46); known limits; what is in review; the order of what is left
 - 2026-12-22, the evening — **zstd is whole in Rust: 46 of 46 pieces, and the same result as the C on 5,784 runs** — the person's three yeses; gates `q43`, `q44` and `q45`, each after an independent review; a set-aside unit whose C is nobody's own any more is no piece of the program, why, and what still holds the last piece back; the count from 39 to 46 and a real fault in the clock piece that a re-check caught; what the finished program does not prove; what the writers met in the questions; the order of what is left
 - 2026-12-23 — **What finishes a program asks for a current scan, and a unit that is no piece is refused by every command that could accept it** — gate `q46`; the reviewer's six smaller findings built; one way left to finish with C nobody checked, next.
+- 2026-12-23, the morning — **What a writer had to guess is kept and shown as its own word, and the questions give facts from the C as built** — gate `q48`; `RUHARNESS_NOTES`; `assert` as built; macro values; a map that cannot be read is asked for first.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9199,3 +9200,52 @@ which would set aside a piece that exists only through a header's functions). Th
 first item.
 
 **Revisit when** a program with a hand-written file list is finished: the check has only met mapped ones.
+
+## 2026-12-23, the morning — What a writer had to guess is kept and shown as its own word, and the questions give facts from the C as built
+
+**Seen.** Four Opus writers answered the tool's questions for zstd's last pieces through the hand-off.
+Every answer was accepted on the first try, and every writer said in its report to the session what the
+question had not told it and what it therefore guessed: a version number the program prints, `__FILE__`,
+the wording of one tracing option's lines, which `assert` counts, a helper it could not call for want of
+C's standard streams, a C call (`mmap`) the question does not offer. No check saw any of it, and the tool
+kept none of it: a person running the tool without that session would never have known.
+
+**Decided: the rule for a writer's notes.** What a writer says it guessed, or could not do as the C does,
+is the writer's own word, not a finding. The question asks for it (an optional line `RUHARNESS_NOTES`
+after the files, then at most 8 notes of 300 characters); the tool keeps it with the try, made safe to
+show; it is shown as the writer's words wherever that piece's "worth knowing" is shown (`verify`,
+`migrate`, `promote`, `gen-driver`, the cockpit's line and cards, harness-mcp, the written-out program's
+README), each time with "no check looked at it"; and it never changes a verdict, a count, or whether
+anything is current. An answer without notes is as good as before. A repair's notes join the earlier ones,
+because the files may still hold an earlier guess. A note is a model's text: it is never followed and
+never quoted into a question.
+
+**Decided: fewer guesses.** The questions now say, from the judge's own compiled C: whether `assert`
+checks in this piece (from the object's undefined symbols; where the system is not known the older
+sentences stay); the values of the macros the piece's text uses that system headers or the compiler
+define (at most 60; changing ones such as the date are never in it, so a question's text and key stay the
+same from run to run; nothing of the person's own paths); which lines of the C ask whether a memory
+checker is on (a text search, said as one). One rule each for a C call the question does not offer (do
+the same with what is offered if nothing outside can tell, and note it; otherwise answer blocked and name
+the call) and for error output. In a hand-off's request file the number that is no limit is called
+`max_tokens_if_called_directly`; the question's key is unchanged and files with the old name are read.
+
+**Also in this landing.** A project map that is damaged, gone or older than the C is asked for first, by
+the plan check and by `harness plan` itself, which used to write a plan with an accepted piece set aside
+(one line of warning, or none) and now refuses before writing. The written-out program's README names C
+files that no piece holds, where a program has them.
+
+**On `main`** as `281f0636` (thirteen commits; some in between do not pass and one was never compiled by
+itself: a search of history for a fault will meet them), after an independent read that found nothing to
+mend first and a clean gate `q48` (core 558, llm 486, oracle 812, cli 361, tui 1011, mcp 102; scan 159).
+The staged programs read the finished zstd trial before the push exactly as the programs in use did, and
+`export` wrote the program again after it.
+
+**Left.** A piece whose C prints its own file name cannot pass: the C prints this computer's full path
+and the Rust's writer is told the short one; only one of the two writers is warned. The choice is the
+judge's: build the C with the project's root mapped away, which puts every verdict behind once, or keep
+such messages out of test programs. Seven smaller points of the reviewer's are in the kickoff. Nothing
+was run on Linux.
+
+**Revisit when** the first writer's notes come back on a real piece: are they what a person needs to know,
+or noise? Eight notes of 300 characters was a guess of ours.

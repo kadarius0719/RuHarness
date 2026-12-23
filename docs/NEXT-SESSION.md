@@ -14,31 +14,29 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   written out with `harness export`; 5,784 runs agree with the C. Say with the result what is not
   proved: no test sends a signal; thirteen pieces give C's memory back themselves; speed was not
   measured; no person has reviewed the Rust; one program, one computer.
-- **The trial's programs are the `q47` build.** Never put an older build back: its records would not
+- **The trial's programs are the `q48` build.** Never put an older build back: its records would not
   be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Tests on main (gate `q47`, clean): core 554, llm 476, oracle 810, cli 358, tui 1010, mcp 102;
-  harness-scan 158 (not in the gate's list: `cargo test -p harness-scan`).
+- Tests on main (gate `q48`, clean): core 558, llm 486, oracle 812, cli 361, tui 1011, mcp 102;
+  harness-scan 159 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
-1. **A damaged or missing project map sends the plan check to the wrong command** (gate `q48`;
-   `DECISIONS.md`, 2026-12-23): planning then uses the scan alone, a piece that exists only through
-   a header's functions (zstd's `xxhash.c`) looks set aside, and the refusal says `harness plan`,
-   which would set that accepted piece aside. Say the map's own sentence first (`project map`
-   again), then `plan`. With it: the test of the trial's own shape (`plan` twice gives the same
-   bytes and passes the check on a mapped project with a header-made piece); `judge.md` line 198
-   promises too much; SCHEMAS about line 264; `run`'s "no longer describe its C" for a hand-edited
-   plan; a line in `export`'s Worth knowing for C in files with only variables or private functions.
-2. **What zstd's last writers met in the questions:** `max_tokens` is still beside `how_to_answer`;
-   no way to C's `stdin`/`stdout`/`stderr`; `mmap` not listed; which `assert` counts after
-   `<assert.h>`; `eprint!` against C's error stream; `__FILE__` and `_POSIX_VERSION` not given;
-   plain `malloc` goes through a helper that zeroes; "logic may not release C memory" fits badly
-   where the C frees inside the creating call; zstd leaves out its crash handlers under the address
-   checker, so the signal record differs between builds.
-3. **The exported README:** its closing sentence, when notes of several kinds stand above it,
-   should read "What a note describes was not checked unless the note says how."
+1. **A piece whose C prints its own file name can never pass** (gate `q49`; `DECISIONS.md`,
+   2026-12-23, the morning): the C prints `__FILE__` as this computer's full path, and the Rust's
+   writer is told the short one. Decide: build the C with the project's root mapped away (every
+   verdict goes behind once), or tell the test program's writer to leave such messages out.
+2. **The questions' new words, small:** a repair is asked which earlier note no longer holds and is
+   shown none ("say what holds of this answer"); NOTES pulls against IF YOU CANNOT; a note line
+   that is only a path, then a fenced snippet, replaces that file (`emission.rs`,
+   `notes_section`); "a macro not listed here is one whose value could not be told"; "nothing
+   outside can tell" names what to compare; the map refusal says why the map could not be read
+   and names `project accept` whole, `--keep` included; SCHEMAS still says `max_tokens`.
+3. **Still open from zstd's writers:** no way to C's `stdin`/`stdout`/`stderr` as values; plain
+   `malloc` goes through a helper that zeroes; "logic may not release C memory" where the C frees
+   inside the creating call. And tests: `run`'s closing re-read; a kept answer beside an old-style
+   request through `migrate`; anything on Linux.
 4. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built. `u-timefn`'s
    fault, now mended, shows why: about one check in nine saw it.
 5. **A hand-off run that first does all the work that asks no model,** and only then stops at its

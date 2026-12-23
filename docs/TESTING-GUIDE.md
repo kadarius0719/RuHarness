@@ -2159,7 +2159,7 @@ The whole screen, for reference:
 
 ```text
 awaiting response: /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/driver-traces/<key>.response.json
-gen-driver: external provider mode — write the reply beside its request under /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/driver-traces as the envelope {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the model's reply as its "text"; the harness sets no limit on the reply's length here: `max_tokens` in the request is what a direct call would be given), then re-run: harness gen-driver u-checksum --target=targets/lzg --model=guide-written (the answer is recorded as `guide-written`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer)
+gen-driver: external provider mode — write the reply beside its request under /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/driver-traces as the envelope {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the model's reply as its "text"; the harness sets no limit on the reply's length here: the request's `max_tokens_if_called_directly` is only for a model the harness calls itself), then re-run: harness gen-driver u-checksum --target=targets/lzg --model=guide-written (the answer is recorded as `guide-written`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer)
 error: awaiting response: /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/driver-traces/<key>.response.json
 ```
 
@@ -3005,7 +3005,7 @@ The whole screen, for reference:
 
 ```text
 awaiting response: /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/traces/<key>.response.json
-migrate: external provider mode — write the reply beside its request under /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/traces as the envelope {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the model's reply as its "text"; the harness sets no limit on the reply's length here: `max_tokens` in the request is what a direct call would be given), then re-run: harness migrate u-checksum --target=targets/lzg --model=my-claude-code --no-promote (the answer is recorded as `my-claude-code`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer)
+migrate: external provider mode — write the reply beside its request under /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/traces as the envelope {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the model's reply as its "text"; the harness sets no limit on the reply's length here: the request's `max_tokens_if_called_directly` is only for a model the harness calls itself), then re-run: harness migrate u-checksum --target=targets/lzg --model=my-claude-code --no-promote (the answer is recorded as `my-claude-code`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer)
 error: awaiting response: /Users/<you>/code/RuHarness/targets/lzg/migration/units/u-checksum/traces/<key>.response.json
 ```
 
@@ -6425,7 +6425,7 @@ project ask: asking external (by-hand) about 1 item(s) in 1 call(s): d1
 project ask: d1.1 src/extra/lzgmini.c: the slice stops at 120 lines or 16 KiB, before the definitions end
 project ask: d1.2 src/lib/decode.c: the slice stops at 120 lines or 16 KiB, before the definitions end
 awaiting response: /Users/<you>/lzg-map/migration/map/traces/<key>.response.json
-project ask: external provider mode — write each response beside its request under migration/map/traces as {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the harness sets no limit on the reply's length here: `max_tokens` in the request is what a direct call would be given), then re-run (the answer is recorded as `by-hand`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer): harness project ask --target=. --provider=external --model=by-hand
+project ask: external provider mode — write each response beside its request under migration/map/traces as {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the harness sets no limit on the reply's length here: the request's `max_tokens_if_called_directly` is only for a model the harness calls itself), then re-run (the answer is recorded as `by-hand`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer): harness project ask --target=. --provider=external --model=by-hand
 error: awaiting response: /Users/<you>/lzg-map/migration/map/traces/<key>.response.json
 ```
 
@@ -6717,7 +6717,7 @@ harness gen-driver u-version --tool t-lzg --model guide-written
 
 ```text
 awaiting response: /Users/<you>/lzg-map/migration/tools/t-lzg/units/u-version/driver-traces/<key>.response.json
-gen-driver: external provider mode — write the reply beside its request under /Users/<you>/lzg-map/migration/tools/t-lzg/units/u-version/driver-traces as the envelope {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the model's reply as its "text"; the harness sets no limit on the reply's length here: `max_tokens` in the request is what a direct call would be given), then re-run: harness gen-driver u-version --target=. --tool=t-lzg --model=guide-written (the answer is recorded as `guide-written`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer)
+gen-driver: external provider mode — write the reply beside its request under /Users/<you>/lzg-map/migration/tools/t-lzg/units/u-version/driver-traces as the envelope {"text": <the reply>, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"} (the model's reply as its "text"; the harness sets no limit on the reply's length here: the request's `max_tokens_if_called_directly` is only for a model the harness calls itself), then re-run: harness gen-driver u-version --target=. --tool=t-lzg --model=guide-written (the answer is recorded as `guide-written`'s; if another model or a person answers, first run it with --model naming who answers: that writes the request to answer)
 error: awaiting response: /Users/<you>/lzg-map/migration/tools/t-lzg/units/u-version/driver-traces/<key>.response.json
 ```
 
