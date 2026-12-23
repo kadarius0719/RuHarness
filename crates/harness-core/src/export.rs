@@ -514,8 +514,8 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
     let mut text = format!(
         "# {name}, as a Rust program\n\n\
          This folder is {name}, translated from the C in `{project}` by RuHarness, piece by \
-         piece. Each piece was accepted only after a judge found that its Rust behaves like its \
-         C.\n\n\
+         piece. Each piece was accepted only after it passed the checks against its C that are \
+         told of below.\n\n\
          ## Build and run\n\n\
          ```\ncargo build --release\ntarget/release/{name}\n```\n\n\
          No C compiler is needed.\n\n\
@@ -1214,7 +1214,7 @@ mod tests {
 
     const README_GOLDEN: &str = "# two, as a Rust program\n\
 \n\
-This folder is two, translated from the C in `two-project` by RuHarness, piece by piece. Each piece was accepted only after a judge found that its Rust behaves like its C.\n\
+This folder is two, translated from the C in `two-project` by RuHarness, piece by piece. Each piece was accepted only after it passed the checks against its C that are told of below.\n\
 \n\
 ## Build and run\n\
 \n\
