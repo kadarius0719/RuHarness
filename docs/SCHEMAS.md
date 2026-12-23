@@ -1756,6 +1756,38 @@ under `external`, see "The hand-off envelope"; or EOF inside a block) →
 nothing is written, outcome `truncated`. Leading `<think>…</think>` spans are
 stripped.
 
+*Since 2026-12-23:* **the writer's notes** (`harness_core::writer_notes`; both stages, repairs
+too). After the last file's closing fence and before the final line the reply may hold a line
+`RUHARNESS_NOTES` and under it at most 8 notes, one a line, each starting with `- `, at most 300
+characters: what the request did not say and the writer had to guess, and where its answer does
+something other than the C because the request gives no way. The section is optional: a reply
+without it is read as before, and nothing in it makes a reply accepted or refused.
+- **Reading it.** The section runs from that line (outside any fence) to the final line, or to a
+  file that comes after it all the same, or to the end. It is set aside before anything else is
+  read: a path, a fence, `<blocked>` or the final line's word inside a note is part of the note
+  (a `<blocked>` there counts when the reply holds no file). A reply that stops inside it has no
+  final line, so it is cut short by the rules above.
+- **Keeping it.** The attempt record gains the additive, optional **`writer_notes`**:
+  `[{"turn": 1, "words": "…"}]`, omitted when empty. `turn` counts from 1. Each is one line, every
+  control, direction and invisible character `?`, every run of blanks one blank, cut at 300
+  characters (`…`); more than 8 of one answer, the example's own words and "none" are left out. A
+  repair's notes **join** the earlier ones: the files it hands back may still hold what an earlier
+  answer guessed, and the request tells the writer that the notes before it are kept. The whole
+  reply stands in the traces.
+- **Using it.** Never an input of an id or a digest, never quoted in a request, never read by a
+  check, a count, a verdict or a rule on what is current. The try is found by the digest of the
+  Rust (of the test program) in use, a try begun from another one adds what was said of that one,
+  and Rust changed by hand is nobody's: nothing is said of it. Said of an answer another one has
+  replaced since, a note reads `… said of an earlier answer: …`.
+- **Showing it.** `<cmd>: worth knowing: The writer of this Rust said: <note>` (`The writer of its
+  test program said: …`), then `What a writer said is its own word: no check looked at it.`: after
+  a green `verify`, a green `migrate` (accepted or not) and `promote`; `gen-driver` says those of
+  the test program it accepted or recorded. The cockpit's View says how many there are, its card
+  (`i`) quotes them, and the finished program's View names the pieces (never counted among those
+  with something worth knowing). harness-mcp: `writers_said` on the unit, each fenced as untrusted.
+  The exported README quotes each as code under its piece's entry in Worth knowing. `state status`
+  says nothing of them, as it says nothing of what is worth knowing.
+
 ## Promotion protocol
 
 On green, when promotion is due (see "CLI hardening": `--promote` > `--no-promote` >
@@ -2509,7 +2541,8 @@ repairs; external/replay/live semantics; `--retry` samples; replay verification)
   nothing and the flow goes on.
 - **Emission**: the path `driver.c` alone on a line, a ```c fence (```C or an
   untagged fence with the path label tolerated), the entire file, closing fence,
-  final line `RUHARNESS_END_OF_OUTPUT`; or `<blocked>reason</blocked>`. Under
+  final line `RUHARNESS_END_OF_OUTPUT` (before it the writer's notes, if any: "Emission
+  contract"); or `<blocked>reason</blocked>`. Under
   `external` the reply is written as the `text` of the hand-off envelope (Global rules).
 - **The screen**: before each candidate's validation, "gen-driver: checking the driver
   against the original C (it is built and run several times; this can take a minute) …";
@@ -6167,7 +6200,7 @@ new record replaces the old.
 | File | What |
 |---|---|
 | `Cargo.toml` | `[workspace] members = ["<name>", "pieces/*"]`, `resolver = "2"`, `[profile.release] panic = "abort"` |
-| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known; then, once, what the judge cannot see, when a note asks for that sentence; then, when the program has C files no piece holds, how many, the first five and why (`program::held_by_no_piece`); then what the translation is and is not), the pieces and their C files, the licence |
+| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known, and what the writers of its Rust and its test program said they had to guess, each as code, closed once by `What a writer said is its own word: no check looked at it.`; then, once, what the judge cannot see, when a note asks for that sentence; then, when the program has C files no piece holds, how many, the first five and why (`program::held_by_no_piece`); then what the translation is and is not), the pieces and their C files, the licence |
 | licence files | each regular file of the project's root whose name starts (ASCII, case ignored) with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, at most 1 MiB, byte for byte |
 | `<name>/Cargo.toml` | package and `[[bin]]` named `<name>`, version `0.1.0`, edition 2021, `path = "src/main.rs"`, one `<crate> = { path = "../pieces/<crate>" }` per piece in the plan's order |
 | `<name>/src/main.rs` | `harness_core::program::root_text` |
@@ -6187,7 +6220,8 @@ export's listed files are removed (a folder they leave empty too; a stranger's f
 the new files written, the marker last; when a crate has something worth knowing
 (`harness_core::worth_knowing`), `export: 1 piece has something worth knowing (what the checks
 cannot see); the README lists it under Worth knowing` (`N pieces have …`, `… lists
-them …`); a piece whose test program's own check does not count stops nothing: `export: <unit>: its test program is out
+them …`); when the README quotes writers' notes, `export: the README also quotes what the writers of
+N pieces said they had to guess: their own words, which no check looked at`; a piece whose test program's own check does not count stops nothing: `export: <unit>: its test program is out
 of date: <why>; <what to do>`, and the README says under Worth knowing that how well its test
 program catches mistakes is not known today; so does one whose newest check ended with no verdict
 ("The answer is kept", below "The builds with the memory checker"), while its last verdict is of

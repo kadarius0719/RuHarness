@@ -168,6 +168,15 @@ State kept per thread can be revised: run the command the last line names, `harn
 
 On a piece whose C calls C's allocator (above), the memory is asked about too. The long form drops its last sentence (no "The tool offers no revision for this yet"), the last line reads `To ask a model to revise this Rust: …`, and a Rust that only keeps memory is not refused. The note asks that memory which crosses the C interface be taken from C's allocator and given back to it through the tool's module, and that nothing the C frees be kept; it no longer says to leave memory as it is. What it can cost is said before and after: `worth weighing: the compiler cannot check that each release is right; the judge runs the test program under a memory checker with the new Rust linked, which sees what that program does and no more`. The `Careful: …` sentence is said only for a try without that module (nothing checked its releases). The cockpit offers the item there for memory alone too, its dialog says what each asked kind costs, and its card says how the memory is then handled and checked.
 
+**What the writer said itself.** The question asks whoever writes a piece's Rust or its test program to say, in a few lines after the files, what the question did not tell and had to be guessed, and where the answer does something other than the C because the question gave no way. No check looks at that, so the tool passes it on to you as the writer's own words, in the same places:
+
+```
+verify: worth knowing: The writer of this Rust said: the C prints _POSIX_VERSION, which this request does not give; I print 200809, the value of POSIX.1-2008
+verify: worth knowing: What a writer said is its own word: no check looked at it.
+```
+
+Read such a line as a hint where to look: it may be right, wrong, or about something that does not matter to you. It changes nothing the tool says of the piece. `said of an earlier answer` means that a repair, or a revision, has replaced the answer it was said of; it may still hold, for a repair hands the same files back with little changed. In the cockpit the piece's View says how many notes there are and its card (`i`) quotes them; the README of the written-out program quotes them under the piece. Rust you changed by hand has no writer's words any more. No note means that the writer had none, or that the answer was given before the question asked.
+
 ## Many real inputs
 
 `harness verify` runs the whole program on three samples. `harness inputs check` runs it on many more, once some pieces are in Rust and the whole-program check is on:
