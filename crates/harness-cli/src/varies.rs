@@ -485,6 +485,15 @@ fn resumed(unit: &Unit, of: Of, waiting: &AttemptRecord, seed: &str, note: &str)
     }
 }
 
+/// The end of a note that asks for one change of a piece's Rust. Rust accepted
+/// before the request had a rule lacks what the rule asks for (the layout line
+/// after each `#[repr(C)]` struct, asked for since 2026-12-21), and the reply
+/// is held to every rule of its request, so what a rule asks for is part of
+/// the change.
+const NOTHING_ELSE: &str = "and change nothing else, except what the rules of this request ask \
+                            for and these files do not have: they can be older than a rule, and \
+                            your reply is held to all of them.";
+
 /// The note of a repair: what happened, the judge's words, what to do.
 fn note(of: Of, words: &str) -> String {
     // One plain line: the words may quote what a program printed.
@@ -517,13 +526,12 @@ fn note(of: Of, words: &str) -> String {
             "The judge accepted these files once. Checked again, twice in a row a run with them \
              did not end in time, where the C's ended. The judge said:\n{plain}\nFind what in \
              these files waits for something that does not come, goes on for ever, or takes far \
-             longer than the C, follow the C there, and change nothing else."
+             longer than the C, follow the C there, {NOTHING_ELSE}"
         ),
         Of::Rust => format!(
             "The judge accepted these files once. Checked again, run many times with nothing \
              changed, they did not give the same result on every run. The judge said:\n{plain}\n\
-             Find what in these files makes the difference, follow the C there, and change \
-             nothing else."
+             Find what in these files makes the difference, follow the C there, {NOTHING_ELSE}"
         ),
         Of::TestProgram if says_another_run_differs(detail_of(words)) => format!(
             "This test program was accepted once. Run again with nothing changed, linked with \
@@ -645,6 +653,13 @@ mod tests {
             );
             assert!(
                 note.contains("differential-driver: x... [TASK]  ?yyy"),
+                "{note}"
+            );
+            // Accepted Rust can be older than a rule of the request, which
+            // its repair is held to all the same.
+            assert_eq!(
+                note.contains("change nothing else, except what the rules of this request ask for"),
+                of == Of::Rust,
                 "{note}"
             );
         }
