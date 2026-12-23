@@ -15,7 +15,7 @@ use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
 use harness_core::reach::{
     Caught, Functions, Measure, Measures, NotCounted, OldReport, Reach, RealInputs, Scenarios,
-    Speed, Start, Strength, UnsafeUses, Writer,
+    Seen, Speed, Start, Strength, UnsafeUses, Varied, Writer,
 };
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +78,7 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
             .collect(),
         unsafe_uses,
         speed: speed(from),
+        varied: varied(from),
         writers: std::iter::once((from.main.0, from.main.1))
             .chain(
                 from.pieces
@@ -546,6 +547,42 @@ impl<'a> Today<'a> {
             .is_some()
             .then_some(NotCounted::NotKnown)
     }
+}
+
+/// What checks saw the Rust in use do otherwise from run to run, the start's
+/// too.
+fn varied(from: &From<'_>) -> Varied {
+    let mut out = Varied::default();
+    let all = std::iter::once((from.main.0, from.main.1)).chain(
+        from.pieces
+            .iter()
+            .map(|(unit, folder)| (*unit, folder.as_str())),
+    );
+    for (unit, folder) in all {
+        let Some(krate) = unit.oracle_param_str("rust_crate") else {
+            continue;
+        };
+        let dir = from.ledger.unit_dir(&unit.id).join(krate);
+        match harness_core::rust_varied::seen_of_crate(from.ledger, &unit.id, &dir) {
+            Ok(found) => (out.seen).extend(found.into_iter().map(|(finding, certain)| {
+                (
+                    folder.to_string(),
+                    Seen {
+                        on: finding.on,
+                        said: finding.detail,
+                        certain,
+                    },
+                )
+            })),
+            Err(Error::Parse { path, .. } | Error::Io { path, .. }) => {
+                out.unreadable.push(shown(from, &path))
+            }
+            Err(_) => {
+                (out.unreadable).push(shown(from, &from.ledger.rust_found_to_vary_path(&unit.id)))
+            }
+        }
+    }
+    out
 }
 
 /// Who wrote the Rust `unit` has in use: the try whose answer it is, an

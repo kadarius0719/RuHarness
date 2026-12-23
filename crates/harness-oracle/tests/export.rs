@@ -1022,6 +1022,48 @@ fn the_readme_tells_every_row_of_the_speed_of_single_pieces() {
     );
 }
 
+/// The Rust in use passed its check, and another check, with other C, once saw
+/// it do otherwise from run to run: that is told, and what was seen of other
+/// Rust is not.
+#[test]
+fn the_readme_tells_what_a_check_saw_vary_of_the_rust_in_use() {
+    let tmp = TempDir::new("export-varied");
+    let outside = TempDir::new("export-varied-out");
+    let target = accepted(tmp.path(), &two::main_ffi_rs(), false);
+    let ledger = Ledger::of(&target);
+    let to = outside.path().join("out");
+    let dir = ledger.unit_dir("u-main").join("u_main_rs/src");
+    let text = |name: &str| std::fs::read_to_string(dir.join(name)).expect("the file");
+    let list = ledger.rust_found_to_vary_path("u-main");
+    let line = |files: &str| {
+        serde_json::json!({
+            "files": files, "inputs": "blake3:other", "check": "differential-driver",
+            "detail": "2 of 5 runs did not match the C", "on": "2026-12-20"
+        })
+        .to_string()
+            + "\n"
+    };
+    let files = harness_core::rust_varied::files_digest(&text("logic.rs"), &text("ffi.rs"));
+    write(&list, &(line("blake3:another") + &line(&files)));
+    let done = written(run(&target, &to, Some("two")));
+    let readme = std::fs::read_to_string(to.join("README.md")).expect("the README");
+    assert!(
+        readme.contains(
+            "saw this:\n\n- `two`, on 2026-12-20: `2 of 5 runs did not match the \
+             C`\n\n"
+        ),
+        "{readme}"
+    );
+    assert_eq!(readme.matches("on 2026-12-20").count(), 1, "{readme}");
+    assert!(readme.contains("that section tells of it"), "{readme}");
+    assert!(
+        done.reaches
+            .contains("another check saw the Rust of 1 piece do otherwise on some of its runs"),
+        "{}",
+        done.reaches
+    );
+}
+
 /// The start's last check runs a scenario's form on real inputs whether or not
 /// the scenario itself could be compared: the README says so while the check is
 /// of today's scenarios.

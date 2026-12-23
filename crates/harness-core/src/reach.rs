@@ -39,6 +39,8 @@ pub struct Reach {
     pub unsafe_uses: UnsafeUses,
     /// The speed measured of the program and of its pieces.
     pub speed: Speed,
+    /// What checks saw the Rust in use do otherwise from run to run.
+    pub varied: Varied,
     /// Every crate, by its folder, the start's too, and who wrote its Rust.
     pub writers: Vec<(String, Writer)>,
     /// The folders of the pieces that were allowed to read the environment.
@@ -366,6 +368,28 @@ pub enum NotCounted {
     NotKnown,
 }
 
+/// What checks saw the Rust in use do otherwise from run to run
+/// ([`crate::rust_varied`]), under whatever it was judged with then.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Varied {
+    /// Each finding, with the folder of the crate it is of.
+    pub seen: Vec<(String, Seen)>,
+    /// The files of the project's that hold such findings and cannot be read.
+    pub unreadable: Vec<String>,
+}
+
+/// One such finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// The day.
+    pub on: String,
+    /// What the check said.
+    pub said: String,
+    /// It counts against the Rust; `false` for runs that were only cut off,
+    /// once, which a busy computer does too.
+    pub certain: bool,
+}
+
 /// Who wrote a crate's Rust.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Writer {
@@ -474,6 +498,7 @@ pub fn section(name: &str, reach: &Reach) -> String {
         test_programs(&reach.test_programs),
         unsafe_rust(&reach.unsafe_uses),
         speed(&reach.speed),
+        varied(&reach.varied),
         writers(&reach.writers),
         environment(reach),
     ]
@@ -1345,6 +1370,46 @@ fn speed_of_pieces(record: &Measures) -> String {
     text
 }
 
+/// What was seen of the Rust in use to change from run to run, when anything
+/// was.
+fn varied(varied: &Varied) -> Option<String> {
+    if varied.seen.is_empty() && varied.unreadable.is_empty() {
+        return None;
+    }
+    let mut text = String::from("**Results that changed from run to run.**");
+    if !varied.seen.is_empty() {
+        text.push_str(
+            " This Rust passed the check that counts for it today. Another check of the same Rust, with the C, the \
+             test program, the compilers and the other pieces of that day, saw this:\n",
+        );
+        for (piece, seen) in &varied.seen {
+            text.push_str(&format!(
+                "\n- {}, on {}: {}{}",
+                code(piece),
+                crate::text::safe_line(&seen.on),
+                code(&seen.said),
+                if seen.certain {
+                    ""
+                } else {
+                    " (seen once, and a busy computer does that too: it says nothing certain)"
+                }
+            ));
+        }
+        if !varied.unreadable.is_empty() {
+            text.push_str("\n\n");
+        }
+    } else {
+        text.push(' ');
+    }
+    if !varied.unreadable.is_empty() {
+        text.push_str(&format!(
+            "What an earlier check may have seen is not known: {} could not be read.",
+            folders(&varied.unreadable)
+        ));
+    }
+    Some(text)
+}
+
 /// A difference from the C that stands in a record the tool keeps, whatever
 /// Rust it was found in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1367,6 +1432,12 @@ pub enum Found {
         only_pieces: bool,
         /// Only earlier measures found it: it is kept beside later rows.
         only_earlier: bool,
+    },
+    /// Checks that saw the Rust in use do otherwise on some of its runs: of
+    /// how many pieces.
+    Varied {
+        /// The pieces, the program's start among them.
+        pieces: usize,
     },
 }
 
@@ -1402,6 +1473,13 @@ pub fn differences(reach: &Reach) -> Vec<Found> {
                 only_earlier: rows().all(|(row, _)| !matches!(row.came, Came::Different(_))),
             });
         }
+    }
+    let varied = reach.varied.seen.iter().filter(|(_, s)| s.certain);
+    let pieces: BTreeSet<&String> = varied.map(|(piece, _)| piece).collect();
+    if !pieces.is_empty() {
+        found.push(Found::Varied {
+            pieces: pieces.len(),
+        });
     }
     found
 }
@@ -1545,6 +1623,10 @@ fn on_the_line(found: &Found) -> Option<String> {
             } else {
                 ""
             }
+        ),
+        Found::Varied { pieces } => format!(
+            "another check saw the Rust of {} do otherwise on some of its runs",
+            count(*pieces as u64, "piece", "pieces")
         ),
     })
 }
@@ -1730,6 +1812,7 @@ pub(crate) mod fixture {
                 other: Uses::default(),
             },
             speed: Speed::NotMeasured,
+            varied: Varied::default(),
             writers: vec![
                 ("two".into(), model()),
                 ("pieces/caller_rs".into(), model()),
@@ -2598,6 +2681,43 @@ mod tests {
         ));
     }
 
+    fn seen(said: &str, certain: bool) -> (String, Seen) {
+        (
+            "pieces/caller_rs".into(),
+            Seen {
+                on: "2026-12-20".into(),
+                said: said.into(),
+                certain,
+            },
+        )
+    }
+
+    /// What a check saw of the very Rust in use to change from run to run is
+    /// told, and nothing is said when nothing was seen.
+    #[test]
+    fn what_changed_from_run_to_run_is_told() {
+        let title = "**Results that changed from run to run.**";
+        assert!(!section("two", &reach()).contains(title));
+        let mut r = reach();
+        r.varied.seen = vec![seen("2 of 5 runs", true), seen("timed out", false)];
+        says(
+            &r,
+            "\n\n**Results that changed from run to run.** This Rust passed the check that counts \
+             for it today. Another check of the same Rust, with the C, the test program, the \
+             compilers and the other pieces of that day, saw this:\n\n\
+             - `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n\
+             - `pieces/caller_rs`, on 2026-12-20: `timed out` (seen once, and a busy computer does \
+             that too: it says nothing certain)\n\n",
+        );
+        r.varied.seen.clear();
+        r.varied.unreadable = vec!["migration/units/u/rust-found-to-vary.jsonl".into()];
+        says(
+            &r,
+            "**Results that changed from run to run.** What an earlier check may have seen is not \
+             known: `migration/units/u/rust-found-to-vary.jsonl` could not be read.\n\n",
+        );
+    }
+
     /// The README's last word and the line the export ends with tell of a
     /// difference in exactly the same cases: every record that can hold one,
     /// with one in it and without.
@@ -2629,6 +2749,13 @@ mod tests {
             ..reach()
         };
         let speed = |speed| Reach { speed, ..reach() };
+        let varied = |certain| Reach {
+            varied: Varied {
+                seen: vec![seen("2 of 5 runs", certain)],
+                unreadable: vec!["migration/x".into()],
+            },
+            ..reach()
+        };
         let ended = Came::Different("the program ran out of time where the C did not".into());
         let unusable = Speed::Recorded(Box::new(Measures {
             unusable: Some("migration/perf/program.json".into()),
@@ -2652,6 +2779,7 @@ mod tests {
             (speed(unusable), None),
             (speed(program(vec![row("big", Came::Figure, None)])), None),
             (speed(pieces(vec![row("big", Came::Figure, None)])), None),
+            (varied(false), None),
             (
                 real(current(1)),
                 Some((
@@ -2709,6 +2837,14 @@ mod tests {
                 Some((
                     "; the speed measure found a difference on 2 workloads. The README",
                     "- 1 found a difference (`pieces/caller_rs` on the workload `odd`)",
+                )),
+            ),
+            (
+                varied(true),
+                Some((
+                    "; another check saw the Rust of 1 piece do otherwise on some of its runs. The \
+                     README",
+                    "- `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n",
                 )),
             ),
         ];
