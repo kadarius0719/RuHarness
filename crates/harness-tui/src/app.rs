@@ -3272,6 +3272,13 @@ impl App {
                 return Err(format!("{id:?} is not a plain id; not passed to a command"));
             }
         }
+        // As the command itself would refuse it, in its words: setting a
+        // waiting try aside is all that is left to do for such a unit.
+        if !matches!(act, Act::DropTry) {
+            if let Some(why) = unit.and_then(|id| self.no_piece_refusal(id)) {
+                return Err(why);
+            }
+        }
         let find_unit = || -> Result<&UnitView, String> {
             let id = unit.ok_or("no piece")?;
             self.snapshot
@@ -3604,6 +3611,13 @@ impl App {
         }
     }
 
+    /// Why nothing is run on `unit`: it is no piece of the program
+    /// ([`UnitView::no_piece_refusal`]). Every act on a piece asks this, the
+    /// chat's own too.
+    pub(crate) fn no_piece_refusal(&self, unit: &str) -> Option<String> {
+        self.snapshot.unit(unit)?.no_piece_refusal.clone()
+    }
+
     /// A record's own run shape — `migrate <unit> --target=… --no-promote
     /// --retry` with its provider, model, seed and note, and its label:
     /// without the label the CLI would derive another attempt's id (§R4
@@ -3672,6 +3686,9 @@ impl App {
         let unit = self.unit_view().ok_or("no piece")?;
         if self.chat_answering(&unit.unit.id) {
             return Err(crate::menu::CHAT_ANSWERS_PIECE.into());
+        }
+        if let Some(why) = &unit.no_piece_refusal {
+            return Err(why.clone());
         }
         if let Some(why) = unit.no_new_rust() {
             return Err(why);
@@ -11165,6 +11182,66 @@ pub(crate) mod tests {
             c.title.contains("keep it, record it, or discard it"),
             "{}",
             c.title
+        );
+    }
+
+    /// The green try of a unit whose C another piece holds now: accepting it
+    /// would make that unit a piece again, and its C stand twice in the
+    /// program. Every act on it is refused in the command's own words, and the
+    /// menu's Accept is greyed with them.
+    #[test]
+    fn nothing_is_accepted_or_asked_for_a_unit_that_is_no_piece() {
+        let base = app("no-piece-acts");
+        let plan = base.config.target.join("migration/plan.toml");
+        let text = std::fs::read_to_string(&plan).unwrap();
+        let status = text
+            .lines()
+            .find(|l| l.starts_with("status = "))
+            .expect("a status");
+        let aside = text.replacen(status, "status = \"blocked\"", 1);
+        let unit = base.snapshot.units[0].unit.clone();
+        let files = &unit.files;
+        std::fs::write(
+            &plan,
+            format!(
+                "{aside}\n[[unit]]\nid = \"u-other\"\nstatus = \"pending\"\nfiles = {files:?}\n"
+            ),
+        )
+        .unwrap();
+        let mut app = app_of_path(&base.config.target);
+        let why = "u-lib is set aside: its C now belongs to another piece: u-other, so it is no \
+                   piece of the program, and there is nothing to do for it; what is left to do \
+                   is done there; the work done on it stays in its folder, and it comes back by \
+                   itself if its files are one piece again";
+        for act in [
+            Act::Verify,
+            Act::MeasureTestProgram,
+            Act::Accept,
+            Act::Modify,
+            Act::Retry,
+            Act::Resume,
+            Act::MakeFaster,
+            Act::Revise,
+        ] {
+            assert_eq!(
+                app.act_argv(act, Some("u-lib"), Some(PROVENANCE), Some("a note"))
+                    .err()
+                    .as_deref(),
+                Some(why),
+                "{act:?}"
+            );
+        }
+        attempt(&mut app, PROVENANCE);
+        assert_eq!(app.hand_edit_target().err().as_deref(), Some(why));
+        let accept = (app.menu_items().into_iter())
+            .find(|i| i.label.starts_with("Accept") || i.label.starts_with("Go back to"))
+            .expect("the item");
+        assert_eq!(accept.greyed.as_deref(), Some(why));
+        key(&mut app, 'a');
+        assert!(!matches!(app.mode, Mode::Dialog(_)), "no dialog opens");
+        assert_eq!(
+            app.act_argv(Act::Verify, Some("u-other"), None, None).err(),
+            None
         );
     }
 

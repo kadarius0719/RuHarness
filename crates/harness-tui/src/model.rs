@@ -256,6 +256,10 @@ pub struct UnitView {
     /// ([`harness_core::grants::cannot_move_refusal`], the one sentence
     /// `harness migrate` refuses it with). `None` = it can move.
     pub cannot_move: Option<String>,
+    /// Why every command that checks it, asks a model about it or accepts Rust
+    /// for it refuses: it is no piece of the program
+    /// ([`harness_core::program::no_piece_refusal`], their one sentence).
+    pub no_piece_refusal: Option<String>,
     /// All that keeps it from moving is the person's yes
     /// ([`harness_core::allowed::waiting`]).
     pub waits_for_a_yes: bool,
@@ -1257,6 +1261,7 @@ fn unit_view(
         file_grant: harness_core::grants::file_grant(facts, unit),
         test_program_files: validation.as_ref().is_some_and(|v| v.looked_at_files()),
         cannot_move: harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref()),
+        no_piece_refusal: harness_core::program::no_piece_refusal(ctx, facts, plan, unit),
         stops_a_check: harness_core::allowed::stops_a_check(
             &ctx.root,
             ledger,
@@ -1266,7 +1271,8 @@ fn unit_view(
             |c| harness_core::runtime_view::command_line(c, ctx.tool.as_deref()),
         )
         .map(|stops| stops.why),
-        waits_for_a_yes: !harness_core::allowed::waiting(facts, unit).is_empty()
+        waits_for_a_yes: harness_core::program::no_piece(Some(facts), plan, unit).is_none()
+            && !harness_core::allowed::waiting(facts, unit).is_empty()
             && harness_core::grants::held_whatever_is_allowed(facts, unit).is_none(),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),

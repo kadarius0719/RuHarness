@@ -2873,6 +2873,27 @@ fn the_chat_makes_a_stream_pieces_old_test_program_again() {
     assert!(a.chat_migrate_argv("u-cache", MODEL).is_ok());
 }
 
+/// What the chat asks for on a unit that is no piece of the program is refused
+/// in the commands' own words.
+#[test]
+fn the_chat_asks_nothing_for_a_unit_that_is_no_piece() {
+    let mut a = crate::app::tests::app("chat-no-piece");
+    let why = "u-lib is set aside: its C now belongs to another piece: u-a";
+    let unit = (a.snapshot.units.iter_mut())
+        .find(|u| u.unit.id == "u-lib")
+        .unwrap();
+    unit.no_piece_refusal = Some(why.into());
+    let a_try = crate::app::tests::PROVENANCE;
+    for asked in [
+        a.chat_migrate_argv("u-lib", MODEL),
+        a.chat_gen_driver_argv("u-lib", MODEL),
+        a.chat_retry_argv("u-lib", a_try, MODEL),
+        a.chat_continue_argv(1, "u-lib", a_try, "0123abcd", "{}", MODEL),
+    ] {
+        assert_eq!(asked.err().as_deref(), Some(why));
+    }
+}
+
 /// A piece whose test program was never held to what it prints with the
 /// memory checker on: the chat's Make the test program measures it again,
 /// and no model writes a new one.

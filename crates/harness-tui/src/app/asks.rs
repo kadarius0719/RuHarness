@@ -1054,6 +1054,9 @@ impl App {
             .enumerate()
             .find(|(_, u)| u.unit.id == unit)
             .ok_or_else(|| format!("piece {unit} is not in the plan"))?;
+        if let Some(why) = &u.no_piece_refusal {
+            return Err(why.clone());
+        }
         let state = self
             .files
             .units
@@ -1155,6 +1158,9 @@ impl App {
             .enumerate()
             .find(|(_, u)| u.unit.id == unit)
             .ok_or_else(|| format!("piece {unit} is not in the plan"))?;
+        if let Some(why) = &u.no_piece_refusal {
+            return Err(why.clone());
+        }
         let state = self
             .files
             .units
@@ -1322,6 +1328,9 @@ impl App {
             .unit(unit)
             .ok_or_else(|| format!("piece {unit} is gone"))?;
         let a = u.attempt(attempt).ok_or_else(|| u.no_such_try(attempt))?;
+        if let Some(why) = &u.no_piece_refusal {
+            return Err(why.clone());
+        }
         if let Some(why) = &u.cannot_move {
             return Err(why.clone());
         }
@@ -1393,6 +1402,9 @@ impl App {
             .snapshot
             .unit(unit)
             .ok_or_else(|| format!("piece {unit} is gone"))?;
+        if let Some(why) = &u.no_piece_refusal {
+            return Err(why.clone());
+        }
         let driver = harness_core::attempts::is_driver_attempt(attempt);
         let r = if driver {
             u.driver_attempt(attempt)
