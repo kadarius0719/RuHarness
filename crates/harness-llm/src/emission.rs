@@ -24,6 +24,7 @@
 
 use harness_core::cut_short::{fence_open, is_fence_close, strip_leading_think, TOKEN_CAP_MARGIN};
 use harness_core::traits::StopKind;
+use std::collections::BTreeSet;
 
 /// The safe-logic file of a candidate crate (allowlisted emission path).
 pub const LOGIC_PATH: &str = "src/logic.rs";
@@ -258,10 +259,14 @@ pub fn parse_spec(
     let mut open: Option<(usize, usize)> = None;
     let mut floor = 0;
     let section = notes_section(spec, &lines);
+    let given_before = |path: &str, line: usize| {
+        let notes = section.as_ref().filter(|n| n.from < line);
+        notes.is_some_and(|n| n.given.contains(path))
+    };
     let mut notes: Vec<&str> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        if section.is_some_and(|(from, to)| (from..to).contains(&index)) {
-            if section.is_some_and(|(from, _)| index > from) && fence_open(line).is_none() {
+        if let Some(section) = (section.as_ref()).filter(|n| (n.from..n.to).contains(&index)) {
+            if index > section.from && fence_open(line).is_none() {
                 notes.push(line);
             }
             floor = index + 1;
@@ -323,6 +328,13 @@ pub fn parse_spec(
             ));
             continue;
         };
+        if given_before(path, start) {
+            ignored += 1;
+            path_notes.push(format!(
+                "{path}: a second copy after the notes ignored (the one before them counts)"
+            ));
+            continue;
+        }
         let slot = spec
             .paths
             .iter()
@@ -425,44 +437,78 @@ pub fn parse_spec(
     }
 }
 
+/// The section of notes in a reply's lines ([`notes_section`]).
+struct NotesSection {
+    /// The line that opens it.
+    from: usize,
+    /// The line it ends before.
+    to: usize,
+    /// The files delivered before it.
+    given: BTreeSet<&'static str>,
+}
+
 /// The section of notes in `lines` ([`harness_core::writer_notes`]): from the
 /// line that opens it to the reply's last line, or to a file that comes after
 /// it all the same (to the line that names it), or to the end. Nothing in it
-/// is read as a file, as a refusal or as the end of the reply.
-fn notes_section(spec: &FileSpec, lines: &[&str]) -> Option<(usize, usize)> {
+/// is read as a file, as a refusal or as the end of the reply. A file that
+/// was delivered before it is not delivered again: what stands under its name
+/// in the notes is a piece of it, quoted.
+fn notes_section(spec: &FileSpec, lines: &[&str]) -> Option<NotesSection> {
     let is = |line: &str, mark: &str| {
         line.trim_matches(|c: char| !c.is_ascii_alphanumeric()) == mark && !line.starts_with(' ')
     };
-    let mut open: Option<usize> = None;
-    let start = lines.iter().position(|line| {
-        match open {
-            Some(ticks) if is_fence_close(line, ticks) => open = None,
-            Some(_) => {}
-            None => open = fence_open(line),
-        }
-        open.is_none() && is(line, harness_core::writer_notes::SECTION)
-    })?;
-    for at in start + 1..lines.len() {
-        if is(lines[at], END_SENTINEL) {
-            return Some((start, at));
-        }
-        if fence_open(lines[at]).is_none() {
-            continue;
-        }
-        let above = &lines[start + 1..at];
-        if label_path(spec, above).is_some() {
-            let named = above.iter().rposition(|l| !l.trim().is_empty());
-            return Some((start, start + 1 + named.unwrap_or(0)));
+    // The file whose block opens on line `at`, its name looked for from line
+    // `floor` on, and whether a line above the block names it.
+    let named = |floor: usize, at: usize| -> Option<(&'static str, bool)> {
+        if let Some((path, _)) = label_path(spec, &lines[floor..at]) {
+            return Some((path, true));
         }
         let info = lines[at].trim_start_matches('`').trim();
-        let first = lines.get(at + 1);
-        if info_path(spec, info).is_some()
-            || first.is_some_and(|line| first_line_path(spec, line).is_some())
-        {
-            return Some((start, at));
+        let first = || first_line_path(spec, lines.get(at + 1)?);
+        info_path(spec, info).or_else(first).map(|p| (p, false))
+    };
+    let mut given = BTreeSet::new();
+    let (mut floor, mut from) = (0, None);
+    let mut open: Option<(usize, usize)> = None;
+    for (at, line) in lines.iter().enumerate() {
+        match open {
+            Some((start, ticks)) if is_fence_close(line, ticks) => {
+                given.extend(named(floor, start).map(|(path, _)| path));
+                (floor, open) = (at + 1, None);
+            }
+            Some(_) => {}
+            None if is(line, harness_core::writer_notes::SECTION) => {
+                from = Some(at);
+                break;
+            }
+            None => open = fence_open(line).map(|ticks| (at, ticks)),
         }
     }
-    Some((start, lines.len()))
+    let from = from?;
+    let mut at = from + 1;
+    while at < lines.len() {
+        if is(lines[at], END_SENTINEL) {
+            break;
+        }
+        if let Some(ticks) = fence_open(lines[at]) {
+            match named(from + 1, at) {
+                Some((path, _)) if given.contains(path) => {
+                    let rest = &lines[at + 1..];
+                    let close = rest.iter().position(|line| is_fence_close(line, ticks));
+                    at += close.map_or(0, |n| n + 1);
+                }
+                Some((_, above)) => {
+                    let label = lines[..at].iter().rposition(|l| !l.trim().is_empty());
+                    at = label.filter(|_| above).unwrap_or(at);
+                    break;
+                }
+                None => {}
+            }
+        }
+        at += 1;
+    }
+    let to = at.min(lines.len());
+    Some(NotesSection { from, to, given })
 }
 
 /// Render two files in the MIGRATE emission layout — [`render_spec`] over
@@ -2892,6 +2938,35 @@ mod tests {
         let logic = format!("{LOGIC}/*\nRUHARNESS_NOTES\n*/\n");
         let inside = format!("{}{END_SENTINEL}\n", render_files(&logic, FFI));
         assert_eq!(files_and_notes(&inside), (vec![logic, FFI.into()], vec![]));
+    }
+
+    /// A piece of a delivered file quoted in the notes, under its name alone
+    /// on a line, is no second copy: it took the place of the whole file.
+    #[test]
+    fn a_piece_of_a_file_quoted_in_the_notes_is_not_the_file() {
+        let files = render_files(LOGIC, FFI);
+        let quoted = "- the table is a guess, here:\nsrc/logic.rs:\n```rust\n    1 => 2,\n```\n\
+                      * src/logic.rs\n```rust\n    3 => 4,\n```\n- and no more\n";
+        let whole = [LOGIC, FFI];
+        let read = |text: &str| {
+            let (files, notes) = files_and_notes(text);
+            assert!(notes[0].starts_with("the table is a guess"), "{notes:?}");
+            files
+        };
+        let after = format!("{files}RUHARNESS_NOTES\n{quoted}{END_SENTINEL}\n");
+        let got = read(&after);
+        assert_eq!(got, whole);
+        // The same with one file after the notes: that one is taken, the
+        // piece of the other, before it or after it, is not.
+        let (logic, ffi) = files.split_at(files.find("src/ffi.rs").unwrap());
+        for text in [
+            format!("{logic}RUHARNESS_NOTES\n{quoted}{ffi}{END_SENTINEL}\n"),
+            format!(
+                "{logic}RUHARNESS_NOTES\n- the table is a guess\n{ffi}{quoted}{END_SENTINEL}\n"
+            ),
+        ] {
+            assert_eq!(read(&text), whole, "{text}");
+        }
     }
 
     #[test]
