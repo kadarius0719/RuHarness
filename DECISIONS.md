@@ -9178,4 +9178,24 @@ files that hold only variables or static functions). Seven smaller points go wit
 them. Proposed and not built: a command that drops a set-aside unit whose compiled file defines nothing
 other files can use.
 
-**Revisit when** the plan-in-memory check is built: then say here whether any way is left.
+**Built the same night, on `main` as `ae5e1300` (gate `q47`, clean: core 554, llm 476, oracle 810, cli 358,
+tui 1010, mcp 102; scan 158; an independent read before the gate found nothing to mend first).** The rule:
+a program is finished only on the plan `plan` would write now. `planner::plan_in_memory` is the one way of
+planning, which `harness plan` itself uses; `program::is_todays` checks the scan, then the plan, wherever a
+program is finished (the last piece by `verify`, `migrate`, `promote`, `override`, and its judge; `inputs
+check`; `build --to`; `export`; `run` at its start, with `--list` and at its closing re-read). A refusal
+names the first difference and the command. A person's own `blocked`, notes and order are no difference; a
+changed `files` line or a unit added or deleted by hand is, and `plan` settles it. The builder tried the
+swap with the check off: it was already refused, as "behind", with no way on. The real hole was a new C
+file that was scanned and never planned: six finishing commands ended with success and never named it.
+Both now refuse and name `harness plan`. The check costs about a tenth of a second on 151 files. On the
+finished zstd trial the new programs were read BEFORE the gate and the push (`run --list`: every piece is
+in Rust and accepted), and `export` wrote the program again after it.
+
+**Is any way left?** None that the builder or the reviewer found. Two things stay true and are said here:
+C in a file with only variables or private functions is held by no piece, by design, and nobody is told
+at the finish; and with a damaged or missing project map the check can name the wrong command (`plan`,
+which would set aside a piece that exists only through a header's functions). The second is the kickoff's
+first item.
+
+**Revisit when** a program with a hand-written file list is finished: the check has only met mapped ones.

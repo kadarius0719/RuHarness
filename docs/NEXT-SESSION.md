@@ -14,23 +14,23 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   written out with `harness export`; 5,784 runs agree with the C. Say with the result what is not
   proved: no test sends a signal; thirteen pieces give C's memory back themselves; speed was not
   measured; no person has reviewed the Rust; one program, one computer.
-- **The trial's programs are the `q46` build.** Never put an older build back: its records would not
+- **The trial's programs are the `q47` build.** Never put an older build back: its records would not
   be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Tests on main (gate `q46`, clean): core 553, llm 476, oracle 810, cli 357, tui 1010, mcp 102;
+- Tests on main (gate `q47`, clean): core 554, llm 476, oracle 810, cli 358, tui 1010, mcp 102;
   harness-scan 158 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
-1. **Finishing with C nobody checked, the last known way** (gate `q47`; `DECISIONS.md`, 2026-12-23):
-   a file list where `old.c` is swapped for `new.c`, a `scan` and no `plan`: `export` writes the
-   Rust of `old.c`. What finishes the program works out the plan as `plan` does and refuses with
-   "run `harness plan` first" when a piece would be added or set aside. With it, small: an
-   interrupted accept on a unit that is no piece is never cleaned up though `status` says so;
-   `verify` on the last piece gives no reason for a file with no function left; the advice and the
-   way back for a mapped program (name `project map`, `project accept`, `--keep`); the cockpit
-   refuses undoing an accepted speed on such a unit; a test line in `planner.rs` that cannot fail.
+1. **A damaged or missing project map sends the plan check to the wrong command** (gate `q48`;
+   `DECISIONS.md`, 2026-12-23): planning then uses the scan alone, a piece that exists only through
+   a header's functions (zstd's `xxhash.c`) looks set aside, and the refusal says `harness plan`,
+   which would set that accepted piece aside. Say the map's own sentence first (`project map`
+   again), then `plan`. With it: the test of the trial's own shape (`plan` twice gives the same
+   bytes and passes the check on a mapped project with a header-made piece); `judge.md` line 198
+   promises too much; SCHEMAS about line 264; `run`'s "no longer describe its C" for a hand-edited
+   plan; a line in `export`'s Worth knowing for C in files with only variables or private functions.
 2. **What zstd's last writers met in the questions:** `max_tokens` is still beside `how_to_answer`;
    no way to C's `stdin`/`stdout`/`stderr`; `mmap` not listed; which `assert` counts after
    `<assert.h>`; `eprint!` against C's error stream; `__FILE__` and `_POSIX_VERSION` not given;
