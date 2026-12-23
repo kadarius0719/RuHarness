@@ -775,13 +775,18 @@ fn a_recheck_that_ends_with_no_verdict_is_said_everywhere_until_there_is_one() {
     has(&line, &["[verified]", "green (fresh)"]);
 }
 
-/// Three pieces, u-one, u-two and u-three, whose C is `c` with a name of its
-/// own, each with its test program in place and an answer for its Rust on
-/// file; u-area is in Rust. The harness.toml gets the lines `more`, and
-/// `setting` while the test programs are made.
+/// Three pieces, u-one, u-two and u-three ([`answered`]).
 fn three_answered(tag: &str, c: &str, more: &str, setting: &str) -> TempDir {
+    answered(tag, &["one", "two", "three"], c, more, setting)
+}
+
+/// Pieces u-<name>, whose C is `c` with a name of its own (`store_sum` in it
+/// reads `<name>_sum`), each with its test program in place and an answer for
+/// its Rust on file; u-area is in Rust. The harness.toml gets the lines
+/// `more`, and `setting` while the test programs are made.
+fn answered(tag: &str, names: &[&str], c: &str, more: &str, setting: &str) -> TempDir {
     let mut files: Vec<(String, String)> = Vec::new();
-    for name in ["one", "two", "three"] {
+    for name in names {
         files.push((
             format!("src/{name}.c"),
             format!(
@@ -792,7 +797,9 @@ fn three_answered(tag: &str, c: &str, more: &str, setting: &str) -> TempDir {
     }
     files.push((
         "src/sums.h".into(),
-        "int one_sum(int n);\nint two_sum(int n);\nint three_sum(int n);\n".into(),
+        (names.iter())
+            .map(|name| format!("int {name}_sum(int n);\n"))
+            .collect(),
     ));
     let files: Vec<(&str, &str)> = files
         .iter()
@@ -808,7 +815,7 @@ fn three_answered(tag: &str, c: &str, more: &str, setting: &str) -> TempDir {
     assert_eq!(r.code, 0, "{}", r.said);
     set(root, setting);
     // Each piece's test program, and its answer on file.
-    for name in ["one", "two", "three"] {
+    for name in names {
         let unit = format!("u-{name}");
         let call = format!("{name}_sum");
         let driver = STORE_DRIVER
@@ -904,6 +911,83 @@ fn three_pieces_not_judged_in_a_row_are_no_fault_of_the_set_up() {
     }
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
     has(&r.said, &[": 3 pieces moved"]);
+}
+
+/// The C of [`answered`]'s pieces, which waits for ever while the file
+/// `busy-<name>_sum` is in the folder of `turns`. Asked as it runs, so the
+/// question for the Rust stays what it was.
+fn c_that_waits_when_told(turns: &common::Turns) -> String {
+    let wait = format!(
+        "if (access(\"{}/busy-store_sum\", F_OK) == 0) for (;;) sleep(1);\n  \
+         int size = area_need(n);",
+        turns.dir().display()
+    );
+    format!(
+        "#include <unistd.h>\n{}",
+        STORE_C.replace("int size = area_need(n);", &wait)
+    )
+}
+
+/// Three pieces that can never be judged (another piece's Rust may hang under
+/// them) stop the run that got their answers, which names the way round, and
+/// no run after that: it goes past them to the piece that comes later.
+#[test]
+fn pieces_that_cannot_be_judged_keep_no_later_run_from_the_others() {
+    let turns = common::Turns::new("cli-checker-later");
+    let c = c_that_waits_when_told(&turns);
+    let names = ["one", "two", "three", "zero"];
+    let more = "timeout_secs = 20\n";
+    let tmp = answered("cli-checker-later", &names, &c, more, SETTING);
+    let root = tmp.path();
+    set_aside(root, "u-store");
+    for name in ["one", "two", "three"] {
+        std::fs::write(turns.dir().join(format!("busy-{name}_sum")), "").unwrap();
+    }
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "run: stopped after the Rust of 3 pieces in a row could not be judged",
+            "It goes on to the later pieces then even if these cannot be judged yet; to take the \
+             next one now: `harness migrate u-zero",
+        ],
+    );
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 10, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "u-zero: in Rust and accepted",
+            ": 1 of 4 pieces moved; not moved: u-one, u-three and u-two",
+        ],
+    );
+    assert!(!r.said.contains("run: stopped"), "{}", r.said);
+}
+
+/// One piece whose C does not end between two whose test programs the memory
+/// checker stops: the run names each with its own reason.
+#[test]
+fn three_pieces_not_judged_for_two_reasons_are_told_apart() {
+    let turns = common::Turns::new("cli-checker-mixed");
+    let c = c_that_waits_when_told(&turns);
+    let tmp = three_answered("cli-checker-mixed", &c, "timeout_secs = 20\n", "");
+    let root = tmp.path();
+    set_aside(root, "u-store");
+    std::fs::write(turns.dir().join("busy-three_sum"), "").unwrap();
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    let last = r.said.lines().last().unwrap();
+    has(
+        last,
+        &[
+            "the test programs of u-one and u-two already do something else with the memory checker",
+            "while the Rust of u-three was judged, so this machine is too busy",
+            "once the machine has little else to do, or that time is longer, and once what the \
+             lines above say is done",
+        ],
+    );
+    assert!(!last.contains("the set-up is not the cause"), "{last}");
 }
 
 /// On a machine that ends no run of the C in time, a run stops after three

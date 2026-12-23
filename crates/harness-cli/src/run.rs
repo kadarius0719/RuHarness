@@ -453,6 +453,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     for (i, t) in rp.taken.iter().enumerate() {
         let at = format!("run: piece {} of {n}, {}", i + 1, t.id);
         let piece_started = Instant::now();
+        let kept_before = answers_kept(&ledger, &t.id);
         let left_for_later = |why: &str| {
             report::shown(format!("{at}: left for later — {why}"));
             report::event(&ResultEvent {
@@ -538,13 +539,19 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                            what stands in the way";
                 // The set-up made it and judged it as far as it goes.
                 in_a_row = 0;
-                if kept_in_a_row.is_empty() {
-                    stand_in_the_way.clear();
-                }
-                kept_in_a_row.push((t.id.clone(), cut_off));
-                for piece in pieces {
-                    if !stand_in_the_way.contains(&piece) {
-                        stand_in_the_way.push(piece);
+                // Only an answer that is new to this run counts: one that was
+                // kept before it cost nothing now, and pieces that can never
+                // be judged keep no run from the ones after them.
+                let new = (answers_kept(&ledger, &t.id).iter()).any(|a| !kept_before.contains(a));
+                if new {
+                    if kept_in_a_row.is_empty() {
+                        stand_in_the_way.clear();
+                    }
+                    kept_in_a_row.push((t.id.clone(), cut_off));
+                    for piece in pieces {
+                        if !stand_in_the_way.contains(&piece) {
+                            stand_in_the_way.push(piece);
+                        }
                     }
                 }
                 not_moved.push(t.id.clone());
@@ -556,14 +563,19 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     why: Some(why),
                     seconds: piece_started.elapsed().as_secs(),
                 });
-                if kept_in_a_row.len() == NOT_MOVED_IN_A_ROW {
+                if new && kept_in_a_row.len() == NOT_MOVED_IN_A_ROW {
                     out(format!(
                         "run: stopped after the Rust of {NOT_MOVED_IN_A_ROW} pieces in a row \
                          could not be judged"
                     ));
                     count_behind_now(&args.target, tool);
                     end(&moved, &not_moved, Some("not-judged-in-a-row"));
-                    anyhow::bail!(three_not_judged(&kept_in_a_row, &stand_in_the_way));
+                    let later = (rp.taken.get(i + 1)).map(|t| one_piece(&ctx, &t.id, &t.step));
+                    anyhow::bail!(three_not_judged(
+                        &kept_in_a_row,
+                        &stand_in_the_way,
+                        later.as_deref()
+                    ));
                 }
             }
             Ended::NotMoved(why) | Ended::Measured(why) | Ended::MeasuredRed(why) => {
@@ -836,10 +848,20 @@ pub(crate) fn judges_the_kept_answer(target: &TargetArg, id: &str, asks: &Asks) 
     run.taken.iter().any(|t| t.id == id && t.kept)
 }
 
+/// The answers for the Rust of piece `id` that are kept, not judged yet. What
+/// cannot be read is none: the piece's own step says so.
+fn answers_kept(ledger: &Ledger, id: &str) -> Vec<harness_core::not_judged::Answer> {
+    let kept = harness_core::not_judged::kept(ledger, id).unwrap_or_default();
+    kept.into_iter()
+        .filter_map(|(_, note)| note.answer)
+        .collect()
+}
+
 /// Why a run stops after the Rust of these `pieces`, one after another, could
 /// not be judged (each with whether the C did not end), and what to do. The
-/// Rust of `others` was found to have a part in it.
-fn three_not_judged(pieces: &[(String, bool)], others: &[String]) -> String {
+/// Rust of `others` was found to have a part in it; `later` is the command for
+/// the piece that would have come next.
+fn three_not_judged(pieces: &[(String, bool)], others: &[String], later: Option<&str>) -> String {
     let named = |cut_off: bool| {
         let these: Vec<String> = (pieces.iter())
             .filter(|(_, c)| *c == cut_off)
@@ -865,9 +887,9 @@ fn three_not_judged(pieces: &[(String, bool)], others: &[String]) -> String {
     let mut first = Vec::new();
     if let Some(these) = named(true) {
         why.push(format!(
-            "runs of the test programs of {these} with the C itself did not end in time or could \
-             not be started, so this machine is too busy or too slow for them, or the time one \
-             run may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
+            "runs with the C itself did not end in time or could not be started while the Rust \
+             of {these} was judged, so this machine is too busy or too slow for them, or the time \
+             one run may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
         ));
         first.push("once the machine has little else to do, or that time is longer");
     }
@@ -878,10 +900,16 @@ fn three_not_judged(pieces: &[(String, bool)], others: &[String]) -> String {
         Some(_) => "",
         None => "the set-up is not the cause, and ",
     };
+    let round = later.map_or(String::new(), |command| {
+        format!(
+            ". It goes on to the later pieces then even if these cannot be judged yet; to take \
+             the next one now: `{command}`"
+        )
+    });
     format!(
         "{cause}this is no verdict on that Rust: {}. Their answers are kept: {}, the same command \
          measures their test programs again where that is due, judges those answers, which \
-         {KEPT_ASKS_ONLY}, and goes on",
+         {KEPT_ASKS_ONLY}, and goes on{round}",
         why.join("; "),
         first.join(", and ")
     )
@@ -1190,12 +1218,14 @@ mod tests {
         let said = |cut_off: [bool; 3], others: &[String]| {
             let pieces = ["u-a", "u-b", "u-c"].map(str::to_string);
             let pieces: Vec<_> = pieces.into_iter().zip(cut_off).collect();
-            three_not_judged(&pieces, others)
+            three_not_judged(&pieces, others, None)
         };
         let slow = said([true; 3], &[]);
         assert!(
-            slow.contains("test programs of u-a, u-b and u-c with the C itself did not end")
-                && slow.contains("`timeout_secs` under `[oracle]`")
+            slow.contains(
+                "runs with the C itself did not end in time or could not be started while the \
+                 Rust of u-a, u-b and u-c was judged"
+            ) && slow.contains("`timeout_secs` under `[oracle]`")
                 && !slow.contains("memory checker")
                 && !slow.contains("not the cause"),
             "{slow}"
@@ -1210,8 +1240,13 @@ mod tests {
         let both = said([true, false, true], &[]);
         assert!(
             both.contains("test programs of u-b already do something else")
-                && both.contains("test programs of u-a and u-c with the C itself"),
+                && both.contains("while the Rust of u-a and u-c was judged"),
             "{both}"
+        );
+        let later = three_not_judged(&[("u-a".into(), true)], &[], Some("harness migrate u-z"));
+        assert!(
+            later.ends_with("to take the next one now: `harness migrate u-z`"),
+            "{later}"
         );
     }
 

@@ -403,9 +403,9 @@ fn three_not_judged(three: &[(String, bool); 3]) -> (String, String) {
     };
     let slow = |theirs: &str| {
         format!(
-            "runs of {theirs} with the C itself did not end in time or could not be started, so \
-             this machine is too busy or too slow for them, or the time one run may take is too \
-             short (`timeout_secs` under `[oracle]` in harness.toml)"
+            "runs with the C itself did not end in time or could not be started while {theirs} \
+             was judged, so this machine is too busy or too slow for them, or the time one run \
+             may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
         )
     };
     let checked = |theirs: &str, their: &str| {
@@ -418,14 +418,14 @@ fn three_not_judged(three: &[(String, bool); 3]) -> (String, String) {
             "",
         ),
         (Some(_), None) => (
-            slow("their test programs"),
+            slow("it"),
             "It is kept, and this is no verdict on it",
             "when the machine has little else to do, or that time is longer, ",
         ),
         (Some(cut_off), Some(others)) => (
             format!(
                 "{}; {}",
-                slow(&format!("the test programs of {cut_off}")),
+                slow(&format!("the Rust of {cut_off}")),
                 checked(&format!("the test programs of {others}"), "their")
             ),
             "It is kept, and this is no verdict on it",
@@ -440,7 +440,8 @@ fn three_not_judged(three: &[(String, bool); 3]) -> (String, String) {
         ),
         format!(
             "{first}open one and press i: its card says what stands in the way and, once that is \
-             gone, what judges it; {AGAIN}"
+             gone, what judges it; {AGAIN}, without them: it goes on with the \
+             later pieces"
         ),
     )
 }

@@ -321,6 +321,10 @@ fn three_kept(tag: &str, whys: [fn(&str) -> String; 3]) -> String {
     );
     assert!(!said.contains(SETUP_DOUBT), "{said}");
     assert_eq!(a.checkup_step(), Command::None);
+    // The next run goes on past them, whatever becomes of them.
+    assert!(said.contains("it goes on with the later pieces"), "{said}");
+    let next = a.plan_run_pieces();
+    assert!(!next.is_empty() && units.iter().all(|u| !next.contains(&u.to_string())));
     said
 }
 
@@ -347,7 +351,9 @@ fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
 fn three_kept_in_a_row_whose_c_did_not_end_name_the_machine() {
     let said = three_kept("plan-kept-slow", [c_did_not_end; 3]);
     assert!(
-        said.contains("runs of their test programs with the C itself did not end in time")
+        said.contains(
+            "runs with the C itself did not end in time or could not be started while it was judged"
+        )
             && said.contains("this machine is too busy or too slow")
             && said.contains("`timeout_secs` under `[oracle]` in harness.toml")
             && said.contains("when the machine has little else to do")
@@ -368,7 +374,7 @@ fn three_kept_in_a_row_for_two_reasons_say_which_is_which() {
         [c_did_not_end, stopped_by_the_checker, c_did_not_end],
     );
     assert!(
-        said.contains("runs of the test programs of u-cache and u-lz77 with the C itself")
+        said.contains("while the Rust of u-cache and u-lz77 was judged")
             && said.contains("the memory checker stops the test programs of u-hash before"),
         "{said}"
     );
