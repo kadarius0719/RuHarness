@@ -1829,20 +1829,36 @@ Only when the C side is clean and prints the same is the failure the Rust's. A
 built with the memory checker (…); the C does that in <file> (line N)` when this piece reads such
 C, with a `[FAILURE CLASS]` explanation of its own (fixture `migrate-repair-marked-by-the-c.txt`).
 
-**When the C does not end** (2026-12-22). A run of the test program with the C that is cut off (stopped
-at the time limit, or not started) is nothing to hold a Rust to, with the memory checker or without: a
-good Rust would differ from it, and one that was cut off too would match. The one run of the C that
-`sanitizers-rust` compares with is made once more when it was cut off. When no run of the C ends (the
-one run of a piece without threads, two in a row of one with threads, both runs of
-`sanitizers-rust`; of the plain build or of the one with the checker), the check ends as `Error::NotJudged` as well, for every command that judges,
-unless an earlier check already says that the Rust is wrong
-(`harness_core::did_not_end::not_judged`): `the Rust of `<UNIT>` could not be judged: a run of its
+**When the C does not end** (2026-12-22). A run with the C that is cut off (stopped at the time
+limit, or not started) is nothing to hold a Rust to, with the memory checker or without: a good Rust
+would differ from it, and one that was cut off too would match. It is made once more: the one run of
+a piece without threads, the first of the twenty of one with threads, the run that `sanitizers-rust`
+compares with, and, of the whole program, the run of the C program on each sample. A run of the Rust
+that is cut off first is made once more too, so that it does not matter which of two a busy moment
+hits. A run that printed another line before it was stopped is not of this kind: what had arrived
+must be how the other run begins, else the difference is a result at once, with the line.
+
+What is left is a failed check whose detail begins `C-side run failed: it was cut off, which a busy
+machine does too and which says nothing of the Rust. ` (`harness_core::verdict::Check::cut_off`),
+whether no run of the C ended or only some were cut off and the others gave one result. In the plain
+runs it ends the check there; with the memory checker, or on a sample of the whole program, the
+other checks are still made. **The one rule** (`Verdict::only_cut_off`): it is no verdict when at
+least one check that failed says that of the C and every other that failed is a run that was cut off
+too. As soon as another check says something, the verdict is red for that, whatever was cut off
+beside it, and the checks that say nothing are left out of it. A run of the Rust that is cut off,
+with none of the C, is what the judge found, not this.
+
+No verdict is `Error::NotJudged`, for every command that judges
+(`harness_core::did_not_end::no_verdict`): `the Rust of `<UNIT>` could not be judged: a run of its
 test program with the C itself did not end in time or could not be started. A busy machine does that
 too, …`. It says that the same command judges it again, names `gen-driver <UNIT> --measure-again`,
 which settles whether it is the test program, and, when the Rust of other pieces was linked, that
-this Rust is the suspect if that measure passes, since it uses the C of every piece. `pieces` stays
-empty: nothing was found of them. `migrate`, `promote` and `override` say the same when only some
-runs of the C were cut off. What follows about a kept answer and a re-check holds for these too.
+this Rust is the suspect if that measure passes, since it uses the C of every piece. Of the whole
+program it says so of `a run of the whole program`, and names `timeout_secs` and the arguments in
+`[oracle.whole_program]` instead. `pieces` stays empty: nothing was found of them. What follows about
+a kept answer and a re-check holds for these too. Not of this kind, as before: the boundary check of
+a unit that opted in (a C run that is cut off there fails that check), and a run of the C on a
+feature's scenario or on a real input, which is passed over and said.
 
 **The answer is kept.** `migrate` leaves the attempt `in-progress` without the turn, and writes
 `attempts/<id>/not-judged.json`: `{"why": "<the words said>", "answer"?: {"request": "<key>",
@@ -1891,19 +1907,28 @@ first: `its Rust is kept, not judged yet; a run goes on with its own tries only,
 asked for in the cockpit's chat: `harness migrate <UNIT> --requester=chat …` judges it, and asks
 a model only if …`. The words of the refusal name `harness run` only when a run would take the
 piece and judge that answer.
-After three in a row it stops (`run-end`'s `stopped`: `not-judged-in-a-row`) and says what they
+After three in a row whose answer is new to this run it stops (`run-end`'s `stopped`:
+`not-judged-in-a-row`) and says what they
 are: where the C did not end, that this machine is too busy or too slow or `[oracle] timeout_secs`
 too short, since every further answer would be paid for and judged no better; else that the set-up
-is not at fault. They do not count towards the three that stop it for that. A measure of a test
+is not at fault; and the command for the piece that would have come next. An answer that was kept
+before the run came to its piece cost nothing now: judged again in vain, it neither counts nor ends
+the row, so pieces that can never be judged keep no run from the later ones. They do not count towards the three that stop it for that. A measure of a test
 program that could not be made asks no model, and counts for neither. `run --list` and `state status` say that the answer is kept, and the command that judges it
 (with `--retry` for a second or later sample, which no command goes on with otherwise); the
 report's attempt summary carries that command as `kept`. The cockpit's state of such a piece is
 `Rust kept, not judged yet`, and harness-mcp's `harness_status` and `harness_unit` give
 `kept_not_judged {attempt, means, why}`.
 
+Once a measure of the test program passed since (`gen-driver <UNIT> --measure-again`, on the C and
+the text the try was made for), a kept answer whose `why` says that the C did not end gets
+`"ended_with_c_alone": true`. When it ends so again with the Rust of other pieces linked, the words
+no longer speak of a busy machine: that Rust is named as the suspect.
+
 **A re-check of Rust in use that ends so** is stored beside the verdict, which stays:
 `units/<id>/oracle-not-judged.json`, `{"unit", "when", "switches"?, "pieces"?: [<unit>], "why",
-"verdict": "<the hash of oracle-latest.json>"}`. While it is there, and is of that verdict,
+"verdict": "<the hash of oracle-latest.json>", "cut_off"?: {"unit_source", "driver"?, "dependencies"?,
+"whole_program"?, "again"?, "ended_with_c_alone"?, "on_the_list"?}}`. While it is there, and is of that verdict,
 `state status` adds `not-judged` to the stale inputs and shows `[verified; not judged since]`
 with what to do; the report carries it as `not_judged`. The piece does not count as current
 anywhere: `run --list`, `build` and the cockpit name it as one that needs attention (never as
@@ -1913,6 +1938,17 @@ out of date, says it, and writes it into the README under Worth knowing; otherwi
 with what stands in the way. `verify --behind` takes such a piece again, goes on with the others
 after one, names it at the end and exits 1. The next verdict on the piece moves the file to
 `units/<id>/withdrawn/`; one made by an older harness ends it too, by its hash.
+
+`cut_off` is there when runs of the C were cut off, with the files of that check. `again`: the check
+before it ended so too, on the same files (with nothing but C linked, a measure that passed in
+between takes the first away, as in `driver-not-measured.json`). `ended_with_c_alone`: a measure of
+the test program passed since the first. `on_the_list`: seen for the second time, with nothing but C
+linked and beside runs that ended, it is certain of the test program and went to
+`found-to-vary.jsonl` (`seen_twice`). What `verify`, `state status` and the end of `verify --behind`
+say follows from these: the first time that a busy machine does it too, with the measure for when it
+happens again; the second time that it did, and the measure, or that the test program must be mended
+when it is on the list; after a measure that passed, that the Rust of the linked pieces is the
+suspect, by name; of the whole program, `timeout_secs`.
 
 ## Oracle checks added to every `verify` (c-abi-differential)
 
@@ -2560,7 +2596,8 @@ program with nothing wrong, so once it says nothing certain. It is made by the m
 in place (`--measure-again`, `--rule-out`, `--take-back`, and `run` when it measures) when the check
 that did not pass has such runs and nothing else is wrong with it: every other run ended well, and
 all of those gave the same, which is also what the build without the checker or with optimisation
-gave. One that gave something else is a result at once, said as that difference. A compiler stopped at
+gave. One that gave something else is a result at once, said as that difference, and so is one that
+had printed another line before it was stopped. A compiler stopped at
 the same limit while it built the program for a check is such a case too. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
 nothing else: `driver-validation.json`, `driver-measure.json` and `found-to-vary.jsonl` stay as they
 are. When the note is there already, of the same files, the measure is the result it is: stored as
@@ -2609,7 +2646,7 @@ was linked with, as `driver-validation.json`'s `inputs` give them (`dependencies
 empty; compared without regard to order). `memory_checker`: only for a finding of the `sanitizers`
 or `sanitizers-rust` check, what those builds were given, as `inputs.toolchain` says it; such a finding counts only under
 the same. `check`, `detail`: the check that found it and its words. `seen_twice` (when true): it was
-seen in two measures of these files. `on`: the day (UTC). A finding whose words show only a run that
+seen in two measures, or two checks of the piece's Rust, of these files. `on`: the day (UTC). A finding whose words show only a run that
 timed out or could not be started, beside runs that ended well, holds only with `seen_twice`
 (`Finding::holds`): without it the line, or an earlier harness's record that says so, is no finding.
 Such a record is not copied to the list, such a line stays where it is and nobody goes by it, and
@@ -2628,10 +2665,10 @@ The judge finds the same fault while it judges Rust. When every piece the test p
 there was C (`dependencies` of the verdict's `inputs` holds no `rust`), it ran as it does in its own
 check, and the finding goes on the list too: from `migrate`, `promote`, `override` and `verify`
 (`found_to_vary::add_judged`). With a linked piece in Rust it does not: the fault may be that piece's,
-and the list says what a test program does with C alone. Runs that were cut off are certain once two
-verdicts in a row on the same files had them; until then `verify` says to check again, not to mend,
-and `migrate`, `promote` and `override` end with `Error::NotJudged` (**When the C does not end**,
-under the memory checker), the answer kept to be judged again. With a linked
+and the list says what a test program does with C alone. Runs that were cut off are no finding of a
+verdict: every command ends with `Error::NotJudged` (**When the C does not end**, under the memory
+checker), and only the second `verify` in a row on the same files that saw it puts it here, with
+`seen_twice`. With a linked
 piece in Rust a second time still adds nothing here: `verify` then names `--measure-again`, which
 links nothing but C, and says that if that passes, the linked Rust is the suspect. In the
 same cases a verdict of `verify` that passes is held to the list: it is red, with the check and words
