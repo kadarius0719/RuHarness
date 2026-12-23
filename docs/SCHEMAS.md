@@ -263,7 +263,7 @@ replaces = ["src/zopfli/katajainen.c"]
   on such a unit with that and the way back (`program::no_piece_refusal`, exit 1): `verify`,
   `migrate`, `gen-driver` (`--measure-again` too), `promote`, `override`, and `allow`
   (`--take-back` is not); so is every act of the cockpit and of its chat on it, but setting a
-  waiting try aside.
+  waiting try aside and taking an accepted speed back.
 - **What finishes the program asks on today's scan and today's plan (2026-12-22, the plan
   2026-12-23).** Which units are pieces is read from the facts and the plan, so C that came in since
   would be left out with nobody told, and a piece whose C left would still count. `verify`, `migrate`,
@@ -279,6 +279,17 @@ replaces = ["src/zopfli/katajainen.c"]
     any other: `plan.toml is stale: src/new.c is in the program and no piece holds it (and 1 more);
     run `harness plan` first`, or `src/old.c is no longer among the program's files, and u-old still
     counts`.
+
+  When the project map is behind for a unit that would change, the refusal is of the map
+  (`program::map_behind`), and names it first: `migration/map/project-map.json is stale: it could not
+  be read, and without it the harness cannot tell what to make of u-xxhash; run `harness project
+  map`, then `harness project accept t-zstd`, then `harness plan --tool t-zstd`, first` (`it is not
+  there`, for a program whose file list the map made, or a unit whose C is what it was when the plan
+  was made; `it was made before xxhash.c changed`, when that file's size is another; `project accept`
+  only where the map made the file list). `harness plan` refuses the same way, `… again. Nothing was
+  planned`, when it would set aside a unit that is `verified` or `merged` and whose files are still
+  the program's (2026-12-23; before, it did so with a line on standard error); a unit with no
+  accepted Rust is set aside, its change line saying this of the map.
 
   What `plan` keeps of a person's hand is no difference: a status (their own `blocked`), notes,
   comments, the order, what is allowed; nor is a hash, a signature or a call it would write anew (an
@@ -6156,7 +6167,7 @@ new record replaces the old.
 | File | What |
 |---|---|
 | `Cargo.toml` | `[workspace] members = ["<name>", "pieces/*"]`, `resolver = "2"`, `[profile.release] panic = "abort"` |
-| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known; then, once, what the judge cannot see, when a note asks for that sentence; then what the translation is and is not), the pieces and their C files, the licence |
+| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run since the last change), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known; then, once, what the judge cannot see, when a note asks for that sentence; then, when the program has C files no piece holds, how many, the first five and why (`program::held_by_no_piece`); then what the translation is and is not), the pieces and their C files, the licence |
 | licence files | each regular file of the project's root whose name starts (ASCII, case ignored) with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, at most 1 MiB, byte for byte |
 | `<name>/Cargo.toml` | package and `[[bin]]` named `<name>`, version `0.1.0`, edition 2021, `path = "src/main.rs"`, one `<crate> = { path = "../pieces/<crate>" }` per piece in the plan's order |
 | `<name>/src/main.rs` | `harness_core::program::root_text` |

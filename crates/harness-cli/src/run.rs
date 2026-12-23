@@ -964,8 +964,8 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             e,
         ),
         Some(Error::Stale { .. }) => Ended::Stop(
-            "stopped: the project's records no longer describe its C (the line below says \
-             what to run first)"
+            "stopped: the project's records are out of date (the line below says what to run \
+             first)"
                 .into(),
             "stale",
             e,
