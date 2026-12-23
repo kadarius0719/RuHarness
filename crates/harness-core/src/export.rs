@@ -709,10 +709,15 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             named.join(", ")
         ));
     }
+    text.push_str(if crate::reach::tells_of_a_difference(&facts.reach) {
+        "It is meant to be a faithful translation, and a check found it behaving differently from \
+         the C, in this Rust or in an earlier one: \"How far the checks reach\" tells of it."
+    } else {
+        "It is a faithful translation: it behaves like the C wherever it was compared."
+    });
     text.push_str(
-        "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
-         the pieces still call each other through C-shaped functions, and the code reads like \
-         the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\n\
+        " Inside, the pieces still call each other through C-shaped functions, and the code \
+         reads like the C it came from. It is not yet idiomatic Rust, and no person has reviewed it.\n\n\
          ## Pieces\n\n",
     );
     let files = |p: &ReadmePiece| {
@@ -1518,6 +1523,18 @@ This is a translation of the original program, and its licence terms apply. The 
                  |   | The whole program on many real inputs | not run since the last change |\n"
             ),
             "{text}"
+        );
+        // A difference that a check found is not denied further down.
+        let mut odd = f.clone();
+        odd.reach.speed = crate::reach::fixture::differed();
+        let odd = readme_text(&odd);
+        assert!(
+            odd.contains(
+                "## Worth knowing\n\nIt is meant to be a faithful translation, and a check found it \
+                 behaving differently from the C, in this Rust or in an earlier one: \"How far the \
+                 checks reach\" tells of it. Inside, the pieces still call"
+            ) && !odd.contains("wherever it was compared"),
+            "{odd}"
         );
         // Worth knowing holds only what the translation is and is not.
         assert!(

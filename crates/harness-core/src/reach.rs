@@ -1329,6 +1329,21 @@ pub(crate) mod fixture {
         report
     }
 
+    /// A record of the speed in which the program behaved differently.
+    pub(crate) fn differed() -> Speed {
+        Speed::Recorded(Box::new(Measures {
+            rows: vec![Measure {
+                workload: "odd".into(),
+                came: Came::Different,
+                not_counted: None,
+                found_before: false,
+                later_try: false,
+            }],
+            command: "harness perf show".into(),
+            ..Measures::default()
+        }))
+    }
+
     /// The program `two`: its start and two pieces.
     pub(crate) fn reach() -> Reach {
         let model = || Writer::Model {
