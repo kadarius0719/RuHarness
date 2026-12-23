@@ -649,7 +649,7 @@ mod tests {
                 std::fs::rename(&p, &outside).unwrap();
                 std::os::unix::fs::symlink(&outside, &p).unwrap();
             }),
-            ("a unit dir a symlink", "symlink", |t| {
+            ("a unit dir a symlink", "is a link; not read", |t| {
                 let d = t.join("migration/units/u-linked");
                 std::os::unix::fs::symlink(t.join("migration/units/u001-katajainen"), &d).unwrap();
             }),
