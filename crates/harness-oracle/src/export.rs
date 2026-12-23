@@ -191,7 +191,7 @@ fn export_inner(
         refuse!(
             "{}; the program can be handed over once every piece and its start are in Rust{}",
             core_program::still_c_refusal(&main.id, &still),
-            core_program::standing_still(&ledger, &plan, &still, target.tool.as_deref())
+            core_program::standing_still(target, &ledger, &plan, &still)
         );
     }
     let Some(main_raw) = harness_core::deps::accepted_crate(&ledger, main) else {

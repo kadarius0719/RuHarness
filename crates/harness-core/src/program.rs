@@ -368,14 +368,32 @@ pub fn way_back(ctx: &crate::TargetContext, unit: &Unit, none: &NoPiece) -> Stri
         ),
         // The map's list is made from what the program needs, and accepting
         // again writes it anew: no command puts one file in, and an edit of
-        // it by hand would not last.
-        (crate::config::Form::FileList(l), Some(id)) if l.map.is_some() => format!(
-            "{first}the program's file list (`files` in {config}) leaves {it} out: the project \
-             map found that the program does not need {it}. Should it need {it} again, `{}` and \
-             `{}` make that list anew, with {it} in it; then {then}",
-            cmd("project map", None),
-            cmd(&format!("project accept {id}"), None)
-        ),
+        // it by hand would not last. Why it leaves this one out is not known
+        // here, but for a file that defines what a kept one does.
+        (crate::config::Form::FileList(l), Some(id)) if l.map.is_some() => {
+            let accept = cmd(&format!("project accept {id}"), None);
+            let map = cmd("project map", None);
+            let list = format!("the program's file list (`files` in {config}) leaves {it} out");
+            let passed_over = unnamed.iter().find_map(|file| {
+                let of = |p: &&crate::config::Pick| p.definers.contains(file) && &p.keep != file;
+                Some((file, &l.picks.iter().find(of)?.keep))
+            });
+            match passed_over {
+                Some((file, kept)) => {
+                    let file = crate::text::safe_line(file);
+                    format!(
+                        "{first}{list}: {file} and {} define the same functions, and the other \
+                         one was kept. To keep {file} instead, `{accept} --keep <set>={file}` (`{map}` \
+                         names the set), then {then}",
+                        crate::text::safe_line(kept)
+                    )
+                }
+                None => format!(
+                    "{first}{list}. Should the program need {it} again, `{map}` and `{accept}` \
+                     make that list anew, with {it} in it; then {then}"
+                ),
+            }
+        }
         (crate::config::Form::FileList(_), _) => format!(
             "{first}the program's file list (`files` in {config}) leaves {it} out: to have it \
              back, add {it} there, then {then}"
@@ -436,8 +454,8 @@ impl StandsStill {
     /// What a person can do, one sentence without its full stop. Every step is
     /// one the harness reads by itself afterwards: nothing in `plan.toml` is
     /// edited by hand.
-    pub fn way_on(&self, plan: &Plan, tool: Option<&str>) -> String {
-        let cmd = |c: &str| crate::runtime_view::command_line(c, tool);
+    pub fn way_on(&self, plan: &Plan, ctx: &crate::TargetContext) -> String {
+        let cmd = |c: &str| crate::runtime_view::command_line(c, ctx.tool.as_deref());
         let then = format!("run `{}` and `{}`", cmd("scan"), cmd("plan"));
         match self {
             StandsStill::NoFunction(files) => {
@@ -449,10 +467,22 @@ impl StandsStill {
                         main.id
                     )
                 });
+                // The list `project accept` wrote is made anew, never edited.
+                let take_out = match (&ctx.config.target.form, accepted_tool(ctx)) {
+                    (crate::config::Form::FileList(l), Some(id)) if l.map.is_some() => format!(
+                        "run `{}` and `{}`, which make the program's file list anew, without \
+                         {it}, and {then}; or give {it} a function other files call, and {then}",
+                        crate::runtime_view::command_line("project map", None),
+                        crate::runtime_view::command_line(&format!("project accept {id}"), None)
+                    ),
+                    _ => format!(
+                        "take {it} out of the program, and {then}; or give {it} a function other \
+                         files call, and do the same"
+                    ),
+                };
                 format!(
                     "{holds}move what the program still needs of {it} into a C file that has a \
-                     piece, take {it} out of the program, and {then}; or give {it} a function \
-                     other files call, and do the same"
+                     piece, {take_out}"
                 )
             }
             StandsStill::PlanFirst => {
@@ -504,10 +534,10 @@ pub fn stands_still(facts: &crate::Facts, plan: &Plan, unit: &Unit) -> Option<St
 /// can move ([`stands_still`]): " u-a: <why>; <what to do>." for each; empty
 /// for the others, which a run moves.
 pub fn standing_still(
+    ctx: &crate::TargetContext,
     ledger: &Ledger,
     plan: &Plan,
     still: &[String],
-    tool: Option<&str>,
 ) -> String {
     let set_aside =
         |id: &String| (plan.units.iter()).any(|u| &u.id == id && u.status == UnitStatus::Blocked);
@@ -519,7 +549,7 @@ pub fn standing_still(
     };
     (plan.units.iter().filter(|u| still.contains(&u.id)))
         .filter_map(|u| Some((u, stands_still(&facts, plan, u)?)))
-        .map(|(u, why)| format!(". {}: {}; {}", u.id, why.words(), why.way_on(plan, tool)))
+        .map(|(u, why)| format!(". {}: {}; {}", u.id, why.words(), why.way_on(plan, ctx)))
         .collect()
 }
 
@@ -1218,6 +1248,50 @@ use u_blocks_rs as _;\n";
         }
     }
 
+    const LISTED: &str = "schema_version = 2\n[target]\nname = \"t\"\n\
+                          files = [{ path = \"src/in.c\" }]\n[target.configuration]\n\
+                          name = \"t\"\nfrom = \"stated\"\nflags = []\n";
+
+    /// A folder of its own holding `files`, each a line of C.
+    fn scratch(tag: &str, files: &[&str]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-{tag}-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        crate::test_folders::register(&root);
+        for file in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(&path, "int x;\n").expect("file");
+        }
+        root
+    }
+
+    /// The target of `root` with `text` as its settings.
+    fn ctx_of(root: &Path, text: &str) -> crate::TargetContext {
+        std::fs::write(root.join("harness.toml"), text).expect("settings");
+        let config = crate::config::TargetConfig::load(root).expect("config");
+        crate::TargetContext::folder_form(root.to_path_buf(), config)
+    }
+
+    /// [`LISTED`] as the project map's own program `t-cli`.
+    fn mapped(root: &Path) -> crate::TargetContext {
+        let mut ctx = ctx_of(root, LISTED);
+        std::fs::create_dir_all(root.join("migration/map")).expect("ledger");
+        std::fs::write(root.join(crate::ledger::PROJECT_MAP_FILE), "{}\n").expect("map");
+        ctx.tool = Some("t-cli".into());
+        ctx.ledger = root.join("migration/tools/t-cli");
+        let crate::config::Form::FileList(l) = &mut ctx.config.target.form else {
+            panic!("a file list");
+        };
+        l.map = Some(crate::config::MapStamp {
+            root_hash: String::new(),
+            inputs_hash: String::new(),
+        });
+        ctx
+    }
+
     /// A file that stays in the program with no function other files can
     /// call: its unit, which the plan set aside, is a piece still C, and why,
     /// and what a person can do, is said. Its function back, the plan is
@@ -1243,6 +1317,8 @@ use u_blocks_rs as _;\n";
             symbols: vec![function(visibility)],
             ..crate::Facts::default()
         };
+        let root = scratch("stands-still", &["src/in.c"]);
+        let (ctx, tool) = (ctx_of(&root, LISTED), mapped(&root));
         let unit = plan.unit("u-left").expect("unit");
         assert!(unit.blocked_by_plan);
         assert_eq!(no_piece(Some(&facts("internal")), &plan, unit), None);
@@ -1253,16 +1329,25 @@ use u_blocks_rs as _;\n";
              no piece can be made of it"
         );
         assert_eq!(
-            why.way_on(&plan, None),
+            why.way_on(&plan, &ctx),
             "u-main, which moves last, waits until this is settled: move what the program still \
              needs of it into a C file that has a piece, take it out of the program, and run \
              `harness scan` and `harness plan`; or give it a function other files call, and do \
              the same"
         );
+        // The project map's list: scanning alone would leave the file in it.
+        assert_eq!(
+            why.way_on(&plan, &tool),
+            "u-main, which moves last, waits until this is settled: move what the program still \
+             needs of it into a C file that has a piece, run `harness project map` and `harness \
+             project accept t-cli`, which make the program's file list anew, without it, and run \
+             `harness scan --tool t-cli` and `harness plan --tool t-cli`; or give it a function \
+             other files call, and run `harness scan --tool t-cli` and `harness plan --tool t-cli`"
+        );
         let behind = stands_still(&facts("public"), &plan, unit).expect("why");
         assert_eq!(behind, StandsStill::PlanFirst);
         assert_eq!(
-            behind.way_on(&plan, Some("t-cli")),
+            behind.way_on(&plan, &tool),
             "`harness plan --tool t-cli` makes it a piece again"
         );
         let by_hand = parse(&text.replace(" # planner: files no longer present in facts", ""));
@@ -1276,22 +1361,8 @@ use u_blocks_rs as _;\n";
     /// time, which the project map leaves out of the program's file list).
     #[test]
     fn the_way_back_says_what_is_missing() {
-        let root = std::env::temp_dir().join(format!(
-            "ruharness-way-back-{}-{}",
-            std::process::id(),
-            crate::hash::random_hex(4)
-        ));
-        crate::test_folders::register(&root);
-        for file in ["src/in.c", "tests/out.c", "tests/more.c"] {
-            let path = root.join(file);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
-            std::fs::write(&path, "int x;\n").expect("file");
-        }
-        let ctx = |text: &str| {
-            std::fs::write(root.join("harness.toml"), text).expect("settings");
-            let config = crate::config::TargetConfig::load(&root).expect("config");
-            crate::TargetContext::folder_form(root.clone(), config)
-        };
+        let root = scratch("way-back", &["src/in.c", "tests/out.c", "tests/more.c"]);
+        let ctx = |text: &str| ctx_of(&root, text);
         let unit = |files: &str| {
             let text = format!("schema_version = 1\n[[unit]]\nid = \"u\"\nstatus = \"blocked\"\nfiles = [{files}]\n");
             let plan = Plan::parse(Path::new("plan.toml"), &text).expect("plan");
@@ -1321,9 +1392,7 @@ use u_blocks_rs as _;\n";
              way any more, so there is nothing to put back; it comes back by itself if the file \
              is cut that way again"
         );
-        let listed = "schema_version = 2\n[target]\nname = \"t\"\n\
-                      files = [{ path = \"src/in.c\" }]\n[target.configuration]\nname = \"t\"\nfrom = \"stated\"\nflags = []\n";
-        let mut list = ctx(listed);
+        let list = ctx(LISTED);
         assert_eq!(
             back(&list, "\"tests/out.c\", \"tests/more.c\""),
             "tests/out.c and tests/more.c are still there, but the program's file list (`files` \
@@ -1332,25 +1401,32 @@ use u_blocks_rs as _;\n";
         );
         assert!(back(&list, "\"tests/went.c\"")
             .starts_with("to have it back, put its C back; the program's file list ("));
-        // A list the project map made: no command puts one file in it.
-        std::fs::create_dir_all(root.join("migration/map")).expect("ledger");
-        std::fs::write(root.join(crate::ledger::PROJECT_MAP_FILE), "{}\n").expect("map");
-        list.tool = Some("t-cli".into());
-        list.ledger = root.join("migration/tools/t-cli");
-        let crate::config::Form::FileList(l) = &mut list.config.target.form else {
-            panic!("a file list");
-        };
-        l.map = Some(crate::config::MapStamp {
-            root_hash: String::new(),
-            inputs_hash: String::new(),
-        });
+        // A list the project map made: no command puts one file in it, and why
+        // it leaves this one out is not known.
+        let mut list = mapped(&root);
         assert_eq!(
             back(&list, "\"tests/out.c\""),
             "tests/out.c is still there, but the program's file list (`files` in \
-             migration/tools/t-cli/harness.toml) leaves it out: the project map found that the \
-             program does not need it. Should it need it again, `harness project map` and \
-             `harness project accept t-cli` make that list anew, with it in it; then run \
-             `harness scan --tool t-cli` and `harness plan --tool t-cli`"
+             migration/tools/t-cli/harness.toml) leaves it out. Should the program need it again, \
+             `harness project map` and `harness project accept t-cli` make that list anew, with it \
+             in it; then run `harness scan --tool t-cli` and `harness plan --tool t-cli`"
+        );
+        // One of two files that define the same functions: the other was kept.
+        let crate::config::Form::FileList(l) = &mut list.config.target.form else {
+            panic!("a file list");
+        };
+        l.picks = vec![crate::config::Pick {
+            definers: vec!["src/in.c".into(), "tests/out.c".into()],
+            keep: "src/in.c".into(),
+            by: "person".into(),
+        }];
+        assert_eq!(
+            back(&list, "\"tests/out.c\""),
+            "tests/out.c is still there, but the program's file list (`files` in \
+             migration/tools/t-cli/harness.toml) leaves it out: tests/out.c and src/in.c define the \
+             same functions, and the other one was kept. To keep tests/out.c instead, `harness \
+             project accept t-cli --keep <set>=tests/out.c` (`harness project map` names the set), \
+             then run `harness scan --tool t-cli` and `harness plan --tool t-cli`"
         );
         let held = NoPiece::Held {
             gone: 0,

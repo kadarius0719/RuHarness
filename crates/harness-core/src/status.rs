@@ -1374,7 +1374,7 @@ fn compute(
     let still = crate::program::stands_still(facts, lookup.plan(), unit);
     let way_on = match (&none, &still) {
         (Some(none), _) => Some(crate::program::way_back(ctx, unit, none)),
-        (None, Some(still)) => Some(still.way_on(lookup.plan(), ctx.tool.as_deref())),
+        (None, Some(still)) => Some(still.way_on(lookup.plan(), ctx)),
         (None, None) => None,
     };
     let no_piece = none.map(|n| n.words());

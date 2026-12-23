@@ -162,7 +162,11 @@ pub(crate) fn prepare_crate(
     harness_core::features::whole_program_is_scanned(target, facts)?;
     let still = core_program::still_c(&ledger, plan, unit)?;
     if !still.is_empty() {
-        return Err(refused(core_program::still_c_refusal(&unit.id, &still)));
+        return Err(refused(format!(
+            "{}{}",
+            core_program::still_c_refusal(&unit.id, &still),
+            core_program::standing_still(target, &ledger, plan, &still)
+        )));
     }
     let crate_name = unit.oracle_param_str("rust_crate").ok_or_else(|| {
         Error::InvalidPlan(format!(

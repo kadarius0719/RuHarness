@@ -1995,11 +1995,7 @@ fn say_why_set_aside(
                 harness_core::status::NO_PIECE_WORDS,
                 way_back(ctx, unit, &none)
             ),
-            (None, Some(still)) => format!(
-                "{}; {}",
-                still.words(),
-                still.way_on(now, ctx.tool.as_deref())
-            ),
+            (None, Some(still)) => format!("{}; {}", still.words(), still.way_on(now, ctx)),
             _ => continue,
         };
         let line = plan::set_aside_line(&unit.id);
@@ -3496,7 +3492,7 @@ pub(crate) fn program_first(
     }
     let still = harness_core::program::still_c(ledger, plan, unit)?;
     if !still.is_empty() {
-        let why = harness_core::program::standing_still(ledger, plan, &still, ctx.tool.as_deref());
+        let why = harness_core::program::standing_still(ctx, ledger, plan, &still);
         bail!(
             "{}{why}",
             harness_core::program::still_c_refusal(&unit.id, &still)

@@ -1242,8 +1242,17 @@ fn a_file_with_no_function_left_says_why_it_holds_main_back() {
     let plan = std::fs::read_to_string(&plan_path).unwrap();
     let at = plan.find("id = \"u-main\"").unwrap();
     let main = plan[at..].replacen("status = \"pending\"", "status = \"verified\"", 1);
-    let kind = "[unit.oracle]\nkind = \"program-differential\"\n";
+    let kind = "[unit.oracle]\nkind = \"program-differential\"\nrust_crate = \"u_main_rs\"\n\
+                replaces = [\"src/main.c\"]\n";
     common::write(&plan_path, &format!("{}{main}{kind}", &plan[..at]));
+    // So does its check: the whole program's judge.
+    let r = harness_in(root, &["verify", "u-main", "--target", "."]);
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains(&format!(". u-leftover: {WHY}; {WAY}")),
+        "{}",
+        r.stderr
+    );
     let to = root.join("target-rs");
     let args = ["export", "--to", to.to_str().unwrap(), "--target", "."];
     let r = harness_in(root, &args);
