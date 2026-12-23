@@ -519,10 +519,15 @@ fn a_file_that_names_itself_is_cut_and_cut_again_with_full_file_paths_on() {
     };
     common::write(&root.join("src/big.c"), &names_itself(1));
     ok(root, &["--adopt", "scan", "--target", "."]);
+    let said = plan(root);
     line(
-        &plan(root),
+        &said,
         "is cut: cut into 3 parts. The program built from the parts gave the same result",
     );
+    let note = "src/big.c uses __FILE__, and its parts name it by its path from the project's \
+                folder, also with full_file_paths on. C that needs the full path is not to be \
+                cut: `[plan] cut_files_above_bytes` in harness.toml, set above";
+    line(&said, note);
     // An edit: nothing is built until the parts are made again, and they are.
     common::write(&root.join("src/big.c"), &names_itself(2));
     line(
@@ -541,15 +546,21 @@ fn a_file_that_names_itself_is_cut_and_cut_again_with_full_file_paths_on() {
         &text.replace("full_file_paths = true", "full_file_paths = false"),
     );
     common::write(&root.join("src/big.c"), &names_itself(3));
-    plan(root);
+    assert!(!plan(root).stdout.contains("full_file_paths"));
     common::write(&config, &text);
     common::write(&root.join("src/big.c"), &names_itself(4));
     line(
         &plan(root),
         "src/big.c changed and is cut again, into 3 parts",
     );
-    ok(root, &["plan", "--target", ".", "--cut-again", "src/big.c"]);
+    let again = ok(root, &["plan", "--target", ".", "--cut-again", "src/big.c"]);
     assert!(read(&part(root, 3)).contains("n > 4 ? __FILE__"));
+    // Said where it was cut, not by every plan after that.
+    assert!(
+        !again.stdout.contains("full_file_paths"),
+        "{}",
+        again.stdout
+    );
 
     for unit in ["u-big-3", "u-spot"] {
         let asked = harness_in(

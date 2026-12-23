@@ -1980,7 +1980,8 @@ event keeps `passed: true`.
   `__FILE__` as the path from the root, and with the setting on the parts of a cut file still name
   their file by that path, as their `#line` gives it. C that needs its full path is not to be cut:
   raise `[plan] cut_files_above_bytes` over that file's size (it holds for the whole project; `0`
-  cuts none) before it is cut, since a cut that exists stays.
+  cuts none) before it is cut, since a cut that exists stays. `plan` says so in one line when it
+  cuts a file that uses `__FILE__`, itself or in a header, while the setting is on.
 - A test program whose output holds the project's folder is refused, with the setting on or off
   (`determinism`, "driver-validation.json" below). A piece in Rust keeps the record it has.
 - `project accept` leaves the setting as it is.

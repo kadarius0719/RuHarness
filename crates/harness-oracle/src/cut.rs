@@ -268,6 +268,7 @@ pub fn keep_cuts(
                     made.cut.whole = digest;
                 }
                 work.write(&made, None)?;
+                out.notes.extend(short_name_note(ctx, &made.cut));
                 out.changes
                     .push(taken_line(&made.cut, above, !lost_work.is_empty()));
                 out.changed = true;
@@ -446,6 +447,29 @@ fn stays(file: &str, bytes: u64, above: u64, why: &str) -> String {
         thousands(bytes),
         thousands(above)
     )
+}
+
+/// What is said of a file that was cut while the project asks for full paths
+/// and that uses `__FILE__`, itself or in a header of the project it reads.
+fn short_name_note(ctx: &TargetContext, cut: &CutFile) -> Option<String> {
+    let names_itself = |file: &String| {
+        std::fs::read(ctx.root.join(file))
+            .is_ok_and(|text| harness_core::sources::by_macro(&text).names_a_file)
+    };
+    let on = harness_core::file_names::full_paths(&ctx.config).unwrap_or(false);
+    let mut files = std::iter::once(&cut.file).chain(cut.made_from.headers.keys());
+    (on && files.any(names_itself)).then(|| {
+        format!(
+            "{} uses __FILE__, and its parts name it by its path from the project's folder, also \
+             with {} on. C that needs the full path is not to be cut: `[plan] \
+             cut_files_above_bytes` in {}, set above {}, keeps a file of this size whole when it \
+             is not cut yet",
+            harness_core::text::safe_line(&cut.file),
+            harness_core::file_names::SETTING,
+            harness_core::memory_checker::config_rel(ctx),
+            thousands(cut.bytes)
+        )
+    })
 }
 
 /// The line of a cut that was taken.
@@ -839,6 +863,7 @@ impl Work<'_> {
                     made.cut.whole = old.whole.clone();
                 }
                 self.write(&made, Some(old))?;
+                out.notes.extend(short_name_note(self.ctx, &made.cut));
                 out.changes.push(format!(
                     "{shown} {} and is cut again, into {} parts. {}. {}",
                     match (turn.changed, turn.newer_rules) {
