@@ -724,6 +724,16 @@ them: the tool did not call the model.
         ),
         "{text}"
     );
+    // The same file cannot be read at all: that is said, and not that it
+    // cannot be used.
+    std::fs::remove_file(&workloads).expect("the test's own file");
+    std::fs::create_dir(&workloads).expect("a folder in its place");
+    let text = section(&written(run(&target, &to, Some("two"))));
+    assert!(
+        text.contains("`migration/perf/workloads.toml`, could not be read. `harness perf show`"),
+        "{text}"
+    );
+    std::fs::remove_dir(&workloads).expect("the test's own folder");
     // The record itself cannot be read.
     write(&workloads, &as_it_was);
     let program = harness_core::perf::results::program_path(&harness_core::perf::perf_dir(&ledger));
@@ -810,6 +820,33 @@ fn the_readme_tells_every_row_of_the_record_of_the_speed() {
          Of the workloads above, on 1 workload, a later try came to no measure. On 1 workload, the \
          record holds a row of the C alone and none of this program."
     );
+}
+
+/// The start's last check runs a scenario's form on real inputs whether or not
+/// the scenario itself could be compared: the README says so while the check is
+/// of today's scenarios.
+#[test]
+fn the_readme_says_which_forms_the_starts_check_ran() {
+    let tmp = TempDir::new("export-start-forms");
+    let outside = TempDir::new("export-start-forms-out");
+    let target = accepted(tmp.path(), &two::main_ffi_rs(), false);
+    // As if its own sample had not been compared.
+    let path = Ledger::of(&target).verdict_latest_path("u-main");
+    let verdict = Verdict::load(&path).expect("the verdict");
+    let mut checks = verdict.checks.clone();
+    checks.retain(|c| c.name != "feature:count/text");
+    assert_eq!(checks.len() + 1, verdict.checks.len());
+    (Verdict::new(verdict.unit.clone(), verdict.inputs.clone(), checks).store(&path))
+        .expect("stored");
+    let to = outside.path().join("out");
+    written(run(&target, &to, Some("two")));
+    let readme = std::fs::read_to_string(to.join("README.md")).expect("the README");
+    let said = "Described, and not compared with the C:\n\n\
+                - `two -c sample_text.txt`: no check of it is recorded for the program as it \
+                stands; this form of the command was run on real inputs when the program's start \
+                was last checked\n\n";
+    assert!(readme.contains(said), "{readme}");
+    assert!(!readme.contains("may have run others"), "{readme}");
 }
 
 /// Of an answer the tool did not ask a model for, the README does not say

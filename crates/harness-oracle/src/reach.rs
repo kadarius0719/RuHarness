@@ -45,15 +45,12 @@ pub(crate) struct From<'a> {
 pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
     let snapshot = FeatureSnapshot::load(from.target);
     let verdict = Verdict::load(&from.ledger.verdict_latest_path(&from.main.0.id)).ok();
-    // The start's check ran the forms of the scenarios it was made under.
-    let same_scenarios = !matches!(snapshot, FeatureSnapshot::Invalid(_))
-        && (verdict.as_ref()).is_some_and(|v| v.inputs.features == snapshot.digest());
+    let flags = whole_program_args(from.target)?.unwrap_or_default();
     let mut unsafe_uses = UnsafeUses::default();
     for (name, bytes) in &from.rust {
         unsafe_uses.add(name, &String::from_utf8_lossy(bytes));
     }
     Ok(Reach {
-        flags: whole_program_args(from.target)?.unwrap_or_default(),
         scenarios: scenarios(&snapshot, verdict.as_ref()),
         real_inputs: real_inputs(from),
         start: Start {
@@ -64,7 +61,7 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
                     .find(|c| c.name == REAL_INPUTS_CHECK && c.passed)
                     .map(|c| c.detail.clone())
             }),
-            other_forms: !same_scenarios,
+            forms: start_forms(&flags, &snapshot, verdict.as_ref()),
         },
         functions: functions(from, &snapshot),
         test_programs: from
@@ -97,7 +94,24 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
             .filter(|(unit, _)| may_read_environment(from.facts, unit))
             .map(|(_, folder)| folder.to_string())
             .collect(),
+        flags,
     })
+}
+
+/// The forms of the command that the last check of the program's start ran on
+/// real inputs, had it any: those it made of the scenarios it was made under,
+/// when they are today's.
+fn start_forms(
+    flags: &[String],
+    snapshot: &FeatureSnapshot,
+    verdict: Option<&Verdict>,
+) -> Option<Vec<ic::Shape>> {
+    let scenarios = match snapshot {
+        FeatureSnapshot::Invalid(_) => return None,
+        FeatureSnapshot::None => &[],
+        FeatureSnapshot::Valid { features, .. } => features.scenarios.as_slice(),
+    };
+    (verdict?.inputs.features == snapshot.digest()).then(|| ic::shapes(flags, scenarios).0)
 }
 
 /// The scenarios as the last check of the program's start left them: one
@@ -662,6 +676,42 @@ mod tests {
                 no_function: vec!["pieces/table".into()],
             }
         );
+    }
+
+    /// The forms of the start's check are known while it is of today's
+    /// scenarios, and those of scenarios that name no input are not among them.
+    #[test]
+    fn the_forms_of_the_starts_check_are_known_only_of_todays_scenarios() {
+        let features = features::parse(
+            "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"a\"\nargs = [\"-a\", \"{input}\"]\n\
+             input = \"sample:text\"\nenv = { LEVEL = \"9\" }\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"b\"\nargs = [\"-b\"]\nenv = { OTHER = \"1\" }\n",
+            std::path::Path::new("features.toml"),
+            "migration",
+        )
+        .expect("features");
+        let today = FeatureSnapshot::Valid {
+            features,
+            digest: "blake3:today".into(),
+        };
+        let of = |digest: &str| {
+            let inputs = harness_core::verdict::VerdictInputs {
+                features: digest.into(),
+                ..Default::default()
+            };
+            Verdict::new("u-main", inputs, Vec::new())
+        };
+        let forms = |snapshot, verdict: Option<&Verdict>| {
+            start_forms(&["-c".to_string()], snapshot, verdict)
+                .map(|forms| forms.iter().map(ic::Shape::words).collect::<Vec<_>>())
+        };
+        let known = Some(vec!["-c".to_string(), "LEVEL=9 -a".to_string()]);
+        assert_eq!(forms(&today, Some(&of("blake3:today"))), known);
+        assert_eq!(forms(&today, Some(&of("blake3:before"))), None);
+        assert_eq!(forms(&today, None), None);
+        let invalid = FeatureSnapshot::Invalid("no".into());
+        assert_eq!(forms(&invalid, Some(&of(invalid.digest()))), None);
     }
 
     #[test]

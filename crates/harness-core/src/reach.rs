@@ -81,10 +81,10 @@ pub struct Start {
     /// What its last check says of the real inputs it ran the whole program
     /// on, when it did.
     pub real_inputs: Option<String>,
-    /// That check was not made under today's scenarios, or today's cannot be
-    /// read: the forms of the command it ran are not known to be among those
-    /// listed.
-    pub other_forms: bool,
+    /// The forms of the command that check ran on them: those that today's
+    /// scenarios give, when it was made under them. `None` when it was not, or
+    /// today's cannot be read: which forms it ran is then not known.
+    pub forms: Option<Vec<Shape>>,
 }
 
 /// How much of the C the scenarios ran, from the map of the features.
@@ -502,12 +502,17 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
                     && f.env == s.env
                     && f.counts.is_none_or(|c| c.runs > 0)
             };
+            let at_the_start = || start_forms(&reach.start).iter().any(|f| its_form(&f));
             text.push_str(&format!(
                 "- {}: {}{}\n",
                 scenario_line(name, s),
                 crate::text::safe_line(why),
                 match forms.iter().find(its_form) {
                     Some(_) => "; this form of the command was run on real inputs, told of below",
+                    None if at_the_start() => {
+                        "; this form of the command was run on real inputs when the program's \
+                         start was last checked"
+                    }
                     None => "",
                 }
             ));
@@ -524,7 +529,7 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
               was not compared in any run counted here"
         }
     });
-    if reach.start.real_inputs.is_some() && reach.start.other_forms {
+    if reach.start.real_inputs.is_some() && reach.start.forms.is_none() {
         text.push_str(
             ". The last check of the program's start may have run others: it tells how many ways \
              it ran, and not which",
@@ -781,6 +786,15 @@ fn functions(reach: &Reach) -> Option<String> {
         ));
     }
     Some(text)
+}
+
+/// The forms known to have been run on real inputs when the program's start
+/// was last checked.
+fn start_forms(start: &Start) -> &[Shape] {
+    match (&start.real_inputs, &start.forms) {
+        (Some(_), Some(forms)) => forms,
+        _ => &[],
+    }
 }
 
 /// The program's start.
@@ -1196,6 +1210,7 @@ fn environment(reach: &Reach) -> Option<String> {
     let scenarios = &reach.scenarios;
     let set: BTreeSet<&String> = (scenarios.compared.iter().map(|s| &s.env))
         .chain(forms(&reach.real_inputs).iter().map(|f| &f.env))
+        .chain(start_forms(&reach.start).iter().map(|f| &f.env))
         .flat_map(BTreeMap::keys)
         .collect();
     let only_described = (scenarios.not_compared.iter())
@@ -1211,10 +1226,16 @@ fn environment(reach: &Reach) -> Option<String> {
     };
     Some(format!(
         "**The environment.** Allowed to read environment variables: {}. The runs listed here{} \
-         {said} (a run is given only `PATH` and `TMPDIR` beside).",
+         {said} (a run is given only `PATH` and `TMPDIR` beside).{}",
         folders(&reach.reads_environment),
         if only_described {
             ", the scenarios that were not compared left aside,"
+        } else {
+            ""
+        },
+        if reach.start.real_inputs.is_some() && reach.start.forms.is_none() {
+            " That does not cover the runs on real inputs of the last check of the program's \
+             start: which variables they set is not known."
         } else {
             ""
         }
@@ -1518,7 +1539,6 @@ mod tests {
         // The start's own check may have run ways no record here names.
         r.start = Start {
             real_inputs: Some("7 runs (7 inputs, 1 way): they agree".into()),
-            other_forms: true,
             ..Start::default()
         };
         says(
@@ -2215,6 +2235,31 @@ mod tests {
             "The runs listed here, the scenarios that were not compared left aside, set no \
              variable of the program's own (a run",
         );
+        // The start's own check ran that form on real inputs, and is known to
+        // have.
+        r.start.real_inputs = Some("14 runs (7 inputs, 2 ways): they agree".into());
+        r.start.forms =
+            Some(crate::inputs_check::shapes(&["-c".into()], &[super::fixture::to_a_file()]).0);
+        says(
+            &r,
+            "The runs listed here set `LEVEL` and no other variable of the program's own (a run \
+             is given only `PATH` and `TMPDIR` beside).\n\n",
+        );
+        says(
+            &r,
+            "(output to a file): the C program gives two results; this form of the command was \
+             run on real inputs when the program's start was last checked\n",
+        );
+        // Which forms it ran is not known: the paragraph does not cover them.
+        r.start.forms = None;
+        says(
+            &r,
+            "The runs listed here, the scenarios that were not compared left aside, set no \
+             variable of the program's own (a run is given only `PATH` and `TMPDIR` beside). That \
+             does not cover the runs on real inputs of the last check of the program's start: \
+             which variables they set is not known.\n\n",
+        );
+        says(&r, "(output to a file): the C program gives two results\n");
     }
 
     /// The whole section, of a program whose records hold as many of the cases
@@ -2267,8 +2312,9 @@ mod tests {
                 not_compared: vec![(to_a_file(), "the C program gives two results".into())],
                 unreadable: None,
             },
-            real_inputs: RealInputs::Current(Box::new(real)),
+            real_inputs: RealInputs::Current(Box::new(real.clone())),
             start: Start {
+                forms: Some(real.shapes),
                 real_inputs: Some(
                     "36 runs (9 inputs, 4 ways): the Rust program and the C program agree on \
                      every one that could be compared (3 skipped: the C program did not finish in \
