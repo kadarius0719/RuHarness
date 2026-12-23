@@ -6109,8 +6109,9 @@ them. It changes no piece's status and no verdict: its only result is a report.
   runs` every ten seconds), the left-out and too-large counts, each kept difference with a
   short excerpt of each side, each piece tried, `inputs check: wrote <ledger>/inputs-check.json`,
   and one summary line last: `inputs check: 17,825 runs (713 inputs, 25 ways): the Rust
-  program and the C program agree on every one (412 ended with an error on both sides; 3
-  skipped: the C program did not finish in 10 s)`, or `inputs check: 3 of 17,825 runs
+  program and the C program agree on every one that could be compared (412 ended with an error
+  on both sides; 3 skipped: the C program did not finish in 10 s)` (`agree on every one` when none
+  was skipped), or `inputs check: 3 of 17,825 runs
   differ. First: -t xml on test/spec.txt (stdout differs at byte 1,204). It goes away when
   u-xml is C again.` (`It stays whichever one piece is C again.` when no single piece's C
   makes it go away). When every run agreed and, for a way, every input gave the C program the
@@ -6314,7 +6315,7 @@ new record replaces the old.
 | File | What |
 |---|---|
 | `Cargo.toml` | `[workspace] members = ["<name>", "pieces/*"]`, `resolver = "2"`, `[profile.release] panic = "abort"` |
-| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run, or not run since the last change; the scenarios counted are those compared (`1 of 2 scenarios` when one was not), the real inputs' row reads `5,784 runs: 723 files in 8 forms, all agree`), How far the checks reach (below), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known, and what the writers of its Rust and its test program said they had to guess, each as code, closed once by `What a writer said is its own word: no check looked at it.`; then, once, what the judge cannot see, when a note asks for that sentence; then, when the program has C files no piece holds, how many, the first five and why (`program::held_by_no_piece`); then what the translation is and is not), the pieces and their C files, the licence |
+| `README.md` | plain words, short: what it is, build and run, what was checked (dated `YYYY-MM-DD UTC`; a table of three rows — each piece against its C, the whole program on the samples (and scenarios), the real-inputs check — a ✓ on each that passed, none on a check not run, or not run since the last change; the scenarios counted are those compared (`1 of 2 scenarios` when one was not), the real inputs' row reads `5,784 runs: 723 files, 3 of them the judge's own samples, in 8 forms, all agree`, or `not run`, `not run since the last change`, `its record could not be read`), How far the checks reach (below), Worth knowing (one entry a piece, its folder with all that is said of it under it: the notes from `harness_core::worth_knowing`, a newest check with no verdict, a test program whose strength is not known, and what the writers of its Rust and its test program said they had to guess, each as code, closed once by `What a writer said is its own word: no check looked at it.`; then, once, what the judge cannot see, when a note asks for that sentence; then, when the program has C files no piece holds, how many, the first five and why (`program::held_by_no_piece`); then what the translation is and is not), the pieces and their C files, the licence |
 | licence files | each regular file of the project's root whose name starts (ASCII, case ignored) with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, at most 1 MiB, byte for byte |
 | `<name>/Cargo.toml` | package and `[[bin]]` named `<name>`, version `0.1.0`, edition 2021, `path = "src/main.rs"`, one `<crate> = { path = "../pieces/<crate>" }` per piece in the plan's order |
 | `<name>/src/main.rs` | `harness_core::program::root_text` |
@@ -6326,21 +6327,21 @@ new record replaces the old.
 No `target/`, no `Cargo.lock`, nothing else of the ledger.
 
 **How far the checks reach** (a section of the README; the words are `harness_core::reach`'s, the
-records are read by harness-oracle's `reach`). Each paragraph comes from one record, and says so
-when that record is missing, unreadable or of another program than today's; no such record stops
-the export:
+records are read by harness-oracle's `reach`). Each paragraph comes from the records named here. One
+that is missing, one that does not hold for the program as it stands and one that cannot be read
+are three things, said in three ways; none of them stops the export:
 
-| Paragraph | Record | When it is missing |
+| Paragraph | Record | When it is missing, does not hold or cannot be read |
 |---|---|---|
-| The runs of the whole program: the three samples and each scenario compared, as typed (`LEVEL=9 name --best sample_rand.bin`, `(output to a file)`) | the features file and the checks of the start's last verdict: a scenario counts as compared when that verdict holds its passed `feature:<f>/<s>` check, made under today's features file | `No scenario is described for this program.`; one described and not compared is listed apart with why |
-| The real inputs: runs, files, forms, runs that ended with the same error on both sides, what was skipped or left out, and a table of the forms | `inputs-check.json`; the table only when every form has its `counts` and they add up to the report's | `… was not run.`; `… is older than the program …` and no number; an older report gives the totals only |
-| How much of the C the scenarios run: functions run of those that could be watched, the pieces with none run | `features/map.json`, when current; the functions are the facts', of the program's own files | `Not recorded: <why>.`; no list of pieces while a scenario's record is not `complete` or its probed run differs |
+| The runs of the whole program: the three samples and each scenario compared, as typed (`LEVEL=9 name --best sample_rand.bin`, `(output to a file)`) | the features file and the checks of the start's last verdict: a scenario counts as compared when that verdict holds its passed `feature:<f>/<s>` check, made under today's features file; `A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.` (`that is not listed here` when no form is below) | `No scenario is described for this program.`; one described and not compared is listed apart with why, and with `this form of the command was run on real inputs, told of below` when it was; a features file that cannot be read is said to be, and why |
+| The real inputs: runs, files (the judge's three samples among them, and said to be), forms, runs that ended with the same error on both sides, what was skipped or left out, that the C or the scenarios may have changed since (only the pieces' Rust makes the report current), and the forms: a table with each one's runs when every form has its `counts` and they add up to the report's, else a list of them without counts, and why | `inputs-check.json` | `… was not run.`; `… is older than the program …` with its date, and no number; `There is a record of the check … and it could not be read (<file>).` |
+| How much of the C the scenarios run: functions run of those that could be watched, the pieces with none run (what checked them is their test program, as far as the records tell: whether one of the judge's three samples or a run on a real input reaches them is not recorded), and, apart, the pieces that hold no function the tool could watch | `features/map.json`, when current; the functions are the facts', of the program's own files | `Not recorded: <why>.`; no list of pieces while a scenario's record is not `complete` or its probed run differs |
 | The program's start: no test program; its last check's `real-inputs` line | the plan, the start's verdict | |
-| The pieces' test programs: the rule applied, caught of counted, tried, places, the three weakest | `units/<id>/driver-validation.json` of each piece whose test program's check counts today | the piece is named: no measure that counts today, or written by a person and never measured |
+| The pieces' test programs: the rule applied, caught of counted, tried, places, the three weakest; `Not in these numbers:` the tries made after the rest in single functions (`drawn_on`) and the headers in which no mistake could be planted (`headers_left_out`), when there are any | `units/<id>/driver-validation.json` of each piece whose test program's check counts today | the piece is named: no measure that counts today, or written by a person and never measured |
 | `unsafe` Rust: uses of the keyword in code, by kind of file | the files as written out | |
-| Speed: how many workloads, and the command that shows them | `perf/program.json`'s as-it-stands rows that are measured, current (the computer and compilers not looked at) and hold every piece in Rust | `Not measured.` |
-| Who wrote the Rust: the model of each accepted answer; handed over as files when its `provider_kind` is `external` | the piece's green `attempt.json` whose `candidate_digest` is the Rust in use | `not recorded`, with the pieces |
-| The environment: the pieces allowed to read it, and the variables the scenarios set | the plan's `allowed`, the scenarios | left out when no piece is allowed |
+| Speed: how many workloads, and the command that shows them | `perf/program.json`'s as-it-stands rows that are measured, current (the computer and compilers not looked at) and hold every piece in Rust; `perf/workloads.toml` | `Not measured.` when there is no measure; when there are and none counts, `It was measured beside the C, and the measure does not count for the program as it stands:` with, for how many workloads, how many pieces were still in C, or what changed since; `There is a record of it, and what it says … is not known: <file> could not be read.` |
+| Who wrote the Rust: the model of each accepted answer, and how it was asked, by its `provider_kind` alone (`harness_core::attempts::Asked`): `anthropic` and `openai-compat`, the tool called it; `external`, handed over as files, so the name is the one given with them; `demo`, written beforehand for the demonstration, no model asked; `replay`, kept from an earlier run and used again, how it was first asked not recorded; any other, `How it was asked is not recorded.` | the piece's green `attempt.json` whose `candidate_digest` is the Rust in use | `not recorded`, with the pieces |
+| The environment: the pieces allowed to read it, and the variables set in the runs listed (the scenarios compared, and the forms run on real inputs) | the plan's `allowed`, the scenarios, `inputs-check.json` | left out when no piece is allowed |
 
 **Checked before it is handed over.** Assembled in `<ledger>/build/.export/tree/`, built there
 by `cargo build --release --offline` in the tool sandbox (writes only the scratch folder), and
@@ -6365,9 +6366,13 @@ behind a linked folder, which that command cannot settle, is said on its own, on
 the README, without it. The last two lines:
 `export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
 cargo build --release`, and the widest facts of "How far the checks reach": `export: how far the
-checks reach: the judge's 3 samples and 2 scenarios; on real inputs 2 forms of the command, 12
-runs, 4 of them ending with the same error on both sides. The README says the rest` (or `not run
-on many real inputs`, or `the check on many real inputs is older than the program`). Events (`--json`): `export-check` per sample (`name`, `passed`,
+checks reach: the judge's 3 samples and 2 scenarios; on real inputs 12 runs (6 files, 3 of them the
+judge's own samples, in 2 forms of the command), 4 ending with the same error on both sides. The
+README says the rest` (then `, 1 with different results` and `, 2 skipped` when there are any; or
+`not run on many real inputs`, `the check on many real inputs is older than the program`, `the
+record of the check on many real inputs could not be read`; and, when the features file cannot be
+read, `the judge's 3 samples, and no scenario is counted because the file that describes them could
+not be read`). Events (`--json`): `export-check` per sample (`name`, `passed`,
 `detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`, `attention [{unit,
 words}]`) or `export-failed`
 (`words`); a refusal is the usual `error` event.
