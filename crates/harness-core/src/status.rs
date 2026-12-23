@@ -209,6 +209,8 @@ pub struct UnitReport {
     /// bare `.<crate>.prev` (docs/TUI-DESIGN.md §2). The next writing command
     /// (`verify`, `migrate`, `promote`, `override`) recovers it by evidence;
     /// until then the unit is reported this way INSTEAD of `contradiction`.
+    /// One that is no piece ([`UnitReport::no_piece`]) keeps it: those
+    /// commands refuse it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promotion_interrupted: Option<String>,
     /// The unit's recorded migrate attempts.
@@ -944,6 +946,12 @@ impl UnitReport {
                 h.pid, h.command
             ),
             None => match &self.promotion_interrupted {
+                // Every writing command refuses a unit that is no piece
+                // before it would recover anything.
+                Some(id) if self.no_piece.is_some() => format!(
+                    "  << promotion of {id} interrupted — left as it is while this is no piece; \
+                     once it is one again, the next writing command recovers it"
+                ),
                 Some(id) => format!(
                     "  << promotion of {id} interrupted — the next writing command recovers it"
                 ),
@@ -2377,6 +2385,14 @@ mod tests {
             "<< promotion of a-0123456789ab interrupted — the next writing command recovers it"
         ));
         assert!(!r.render_line(None).contains("CONTRADICTION"));
+        // The writing commands refuse a unit that is no piece: none of them
+        // recovers it.
+        r.status = "blocked".into();
+        r.no_piece = Some("its C is no longer among the program's files".into());
+        assert!(r.render_line(None).ends_with(
+            "<< promotion of a-0123456789ab interrupted — left as it is while this is no piece; \
+             once it is one again, the next writing command recovers it"
+        ));
         assert_eq!(
             report(VerdictState::Missing, None, &[]).render_line(None),
             "status: u1 [verified] plan=fresh verdict=no verdict"
