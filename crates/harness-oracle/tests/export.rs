@@ -591,9 +591,11 @@ fn the_readme_says_how_far_the_checks_reach() {
     accepted_try(&ledger, unit("u-main"), "a1", "anthropic", "model-two");
     // One accepted piece was measured as C: not a measure of this program.
     measured(&target, &["u-callee"]);
-    assert!(
-        section(&written(run(&target, &to, Some("two")))).contains("**Speed.** Not measured.\n")
-    );
+    let text = section(&written(run(&target, &to, Some("two"))));
+    let said = "**Speed.** It was measured beside the C, and the measure does not count for the \
+                program as it stands: on 1 workload, 1 piece was still in C, the program's start \
+                not counted.\n";
+    assert!(text.contains(said), "{text}");
     measured(&target, &["u-caller", "u-callee"]);
 
     let done = written(run(&target, &to, Some("two")));
@@ -662,8 +664,34 @@ them: the tool did not call the model.
 
 "
     );
+    // The same measure once its workload changed: older than what is there.
+    let workloads = harness_core::perf::workloads::workloads_path(&ledger);
+    let as_it_was = std::fs::read_to_string(&workloads).expect("workloads");
+    write(&workloads, &as_it_was.replace("[\"-c\"]", "[\"-d\"]"));
+    // A record that is there and cannot be read is not one that is missing.
+    let inputs = harness_core::inputs_check::report_path(&ledger);
+    write(&inputs, "{");
+    let done = written(run(&target, &to, Some("two")));
+    let text = section(&done);
+    for said in [
+        "**Speed.** It was measured beside the C, and the measure does not count for the program \
+         as it stands: on 1 workload, it is older than what stands today (the workload changed).\n",
+        "**The real inputs.** There is a record of the check of the whole program on many real \
+         inputs, and it could not be read (`migration/inputs-check.json`). Nothing of it is \
+         counted here.\n",
+    ] {
+        assert!(text.contains(said), "not in it: {said}\n---\n{text}");
+    }
+    assert!(
+        done.reaches
+            .contains("the record of the check on many real inputs could not be read"),
+        "{}",
+        done.reaches
+    );
     // A piece's Rust changed since the check on real inputs: the report is
-    // of another program, and none of it is counted.
+    // of another program, and none of it is counted. The file that lists the
+    // workloads cannot be read.
+    write(&workloads, "schema_version = 1\n[[workload]]\n");
     let mut old = report.clone();
     old.pieces.retain(|p| p.unit != "u-callee");
     harness_core::ledger::write_atomic(
@@ -674,6 +702,22 @@ them: the tool did not call the model.
     let text = section(&written(run(&target, &to, Some("two"))));
     assert!(
         text.contains("is older than the program: it was made on 20") && !text.contains("| Form"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "**Speed.** There is a record of it, and what it says of the program as it stands is \
+             not known: `migration/perf/workloads.toml` could not be read.\n"
+        ),
+        "{text}"
+    );
+    // The record itself cannot be read.
+    write(&workloads, &as_it_was);
+    let program = harness_core::perf::results::program_path(&harness_core::perf::perf_dir(&ledger));
+    write(&program, "[]");
+    let text = section(&written(run(&target, &to, Some("two"))));
+    assert!(
+        text.contains("is not known: `migration/perf/program.json` could not be read.\n"),
         "{text}"
     );
 }

@@ -14,7 +14,8 @@ use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
 use harness_core::reach::{
-    Caught, Functions, Reach, RealInputs, Scenarios, Speed, Start, Strength, UnsafeUses, Writer,
+    Caught, Functions, NotCounted, Reach, RealInputs, Scenarios, Speed, Start, Strength,
+    UnsafeUses, Writer,
 };
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,7 +153,14 @@ fn real_inputs(from: &From<'_>) -> RealInputs {
                 .unwrap_or(&report.ran_at)
                 .to_string(),
         ),
-        (_, None) => RealInputs::NotRun,
+        (_, None) => {
+            // No report, or one that is there and says nothing.
+            let path = ic::report_path(from.ledger);
+            match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => RealInputs::NotRun,
+                _ => RealInputs::Unreadable(shown(from, &path)),
+            }
+        }
     }
 }
 
@@ -288,21 +296,37 @@ fn strength(ledger: &Ledger, unit: &Unit) -> Strength {
     })
 }
 
-/// On how many workloads the program was measured as it stands. Speed is
-/// measured with the start in C, so only the other pieces are held to it;
-/// which computer and compilers it was measured with is not looked at.
+/// `path` as the README names it: from the project's folder on.
+fn shown(from: &From<'_>, path: &std::path::Path) -> String {
+    let path = path.strip_prefix(&from.target.root).unwrap_or(path);
+    path.display().to_string()
+}
+
+/// On how many workloads the program was measured as it stands; when none of
+/// the measures there are counts for it, why. Speed is measured with the
+/// start in C, so only the other pieces are held to it; which computer and
+/// compilers it was measured with is not looked at.
 fn speed(from: &From<'_>) -> Speed {
-    let dir = perf::perf_dir(from.ledger);
-    let Ok(Some(program)) = results::read_program(&results::program_path(&dir)) else {
-        return Speed::NotMeasured;
+    let path = results::program_path(&perf::perf_dir(from.ledger));
+    let program = match results::read_program(&path) {
+        Ok(Some(program)) => program,
+        Ok(None) => return Speed::NotMeasured,
+        Err(_) => return Speed::Unreadable(shown(from, &path)),
     };
-    let Ok(workloads::WorkloadsState::Ready(list)) = workloads::load(from.ledger) else {
+    let rows: Vec<&results::Row> = (program.as_it_stands.iter())
+        .filter(|row| results::is_measured(&row.outcome))
+        .collect();
+    if rows.is_empty() {
         return Speed::NotMeasured;
+    }
+    let list = match workloads::load(from.ledger) {
+        Ok(workloads::WorkloadsState::Ready(list)) => Some(list),
+        Ok(workloads::WorkloadsState::NoFile | workloads::WorkloadsState::NoWorkload) => None,
+        Ok(workloads::WorkloadsState::Invalid(_)) | Err(_) => {
+            return Speed::Unreadable(shown(from, &workloads::workloads_path(from.ledger)));
+        }
     };
-    let Ok(measurable) = crate::perf_measurable_for_currency(from.target, from.plan, from.facts)
-    else {
-        return Speed::NotMeasured;
-    };
+    let measurable = crate::perf_measurable_for_currency(from.target, from.plan, from.facts).ok();
     let root = &from.target.root;
     let digest = features::program_digest_now(from.target, from.facts);
     let name = features::program_name(&from.target.config);
@@ -312,47 +336,66 @@ fn speed(from: &From<'_>) -> Speed {
         harness_core::hash::unit_crate_file_set_hash(root, &from.ledger.unit_dir(id).join(krate))
             .ok()
     };
-    let measured: BTreeSet<&str> = program
-        .as_it_stands
-        .iter()
-        .filter(|row| results::is_measured(&row.outcome))
-        // A row may leave an accepted piece out: then the C was measured
-        // in its place, and it is not a measure of this program.
-        .filter(|row| {
-            let held = || row.inputs.units.iter().flatten();
-            (from.pieces.iter()).all(|(piece, _)| held().any(|u| u.id == piece.id))
-        })
-        .filter(|row| {
-            let Some(w) = list.get(&row.workload) else {
-                return false;
+    let not_counted = |row: &results::Row| -> Option<NotCounted> {
+        let (Some(held), Some(measurable)) = (&row.inputs.units, &measurable) else {
+            return Some(NotCounted::NotKnown);
+        };
+        // A row may leave an accepted piece out: then the C was measured in
+        // its place, and it is not a measure of this program.
+        let in_c = (from.pieces.iter())
+            .filter(|(piece, _)| !held.iter().any(|u| u.id == piece.id))
+            .count();
+        if in_c > 0 {
+            return Some(NotCounted::InC(in_c));
+        }
+        // Gone with its workload, or with the input it is run on.
+        let workload = (list.as_ref())
+            .and_then(|list| list.get(&row.workload))
+            .and_then(|w| match &w.input {
+                Some(rel) => {
+                    let bytes = workloads::read_input(root, rel).ok()?;
+                    Some(workloads::digest(w, Some(&bytes)))
+                }
+                None => Some(workloads::digest(w, None)),
+            });
+        let today = perf::currency::Today {
+            workload: workload.as_deref(),
+            program: &digest,
+            crate_digest: &crate_digest,
+            replaces: None,
+            program_name: &name,
+            measurable: Some(measurable),
+            computer: None,
+            compilers: None,
+        };
+        let mut changed: Vec<String> = Vec::new();
+        for why in perf::currency::reasons(row, results::RowKind::AsItStands, &today) {
+            // The README names pieces by their folder: no unit id here.
+            let words = match why.token {
+                "rust" => "the Rust changed".to_string(),
+                "workload" => "the workload changed".to_string(),
+                "left-out" | "accepted" | "verified" => "the pieces in Rust changed".to_string(),
+                _ => why.words,
             };
-            let input = match &w.input {
-                Some(rel) => match workloads::read_input(root, rel) {
-                    Ok(bytes) => Some(bytes),
-                    Err(_) => return false,
-                },
-                None => None,
-            };
-            let workload = workloads::digest(w, input.as_deref());
-            let today = perf::currency::Today {
-                workload: Some(&workload),
-                program: &digest,
-                crate_digest: &crate_digest,
-                replaces: None,
-                program_name: &name,
-                measurable: Some(&measurable),
-                computer: None,
-                compilers: None,
-            };
-            perf::currency::out_of_date(row, results::RowKind::AsItStands, &today).is_empty()
-        })
-        .map(|row| row.workload.as_str())
-        .collect();
-    if measured.is_empty() {
-        return Speed::NotMeasured;
+            if !changed.contains(&words) {
+                changed.push(words);
+            }
+        }
+        (!changed.is_empty()).then_some(NotCounted::Older(changed))
+    };
+    let mut measured = 0;
+    let mut why: BTreeMap<NotCounted, usize> = BTreeMap::new();
+    for row in rows {
+        match not_counted(row) {
+            None => measured += 1,
+            Some(not) => *why.entry(not).or_default() += 1,
+        }
+    }
+    if measured == 0 {
+        return Speed::DoesNotCount(why.into_iter().map(|(why, n)| (n, why)).collect());
     }
     Speed::Measured {
-        workloads: measured.len(),
+        workloads: measured,
         command: harness_core::runtime_view::command_line("perf show", from.target.tool.as_deref()),
     }
 }

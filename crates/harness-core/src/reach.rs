@@ -62,7 +62,11 @@ pub struct Scenarios {
 pub enum RealInputs {
     /// There is no report.
     NotRun,
-    /// A piece's Rust changed since the report, of this date.
+    /// There is one, and this file of the project's, which holds it, cannot
+    /// be read.
+    Unreadable(String),
+    /// The pieces in Rust, or their Rust, changed since the report, of this
+    /// date.
     OutOfDate(String),
     /// The report is of the program as it stands.
     Current(Box<Report>),
@@ -192,8 +196,14 @@ impl UnsafeUses {
 /// The speed measured of the program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Speed {
-    /// No measure of it, or none of it as it stands.
+    /// There is no measure.
     NotMeasured,
+    /// There is one, and this file of the project's, needed to go by it,
+    /// cannot be read.
+    Unreadable(String),
+    /// There are measures and none counts for the program as it stands: on
+    /// how many workloads, and why.
+    DoesNotCount(Vec<(usize, NotCounted)>),
     /// Measured with every piece as it stands, the start apart: speed is
     /// measured with the start in C.
     Measured {
@@ -202,6 +212,17 @@ pub enum Speed {
         /// The command that shows the figures.
         command: String,
     },
+}
+
+/// Why a measure of the speed does not count for the program as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NotCounted {
+    /// So many pieces beside the start were still in C.
+    InC(usize),
+    /// It is older than what stands today: what changed since.
+    Older(Vec<String>),
+    /// It could not be worked out whether it still holds.
+    NotKnown,
 }
 
 /// Who wrote a crate's Rust.
@@ -418,11 +439,18 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
                 "{TITLE} The check of the whole program on many real inputs was not run."
             ))
         }
+        RealInputs::Unreadable(file) => {
+            return Some(format!(
+                "{TITLE} There is a record of the check of the whole program on many real inputs, \
+                 and it could not be read ({}). Nothing of it is counted here.",
+                code(file)
+            ))
+        }
         RealInputs::OutOfDate(when) => {
             return Some(format!(
                 "{TITLE} The check of the whole program on many real inputs is older than the \
-                 program: it was made on {}, and the Rust changed since. Nothing of it is \
-                 counted here.",
+                 program: it was made on {}, and the pieces or their Rust changed since. Nothing \
+                 of it is counted here.",
                 crate::text::safe_line(when)
             ))
         }
@@ -804,6 +832,37 @@ fn unsafe_rust(u: &UnsafeUses) -> Option<String> {
 fn speed(speed: &Speed) -> Option<String> {
     Some(match speed {
         Speed::NotMeasured => "**Speed.** Not measured.".to_string(),
+        Speed::Unreadable(file) => format!(
+            "**Speed.** There is a record of it, and what it says of the program as it stands is \
+             not known: {} could not be read.",
+            code(file)
+        ),
+        Speed::DoesNotCount(why) => {
+            let why: Vec<String> = why
+                .iter()
+                .map(|(n, why)| {
+                    let on = count(*n as u64, "workload", "workloads");
+                    match why {
+                        NotCounted::InC(pieces) => format!(
+                            "on {on}, {} still in C, the program's start not counted",
+                            count(*pieces as u64, "piece was", "pieces were")
+                        ),
+                        NotCounted::Older(changed) => format!(
+                            "on {on}, it is older than what stands today ({})",
+                            crate::text::safe_line(&changed.join(", "))
+                        ),
+                        NotCounted::NotKnown => {
+                            format!("on {on}, whether it still holds could not be worked out")
+                        }
+                    }
+                })
+                .collect();
+            format!(
+                "**Speed.** It was measured beside the C, and the measure does not count for the \
+                 program as it stands: {}.",
+                why.join("; ")
+            )
+        }
         Speed::Measured { workloads, command } => format!(
             "**Speed.** Measured beside the C on {}, every piece in Rust and the program's start \
              still in C. {}, in the project's folder, gives the figures.",
@@ -918,6 +977,9 @@ pub fn one_line(reach: &Reach) -> String {
     };
     let real = match &reach.real_inputs {
         RealInputs::NotRun => "not run on many real inputs".to_string(),
+        RealInputs::Unreadable(_) => {
+            "the record of the check on many real inputs could not be read".to_string()
+        }
         RealInputs::OutOfDate(_) => {
             "the check on many real inputs is older than the program".to_string()
         }
@@ -1184,14 +1246,27 @@ mod tests {
         says(
             &r,
             "**The real inputs.** The check of the whole program on many real inputs is older \
-             than the program: it was made on 2026-12-12, and the Rust changed since. Nothing of \
-             it is counted here.\n\n",
+             than the program: it was made on 2026-12-12, and the pieces or their Rust changed \
+             since. Nothing of it is counted here.\n\n",
         );
         assert!(!section("two", &r).contains("| Form"));
         assert_eq!(
             one_line(&r),
             "how far the checks reach: the judge's 3 samples and 2 scenarios; the check on many \
              real inputs is older than the program. The README says the rest"
+        );
+        // One that is there and cannot be read is neither old nor missing.
+        r.real_inputs = RealInputs::Unreadable("migration/inputs-check.json".into());
+        says(
+            &r,
+            "**The real inputs.** There is a record of the check of the whole program on many \
+             real inputs, and it could not be read (`migration/inputs-check.json`). Nothing of it \
+             is counted here.\n\n",
+        );
+        assert_eq!(
+            one_line(&r),
+            "how far the checks reach: the judge's 3 samples and 2 scenarios; the record of the \
+             check on many real inputs could not be read. The README says the rest"
         );
     }
 
@@ -1471,6 +1546,31 @@ mod tests {
              program's start still in C. `harness perf show`, in the project's folder, gives the \
              figures.\n\n",
         );
+        r.speed = Speed::DoesNotCount(vec![
+            (1, NotCounted::InC(1)),
+            (2, NotCounted::InC(3)),
+            (
+                1,
+                NotCounted::Older(vec!["the Rust changed".into(), "the C changed".into()]),
+            ),
+            (1, NotCounted::NotKnown),
+        ]);
+        says(
+            &r,
+            "**Speed.** It was measured beside the C, and the measure does not count for the \
+             program as it stands: on 1 workload, 1 piece was still in C, the program's start not \
+             counted; on 2 workloads, 3 pieces were still in C, the program's start not counted; on \
+             1 workload, it is older than what stands today (the Rust changed, the C changed); on 1 \
+             workload, whether it still holds could not be worked out.\n\n",
+        );
+        r.speed = Speed::Unreadable("migration/perf/program.json".into());
+        says(
+            &r,
+            "**Speed.** There is a record of it, and what it says of the program as it stands is \
+             not known: `migration/perf/program.json` could not be read.\n\n",
+        );
+        r.speed = Speed::NotMeasured;
+        says(&r, "**Speed.** Not measured.\n\n");
         r.writers[1].1 = Writer::Model {
             name: "another-model".into(),
             asked: Asked::Called,

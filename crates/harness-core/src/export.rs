@@ -570,6 +570,9 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             text.push_str(&row(false, inputs, "not run since the last change"));
         }
         RealInputs::NotRun => text.push_str(&row(false, inputs, "not run")),
+        RealInputs::Unreadable(_) => {
+            text.push_str(&row(false, inputs, "its record could not be read"));
+        }
     }
     // Of all the pieces, the start too, as the command counts them.
     let of = |some: usize| {
@@ -1532,6 +1535,10 @@ This is a translation of the original program, and its licence terms apply. The 
         assert!(
             readme_text(&f).contains("|   | The whole program on many real inputs | not run |\n")
         );
+        f.reach.real_inputs = RealInputs::Unreadable("migration/inputs-check.json".into());
+        assert!(readme_text(&f).contains(
+            "|   | The whole program on many real inputs | its record could not be read |\n"
+        ));
         f.licence_files = vec!["COPYING".into(), "NOTICE".into()];
         let scenario = || crate::reach::fixture::scenario("one", &["-c"], None);
         f.reach.scenarios.compared = vec![scenario()];
