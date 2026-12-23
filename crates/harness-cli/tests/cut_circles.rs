@@ -148,7 +148,8 @@ fn a_piece_whose_circle_came_apart_holds_nothing_back() {
     assert!(
         r.stderr.contains(&format!(
             "u-even-odd is set aside: {HELD}, and there is nothing to do for it; what is left to \
-             do is done there"
+             do is done there; the work done on it stays in its folder, and it comes back by \
+             itself if its files are one piece again"
         )),
         "{}",
         r.stderr

@@ -164,7 +164,10 @@ fn export_inner(
     plan.execution_order()?;
     let hint = |cmd: &str| harness_core::runtime_view::command_line(cmd, target.tool.as_deref());
 
-    // 1. The program's start, accepted, and every piece in Rust.
+    // 1. The program's start, accepted, and every piece in Rust: on a scan
+    // of the C as it is now, which says what a piece is.
+    let facts = load_facts(target)?;
+    harness_core::features::whole_program_is_scanned(target, &facts)?;
     // Never a unit the plan only keeps, whose C is no longer its own: the
     // file that held `main` may have another name now.
     let none = core_program::no_pieces(&ledger, &plan);
@@ -186,8 +189,9 @@ fn export_inner(
     let still = core_program::still_c(&ledger, &plan, main)?;
     if !still.is_empty() {
         refuse!(
-            "{}; the program can be handed over once every piece and its start are in Rust",
-            core_program::still_c_refusal(&main.id, &still)
+            "{}; the program can be handed over once every piece and its start are in Rust{}",
+            core_program::still_c_refusal(&main.id, &still),
+            core_program::standing_still(&ledger, &plan, &still, target.tool.as_deref())
         );
     }
     let Some(main_raw) = harness_core::deps::accepted_crate(&ledger, main) else {
@@ -206,7 +210,6 @@ fn export_inner(
     };
 
     // 2. Nothing behind.
-    let facts = load_facts(target)?;
     let Standing {
         behind,
         stuck,

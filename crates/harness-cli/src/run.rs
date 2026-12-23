@@ -173,10 +173,7 @@ fn read_to_list(
     if parts.is_some() {
         return Ok((ctx, ledger, plan, facts, parts));
     }
-    let stale = crate::stale_fact_files(&ctx, &facts);
-    if stale > 0 {
-        return Err(crate::facts_stale(&ctx, stale).into());
-    }
+    crate::facts_are_current(&ctx, &facts)?;
     Ok((ctx, ledger, plan, facts, None))
 }
 

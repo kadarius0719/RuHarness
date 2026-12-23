@@ -261,7 +261,7 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     let readme = std::fs::read_to_string(first.join("README.md")).unwrap();
     assert!(
         readme.contains(
-            "- `pieces/callee_rs/`: checked against its C and found the same, but its \
+            "- `pieces/callee_rs/`\n  - It was checked against its C and found the same, but its \
                          newest check, of "
         ),
         "{readme}"

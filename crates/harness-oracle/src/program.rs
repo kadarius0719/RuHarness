@@ -138,8 +138,9 @@ fn refused(words: String) -> Error {
 }
 
 /// Make the program crate of `unit` (the piece holding `main`) ready for
-/// cargo, under the canonical `root`: refused while another piece is still
-/// C ([`core_program::still_c`]) or while the crate folder or its two
+/// cargo, under the canonical `root`: refused while the scan is out of date
+/// ([`harness_core::features::whole_program_is_scanned`]), another piece is
+/// still C ([`core_program::still_c`]) or while the crate folder or its two
 /// model-written files are missing; every piece's crate checked
 /// ([`crate::unit_crate::check_unit_crate`]); the harness's files written
 /// fresh for where the crate stands; the crate checked
@@ -157,6 +158,8 @@ pub(crate) fn prepare_crate(
     judging: bool,
 ) -> Result<ProgramCrate, Error> {
     let ledger = Ledger::of_under(target, root.to_path_buf());
+    // Which units are its pieces is read from the facts.
+    harness_core::features::whole_program_is_scanned(target, facts)?;
     let still = core_program::still_c(&ledger, plan, unit)?;
     if !still.is_empty() {
         return Err(refused(core_program::still_c_refusal(&unit.id, &still)));

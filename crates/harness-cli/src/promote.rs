@@ -603,8 +603,12 @@ pub(crate) fn cmd_promote(
         .execution_order()
         .context("plan.toml is structurally invalid; fix it before promoting")?;
     let unit = plan_doc.unit(&unit_id)?;
-    recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
+    // Accepted, a unit that is no piece would be one again until the next
+    // plan, and its crate would go into the program. Before the recovery,
+    // which can accept it too.
+    crate::may_be_accepted_first(&ctx, &facts, &plan_doc, unit)?;
+    recover_promotion(&ctx, &ledger, unit)?;
 
     // 1–3: the record, by id, and what it claims.
     let record = attempts::load_pinned(&ledger, &unit_id, &attempt_id)?

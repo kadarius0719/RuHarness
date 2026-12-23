@@ -645,8 +645,8 @@ fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
     let readme = std::fs::read_to_string(to.join("README.md")).unwrap();
     assert!(
         readme.contains(
-            "/`: how well its test program catches mistakes is not known today: it was checked \
-             on other C than the piece has now\n"
+            "/`\n  - How well its test program catches mistakes is not known today: it was \
+             checked on other C than the piece has now.\n"
         ),
         "{readme}"
     );
@@ -689,7 +689,7 @@ fn a_finished_program_says_which_pieces_still_ask_for_something(root: &Path) {
     let readme = std::fs::read_to_string(handed.join("README.md")).unwrap();
     assert!(
         readme.contains(&format!(
-            "/`: how well its test program catches mistakes is known only in part: {why}\n"
+            "/`\n  - How well its test program catches mistakes is known only in part: {why}.\n"
         )),
         "{readme}"
     );
@@ -935,20 +935,43 @@ fn a_test_program_the_model_will_not_write_says_why_and_what_next() {
 /// holds `main` back beside it.
 #[test]
 fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
-    const GONE: &str = "its file is no longer in the project, so it is no piece of the program";
+    const GONE: &str =
+        "its file is no longer among the program's files, so it is no piece of the program";
     let dir = TempDir::new("run-left-the-project");
     let root = dir.path();
     let extra = root.join("src/parent_race.c");
-    common::write(&extra, "int parent_race(int x) { return x + 1; }\n");
+    // It needs a yes, too, which would count for nothing once it has left.
+    const RACE: &str = "#include <stdlib.h>\n\
+         int parent_race(int x) { return getenv(\"RACE\") ? x : x + 1; }\n";
+    common::write(&extra, RACE);
     lay_out_as(
         root,
         "plan: execution order: u-mix -> u-fold -> u-parent_race -> u-twist -> u-main",
     );
+    let allow = |args: &[&str]| harness_in(root, &[&["allow", "--target", "."], args].concat());
+    assert!(allow(&[])
+        .stdout
+        .contains("allow: u-parent_race: its C reads the program's"));
     std::fs::remove_file(&extra).unwrap();
-    for cmd in ["scan", "plan"] {
-        let r = harness_in(root, &[cmd, "--target", "."]);
-        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
-    }
+    let scan_and_plan = || {
+        let scan = harness_in(root, &["scan", "--target", "."]);
+        assert_eq!(scan.code, 0, "{}{}", scan.stdout, scan.stderr);
+        let plan = harness_in(root, &["plan", "--target", "."]);
+        assert_eq!(plan.code, 0, "{}{}", plan.stdout, plan.stderr);
+        plan.stdout
+    };
+    let planned = scan_and_plan();
+    assert!(
+        planned.contains(&format!(
+            "unit u-parent_race: set aside (blocked): {GONE}; to have it back, put its C back, \
+             then run `harness scan` and `harness plan`"
+        )),
+        "{planned}"
+    );
+    // No line asks for its yes any more.
+    let asked = allow(&[]).stdout;
+    assert_eq!(asked, "allow: no piece needs a permission from you\n");
+    assert!(!planned.contains("harness allow"), "{planned}");
     let plan_path = root.join("migration/plan.toml");
     let plan = std::fs::read_to_string(&plan_path).unwrap();
     assert!(
@@ -982,6 +1005,13 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
     );
     assert!(
         said.contains(
+            "\nstatus:   to have it back, put its C back, then run `harness scan` and \
+             `harness plan`\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
             "status: the program as it stands: 0 of 4 pieces in Rust (u-main holds main)"
         ),
         "{said}"
@@ -993,9 +1023,12 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
         ("verify", &asks[..0]),
         ("gen-driver", &asks),
         ("migrate", &asks),
+        ("promote", &["0123456789abcdef"]),
+        ("override", &["src"]),
+        ("allow", &["environment", "--yes"]),
     ] {
-        let named = [cmd, "u-parent_race", "--target", "."];
-        let r = harness_in(root, &[&named[..], extra].concat());
+        let named = [&[cmd, "u-parent_race"][..], extra, &["--target", "."]].concat();
+        let r = harness_in(root, &named);
         assert_eq!(r.code, 1, "{cmd}: {}{}", r.stdout, r.stderr);
         assert!(
             r.stderr.contains(&format!(
@@ -1073,6 +1106,152 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
     let written = run(root, &["--to", folder.to_str().unwrap(), "--name", "demo"]);
     assert_eq!(written.code, 0, "{}{}", written.stdout, written.stderr);
     assert!(folder.join("Cargo.toml").is_file());
+
+    // Its file put back and not scanned yet: the facts still say it is no
+    // piece, so nothing finishes the program on them.
+    common::write(&extra, RACE);
+    let to = out.path().join("again");
+    let to = to.to_str().unwrap();
+    let refused = |named: &[&str]| {
+        let r = harness_in(root, &[named, &["--target", "."]].concat());
+        assert_eq!(r.code, 1, "{named:?}: {}{}", r.stdout, r.stderr);
+        assert!(
+            r.stderr.contains(
+                "1 file has changed since the scan (edited, added or removed); run `harness \
+                 scan` first"
+            ),
+            "{named:?}: {}",
+            r.stderr
+        );
+    };
+    refused(&["export", "--to", to]);
+    refused(&["verify", "u-main"]);
+    refused(&["promote", "u-main", "0123456789abcdef"]);
+    refused(&["override", "u-main", "src"]);
+    refused(&["inputs", "check"]);
+    refused(&["build", "--to", to]);
+    assert!(!Path::new(to).exists());
+    // Another piece's check does not read the whole program.
+    let other = harness_in(root, &["verify", "u-fold", "--target", "."]);
+    assert_eq!(other.code, 0, "{}{}", other.stdout, other.stderr);
+    let done = std::fs::read_to_string(&plan_path).unwrap();
+    // The green try of a unit whose C another piece holds now: accepting it
+    // would make it a piece again, twice in the program.
+    let at = done.find("id = \"u-twist\"").unwrap();
+    let aside = done[at..].replacen("status = \"verified\"", "status = \"blocked\"", 1);
+    let held = format!(
+        "{}{aside}\n[[unit]]\nid = \"u-other\"\nstatus = \"pending\"\n\
+         files = [\"src/twist.c\"]\n",
+        &done[..at]
+    );
+    common::write(&plan_path, &held);
+    let tries = std::fs::read_dir(root.join("migration/units/u-twist/attempts")).unwrap();
+    let green = (tries.map(|t| t.unwrap().file_name().into_string().unwrap()))
+        .find(|id| !harness_core::attempts::is_driver_attempt(id))
+        .expect("its accepted try");
+    let old = harness_in(
+        root,
+        &["promote", "u-twist", &green, "--replace", "--target", "."],
+    );
+    assert_eq!(old.code, 1, "{}{}", old.stdout, old.stderr);
+    assert!(
+        old.stderr.contains(
+            "u-twist is set aside: its C now belongs to another piece: u-other, so it is no \
+             piece of the program"
+        ),
+        "{}",
+        old.stderr
+    );
+    assert_eq!(std::fs::read_to_string(&plan_path).unwrap(), held);
+    // The last piece itself, before it is in Rust.
+    let at = done.find("id = \"u-main\"").unwrap();
+    let main = done[at..].replacen("status = \"verified\"", "status = \"pending\"", 1);
+    common::write(&plan_path, &format!("{}{main}", &done[..at]));
+    refused(&[&["migrate", "u-main"][..], &asks].concat());
+    // Scanned and planned, its unit is a piece again and holds main back.
+    let planned = scan_and_plan();
+    assert!(planned.contains("u-parent_race"), "{planned}");
+    let last = harness_in(
+        root,
+        &[&["migrate", "u-main", "--target", "."][..], &asks].concat(),
+    );
+    assert!(
+        last.stderr
+            .contains("u-main moves last: this piece is still C: u-parent_race"),
+        "{}",
+        last.stderr
+    );
+}
+
+/// A file that stays in the program with no function other files can call:
+/// `plan` makes no piece of it and no piece holds it, so its unit is set
+/// aside and holds the last piece back. Why, and what a person can do, is
+/// said wherever the unit is named.
+#[test]
+fn a_file_with_no_function_left_says_why_it_holds_main_back() {
+    const WHY: &str = "src/leftover.c stays in the program, but no function other files can call \
+                       is left in it, so no piece can be made of it";
+    const WAY: &str = "u-main, which moves last, waits until this is settled: move what the \
+                       program still needs of it into a C file that has a piece, take it out of \
+                       the program, and run `harness scan` and `harness plan`; or give it a \
+                       function other files call, and do the same";
+    let dir = TempDir::new("run-no-function-left");
+    let root = dir.path();
+    let file = root.join("src/leftover.c");
+    common::write(&file, "int leftover(int x) { return x + 1; }\n");
+    lay_out_as(
+        root,
+        "plan: execution order: u-leftover -> u-mix -> u-fold -> u-twist -> u-main",
+    );
+    common::write(&file, "static int leftover(int x) { return x + 1; }\n");
+    let mut planned = String::new();
+    for cmd in ["scan", "plan"] {
+        let r = harness_in(root, &[cmd, "--target", "."]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        planned = r.stdout;
+    }
+    assert!(
+        planned.contains(&format!(
+            "unit u-leftover: set aside (blocked): {WHY}; {WAY}"
+        )),
+        "{planned}"
+    );
+    let r = harness_in(root, &["state", "status", "--target", "."]);
+    assert!(
+        r.stdout
+            .contains(&format!("status: u-leftover [blocked] {WHY}"))
+            && r.stdout.contains(&format!("\nstatus:   {WAY}\n")),
+        "{}",
+        r.stdout
+    );
+    let list = run(root, &["--list"]);
+    let named = format!("run: left out: u-leftover — set aside: {WHY}; {WAY}");
+    assert!(run_lines(&list.stdout).contains(&named), "{}", list.stdout);
+    // The last piece's own refusal, and the export's, say it too.
+    let plan_path = root.join("migration/plan.toml");
+    let asks = ["--provider", "external", "--model", "fixture-model"];
+    let migrate = [&["migrate", "u-main", "--target", "."][..], &asks].concat();
+    let r = harness_in(root, &migrate);
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains("still C: ") && r.stderr.contains(&format!(". u-leftover: {WHY}; {WAY}")),
+        "{}",
+        r.stderr
+    );
+    let plan = std::fs::read_to_string(&plan_path).unwrap();
+    let at = plan.find("id = \"u-main\"").unwrap();
+    let main = plan[at..].replacen("status = \"pending\"", "status = \"verified\"", 1);
+    let kind = "[unit.oracle]\nkind = \"program-differential\"\n";
+    common::write(&plan_path, &format!("{}{main}{kind}", &plan[..at]));
+    let to = root.join("target-rs");
+    let args = ["export", "--to", to.to_str().unwrap(), "--target", "."];
+    let r = harness_in(root, &args);
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains(&format!(". u-leftover: {WHY}; {WAY}")),
+        "{}",
+        r.stderr
+    );
 }
 
 /// A piece set aside in the plan is left out with its reason, and so is

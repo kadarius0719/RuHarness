@@ -1603,19 +1603,12 @@ pub(crate) fn scan_target(ctx: &TargetContext) -> Result<Facts> {
     Ok(facts)
 }
 
-/// The typed refusal for stale facts (`error.kind = "stale"`).
-fn facts_stale(ctx: &TargetContext, stale: usize) -> Error {
-    Error::Stale {
-        subject: "facts.jsonl".into(),
-        hint: format!(
-            "{}; run `{}` first",
-            if stale == 1 {
-                "1 file has changed since the scan (edited, added or removed)".to_string()
-            } else {
-                format!("{stale} files have changed since the scan (edited, added or removed)")
-            },
-            hint(ctx, "scan")
-        ),
+/// Refuse stale facts (`error.kind = "stale"`) with the scan to run
+/// ([`harness_core::features::SinceScan::refusal`]).
+pub(crate) fn facts_are_current(ctx: &TargetContext, facts: &Facts) -> Result<()> {
+    match harness_core::features::since_scan(ctx, facts).refusal(ctx.tool.as_deref()) {
+        Some(stale) => Err(stale.into()),
+        None => Ok(()),
     }
 }
 
@@ -1890,10 +1883,7 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     let facts = crate::load_facts(ctx, &ledger)?;
     // Planning from stale facts would write stale hashes and strand verify
     // in a refusal loop — refuse up front instead.
-    let stale = stale_fact_files(ctx, &facts);
-    if stale > 0 {
-        return Err(facts_stale(ctx, stale).into());
-    }
+    facts_are_current(ctx, &facts)?;
     // The compiler has the last word on a unit's functions when it clearly
     // agrees with the scan: the project map (under the project root, which
     // `ctx.root` is for a mapped tool too) says what each file's object
@@ -1954,6 +1944,7 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     let order = reconciled
         .execution_order()
         .context("reconciled plan failed validation; plan.toml was NOT modified")?;
+    say_why_set_aside(ctx, &facts, plan_now, &reconciled, &mut changes);
     let order_line = order
         .iter()
         .map(|u| u.id.as_str())
@@ -1974,6 +1965,49 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
         }
     }
     Ok((changes, order_line, computed.len()))
+}
+
+/// Put after the change line of each unit this plan set aside why no piece is
+/// made of its files and what a person can do about it: the words `harness
+/// state status` has from then on. A unit whose C other pieces hold has them
+/// in its line already.
+fn say_why_set_aside(
+    ctx: &TargetContext,
+    facts: &Facts,
+    before: Option<&Plan>,
+    now: &Plan,
+    changes: &mut Vec<String>,
+) {
+    use harness_core::program::{no_piece, stands_still, way_back, NoPiece};
+    let was_aside = |id: &str| {
+        before.is_some_and(|plan| {
+            (plan.units.iter()).any(|u| u.id == id && u.status == harness_core::UnitStatus::Blocked)
+        })
+    };
+    for unit in (now.units.iter()).filter(|u| u.blocked_by_plan && !was_aside(&u.id)) {
+        let why = match (
+            no_piece(Some(facts), now, unit),
+            stands_still(facts, now, unit),
+        ) {
+            (Some(none @ NoPiece::Left(_)), _) => format!(
+                "{}, {}; {}",
+                none.words(),
+                harness_core::status::NO_PIECE_WORDS,
+                way_back(ctx, unit, &none)
+            ),
+            (None, Some(still)) => format!(
+                "{}; {}",
+                still.words(),
+                still.way_on(now, ctx.tool.as_deref())
+            ),
+            _ => continue,
+        };
+        let line = plan::set_aside_line(&unit.id);
+        match changes.iter_mut().find(|c| **c == line) {
+            Some(change) => change.push_str(&format!(": {why}")),
+            None => changes.push(format!("unit {}: {why}", unit.id)),
+        }
+    }
 }
 
 /// Every command that builds or runs target- or model-derived code refuses
@@ -2239,9 +2273,10 @@ fn verify_after(
         .execution_order()
         .context("plan.toml is structurally invalid; fix it before verifying")?;
     let unit = plan_doc.unit(&unit_id)?;
-    promote::recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
-    no_piece_first(&ctx, &facts, &plan_doc, unit)?;
+    // Before the recovery, which can end in `verified`.
+    may_be_accepted_first(&ctx, &facts, &plan_doc, unit)?;
+    promote::recover_promotion(&ctx, &ledger, unit)?;
 
     // Stale-plan refusal (docs/SCHEMAS.md): the tree must match what was planned.
     parts_are_current(&ctx)?;
@@ -2713,6 +2748,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
             features_now.as_ref(),
         )?;
         out(r.render_line(ctx.tool.as_deref()));
+        if let Some(line) = r.render_way_on() {
+            out(line);
+        }
         if let Some(line) = r.render_attempts_line() {
             out(line);
         }
@@ -2868,10 +2906,7 @@ fn cmd_detect(target: TargetArg) -> Result<u8> {
     let ledger = Ledger::of(&ctx);
     let _lock = lock_ledger(&ledger, "detect")?;
     let facts = crate::load_facts(&ctx, &ledger)?;
-    let stale = stale_fact_files(&ctx, &facts);
-    if stale > 0 {
-        return Err(facts_stale(&ctx, stale).into());
-    }
+    facts_are_current(&ctx, &facts)?;
     let suite = harness_detect::CTreeSitterSuite;
     let (findings, skipped) = suite.detect_reporting(&ctx, &facts)?;
     for (path, why) in &skipped {
@@ -3389,31 +3424,36 @@ pub(crate) fn unfollowed_names_first(plan: &Plan, unit: &harness_core::Unit) -> 
 /// Refuse a unit that is no piece of the program any more
 /// ([`harness_core::program::no_piece`]), with what helps: a model asked
 /// about it, or a green check of it, would put into the program what is no
-/// part of it, or is in it already as another piece.
-fn no_piece_first(
+/// part of it, or is in it already as another piece; a person's yes for it
+/// would count for nothing.
+pub(crate) fn no_piece_first(
     ctx: &TargetContext,
     facts: &harness_core::Facts,
     plan: &Plan,
     unit: &harness_core::Unit,
 ) -> Result<()> {
-    use harness_core::program::NoPiece;
-    let Some(none) = harness_core::program::no_piece(Some(facts), plan, unit) else {
-        return Ok(());
-    };
-    let helps = match none {
-        NoPiece::Left(_) => format!(
-            "to have it back, put its C back, then run `{}` and `{}`",
-            hint(ctx, "scan"),
-            hint(ctx, "plan")
-        ),
-        NoPiece::Held { .. } => "what is left to do is done there".into(),
-    };
-    bail!(
-        "{} is set aside: {}, {}, and there is nothing to do for it; {helps}",
-        unit.id,
-        none.words(),
-        harness_core::status::NO_PIECE_WORDS,
-    );
+    if let Some(why) = harness_core::program::no_piece_refusal(ctx, facts, plan, unit) {
+        bail!(why);
+    }
+    Ok(())
+}
+
+/// What every command asks first that can make `unit` `verified` (`verify`,
+/// `migrate`, `promote`, `override`): that it is a piece of the program
+/// ([`no_piece_first`]). The one that holds the program's start finishes the
+/// program, and the facts say which units are pieces of it: refused while they
+/// are out of date ([`harness_core::features::whole_program_is_scanned`]).
+pub(crate) fn may_be_accepted_first(
+    ctx: &TargetContext,
+    facts: &harness_core::Facts,
+    plan: &Plan,
+    unit: &harness_core::Unit,
+) -> Result<()> {
+    no_piece_first(ctx, facts, plan, unit)?;
+    if unit.holds_main() {
+        harness_core::features::whole_program_is_scanned(ctx, facts)?;
+    }
+    Ok(())
 }
 
 /// Refuse, before any request is written, a unit that is no piece any more
@@ -3456,7 +3496,11 @@ pub(crate) fn program_first(
     }
     let still = harness_core::program::still_c(ledger, plan, unit)?;
     if !still.is_empty() {
-        bail!(harness_core::program::still_c_refusal(&unit.id, &still));
+        let why = harness_core::program::standing_still(ledger, plan, &still, ctx.tool.as_deref());
+        bail!(
+            "{}{why}",
+            harness_core::program::still_c_refusal(&unit.id, &still)
+        );
     }
     Ok(())
 }
@@ -3629,10 +3673,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     // The piece holding `main` moves last, judged as the whole program:
     // refused first while it cannot (DECISIONS 2026-12-13).
     program_first(&ctx, &ledger, &plan_doc, unit)?;
+    let facts = crate::load_facts(&ctx, &ledger)?;
+    // Before the recovery, which can end in `verified`.
+    may_be_accepted_first(&ctx, &facts, &plan_doc, unit)?;
     unfollowed_names_first(&plan_doc, unit)?;
     promote::recover_promotion(&ctx, &ledger, unit)?;
-
-    let facts = crate::load_facts(&ctx, &ledger)?;
     cannot_move_first(&ctx, &facts, &plan_doc, unit)?;
     if provider_flag.as_deref() != Some("replay") {
         take_back_wrong_questions(&ctx, &ledger, &facts, unit)?;

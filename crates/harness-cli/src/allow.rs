@@ -35,6 +35,10 @@ pub(crate) fn cmd_allow(
         return list(&ctx, &plan_doc, &facts);
     };
     let unit = plan_doc.unit(&unit_id)?;
+    // A yes for it would count for nothing; one can always be taken back.
+    if !take_back {
+        crate::no_piece_first(&ctx, &facts, &plan_doc, unit)?;
+    }
     let needed = allowed::needed(&facts, unit);
     let chosen: Vec<Permission> = match &what {
         Some(word) => {
@@ -123,10 +127,7 @@ pub(crate) fn cmd_allow(
             // which must be the one the card above was made from.
             if !unit.cut_from.is_empty() {
                 crate::parts_are_current(&ctx)?;
-                let stale = crate::stale_fact_files(&ctx, &facts);
-                if stale > 0 {
-                    return Err(crate::facts_stale(&ctx, stale).into());
-                }
+                crate::facts_are_current(&ctx, &facts)?;
             }
             // This computer's record first: a yes in the plan alone would
             // look like one that came with the project.
@@ -307,9 +308,11 @@ pub(crate) fn waiting_lines(
         .units
         .iter()
         // Those a yes, or something else, stands in the way of: not a piece
-        // accepted before anyone was asked, which its status line tells of.
+        // accepted before anyone was asked, which its status line tells of,
+        // nor a unit that is no piece of the program.
         .filter(|unit| {
-            !allowed::waiting(facts, unit).is_empty()
+            harness_core::program::no_piece(Some(facts), plan_doc, unit).is_none()
+                && !allowed::waiting(facts, unit).is_empty()
                 && harness_core::grants::cannot_move_refusal(facts, unit).is_some()
         })
         .flat_map(|unit| {
@@ -321,7 +324,8 @@ pub(crate) fn waiting_lines(
         .collect()
 }
 
-/// Every piece whose C needs a permission, one line each.
+/// Every piece whose C needs a permission, one line each. Not a unit that is
+/// no piece of the program: a yes for it would count for nothing.
 fn list(
     ctx: &harness_core::TargetContext,
     plan_doc: &Plan,
@@ -329,7 +333,9 @@ fn list(
 ) -> Result<u8> {
     let mut any = false;
     let ledger = Ledger::of(ctx);
-    for unit in &plan_doc.units {
+    let is_piece =
+        |unit: &&Unit| harness_core::program::no_piece(Some(facts), plan_doc, unit).is_none();
+    for unit in plan_doc.units.iter().filter(is_piece) {
         let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();
         let recorded = Recorded::of(&ctx.root, &ledger, unit, verdict.as_ref());
         for line in allowed::status_lines(facts, unit, &recorded, |c| hint(ctx, c)) {

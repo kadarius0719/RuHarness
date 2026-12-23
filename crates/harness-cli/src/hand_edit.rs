@@ -30,8 +30,10 @@ pub(crate) fn cmd_override(
         .execution_order()
         .context("plan.toml is structurally invalid; fix it first")?;
     let unit = plan_doc.unit(&unit_id)?;
-    promote::recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
+    // As `harness promote`, before anything can be accepted.
+    crate::may_be_accepted_first(&ctx, &facts, &plan_doc, unit)?;
+    promote::recover_promotion(&ctx, &ledger, unit)?;
     promote::migrate_preconditions(&ctx, &ledger, &facts, unit, "recording a hand edit")?;
     let tables_rs = harness_llm::unit_tables_rs(&ctx, &facts, unit)?;
     // The piece holding `main`: its crate is the program, whose Cargo.toml
