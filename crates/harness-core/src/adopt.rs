@@ -1743,12 +1743,10 @@ pub mod testing {
         if !has_ledger(&root) {
             std::fs::create_dir_all(root.join(MIGRATION_DIR)).expect("make migration/");
         }
-        // Already listed with its token: nothing to write (no lock taken).
-        let listed_now =
-            read_adopted(adoption_file()).is_ok_and(|file| listed(&file, &root, Scope::Project));
-        if !listed_now {
-            record(&root, Scope::Project);
-        }
+        // Always under the lock, also when it is listed already: a command
+        // that holds the lock may be about to drop the entry, because the
+        // folder was not there when it looked (DECISIONS 2026-12-23).
+        record(&root, Scope::Project);
     }
 }
 
@@ -1765,6 +1763,35 @@ mod tests {
         crate::test_folders::register(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
+    }
+
+    /// The tests' own helper lists a folder that is listed already only
+    /// once nobody else holds the list: a command that found the folder gone
+    /// drops its entry and writes the list a little later, and a helper that
+    /// looked without the lock in between left the folder unlisted.
+    #[test]
+    fn the_tests_helper_waits_for_whoever_is_changing_the_list() {
+        let root = tmp("helper-lock");
+        std::fs::create_dir_all(root.join(MIGRATION_DIR)).unwrap();
+        testing::adopt(&root);
+        let (done, ended) = std::sync::mpsc::channel();
+        let helper = update(|file| {
+            let again = root.clone();
+            let helper = std::thread::spawn(move || {
+                testing::adopt(&again);
+                let _ = done.send(());
+            });
+            // The list is held: the helper cannot be through, however long
+            // this waits.
+            let wait = std::time::Duration::from_millis(500);
+            assert!(ended.recv_timeout(wait).is_err(), "it did not wait");
+            file.roots.retain(|e| e.path != root);
+            Ok(helper)
+        })
+        .unwrap();
+        helper.join().unwrap();
+        let file = read_adopted(testing::adoption_file()).unwrap();
+        assert!(listed(&file, &root, Scope::Project));
     }
 
     /// A ledger as another computer would ship it: a plan with two units,
