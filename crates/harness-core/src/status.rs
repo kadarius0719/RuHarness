@@ -268,6 +268,17 @@ pub struct UnitReport {
     /// in words ([`crate::program::no_piece`]). Its line says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_piece: Option<String>,
+    /// The plan keeps it, set aside, and no command can move it although it
+    /// is a piece still C: why, in words ([`crate::program::stands_still`]).
+    /// Its line says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stands_still: Option<String>,
+    /// Beside [`UnitReport::no_piece`], how it comes back
+    /// ([`crate::program::way_back`]); beside [`UnitReport::stands_still`],
+    /// what a person can do ([`crate::program::StandsStill::way_on`]). Said on
+    /// a line of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub way_on: Option<String>,
     /// The piece stays C for lack of a test program ([`no_test_possible`]):
     /// asked for one, the model answered that none can check it. Its line
     /// says so; it is not counted among the pieces that can move.
@@ -972,6 +983,8 @@ impl UnitReport {
         let accepted = matches!(self.status.as_str(), "verified" | "merged");
         let main = if let Some(why) = &self.no_piece {
             format!(" {why}, {NO_PIECE_WORDS}")
+        } else if let Some(why) = &self.stands_still {
+            format!(" {why}")
         } else if self.holds_main && !accepted {
             format!(" {HOLDS_MAIN_WORDS}")
         } else if self.no_test_possible {
@@ -993,6 +1006,12 @@ impl UnitReport {
                 "out-of-date"
             },
         )
+    }
+
+    /// The line under a unit set aside: how it comes back, or what a person can
+    /// do ([`UnitReport::way_on`]).
+    pub fn render_way_on(&self) -> Option<String> {
+        self.way_on.as_ref().map(|way| format!("status:   {way}"))
     }
 
     /// One line for each try whose answer is kept and not judged yet: that
@@ -1343,7 +1362,14 @@ fn compute(
     // (red, or stale because crate/source/driver changed since), and fresh
     // green evidence the status never absorbed.
     let done_claimed = matches!(unit.status, UnitStatus::Verified | UnitStatus::Merged);
-    let no_piece = crate::program::no_piece(Some(facts), lookup.plan(), unit).map(|n| n.words());
+    let none = crate::program::no_piece(Some(facts), lookup.plan(), unit);
+    let still = crate::program::stands_still(facts, lookup.plan(), unit);
+    let way_on = match (&none, &still) {
+        (Some(none), _) => Some(crate::program::way_back(ctx, unit, none)),
+        (None, Some(still)) => Some(still.way_on(lookup.plan(), ctx.tool.as_deref())),
+        (None, None) => None,
+    };
+    let no_piece = none.map(|n| n.words());
     let contradiction = match verdict.state {
         // No piece of the program: its records ask for nothing.
         _ if no_piece.is_some() => false,
@@ -1471,7 +1497,16 @@ fn compute(
         changed_callees,
         part_out_of_date: crate::cut::part_out_of_date(ctx, facts, lookup, unit),
         holds_main: unit.holds_main(),
+        // A yes would count for nothing.
+        permissions: match no_piece {
+            Some(_) => Vec::new(),
+            None => crate::allowed::status_lines(facts, unit, &recorded, |c| {
+                crate::runtime_view::command_line(c, ctx.tool.as_deref())
+            }),
+        },
         no_piece,
+        stands_still: still.map(|s| s.words()),
+        way_on,
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
         no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
@@ -1481,9 +1516,6 @@ fn compute(
         test_program_unmeasured,
         test_program_not_ended,
         tries_left,
-        permissions: crate::allowed::status_lines(facts, unit, &recorded, |c| {
-            crate::runtime_view::command_line(c, ctx.tool.as_deref())
-        }),
     })
 }
 
@@ -2094,6 +2126,8 @@ mod tests {
             files_cut: Vec::new(),
             holds_main: false,
             no_piece: None,
+            stands_still: None,
+            way_on: None,
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_before_signals: false,

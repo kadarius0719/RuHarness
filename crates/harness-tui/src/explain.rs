@@ -1155,6 +1155,10 @@ fn unit(app: &App, id: &str) -> Explained {
         },
         format!("Now: {state_clause}."),
     ];
+    // Set aside: how it comes back, or what a person can do about it.
+    if let Some(way) = &u.report.way_on {
+        card.push(format!("What to know: {way}."));
+    }
     // Only a terminal clears it: its own line says how, whole.
     // What was seen, as the check said it.
     if let (UnitState::Attention(Cause::NotJudged { .. }), Some(n)) = (&state, &u.report.not_judged)

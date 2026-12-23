@@ -257,14 +257,14 @@ pub fn pieces(ledger: &Ledger, plan: &Plan, main: &Unit) -> Result<Vec<Piece>, E
 /// ([`no_piece`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoPiece {
-    /// None of its files is among the project's files any more: how many it
+    /// None of its files is among the program's files any more: how many it
     /// had.
     Left(usize),
     /// None of its files is C of its own any more: `gone` of them left the
-    /// project, and the others, one at least, are held by the pieces `by`,
+    /// program, and the others, one at least, are held by the pieces `by`,
     /// which are not set aside.
     Held {
-        /// How many of its files left the project.
+        /// How many of its files left the program.
         gone: usize,
         /// The pieces that hold the others.
         by: Vec<String>,
@@ -272,18 +272,22 @@ pub enum NoPiece {
 }
 
 impl NoPiece {
-    /// The reason as a clause: "its file is no longer in the project", "its C
-    /// now belongs to other pieces: u-a and u-b", "one of its files is no
-    /// longer in the project, and the rest now belongs to another piece: u-a".
+    /// The reason as a clause: "its file is no longer among the program's
+    /// files", "its C now belongs to other pieces: u-a and u-b", "one of its
+    /// files is no longer among the program's files, and the rest now belongs
+    /// to another piece: u-a". Never "gone": the file may be on disk still.
     pub fn words(&self) -> String {
         match self {
-            NoPiece::Left(1) => "its file is no longer in the project".into(),
-            NoPiece::Left(_) => "its files are no longer in the project".into(),
+            NoPiece::Left(1) => "its file is no longer among the program's files".into(),
+            NoPiece::Left(_) => "its files are no longer among the program's files".into(),
             NoPiece::Held { gone, by } => {
                 let what = match gone {
                     0 => "its C".to_string(),
-                    1 => "one of its files is no longer in the project, and the rest".into(),
-                    n => format!("{n} of its files are no longer in the project, and the rest"),
+                    1 => "one of its files is no longer among the program's files, and the rest"
+                        .into(),
+                    n => format!(
+                        "{n} of its files are no longer among the program's files, and the rest"
+                    ),
                 };
                 let whose = if by.len() == 1 {
                     "another piece"
@@ -299,10 +303,230 @@ impl NoPiece {
     }
 }
 
+/// How `unit`, which is [`no_piece`] for the reason `none`, comes back: one
+/// sentence without its full stop, for the refusal of a command on it and
+/// under its status line. What its files are on disk and in `harness.toml` is
+/// read, so a person is told to put back only what is not there: zstd's
+/// `u-parent-race` was on disk all the time, left out by the project map
+/// (2026-12-22).
+pub fn way_back(ctx: &crate::TargetContext, unit: &Unit, none: &NoPiece) -> String {
+    let tool = ctx.tool.as_deref();
+    let cmd = |c: &str, tool| crate::runtime_view::command_line(c, tool);
+    let then = format!("run `{}` and `{}`", cmd("scan", tool), cmd("plan", tool));
+    if let NoPiece::Held { .. } = none {
+        return "what is left to do is done there; the work done on it stays in its folder, and \
+                it comes back by itself if its files are one piece again"
+            .into();
+    }
+    // The parts of a cut file are the harness's own files.
+    let cut = format!("{}/{}/", ctx.ledger_rel(), crate::cut::CUT_DIR);
+    if unit.files.iter().all(|f| f.starts_with(&cut)) {
+        return "it was a part the harness cut out of a larger file, and that file is not cut \
+                into this part any more, so there is nothing to put back; it comes back by \
+                itself if the file is cut that way again"
+            .into();
+    }
+    let is_there = |f: &String| ctx.root.join(f).is_file();
+    let form = &ctx.config.target.form;
+    let named = |f: &String| match form {
+        crate::config::Form::FileList(l) => l.files.iter().any(|x| &x.path == f),
+        crate::config::Form::Folder(folder) => {
+            let folder = folder.source_dir.trim_end_matches('/');
+            let folder = folder.strip_prefix("./").unwrap_or(folder);
+            matches!(folder, "" | ".") || Path::new(f).starts_with(folder)
+        }
+    };
+    let missing: Vec<String> = (unit.files.iter())
+        .filter(|f| !is_there(f))
+        .cloned()
+        .collect();
+    let unnamed: Vec<String> = (unit.files.iter()).filter(|f| !named(f)).cloned().collect();
+    if unnamed.is_empty() {
+        return match missing.is_empty() {
+            true => format!("its C is there again: to have it back, {then}"),
+            false => format!("to have it back, put its C back, then {then}"),
+        };
+    }
+    let files = crate::text::safe_line(&crate::plan_run::named(&unnamed));
+    let (is, it) = match unnamed.len() {
+        1 => ("is", "it"),
+        _ => ("are", "them"),
+    };
+    let first = match missing.is_empty() {
+        true => format!("{files} {is} still there, but "),
+        false => "to have it back, put its C back; ".into(),
+    };
+    let config = match &ctx.tool {
+        Some(_) => format!("{}/harness.toml", ctx.ledger_rel()),
+        None => "harness.toml".to_string(),
+    };
+    match (form, accepted_tool(ctx)) {
+        (crate::config::Form::Folder(folder), _) => format!(
+            "{first}the program's files are those in {} (`source_dir` in {config}), which does \
+             not hold {it}: once it does, {then}",
+            crate::text::safe_line(&folder.source_dir)
+        ),
+        // The map's list is made from what the program needs, and accepting
+        // again writes it anew: no command puts one file in, and an edit of
+        // it by hand would not last.
+        (crate::config::Form::FileList(l), Some(id)) if l.map.is_some() => format!(
+            "{first}the program's file list (`files` in {config}) leaves {it} out: the project \
+             map found that the program does not need {it}. Should it need {it} again, `{}` and \
+             `{}` make that list anew, with {it} in it; then {then}",
+            cmd("project map", None),
+            cmd(&format!("project accept {id}"), None)
+        ),
+        (crate::config::Form::FileList(_), _) => format!(
+            "{first}the program's file list (`files` in {config}) leaves {it} out: to have it \
+             back, add {it} there, then {then}"
+        ),
+    }
+}
+
+/// The refusal of any command on a unit that is [`no_piece`], with the way
+/// back; `None` for every piece of the program. The cockpit refuses in the
+/// same words.
+pub fn no_piece_refusal(
+    ctx: &crate::TargetContext,
+    facts: &crate::Facts,
+    plan: &Plan,
+    unit: &Unit,
+) -> Option<String> {
+    let none = no_piece(Some(facts), plan, unit)?;
+    Some(format!(
+        "{} is set aside: {}, {}, and there is nothing to do for it; {}",
+        unit.id,
+        none.words(),
+        crate::status::NO_PIECE_WORDS,
+        way_back(ctx, unit, &none)
+    ))
+}
+
+/// Why a unit the plan set aside still counts as a piece, and holds the one
+/// with `main` back until a person does something ([`stands_still`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StandsStill {
+    /// These files of it stay in the program, and none defines a function
+    /// other files can call: `plan` makes no piece of such a file, and no
+    /// other piece holds it.
+    NoFunction(Vec<String>),
+    /// A file of it defines such a function: the plan is older than the scan.
+    PlanFirst,
+}
+
+impl StandsStill {
+    /// The reason as a clause, as [`NoPiece::words`] gives one.
+    pub fn words(&self) -> String {
+        match self {
+            StandsStill::NoFunction(files) => format!(
+                "{} {} in the program, but no function other files can call is left in {}, so no \
+                 piece can be made of {}",
+                crate::text::safe_line(&crate::plan_run::named(files)),
+                if files.len() == 1 { "stays" } else { "stay" },
+                if files.len() == 1 { "it" } else { "them" },
+                if files.len() == 1 { "it" } else { "them" },
+            ),
+            StandsStill::PlanFirst => {
+                "its C has a function other files can call again, which the plan does not know yet"
+                    .into()
+            }
+        }
+    }
+
+    /// What a person can do, one sentence without its full stop. Every step is
+    /// one the harness reads by itself afterwards: nothing in `plan.toml` is
+    /// edited by hand.
+    pub fn way_on(&self, plan: &Plan, tool: Option<&str>) -> String {
+        let cmd = |c: &str| crate::runtime_view::command_line(c, tool);
+        let then = format!("run `{}` and `{}`", cmd("scan"), cmd("plan"));
+        match self {
+            StandsStill::NoFunction(files) => {
+                let it = if files.len() == 1 { "it" } else { "them" };
+                let main = plan.units.iter().find(|u| u.holds_main());
+                let holds = main.map_or_else(String::new, |main| {
+                    format!(
+                        "{}, which moves last, waits until this is settled: ",
+                        main.id
+                    )
+                });
+                format!(
+                    "{holds}move what the program still needs of {it} into a C file that has a \
+                     piece, take {it} out of the program, and {then}; or give {it} a function \
+                     other files call, and do the same"
+                )
+            }
+            StandsStill::PlanFirst => {
+                format!("`{}` makes it a piece again", cmd("plan"))
+            }
+        }
+    }
+}
+
+/// Why `unit`, which `plan` keeps set aside, is a piece still C that no
+/// command can move: `harness plan` set it aside itself
+/// ([`Unit::blocked_by_plan`]), since it makes no piece of its files, and one
+/// of them is still in the program and held by no other piece, so it is not
+/// [`no_piece`]. That stays so until a person changes the C. `None` for every
+/// other unit: one a person set aside is theirs to put back, and one whose
+/// file such a unit holds waits for that.
+pub fn stands_still(facts: &crate::Facts, plan: &Plan, unit: &Unit) -> Option<StandsStill> {
+    if unit.status != UnitStatus::Blocked
+        || !unit.blocked_by_plan
+        || no_piece(Some(facts), plan, unit).is_some()
+    {
+        return None;
+    }
+    let held = |file: &String| {
+        plan.units
+            .iter()
+            .any(|u| !u.blocked_by_plan && (u.files.contains(file) || &u.cut_from == file))
+    };
+    let files: Vec<String> = (unit.files.iter())
+        .filter(|f| facts.files.iter().any(|r| &&r.path == f) && !held(f))
+        .cloned()
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    // As the planner makes pieces: a C file with a public function.
+    let has_a_function = |f: &String| {
+        !f.ends_with(".h")
+            && (facts.symbols.iter())
+                .any(|s| s.is_function() && s.visibility == "public" && &s.file == f)
+    };
+    Some(match files.iter().any(has_a_function) {
+        true => StandsStill::PlanFirst,
+        false => StandsStill::NoFunction(files),
+    })
+}
+
+/// What to say after [`still_c_refusal`] of the pieces `still` that no command
+/// can move ([`stands_still`]): " u-a: <why>; <what to do>." for each; empty
+/// for the others, which a run moves.
+pub fn standing_still(
+    ledger: &Ledger,
+    plan: &Plan,
+    still: &[String],
+    tool: Option<&str>,
+) -> String {
+    let set_aside =
+        |id: &String| (plan.units.iter()).any(|u| &u.id == id && u.status == UnitStatus::Blocked);
+    if !still.iter().any(set_aside) {
+        return String::new();
+    }
+    let Ok(facts) = crate::Facts::load(&ledger.facts_path()) else {
+        return String::new();
+    };
+    (plan.units.iter().filter(|u| still.contains(&u.id)))
+        .filter_map(|u| Some((u, stands_still(&facts, plan, u)?)))
+        .map(|(u, why)| format!(". {}: {}; {}", u.id, why.words(), why.way_on(plan, tool)))
+        .collect()
+}
+
 /// Why `unit` is no piece of the program although `plan` keeps it: it is set
 /// aside (`blocked`) and none of its files is C of its own any more. Each has
-/// either left the project (zstd, 2026-12-22: a test's C file that a later
-/// scan left out) or is held by a unit that is not set aside, as one of its
+/// either left the program (zstd, 2026-12-22: a test's C file that a later
+/// project map left out of the program's file list) or is held by a unit that is not set aside, as one of its
 /// files or as the larger file its own is a part of: a call circle taken
 /// apart, a file cut into parts. `None` for every piece of the program: each
 /// unit that is not set aside, and one set aside while a file of it is still
@@ -310,7 +534,7 @@ impl NoPiece {
 ///
 /// The one question every reader asks: a unit that is no piece is not
 /// counted and holds nothing back, and where it is named this is said.
-/// Without `facts` nobody can say what left the project.
+/// Without `facts` nobody can say what left the program.
 ///
 /// Until the plan is made again a unit whose files just went is not
 /// `blocked` yet, and stays a piece: every reader then asks for `plan`.
@@ -885,11 +1109,11 @@ use u_blocks_rs as _;\n";
         };
         assert_eq!(
             left("u-gone").as_deref(),
-            Some("its file is no longer in the project")
+            Some("its file is no longer among the program's files")
         );
         assert_eq!(
             left("u-two").as_deref(),
-            Some("its files are no longer in the project")
+            Some("its files are no longer among the program's files")
         );
         // Set aside for another reason, or not set aside yet.
         for id in ["u-aside", "u-part", "u-bare", "u-new", "u-main"] {
@@ -966,6 +1190,178 @@ use u_blocks_rs as _;\n";
         let aside = plan("blocked");
         assert_eq!(why(&aside, "u-a-b"), None);
         assert_eq!(still(&aside), ["u-a", "u-a-b", "u-b", "u-big-1", "u-big-2"]);
+        // A person sets one part of the cut file aside: that part is a piece
+        // still C and holds the last piece back, the plan never says why for
+        // them, and the unit the whole file had is no piece as before.
+        let mut one_part = plan("pending");
+        let part = (one_part.units.iter_mut()).find(|u| u.id == "u-big-2");
+        part.expect("part").status = UnitStatus::Blocked;
+        assert_eq!(why(&one_part, "u-big-2"), None);
+        assert_eq!(
+            why(&one_part, "u-big").as_deref(),
+            Some("its C now belongs to another piece: u-big-1")
+        );
+        assert_eq!(still(&one_part), ["u-a", "u-b", "u-big-1", "u-big-2"]);
+        let there = crate::Facts {
+            files: vec![file_record("cut/big-2.c")],
+            ..crate::Facts::default()
+        };
+        let by_hand = one_part.unit("u-big-2").expect("part");
+        assert_eq!(stands_still(&there, &one_part, by_hand), None);
+    }
+
+    fn file_record(path: &str) -> crate::facts::FileRecord {
+        crate::facts::FileRecord {
+            path: path.into(),
+            hash: "blake3:00".into(),
+            includes: Vec::new(),
+        }
+    }
+
+    /// A file that stays in the program with no function other files can
+    /// call: its unit, which the plan set aside, is a piece still C, and why,
+    /// and what a person can do, is said. Its function back, the plan is
+    /// behind; the same unit set aside by a person says nothing of the kind.
+    #[test]
+    fn a_file_with_no_function_left_says_why_its_unit_stands_still() {
+        let text = "schema_version = 1\n[[unit]]\nid = \"u-left\"\n\
+                    status = \"blocked\" # planner: files no longer present in facts\n\
+                    files = [\"left.c\"]\n[[unit]]\nid = \"u-main\"\nstatus = \"pending\"\n\
+                    files = [\"m.c\"]\nsymbols = [\"main\"]\n";
+        let parse = |text: &str| Plan::parse(Path::new("plan.toml"), text).expect("plan");
+        let plan = parse(text);
+        let function = |visibility: &str| crate::facts::SymbolRecord {
+            name: "f".into(),
+            kind: crate::facts::FUNCTION_KIND.into(),
+            file: "left.c".into(),
+            visibility: visibility.into(),
+            signature: "int f(void)".into(),
+            span: (1, 1),
+        };
+        let facts = |visibility: &str| crate::Facts {
+            files: vec![file_record("left.c"), file_record("m.c")],
+            symbols: vec![function(visibility)],
+            ..crate::Facts::default()
+        };
+        let unit = plan.unit("u-left").expect("unit");
+        assert!(unit.blocked_by_plan);
+        assert_eq!(no_piece(Some(&facts("internal")), &plan, unit), None);
+        let why = stands_still(&facts("internal"), &plan, unit).expect("why");
+        assert_eq!(
+            why.words(),
+            "left.c stays in the program, but no function other files can call is left in it, so \
+             no piece can be made of it"
+        );
+        assert_eq!(
+            why.way_on(&plan, None),
+            "u-main, which moves last, waits until this is settled: move what the program still \
+             needs of it into a C file that has a piece, take it out of the program, and run \
+             `harness scan` and `harness plan`; or give it a function other files call, and do \
+             the same"
+        );
+        let behind = stands_still(&facts("public"), &plan, unit).expect("why");
+        assert_eq!(behind, StandsStill::PlanFirst);
+        assert_eq!(
+            behind.way_on(&plan, Some("t-cli")),
+            "`harness plan --tool t-cli` makes it a piece again"
+        );
+        let by_hand = parse(&text.replace(" # planner: files no longer present in facts", ""));
+        let unit = by_hand.unit("u-left").expect("unit");
+        assert!(!unit.blocked_by_plan);
+        assert_eq!(stands_still(&facts("internal"), &by_hand, unit), None);
+    }
+
+    /// How a unit whose files left the program comes back: never "put its C
+    /// back" when the C is there (zstd's `u-parent-race`, on disk all the
+    /// time, which the project map leaves out of the program's file list).
+    #[test]
+    fn the_way_back_says_what_is_missing() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-way-back-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        crate::test_folders::register(&root);
+        for file in ["src/in.c", "tests/out.c", "tests/more.c"] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(&path, "int x;\n").expect("file");
+        }
+        let ctx = |text: &str| {
+            std::fs::write(root.join("harness.toml"), text).expect("settings");
+            let config = crate::config::TargetConfig::load(&root).expect("config");
+            crate::TargetContext::folder_form(root.clone(), config)
+        };
+        let unit = |files: &str| {
+            let text = format!("schema_version = 1\n[[unit]]\nid = \"u\"\nstatus = \"blocked\"\nfiles = [{files}]\n");
+            let plan = Plan::parse(Path::new("plan.toml"), &text).expect("plan");
+            plan.unit("u").expect("unit").clone()
+        };
+        let back = |ctx: &crate::TargetContext, files: &str| {
+            way_back(ctx, &unit(files), &NoPiece::Left(1))
+        };
+        let folder = ctx("schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n");
+        assert_eq!(
+            back(&folder, "\"src/went.c\""),
+            "to have it back, put its C back, then run `harness scan` and `harness plan`"
+        );
+        assert_eq!(
+            back(&folder, "\"src/in.c\""),
+            "its C is there again: to have it back, run `harness scan` and `harness plan`"
+        );
+        assert_eq!(
+            back(&folder, "\"tests/out.c\""),
+            "tests/out.c is still there, but the program's files are those in src (`source_dir` \
+             in harness.toml), which does not hold it: once it does, run `harness scan` and \
+             `harness plan`"
+        );
+        assert_eq!(
+            back(&folder, "\"migration/cut/big.c/a.c\""),
+            "it was a part the harness cut out of a larger file, and that file is not cut into \
+             this part any more, so there is nothing to put back; it comes back by itself if the \
+             file is cut that way again"
+        );
+        let listed = "schema_version = 2\n[target]\nname = \"t\"\n\
+                      files = [{ path = \"src/in.c\" }]\n[target.configuration]\nname = \"t\"\nfrom = \"stated\"\nflags = []\n";
+        let mut list = ctx(listed);
+        assert_eq!(
+            back(&list, "\"tests/out.c\", \"tests/more.c\""),
+            "tests/out.c and tests/more.c are still there, but the program's file list (`files` \
+             in harness.toml) leaves them out: to have it back, add them there, then run \
+             `harness scan` and `harness plan`"
+        );
+        assert!(back(&list, "\"tests/went.c\"")
+            .starts_with("to have it back, put its C back; the program's file list ("));
+        // A list the project map made: no command puts one file in it.
+        std::fs::create_dir_all(root.join("migration/map")).expect("ledger");
+        std::fs::write(root.join(crate::ledger::PROJECT_MAP_FILE), "{}\n").expect("map");
+        list.tool = Some("t-cli".into());
+        list.ledger = root.join("migration/tools/t-cli");
+        let crate::config::Form::FileList(l) = &mut list.config.target.form else {
+            panic!("a file list");
+        };
+        l.map = Some(crate::config::MapStamp {
+            root_hash: String::new(),
+            inputs_hash: String::new(),
+        });
+        assert_eq!(
+            back(&list, "\"tests/out.c\""),
+            "tests/out.c is still there, but the program's file list (`files` in \
+             migration/tools/t-cli/harness.toml) leaves it out: the project map found that the \
+             program does not need it. Should it need it again, `harness project map` and \
+             `harness project accept t-cli` make that list anew, with it in it; then run \
+             `harness scan --tool t-cli` and `harness plan --tool t-cli`"
+        );
+        let held = NoPiece::Held {
+            gone: 0,
+            by: vec!["u-a".into()],
+        };
+        assert_eq!(
+            way_back(&folder, &unit("\"src/in.c\""), &held),
+            "what is left to do is done there; the work done on it stays in its folder, and it \
+             comes back by itself if its files are one piece again"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// One file of a unit set aside left the project, another is in it and
@@ -1002,15 +1398,15 @@ use u_blocks_rs as _;\n";
         assert_eq!(
             why(&plan("pending"), &["a.c", "c.c"]).as_deref(),
             Some(
-                "one of its files is no longer in the project, and the rest now belongs to other \
-                 pieces: u-a and u-c"
+                "one of its files is no longer among the program's files, and the rest now \
+                 belongs to other pieces: u-a and u-c"
             )
         );
         assert_eq!(
             why(&own, &["a.c"]).as_deref(),
             Some(
-                "2 of its files are no longer in the project, and the rest now belongs to \
-                 another piece: u-a"
+                "2 of its files are no longer among the program's files, and the rest now belongs \
+                 to another piece: u-a"
             )
         );
     }

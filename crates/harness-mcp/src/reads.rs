@@ -206,6 +206,14 @@ fn report(r: &UnitReport) -> Value {
         let why = format!("{why}, {}", harness_core::status::NO_PIECE_WORDS);
         obj.insert("no_piece".into(), json!(why));
     }
+    // It is a piece still C that no command can move: why. With either, what
+    // a person can do. Both can name the project's files, so both are fenced.
+    for (field, words) in [("stands_still", &r.stands_still), ("way_on", &r.way_on)] {
+        if let (Some(words), Some(obj)) = (words, out.as_object_mut()) {
+            let words = untrusted("set-aside note", words, fence::MESSAGE_CAP);
+            obj.insert(field.into(), words);
+        }
+    }
     out
 }
 
@@ -1159,6 +1167,8 @@ mod tests {
             files_cut: Vec::new(),
             holds_main: false,
             no_piece: None,
+            stands_still: None,
+            way_on: None,
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_before_signals: false,
@@ -1208,11 +1218,27 @@ mod tests {
         assert_eq!(report(&r)["made_elsewhere"], json!(true));
         // A unit the plan keeps whose file left the project says so.
         assert!(report(&r).get("no_piece").is_none());
-        r.no_piece = Some("its file is no longer in the project".into());
+        r.no_piece = Some("its file is no longer among the program's files".into());
         assert_eq!(
             report(&r)["no_piece"],
-            json!("its file is no longer in the project, so it is no piece of the program")
+            json!(
+                "its file is no longer among the program's files, so it is no piece of the program"
+            )
         );
+        // Why another stands still, and what a person can do: they name the
+        // project's files, so they are fenced.
+        assert!(report(&r).get("way_on").is_none());
+        r.no_piece = None;
+        r.stands_still = Some("x.c stays in the program".into());
+        r.way_on = Some("take it out of the program".into());
+        for (field, said) in [
+            ("stands_still", "x.c stays in the program"),
+            ("way_on", "take it out of the program"),
+        ] {
+            let v = &report(&r)[field];
+            assert_eq!(v["text"], json!(said), "{v}");
+            assert!(v.get("untrusted").is_some(), "{v}");
+        }
     }
 
     /// `harness_request`'s pages (docs/CHAT-PANE-DESIGN.md §4.4): each fits

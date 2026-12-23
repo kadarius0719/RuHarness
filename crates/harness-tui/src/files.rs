@@ -560,8 +560,14 @@ pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
     let Some(u) = snapshot.units.iter().find(|u| u.unit.id == id) else {
         return "the plan no longer makes it a piece".into();
     };
-    // It is no piece of the program: the core's own words.
-    if let Some(why) = &u.report.no_piece {
+    // It is no piece of the program, or a piece no command can move: the
+    // core's own words.
+    if let Some(why) = u
+        .report
+        .no_piece
+        .as_ref()
+        .or(u.report.stands_still.as_ref())
+    {
         return why.clone();
     }
     let files = &u.unit.files;
@@ -1477,7 +1483,7 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
         _ => test_program,
     };
     let now = match state {
-        UnitState::Blocked => (unit.report.no_piece.clone()).map_or(Now::SetAside, Now::NoPiece),
+        UnitState::Blocked => harness_core::plan_run::set_aside(&unit.report),
         UnitState::Busy(_) => Now::Busy,
         UnitState::Attention(_) | UnitState::Other(_) => Now::NeedsAttention(state.word()),
         UnitState::Failing => Now::Failing,

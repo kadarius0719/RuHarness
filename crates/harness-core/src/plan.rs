@@ -176,6 +176,11 @@ pub struct Unit {
     /// Read with `said_here`.
     #[serde(skip)]
     pub said_before: Vec<(crate::allowed::Permission, crate::allowed::Earlier)>,
+    /// `harness plan` set the unit aside itself (its comment stands beside the
+    /// status), and lifts that by itself. False for one a person set aside.
+    /// Read from that comment when the plan is parsed.
+    #[serde(skip)]
+    pub blocked_by_plan: bool,
     /// Prose test strategy.
     #[serde(default)]
     pub test_strategy: String,
@@ -310,7 +315,7 @@ impl Plan {
 
     /// Parse plan content (version-checked); `path` is for error messages.
     pub fn parse(path: &Path, text: &str) -> Result<Plan, Error> {
-        let plan: Plan = toml::from_str(text).map_err(|e| Error::parse(path, e.to_string()))?;
+        let mut plan: Plan = toml::from_str(text).map_err(|e| Error::parse(path, e.to_string()))?;
         if plan.schema_version > PLAN_SCHEMA_MAX_READ {
             return Err(Error::SchemaTooNew {
                 path: path.into(),
@@ -319,7 +324,27 @@ impl Plan {
             });
         }
         plan.validate_paths()?;
+        plan.mark_blocked_by_plan(text);
         Ok(plan)
+    }
+
+    /// [`Unit::blocked_by_plan`], from the comments of the plan's `text`,
+    /// which is read for them only when one of them is there.
+    fn mark_blocked_by_plan(&mut self, text: &str) {
+        let notes = [PLANNER_BLOCK_NOTE, SET_ASIDE_NOTE];
+        if !notes.iter().any(|note| text.contains(note)) {
+            return;
+        }
+        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+            return;
+        };
+        let Some(units) = doc.get("unit").and_then(|u| u.as_array_of_tables()) else {
+            return;
+        };
+        // The same tables, in the same order.
+        for (unit, table) in self.units.iter_mut().zip(units.iter()) {
+            unit.blocked_by_plan = notes.iter().any(|note| blocked_with(table, note));
+        }
     }
 
     /// plan.toml is target-owned, hostile input (docs/SCHEMAS.md M3 trust
@@ -1150,6 +1175,16 @@ const PLANNER_BLOCK_NOTE: &str = "planner: files no longer present in facts";
 /// units now: the call circle that made them one is gone.
 const SET_ASIDE_NOTE: &str = "planner: its files are other pieces now";
 
+/// The change line's words for a unit set aside with [`PLANNER_BLOCK_NOTE`].
+const SET_ASIDE: &str = "set aside (blocked)";
+
+/// The change line of a unit [`reconcile_to_string`] set aside because the
+/// planner makes no piece of its files, without the reason: `harness plan`
+/// puts the reason after it.
+pub fn set_aside_line(id: &str) -> String {
+    format!("unit {id}: {SET_ASIDE}")
+}
+
 /// Whether a unit is `blocked` with `note` in the comment beside it.
 fn blocked_with(t: &toml_edit::Table, note: &str) -> bool {
     t.get("status").is_some_and(|v| {
@@ -1180,7 +1215,7 @@ fn set_aside_words(files: &[String], computed: &[ComputedUnit]) -> Option<String
     let why = if holders.iter().any(|cu| cu.cut_from.is_some()) {
         format!("Its C was too large for one question and is cut into parts, now in {ids}")
     } else if !files.iter().all(held) {
-        format!("Some of its files are no longer in the facts; the others are now in {ids}")
+        format!("Some of its files are no longer among the program's files; the others are now in {ids}")
     } else if holders.len() == 1 {
         format!("Its files are now part of {ids}")
     } else if holders.iter().all(|cu| cu.files.len() == 1) {
@@ -1372,7 +1407,9 @@ pub fn reconcile_to_string(
                     Some(words) => (SET_ASIDE_NOTE, words),
                     None => (
                         PLANNER_BLOCK_NOTE,
-                        "blocked (files no longer in facts)".to_string(),
+                        // Why, and what helps, is said by whoever has the
+                        // facts and the tree ([`set_aside_line`]).
+                        SET_ASIDE.to_string(),
                     ),
                 };
                 t["status"] = toml_edit::value("blocked");

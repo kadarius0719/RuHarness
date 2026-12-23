@@ -98,9 +98,16 @@ impl App {
             ));
         }
         if let Some(id) = first(&|s| matches!(s, UnitState::Blocked)) {
-            return Some(format!(
-                "{id} is set aside, so the program cannot be finished in this version."
-            ));
+            // Why, and what a person can do, when that is known: the card of
+            // the piece says it whole.
+            return Some(match self.snapshot.unit(&id) {
+                Some(u) if u.report.stands_still.is_some() => format!(
+                    "{id} is set aside and holds the program back; its card says what to do."
+                ),
+                _ => {
+                    format!("{id} is set aside, so the program cannot be finished in this version.")
+                }
+            });
         }
         if let Some(id) = first(&|s| matches!(s, UnitState::NoTestPossible)) {
             return Some(format!(

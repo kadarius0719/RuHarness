@@ -4922,6 +4922,7 @@ mod read_sources_tests {
             allowed: Vec::new(),
             said_here: Vec::new(),
             said_before: Vec::new(),
+            blocked_by_plan: false,
             test_strategy: String::new(),
             done_criteria: String::new(),
             oracle: None,

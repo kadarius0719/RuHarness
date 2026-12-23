@@ -3030,13 +3030,14 @@ mod tests {
                 .map(|n| n.words())
                 .as_deref(),
             Some(
-                "one of its files is no longer in the project, and the rest now belongs to \
+                "one of its files is no longer among the program's files, and the rest now belongs to \
                  another piece: u-a"
             )
         );
         assert!(
             said.contains(
-                &"unit u-a-b: set aside (blocked). Some of its files are no longer in the facts; \
+                &"unit u-a-b: set aside (blocked). Some of its files are no longer among the \
+                 program's files; \
                   the others are now in u-a. The work done on it as one piece stays in its folder \
                   and no longer counts"
                     .to_string()

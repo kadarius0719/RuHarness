@@ -539,7 +539,7 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
     assert_eq!(still_c(&app, m), still_c(&base, main_at(&base)));
 
     // Named, with why: the hint, the card, the start screen's list.
-    let why = "its file is no longer in the project";
+    let why = "its file is no longer among the program's files";
     let said = crate::explain::explain(&app, &Selection::Unit(GONE.into()));
     assert_eq!(
         said.hint,
@@ -551,6 +551,12 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
         said.card
     );
     assert_eq!(said.card[1], format!("Now: it is set aside — {why}."));
+    assert_eq!(
+        said.card[2],
+        "What to know: to have it back, put its C back; the program's files are those in \
+         src/zopfli (`source_dir` in harness.toml), which does not hold it: once it does, run \
+         `harness scan` and `harness plan`."
+    );
     let listed = app.start_pieces_card();
     assert!(
         listed.contains(&format!(
@@ -610,6 +616,32 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
         ))
     );
     assert_eq!(app.snapshot.piece_count(), pieces + 1);
+    // And no command can move it: its card says what a person can do.
+    let u = &mut app.snapshot.units[gone];
+    u.report.stands_still = Some("gone.c stays in the program, but …".into());
+    u.report.way_on = Some("move what the program still needs of it".into());
+    assert_eq!(
+        app.program_missing(),
+        Some(format!(
+            "{GONE} is set aside and holds the program back; its card says what to do."
+        ))
+    );
+    let said = crate::explain::explain(&app, &Selection::Unit(GONE.into()));
+    assert_eq!(
+        said.card[1..3],
+        [
+            "Now: it is set aside — gone.c stays in the program, but ….".to_string(),
+            "What to know: move what the program still needs of it.".to_string(),
+        ]
+    );
+    let listed = app.start_pieces_card();
+    assert!(
+        listed.contains(&format!(
+            "{GONE} — left as it is: set aside: gone.c stays in the program, but …; move what \
+             the program still needs of it"
+        )),
+        "{listed:#?}"
+    );
 }
 
 /// The finished line itself, with and without the real-inputs words, and

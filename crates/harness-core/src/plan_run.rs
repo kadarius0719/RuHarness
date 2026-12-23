@@ -161,8 +161,10 @@ impl KeptTry {
 pub enum Now {
     /// In Rust and accepted (a re-check may be due: that is not the run's).
     InRust,
-    /// The plan set it aside (`status = "blocked"`).
-    SetAside,
+    /// The plan set it aside (`status = "blocked"`): why no command can move
+    /// it, and what to do, where that is known
+    /// ([`crate::program::stands_still`]).
+    SetAside(Option<String>),
     /// The plan keeps it, set aside, and it is no piece of the program: why
     /// ([`crate::program::no_piece`]).
     NoPiece(String),
@@ -238,8 +240,8 @@ pub struct Taken {
 pub enum Why {
     /// No test program can check it.
     StaysC,
-    /// The plan set it aside.
-    SetAside,
+    /// The plan set it aside, as [`Now::SetAside`].
+    SetAside(Option<String>),
     /// It is no piece of the program any more ([`Now::NoPiece`]).
     NoPiece(String),
     /// Another harness command is working on it.
@@ -280,7 +282,8 @@ impl Why {
         let cmd = |c: &str| crate::runtime_view::command_line(c, tool);
         match self {
             Why::StaysC => "stays C: no test program can check it".into(),
-            Why::SetAside => "set aside: the plan marks it blocked".into(),
+            Why::SetAside(None) => "set aside: the plan marks it blocked".into(),
+            Why::SetAside(Some(why)) => format!("set aside: {why}"),
             Why::NoPiece(why) => format!("set aside: {why}, {}", status::NO_PIECE_WORDS),
             Why::Busy => "another harness command is working on it".into(),
             // The sentence names the piece first; said after its id, it
@@ -471,7 +474,7 @@ enum Decision {
 fn decide(p: &Piece, asks: Option<&Asks>) -> Decision {
     match &p.now {
         Now::InRust => return Decision::InRust,
-        Now::SetAside => return Decision::Leave(Why::SetAside),
+        Now::SetAside(why) => return Decision::Leave(Why::SetAside(why.clone())),
         Now::NoPiece(why) => return Decision::Leave(Why::NoPiece(why.clone())),
         Now::Busy => return Decision::Leave(Why::Busy),
         Now::NeedsAttention(why) => return Decision::Leave(Why::NeedsAttention(why.clone())),
@@ -592,6 +595,15 @@ fn piece_now(
     })
 }
 
+/// What a unit the plan set aside is, from its report.
+pub fn set_aside(r: &status::UnitReport) -> Now {
+    match (&r.no_piece, &r.stands_still, &r.way_on) {
+        (Some(why), _, _) => Now::NoPiece(why.clone()),
+        (None, Some(why), Some(way)) => Now::SetAside(Some(format!("{why}; {way}"))),
+        _ => Now::SetAside(None),
+    }
+}
+
 /// What `unit` is now: the cockpit's states (its `unit_state`), read from
 /// the same records, folded into the rule's.
 fn now_of(
@@ -607,7 +619,7 @@ fn now_of(
     let id = &unit.id;
     let st = r.status.as_str();
     if st == "blocked" {
-        return Ok((r.no_piece.clone()).map_or(Now::SetAside, Now::NoPiece));
+        return Ok(set_aside(r));
     }
     if r.write_in_flight.is_some() {
         return Ok(Now::Busy);
@@ -917,7 +929,7 @@ mod tests {
     /// set aside for another reason is left out.
     #[test]
     fn a_unit_that_is_no_piece_any_more_is_named_apart() {
-        let why = "its file is no longer in the project";
+        let why = "its file is no longer among the program's files";
         let mut main_gone = start(Now::NoPiece(why.into()), &["u-a"], None);
         main_gone.id = "u-old_main".into();
         let pieces = vec![
@@ -933,7 +945,8 @@ mod tests {
         let named: Vec<String> = (plan.no_pieces.iter())
             .map(|l| format!("{}: {}", l.id, l.why.words(&l.id, None)))
             .collect();
-        let said = "set aside: its file is no longer in the project, so it is no piece of the \
+        let said =
+            "set aside: its file is no longer among the program's files, so it is no piece of the \
                     program";
         assert_eq!(
             named,
@@ -949,7 +962,7 @@ mod tests {
         cannot.cannot_move = Some("u-net stays in C for now: its C uses the network".into());
         let pieces = vec![
             piece("u-stays", Now::StaysC),
-            piece("u-aside", Now::SetAside),
+            piece("u-aside", Now::SetAside(None)),
             cannot,
             piece("u-red", Now::Failing),
             piece("u-green", Now::GreenWaits("a-1b2c".into())),
@@ -963,7 +976,7 @@ mod tests {
             left(&plan),
             [
                 ("u-stays", &Why::StaysC),
-                ("u-aside", &Why::SetAside),
+                ("u-aside", &Why::SetAside(None)),
                 (
                     "u-net",
                     &Why::CannotMove("u-net stays in C for now: its C uses the network".into())
