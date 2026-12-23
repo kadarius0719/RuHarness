@@ -229,6 +229,15 @@ fn the_demo_shows_a_no_then_a_yes_and_ends_with_the_program_in_rust() {
     let rust = root.join("harness-demo-rust");
     assert!(rust.join("Cargo.toml").is_file());
     assert!(rust.join(".ruharness-export").is_file());
+    // The first README a new person sees does not say a model was called.
+    let readme = std::fs::read_to_string(rust.join("README.md")).unwrap();
+    assert!(
+        readme.contains(
+            "- `written-beforehand`: 4. What it gave was written beforehand for the \
+             demonstration: no model was asked.\n"
+        ) && !readme.contains("The tool called"),
+        "{readme}"
+    );
 
     // No other command reaches the demo's provider by name.
     let migrate = harness(

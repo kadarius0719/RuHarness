@@ -677,6 +677,39 @@ them: the tool did not call the model.
     );
 }
 
+/// Of an answer the tool did not ask a model for, the README does not say
+/// that it did: neither of one written beforehand, nor of one kept from an
+/// earlier run, nor of one whose record names a kind this tool does not know.
+#[test]
+fn the_readme_says_the_tool_called_a_model_only_when_it_did() {
+    let tmp = TempDir::new("export-asked");
+    let outside = TempDir::new("export-asked-out");
+    let target = accepted(tmp.path(), &two::main_ffi_rs(), false);
+    let ledger = Ledger::of(&target);
+    let plan = harness_core::Plan::load(&ledger.plan_path()).expect("plan");
+    for (unit, kind, model) in [
+        ("u-main", "demo", "written-beforehand"),
+        ("u-callee", "replay", "model-one"),
+        ("u-caller", "someday", "model-two"),
+    ] {
+        accepted_try(&ledger, plan.unit(unit).expect("unit"), "a1", kind, model);
+    }
+    written(run(&target, &outside.path().join("out"), Some("two")));
+    let readme = std::fs::read_to_string(outside.path().join("out/README.md")).expect("the README");
+    let who = &readme[readme.find("**Who wrote the Rust.**").expect("there")..];
+    let who = &who[..who.find("\n\n## ").expect("its end")];
+    assert_eq!(
+        who,
+        "**Who wrote the Rust.** As the accepted answers are recorded, of the 3 pieces (the \
+         program's start is one):\n\n\
+         - `written-beforehand`: 1. What it gave was written beforehand for the demonstration: no \
+         model was asked.\n\
+         - `model-one`: 1. An answer kept from an earlier run was used again: how it was first \
+         asked is not recorded.\n\
+         - `model-two`: 1. How it was asked is not recorded."
+    );
+}
+
 /// `harness_core::program::crate_digest_of` of `unit`'s accepted crate
 /// `name`: the digest the record holds.
 fn digest_of(root: &Path, unit: &str, name: &str) -> String {

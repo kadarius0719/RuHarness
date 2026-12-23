@@ -9,6 +9,7 @@
 //! claim is made. Pure words: harness-oracle reads the records and fills
 //! [`Reach`].
 
+use crate::attempts::Asked;
 use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
 use crate::inputs_check::{skipped_words, thousands, Report, Shape};
 use crate::runtime_view::shell_quote;
@@ -201,8 +202,8 @@ pub enum Writer {
     Model {
         /// Its name.
         name: String,
-        /// Its answer was handed over as files: the tool did not call it.
-        handed_over: bool,
+        /// How it was asked.
+        asked: Asked,
     },
     /// A person wrote or changed it.
     ByHand,
@@ -751,15 +752,12 @@ fn speed(speed: &Speed) -> Option<String> {
 /// Who wrote the Rust.
 fn writers(all: &[(String, Writer)]) -> Option<String> {
     let total = all.len();
-    let mut models: Vec<(&str, bool, usize)> = Vec::new();
+    let mut models: Vec<(&str, Asked, usize)> = Vec::new();
     for (_, w) in all {
-        if let Writer::Model { name, handed_over } = w {
-            match models
-                .iter_mut()
-                .find(|(n, h, _)| n == name && h == handed_over)
-            {
+        if let Writer::Model { name, asked } = w {
+            match models.iter_mut().find(|(n, a, _)| n == name && a == asked) {
                 Some((_, _, n)) => *n += 1,
-                None => models.push((name, *handed_over, 1)),
+                None => models.push((name, *asked, 1)),
             }
         }
     }
@@ -768,16 +766,26 @@ fn writers(all: &[(String, Writer)]) -> Option<String> {
          start is one):\n",
         count(total as u64, "piece", "pieces")
     );
-    for (name, handed_over, n) in &models {
+    for (name, asked, n) in &models {
         text.push_str(&format!(
             "\n- {}: {}. {}",
             code(name),
             thousands(*n as u64),
-            if *handed_over {
-                "Its answers were handed to the tool as files, so the name is the one given \
-                 with them: the tool did not call the model."
-            } else {
-                "The tool called it."
+            match asked {
+                Asked::Called => "The tool called it.",
+                Asked::HandedOver => {
+                    "Its answers were handed to the tool as files, so the name is the one given \
+                     with them: the tool did not call the model."
+                }
+                Asked::WrittenBeforehand => {
+                    "What it gave was written beforehand for the demonstration: no model was \
+                     asked."
+                }
+                Asked::Replayed => {
+                    "An answer kept from an earlier run was used again: how it was first asked is \
+                     not recorded."
+                }
+                Asked::NotRecorded => "How it was asked is not recorded.",
             }
         ));
     }
@@ -923,7 +931,7 @@ pub(crate) mod fixture {
     pub(crate) fn reach() -> Reach {
         let model = || Writer::Model {
             name: "claude-opus-5-5".into(),
-            handed_over: true,
+            asked: Asked::HandedOver,
         };
         Reach {
             flags: vec!["-c".into()],
@@ -1307,7 +1315,7 @@ mod tests {
         );
         r.writers[1].1 = Writer::Model {
             name: "another-model".into(),
-            handed_over: false,
+            asked: Asked::Called,
         };
         r.writers[2].1 = Writer::NotRecorded;
         says(

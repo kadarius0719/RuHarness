@@ -370,7 +370,7 @@ fn writer(ledger: &Ledger, unit: &Unit) -> Writer {
         }
         Some(r) => Writer::Model {
             name: r.model.clone(),
-            handed_over: r.provider_kind == attempts::EXTERNAL_KIND,
+            asked: attempts::Asked::of(&r.provider_kind),
         },
     }
 }

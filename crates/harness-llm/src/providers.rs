@@ -49,7 +49,7 @@ const BUILTIN_PROFILES: [&str; 3] = ["external", "replay", "anthropic"];
 /// command resolves it by name ([`resolve`] refuses it, whatever a
 /// `harness.toml` or a `--provider` says), and no profiles file may define
 /// a table of that name.
-pub const DEMO_PROFILE: &str = "demo";
+pub const DEMO_PROFILE: &str = harness_core::attempts::DEMO_KIND;
 
 /// The model name the demo's records carry: what answered is no model.
 pub const DEMO_MODEL: &str = "written-beforehand";
@@ -979,6 +979,40 @@ max_tokens_field = "max_tokens"
             resolve_in("later", &path, &[]).unwrap().kind,
             "openai-compat"
         );
+    }
+
+    /// Every kind a record can hold says how its answer was asked for, and
+    /// only the two the harness calls say that it called: a new kind or a new
+    /// built-in fails here until somebody decides.
+    #[test]
+    fn only_the_kinds_the_harness_calls_are_said_to_be_called() {
+        use harness_core::attempts::{Asked, HUMAN_KIND};
+        let decided = [
+            ("anthropic", Asked::Called),
+            ("openai-compat", Asked::Called),
+            ("external", Asked::HandedOver),
+            ("replay", Asked::Replayed),
+            (DEMO_PROFILE, Asked::WrittenBeforehand),
+            // A person's own edit: nobody was asked.
+            (HUMAN_KIND, Asked::NotRecorded),
+        ];
+        let known: std::collections::BTreeSet<&str> = SCHEMA_KINDS
+            .into_iter()
+            .chain(BUILTIN_PROFILES)
+            .chain(RESERVED_PROFILES)
+            .chain([HUMAN_KIND])
+            .collect();
+        assert_eq!(
+            known,
+            decided.iter().map(|(kind, _)| *kind).collect(),
+            "a kind that is not decided here"
+        );
+        for (kind, asked) in decided {
+            assert_eq!(Asked::of(kind), asked, "{kind}");
+        }
+        for kind in ["", "k", "gemini", "Anthropic", "openai"] {
+            assert_eq!(Asked::of(kind), Asked::NotRecorded, "{kind}");
+        }
     }
 
     #[test]

@@ -41,6 +41,45 @@ pub const DRIVER_STAGE: &str = "driver";
 /// `harness override` (docs/TUI-DESIGN.md §5.2): judged like any other,
 /// never counted as the pipeline's (see [`provenance`]).
 pub const HUMAN_KIND: &str = "human";
+/// `provider_kind` (and profile name) of an answer kept from an earlier run
+/// and used again.
+pub const REPLAY_KIND: &str = "replay";
+/// `provider_kind` (and profile name) of `harness demo`'s answerer: its
+/// replies were written before the demo ran, and no model is asked.
+pub const DEMO_KIND: &str = "demo";
+
+/// How the answer of a try was asked for, as far as its record tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// The harness called the model itself.
+    Called,
+    /// Handed over as files ([`EXTERNAL_KIND`]): who answered is what was
+    /// said beside them.
+    HandedOver,
+    /// Written beforehand for the demonstration ([`DEMO_KIND`]).
+    WrittenBeforehand,
+    /// An answer kept from an earlier run, used again ([`REPLAY_KIND`]).
+    Replayed,
+    /// The record does not tell.
+    NotRecorded,
+}
+
+impl Asked {
+    /// What a record's `provider_kind` tells: the one place this is decided.
+    /// Only the kinds the harness is known to call are [`Asked::Called`]; a
+    /// kind not named here says nothing, so a new one is never taken for a
+    /// call (a test of harness-llm walks every kind there is).
+    pub fn of(provider_kind: &str) -> Asked {
+        match provider_kind {
+            "anthropic" | "openai-compat" => Asked::Called,
+            EXTERNAL_KIND => Asked::HandedOver,
+            DEMO_KIND => Asked::WrittenBeforehand,
+            REPLAY_KIND => Asked::Replayed,
+            _ => Asked::NotRecorded,
+        }
+    }
+}
+
 /// `Turn.kind` of the first turn of a steer attempt (docs/TUI-DESIGN.md §5.1).
 pub const STEER_KIND: &str = "steer";
 /// `attempts/<id>/edit/`: where a human attempt the judge wrote no
