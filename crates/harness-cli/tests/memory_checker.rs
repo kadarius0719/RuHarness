@@ -1016,8 +1016,8 @@ fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
         &r.said,
         &[
             "run: stopped after the Rust of 3 pieces in a row could not be judged",
-            "with the C itself did not end in time or could not be started, so this machine is \
-             too busy",
+            "with the C itself did not end in time or could not be started while the Rust of \
+             u-one, u-three and u-two was judged, so this machine is too busy",
             "`timeout_secs` under `[oracle]` in harness.toml",
             "the Rust of u-area was linked here: if it passes, that Rust is the suspect",
         ],
