@@ -136,6 +136,17 @@ pub(crate) fn cmd_export(
                     }
                 ));
             }
+            if done.writers_said > 0 {
+                out(format!(
+                    "export: the README also quotes what the writers of {} said they had to \
+                     guess: their own words, which no check looked at",
+                    if done.writers_said == 1 {
+                        "1 piece".to_string()
+                    } else {
+                        format!("{} pieces", done.writers_said)
+                    }
+                ));
+            }
             out(format!(
                 "export: wrote {dir}: {} as a Rust program, {} piece{} and its start. Build it \
                  there with: cargo build --release",

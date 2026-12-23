@@ -245,6 +245,24 @@ pub fn of_try_beside_its_test(
     said
 }
 
+/// How many notes there are, for one line of a screen that shows them
+/// elsewhere: `its writers left 2 notes of their own`; `None` without any.
+pub fn short_words(said: &[Said]) -> Option<String> {
+    let who = match (
+        said.iter().any(|s| s.of == Written::Rust),
+        said.iter().any(|s| s.of == Written::TestProgram),
+    ) {
+        (true, true) => "the writers of its Rust and its test program",
+        (true, false) => "the writer of its Rust",
+        (false, true) => "the writer of its test program",
+        (false, false) => return None,
+    };
+    Some(match said.len() {
+        1 => format!("{who} left a note"),
+        n => format!("{who} left {n} notes"),
+    })
+}
+
 /// The notes as they are shown, one line each ([`Said::line`]), then
 /// [`CLOSING`]; nothing without notes.
 pub fn lines(said: &[Said]) -> Vec<String> {

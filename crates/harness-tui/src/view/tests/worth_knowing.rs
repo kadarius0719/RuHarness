@@ -401,6 +401,53 @@ fn the_finished_programs_card_counts_them() {
     );
 }
 
+/// What the writers said is quoted on the piece's card, counted on its View
+/// in one line, and named on the finished program's; it is never counted
+/// among what is worth knowing, and offers no revision.
+#[test]
+fn what_the_writers_said_is_quoted_on_the_card() {
+    use harness_core::writer_notes::{Said, Written, CLOSING};
+    let said = |of, words: &str| Said {
+        of,
+        earlier: false,
+        words: words.into(),
+    };
+    let mut app = with_notes("wk-writers", Vec::new());
+    let at = (app.snapshot.units.iter())
+        .position(|u| u.unit.id == PIECE)
+        .unwrap();
+    assert!(!view_at_80(&mut app).contains("Worth knowing"));
+    app.snapshot.units[at].writers_said = vec![
+        said(Written::Rust, "guessed the version it prints"),
+        said(Written::TestProgram, "never calls close_all"),
+    ];
+    let screen = view_at_80(&mut app);
+    show("View, two writers' notes", &screen);
+    assert!(
+        view_words(&screen).contains(
+            "Worth knowing: the writers of its Rust and its test program left 2 notes (press i \
+             to read) Tries:"
+        ),
+        "{screen}"
+    );
+    let card = card_at_80(&mut app);
+    show("card (i), two writers' notes", &card);
+    let all = popup_words(&card);
+    assert!(
+        all.contains(&format!(
+            "The writer of this Rust said: guessed the version it prints The writer of its test \
+             program said: never calls close_all {CLOSING}"
+        )),
+        "{all}"
+    );
+    let ids = [PIECE.to_string()];
+    assert_eq!(
+        crate::rust_program::writers_said_words(&ids).as_deref(),
+        Some("1 piece has notes of its writer: u001-katajainen — select it to read them.")
+    );
+    assert_eq!(crate::rust_program::writers_said_words(&[]), None);
+}
+
 /// The card's inner rows on `screen` (between its side borders, from its
 /// title row to its bottom border), each trimmed at its end.
 fn card_rows(screen: &str) -> Vec<String> {

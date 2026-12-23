@@ -309,6 +309,9 @@ pub struct CardContext {
     /// The pieces whose Rust in use has something worth knowing
     /// ([`harness_core::worth_knowing`]), in the plan's order.
     pub worth_knowing: Vec<String>,
+    /// The pieces whose writers left notes
+    /// ([`harness_core::writer_notes`]), in the plan's order.
+    pub writers_said: Vec<String>,
 }
 
 /// A card line.
@@ -327,6 +330,25 @@ pub const SHOWN_WORTH_KNOWING: usize = 3;
 /// select one to see what.` (three named at most, then `and N more`);
 /// `None` when none has.
 pub fn worth_knowing_words(units: &[String]) -> Option<String> {
+    let named = named(units)?;
+    Some(match units.len() {
+        1 => format!("1 piece has something worth knowing: {named} — select it to see what."),
+        n => format!("{n} pieces have something worth knowing: {named} — select one to see what."),
+    })
+}
+
+/// The same for the pieces whose writers left notes on what they had to
+/// guess: never counted among those that have something worth knowing.
+pub fn writers_said_words(units: &[String]) -> Option<String> {
+    let named = named(units)?;
+    Some(match units.len() {
+        1 => format!("1 piece has notes of its writer: {named} — select it to read them."),
+        n => format!("{n} pieces have notes of their writers: {named} — select one to read them."),
+    })
+}
+
+/// `units` in words, three named at most; `None` without any.
+fn named(units: &[String]) -> Option<String> {
     let n = units.len();
     let shown: Vec<&str> = units
         .iter()
@@ -334,18 +356,13 @@ pub fn worth_knowing_words(units: &[String]) -> Option<String> {
         .map(String::as_str)
         .collect();
     let more = n.saturating_sub(SHOWN_WORTH_KNOWING);
-    let named = match shown.split_last() {
+    Some(match shown.split_last() {
         None => return None,
         Some((last, rest)) if more > 0 => {
             format!("{}, {last} and {more} more", rest.join(", "))
         }
         Some((last, [])) => (*last).to_string(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    };
-    Some(if n == 1 {
-        format!("1 piece has something worth knowing: {named} — select it to see what.")
-    } else {
-        format!("{n} pieces have something worth knowing: {named} — select one to see what.")
     })
 }
 
@@ -354,7 +371,11 @@ pub fn worth_knowing_words(units: &[String]) -> Option<String> {
 pub fn card(row: Row, cx: &CardContext) -> Vec<CardLine> {
     let mut out = card_by_state(row, cx);
     if row != Row::NotYet {
-        if let Some(words) = worth_knowing_words(&cx.worth_knowing) {
+        let known = worth_knowing_words(&cx.worth_knowing);
+        for words in known
+            .into_iter()
+            .chain(writers_said_words(&cx.writers_said))
+        {
             out.push(line(words, Tone::Plain));
         }
     }

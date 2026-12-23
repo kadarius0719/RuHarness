@@ -1801,6 +1801,10 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     if let Some(line) = worth_knowing_line(unit) {
         lines.extend(wrapped(&line, width, Style::default()));
     }
+    if let Some(words) = harness_core::writer_notes::short_words(&unit.writers_said) {
+        let line = format!("Worth knowing: {words} (press i to read)");
+        lines.extend(wrapped(&line, width, Style::default()));
+    }
     if let Some((first, second)) = app.speed.unit_header(&unit.unit.id) {
         lines.extend(speed_header_rows(first, second, width));
     }

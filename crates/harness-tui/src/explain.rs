@@ -1249,6 +1249,7 @@ fn unit(app: &App, id: &str) -> Explained {
             if let Some(line) = worth_knowing_card_line(u) {
                 card.push(line);
             }
+            card.extend(harness_core::writer_notes::lines(&u.writers_said));
         }
         None if !u.attempts.is_empty() => card.push(format!(
             "Its tries: {}; none is its Rust yet.",
@@ -1595,6 +1596,7 @@ fn crate_row(app: &App, id: &str) -> Explained {
     if let Some(line) = worth_knowing_card_line(u) {
         card.push(line);
     }
+    card.extend(harness_core::writer_notes::lines(&u.writers_said));
     if let Some(s) = state_of(app, id) {
         if needs_override(s) {
             card.push(OVERRIDE_WORDS.into());

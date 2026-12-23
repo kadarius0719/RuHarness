@@ -279,6 +279,10 @@ pub struct UnitView {
     /// project is read, for a piece accepted in Rust (verified or merged,
     /// its crate present); empty for every other piece. Never stored.
     pub worth_knowing: Vec<harness_core::worth_knowing::Note>,
+    /// What the writers of its Rust and its test program in use said of
+    /// them ([`harness_core::writer_notes`]), for the same pieces: their own
+    /// words, safe to show.
+    pub writers_said: Vec<harness_core::writer_notes::Said>,
     /// It has the memory grant as the revision rules read it
     /// ([`harness_core::worth_knowing::memory_granted`]: its C calls C's
     /// allocator, and it does not hold `main`): a revision of the memory
@@ -1209,6 +1213,17 @@ fn unit_view(
     // superseded.jsonl is not: `bench check` reports it.
     let driver_attempts = attempts::load_unit_driver_attempts(ledger, &unit.id).unwrap_or_default();
     let records: Vec<AttemptRecord> = views.iter().map(|a| a.record.clone()).collect();
+    let accepted = matches!(
+        unit.status,
+        harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
+    );
+    let writers_said = match accepted {
+        true => harness_core::writer_notes::of_what_is_in_use(
+            (&records, crate_digest.as_deref()),
+            (&driver_attempts, Some(&driver)),
+        ),
+        false => Vec::new(),
+    };
     let today = (unit_source.as_str(), driver.as_str());
     let waiting = harness_core::waiting::waiting_of(ledger, &records, &driver_attempts, today);
     let no_test_by_hand_off = report.no_test_possible
@@ -1276,14 +1291,10 @@ fn unit_view(
             && harness_core::grants::held_whatever_is_allowed(facts, unit).is_none(),
         in_use,
         tables: crate_dir.as_deref().and_then(tables_in),
+        writers_said,
         worth_knowing: crate_dir
             .as_deref()
-            .filter(|_| {
-                matches!(
-                    unit.status,
-                    harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
-                )
-            })
+            .filter(|_| accepted)
             .map(|dir| {
                 use harness_core::worth_knowing::{notes_in_crate, with_signals_seen, SignalsSeen};
                 let verdict = Verdict::load(&ledger.verdict_latest_path(&unit.id)).ok();

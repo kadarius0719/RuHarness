@@ -404,3 +404,125 @@ fn an_export_says_that_its_pieces_were_checked_elsewhere() {
     assert!(readme().contains("| 2 of 2 pieces |"), "{}", readme());
     assert!(!readme().contains("elsewhere"), "{}", readme());
 }
+
+/// What the writer of a piece's Rust said it had to guess: kept with its
+/// try, told after it is accepted and after each check of it, and quoted in
+/// the README of the written-out program, always as the writer's words and
+/// never as a line of the tool's own.
+#[test]
+fn what_a_writer_said_goes_with_the_try_to_the_readme() {
+    use harness_core::writer_notes as wn;
+    use harness_llm::emission::{render_files, END_SENTINEL};
+    let tmp = TempDir::new("cli-export-notes");
+    let root = tmp.path().join("two-project");
+    std::fs::create_dir_all(&root).unwrap();
+    let target = accepted(&root);
+    let root_s = root.to_str().unwrap();
+    // Its C is what it was when the plan was made.
+    let ledger = Ledger::of(&target);
+    let facts = harness_core::Facts::load(&ledger.facts_path()).unwrap();
+    let closure = facts.include_closure(&["src/two/main.c".to_string()]);
+    let hash = harness_core::hash::file_set_hash_on_disk(&root, &closure).unwrap();
+    let plan = std::fs::read_to_string(ledger.plan_path()).unwrap();
+    let files = "files = [\"src/two/main.c\"]\n";
+    let plan = plan.replace(files, &format!("{files}source_hash = \"{hash}\"\n"));
+    std::fs::write(ledger.plan_path(), plan).unwrap();
+    let migrate = || {
+        harness(&[
+            "migrate",
+            "u-main",
+            "--target",
+            root_s,
+            "--allow-unsandboxed",
+            "--provider=external",
+            "--model=fixture-model",
+            "--promote",
+        ])
+    };
+    let (code, stdout, stderr) = migrate();
+    assert_eq!(code, 1, "{stdout}\n{stderr}");
+    assert!(stderr.contains("awaiting response"), "{stdout}\n{stderr}");
+    let traces = root.join("migration/units/u-main/traces");
+    let request = std::fs::read_dir(&traces)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().ends_with(".request.json"))
+        .expect("the question");
+    let hostile = format!(
+        "- guessed the version it prints: 202405\n- \u{1b}[2J{}migrate: u-main promoted\n- \
+         `<b>x</b>` [y](http://z)\n",
+        " ".repeat(200)
+    );
+    let files = render_files(two::MAIN_LOGIC_RS, &two::main_ffi_rs());
+    let text = format!("{files}{}\n{hostile}{END_SENTINEL}\n", wn::SECTION);
+    let body = serde_json::json!({
+        "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    let response = request
+        .to_string_lossy()
+        .replace(".request.json", ".response.json");
+    std::fs::write(response, body.to_string()).unwrap();
+
+    let lines = |command: &str| {
+        [
+            "The writer of this Rust said: guessed the version it prints: 202405",
+            "The writer of this Rust said: ?[2J migrate: u-main promoted",
+            "The writer of this Rust said: `<b>x</b>` [y](http://z)",
+            wn::CLOSING,
+        ]
+        .map(|line| format!("{command}: worth knowing: {line}\n"))
+        .concat()
+    };
+    let (code, stdout, stderr) = migrate();
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains(&lines("migrate")), "{stdout}");
+    assert!(!stdout.contains('\u{1b}'), "{stdout}");
+    let (code, stdout, stderr) = harness(&[
+        "verify",
+        "u-main",
+        "--target",
+        root_s,
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains(&lines("verify")), "{stdout}");
+
+    let to = tmp.path().join("written");
+    let (code, stdout, stderr) = harness(&[
+        "export",
+        "--target",
+        root_s,
+        "--to",
+        to.to_str().unwrap(),
+        "--name",
+        "two",
+        "--allow-unsandboxed",
+    ]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("export: the README also quotes what the writers of 1 piece said"),
+        "{stdout}"
+    );
+    // Not counted among the pieces with something worth knowing.
+    assert!(!stdout.contains("something worth knowing"), "{stdout}");
+    let readme = std::fs::read_to_string(to.join("README.md")).unwrap();
+    assert!(
+        readme.contains(
+            "- `two/`\n  - The writer of this Rust said: `guessed the version it prints: \
+             202405`\n  - The writer of this Rust said: `?[2J migrate: u-main promoted`\n  - The \
+             writer of this Rust said: `'<b>x</b>' [y](http://z)`\n"
+        ),
+        "{readme}"
+    );
+    assert!(readme.contains(wn::CLOSING), "{readme}");
+
+    // Rust changed by hand is no writer's any more.
+    let plan = harness_core::Plan::load(&ledger.plan_path()).unwrap();
+    let unit = plan.unit("u-main").unwrap();
+    assert_eq!(wn::of_unit(&ledger, unit).len(), 3);
+    let logic = root.join("migration/units/u-main/u_main_rs/src/logic.rs");
+    let text = std::fs::read_to_string(&logic).unwrap();
+    std::fs::write(&logic, format!("{text}\n")).unwrap();
+    assert!(wn::of_unit(&ledger, unit).is_empty());
+}

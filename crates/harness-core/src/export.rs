@@ -430,6 +430,9 @@ pub struct ReadmeFacts {
     /// The crates whose Rust has something worth knowing, in the README's
     /// order (the start first, then the pieces); none for the others.
     pub worth_knowing: Vec<ReadmeNotes>,
+    /// What the writers of a piece's Rust and test program said of them, by
+    /// the piece's folder ([`crate::writer_notes`]).
+    pub writers_said: Vec<(String, Vec<crate::writer_notes::Said>)>,
     /// The pieces whose test program's own check does not count today, by
     /// their folder, each with why ([`crate::ruled_out::Leaning::why`]), and
     /// those whose strength could not be measured, or not for all their code
@@ -607,6 +610,11 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             ),
         );
     }
+    for (folder, notes) in &facts.writers_said {
+        for note in notes {
+            say(folder, note.markdown());
+        }
+    }
     let place = |folder: &str| {
         std::iter::once(&facts.start)
             .chain(&facts.pieces)
@@ -628,6 +636,13 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             true => CLOSING_AMONG_OTHERS,
         });
         text.push_str("\n\n");
+    }
+    if facts
+        .writers_said
+        .iter()
+        .any(|(_, notes)| !notes.is_empty())
+    {
+        text.push_str(&format!("{}\n\n", crate::writer_notes::CLOSING));
     }
     if !facts.no_piece.is_empty() {
         const NAMED: usize = 5;
@@ -1140,6 +1155,7 @@ mod tests {
                 )]),
                 memory_grant: false,
             }],
+            writers_said: Vec::new(),
             test_programs: Vec::new(),
             not_judged: Vec::new(),
             no_piece: Vec::new(),
@@ -1360,6 +1376,35 @@ This is a translation of the original program, and its licence terms apply. The 
             readme_text(&f)
         );
         f.not_judged.clear();
+        // What the writers said, as code: no link, no tag, no heading of it
+        // is one of the page's.
+        use crate::writer_notes::{Said, Written};
+        f.writers_said = vec![(
+            "pieces/callee_rs".into(),
+            vec![
+                Said {
+                    of: Written::Rust,
+                    earlier: false,
+                    words: "guessed `V` is <b>2</b> [x](http://y)".into(),
+                },
+                Said {
+                    of: Written::TestProgram,
+                    earlier: true,
+                    words: "never calls close".into(),
+                },
+            ],
+        )];
+        let said = readme_text(&f);
+        assert!(
+            said.contains(
+                "\n## Worth knowing\n\n- `pieces/callee_rs/`\n  - The writer of this Rust said: \
+                 `guessed 'V' is <b>2</b> [x](http://y)`\n  - The writer of its test program said \
+                 of an earlier answer: `never calls close`\n\nWhat a writer said is its own word: \
+                 no check looked at it.\n\nIt is a faithful"
+            ),
+            "{said}"
+        );
+        f.writers_said.clear();
         // C with no piece of its own, by design.
         f.no_piece = vec!["src/tables.c".into()];
         let one = readme_text(&f);

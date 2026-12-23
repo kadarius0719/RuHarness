@@ -114,6 +114,9 @@ pub struct Exported {
     /// worth knowing, which the README lists
     /// ([`harness_core::worth_knowing`]).
     pub worth_knowing: usize,
+    /// How many of the program's crates have notes of their writers, which
+    /// the README quotes ([`harness_core::writer_notes`]).
+    pub writers_said: usize,
     /// The sample checks it passed.
     pub checks: Vec<Check>,
     /// The pieces whose newest check ended with no verdict
@@ -468,6 +471,7 @@ fn export_inner(
         replaced,
         checks,
         worth_knowing: assembled.worth_knowing,
+        writers_said: assembled.writers_said,
         attention: (not_judged.into_iter().map(|n| (n.unit, n.words)))
             .chain(test_programs.into_iter().map(|t| (t.unit, t.words)))
             .collect(),
@@ -774,6 +778,8 @@ struct Assembled {
     record_pieces: Vec<RecordCrate>,
     /// How many crates have something worth knowing.
     worth_knowing: usize,
+    /// How many crates have notes of their writers.
+    writers_said: usize,
 }
 
 /// Read a crate's source file, never through a link.
@@ -847,6 +853,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             memory_grant: false,
         });
     }
+    let mut writers_said = vec![(
+        a.name.to_string(),
+        harness_core::writer_notes::of_unit(a.ledger, a.main),
+    )];
     let program_crate = MarkerCrate {
         unit: a.main.id.clone(),
         crate_name: a
@@ -939,6 +949,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             digest: harness_core::hash::unit_crate_file_set_hash(a.root, &dir)?,
         });
         let unit = a.plan.unit(&piece.unit)?;
+        writers_said.push((
+            folder.clone(),
+            harness_core::writer_notes::of_unit(a.ledger, unit),
+        ));
         record_pieces.push(RecordCrate {
             unit: piece.unit.clone(),
             digest: core_program::crate_digest_of(unit, &dir)?,
@@ -981,6 +995,8 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         _ => None,
     };
     let noted = worth_knowing.len();
+    writers_said.retain(|(_, notes)| !notes.is_empty());
+    let quoted = writers_said.len();
     let now = harness_core::ledger::now_utc();
     let readme = ex::readme_text(&ReadmeFacts {
         name: a.name.to_string(),
@@ -1005,6 +1021,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         scenarios,
         real_inputs,
         worth_knowing,
+        writers_said,
         test_programs,
         not_judged,
         no_piece: core_program::held_by_no_piece(a.target, a.facts, a.plan),
@@ -1019,6 +1036,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         record_program,
         record_pieces,
         worth_knowing: noted,
+        writers_said: quoted,
     }))
 }
 

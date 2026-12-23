@@ -689,6 +689,7 @@ pub(crate) fn cmd_promote(
                 &harness_core::worth_knowing::notes_of_unit(&ledger, unit),
                 harness_core::worth_knowing::memory_granted(&facts, unit),
                 Some(&crate::revise::command(&ctx, &unit_id)),
+                &harness_core::writer_notes::of_unit(&ledger, unit),
             );
             Ok(0)
         }

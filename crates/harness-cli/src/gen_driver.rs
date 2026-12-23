@@ -582,6 +582,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
                  then checked again with `harness verify`)"
                     .to_string(),
             );
+            say_what_its_writer_said(&ledger, record);
             return Ok(0);
         }
     }
@@ -615,8 +616,20 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     if let Some(line) = rust_checked_with_the_old_one(&ctx, &ledger, unit).filter(|_| !same_text) {
         out(line);
     }
+    say_what_its_writer_said(&ledger, record);
     attempt_event(true, "promoted: the unit's test program");
     Ok(0)
+}
+
+/// What the writer of a finished try at a test program said it had to guess
+/// ([`harness_core::writer_notes`]), one line each.
+fn say_what_its_writer_said(ledger: &Ledger, record: &harness_core::attempts::AttemptRecord) {
+    let tries =
+        harness_core::attempts::load_unit_driver_attempts(ledger, &record.unit).unwrap_or_default();
+    let said = harness_core::writer_notes::of_try(&tries, record);
+    for line in harness_core::writer_notes::lines(&said) {
+        out(format!("gen-driver: worth knowing: {line}"));
+    }
 }
 
 /// A piece as the commands on its test program in place read it

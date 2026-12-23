@@ -2529,6 +2529,7 @@ fn verify_outcome(
             &harness_core::worth_knowing::notes_of_unit(ledger, unit),
             harness_core::worth_knowing::memory_granted(facts, unit),
             Some(&revise::command(ctx, unit_id)),
+            &harness_core::writer_notes::of_unit(ledger, unit),
         );
         Ok(0)
     } else {
@@ -2569,8 +2570,12 @@ pub(crate) fn say_worth_knowing(
     notes: &[harness_core::worth_knowing::Note],
     memory_grant: bool,
     ask: Option<&str>,
+    said: &[harness_core::writer_notes::Said],
 ) {
-    for line in harness_core::worth_knowing::long_lines(notes, memory_grant) {
+    for line in harness_core::worth_knowing::long_lines(notes, memory_grant)
+        .into_iter()
+        .chain(harness_core::writer_notes::lines(said))
+    {
         out(format!("{command}: worth knowing: {line}"));
     }
     if let Some(line) =
@@ -4245,6 +4250,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                     &harness_core::worth_knowing::notes_of_try(candidate, unit),
                     memory_grant,
                     None,
+                    &harness_core::writer_notes::of_try_beside_its_test(&ledger, unit, record),
                 );
             }
             attempt_event(record.promoted, &format!("not promoted: {reason}"));
@@ -4272,6 +4278,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                     &harness_core::worth_knowing::notes_of_try(candidate, unit),
                     memory_grant,
                     ask.as_deref(),
+                    &harness_core::writer_notes::of_try_beside_its_test(&ledger, unit, record),
                 );
                 attempt_event(true, &format!("promoted: {reason}"));
                 Ok(0)

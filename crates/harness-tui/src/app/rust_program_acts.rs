@@ -341,6 +341,10 @@ impl App {
                 .filter(|u| !u.worth_knowing.is_empty())
                 .map(|u| u.unit.id.clone())
                 .collect(),
+            writers_said: (self.snapshot.units.iter())
+                .filter(|u| !u.writers_said.is_empty())
+                .map(|u| u.unit.id.clone())
+                .collect(),
         }
     }
 
