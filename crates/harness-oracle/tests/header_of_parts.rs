@@ -187,19 +187,6 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
     let scratch = root.join("migration/units/u-big");
     std::fs::rename(&scratch, root.join("aside")).expect("set aside");
     let facts = scanned(root);
-    // Not while the project's files are named by their full path: a part says
-    // another name.
-    let toml = std::fs::read_to_string(root.join("harness.toml")).expect("read");
-    let full = toml.replace("[oracle]\n", "[oracle]\nfull_file_paths = true\n");
-    write(&root.join("harness.toml"), &full);
-    let kept = keep_cuts(&open(root), Some(&facts), None, None, &mut Quiet).expect("cuts");
-    assert!(!root.join("migration/cut").exists(), "{:?}", kept.notes);
-    assert!(
-        format!("{:?}", kept.notes).contains("named by their full path (full_file_paths"),
-        "{:?}",
-        kept.notes
-    );
-    write(&root.join("harness.toml"), &toml);
     let kept = keep_cuts(&open(root), Some(&facts), None, None, &mut Quiet).expect("cuts");
     assert!(kept.changed, "{:?}", kept.notes);
     let plan = planned(root);

@@ -488,6 +488,104 @@ fn a_cut_is_made_again_until_someone_works_on_a_part() {
     assert_eq!(ids(root), ["u-big-1", "u-big-2", "u-big-3", "u-main"]);
 }
 
+/// `full_file_paths` says nothing of cutting: a file that uses `__FILE__` is
+/// cut and checked with it on, `harness plan` makes the parts again after an
+/// edit and writes a lost one again. A part names its file from the project's
+/// root as ever; a whole file has its full path.
+#[test]
+fn a_file_that_names_itself_is_cut_and_cut_again_with_full_file_paths_on() {
+    if harness_oracle::sandbox_mode() == "none" {
+        return;
+    }
+    let tmp = TempDir::new("cut-files-full-paths");
+    let root = tmp.path();
+    lay_out(root, CUT);
+    let config = root.join("harness.toml");
+    let text = read(&config)
+        .replace("[oracle]\n", "[oracle]\nfull_file_paths = true\n")
+        .replace(
+            "  { path = \"src/main.c\"",
+            "  { path = \"src/spot.c\" },\n  { path = \"src/main.c\"",
+        );
+    common::write(&config, &text);
+    common::write(
+        &root.join("src/spot.c"),
+        "const char *spot(void)\n{\n    return __FILE__;\n}\n",
+    );
+    let names_itself = |n: u32| {
+        big(&format!(
+            "const char *place(int n)\n{{\n    return n > {n} ? __FILE__ : 0;\n}}\n"
+        ))
+    };
+    common::write(&root.join("src/big.c"), &names_itself(1));
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    line(
+        &plan(root),
+        "is cut: cut into 3 parts. The program built from the parts gave the same result",
+    );
+    // An edit: nothing is built until the parts are made again, and they are.
+    common::write(&root.join("src/big.c"), &names_itself(2));
+    line(
+        &plan(root),
+        "src/big.c changed and is cut again, into 3 parts",
+    );
+    let last = read(&part(root, 3));
+    assert!(last.contains("n > 2 ? __FILE__"), "{last}");
+    // A lost part is written again, the C as it was.
+    std::fs::remove_file(part(root, 3)).expect("lost");
+    plan(root);
+    assert_eq!(read(&part(root, 3)), last);
+    // Parts made with the setting off are made again with it on, too.
+    common::write(
+        &config,
+        &text.replace("full_file_paths = true", "full_file_paths = false"),
+    );
+    common::write(&root.join("src/big.c"), &names_itself(3));
+    plan(root);
+    common::write(&config, &text);
+    common::write(&root.join("src/big.c"), &names_itself(4));
+    line(
+        &plan(root),
+        "src/big.c changed and is cut again, into 3 parts",
+    );
+    ok(root, &["plan", "--target", ".", "--cut-again", "src/big.c"]);
+    assert!(read(&part(root, 3)).contains("n > 4 ? __FILE__"));
+
+    for unit in ["u-big-3", "u-spot"] {
+        let asked = harness_in(
+            root,
+            &[
+                "gen-driver",
+                unit,
+                "--target",
+                ".",
+                "--provider",
+                "external",
+                "--model",
+                "fixture-model",
+            ],
+        );
+        assert!(
+            asked.stderr.contains("awaiting response")
+                || asked.stdout.contains("awaiting response"),
+            "{}{}",
+            asked.stdout,
+            asked.stderr
+        );
+    }
+    let of_part = question(root, "u-big-3");
+    assert!(
+        of_part.contains("stands for \\\"src/big.c\\\" as the judge compiles the C here"),
+        "{of_part}"
+    );
+    assert!(!of_part.contains("stands for the full path"), "{of_part}");
+    let whole = question(root, "u-spot");
+    assert!(
+        whole.contains("__FILE__ in src/spot.c stands for the full path"),
+        "{whole}"
+    );
+}
+
 #[test]
 fn a_file_that_cannot_be_cut_or_was_worked_on_stays_whole() {
     if harness_oracle::sandbox_mode() == "none" {

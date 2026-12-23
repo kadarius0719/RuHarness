@@ -1974,8 +1974,11 @@ event keeps `passed: true`.
   Rust stays in Rust. The test program of a piece not in Rust is to be measured again
   (`gen-driver <unit> --measure-again`, or a run does it). The features map and speed measures are
   behind. An unanswered question whose words change is asked again.
-- A file of such a project whose text (or whose headers') uses `__FILE__` is not cut into parts.
-  A part made before keeps the name its `#line` gives, the path from the root.
+- Cutting a file into parts does not look at the setting: a cut and its check are made with
+  `__FILE__` as the path from the root, and with the setting on the parts of a cut file still name
+  their file by that path, as their `#line` gives it. C that needs its full path is not to be cut:
+  raise `[plan] cut_files_above_bytes` over that file's size (it holds for the whole project; `0`
+  cuts none) before it is cut, since a cut that exists stays.
 - `project accept` leaves the setting as it is.
 
 ### The builds with the memory checker (2026-12-22)

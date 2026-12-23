@@ -986,13 +986,6 @@ impl Work<'_> {
             let path = root.join(rel);
             headers.push(std::fs::read(&path).map_err(|e| Error::io(&path, e))?);
         }
-        if bench.base.full_paths && uses_file(&text, &headers) {
-            return Ok(Err(Stop::NotNow(format!(
-                "the project's files are named by their full path ({} in harness.toml), and a \
-                 part's __FILE__ would be another name",
-                harness_core::file_names::SETTING
-            ))));
-        }
         // The names of every other file, and those other cuts made callable.
         let mut taken: BTreeSet<String> = BTreeSet::new();
         for (other, _, held) in &bench.files {
@@ -1588,17 +1581,6 @@ fn stopped(status: std::process::ExitStatus, said: &str) -> bool {
         .any(|words| said.contains(words))
 }
 
-/// Whether a file's text, or one of its headers', names `__FILE__`.
-fn uses_file(text: &[u8], headers: &[Vec<u8>]) -> bool {
-    std::iter::once(text)
-        .chain(headers.iter().map(Vec::as_slice))
-        .any(|text| {
-            harness_core::sources::names_in(&harness_core::sources::strip_comments(text))
-                .iter()
-                .any(|name| name == "__FILE__")
-        })
-}
-
 /// Why nothing can be compared when the original does not build; the way on
 /// at the end of `why` ([`FileArgs::way_on`]) after it, on the same line.
 fn does_not_build(why: &str) -> String {
@@ -1710,16 +1692,16 @@ impl Bench {
 
     /// `file`'s own arguments, `__FILE__` reading as the project names the
     /// file: a part says the original's name that way too, wherever the
-    /// project stands. Where the project's builds cannot name it so, the
-    /// flag is given all the same: a compiler that does not know it, or C
-    /// that includes itself, then fails to build, which leaves the file
-    /// whole. With `=` in the project's path nothing fails: `__FILE__` is then
-    /// neither the full path nor the part's name, and only a program that
-    /// prints it is seen to differ. A project that asks for its full paths
-    /// keeps them, and no file of it that uses them is cut.
+    /// project stands. So in every compile here, whatever the project's other
+    /// builds do ([`crate::file_names`]), `full_file_paths` among them: a cut
+    /// compares a file with its parts, and says nothing of the setting. A
+    /// compiler that does not know the flag, or C that includes itself, then
+    /// fails to build, which leaves the file whole. With `=` in the project's
+    /// path nothing fails: `__FILE__` is then neither the full path nor the
+    /// part's name, and only a program that prints it is seen to differ.
     fn args(&self, file: &Path) -> Result<FileArgs, Error> {
         let mut args = self.base.file_args(file)?;
-        if args.names.is_empty() && !self.base.full_paths {
+        if args.names.is_empty() {
             args.names = FileNames::FromRoot.flags(&self.base.root)?;
         }
         Ok(args)

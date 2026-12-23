@@ -149,7 +149,11 @@ The way on is one line in `harness.toml`, for the whole project:
 full_file_paths = true
 ```
 
-Every build then has the full path, as your own build does. The price: a message that holds `__FILE__` is then different on every computer, so no Rust can print it, and the test programs are asked to leave it out. A file that uses `__FILE__` is not cut into parts any more; one already cut keeps the short name in its parts. Changing the setting makes earlier results out of date: `harness verify --behind` checks the pieces in Rust again, the test program of a piece not yet in Rust is measured again (a run does it by itself), and no model is asked for either. The features map and the speed measures have to be made again too.
+Every build then has the full path, as your own build does. The price: a message that holds `__FILE__` is then different on every computer, so no Rust can print it, and the test programs are asked to leave it out.
+
+One limit: the parts of a cut file still name their file by its path from the project's folder. C that needs its full path is not to be cut: before the plan cuts it, set `cut_files_above_bytes` under `[plan]` higher than that file is large. It counts for the whole project, and a cut that exists stays.
+
+Changing the setting makes earlier results out of date: `harness verify --behind` checks the pieces in Rust again, the test program of a piece not yet in Rust is measured again (a run does it by itself), and no model is asked for either. The features map and the speed measures have to be made again too.
 
 One thing here is not proved: when the judge compiles a copy of a file, it gives the compiler two such rules and counts on the longer one, given last, to win. That was tried with Apple's clang. For gcc it rests on memory of how gcc is written, and no gcc was at hand to try it.
 
