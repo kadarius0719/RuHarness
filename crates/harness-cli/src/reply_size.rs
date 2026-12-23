@@ -385,4 +385,50 @@ mod tests {
              (--provider external), which has no such limit"
         );
     }
+
+    /// A test program's reply cut short: its own stage's table and the mapped
+    /// tool's own file, and never a value above the most there is.
+    #[test]
+    fn a_cut_short_test_program_names_its_own_table_the_tools_file_and_no_more_than_the_most() {
+        let root = std::path::PathBuf::from("/nowhere/project");
+        // Any project's settings: only its folder and its tool are read.
+        let any = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli");
+        let mut ctx = TargetContext {
+            ledger: root.join("migration"),
+            root,
+            tool: None,
+            config: harness_core::config::TargetConfig::load(&any).unwrap(),
+        };
+        let own = MigrateSection {
+            provider: None,
+            model: None,
+            max_tokens: Some(40_000),
+            max_repairs: None,
+            promote_on_green: None,
+        };
+        let line = |ctx: &TargetContext, stage| {
+            limit_line("gen-driver", 40_000, &setting(ctx, "driver", stage))
+        };
+        assert_eq!(
+            line(&ctx, Some(&own)),
+            "gen-driver: the model's answer was cut short at the reply limit of 40,000 tokens \
+             (max_tokens): set max_tokens = 65536 under [llm.driver] in harness.toml and run \
+             again, or answer through the hand-off (--provider external), which has no such limit"
+        );
+        ctx.tool = Some("t-cli".into());
+        ctx.ledger = ctx.root.join("migration/tools/t-cli");
+        for (stage, table) in [
+            (Some(&own), "[llm.driver]"),
+            (None, "[llm] (or [llm.driver], for this stage alone)"),
+        ] {
+            let said = line(&ctx, stage);
+            assert!(
+                said.contains(&format!(
+                    "set max_tokens = 65536 under {table} in migration/tools/t-cli/harness.toml \
+                     and run again"
+                )),
+                "{said}"
+            );
+        }
+    }
 }
