@@ -601,6 +601,55 @@ fn built_binaries_are_confined_to_their_inputs_and_tmpdir() {
     assert!(tmp.path().join("migration/build/u-mini/drv_c.out").exists());
 }
 
+/// A run of the C program on a sample that is cut off is made once more. Cut
+/// off again, that sample says nothing of the Rust: not judged, unless
+/// another check says that the Rust is wrong.
+#[test]
+fn a_c_program_that_is_cut_off_on_a_sample_says_nothing_of_the_rust() {
+    // The C program and the one with the Rust in it run in turn, sample by
+    // sample; `h` is a run that does not end.
+    for (tag, turns, green) in [
+        ("mini-cut-once", "hxxxxxx", Some(true)),
+        ("mini-cut-twice", "hhxxxx", None),
+        ("mini-cut-and-wrong", "hhxhxx", Some(false)),
+    ] {
+        let tmp = TempDir::new(tag);
+        let (target, unit) = mini_target(tmp.path(), "timeout_secs = 20", GOOD_LIB);
+        let told = common::Turns::new(tag);
+        told.say(turns);
+        let main = tmp.path().join("src/mini/main.c");
+        let text = std::fs::read_to_string(&main).unwrap();
+        let waits = text.replace("int acc = 0, c;", &format!("int acc = 0, c;\n{}", told.c()));
+        assert_ne!(waits, text);
+        write(
+            &main,
+            &format!("#include <fcntl.h>\n#include <unistd.h>\n{waits}"),
+        );
+        let judged = CAbiDifferential.verify(&target, &unit);
+        match (green, &judged) {
+            (Some(green), Ok(verdict)) => {
+                assert_eq!(verdict.green, green, "{}", describe(verdict));
+                assert!(verdict.only_cut_off().is_none());
+                let samples = (verdict.checks.iter())
+                    .filter(|c| c.name.starts_with("whole-program:"))
+                    .count();
+                // What was cut off beside a fault is not listed.
+                assert_eq!(samples, if green { 3 } else { 2 }, "{}", describe(verdict));
+            }
+            (None, Err(harness_core::Error::NotJudged { words, .. })) => assert!(
+                harness_core::did_not_end::says_so(words)
+                    && words.contains("a run of the whole program with the C itself")
+                    && words.contains(
+                        "The judge said: whole-program:sample_text.txt: C-side run failed: timed"
+                    )
+                    && !words.contains("test program"),
+                "{words}"
+            ),
+            (_, other) => panic!("{tag}: {other:?}"),
+        }
+    }
+}
+
 /// R8: without `[oracle.whole_program]` the verdict carries exactly one,
 /// passed, explicit `whole-program` check, and no whole program is built.
 #[test]

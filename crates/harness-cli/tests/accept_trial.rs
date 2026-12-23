@@ -672,7 +672,7 @@ fn the_lines_that_find_the_check_off_give_the_accept_command() {
 /// A program that never ends is stopped at the runner's limit (here the
 /// file's own `timeout_secs = 2`, carried over): the check stays off, the
 /// accept succeeds; with `--run-with` it is written, and the warning says
-/// verify will be red — which it is. A trial that cannot be set up (a
+/// that no verify can judge a Rust — which none can. A trial that cannot be set up (a
 /// setting it refuses) never fails the accept either.
 #[test]
 fn a_trial_that_hangs_or_cannot_run_never_fails_the_accept() {
@@ -695,9 +695,9 @@ fn a_trial_that_hangs_or_cannot_run_never_fails_the_accept() {
         run.stdout.contains(
             "project accept t-main: run on the sample files with -9, the program did not finish \
              within 2 seconds on the text sample and was stopped: the whole-program check is on \
-             with these flags. Note: with these flags the C program does not end well on every \
-             sample, and the whole-program check fails whenever it does not: every verify will \
-             be red until that changes.\n"
+             with these flags. Note: with these flags the C program does not end in time on \
+             every sample, and a Rust can be compared with it only when it does: no verify can \
+             judge one until that changes.\n"
         ),
         "{}",
         run.stdout
@@ -705,19 +705,15 @@ fn a_trial_that_hangs_or_cannot_run_never_fails_the_accept() {
     assert_eq!(args_of(&tmp).as_deref(), Some("[\"-9\"]"));
     prepare_piece(&tmp);
     let v = verify(&tmp);
-    assert_eq!(
-        v.code,
-        i32::from(harness_core::error::EXIT_RED),
-        "{}",
-        v.all()
-    );
-    assert!(
-        v.stdout.contains(
-            "verify: [FAIL] whole-program:sample_text.txt — C-side run failed: timed out after 2s"
-        ),
-        "{}",
-        v.stdout
-    );
+    assert_eq!(v.code, 1, "{}", v.all());
+    let words = v.all();
+    for said in [
+        "could not be judged: a run of the whole program with the C itself did not end in time",
+        "`timeout_secs` under `[oracle]` in harness.toml",
+        "The judge said: whole-program:sample_text.txt: C-side run failed: timed out after 2s",
+    ] {
+        assert!(words.contains(said), "{said}: {words}");
+    }
 
     // A setting the trial refuses: the line says why, the accept succeeds.
     let text = tmp

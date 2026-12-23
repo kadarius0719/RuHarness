@@ -82,8 +82,22 @@ impl OracleStrategy for ProgramDifferential {
     }
 
     /// The program judged, each check timed by wall clock with its
-    /// stretches; the times stay beside the verdict, never in it.
+    /// stretches; the times stay beside the verdict, never in it. One in
+    /// which only runs of the C program were cut off is none.
     fn verify_timed(
+        &self,
+        target: &TargetContext,
+        unit: &Unit,
+        features: &FeatureSnapshot,
+    ) -> Result<(Verdict, RunTimes), Error> {
+        crate::a_verdict(target, self.verify_all(target, unit, features)?)
+    }
+}
+
+impl ProgramDifferential {
+    /// [`OracleStrategy::verify_timed`] whose caller asks whether it is a
+    /// verdict at all ([`harness_core::did_not_end::no_verdict`]).
+    pub fn verify_all(
         &self,
         target: &TargetContext,
         unit: &Unit,

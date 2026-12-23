@@ -935,6 +935,63 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
 }
 
+/// The C with the memory checker, in `busy_when_told`'s words: goes on in as
+/// many runs as were told to, and never in another.
+fn waits_when_checked() -> String {
+    format!(
+        "\n#if defined(__SANITIZE_ADDRESS__)\n#define HERE 1\n#elif defined(__has_feature)\n#if \
+         __has_feature(address_sanitizer)\n#define HERE 1\n#endif\n#endif\n#ifdef HERE\n  \
+         {WAITS_FOR_ITS_TURN}\n#endif\n"
+    )
+}
+
+/// A machine busy enough to cut off a run of the C also brings out a race in
+/// the Rust. That fault was seen: the check is red, what varied is recorded,
+/// a repair is asked for, and a later check that sees none of it takes
+/// nothing back. The same for a Rust that is plainly wrong.
+#[test]
+fn a_fault_of_the_rust_seen_beside_a_cut_off_run_of_the_c_stays_red() {
+    let wrong = LOGIC.replace("sum - 7", "sum - 8");
+    assert_ne!(wrong, LOGIC);
+    for (tag, logic, varies) in [
+        ("cli-threads-race-busy", varying_logic(), true),
+        ("cli-threads-wrong-busy", wrong, false),
+    ] {
+        let (tmp, turns) = busy_when_told(tag, &waits_when_checked());
+        let root = tmp.path();
+        let unit = root.join("migration/units/u-work");
+        let traces = unit.join("traces");
+        busy(&turns);
+        turns.say("x");
+        let r = ask(root, &["migrate", "u-work"]);
+        assert!(r.said.contains("awaiting response"), "{}", r.said);
+        answer_rust(&question(&traces).0, &logic);
+        let r = ask(root, &["migrate", "u-work"]);
+        assert!(
+            r.said.contains("awaiting response") && !r.said.contains("could not be judged"),
+            "{}",
+            r.said
+        );
+        let a_try = std::fs::read_dir(unit.join("attempts"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .next()
+            .unwrap();
+        assert_eq!(a_try.join("varied.json").exists(), varies);
+        assert!(!a_try.join("not-judged.json").exists());
+        let (repair, user) = question(&traces);
+        assert_eq!(user.contains(RUST_VARIES), varies, "{user}");
+        assert!(!user.contains("timed out"), "it proves nothing: {user}");
+        assert_eq!(found(&unit), Vec::<String>::new());
+        // The machine has time again.
+        turns.say(&"x".repeat(4000));
+        let r = ask(root, &["migrate", "u-work"]);
+        calm(&turns);
+        assert!(r.said.contains("awaiting response"), "{}", r.said);
+        assert_eq!(question(&traces).0, repair);
+    }
+}
+
 /// When no run of the C ends, that is no failure of the Rust either: the
 /// answer is kept with that reason, no repair is asked for, and a check of
 /// Rust in use that ends so leaves its verdict as it is.

@@ -2279,7 +2279,7 @@ fn verify_after(
             }
         }
         Some(harness_core::program::PROGRAM_DIFFERENTIAL_KIND) => {
-            harness_oracle::ProgramDifferential.verify_timed(&ctx, unit, &features)?
+            harness_oracle::ProgramDifferential.verify_all(&ctx, unit, &features)?
         }
         Some(kind) => bail!("unknown oracle kind `{kind}` for unit `{unit_id}`"),
         // The piece holding the start gets its judge on its first migrate.
@@ -2293,6 +2293,9 @@ fn verify_after(
             model_hint(&ctx, &format!("gen-driver {unit_id}"))
         ),
     };
+    if let Some(none) = harness_core::did_not_end::no_verdict(ctx.tool.as_deref(), &verdict) {
+        return Err(cut_off(&ctx, &ledger, unit, none)?.into());
+    }
     announce_skips(&verdict);
     // Where the check's time went: beside the verdict, never in it, and
     // said last, after the lines a verify has always printed (at a terminal
@@ -2332,6 +2335,25 @@ fn not_judged(
         words,
         pieces,
     })
+}
+
+/// [`not_judged`] of the check of `unit` that ended as `none`, since runs of
+/// the C were cut off.
+fn cut_off(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    unit: &harness_core::Unit,
+    none: Error,
+) -> Result<Error> {
+    let Error::NotJudged {
+        unit: id,
+        words,
+        pieces,
+    } = none
+    else {
+        return Ok(none);
+    };
+    not_judged(ctx, ledger, unit, id, words, pieces)
 }
 
 /// What was once found of `unit`'s test program that `verdict`, which
@@ -3394,18 +3416,6 @@ impl OracleStrategy for TellsTheList<'_> {
     ) -> Result<(harness_core::Verdict, harness_core::timings::RunTimes), Error> {
         let judged = harness_oracle::CAbiDifferential.verify_timed(target, unit, features)?;
         harness_core::found_to_vary::add_judged(self.0, &unit.id, &judged.0, None)?;
-        // Once, that some runs of the C were cut off and the others were not
-        // says no more than that all of them were.
-        let cut_off = (judged.0.what_varies())
-            .filter(|check| harness_core::verdict::says_only_cut_off(&check.detail));
-        if let Some(check) = cut_off {
-            return Err(harness_core::did_not_end::not_judged(
-                target.tool.as_deref(),
-                &unit.id,
-                &format!("{}: {}", check.name, check.detail),
-                &judged.0.inputs.dependencies,
-            ));
-        }
         Ok(judged)
     }
 }

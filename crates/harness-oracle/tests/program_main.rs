@@ -52,6 +52,42 @@ fn verify_main(root: &Path, target: &TargetContext) -> Verdict {
         .expect("the program's judge runs")
 }
 
+/// The program's own judge keeps the same rule: when the C program does not
+/// end on a sample, the Rust that starts the program is not judged.
+#[test]
+fn a_c_program_that_does_not_end_leaves_the_programs_start_not_judged() {
+    let tmp = TempDir::new("main-cut-off");
+    let root = tmp.path();
+    everything_in_rust(root, "pending", &two::main_ffi_rs());
+    let told = common::Turns::new("main-cut-off");
+    told.say(&format!("hh{}", "x".repeat(400)));
+    let main = root.join("src/two/main.c");
+    let text = std::fs::read_to_string(&main).unwrap();
+    let waits = text.replace(
+        "int count = 0, c;",
+        &format!("int count = 0, c;\n{}", told.c()),
+    );
+    assert_ne!(waits, text);
+    write(
+        &main,
+        &format!("#include <fcntl.h>\n#include <unistd.h>\n{waits}"),
+    );
+    let toml = root.join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    write(
+        &toml,
+        &text.replace("\"nm\"]\n", "\"nm\"]\ntimeout_secs = 20\n"),
+    );
+    harness_core::adopt::testing::adopt(root);
+    let target = TargetContext::load(root).expect("target loads");
+    match ProgramDifferential.verify(&target, &two::unit(root, "u-main")) {
+        Err(harness_core::Error::NotJudged { words, .. }) => {
+            assert!(words.contains("a run of the whole program"), "{words}")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn everything_in_rust_the_program_built_by_cargo_alone_is_green() {
     let tmp = TempDir::new("main-green");

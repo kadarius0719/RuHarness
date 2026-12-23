@@ -12,6 +12,7 @@ use crate::driver::DriverValidationInputs;
 use crate::error::Error;
 use crate::found_to_vary::checked_under;
 use crate::ledger::Ledger;
+use crate::verdict::{Check, Verdict};
 use serde::{Deserialize, Serialize};
 
 /// Most bytes of the file read back.
@@ -143,9 +144,42 @@ impl Note {
     }
 }
 
-/// What the words of [`not_judged`] say happened.
-const OF_THE_C: &str = "a run of its test program with the C itself did not end in time or could \
-                        not be started";
+/// What the words of [`not_judged`] say happened, of the test program or of
+/// the whole program.
+const OF_THE_C: &str = "with the C itself did not end in time or could not be started";
+
+/// The refusal to call `verdict` one, when every check that failed in it did
+/// only because a run of the C was cut off ([`Verdict::only_cut_off`]).
+pub fn no_verdict(tool: Option<&str>, verdict: &Verdict) -> Option<Error> {
+    let check = verdict.only_cut_off()?;
+    let seen = check.seen_when_cut_off().unwrap_or(&check.detail);
+    let said = format!("{}: {seen}", check.name);
+    Some(match of_the_whole_program(check) {
+        true => whole_program_not_judged(&verdict.unit, &said),
+        false => not_judged(tool, &verdict.unit, &said, &verdict.inputs.dependencies),
+    })
+}
+
+/// Whether `check` compares the whole program, not a piece's test program.
+pub(crate) fn of_the_whole_program(check: &Check) -> bool {
+    check.name.starts_with("whole-program")
+}
+
+/// [`not_judged`] of a check of the whole program: no test program is in it.
+fn whole_program_not_judged(unit: &str, said: &str) -> Error {
+    Error::NotJudged {
+        unit: unit.to_string(),
+        words: format!(
+            "the Rust of `{unit}` could not be judged: a run of the whole program {OF_THE_C}. A \
+             busy machine does that too, so it says nothing certain. The same command judges it \
+             again, best when the machine has little else to do. If it happens again, give a run \
+             more time (`timeout_secs` under `[oracle]` in harness.toml), or look at the \
+             arguments of `[oracle.whole_program]`: with them that program may wait for ever. \
+             The judge said: {said}"
+        ),
+        pieces: Vec::new(),
+    }
+}
 
 /// The refusal to judge the Rust of `unit` when a run of its test program
 /// with the C was cut off, as the judge `said`: nothing is said against that
@@ -159,11 +193,7 @@ pub fn not_judged(tool: Option<&str>, unit: &str, said: &str, linked: &[Dependen
         ),
         tool,
     );
-    let in_rust: Vec<String> = (linked.iter())
-        .filter(|d| d.kind == DependencyKind::Rust)
-        .map(|d| d.unit.clone())
-        .collect();
-    let suspect = match in_rust.as_slice() {
+    let suspect = match in_rust(linked).as_slice() {
         [] => String::new(),
         pieces => format!(
             ". It uses the C of every piece, and the Rust of {} was linked here: if it passes, \
@@ -174,13 +204,21 @@ pub fn not_judged(tool: Option<&str>, unit: &str, said: &str, linked: &[Dependen
     Error::NotJudged {
         unit: unit.to_string(),
         words: format!(
-            "the Rust of `{unit}` could not be judged: {OF_THE_C}. A busy machine does that too, \
-             so it says nothing certain. The same command judges it again, best when the machine \
+            "the Rust of `{unit}` could not be judged: a run of its test program {OF_THE_C}. A \
+             busy machine does that too, so it says nothing certain. The same command judges it again, best when the machine \
              has little else to do. If it happens again, `{measure}` settles whether it is the \
              test program, and asks no model{suspect}. The judge said: {said}"
         ),
         pieces: Vec::new(),
     }
+}
+
+/// The pieces of `linked` that are in Rust.
+pub(crate) fn in_rust(linked: &[Dependency]) -> Vec<String> {
+    (linked.iter())
+        .filter(|d| d.kind == DependencyKind::Rust)
+        .map(|d| d.unit.clone())
+        .collect()
 }
 
 /// Whether the words of a check with no verdict are those of [`not_judged`].

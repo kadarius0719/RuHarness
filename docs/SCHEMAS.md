@@ -4493,7 +4493,9 @@ written:
   these flags the program printed nothing on any sample: the whole-program check will compare
   nothing until that changes." (or "the C program does not end well on every sample, and the
   whole-program check fails whenever it does not: every verify will be red until that
-  changes"; "it is written untried, and verify will meet the same problem" when it could not
+  changes"; "the C program does not end in time on every sample, and a Rust can be compared with
+  it only when it does: no verify can judge one until that changes" when a run was stopped at the
+  limit; "it is written untried, and verify will meet the same problem" when it could not
   be tried). It replaces any section the file had.
 - **A file that already has the section, and no `--run-with`**: carried over unchanged, no
   trial, nothing said but the closing line's "kept from the harness.toml there:

@@ -13,6 +13,7 @@
 
 use crate::checked_build;
 use crate::confine::{Confinement, DriverRun};
+use crate::diff_lines;
 use crate::exec::{RunFailure, RunOutput, Runner};
 use crate::left::{self, Left};
 use crate::own_headers::{InACopy, OwnHeader};
@@ -1403,6 +1404,8 @@ impl Ctx<'_> {
             not_ended = repeat::did_not_end("determinism", &ended);
             gate!(match repeat::test_varies(&ended, false) {
                 Some(words) if self.threaded => fail("determinism", words),
+                // It had printed another line before it was stopped.
+                Some(words) if repeat::last_printed_otherwise(&ended) => fail("determinism", words),
                 // What the runs before it gave says more than a time-out.
                 _ if ended.last().is_some_and(|r| repeat::c_cut_off(r).is_some()) =>
                     two_that_differ(&outputs, &lefts).unwrap_or(check),
@@ -1484,17 +1487,32 @@ impl Ctx<'_> {
                 // One that ended and gave something else says so for certain,
                 // whatever became of the others.
                 let stopped = repeat::did_not_end("opt-levels", &runs);
+                let as_pinned = Ok(pinned.clone());
+                let o0_and_o2 = diff_lines::Sides {
+                    a: "the -O2 build",
+                    b: "the -O0 build",
+                };
+                let printed = |r: &repeat::Run| repeat::printed_otherwise(&as_pinned, r, o0_and_o2);
                 let otherwise = (runs.iter())
-                    .position(|r| {
-                        r.as_ref().is_ok_and(|r| {
-                            r.out != pinned.out || !r.left.same_but_time(&pinned.left)
-                        })
+                    .position(|r| match r {
+                        Ok(r) => r.out != pinned.out || !r.left.same_but_time(&pinned.left),
+                        Err(_) => printed(r).is_some(),
                     })
                     .filter(|_| stopped.is_some());
                 not_ended = stopped.filter(|_| otherwise.is_none());
                 let varies = repeat::test_varies(&runs, false).filter(|_| otherwise.is_none());
-                match runs.swap_remove(otherwise.unwrap_or(0)) {
+                let shown = runs.swap_remove(otherwise.unwrap_or(0));
+                let differs = printed(&shown).filter(|_| otherwise.is_some());
+                match shown {
                     _ if varies.is_some() => fail("opt-levels", varies.unwrap_or_default()),
+                    Err(e) if differs.is_some() => fail(
+                        "opt-levels",
+                        format!(
+                            "the -O0 build was stopped, and what it had printed differs from \
+                             -O2, {}; {e}",
+                            differs.unwrap_or_default()
+                        ),
+                    ),
                     Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
                     Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => {
                         fail(
@@ -2847,6 +2865,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
                     stdout_len: 0,
                     ending: String::new(),
                     by_line: true,
+                    printed: Vec::new(),
                 }),
                 &pinned,
                 bin

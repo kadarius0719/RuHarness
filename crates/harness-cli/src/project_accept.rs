@@ -544,6 +544,15 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
                     "with these flags the program printed nothing on any sample: the \
                      whole-program check will compare nothing until that changes"
                 }
+                Outcome::Ran(runs)
+                    if runs
+                        .iter()
+                        .any(|r| matches!(r.ending, Ending::TimedOut { .. })) =>
+                {
+                    "with these flags the C program does not end in time on every sample, and a \
+                     Rust can be compared with it only when it does: no verify can judge one \
+                     until that changes"
+                }
                 Outcome::Ran(_) => {
                     "with these flags the C program does not end well on every sample, and the \
                      whole-program check fails whenever it does not: every verify will be red \
