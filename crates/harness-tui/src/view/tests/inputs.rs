@@ -135,6 +135,27 @@ fn a_finished_programs_report_is_up_to_date() {
     assert!(line.contains("Inputs — all agree"), "{line}");
 }
 
+/// Three runs of 831 could not be compared: they are never counted as
+/// agreeing, on the row, on its line, on the card or in the finished words.
+#[test]
+fn runs_that_could_not_be_compared_are_not_said_to_agree() {
+    let base = super::space::finished("inputs-skipped");
+    let mut app = with_report(&base, |r| {
+        r.counts.identical = 828;
+        r.counts.skipped.insert("c-timed-out".into(), 3);
+    });
+    let read = app.snapshot.inputs.clone();
+    assert!(matches!(read.state, ic::State::Fresh));
+    assert_eq!(read.word(), "agree");
+    let (line, _) = row(&mut app, "Inputs — agree");
+    assert!(!line.contains("all"), "{line}");
+    assert_eq!(read.state_words(), "828 of 831 runs agree");
+    assert_eq!(
+        app.inputs_done_words().as_deref(),
+        Some("828 of 831 real-input runs agree with the C")
+    );
+}
+
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
 fn differ(r: &mut Report) {
     r.counts.identical = 828;

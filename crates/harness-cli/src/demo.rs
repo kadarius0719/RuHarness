@@ -454,8 +454,13 @@ fn inputs_line(target: &TargetArg) -> Result<String> {
         anyhow::bail!("the check on real inputs found a difference");
     }
     Ok(format!(
-        "{} runs on real inputs: the Rust program and the C program agree on every one",
-        report.counts.runs
+        "{} runs on real inputs: the Rust program and the C program agree on every one{}",
+        report.counts.runs,
+        if report.counts.skipped_total() > 0 {
+            " that could be compared"
+        } else {
+            ""
+        }
     ))
 }
 

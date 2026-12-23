@@ -242,10 +242,17 @@ impl App {
             .then(|| read.fresh())
             .flatten()
             .map(|r| {
+                let c = &r.counts;
                 format!(
-                    "{} real-input {} with the C{}",
-                    ic::thousands(r.counts.runs),
-                    if r.counts.runs == 1 {
+                    "{}{} real-input {} with the C{}",
+                    // A run that could not be compared agrees with nothing.
+                    if c.identical < c.runs {
+                        format!("{} of ", ic::thousands(c.identical))
+                    } else {
+                        String::new()
+                    },
+                    ic::thousands(c.runs),
+                    if c.runs == 1 {
                         "run agrees"
                     } else {
                         "runs agree"

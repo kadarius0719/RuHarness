@@ -284,10 +284,15 @@ impl InputsRead {
     }
 
     /// The row's word: [`Row::word`], or [`ONE_WAY_WORD`] when every run
-    /// agreed but the program was run one way only.
+    /// agreed but the program was run one way only; never `all` when some
+    /// runs could not be compared.
     pub fn word(&self) -> &'static str {
         if self.one_way().is_some() {
             ONE_WAY_WORD
+        } else if self.row() == Row::Agree
+            && self.fresh().is_some_and(|r| r.counts.skipped_total() > 0)
+        {
+            "agree"
         } else {
             self.row().word()
         }
@@ -310,8 +315,8 @@ impl InputsRead {
                 .fresh()
                 .map(|r| {
                     format!(
-                        "{} agree{}",
-                        runs_count(r.counts.runs),
+                        "{}{}",
+                        agree_words(r.counts.runs, r.counts.identical),
                         if self.one_way().is_some() {
                             ONE_WAY_TAIL
                         } else {
@@ -416,7 +421,24 @@ pub fn ending_words(runs: u64, identical: u64, different: u64, linked: bool) -> 
     } else if identical == 0 && runs > 0 {
         "no run could be compared".into()
     } else {
-        format!("{} agree", runs_count(runs))
+        agree_words(runs, identical)
+    }
+}
+
+/// `831 runs agree`; `828 of 831 runs agree` when the rest could not be
+/// compared: those are never counted as agreeing.
+fn agree_words(runs: u64, identical: u64) -> String {
+    match (runs, identical) {
+        (1, 1) => "1 run agrees".into(),
+        _ if identical < runs => {
+            let verb = if identical == 1 { "agrees" } else { "agree" };
+            format!(
+                "{} of {} {verb}",
+                ic::thousands(identical),
+                runs_count(runs)
+            )
+        }
+        _ => format!("{} agree", runs_count(runs)),
     }
 }
 
@@ -512,7 +534,12 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                     Tone::Plain,
                 ));
                 out.push(line(
-                    "The Rust program and the C program agreed on every run.",
+                    if r.counts.skipped_total() > 0 {
+                        "The Rust program and the C program agreed on every run that could be \
+                         compared."
+                    } else {
+                        "The Rust program and the C program agreed on every run."
+                    },
                     Tone::Plain,
                 ));
                 out.push(line(
@@ -544,7 +571,12 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 }
                 if read.row() == Row::Agree {
                     out.push(line(
-                        "The Rust program and the C program agree on every one.",
+                        if r.counts.skipped_total() > 0 {
+                            "The Rust program and the C program agree on every one that could be \
+                             compared."
+                        } else {
+                            "The Rust program and the C program agree on every one."
+                        },
                         Tone::Good,
                     ));
                     // A program that gave one output whatever its input:
@@ -772,6 +804,8 @@ mod tests {
         );
         assert_eq!(message_words("anything else"), "anything else");
         assert_eq!(ending_words(831, 831, 0, true), "831 runs agree");
+        assert_eq!(ending_words(831, 828, 0, true), "828 of 831 runs agree");
+        assert_eq!(ending_words(3, 1, 0, true), "1 of 3 runs agrees");
         assert_eq!(ending_words(831, 828, 3, true), "3 of 831 runs differ");
         assert_eq!(ending_words(831, 830, 1, true), "1 of 831 runs differs");
         assert_eq!(ending_words(5, 0, 0, true), "no run could be compared");
