@@ -827,6 +827,33 @@ fn plan_differences<'p>(
     added
 }
 
+/// The program's C files that no piece of `plan` holds, sorted: on today's
+/// scan and plan ([`is_todays`]) those with no function other files can call
+/// (variables or private functions alone, or nothing this build compiles),
+/// which `plan` makes no piece of. Not a C file that others include as text:
+/// it is read as theirs.
+pub fn held_by_no_piece(
+    ctx: &crate::TargetContext,
+    facts: &crate::Facts,
+    plan: &Plan,
+) -> Vec<String> {
+    let pieces: Vec<&Unit> = (plan.units.iter())
+        .filter(|u| no_piece(Some(facts), plan, u).is_none())
+        .collect();
+    let mut held: BTreeSet<String> = (pieces.iter())
+        .flat_map(|u| u.files.iter().chain([&u.cut_from]).cloned())
+        .collect();
+    for unit in &pieces {
+        held.extend(crate::sources::unit_closure(ctx, facts, &unit.files));
+    }
+    let mut none: Vec<String> = (facts.files.iter())
+        .map(|f| f.path.clone())
+        .filter(|path| path.ends_with(".c") && !held.contains(path))
+        .collect();
+    none.sort();
+    none
+}
+
 /// Why `unit` is no piece of the program although `plan` keeps it: it is set
 /// aside (`blocked`) and none of its files is C of its own any more. Each has
 /// either left the program (zstd, 2026-12-22: a test's C file that a later

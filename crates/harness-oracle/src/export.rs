@@ -1007,6 +1007,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         worth_knowing,
         test_programs,
         not_judged,
+        no_piece: core_program::held_by_no_piece(a.target, a.facts, a.plan),
         licence_files: a.licences.iter().map(|(f, _)| f.clone()).collect(),
     });
     files.push((ex::README_FILE.to_string(), readme.into_bytes()));

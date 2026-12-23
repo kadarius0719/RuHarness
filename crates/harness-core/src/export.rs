@@ -438,6 +438,8 @@ pub struct ReadmeFacts {
     /// The folders of the pieces whose newest check ended with no verdict
     /// ([`crate::not_judged::Recheck`]), each with when that was.
     pub not_judged: Vec<(String, String)>,
+    /// The program's C files no piece holds ([`crate::program::held_by_no_piece`]).
+    pub no_piece: Vec<String>,
     /// The licence files copied beside the README.
     pub licence_files: Vec<String>,
 }
@@ -626,6 +628,26 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             true => CLOSING_AMONG_OTHERS,
         });
         text.push_str("\n\n");
+    }
+    if !facts.no_piece.is_empty() {
+        const NAMED: usize = 5;
+        let n = facts.no_piece.len();
+        let named: Vec<String> = (facts.no_piece.iter().take(NAMED))
+            .map(|f| format!("`{}`", code_span(f)))
+            .collect();
+        let more = match n.saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let (are, define, their) = match n {
+            1 => ("C file has", "it defines", "Its"),
+            _ => ("C files have", "they define", "Their"),
+        };
+        text.push_str(&format!(
+            "{n} {are} no piece here, because {define} no function that other files can call: \
+             {}{more}. {their} C was checked only through the pieces that use it.\n\n",
+            named.join(", ")
+        ));
     }
     text.push_str(
         "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
@@ -1120,6 +1142,7 @@ mod tests {
             }],
             test_programs: Vec::new(),
             not_judged: Vec::new(),
+            no_piece: Vec::new(),
             licence_files: vec!["LICENSE".into()],
         }
     }
@@ -1337,6 +1360,26 @@ This is a translation of the original program, and its licence terms apply. The 
             readme_text(&f)
         );
         f.not_judged.clear();
+        // C with no piece of its own, by design.
+        f.no_piece = vec!["src/tables.c".into()];
+        let one = readme_text(&f);
+        assert!(
+            one.contains(
+                "1 C file has no piece here, because it defines no function that other files can \
+                 call: `src/tables.c`. Its C was checked only through the pieces that use it.\n\n"
+            ),
+            "{one}"
+        );
+        f.no_piece = (1..=7).map(|n| format!("t{n}.c")).collect();
+        let seven = readme_text(&f);
+        assert!(
+            seven.contains(
+                "7 C files have no piece here, because they define no function that other files \
+                 can call: `t1.c`, `t2.c`, `t3.c`, `t4.c`, `t5.c` and 2 more. Their C was"
+            ),
+            "{seven}"
+        );
+        f.no_piece.clear();
         f.licence_files.clear();
         f.pieces.truncate(1);
         let text = readme_text(&f);

@@ -1264,6 +1264,14 @@ fn a_program_is_finished_only_on_the_plan_of_today() {
     with(&["table.c"]);
     ok(&["scan"]);
     ok(&export);
+    let readme = std::fs::read_to_string(to.join("README.md")).unwrap();
+    assert!(
+        readme.contains(
+            "1 C file has no piece here, because it defines no function that other files can call: \
+             `src/table.c`. Its C was checked only through the pieces that use it."
+        ) && !readme.contains("race.c"),
+        "{readme}"
+    );
 
     let both_ways = out.path().join("both");
     let finishing: [&[&str]; 8] = [
