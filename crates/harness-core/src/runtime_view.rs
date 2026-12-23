@@ -131,10 +131,13 @@ pub const AGENTS_NEVER_ADOPT: &str = "If a command says this folder holds migrat
 /// Render the managed block body (without markers). Deterministic, ≤60 lines,
 /// only non-derivable ledger state (per the M2 spike's context-file evidence).
 /// A folder-form target's body is the same bytes as before tools existed.
+/// `left`: the units that are no piece of the program any more, not counted
+/// ([`crate::program::units_that_left`]).
 pub fn render_block_body(
     target_name: &str,
     at: BlockTarget<'_>,
     plan: &Plan,
+    left: &std::collections::BTreeSet<String>,
     risk: &[UnitRisk],
 ) -> String {
     let ledger = at.ledger;
@@ -158,7 +161,7 @@ pub fn render_block_body(
     b.push_str(&format!(
         "{} of {} units verified/merged. The ledger under `{ledger}/` is the source of truth — never hand-edit generated files; drive everything through `harness`.\n\n",
         verified,
-        plan.units.len()
+        plan.units.iter().filter(|u| !left.contains(&u.id)).count()
     ));
     b.push_str("Next units (execution order · risk 0-100):\n");
     if let Ok(order) = plan.execution_order() {
@@ -369,6 +372,7 @@ mod tests {
                 ledger: "migration/tools/t-lz4",
             },
             &plan,
+            &Default::default(),
             &[],
         );
         assert!(body.contains("(tool t-lz4)"), "{body}");
@@ -384,8 +388,22 @@ mod tests {
             "{body}"
         );
         assert!(body.ends_with(AGENTS_NEVER_ADOPT), "{body}");
-        let folder = render_block_body("lz4", FOLDER, &plan, &[]);
+        let folder = render_block_body("lz4", FOLDER, &plan, &Default::default(), &[]);
         assert!(folder.contains("`migration/plan.toml`") && !folder.contains("--tool"));
+    }
+
+    /// A unit whose files left the project is not among those counted.
+    #[test]
+    fn a_unit_that_is_no_piece_is_not_counted() {
+        let plan = Plan::parse(
+            std::path::Path::new("plan.toml"),
+            "schema_version = 1\n[[unit]]\nid = \"u-a\"\nstatus = \"verified\"\n\
+             [[unit]]\nid = \"u-gone\"\nstatus = \"blocked\"\n",
+        )
+        .expect("plan");
+        let left = std::iter::once("u-gone".to_string()).collect();
+        let body = render_block_body("z", FOLDER, &plan, &left, &[]);
+        assert!(body.contains("1 of 1 units verified/merged"), "{body}");
     }
 
     /// The folder form's body, pinned byte for byte: what every committed
@@ -399,7 +417,7 @@ mod tests {
             units: Vec::new(),
         };
         assert_eq!(
-            render_block_body("z", FOLDER, &plan, &[]),
+            render_block_body("z", FOLDER, &plan, &Default::default(), &[]),
             "## RuHarness migration state — z\n\n\
              0 of 0 units verified/merged. The ledger under `migration/` is the source of truth \
              — never hand-edit generated files; drive everything through `harness`.\n\n\

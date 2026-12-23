@@ -72,6 +72,7 @@ impl App {
             .units
             .iter()
             .zip(&self.files.units)
+            .filter(|(u, _)| u.is_piece())
             .map(|(u, i)| (u.unit.id.as_str(), &i.state, u.program_start().is_some()))
             .collect();
         if states.is_empty() {

@@ -63,7 +63,7 @@ impl App {
             to = format!("{to} {}", bp::REPLACED);
         }
         vec![
-            bp::what_line(self.snapshot.inputs.in_rust, self.snapshot.units.len()),
+            bp::what_line(self.snapshot.inputs.in_rust, self.snapshot.piece_count()),
             to,
             bp::THEN_TESTS.into(),
         ]

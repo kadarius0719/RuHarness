@@ -16,7 +16,8 @@
 
 use crate::error::Error;
 use crate::ledger::Ledger;
-use crate::plan::{OracleValue, Plan, Unit};
+use crate::plan::{OracleValue, Plan, Unit, UnitStatus};
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 /// The `[unit.oracle] kind` of the piece that holds `main`: the cargo-built
@@ -252,14 +253,57 @@ pub fn pieces(ledger: &Ledger, plan: &Plan, main: &Unit) -> Result<Vec<Piece>, E
         .collect())
 }
 
+/// Why `unit` is no piece of the program although the plan keeps it: it is
+/// set aside (`blocked`) and none of its files is among the project's files
+/// any more (zstd, 2026-12-22: a test's C file that a later scan left out).
+/// `None` for every piece of the program, and for one set aside while its C
+/// is still the project's. The one question every reader asks: such a unit
+/// is not counted and holds nothing back, and where it is named this is
+/// said.
+///
+/// Until the plan is made again a unit whose files just went is not
+/// `blocked` yet, and stays a piece: every reader then asks for `plan`.
+pub fn left_the_project(facts: &crate::Facts, unit: &Unit) -> Option<&'static str> {
+    let there = |file: &String| facts.files.iter().any(|f| &f.path == file);
+    if unit.status != UnitStatus::Blocked || unit.files.iter().any(there) {
+        return None;
+    }
+    match unit.files.len() {
+        0 => None,
+        1 => Some("its file is no longer in the project"),
+        _ => Some("its files are no longer in the project"),
+    }
+}
+
+/// The units of `plan` that [`left_the_project`], by id, for a reader that
+/// holds no facts: they are read only when a unit is set aside, and facts
+/// that cannot be read show nobody gone.
+pub fn units_that_left(ledger: &Ledger, plan: &Plan) -> BTreeSet<String> {
+    let aside = |u: &&Unit| u.status == UnitStatus::Blocked;
+    if !plan.units.iter().any(|u| aside(&u)) {
+        return BTreeSet::new();
+    }
+    let Ok(facts) = crate::Facts::load(&ledger.facts_path()) else {
+        return BTreeSet::new();
+    };
+    plan.units
+        .iter()
+        .filter(|u| left_the_project(&facts, u).is_some())
+        .map(|u| u.id.clone())
+        .collect()
+}
+
 /// The pieces of the plan but `main` that are still C (not accepted,
-/// blocked ones included), in the plan's execution order: while there is
-/// one, the piece holding `main` does not move.
+/// blocked ones included, but for a unit that [`left_the_project`]), in the
+/// plan's execution order: while there is one, the piece holding `main`
+/// does not move.
 pub fn still_c(ledger: &Ledger, plan: &Plan, main: &Unit) -> Result<Vec<String>, Error> {
+    let left = units_that_left(ledger, plan);
     Ok(plan
         .execution_order()?
         .into_iter()
-        .filter(|u| u.id != main.id && crate::deps::accepted_crate(ledger, u).is_none())
+        .filter(|u| u.id != main.id && !left.contains(&u.id))
+        .filter(|u| crate::deps::accepted_crate(ledger, u).is_none())
         .map(|u| u.id.clone())
         .collect())
 }
@@ -721,6 +765,62 @@ use u_blocks_rs as _;\n";
         assert!(kind_refusal(&main).is_none());
         assert!(is_program_unit(&main));
         assert!(check_kind(&piece_with_program_kind).is_err());
+    }
+
+    /// A unit the plan keeps although its files left the project is no
+    /// piece of the program, so it holds the last piece back no more than it
+    /// is counted (zstd, 2026-12-22: `u-parent-race`). One set aside whose C
+    /// is still the project's, even in part, holds it back.
+    #[test]
+    fn a_unit_whose_files_left_the_project_is_not_still_c() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-left-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let ledger = Ledger::new(&root);
+        std::fs::create_dir_all(ledger.dir()).expect("ledger");
+        let plan = Plan::parse(
+            Path::new("plan.toml"),
+            "schema_version = 1\n\
+             [[unit]]\nid = \"u-gone\"\nstatus = \"blocked\"\nfiles = [\"tests/gone.c\"]\n\
+             [[unit]]\nid = \"u-two\"\nstatus = \"blocked\"\nfiles = [\"x.c\", \"y.c\"]\n\
+             [[unit]]\nid = \"u-aside\"\nstatus = \"blocked\"\nfiles = [\"aside.c\"]\n\
+             [[unit]]\nid = \"u-part\"\nstatus = \"blocked\"\nfiles = [\"aside.c\", \"z.c\"]\n\
+             [[unit]]\nid = \"u-bare\"\nstatus = \"blocked\"\n\
+             [[unit]]\nid = \"u-new\"\nstatus = \"pending\"\nfiles = [\"went.c\"]\n\
+             [[unit]]\nid = \"u-main\"\nstatus = \"pending\"\nfiles = [\"main.c\"]\n\
+             symbols = [\"main\"]\n",
+        )
+        .expect("plan");
+        let main = plan.unit("u-main").expect("main");
+        let still = || still_c(&ledger, &plan, main).expect("still");
+        // Without the project's files nobody can say what left it.
+        let all = ["u-aside", "u-bare", "u-gone", "u-new", "u-part", "u-two"];
+        assert_eq!(still(), all);
+        let file = |path: &str| crate::facts::FileRecord {
+            path: path.into(),
+            hash: "blake3:00".into(),
+            includes: Vec::new(),
+        };
+        let facts = crate::Facts {
+            frontend: "c-tree-sitter".into(),
+            files: vec![file("aside.c"), file("main.c")],
+            ..Default::default()
+        };
+        facts.store(&ledger.facts_path()).expect("facts");
+        assert_eq!(still(), ["u-aside", "u-bare", "u-new", "u-part"]);
+        let left = |id: &str| left_the_project(&facts, plan.unit(id).expect("unit"));
+        assert_eq!(left("u-gone"), Some("its file is no longer in the project"));
+        assert_eq!(
+            left("u-two"),
+            Some("its files are no longer in the project")
+        );
+        // Set aside for another reason, or not set aside yet.
+        for id in ["u-aside", "u-part", "u-bare", "u-new", "u-main"] {
+            assert_eq!(left(id), None, "{id}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

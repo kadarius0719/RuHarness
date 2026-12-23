@@ -51,6 +51,14 @@ fn run(root: &Path, extra: &[&str]) -> Run {
 
 /// The four-piece program at `root`, adopted, scanned and planned.
 fn lay_out(root: &Path) {
+    lay_out_as(
+        root,
+        "plan: execution order: u-mix -> u-fold -> u-twist -> u-main",
+    );
+}
+
+/// [`lay_out`] over what `root` holds already, the plan saying `order`.
+fn lay_out_as(root: &Path, order: &str) {
     for (rel, text) in demo_program::FILES {
         common::write(&root.join(rel), text);
     }
@@ -58,12 +66,7 @@ fn lay_out(root: &Path) {
     assert_eq!(scan.code, 0, "{}{}", scan.stdout, scan.stderr);
     let plan = harness_in(root, &["plan", "--target", "."]);
     assert_eq!(plan.code, 0, "{}{}", plan.stdout, plan.stderr);
-    assert!(
-        plan.stdout
-            .contains("plan: execution order: u-mix -> u-fold -> u-twist -> u-main"),
-        "{}",
-        plan.stdout
-    );
+    assert!(plan.stdout.contains(order), "{}", plan.stdout);
 }
 
 /// How the test answers each piece's Rust.
@@ -923,6 +926,147 @@ fn a_test_program_the_model_will_not_write_says_why_and_what_next() {
     ] {
         assert!(all.lines().any(|l| l == line), "{line}\n{all}");
     }
+}
+
+/// A unit whose file left the project after it was planned (zstd's
+/// `u-parent-race`, a test's C file) is named with that and holds nothing
+/// back: the piece holding `main` still moves in the same run, which ends as
+/// one that moved every piece. A piece set aside whose C is the program's
+/// holds `main` back beside it.
+#[test]
+fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
+    const GONE: &str = "its file is no longer in the project, so it is no piece of the program";
+    let dir = TempDir::new("run-left-the-project");
+    let root = dir.path();
+    let extra = root.join("src/parent_race.c");
+    common::write(&extra, "int parent_race(int x) { return x + 1; }\n");
+    lay_out_as(
+        root,
+        "plan: execution order: u-mix -> u-fold -> u-parent_race -> u-twist -> u-main",
+    );
+    std::fs::remove_file(&extra).unwrap();
+    for cmd in ["scan", "plan"] {
+        let r = harness_in(root, &[cmd, "--target", "."]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    }
+    let plan_path = root.join("migration/plan.toml");
+    let plan = std::fs::read_to_string(&plan_path).unwrap();
+    assert!(
+        plan.contains("status = \"blocked\" # planner: files no longer present in facts"),
+        "{plan}"
+    );
+    let named = format!("run: left out: u-parent_race — set aside: {GONE}");
+    let list = run(root, &["--list"]);
+    assert_eq!(list.code, 0, "{}{}", list.stdout, list.stderr);
+    assert_eq!(
+        run_lines(&list.stdout),
+        [
+            "run: would move 4 pieces, one after another, with external, model fixture-model:",
+            "run:   1. u-mix — its test program, then its Rust",
+            "run:   2. u-fold — its test program, then its Rust",
+            "run:   3. u-twist — its test program, then its Rust",
+            "run:   4. u-main — its Rust, judged as the whole program",
+            &named,
+            "run: nothing was run (--list)",
+        ]
+    );
+    let status = |root: &Path| {
+        let r = harness_in(root, &["state", "status", "--target", "."]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        r.stdout
+    };
+    let said = status(root);
+    assert!(
+        said.contains(&format!("status: u-parent_race [blocked] {GONE} plan=")),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "status: the program as it stands: 0 of 4 pieces in Rust (u-main holds main)"
+        ),
+        "{said}"
+    );
+    // Asked for by its name, it is refused with why and the way to have it
+    // back, and no question is written.
+    let asks = ["--provider", "external", "--model", "fixture-model"];
+    for (cmd, extra) in [
+        ("verify", &asks[..0]),
+        ("gen-driver", &asks),
+        ("migrate", &asks),
+    ] {
+        let named = [cmd, "u-parent_race", "--target", "."];
+        let r = harness_in(root, &[&named[..], extra].concat());
+        assert_eq!(r.code, 1, "{cmd}: {}{}", r.stdout, r.stderr);
+        assert!(
+            r.stderr.contains(&format!(
+                "u-parent_race is set aside: {GONE}, and there is nothing to do for it; to have \
+                 it back, put its C back, then run `harness scan` and `harness plan`"
+            )),
+            "{cmd}: {}",
+            r.stderr
+        );
+    }
+    assert!(!root.join("migration/units/u-parent_race").exists());
+    // `main`'s own refusal names the pieces that are still C, not that one.
+    let alone = harness_in(
+        root,
+        &[
+            "migrate",
+            "u-main",
+            "--target",
+            ".",
+            "--provider",
+            "external",
+        ],
+    );
+    assert_eq!(alone.code, 1, "{}{}", alone.stdout, alone.stderr);
+    assert!(
+        alone
+            .stderr
+            .contains("u-main moves last: these pieces are still C: u-mix, u-fold, u-twist\n"),
+        "{}",
+        alone.stderr
+    );
+
+    // u-twist set aside by the person, its C the program's: `main` waits for
+    // it, and for it alone.
+    let at = plan.find("id = \"u-twist\"").unwrap();
+    let (before, after) = plan.split_at(at);
+    let aside = after.replacen("status = \"pending\"", "status = \"blocked\"", 1);
+    common::write(&plan_path, &format!("{before}{aside}"));
+    let list = run(root, &["--list"]);
+    assert_eq!(
+        run_lines(&list.stdout)[3..],
+        [
+            "run: left out: u-twist — set aside: the plan marks it blocked",
+            "run: left out: u-main — it holds the program's start and moves last, but u-twist \
+             is still C",
+            &named,
+            "run: nothing was run (--list)",
+        ]
+    );
+    common::write(&plan_path, &plan);
+
+    // Run to the end: `main` moves too, and the program is all in Rust.
+    let runs = drive(root, Answer::Right);
+    let last = runs.last().unwrap();
+    assert_eq!(last.code, 0, "{}{}", last.stdout, last.stderr);
+    let lines = run_lines(&last.stdout);
+    for line in [
+        "run: piece 1 of 1, u-main: in Rust and accepted (…)",
+        "run: every piece is in Rust — now the check on many real inputs",
+        "run: every check agrees — next, write the program: `harness export --to <folder>`",
+    ] {
+        assert!(lines.iter().any(|l| l == line), "{line}\n{}", last.stdout);
+    }
+    let said = status(root);
+    assert!(
+        said.contains(
+            "status: the program as it stands: 4 of 4 pieces in Rust, its crate in \
+             migration/units/u-main/u_main_rs — it builds with cargo alone"
+        ),
+        "{said}"
+    );
 }
 
 /// A piece set aside in the plan is left out with its reason, and so is

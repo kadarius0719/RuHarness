@@ -163,6 +163,9 @@ pub enum Now {
     InRust,
     /// The plan set it aside (`status = "blocked"`).
     SetAside,
+    /// The plan keeps it, set aside, and it is no piece of the program: why
+    /// ([`crate::program::left_the_project`]).
+    NoPiece(&'static str),
     /// Another harness command is writing its records right now.
     Busy,
     /// Something must be put right before it can move: the words say what.
@@ -237,6 +240,8 @@ pub enum Why {
     StaysC,
     /// The plan set it aside.
     SetAside,
+    /// It is no piece of the program any more ([`Now::NoPiece`]).
+    NoPiece(&'static str),
     /// Another harness command is working on it.
     Busy,
     /// Its C uses what the rules cannot grant, or (for the piece holding
@@ -276,6 +281,7 @@ impl Why {
         match self {
             Why::StaysC => "stays C: no test program can check it".into(),
             Why::SetAside => "set aside: the plan marks it blocked".into(),
+            Why::NoPiece(why) => format!("set aside: {why}, {}", status::NO_PIECE_WORDS),
             Why::Busy => "another harness command is working on it".into(),
             // The sentence names the piece first; said after its id, it
             // is said once.
@@ -363,6 +369,10 @@ pub struct RunPlan {
     pub taken: Vec<Taken>,
     /// The pieces it leaves out, in the same order.
     pub left_out: Vec<LeftOut>,
+    /// The units the plan keeps that are no piece of the program any more
+    /// ([`Now::NoPiece`]), named with why: with none left out, every piece
+    /// that is not taken is in Rust, whatever stands here.
+    pub no_pieces: Vec<LeftOut>,
     /// How many pieces are in Rust and accepted already.
     pub in_rust: usize,
 }
@@ -381,6 +391,13 @@ pub fn plan_run(pieces: &[Piece], asks: Option<&Asks>) -> RunPlan {
     let mut plan = RunPlan::default();
     let mut starts: Vec<&Piece> = Vec::new();
     for p in pieces {
+        if let Now::NoPiece(why) = p.now {
+            plan.no_pieces.push(LeftOut {
+                id: p.id.clone(),
+                why: Why::NoPiece(why),
+            });
+            continue;
+        }
         if p.start.is_some() {
             starts.push(p);
             continue;
@@ -455,6 +472,7 @@ fn decide(p: &Piece, asks: Option<&Asks>) -> Decision {
     match &p.now {
         Now::InRust => return Decision::InRust,
         Now::SetAside => return Decision::Leave(Why::SetAside),
+        Now::NoPiece(why) => return Decision::Leave(Why::NoPiece(why)),
         Now::Busy => return Decision::Leave(Why::Busy),
         Now::NeedsAttention(why) => return Decision::Leave(Why::NeedsAttention(why.clone())),
         Now::Failing => return Decision::Leave(Why::Failing),
@@ -589,7 +607,7 @@ fn now_of(
     let id = &unit.id;
     let st = r.status.as_str();
     if st == "blocked" {
-        return Ok(Now::SetAside);
+        return Ok(r.left_the_project.map_or(Now::SetAside, Now::NoPiece));
     }
     if r.write_in_flight.is_some() {
         return Ok(Now::Busy);
@@ -892,6 +910,35 @@ mod tests {
         assert_eq!(plan.taken[3].step, Step::Start { earlier_try: false });
         assert!(plan.left_out.is_empty());
         assert_eq!(plan.in_rust, 1);
+    }
+
+    /// A unit that is no piece any more is named with why, apart from the
+    /// pieces left out, so that nothing reads it as one that stays C; one
+    /// set aside for another reason is left out.
+    #[test]
+    fn a_unit_that_is_no_piece_any_more_is_named_apart() {
+        let why = "its file is no longer in the project";
+        let mut main_gone = start(Now::NoPiece(why), &["u-a"], None);
+        main_gone.id = "u-old_main".into();
+        let pieces = vec![
+            piece("u-gone", Now::NoPiece(why)),
+            main_gone,
+            piece("u-a", Now::InRust),
+            start(Now::MovesLast, &[], None),
+        ];
+        let plan = plan_run(&pieces, Some(&asks()));
+        assert_eq!(ids(&plan), ["u-main"]);
+        assert!(plan.left_out.is_empty(), "{:?}", plan.left_out);
+        assert_eq!(plan.in_rust, 1);
+        let named: Vec<String> = (plan.no_pieces.iter())
+            .map(|l| format!("{}: {}", l.id, l.why.words(&l.id, None)))
+            .collect();
+        let said = "set aside: its file is no longer in the project, so it is no piece of the \
+                    program";
+        assert_eq!(
+            named,
+            [format!("u-gone: {said}"), format!("u-old_main: {said}")]
+        );
     }
 
     /// Each reason a piece is left out, in the plan's order; a piece the

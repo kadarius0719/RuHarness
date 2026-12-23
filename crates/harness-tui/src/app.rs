@@ -1588,7 +1588,8 @@ pub fn finished_line_in(line: &str, fits: impl Fn(&str) -> bool) -> String {
 
 impl App {
     /// Every piece of the plan is accepted in Rust and green, the one
-    /// holding the program's `main` among them, and none is set aside: the
+    /// holding the program's `main` among them, and none is set aside (a
+    /// unit whose files left the project is no piece): the
     /// program is built by cargo alone (as `harness state status` says it,
     /// [`harness_core::status::program_line`]).
     pub fn builds_with_cargo_alone(&self) -> bool {
@@ -1597,7 +1598,8 @@ impl App {
             .iter()
             .any(|u| u.program_start().is_some())
             && !self.files.units.is_empty()
-            && self.files.units.iter().all(|i| i.state.in_rust())
+            && (self.snapshot.units.iter().zip(&self.files.units))
+                .all(|(u, i)| i.state.in_rust() || !u.is_piece())
     }
 }
 

@@ -781,7 +781,7 @@ fn open_question_lines(app: &App, u: &UnitView) -> Vec<String> {
 
 fn units(app: &App) -> Explained {
     let (_, _, stay) = piece_counts(app);
-    let n = app.snapshot.units.len();
+    let n = app.snapshot.piece_count();
     let all = format!(
         "The program's pieces: {}, each a group of C functions that move to Rust together.",
         plural(n, "piece", "pieces")
@@ -1049,6 +1049,13 @@ fn unit(app: &App, id: &str) -> Explained {
     let unsure = crate::files::stale_callees_words(&unsure_ids)
         .or_else(|| not_measured.then(|| crate::files::NOT_MEASURED.to_string()));
     let hint = match &state {
+        UnitState::Blocked if !u.is_piece() => fit(&[
+            format!(
+                "{id} is no piece of the program any more: {}.",
+                crate::files::set_aside_reason(&app.snapshot, id)
+            ),
+            format!("{id} is no piece of the program any more."),
+        ]),
         UnitState::MovesLast => fit(&[
             format!(
                 "{id} holds the program's start: it moves last, when every other piece is in Rust{}.",
@@ -1133,10 +1140,17 @@ fn unit(app: &App, id: &str) -> Explained {
         _ => unit_state_clause(&state),
     };
     let mut card = vec![
-        format!(
-            "One piece of the program: {funcs} in {} {moves}.",
-            files_words(u)
-        ),
+        match u.is_piece() {
+            true => format!(
+                "One piece of the program: {funcs} in {} {moves}.",
+                files_words(u)
+            ),
+            false => format!(
+                "No piece of the program any more: it was {funcs} in {}. The plan keeps it, and \
+                 nothing waits for it.",
+                files_words(u)
+            ),
+        },
         format!("Now: {state_clause}."),
     ];
     // Only a terminal clears it: its own line says how, whole.

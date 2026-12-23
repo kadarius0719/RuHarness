@@ -463,6 +463,12 @@ impl UnitView {
         self.program.as_ref()
     }
 
+    /// It is a piece of the program, not a unit the plan keeps although its
+    /// files left the project ([`harness_core::program::left_the_project`]).
+    pub fn is_piece(&self) -> bool {
+        self.report.left_the_project.is_none()
+    }
+
     /// Its Rust is the next step: its test program is ready, or it is the
     /// piece holding `main`, which needs none.
     pub fn rust_next(&self) -> bool {
@@ -1022,6 +1028,12 @@ impl Snapshot {
 }
 
 impl Snapshot {
+    /// How many pieces the program has: every unit of the plan but those
+    /// whose files left the project ([`UnitView::is_piece`]).
+    pub fn piece_count(&self) -> usize {
+        self.units.iter().filter(|u| u.is_piece()).count()
+    }
+
     /// The units' indices in the plan's execution order (leaves first), the
     /// plan's own order when it cannot be computed.
     pub fn execution_order(&self) -> Vec<usize> {
@@ -1273,7 +1285,9 @@ fn unit_view(
             })
             .unwrap_or_default(),
         memory_grant: harness_core::worth_knowing::memory_granted(facts, unit),
-        program: if unit.holds_main() {
+        program: if unit.holds_main()
+            && harness_core::program::left_the_project(facts, unit).is_none()
+        {
             Some(ProgramStart {
                 still_c: harness_core::program::still_c(ledger, plan, unit)?,
                 check_off: harness_core::program::whole_program_off_refusal(ctx, &unit.id),

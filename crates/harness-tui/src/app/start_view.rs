@@ -188,7 +188,9 @@ fn left_kind(why: &Why) -> Left {
         | Why::Waiting
         | Why::Kept { .. } => Left::NeedsYou,
         Why::MovesLast(_) => Left::Waits,
-        Why::StaysC | Why::SetAside | Why::Busy | Why::CannotMove(_) => Left::StaysC,
+        Why::StaysC | Why::SetAside | Why::NoPiece(_) | Why::Busy | Why::CannotMove(_) => {
+            Left::StaysC
+        }
     }
 }
 
@@ -457,7 +459,9 @@ impl App {
         if !plan.taken.is_empty() {
             return Screen::Before(plan);
         }
-        if self.files.units.iter().any(|i| !i.state.in_rust()) {
+        if (self.snapshot.units.iter().zip(&self.files.units))
+            .any(|(u, i)| u.is_piece() && !i.state.in_rust())
+        {
             return Screen::NeedsYou(plan);
         }
         Screen::Tool(self.next_step())
@@ -488,14 +492,16 @@ impl App {
     }
 
     /// The cells, one per piece in the plan's order, by what each is now
-    /// and what `plan` would do with it.
+    /// and what `plan` would do with it; none for a unit that is no piece
+    /// any more.
     fn start_cells(&self, plan: &RunPlan) -> Vec<Cell> {
         let run = self.plan_run.as_ref();
         self.snapshot
             .execution_order()
             .into_iter()
             .filter_map(|i| {
-                let id = self.snapshot.units.get(i)?.unit.id.as_str();
+                let u = self.snapshot.units.get(i).filter(|u| u.is_piece())?;
+                let id = u.unit.id.as_str();
                 let state = &self.files.units.get(i)?.state;
                 if state.in_rust() {
                     return Some(Cell::Done);
@@ -584,7 +590,7 @@ impl App {
             .iter()
             .filter(|i| i.state.in_rust())
             .count();
-        (done, self.files.units.len())
+        (done, self.snapshot.piece_count())
     }
 
     /// a. A plan run is on.
@@ -1144,7 +1150,9 @@ impl App {
                         "a run makes its Rust, last: it holds the program's start".into()
                     }
                 }
-            } else if let Some(l) = plan.left_out.iter().find(|l| l.id == id) {
+            } else if let Some(l) =
+                (plan.left_out.iter().chain(&plan.no_pieces)).find(|l| l.id == id)
+            {
                 format!("left as it is: {}", self.start_reason(id, &l.why))
             } else {
                 info.state.word()

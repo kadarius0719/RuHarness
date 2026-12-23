@@ -549,7 +549,7 @@ pub fn program_start_lines(
 /// Why the plan set piece `id` aside (`status = "blocked"`), in the
 /// screen's words, from what the plan and the scan say today (fix 4 of the
 /// newcomer walk): its files now belong to another piece; its files are no
-/// longer part of the program; its functions are private to the files that
+/// longer in the project ([`harness_core::program::left_the_project`]); its functions are private to the files that
 /// include them (a header's `static` functions), so they moved with the
 /// pieces that use them; else the plan no longer makes it a piece (set
 /// aside by hand, or by an older plan).
@@ -578,11 +578,8 @@ pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
     let Some(facts) = &snapshot.facts else {
         return "the plan no longer makes it a piece".into();
     };
-    let present = files
-        .iter()
-        .any(|f| facts.files.iter().any(|r| &r.path == f));
-    if !present {
-        return "its files are no longer part of the program".into();
+    if let Some(why) = harness_core::program::left_the_project(facts, &u.unit) {
+        return why.into();
     }
     let exported = facts
         .symbols
@@ -1476,7 +1473,7 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
         _ => test_program,
     };
     let now = match state {
-        UnitState::Blocked => Now::SetAside,
+        UnitState::Blocked => (unit.report.left_the_project).map_or(Now::SetAside, Now::NoPiece),
         UnitState::Busy(_) => Now::Busy,
         UnitState::Attention(_) | UnitState::Other(_) => Now::NeedsAttention(state.word()),
         UnitState::Failing => Now::Failing,

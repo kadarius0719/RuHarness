@@ -501,6 +501,105 @@ fn c_the_start_is_done_and_the_program_builds_with_cargo_alone() {
     assert!(!app.builds_with_cargo_alone());
 }
 
+/// A unit the plan keeps although its file left the project (zstd's
+/// `u-parent-race`) is no piece: the start does not wait for it, no count
+/// holds it, it stops nobody from finishing the program, and its hint and
+/// its card say why it is there.
+#[test]
+fn a_unit_whose_file_left_the_project_is_no_piece() {
+    const GONE: &str = "u-parent-race";
+    let base = app_of("targets/zopfli", "start-left-the-project");
+    let pieces = base.snapshot.units.len();
+    let plan = base.config.target.join("migration/plan.toml");
+    let text_was = std::fs::read_to_string(&plan).unwrap();
+    std::fs::write(
+        &plan,
+        format!(
+            "{text_was}\n[[unit]]\nid = \"{GONE}\"\nstatus = \"blocked\" # planner: files no \
+             longer present in facts\nfiles = [\"tests/parent-race.c\"]\nsource_hash = \
+             \"blake3:00\"\nsymbols = [\"race\"]\ninterface = [\"int race(void)\"]\n\
+             depends_on = []\ntest_strategy = \"\"\ndone_criteria = \"\"\n"
+        ),
+    )
+    .unwrap();
+    let mut app = crate::app::tests::app_of_path(&base.config.target);
+    assert_eq!(app.snapshot.units.len(), pieces + 1);
+    assert_eq!(app.snapshot.piece_count(), pieces);
+    let m = main_at(&app);
+    let still_c = |app: &App, i: usize| {
+        app.snapshot.units[i]
+            .program_start()
+            .unwrap()
+            .still_c
+            .clone()
+    };
+    assert_eq!(still_c(&app, m), still_c(&base, main_at(&base)));
+
+    // Named, with why: the hint, the card, the start screen's list.
+    let why = "its file is no longer in the project";
+    let said = crate::explain::explain(&app, &Selection::Unit(GONE.into()));
+    assert_eq!(
+        said.hint,
+        format!("{GONE} is no piece of the program any more: {why}.")
+    );
+    assert!(
+        said.card[0].starts_with("No piece of the program any more: it was 1 function in "),
+        "{:#?}",
+        said.card
+    );
+    assert_eq!(said.card[1], format!("Now: it is set aside — {why}."));
+    let listed = app.start_pieces_card();
+    assert!(
+        listed.contains(&format!(
+            "{GONE} — left as it is: set aside: {why}, so it is no piece of the program"
+        )),
+        "{listed:#?}"
+    );
+    app.select(Selection::Units);
+    let screen = text(&render(&mut app, 160, 60));
+    assert!(screen.contains(&format!("Pieces ({pieces})")), "{screen}");
+    app.select(Selection::Project);
+    let words = view_words(&text(&render(&mut app, 160, 60)));
+    let line = words.split(&format!("Pieces ({pieces}): ")).nth(1);
+    assert!(line.is_some_and(|l| !l.contains("set aside")), "{words}");
+
+    // Every piece of the program in Rust: finished, on every screen.
+    for (i, u) in app.snapshot.units.iter_mut().enumerate() {
+        if u.unit.id != GONE {
+            u.report.status = "verified".into();
+            u.unit.status = harness_core::plan::UnitStatus::Verified;
+            app.files.units[i].state = UnitState::Migrated(crate::files::Origin::Pipeline);
+        }
+    }
+    let gone = app.snapshot.units.len() - 1;
+    assert_eq!(app.files.units[gone].state, UnitState::Blocked);
+    assert!(app.builds_with_cargo_alone());
+    assert_eq!(app.program_missing(), None);
+    let model = app.start_model(std::time::Instant::now());
+    assert!(!format!("{model:?}").contains("Needs you"), "{model:?}");
+    assert_eq!(model.cells.len(), pieces);
+    assert!(
+        !model.cells.iter().any(|c| *c != crate::start::Cell::Done),
+        "{:?}",
+        model.cells
+    );
+    assert!(
+        !format!("{model:?}").contains(&format!("of {}", pieces + 1)),
+        "{model:?}"
+    );
+
+    // Set aside while its C is still the project's: as before.
+    app.snapshot.units[gone].report.left_the_project = None;
+    assert!(!app.builds_with_cargo_alone());
+    assert_eq!(
+        app.program_missing(),
+        Some(format!(
+            "{GONE} is set aside, so the program cannot be finished in this version."
+        ))
+    );
+    assert_eq!(app.snapshot.piece_count(), pieces + 1);
+}
+
 /// The finished line itself, with and without the real-inputs words, and
 /// the start that cannot move after a piece that stays C for good: drawn
 /// at 80 columns on the tool row.

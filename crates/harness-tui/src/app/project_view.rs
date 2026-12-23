@@ -155,13 +155,19 @@ impl ToolProgress {
             ..ToolProgress::default()
         };
         // The piece holding main moves last: while any other piece is not
-        // done (one set aside included, as `harness migrate` counts them).
+        // done (one set aside included, but for a unit whose files left the
+        // project, as `harness migrate` counts them).
         // A cheap look: the whole-program check is the tool's own card's to
         // say.
-        let others_done = plan
-            .units
-            .iter()
-            .all(|u| u.holds_main() || matches!(u.status.as_str(), "verified" | "merged"));
+        let left = harness_core::program::units_that_left(
+            &harness_core::ledger::Ledger::at(root, &dir),
+            &plan,
+        );
+        let others_done = plan.units.iter().all(|u| {
+            u.holds_main()
+                || left.contains(&u.id)
+                || matches!(u.status.as_str(), "verified" | "merged")
+        });
         for u in plan.units.iter().filter(|u| u.status.as_str() != "blocked") {
             p.pieces += 1;
             if matches!(u.status.as_str(), "verified" | "merged") {
@@ -1848,5 +1854,25 @@ mod progress_tests {
         assert_eq!((p.pieces, p.done, p.moves_last, p.movable()), (2, 1, 0, 2));
         assert_eq!(p.row_word(), "1/2 in Rust");
         assert_eq!(p.words(), "2 pieces · 1 done");
+        // A unit whose file left the project neither counts nor holds the
+        // start back; one set aside whose C is still the project's does.
+        harness_core::Facts {
+            files: vec![harness_core::facts::FileRecord {
+                path: "aside.c".into(),
+                hash: "blake3:00".into(),
+                includes: Vec::new(),
+            }],
+            ..Default::default()
+        }
+        .store(&tool.join("facts.jsonl"))
+        .unwrap();
+        for (file, moves_last) in [("gone.c", 0), ("aside.c", 1)] {
+            let aside = format!(
+                "\n[[unit]]\nid = \"u-aside\"\nstatus = \"blocked\"\nfiles = [\"{file}\"]\n"
+            );
+            std::fs::write(tool.join("plan.toml"), plan("verified") + &aside).unwrap();
+            let p = ToolProgress::read(&dir.0, "t-p");
+            assert_eq!((p.pieces, p.moves_last), (2, moves_last), "{file}");
+        }
     }
 }

@@ -264,6 +264,11 @@ pub struct UnitReport {
     /// while it is not accepted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_main: bool,
+    /// The plan keeps it, set aside, and it is no piece of the program: none
+    /// of its files is in the project any more, in these words
+    /// ([`crate::program::left_the_project`]). Its line says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_the_project: Option<&'static str>,
     /// The piece stays C for lack of a test program ([`no_test_possible`]):
     /// asked for one, the model answered that none can check it. Its line
     /// says so; it is not counted among the pieces that can move.
@@ -407,6 +412,10 @@ const RECHECK_CLEARS: [&str; 8] = [
 /// What the line says after the status of the piece holding `main`, while
 /// it is not accepted.
 pub const HOLDS_MAIN_WORDS: &str = "holds main — moves last, when every other piece is in Rust";
+
+/// What follows [`UnitReport::left_the_project`] and a comma, where it is
+/// said of a unit that a run or the status names.
+pub const NO_PIECE_WORDS: &str = "so it is no piece of the program";
 
 /// What the program line ends with when every piece, the one holding
 /// `main` too, is in Rust ([`program_line`]).
@@ -962,7 +971,9 @@ impl UnitReport {
             None => desc,
         };
         let accepted = matches!(self.status.as_str(), "verified" | "merged");
-        let main = if self.holds_main && !accepted {
+        let main = if let Some(why) = self.left_the_project {
+            format!(" {why}, {NO_PIECE_WORDS}")
+        } else if self.holds_main && !accepted {
             format!(" {HOLDS_MAIN_WORDS}")
         } else if self.no_test_possible {
             format!(" {NO_TEST_POSSIBLE_WORDS}")
@@ -1333,7 +1344,10 @@ fn compute(
     // (red, or stale because crate/source/driver changed since), and fresh
     // green evidence the status never absorbed.
     let done_claimed = matches!(unit.status, UnitStatus::Verified | UnitStatus::Merged);
+    let left_the_project = crate::program::left_the_project(facts, unit);
     let contradiction = match verdict.state {
+        // No piece of the program: its records ask for nothing.
+        _ if left_the_project.is_some() => false,
         VerdictState::Present => {
             let green = verdict.green == Some(true);
             let fresh = verdict.stale.is_empty();
@@ -1457,6 +1471,7 @@ fn compute(
         changed_callees,
         part_out_of_date: crate::cut::part_out_of_date(ctx, facts, lookup, unit),
         holds_main: unit.holds_main(),
+        left_the_project,
         // Of today's C only: with the C changed since planning, the piece
         // is out of date first.
         no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
@@ -1548,8 +1563,9 @@ pub fn counted_pieces(ledger: &Ledger, plan: &Plan) -> usize {
 /// [`UnitReport::no_test_possible`]), which it names: "(u-cli holds main;
 /// u-bench has no test program that can check it)". The piece holding
 /// `main` is named only while it is not in Rust. When every piece of the
-/// plan is in Rust, the one holding `main` too (none blocked, none without
-/// a test program), the line names the program crate's folder relative to
+/// program is in Rust, the one holding `main` too (none blocked, none without
+/// a test program; a unit that [`crate::program::left_the_project`] is no
+/// piece), the line names the program crate's folder relative to
 /// the project and ends with [`BUILDS_WITH_CARGO_WORDS`].
 pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String {
     let pieces: Vec<&Unit> = plan
@@ -1575,7 +1591,8 @@ pub fn program_line(ledger: &Ledger, plan: &Plan, no_test: &[String]) -> String 
         .iter()
         .find(|u| u.holds_main())
         .and_then(|u| crate::deps::accepted_crate(ledger, u));
-    if let (Some(dir), true) = (program_crate, rust == n && n == plan.units.len()) {
+    let whole = || n + crate::program::units_that_left(ledger, plan).len() == plan.units.len();
+    if let (Some(dir), true) = (program_crate, rust == n && whole()) {
         let shown = dir.strip_prefix(ledger.root()).unwrap_or(&dir);
         line.push_str(&format!(
             ", its crate in {} — {BUILDS_WITH_CARGO_WORDS}",
@@ -2024,6 +2041,25 @@ mod tests {
         };
         assert!(now().source_fresh);
         assert!(now().verdict.stale.is_empty(), "{:?}", now().verdict.stale);
+        // Set aside with a green check on record: the two disagree, but not
+        // of a unit whose file a later scan left out.
+        let latest = ledger.verdict_latest_path("u");
+        let mut verdict = Verdict::load(&latest).expect("verdict");
+        verdict.green = true;
+        verdict.store(&latest).expect("stored");
+        let mut aside = unit.clone();
+        aside.status = UnitStatus::Blocked;
+        let mut without = facts.clone();
+        without.files.retain(|f| f.path != "a.c");
+        for (facts, disagree) in [(&facts, true), (&without, false)] {
+            let plan = empty_plan();
+            let lookup = &crate::deps::Lookup::new(&plan);
+            let r = compute(&ctx, &ledger, facts, lookup, &aside, None).expect("report");
+            assert_eq!(r.verdict.green, Some(true));
+            assert!(r.verdict.stale.is_empty(), "{:?}", r.verdict.stale);
+            assert_eq!(r.contradiction, disagree);
+            assert_eq!(r.left_the_project.is_none(), disagree);
+        }
         // b.c's header moves nothing of a's; a's moves both.
         put("d2/cfg.h", "#define W 3\n");
         assert!(now().verdict.stale.is_empty(), "{:?}", now().verdict.stale);
@@ -2057,6 +2093,7 @@ mod tests {
             part_out_of_date: None,
             files_cut: Vec::new(),
             holds_main: false,
+            left_the_project: None,
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_before_signals: false,
@@ -2206,6 +2243,34 @@ mod tests {
             program_line(&ledger, &plan, &[]),
             "the program as it stands: 2 of 2 pieces in Rust, its crate in \
              migration/units/u-main/u_main_rs — it builds with cargo alone"
+        );
+        // A unit whose file left the project takes nothing from that; one
+        // set aside whose C is still the program's does.
+        let aside = |file: &str| {
+            let text = plan_text("verified").replacen(
+                "schema_version = 1\n\n",
+                &format!(
+                    "schema_version = 1\n\n[[unit]]\nid = \"u-old\"\nstatus = \"blocked\"\n\
+                     files = [\"{file}\"]\n\n"
+                ),
+                1,
+            );
+            Plan::parse(std::path::Path::new("plan.toml"), &text).expect("plan")
+        };
+        crate::Facts {
+            files: vec![crate::facts::FileRecord {
+                path: "here.c".into(),
+                hash: "blake3:00".into(),
+                includes: Vec::new(),
+            }],
+            ..Default::default()
+        }
+        .store(&ledger.facts_path())
+        .expect("facts");
+        assert!(program_line(&ledger, &aside("gone.c"), &[]).ends_with(BUILDS_WITH_CARGO_WORDS));
+        assert_eq!(
+            program_line(&ledger, &aside("here.c"), &[]),
+            "the program as it stands: 2 of 2 pieces in Rust"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -735,7 +735,7 @@ fn node_name(app: &App, sel: &Selection) -> String {
         Selection::Dir(d) => format!("{}/", d.rsplit('/').next().unwrap_or(d)),
         Selection::File(p) => p.rsplit('/').next().unwrap_or(p).to_string(),
         Selection::Function(_, name) => format!("{}()", short_symbol(name)),
-        Selection::Units => format!("Pieces ({})", app.snapshot.units.len()),
+        Selection::Units => format!("Pieces ({})", app.snapshot.piece_count()),
         Selection::Unit(id) => id.clone(),
         Selection::Crate(_) => "Rust".into(),
         Selection::Attempt(_, id) => short_id(id),
@@ -3016,7 +3016,10 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
     }
     if !app.snapshot.units.is_empty() {
         let mut counts: Vec<(String, usize)> = Vec::new();
-        for info in &app.files.units {
+        for (u, info) in app.snapshot.units.iter().zip(&app.files.units) {
+            if !u.is_piece() {
+                continue;
+            }
             let (glyph, word) = info.label();
             let key = format!("{glyph} {word}").trim().to_string();
             match counts.iter_mut().find(|(k, _)| *k == key) {
@@ -3030,7 +3033,7 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
             .collect::<Vec<_>>()
             .join(" · ");
         lines.extend(headed(
-            &format!("Pieces ({}): {text}", app.snapshot.units.len()),
+            &format!("Pieces ({}): {text}", app.snapshot.piece_count()),
             width,
         ));
     }

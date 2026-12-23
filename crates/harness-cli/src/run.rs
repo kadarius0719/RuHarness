@@ -230,9 +230,15 @@ pub(crate) fn one_piece(ctx: &TargetContext, id: &str, step: &Step) -> String {
     }
 }
 
+/// What a run does not take, for the lines and the events that name it: the
+/// pieces it leaves out, then the units that are no piece any more.
+fn not_taken(run: &plan_run::RunPlan) -> impl Iterator<Item = &plan_run::LeftOut> {
+    run.left_out.iter().chain(&run.no_pieces)
+}
+
 /// The lines saying what the run leaves out, one per piece.
-fn left_out_lines(ctx: &TargetContext, left: &[plan_run::LeftOut]) -> Vec<String> {
-    left.iter()
+fn left_out_lines(ctx: &TargetContext, run: &plan_run::RunPlan) -> Vec<String> {
+    not_taken(run)
         .map(|l| {
             format!(
                 "run: left out: {} — {}",
@@ -338,8 +344,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let rp = plan_run::plan_run(&pieces_now, Some(&asks));
     let n = rp.taken.len();
     let left_events = || {
-        rp.left_out
-            .iter()
+        not_taken(&rp)
             .map(|l| LeftOutEvent {
                 unit: l.id.clone(),
                 why: l.why.words(&l.id, tool),
@@ -369,7 +374,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                 ));
             }
         }
-        for line in left_out_lines(&ctx, &rp.left_out) {
+        for line in left_out_lines(&ctx, &rp) {
             out(line);
         }
         for r in reports
@@ -408,7 +413,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
             return finish(&ctx, &ledger, &args, &behind);
         }
         out("run: nothing to move now".into());
-        for line in left_out_lines(&ctx, &rp.left_out) {
+        for line in left_out_lines(&ctx, &rp) {
             out(line);
         }
         say_behind(tool, &behind);
@@ -434,7 +439,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     if args.then_finish {
         out("run: Ctrl-C stops it; run the same command again to go on from there".into());
     }
-    for line in left_out_lines(&ctx, &rp.left_out) {
+    for line in left_out_lines(&ctx, &rp) {
         out(line);
     }
     count_behind(tool, &behind);

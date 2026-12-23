@@ -201,6 +201,11 @@ fn report(r: &UnitReport) -> Value {
             obj.insert("linked_folder".into(), json!(words));
         }
     }
+    // The plan keeps it, and it is no piece of the program: our own words.
+    if let (Some(why), Some(obj)) = (r.left_the_project, out.as_object_mut()) {
+        let why = format!("{why}, {}", harness_core::status::NO_PIECE_WORDS);
+        obj.insert("no_piece".into(), json!(why));
+    }
     out
 }
 
@@ -1153,6 +1158,7 @@ mod tests {
             part_out_of_date: None,
             files_cut: Vec::new(),
             holds_main: false,
+            left_the_project: None,
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_before_signals: false,
@@ -1200,6 +1206,13 @@ mod tests {
         assert!(!said.contains("previous instructions"), "{said}");
         r.made_elsewhere = true;
         assert_eq!(report(&r)["made_elsewhere"], json!(true));
+        // A unit the plan keeps whose file left the project says so.
+        assert!(report(&r).get("no_piece").is_none());
+        r.left_the_project = Some("its file is no longer in the project");
+        assert_eq!(
+            report(&r)["no_piece"],
+            json!("its file is no longer in the project, so it is no piece of the program")
+        );
     }
 
     /// `harness_request`'s pages (docs/CHAT-PANE-DESIGN.md §4.4): each fits

@@ -2239,6 +2239,7 @@ fn verify_after(
     let unit = plan_doc.unit(&unit_id)?;
     promote::recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
+    no_piece_first(&ctx, &facts, unit)?;
 
     // Stale-plan refusal (docs/SCHEMAS.md): the tree must match what was planned.
     parts_are_current(&ctx)?;
@@ -3135,6 +3136,7 @@ fn cmd_sync_runtime(target: TargetArg, check: bool) -> Result<u8> {
         &ctx.config.target.name,
         at,
         &plan_doc,
+        &harness_core::program::units_that_left(&ledger, &plan_doc),
         &risk,
     );
     let block = harness_core::runtime_view::wrap_block(&body, at);
@@ -3389,7 +3391,30 @@ pub(crate) fn unfollowed_names_first(plan: &Plan, unit: &harness_core::Unit) -> 
     Ok(())
 }
 
-/// Refuse, before any request is written, a unit whose C uses what the rules
+/// Refuse a unit that is no piece of the program any more
+/// ([`harness_core::program::left_the_project`]), with the way to have it
+/// back: a model asked about it, or a green check of it, would put into the
+/// program what is no part of it.
+fn no_piece_first(
+    ctx: &TargetContext,
+    facts: &harness_core::Facts,
+    unit: &harness_core::Unit,
+) -> Result<()> {
+    if let Some(why) = harness_core::program::left_the_project(facts, unit) {
+        bail!(
+            "{} is set aside: {why}, {}, and there is nothing to do for it; to have it back, put \
+             its C back, then run `{}` and `{}`",
+            unit.id,
+            harness_core::status::NO_PIECE_WORDS,
+            hint(ctx, "scan"),
+            hint(ctx, "plan")
+        );
+    }
+    Ok(())
+}
+
+/// Refuse, before any request is written, a unit that is no piece any more
+/// ([`no_piece_first`]), or one whose C uses what the rules
 /// cannot grant (starting programs, the network, changing the environment,
 /// loading code, raw system calls) or what waits for the person's yes: the one plain line of
 /// [`harness_core::grants::cannot_move_refusal`], which says the way out.
@@ -3400,6 +3425,7 @@ pub(crate) fn cannot_move_first(
     facts: &harness_core::Facts,
     unit: &harness_core::Unit,
 ) -> Result<()> {
+    no_piece_first(ctx, facts, unit)?;
     if let Some(why) =
         harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref())
     {

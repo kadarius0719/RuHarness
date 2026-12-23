@@ -236,6 +236,15 @@ replaces = ["src/zopfli/katajainen.c"]
   <id>`, or `Some of its files are no longer in the facts; the others are now in <ids>`).
   Either comment marks the block as the planner's to lift: a unit computed again is `pending`
   again, with a change line; a `blocked` without one is a person's and stays.
+  A `blocked` unit none of whose `files` is among the facts' files is no piece of the program
+  (2026-12-22; `harness_core::program::left_the_project`, the one question every reader asks): it
+  is not counted, it does not hold back the piece holding `main` (`program::still_c`), and where
+  it is named it is said why: `its file is no longer in the project` (its status line `status:
+  u-parent-race [blocked] its file is no longer in the project, so it is no piece of the program
+  plan=… verdict=…`, and `left_the_project` in the `unit` event, those first words, omitted for
+  every piece; harness-mcp's status gives the sentence as `no_piece`). `verify`, `gen-driver`
+  and `migrate` on it are refused with that and the way to have it back. A unit set aside while a
+  file of it is in the facts, whoever set it aside, holds that piece back as any piece still C.
 - **A C file that is too large (2026-12-21).** `harness plan` cuts a listed C file above
   `[plan] cut_files_above_bytes` of `harness.toml` (default 110,000 bytes; `0` = never; 1 to
   9,999 is refused when the file is read) into C files that are together the same program,
@@ -6462,7 +6471,10 @@ sentence); needs attention first (the status line's words; also a last check tha
 runs of the Rust that were cut off, for the first time: `verify` checks it again, and no model is
 asked); the judge said no at its last check
 (with the `--retry` command); a try passed and waits (with the `promote <UNIT> <ATTEMPT>`
-command); the piece holding `main` while others are still C.
+command); the piece holding `main` while others are still C. After them, a unit that is no piece
+of the program any more (`program::left_the_project`) is named the same way (`set aside: its file
+is no longer in the project, so it is no piece of the program`): it is not one of the pieces left
+out, so a run that leaves no other out has every piece in Rust and goes on as below.
 
 **How a piece ends.** Moved: in Rust and accepted (`migrate` ended 0 and the plan says
 `verified` or `merged`). Not moved, and the run goes on, when a step ends 10 (the judge said
