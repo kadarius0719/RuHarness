@@ -1589,8 +1589,8 @@ pub fn finished_line_in(line: &str, fits: impl Fn(&str) -> bool) -> String {
 impl App {
     /// Every piece of the plan is accepted in Rust and green, the one
     /// holding the program's `main` among them, and none is set aside (a
-    /// unit whose files left the project is no piece): the
-    /// program is built by cargo alone (as `harness state status` says it,
+    /// unit that is no piece of the program apart): the program is built by
+    /// cargo alone (as `harness state status` says it,
     /// [`harness_core::status::program_line`]).
     pub fn builds_with_cargo_alone(&self) -> bool {
         self.snapshot
@@ -2155,7 +2155,7 @@ impl App {
         self.refresh_view(why >= LoadWhy::Reaped);
         self.check_response();
         if let Some(n) = self.plan_before.take() {
-            self.plan_notice = Some(plan_notice_words(n, self.snapshot.units.len()));
+            self.plan_notice = Some(plan_notice_words(n, self.snapshot.piece_count()));
         }
         if why == LoadWhy::Key {
             self.notice = notice("re-read");
@@ -10662,6 +10662,29 @@ pub(crate) mod tests {
         }));
         app.on_child_exit(ExitStatus::from_raw(0));
         app.load_now();
+        assert_eq!(
+            app.plan_notice.as_deref(),
+            Some("The plan has 1 piece now — c shows what changed")
+        );
+        // A unit the plan only keeps is none of the pieces it counts.
+        let file = app.snapshot.units[0].unit.files[0].clone();
+        let plan = app.config.ledger().plan_path();
+        let text = std::fs::read_to_string(&plan).unwrap();
+        std::fs::write(
+            &plan,
+            format!(
+                "{text}\n[[unit]]\nid = \"u-old\"\nstatus = \"blocked\"\nfiles = [\"{file}\"]\n"
+            ),
+        )
+        .unwrap();
+        let p = app.act_argv(Act::Plan, None, None, None).unwrap();
+        app.on_spawned(&p);
+        app.on_child_msg(ChildMsg::event(Event::Message {
+            text: "plan: u-lib: re-approved".into(),
+        }));
+        app.on_child_exit(ExitStatus::from_raw(0));
+        app.load_now();
+        assert_eq!(app.snapshot.units.len(), 2);
         assert_eq!(
             app.plan_notice.as_deref(),
             Some("The plan has 1 piece now — c shows what changed")

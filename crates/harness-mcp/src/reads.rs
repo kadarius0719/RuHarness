@@ -202,7 +202,7 @@ fn report(r: &UnitReport) -> Value {
         }
     }
     // The plan keeps it, and it is no piece of the program: our own words.
-    if let (Some(why), Some(obj)) = (r.left_the_project, out.as_object_mut()) {
+    if let (Some(why), Some(obj)) = (&r.no_piece, out.as_object_mut()) {
         let why = format!("{why}, {}", harness_core::status::NO_PIECE_WORDS);
         obj.insert("no_piece".into(), json!(why));
     }
@@ -1158,7 +1158,7 @@ mod tests {
             part_out_of_date: None,
             files_cut: Vec::new(),
             holds_main: false,
-            left_the_project: None,
+            no_piece: None,
             no_test_possible: false,
             test_program_before_streams: false,
             test_program_before_signals: false,
@@ -1208,7 +1208,7 @@ mod tests {
         assert_eq!(report(&r)["made_elsewhere"], json!(true));
         // A unit the plan keeps whose file left the project says so.
         assert!(report(&r).get("no_piece").is_none());
-        r.left_the_project = Some("its file is no longer in the project");
+        r.no_piece = Some("its file is no longer in the project".into());
         assert_eq!(
             report(&r)["no_piece"],
             json!("its file is no longer in the project, so it is no piece of the program")

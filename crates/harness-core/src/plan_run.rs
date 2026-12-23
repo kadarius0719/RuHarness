@@ -164,8 +164,8 @@ pub enum Now {
     /// The plan set it aside (`status = "blocked"`).
     SetAside,
     /// The plan keeps it, set aside, and it is no piece of the program: why
-    /// ([`crate::program::left_the_project`]).
-    NoPiece(&'static str),
+    /// ([`crate::program::no_piece`]).
+    NoPiece(String),
     /// Another harness command is writing its records right now.
     Busy,
     /// Something must be put right before it can move: the words say what.
@@ -241,7 +241,7 @@ pub enum Why {
     /// The plan set it aside.
     SetAside,
     /// It is no piece of the program any more ([`Now::NoPiece`]).
-    NoPiece(&'static str),
+    NoPiece(String),
     /// Another harness command is working on it.
     Busy,
     /// Its C uses what the rules cannot grant, or (for the piece holding
@@ -391,10 +391,10 @@ pub fn plan_run(pieces: &[Piece], asks: Option<&Asks>) -> RunPlan {
     let mut plan = RunPlan::default();
     let mut starts: Vec<&Piece> = Vec::new();
     for p in pieces {
-        if let Now::NoPiece(why) = p.now {
+        if let Now::NoPiece(why) = &p.now {
             plan.no_pieces.push(LeftOut {
                 id: p.id.clone(),
-                why: Why::NoPiece(why),
+                why: Why::NoPiece(why.clone()),
             });
             continue;
         }
@@ -472,7 +472,7 @@ fn decide(p: &Piece, asks: Option<&Asks>) -> Decision {
     match &p.now {
         Now::InRust => return Decision::InRust,
         Now::SetAside => return Decision::Leave(Why::SetAside),
-        Now::NoPiece(why) => return Decision::Leave(Why::NoPiece(why)),
+        Now::NoPiece(why) => return Decision::Leave(Why::NoPiece(why.clone())),
         Now::Busy => return Decision::Leave(Why::Busy),
         Now::NeedsAttention(why) => return Decision::Leave(Why::NeedsAttention(why.clone())),
         Now::Failing => return Decision::Leave(Why::Failing),
@@ -607,7 +607,7 @@ fn now_of(
     let id = &unit.id;
     let st = r.status.as_str();
     if st == "blocked" {
-        return Ok(r.left_the_project.map_or(Now::SetAside, Now::NoPiece));
+        return Ok((r.no_piece.clone()).map_or(Now::SetAside, Now::NoPiece));
     }
     if r.write_in_flight.is_some() {
         return Ok(Now::Busy);
@@ -918,10 +918,10 @@ mod tests {
     #[test]
     fn a_unit_that_is_no_piece_any_more_is_named_apart() {
         let why = "its file is no longer in the project";
-        let mut main_gone = start(Now::NoPiece(why), &["u-a"], None);
+        let mut main_gone = start(Now::NoPiece(why.into()), &["u-a"], None);
         main_gone.id = "u-old_main".into();
         let pieces = vec![
-            piece("u-gone", Now::NoPiece(why)),
+            piece("u-gone", Now::NoPiece(why.into())),
             main_gone,
             piece("u-a", Now::InRust),
             start(Now::MovesLast, &[], None),

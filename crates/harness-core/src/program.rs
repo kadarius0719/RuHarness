@@ -253,56 +253,103 @@ pub fn pieces(ledger: &Ledger, plan: &Plan, main: &Unit) -> Result<Vec<Piece>, E
         .collect())
 }
 
-/// Why `unit` is no piece of the program although the plan keeps it: it is
-/// set aside (`blocked`) and none of its files is among the project's files
-/// any more (zstd, 2026-12-22: a test's C file that a later scan left out).
-/// `None` for every piece of the program, and for one set aside while its C
-/// is still the project's. The one question every reader asks: such a unit
-/// is not counted and holds nothing back, and where it is named this is
-/// said.
-///
-/// Until the plan is made again a unit whose files just went is not
-/// `blocked` yet, and stays a piece: every reader then asks for `plan`.
-pub fn left_the_project(facts: &crate::Facts, unit: &Unit) -> Option<&'static str> {
-    let there = |file: &String| facts.files.iter().any(|f| &f.path == file);
-    if unit.status != UnitStatus::Blocked || unit.files.iter().any(there) {
-        return None;
-    }
-    match unit.files.len() {
-        0 => None,
-        1 => Some("its file is no longer in the project"),
-        _ => Some("its files are no longer in the project"),
+/// Why a unit the plan keeps, set aside, is no piece of the program
+/// ([`no_piece`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoPiece {
+    /// None of its files is among the project's files any more: how many it
+    /// had.
+    Left(usize),
+    /// Every file of it is held by these pieces, which are not set aside.
+    Held(Vec<String>),
+}
+
+impl NoPiece {
+    /// The reason as a clause: "its file is no longer in the project", "its C
+    /// now belongs to other pieces: u-a and u-b".
+    pub fn words(&self) -> String {
+        match self {
+            NoPiece::Left(1) => "its file is no longer in the project".into(),
+            NoPiece::Left(_) => "its files are no longer in the project".into(),
+            NoPiece::Held(by) => format!(
+                "its C now belongs to {}: {}",
+                if by.len() == 1 {
+                    "another piece"
+                } else {
+                    "other pieces"
+                },
+                crate::plan_run::named(by)
+            ),
+        }
     }
 }
 
-/// The units of `plan` that [`left_the_project`], by id, for a reader that
-/// holds no facts: they are read only when a unit is set aside, and facts
-/// that cannot be read show nobody gone.
-pub fn units_that_left(ledger: &Ledger, plan: &Plan) -> BTreeSet<String> {
-    let aside = |u: &&Unit| u.status == UnitStatus::Blocked;
-    if !plan.units.iter().any(|u| aside(&u)) {
+/// Why `unit` is no piece of the program although `plan` keeps it: it is set
+/// aside (`blocked`) and stands for no C of its own. Either none of its files
+/// is among the project's files any more (zstd, 2026-12-22: a test's C file
+/// that a later scan left out), or each of them is held by a unit that is not
+/// set aside, as one of its files or as the larger file its own is a part of:
+/// a call circle taken apart, a file cut into parts. `None` for every piece
+/// of the program: each unit that is not set aside, and one set aside while a
+/// file of it is held by no such unit.
+///
+/// The one question every reader asks: a unit that is no piece is not
+/// counted and holds nothing back, and where it is named this is said.
+/// Without `facts` nobody can say what left the project.
+///
+/// Until the plan is made again a unit whose files just went is not
+/// `blocked` yet, and stays a piece: every reader then asks for `plan`.
+pub fn no_piece(facts: Option<&crate::Facts>, plan: &Plan, unit: &Unit) -> Option<NoPiece> {
+    if unit.status != UnitStatus::Blocked || unit.files.is_empty() {
+        return None;
+    }
+    let there = |file: &String| facts.is_none_or(|f| f.files.iter().any(|r| &r.path == file));
+    if !unit.files.iter().any(there) {
+        return Some(NoPiece::Left(unit.files.len()));
+    }
+    let mut by: Vec<String> = Vec::new();
+    for file in &unit.files {
+        let before = by.len();
+        let mut held = false;
+        for other in plan.units.iter().filter(|u| {
+            u.status != UnitStatus::Blocked && (u.files.contains(file) || &u.cut_from == file)
+        }) {
+            held = true;
+            if !by[..before].contains(&other.id) {
+                by.push(other.id.clone());
+            }
+        }
+        if !held {
+            return None;
+        }
+    }
+    Some(NoPiece::Held(by))
+}
+
+/// The units of `plan` that are [`no_piece`], by id, for a reader that holds
+/// no facts: they are read only when a unit is set aside.
+pub fn no_pieces(ledger: &Ledger, plan: &Plan) -> BTreeSet<String> {
+    if !(plan.units.iter()).any(|u| u.status == UnitStatus::Blocked) {
         return BTreeSet::new();
     }
-    let Ok(facts) = crate::Facts::load(&ledger.facts_path()) else {
-        return BTreeSet::new();
-    };
+    let facts = crate::Facts::load(&ledger.facts_path()).ok();
     plan.units
         .iter()
-        .filter(|u| left_the_project(&facts, u).is_some())
+        .filter(|u| no_piece(facts.as_ref(), plan, u).is_some())
         .map(|u| u.id.clone())
         .collect()
 }
 
 /// The pieces of the plan but `main` that are still C (not accepted,
-/// blocked ones included, but for a unit that [`left_the_project`]), in the
+/// blocked ones included, but for a unit that is [`no_piece`]), in the
 /// plan's execution order: while there is one, the piece holding `main`
 /// does not move.
 pub fn still_c(ledger: &Ledger, plan: &Plan, main: &Unit) -> Result<Vec<String>, Error> {
-    let left = units_that_left(ledger, plan);
+    let none = no_pieces(ledger, plan);
     Ok(plan
         .execution_order()?
         .into_iter()
-        .filter(|u| u.id != main.id && !left.contains(&u.id))
+        .filter(|u| u.id != main.id && !none.contains(&u.id))
         .filter(|u| crate::deps::accepted_crate(ledger, u).is_none())
         .map(|u| u.id.clone())
         .collect())
@@ -370,13 +417,16 @@ pub struct StartGap {
 /// (`map_mains`, from [`mains_in_map`]), or, without that word, the tool is
 /// a program (`tool` a `t-` id). `None` when a piece holds `main`, for a
 /// library tool (`l-`), and for a folder-form target the map says nothing
-/// of (it may be a library).
+/// of (it may be a library). `none`: the units that are no piece
+/// ([`no_pieces`]), which hold nothing.
 pub fn start_gap(
     plan: &Plan,
     tool: Option<&str>,
     map_mains: Option<&[String]>,
+    none: &BTreeSet<String>,
 ) -> Option<StartGap> {
-    if plan.units.iter().any(Unit::holds_main) || tool.is_some_and(|t| t.starts_with("l-")) {
+    let holds = |u: &Unit| u.holds_main() && !none.contains(&u.id);
+    if plan.units.iter().any(holds) || tool.is_some_and(|t| t.starts_with("l-")) {
         return None;
     }
     const AFTER: &str = "the other pieces can still move, but the program cannot be finished \
@@ -810,10 +860,16 @@ use u_blocks_rs as _;\n";
         };
         facts.store(&ledger.facts_path()).expect("facts");
         assert_eq!(still(), ["u-aside", "u-bare", "u-new", "u-part"]);
-        let left = |id: &str| left_the_project(&facts, plan.unit(id).expect("unit"));
-        assert_eq!(left("u-gone"), Some("its file is no longer in the project"));
+        let left = |id: &str| {
+            let none = no_piece(Some(&facts), &plan, plan.unit(id).expect("unit"));
+            none.map(|n| n.words())
+        };
         assert_eq!(
-            left("u-two"),
+            left("u-gone").as_deref(),
+            Some("its file is no longer in the project")
+        );
+        assert_eq!(
+            left("u-two").as_deref(),
             Some("its files are no longer in the project")
         );
         // Set aside for another reason, or not set aside yet.
@@ -821,6 +877,72 @@ use u_blocks_rs as _;\n";
             assert_eq!(left(id), None, "{id}");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A unit set aside whose every file is held by units that are not stands
+    /// for no C of its own: those pieces hold the last piece back, it does
+    /// not. One file that no such unit holds, though another set aside does,
+    /// and it holds it back as before.
+    #[test]
+    fn a_unit_whose_c_belongs_to_other_pieces_is_not_still_c() {
+        // Nothing is read of a ledger that is not there: no facts are needed.
+        let ledger = Ledger::new(Path::new("/nonexistent"));
+        let unit = |id: &str, status: &str, more: &str| {
+            format!("[[unit]]\nid = \"{id}\"\nstatus = \"{status}\"\n{more}\n")
+        };
+        let plan = |status_of_b: &str| {
+            let text = [
+                "schema_version = 1\n".to_string(),
+                unit("u-a-b", "blocked", "files = [\"a.c\", \"b.c\"]"),
+                unit("u-a", "pending", "files = [\"a.c\"]"),
+                unit("u-b", status_of_b, "files = [\"b.c\"]"),
+                unit("u-big", "blocked", "files = [\"big.c\"]"),
+                unit(
+                    "u-big-1",
+                    "pending",
+                    "files = [\"cut/big-1.c\"]\ncut_from = \"big.c\"",
+                ),
+                unit(
+                    "u-big-2",
+                    "pending",
+                    "files = [\"cut/big-2.c\"]\ncut_from = \"big.c\"",
+                ),
+                unit(
+                    "u-main",
+                    "pending",
+                    "files = [\"m.c\"]\nsymbols = [\"main\"]",
+                ),
+            ];
+            Plan::parse(Path::new("plan.toml"), &text.concat()).expect("plan")
+        };
+        let why = |plan: &Plan, id: &str| {
+            let none = no_piece(None, plan, plan.unit(id).expect("unit"));
+            none.map(|n| n.words())
+        };
+        let still = |plan: &Plan| {
+            still_c(&ledger, plan, plan.unit("u-main").expect("main")).expect("still")
+        };
+        let apart = plan("pending");
+        assert_eq!(still(&apart), ["u-a", "u-b", "u-big-1", "u-big-2"]);
+        assert_eq!(
+            why(&apart, "u-a-b").as_deref(),
+            Some("its C now belongs to other pieces: u-a and u-b")
+        );
+        assert_eq!(
+            why(&apart, "u-big").as_deref(),
+            Some("its C now belongs to other pieces: u-big-1 and u-big-2")
+        );
+        assert_eq!(
+            NoPiece::Held(vec!["u-a".into()]).words(),
+            "its C now belongs to another piece: u-a"
+        );
+        for id in ["u-a", "u-big-1", "u-main"] {
+            assert_eq!(why(&apart, id), None, "{id}");
+        }
+        // b.c is held by a unit that is itself set aside.
+        let aside = plan("blocked");
+        assert_eq!(why(&aside, "u-a-b"), None);
+        assert_eq!(still(&aside), ["u-a", "u-a-b", "u-b", "u-big-1", "u-big-2"]);
     }
 
     #[test]
@@ -880,6 +1002,9 @@ use u_blocks_rs as _;\n";
     /// program tool, never for a library or when a piece holds `main`.
     #[test]
     fn a_program_start_no_piece_holds_is_said_when_the_harness_knows_it() {
+        fn start_gap(p: &Plan, tool: Option<&str>, map: Option<&[String]>) -> Option<StartGap> {
+            super::start_gap(p, tool, map, &BTreeSet::new())
+        }
         let lib = plan_of("\"helper\"");
         let mains = vec!["test.c".to_string()];
         let gap = start_gap(&lib, Some("t-test"), Some(&mains)).expect("said");
@@ -911,6 +1036,9 @@ use u_blocks_rs as _;\n";
         // A piece holds main: nothing to say.
         let whole = plan_of("\"helper\", \"main\"");
         assert!(start_gap(&whole, Some("t-test"), Some(&mains)).is_none());
+        // But not a unit that is no piece of the program any more.
+        let none = whole.units.iter().map(|u| u.id.clone()).collect();
+        assert!(super::start_gap(&whole, Some("t-test"), None, &none).is_some());
         // Two files: both named.
         let two = vec!["a.c".to_string(), "b.c".to_string()];
         let gap = start_gap(&lib, Some("t-test"), Some(&two)).expect("said");

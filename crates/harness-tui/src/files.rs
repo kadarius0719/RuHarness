@@ -548,15 +548,20 @@ pub fn program_start_lines(
 
 /// Why the plan set piece `id` aside (`status = "blocked"`), in the
 /// screen's words, from what the plan and the scan say today (fix 4 of the
-/// newcomer walk): its files now belong to another piece; its files are no
-/// longer in the project ([`harness_core::program::left_the_project`]); its functions are private to the files that
-/// include them (a header's `static` functions), so they moved with the
+/// newcomer walk): it is no piece of the program ([`harness_core::program::no_piece`]):
+/// its files left the project or belong to other pieces; only some of them
+/// belong to another; its functions are private to the files that include
+/// them (a header's `static` functions), so they moved with the
 /// pieces that use them; else the plan no longer makes it a piece (set
 /// aside by hand, or by an older plan).
 pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
     let Some(u) = snapshot.units.iter().find(|u| u.unit.id == id) else {
         return "the plan no longer makes it a piece".into();
     };
+    // It is no piece of the program: the core's own words.
+    if let Some(why) = &u.report.no_piece {
+        return why.clone();
+    }
     let files = &u.unit.files;
     let taken: Vec<&str> = snapshot
         .units
@@ -566,7 +571,7 @@ pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
         .map(|o| o.unit.id.as_str())
         .collect();
     if let Some(other) = taken.first() {
-        return format!("its files now belong to {other}");
+        return format!("some of its files now belong to {other}");
     }
     if snapshot
         .units
@@ -578,9 +583,6 @@ pub fn set_aside_reason(snapshot: &Snapshot, id: &str) -> String {
     let Some(facts) = &snapshot.facts else {
         return "the plan no longer makes it a piece".into();
     };
-    if let Some(why) = harness_core::program::left_the_project(facts, &u.unit) {
-        return why.into();
-    }
     let exported = facts
         .symbols
         .iter()
@@ -1473,7 +1475,7 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
         _ => test_program,
     };
     let now = match state {
-        UnitState::Blocked => (unit.report.left_the_project).map_or(Now::SetAside, Now::NoPiece),
+        UnitState::Blocked => (unit.report.no_piece.clone()).map_or(Now::SetAside, Now::NoPiece),
         UnitState::Busy(_) => Now::Busy,
         UnitState::Attention(_) | UnitState::Other(_) => Now::NeedsAttention(state.word()),
         UnitState::Failing => Now::Failing,

@@ -1542,8 +1542,9 @@ fn scan_against_map(ctx: &TargetContext, facts: &Facts) {
 /// event. A warning only: nothing is refused.
 fn say_start_gap(ctx: &TargetContext, facts: &Facts, plan_doc: &Plan, prefix: &str) {
     let mains = harness_core::program::mains_in_map(&ctx.root, facts);
-    let Some(gap) =
-        harness_core::program::start_gap(plan_doc, ctx.tool.as_deref(), mains.as_deref())
+    let none = harness_core::program::no_pieces(&Ledger::of(ctx), plan_doc);
+    let tool = ctx.tool.as_deref();
+    let Some(gap) = harness_core::program::start_gap(plan_doc, tool, mains.as_deref(), &none)
     else {
         return;
     };
@@ -2239,7 +2240,7 @@ fn verify_after(
     let unit = plan_doc.unit(&unit_id)?;
     promote::recover_promotion(&ctx, &ledger, unit)?;
     let facts = crate::load_facts(&ctx, &ledger)?;
-    no_piece_first(&ctx, &facts, unit)?;
+    no_piece_first(&ctx, &facts, &plan_doc, unit)?;
 
     // Stale-plan refusal (docs/SCHEMAS.md): the tree must match what was planned.
     parts_are_current(&ctx)?;
@@ -3136,7 +3137,7 @@ fn cmd_sync_runtime(target: TargetArg, check: bool) -> Result<u8> {
         &ctx.config.target.name,
         at,
         &plan_doc,
-        &harness_core::program::units_that_left(&ledger, &plan_doc),
+        &harness_core::program::no_pieces(&ledger, &plan_doc),
         &risk,
     );
     let block = harness_core::runtime_view::wrap_block(&body, at);
@@ -3392,25 +3393,33 @@ pub(crate) fn unfollowed_names_first(plan: &Plan, unit: &harness_core::Unit) -> 
 }
 
 /// Refuse a unit that is no piece of the program any more
-/// ([`harness_core::program::left_the_project`]), with the way to have it
-/// back: a model asked about it, or a green check of it, would put into the
-/// program what is no part of it.
+/// ([`harness_core::program::no_piece`]), with what helps: a model asked
+/// about it, or a green check of it, would put into the program what is no
+/// part of it, or is in it already as another piece.
 fn no_piece_first(
     ctx: &TargetContext,
     facts: &harness_core::Facts,
+    plan: &Plan,
     unit: &harness_core::Unit,
 ) -> Result<()> {
-    if let Some(why) = harness_core::program::left_the_project(facts, unit) {
-        bail!(
-            "{} is set aside: {why}, {}, and there is nothing to do for it; to have it back, put \
-             its C back, then run `{}` and `{}`",
-            unit.id,
-            harness_core::status::NO_PIECE_WORDS,
+    use harness_core::program::NoPiece;
+    let Some(none) = harness_core::program::no_piece(Some(facts), plan, unit) else {
+        return Ok(());
+    };
+    let helps = match none {
+        NoPiece::Left(_) => format!(
+            "to have it back, put its C back, then run `{}` and `{}`",
             hint(ctx, "scan"),
             hint(ctx, "plan")
-        );
-    }
-    Ok(())
+        ),
+        NoPiece::Held(_) => "what is left to do is done there".into(),
+    };
+    bail!(
+        "{} is set aside: {}, {}, and there is nothing to do for it; {helps}",
+        unit.id,
+        none.words(),
+        harness_core::status::NO_PIECE_WORDS,
+    );
 }
 
 /// Refuse, before any request is written, a unit that is no piece any more
@@ -3423,9 +3432,10 @@ fn no_piece_first(
 pub(crate) fn cannot_move_first(
     ctx: &TargetContext,
     facts: &harness_core::Facts,
+    plan: &Plan,
     unit: &harness_core::Unit,
 ) -> Result<()> {
-    no_piece_first(ctx, facts, unit)?;
+    no_piece_first(ctx, facts, plan, unit)?;
     if let Some(why) =
         harness_core::grants::cannot_move_refusal_in(facts, unit, ctx.tool.as_deref())
     {
@@ -3629,7 +3639,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     promote::recover_promotion(&ctx, &ledger, unit)?;
 
     let facts = crate::load_facts(&ctx, &ledger)?;
-    cannot_move_first(&ctx, &facts, unit)?;
+    cannot_move_first(&ctx, &facts, &plan_doc, unit)?;
     if provider_flag.as_deref() != Some("replay") {
         take_back_wrong_questions(&ctx, &ledger, &facts, unit)?;
     }

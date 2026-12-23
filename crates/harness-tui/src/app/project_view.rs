@@ -155,17 +155,15 @@ impl ToolProgress {
             ..ToolProgress::default()
         };
         // The piece holding main moves last: while any other piece is not
-        // done (one set aside included, but for a unit whose files left the
-        // project, as `harness migrate` counts them).
+        // done (one set aside included, but for a unit that is no piece of
+        // the program, as `harness migrate` counts them).
         // A cheap look: the whole-program check is the tool's own card's to
         // say.
-        let left = harness_core::program::units_that_left(
-            &harness_core::ledger::Ledger::at(root, &dir),
-            &plan,
-        );
+        let none =
+            harness_core::program::no_pieces(&harness_core::ledger::Ledger::at(root, &dir), &plan);
         let others_done = plan.units.iter().all(|u| {
             u.holds_main()
-                || left.contains(&u.id)
+                || none.contains(&u.id)
                 || matches!(u.status.as_str(), "verified" | "merged")
         });
         for u in plan.units.iter().filter(|u| u.status.as_str() != "blocked") {

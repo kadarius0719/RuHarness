@@ -2964,6 +2964,16 @@ mod tests {
             ("u-b".to_string(), "pending"),
         ];
         assert_eq!(statuses(&gone), after);
+        // It is no piece of the program any more: its files' pieces are.
+        let why = |text: &str, id: &str| {
+            let plan = Plan::parse(Path::new("plan.toml"), text).unwrap();
+            crate::program::no_piece(Some(&open), &plan, plan.unit(id).unwrap()).map(|n| n.words())
+        };
+        assert_eq!(
+            why(&gone, "u-a-b").as_deref(),
+            Some("its C now belongs to other pieces: u-a and u-b")
+        );
+        assert_eq!(why(&gone, "u-a"), None);
         // Nothing changed: nothing to say, and the old piece stays aside.
         let (again, said) = replan(&open, 1_000, 100_000, &gone);
         assert!(said.is_empty(), "{said:?}");

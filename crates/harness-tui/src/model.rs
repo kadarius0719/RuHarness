@@ -464,9 +464,9 @@ impl UnitView {
     }
 
     /// It is a piece of the program, not a unit the plan keeps although its
-    /// files left the project ([`harness_core::program::left_the_project`]).
+    /// C is no longer its own ([`harness_core::program::no_piece`]).
     pub fn is_piece(&self) -> bool {
-        self.report.left_the_project.is_none()
+        self.report.no_piece.is_none()
     }
 
     /// Its Rust is the next step: its test program is ready, or it is the
@@ -1029,7 +1029,7 @@ impl Snapshot {
 
 impl Snapshot {
     /// How many pieces the program has: every unit of the plan but those
-    /// whose files left the project ([`UnitView::is_piece`]).
+    /// whose C is no longer their own ([`UnitView::is_piece`]).
     pub fn piece_count(&self) -> usize {
         self.units.iter().filter(|u| u.is_piece()).count()
     }
@@ -1286,7 +1286,7 @@ fn unit_view(
             .unwrap_or_default(),
         memory_grant: harness_core::worth_knowing::memory_granted(facts, unit),
         program: if unit.holds_main()
-            && harness_core::program::left_the_project(facts, unit).is_none()
+            && harness_core::program::no_piece(Some(facts), plan, unit).is_none()
         {
             Some(ProgramStart {
                 still_c: harness_core::program::still_c(ledger, plan, unit)?,

@@ -95,6 +95,74 @@ fn lay_out(root: &Path) {
     }
 }
 
+/// A circle someone worked on whose files call each other no more: the plan
+/// keeps its piece, set aside, and each file is a piece now. Those pieces
+/// hold the program's start back, the old one does not, and it is named with
+/// that and refused by its own name.
+#[test]
+fn a_piece_whose_circle_came_apart_holds_nothing_back() {
+    const HELD: &str =
+        "its C now belongs to other pieces: u-even and u-odd, so it is no piece of the program";
+    let tmp = TempDir::new("circles-apart");
+    let root = tmp.path();
+    lay_out(root);
+    ok(root, &["--adopt", "scan", "--target", "."]);
+    ok(root, &["plan", "--target", "."]);
+    let plan_path = root.join("migration/plan.toml");
+    let whole = std::fs::read_to_string(&plan_path).unwrap();
+    let at = whole.find("id = \"u-even-odd\"").expect("one piece");
+    let worked = whole[at..].replacen("status = \"pending\"", "status = \"verified\"", 1);
+    common::write(&plan_path, &format!("{}{worked}", &whole[..at]));
+    common::write(
+        &root.join("src/odd.c"),
+        "#include \"ring.h\"\nint odd_step(int n) { return n - 1; }\n\
+         int is_odd(int n) { return n & 1; }\n",
+    );
+    ok(root, &["scan", "--target", "."]);
+    let said = ok(root, &["plan", "--target", "."]);
+    assert!(
+        changes(&said)
+            .iter()
+            .any(|l| l.starts_with("unit u-even-odd: set aside (blocked). Its files no longer")),
+        "{}",
+        said.stdout
+    );
+    let named = format!("run: left out: u-even-odd — set aside: {HELD}");
+    let list = ok(root, &["run", "--list", "--target", "."]);
+    let left: Vec<&str> = (list.stdout.lines())
+        .filter(|l| l.contains("run: left out: ") && !l.contains("run: left out: u-main"))
+        .collect();
+    assert_eq!(left, [named.as_str()], "{}", list.stdout);
+    assert!(!list.stdout.contains("but u-even-odd"), "{}", list.stdout);
+    let status = ok(root, &["state", "status", "--target", "."]);
+    assert!(
+        status
+            .stdout
+            .contains(&format!("status: u-even-odd [blocked] {HELD} plan="))
+            && status.stdout.contains("0 of 3 pieces in Rust"),
+        "{}",
+        status.stdout
+    );
+    let r = harness_in(root, &["verify", "u-even-odd", "--target", "."]);
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+    assert!(
+        r.stderr.contains(&format!(
+            "u-even-odd is set aside: {HELD}, and there is nothing to do for it; what is left to \
+             do is done there"
+        )),
+        "{}",
+        r.stderr
+    );
+    let ctx = harness_core::TargetContext::open(root, None).unwrap();
+    let plan = harness_core::Plan::load(&plan_path).unwrap();
+    let still = harness_core::program::still_c(
+        &harness_core::ledger::Ledger::of(&ctx),
+        &plan,
+        plan.unit("u-main").unwrap(),
+    );
+    assert_eq!(still.unwrap(), ["u-odd", "u-even"]);
+}
+
 #[test]
 fn a_circle_over_the_limit_is_cut_and_the_plan_says_so() {
     let tmp = TempDir::new("cut-circles");

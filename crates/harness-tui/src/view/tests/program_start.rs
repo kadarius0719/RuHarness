@@ -502,12 +502,13 @@ fn c_the_start_is_done_and_the_program_builds_with_cargo_alone() {
 }
 
 /// A unit the plan keeps although its file left the project (zstd's
-/// `u-parent-race`) is no piece: the start does not wait for it, no count
-/// holds it, it stops nobody from finishing the program, and its hint and
-/// its card say why it is there.
+/// `u-parent-race`), or although other pieces hold its C now, is no piece:
+/// the start does not wait for it, no count holds it, it stops nobody from
+/// finishing the program, and its hint and its card say why it is there.
 #[test]
 fn a_unit_whose_file_left_the_project_is_no_piece() {
     const GONE: &str = "u-parent-race";
+    const HELD: &str = "u-old_cache";
     let base = app_of("targets/zopfli", "start-left-the-project");
     let pieces = base.snapshot.units.len();
     let plan = base.config.target.join("migration/plan.toml");
@@ -518,12 +519,14 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
             "{text_was}\n[[unit]]\nid = \"{GONE}\"\nstatus = \"blocked\" # planner: files no \
              longer present in facts\nfiles = [\"tests/parent-race.c\"]\nsource_hash = \
              \"blake3:00\"\nsymbols = [\"race\"]\ninterface = [\"int race(void)\"]\n\
-             depends_on = []\ntest_strategy = \"\"\ndone_criteria = \"\"\n"
+             depends_on = []\ntest_strategy = \"\"\ndone_criteria = \"\"\n\n[[unit]]\nid = \
+             \"{HELD}\"\nstatus = \"blocked\" # planner: its files are other pieces now\nfiles = \
+             [\"src/zopfli/cache.c\"]\nsymbols = []\n"
         ),
     )
     .unwrap();
     let mut app = crate::app::tests::app_of_path(&base.config.target);
-    assert_eq!(app.snapshot.units.len(), pieces + 1);
+    assert_eq!(app.snapshot.units.len(), pieces + 2);
     assert_eq!(app.snapshot.piece_count(), pieces);
     let m = main_at(&app);
     let still_c = |app: &App, i: usize| {
@@ -555,6 +558,15 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
         )),
         "{listed:#?}"
     );
+    let held = "its C now belongs to another piece: u-cache";
+    let said = crate::explain::explain(&app, &Selection::Unit(HELD.into()));
+    assert_eq!(said.card[1], format!("Now: it is set aside — {held}."));
+    assert!(
+        listed.contains(&format!(
+            "{HELD} — left as it is: set aside: {held}, so it is no piece of the program"
+        )),
+        "{listed:#?}"
+    );
     app.select(Selection::Units);
     let screen = text(&render(&mut app, 160, 60));
     assert!(screen.contains(&format!("Pieces ({pieces})")), "{screen}");
@@ -565,13 +577,13 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
 
     // Every piece of the program in Rust: finished, on every screen.
     for (i, u) in app.snapshot.units.iter_mut().enumerate() {
-        if u.unit.id != GONE {
+        if u.unit.id != GONE && u.unit.id != HELD {
             u.report.status = "verified".into();
             u.unit.status = harness_core::plan::UnitStatus::Verified;
             app.files.units[i].state = UnitState::Migrated(crate::files::Origin::Pipeline);
         }
     }
-    let gone = app.snapshot.units.len() - 1;
+    let gone = app.snapshot.units.len() - 2;
     assert_eq!(app.files.units[gone].state, UnitState::Blocked);
     assert!(app.builds_with_cargo_alone());
     assert_eq!(app.program_missing(), None);
@@ -584,12 +596,12 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
         model.cells
     );
     assert!(
-        !format!("{model:?}").contains(&format!("of {}", pieces + 1)),
+        !format!("{model:?}").contains(&format!("of {}", pieces + 2)),
         "{model:?}"
     );
 
     // Set aside while its C is still the project's: as before.
-    app.snapshot.units[gone].report.left_the_project = None;
+    app.snapshot.units[gone].report.no_piece = None;
     assert!(!app.builds_with_cargo_alone());
     assert_eq!(
         app.program_missing(),

@@ -141,7 +141,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
     let facts = crate::load_facts(&ctx, &ledger)?;
     // A piece that stays C needs no test program: refused before any
     // request, as migrate refuses it.
-    crate::cannot_move_first(&ctx, &facts, unit)?;
+    crate::cannot_move_first(&ctx, &facts, &plan_doc, unit)?;
     crate::parts_are_current(&ctx)?;
     let closure = facts.include_closure(&unit.files);
     if hash::file_set_hash_on_disk(&ctx.root, &closure)? != unit.source_hash {

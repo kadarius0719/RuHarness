@@ -1756,7 +1756,8 @@ mod tests {
             files: vec!["a.c".into()],
             ..cu_whole
         };
-        let (dropped, _) = reconcile_to_string(path, Some(&cut), "t", &[whole]).unwrap();
+        let (dropped, _) =
+            reconcile_to_string(path, Some(&cut), "t", std::slice::from_ref(&whole)).unwrap();
         assert!(
             dropped.starts_with("schema_version = 1 # mine\n"),
             "{dropped}"
@@ -1764,6 +1765,30 @@ mod tests {
         let units = Plan::parse(path, &dropped).unwrap().units;
         assert_eq!(units[0].status, UnitStatus::Blocked);
         assert!(units.iter().all(|u| u.cut_from.is_empty()), "{dropped}");
+        // The other way round: a unit someone worked on whose file is cut now
+        // is set aside, and is no piece of the program: its parts are.
+        let (one, _) = reconcile_to_string(path, None, "t", std::slice::from_ref(&whole)).unwrap();
+        let worked = one.replace("status = \"pending\"", "status = \"verified\"");
+        let part = |n: usize| ComputedUnit {
+            id: format!("u-a-{n}"),
+            files: vec![format!("migration/cut/a.c/a-{n}.c")],
+            cut_from: Some("a.c".into()),
+            ..whole.clone()
+        };
+        let (apart, said) =
+            reconcile_to_string(path, Some(&worked), "t", &[part(1), part(2)]).unwrap();
+        assert!(
+            said.iter()
+                .any(|l| l.contains("is cut into parts, now in u-a-1, u-a-2")),
+            "{said:?}"
+        );
+        let plan = Plan::parse(path, &apart).unwrap();
+        let old = plan.unit("u-a").unwrap();
+        assert_eq!(old.status, UnitStatus::Blocked);
+        assert_eq!(
+            crate::program::no_piece(None, &plan, old).map(|n| n.words()),
+            Some("its C now belongs to other pieces: u-a-1 and u-a-2".into())
+        );
         // One newer still is refused here as well.
         let newer = cut.replacen("version = 2", "version = 3", 1);
         let err = Plan::parse(path, &newer).expect_err("refused").to_string();
