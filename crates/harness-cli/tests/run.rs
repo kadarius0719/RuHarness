@@ -62,6 +62,11 @@ fn lay_out_as(root: &Path, order: &str) {
     for (rel, text) in demo_program::FILES {
         common::write(&root.join(rel), text);
     }
+    scan_and_plan_first(root, order);
+}
+
+/// The first scan and plan of `root`, the plan saying `order`.
+fn scan_and_plan_first(root: &Path, order: &str) {
     let scan = harness_in(root, &["--adopt", "scan", "--target", "."]);
     assert_eq!(scan.code, 0, "{}{}", scan.stdout, scan.stderr);
     let plan = harness_in(root, &["plan", "--target", "."]);
@@ -1119,7 +1124,7 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
         assert!(
             r.stderr.contains(
                 "1 file has changed since the scan (edited, added or removed); run `harness \
-                 scan` first"
+                 scan`, then `harness plan`, first"
             ),
             "{named:?}: {}",
             r.stderr
@@ -1182,6 +1187,151 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
         "{}",
         last.stderr
     );
+}
+
+/// The demo's program as a list written by hand of `files` of its `src`.
+fn list_files(root: &Path, files: &[&str]) {
+    let toml = demo_program::FILES[0].1;
+    let listed: Vec<String> = (files.iter())
+        .map(|f| format!("  {{ path = \"src/{f}\" }},\n"))
+        .collect();
+    let list = format!(
+        "files = [\n{}]\nconfiguration = {{ name = \"plain\", from = \"stated\", flags = [] }}\n",
+        listed.concat()
+    );
+    let text = toml
+        .replace("schema_version = 1", "schema_version = 2")
+        .replace("source_dir = \"src\"\n", &list);
+    assert!(text.contains(&list), "{text}");
+    common::write(&root.join("harness.toml"), &text);
+}
+
+/// The program is finished on the plan of today, and on no older one: with a
+/// new C file scanned and never planned, the last piece was judged and the
+/// program written, and nothing said that the file was not in it; with a file
+/// swapped for another in a list written by hand, `export` asked for a check
+/// of the old one that cannot be made (2026-12-23). What makes no piece, and
+/// what a person set aside, is no difference.
+#[test]
+fn a_program_is_finished_only_on_the_plan_of_today() {
+    let dir = TempDir::new("run-plan-of-today");
+    let root = dir.path();
+    for (rel, text) in demo_program::FILES {
+        common::write(&root.join(rel), text);
+    }
+    let own = ["mix.c", "fold.c", "twist.c", "main.c"];
+    let with = |also: &[&str]| list_files(root, &[&own[..], also].concat());
+    common::write(
+        &root.join("src/race.c"),
+        "int race(int x) { return x + 1; }\n",
+    );
+    with(&["race.c"]);
+    scan_and_plan_first(root, "u-race");
+    let ok = |args: &[&str]| {
+        let r = harness_in(root, &[args, &["--target", "."]].concat());
+        assert_eq!(r.code, 0, "{args:?}: {}{}", r.stdout, r.stderr);
+        r.stdout
+    };
+    // As zstd's `u-parent-race`: on disk still, and left out of the list.
+    with(&[]);
+    ok(&["scan"]);
+    let plan_path = root.join("migration/plan.toml");
+    let behind = |r: &Run| r.stderr.contains("plan.toml is stale: ");
+    let list = run(root, &["--list"]);
+    assert_eq!(list.code, 1, "{}{}", list.stdout, list.stderr);
+    assert!(
+        list.stderr.contains(
+            "plan.toml is stale: src/race.c is no longer among the program's files, and u-race \
+             still counts; run `harness plan` first"
+        ),
+        "{}",
+        list.stderr
+    );
+    ok(&["plan"]);
+    let runs = drive(root, Answer::Right);
+    let last = runs.last().unwrap();
+    assert_eq!(last.code, 0, "{}{}", last.stdout, last.stderr);
+    let out = TempDir::new("run-plan-of-today-out");
+    let to = out.path().join("demo-rs");
+    let export = ["export", "--name", "demo", "--to", to.to_str().unwrap()];
+    ok(&export);
+
+    // A file that makes no piece: variables and private functions alone.
+    common::write(
+        &root.join("src/table.c"),
+        "static int once(void) { return 1; }\nint table[2] = { sizeof(once()), 2 };\n",
+    );
+    with(&["table.c"]);
+    ok(&["scan"]);
+    ok(&export);
+
+    let both_ways = out.path().join("both");
+    let finishing: [&[&str]; 8] = [
+        &export[..],
+        &["verify", "u-main"][..],
+        &["promote", "u-main", "0123456789abcdef"][..],
+        &["override", "u-main", "src"][..],
+        &["inputs", "check"][..],
+        &["build", "--to", both_ways.to_str().unwrap()][..],
+        &["run", "--provider", "external", "--model", "fixture-model"][..],
+        &["run", "--list"][..],
+    ];
+    let refused = |args: &[&str], why: &str| {
+        let r = harness_in(root, &[args, &["--target", "."]].concat());
+        assert_eq!(r.code, 1, "{args:?}: {}{}", r.stdout, r.stderr);
+        assert!(r.stderr.contains(why), "{args:?}: {}", r.stderr);
+    };
+    let both = "since the scan (edited, added or removed); run `harness scan`, then `harness \
+                plan`, first";
+
+    // A new file, scanned and never planned.
+    common::write(
+        &root.join("src/new.c"),
+        "int brand_new(int x) { return x * 3; }\n",
+    );
+    with(&["new.c"]);
+    for args in finishing {
+        refused(args, both);
+    }
+    ok(&["scan"]);
+    let new = "plan.toml is stale: src/new.c is in the program and no piece holds it; run \
+               `harness plan` first";
+    for args in finishing {
+        refused(args, new);
+    }
+    // Any other piece is checked as before: nothing is planned for it.
+    ok(&["verify", "u-fold"]);
+
+    // The swap: `turn.c` has what `twist.c` had, which stays on disk.
+    let twist = std::fs::read_to_string(root.join("src/twist.c")).unwrap();
+    common::write(&root.join("src/turn.c"), &twist);
+    list_files(root, &["mix.c", "fold.c", "turn.c", "main.c"]);
+    refused(&export, both);
+    ok(&["scan"]);
+    refused(
+        &export,
+        "plan.toml is stale: src/turn.c is in the program and no piece holds it (and 1 more); run \
+         `harness plan` first",
+    );
+    let planned = ok(&["plan"]);
+    assert!(
+        planned.contains("unit u-turn: added (pending)")
+            && planned.contains("unit u-twist: set aside (blocked)"),
+        "{planned}"
+    );
+    refused(
+        &export,
+        "u-main moves last: this piece is still C: u-turn; the program can",
+    );
+
+    // A person's own `blocked` is no older plan: it holds the start back.
+    let text = std::fs::read_to_string(&plan_path).unwrap();
+    let at = text.find("id = \"u-turn\"").unwrap();
+    let aside = text[at..].replacen("status = \"pending\"", "status = \"blocked\"", 1);
+    common::write(&plan_path, &format!("{}{aside}", &text[..at]));
+    let r = run(root, &["--list"]);
+    assert!(r.code == 0 && !behind(&r), "{}{}", r.stdout, r.stderr);
+    refused(&export, "still C: u-turn");
 }
 
 /// A file that stays in the program with no function other files can call:

@@ -3401,7 +3401,7 @@ pub(crate) fn no_piece_first(
 /// `migrate`, `promote`, `override`): that it is a piece of the program
 /// ([`no_piece_first`]). The one that holds the program's start finishes the
 /// program, and the facts say which units are pieces of it: refused while they
-/// are out of date ([`harness_core::features::whole_program_is_scanned`]).
+/// or the plan are out of date ([`harness_core::program::is_todays`]).
 pub(crate) fn may_be_accepted_first(
     ctx: &TargetContext,
     facts: &harness_core::Facts,
@@ -3410,7 +3410,7 @@ pub(crate) fn may_be_accepted_first(
 ) -> Result<()> {
     no_piece_first(ctx, facts, plan, unit)?;
     if unit.holds_main() {
-        harness_core::features::whole_program_is_scanned(ctx, facts)?;
+        harness_core::program::is_todays(ctx, facts)?;
     }
     Ok(())
 }

@@ -173,7 +173,7 @@ fn read_to_list(
     if parts.is_some() {
         return Ok((ctx, ledger, plan, facts, parts));
     }
-    crate::facts_are_current(&ctx, &facts)?;
+    harness_core::program::is_scanned(&ctx, &facts)?;
     Ok((ctx, ledger, plan, facts, None))
 }
 
@@ -321,12 +321,17 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let started = Instant::now();
     let (ctx, ledger, plan, facts) = if args.list {
         let (ctx, ledger, plan, facts, parts) = read_to_list(&args.target)?;
-        if let Some(why) = parts {
-            out(format!("run: nothing would be run yet: {why}"));
+        match parts {
+            Some(why) => out(format!("run: nothing would be run yet: {why}")),
+            None => harness_core::program::is_planned(&ctx, &facts)?,
         }
         (ctx, ledger, plan, facts)
     } else {
-        read(&args.target)?
+        let read = read(&args.target)?;
+        // A run goes to the end of the program, so it starts on the pieces the
+        // program has today, as it ends on them.
+        harness_core::program::is_planned(&read.0, &read.3)?;
+        read
     };
     let tool = ctx.tool.as_deref();
     let asks = Asks::resolve(
@@ -661,6 +666,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     end(&moved, &not_moved, None);
     // What comes next, from the records as the run leaves them.
     let (ctx, ledger, plan, facts) = read(&args.target)?;
+    harness_core::program::is_planned(&ctx, &facts)?;
     let (pieces_now, reports) = plan_run::pieces_and_reports(&ctx, &ledger, &plan, &facts)?;
     let after = plan_run::plan_run(&pieces_now, Some(&asks));
     // The pieces moved now may have changed what an earlier one was checked

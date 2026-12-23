@@ -462,7 +462,7 @@ fn digest_of(root: &Path, unit: &str, name: &str) -> String {
 }
 
 /// What the plan only keeps does not stop an export, is not called behind
-/// and is not in it: a unit whose file left the project, one whose C other
+/// and is not in it: a unit whose file left the project, one whose C two other
 /// pieces hold now, and one that held `main` before its file was renamed,
 /// though it stands first in the plan. One set aside whose C is still its
 /// own is a piece that is still C, and the export is refused.
@@ -476,11 +476,11 @@ fn an_export_passes_over_the_units_that_are_no_piece() {
     let plan_path = root.join("migration/plan.toml");
     let plan = std::fs::read_to_string(&plan_path).expect("plan");
     let first = plan.find("[[unit]]").expect("a unit");
-    let with = |units: &[(&str, &str, &str)]| {
+    let with = |units: &[(&str, &[&str], &str)]| {
         let kept: String = (units.iter())
-            .map(|(id, file, symbol)| {
+            .map(|(id, files, symbol)| {
                 format!(
-                    "[[unit]]\nid = \"{id}\"\nstatus = \"blocked\"\nfiles = [\"{file}\"]\n\
+                    "[[unit]]\nid = \"{id}\"\nstatus = \"blocked\"\nfiles = {files:?}\n\
                      symbols = [\"{symbol}\"]\n\n"
                 )
             })
@@ -491,9 +491,13 @@ fn an_export_passes_over_the_units_that_are_no_piece() {
         );
     };
     with(&[
-        ("u-old_main", "src/two/start.c", "main"),
-        ("u-gone", "tests/gone.c", "gone"),
-        ("u-held", "src/two/callee.c", "callee_mix"),
+        ("u-old_main", &["src/two/start.c"], "main"),
+        ("u-gone", &["tests/gone.c"], "gone"),
+        (
+            "u-held",
+            &["src/two/callee.c", "src/two/caller.c"],
+            "callee_mix",
+        ),
     ]);
     let done = written(run(&target, &out, Some("two")));
     assert_eq!(done.pieces, 2);
@@ -506,8 +510,8 @@ fn an_export_passes_over_the_units_that_are_no_piece() {
 
     // Set aside, its C still its own.
     write(&root.join("src/two/own.c"), "int own(void) { return 1; }\n");
-    two::scanned(root, &["src/two/own.c"]);
-    with(&[("u-own", "src/two/own.c", "own")]);
+    two::scanned(root, &[("src/two/own.c", "own", "int own(void)")]);
+    with(&[("u-own", &["src/two/own.c"], "own")]);
     let words = refused(run(&target, &out, Some("two")));
     assert!(
         words.contains("u-main moves last: this piece is still C: u-own"),

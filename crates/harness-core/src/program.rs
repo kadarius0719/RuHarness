@@ -553,6 +553,115 @@ pub fn standing_still(
         .collect()
 }
 
+/// Refuse to finish the program on anything but today's: its C is the C that
+/// was scanned, and its pieces are those `harness plan` would make of it. For
+/// whatever finishes the program (the piece holding `main`, `export`, a build
+/// from that piece, `run`): which units are pieces of it is read from the
+/// facts and the plan ([`no_piece`], [`still_c`]), so C that came in since
+/// would be left out with nobody told, and a piece whose C left would still
+/// count. It reads the whole program, so no other piece's check asks.
+///
+/// Typed (`error.kind = "stale"`), with the commands to run, in order.
+pub fn is_todays(ctx: &crate::TargetContext, facts: &crate::Facts) -> Result<(), Error> {
+    if let Some(why) = crate::cut::out_of_date(ctx)? {
+        return Err(Error::Invariant(why));
+    }
+    is_scanned(ctx, facts)?;
+    is_planned(ctx, facts)
+}
+
+/// The half of [`is_todays`] that is the scan's: it names the plan too, since
+/// a scan alone would leave the pieces as they were.
+pub fn is_scanned(ctx: &crate::TargetContext, facts: &crate::Facts) -> Result<(), Error> {
+    let since = crate::features::since_scan(ctx, facts);
+    match since.refusal_and_plan(ctx.tool.as_deref()) {
+        Some(stale) => Err(stale),
+        None => Ok(()),
+    }
+}
+
+/// The half of [`is_todays`] that is the plan's, on facts that are up to
+/// date: refused when `harness plan` would add a piece, set one aside, bring
+/// one back or give one other files. Everything a plan keeps of a person's
+/// hand (a status, a note, the order, what is allowed) is kept here too,
+/// since this is that plan ([`crate::planner::plan_in_memory`]); files it
+/// makes no piece of (variables or private functions alone) are none here.
+pub fn is_planned(ctx: &crate::TargetContext, facts: &crate::Facts) -> Result<(), Error> {
+    let planned = crate::planner::plan_in_memory(ctx, facts)?;
+    let before = planned.before.map(|plan| plan.units).unwrap_or_default();
+    let differ = plan_differences(facts, &before, &planned.plan);
+    let Some(first) = differ.first() else {
+        return Ok(());
+    };
+    let more = match differ.len() - 1 {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    };
+    Err(Error::Stale {
+        subject: "plan.toml".into(),
+        hint: format!(
+            "{first}{more}; run `{}` first",
+            crate::runtime_view::command_line("plan", ctx.tool.as_deref())
+        ),
+    })
+}
+
+/// What `now`, the plan `harness plan` would write over `before`, makes of
+/// the pieces that `before` does not: a clause each, the C no piece holds
+/// first. Nothing else a plan changes (a hash, a signature, a call) is one.
+fn plan_differences(facts: &crate::Facts, before: &[Unit], now: &Plan) -> Vec<String> {
+    let names = |files: &[String]| crate::text::safe_line(&crate::plan_run::named(files));
+    let was = |id: &str| before.iter().find(|u| u.id == id);
+    let aside = |u: &Unit| u.status == UnitStatus::Blocked;
+    let set = |files: &[String]| files.iter().cloned().collect::<BTreeSet<String>>();
+    let (mut added, mut other) = (Vec::new(), Vec::new());
+    for unit in &now.units {
+        let id = &unit.id;
+        let Some(old) = was(id) else {
+            let held = |f: &String| {
+                (before.iter()).any(|u| !aside(u) && (u.files.contains(f) || &u.cut_from == f))
+            };
+            let new: Vec<String> = unit.files.iter().filter(|f| !held(f)).cloned().collect();
+            added.push(match new.len() {
+                0 => format!("{} would be a piece of its own, {id}", names(&unit.files)),
+                1 => format!("{} is in the program and no piece holds it", names(&new)),
+                _ => format!("{} are in the program and no piece holds them", names(&new)),
+            });
+            continue;
+        };
+        if aside(unit) && !aside(old) {
+            other.push(match no_piece(Some(facts), now, unit) {
+                Some(NoPiece::Left(n)) => format!(
+                    "{} {} no longer among the program's files, and {id} still counts",
+                    names(&unit.files),
+                    if n == 1 { "is" } else { "are" }
+                ),
+                Some(held) => format!("{id} still counts, and {}", held.words()),
+                None => format!(
+                    "no function other files can call is left in {}, and {id} still counts",
+                    names(&unit.files)
+                ),
+            });
+        } else if aside(old) && !aside(unit) {
+            other.push(format!(
+                "{} can be a piece again, and {id} is still set aside",
+                names(&unit.files)
+            ));
+        } else if set(&unit.files) != set(&old.files) {
+            other.push(format!(
+                "{id} holds {} in the plan, and would hold {}",
+                names(&old.files),
+                names(&unit.files)
+            ));
+        }
+    }
+    for old in (before.iter()).filter(|u| now.units.iter().all(|n| n.id != u.id)) {
+        other.push(format!("{} would be cut into other pieces", old.id));
+    }
+    added.extend(other);
+    added
+}
+
 /// Why `unit` is no piece of the program although `plan` keeps it: it is set
 /// aside (`blocked`) and none of its files is C of its own any more. Each has
 /// either left the program (zstd, 2026-12-22: a test's C file that a later
@@ -1354,6 +1463,84 @@ use u_blocks_rs as _;\n";
         let unit = by_hand.unit("u-left").expect("unit");
         assert!(!unit.blocked_by_plan);
         assert_eq!(stands_still(&facts("internal"), &by_hand, unit), None);
+    }
+
+    /// What a plan would make of the pieces that the one on disk does not, in
+    /// words, the C no piece holds first; and what is no such difference.
+    #[test]
+    fn the_first_difference_of_a_plan_is_named() {
+        let unit = |id: &str, status: &str, files: &str| {
+            format!("[[unit]]\nid = \"{id}\"\nstatus = {status}\nfiles = [{files}]\n")
+        };
+        const LIVE: &str = "\"pending\"";
+        const ASIDE: &str = "\"blocked\" # planner: files no longer present in facts";
+        let facts = crate::Facts {
+            files: ["a.c", "b.c", "c.c"].map(file_record).into(),
+            ..crate::Facts::default()
+        };
+        let one = std::slice::from_ref::<String>;
+        let differ = |before: &[String], now: &[String]| {
+            let plan = |units: &[String]| {
+                let text = format!("schema_version = 1\n{}", units.concat());
+                Plan::parse(Path::new("plan.toml"), &text).expect("plan")
+            };
+            plan_differences(&facts, &plan(before).units, &plan(now))
+        };
+        let a = unit("u-a", LIVE, "\"a.c\"");
+        let b = unit("u-b", LIVE, "\"b.c\"");
+        let none: &[String] = &[];
+        assert_eq!(
+            differ(&[a.clone(), b.clone()], &[b.clone(), a.clone()]),
+            none
+        );
+        // A person's own `blocked` stays in the plan that would be written.
+        let mine = unit("u-a", "\"blocked\"", "\"a.c\"");
+        assert_eq!(differ(one(&mine), one(&mine)), none);
+        // Every new file no piece holds comes before the pieces that left.
+        assert_eq!(
+            differ(
+                &[unit("u-old", LIVE, "\"old.c\"")],
+                &[unit("u-old", ASIDE, "\"old.c\""), a.clone()]
+            ),
+            [
+                "a.c is in the program and no piece holds it",
+                "old.c is no longer among the program's files, and u-old still counts"
+            ]
+        );
+        // What a set-aside unit held is held by no piece.
+        let both = unit("u-a-b", LIVE, "\"a.c\", \"b.c\"");
+        let both_aside = unit("u-a-b", ASIDE, "\"a.c\", \"b.c\"");
+        assert_eq!(
+            differ(one(&both_aside), &[both_aside.clone(), a.clone()]),
+            ["a.c is in the program and no piece holds it"]
+        );
+        // A circle cut apart: with work on it, and with none.
+        let apart = [both_aside.clone(), a.clone(), b.clone()];
+        assert_eq!(
+            differ(one(&both), &apart),
+            [
+                "a.c would be a piece of its own, u-a",
+                "b.c would be a piece of its own, u-b",
+                "u-a-b still counts, and its C now belongs to other pieces: u-a and u-b"
+            ]
+        );
+        assert_eq!(
+            differ(one(&both), &[a.clone(), b.clone()]).last().unwrap(),
+            "u-a-b would be cut into other pieces"
+        );
+        // Back again, given another file, and left with no function.
+        assert_eq!(
+            differ(&[unit("u-a", ASIDE, "\"a.c\"")], one(&a)),
+            ["a.c can be a piece again, and u-a is still set aside"]
+        );
+        assert_eq!(
+            differ(one(&a), &[unit("u-a", LIVE, "\"a.c\", \"c.c\"")]),
+            ["u-a holds a.c in the plan, and would hold a.c and c.c"]
+        );
+        assert_eq!(
+            differ(one(&a), &[unit("u-a", ASIDE, "\"a.c\"")]),
+            ["no function other files can call is left in a.c, and u-a still counts"]
+        );
     }
 
     /// How a unit whose files left the program comes back: never "put its C

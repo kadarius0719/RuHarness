@@ -715,6 +715,26 @@ fn a_cut_nobody_worked_on_can_be_dropped() {
     line(&ok(root, &again), "into 2 parts");
     assert_eq!(part(3).status, harness_core::UnitStatus::Blocked);
     assert_eq!(part(3).cut_from, "");
+    // The plan of a cut file is the plan of today, and so it stays when a
+    // person sets one part aside.
+    let todays = || {
+        let ctx = harness_core::TargetContext::open(root, None).unwrap();
+        let facts = harness_core::Facts::load(&root.join("migration/facts.jsonl")).unwrap();
+        harness_core::program::is_todays(&ctx, &facts)
+            .err()
+            .map(|e| e.to_string())
+    };
+    assert_eq!(todays(), None);
+    let planned = text();
+    let at = planned.find("id = \"u-big-1\"").unwrap();
+    let aside = planned[at..].replacen("status = \"pending\"", "status = \"blocked\"", 1);
+    common::write(
+        &root.join("migration/plan.toml"),
+        &format!("{}{aside}", &planned[..at]),
+    );
+    assert_eq!(part(1).status, harness_core::UnitStatus::Blocked);
+    assert_eq!(todays(), None);
+    common::write(&root.join("migration/plan.toml"), &planned);
     std::fs::rename(root.join("migration/cut"), root.join("kept-cut")).unwrap();
     ok(root, &["scan", "--target", "."]);
     line(

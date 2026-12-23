@@ -165,9 +165,9 @@ fn export_inner(
     let hint = |cmd: &str| harness_core::runtime_view::command_line(cmd, target.tool.as_deref());
 
     // 1. The program's start, accepted, and every piece in Rust: on a scan
-    // of the C as it is now, which says what a piece is.
+    // and a plan of the C as it is now, which say what the pieces are.
     let facts = load_facts(target)?;
-    harness_core::features::whole_program_is_scanned(target, &facts)?;
+    core_program::is_todays(target, &facts)?;
     // Never a unit the plan only keeps, whose C is no longer its own: the
     // file that held `main` may have another name now.
     let none = core_program::no_pieces(&ledger, &plan);

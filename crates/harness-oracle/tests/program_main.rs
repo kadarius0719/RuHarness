@@ -403,7 +403,10 @@ fn the_harness_files_are_written_fresh_and_a_stray_file_is_refused() {
         &root.join("src/two/extra.c"),
         "int extra_fn(int a) { return a + 1; }\n",
     );
-    two::scanned(root, &["src/two/extra.c"]);
+    two::scanned(
+        root,
+        &[("src/two/extra.c", "extra_fn", "int extra_fn(int a)")],
+    );
     two::write_piece_crate(
         root,
         "u-extra",

@@ -2163,6 +2163,18 @@ impl SinceScan {
     /// The typed refusal (`error.kind = "stale"`) of a command that needs
     /// current facts, its way out spelled for `tool`; `None` when they are.
     pub fn refusal(&self, tool: Option<&str>) -> Option<crate::Error> {
+        let scan = crate::runtime_view::command_line("scan", tool);
+        self.refusal_with(&format!("`{scan}`"))
+    }
+
+    /// [`SinceScan::refusal`] of a command that needs the plan of today's C
+    /// too: a scan alone would leave the pieces as they were.
+    pub fn refusal_and_plan(&self, tool: Option<&str>) -> Option<crate::Error> {
+        let cmd = |c| crate::runtime_view::command_line(c, tool);
+        self.refusal_with(&format!("`{}`, then `{}`,", cmd("scan"), cmd("plan")))
+    }
+
+    fn refusal_with(&self, run: &str) -> Option<crate::Error> {
         let what = match self.count() {
             0 => return None,
             1 => "1 file has changed since the scan (edited, added or removed)".to_string(),
@@ -2170,31 +2182,8 @@ impl SinceScan {
         };
         Some(crate::Error::Stale {
             subject: "facts.jsonl".into(),
-            hint: format!(
-                "{what}; run `{}` first",
-                crate::runtime_view::command_line("scan", tool)
-            ),
+            hint: format!("{what}; run {run} first"),
         })
-    }
-}
-
-/// Refuse while the program is not the one that was scanned: its cut files'
-/// parts are out of date, or [`since_scan`] finds a change. For whatever
-/// finishes the program (the piece holding `main`, `export`, a build from
-/// that piece): which units are pieces of it is read from the facts
-/// ([`crate::program::no_piece`]), and C that came back since would be left
-/// out with nobody told. It hashes every file of the program, so no other
-/// piece's check asks it.
-pub fn whole_program_is_scanned(
-    ctx: &crate::config::TargetContext,
-    facts: &crate::Facts,
-) -> Result<(), crate::Error> {
-    if let Some(why) = crate::cut::out_of_date(ctx)? {
-        return Err(crate::Error::Invariant(why));
-    }
-    match since_scan(ctx, facts).refusal(ctx.tool.as_deref()) {
-        Some(stale) => Err(stale),
-        None => Ok(()),
     }
 }
 
