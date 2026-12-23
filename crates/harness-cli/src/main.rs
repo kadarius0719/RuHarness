@@ -1884,67 +1884,30 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     // Planning from stale facts would write stale hashes and strand verify
     // in a refusal loop — refuse up front instead.
     facts_are_current(ctx, &facts)?;
-    // The compiler has the last word on a unit's functions when it clearly
-    // agrees with the scan: the project map (under the project root, which
-    // `ctx.root` is for a mapped tool too) says what each file's object
-    // defines. No map: plan from the scan alone, silently.
-    // It is the authority on the names of a unit's exported variables too,
-    // on what a unit's objects need that other units define, and on which C
-    // file compiles the functions a header defines.
-    let built = match planner::built_symbols_in(ctx) {
-        Ok(built) => built,
-        Err(why) => {
-            let _ = writeln!(
-                std::io::stderr(),
-                "harness: {}; planning from the scan alone",
-                report::terminal_safe(&why)
-            );
-            None
-        }
-    };
-    // The plan as it stands: a call circle already worked on as one piece
-    // stays one.
+    let planned = planner::plan_in_memory(ctx, &facts)?;
+    if let Some(why) = &planned.map_unread {
+        let _ = writeln!(
+            std::io::stderr(),
+            "harness: {}; planning from the scan alone",
+            report::terminal_safe(why)
+        );
+    }
+    let planner::Planned {
+        before,
+        plan: reconciled,
+        content,
+        mut changes,
+        yeses_gone,
+        units,
+        ..
+    } = planned;
     let plan_path = ledger.plan_path();
-    let existing = if plan_path.exists() {
-        let plan = Plan::load(&plan_path)?;
-        let text = std::fs::read_to_string(&plan_path).context("re-reading plan")?;
-        Some((plan, text))
-    } else {
-        None
-    };
-    let plan_now = existing.as_ref().map(|(plan, _)| plan);
-    let mut computed = match &built {
-        Some(built) => {
-            let placed = planner::header_functions(&facts, &built.functions);
-            let planning = planner::placing_header_functions(&facts, &placed);
-            planner::compute_units_in(ctx, &planning, plan_now)?
-        }
-        None => planner::compute_units_in(ctx, &facts, plan_now)?,
-    };
-    if let Some(built) = &built {
-        planner::keep_built(&mut computed, &built.functions);
-        planner::keep_built_variables(&mut computed, &built.variables, &facts);
-        planner::keep_needed(&mut computed, built, &facts);
-        planner::keep_built_calls(&mut computed, built, &facts);
-    }
-    if let Some(existing) = plan_now {
-        plan::adopt_existing_ids(&mut computed, existing);
-    }
-    // Reconcile in memory, validate, and only then write (a corrupt plan
-    // must never reach disk).
-    let (content, mut changes) = plan::reconcile_to_string(
-        &plan_path,
-        existing.as_ref().map(|(_, text)| text.as_str()),
-        &ctx.config.target.name,
-        &computed,
-    )?;
-    let (content, yeses_gone, lines) = plan::yeses_for_other_text(&plan_path, content, &facts)?;
-    changes.extend(lines);
-    let reconciled = Plan::parse(&plan_path, &content)?;
+    // Validated in memory, and only then written (a corrupt plan must never
+    // reach disk).
     let order = reconciled
         .execution_order()
         .context("reconciled plan failed validation; plan.toml was NOT modified")?;
-    say_why_set_aside(ctx, &facts, plan_now, &reconciled, &mut changes);
+    say_why_set_aside(ctx, &facts, before.as_ref(), &reconciled, &mut changes);
     let order_line = order
         .iter()
         .map(|u| u.id.as_str())
@@ -1957,14 +1920,14 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     for gone in yeses_gone {
         harness_core::adopt::say_yes(&plan_path, &gone.unit, gone.permission, false)?;
     }
-    for unit in plan_now.iter().flat_map(|plan| &plan.units) {
+    for unit in before.iter().flat_map(|plan| &plan.units) {
         if reconciled.units.iter().all(|u| u.id != unit.id) {
             for permission in &unit.said_here {
                 harness_core::adopt::say_yes(&plan_path, &unit.id, *permission, false)?;
             }
         }
     }
-    Ok((changes, order_line, computed.len()))
+    Ok((changes, order_line, units))
 }
 
 /// Put after the change line of each unit this plan set aside why no piece is

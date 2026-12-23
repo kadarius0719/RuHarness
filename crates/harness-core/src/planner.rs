@@ -103,6 +103,89 @@ fn compute_units_reading(
     )
 }
 
+/// The plan `harness plan` would write now ([`plan_in_memory`]).
+#[derive(Debug)]
+pub struct Planned {
+    /// The plan on disk, when there is one.
+    pub before: Option<Plan>,
+    /// The plan it would become.
+    pub plan: Plan,
+    /// Its text.
+    pub content: String,
+    /// One line per change.
+    pub changes: Vec<String>,
+    /// The yeses that go with it ([`crate::plan::yeses_for_other_text`]).
+    pub yeses_gone: Vec<crate::plan::YesGone>,
+    /// How many units the C makes.
+    pub units: usize,
+    /// Why the project map could not be read: planned from the scan alone.
+    pub map_unread: Option<String>,
+}
+
+/// The plan of `ctx`'s target from its `facts`, which must be up to date, and
+/// from the plan on disk: all `harness plan` does but cutting files that are
+/// too large, which builds, and writing. Nothing is written. It reads the
+/// project map and every file the pieces are made of.
+pub fn plan_in_memory(ctx: &crate::TargetContext, facts: &Facts) -> Result<Planned, Error> {
+    // The compiler has the last word on a unit's functions when it clearly
+    // agrees with the scan: the project map (under the project root, which
+    // `ctx.root` is for a mapped tool too) says what each file's object
+    // defines. No map: plan from the scan alone, silently.
+    // It is the authority on the names of a unit's exported variables too,
+    // on what a unit's objects need that other units define, and on which C
+    // file compiles the functions a header defines.
+    let (built, map_unread) = match built_symbols_in(ctx) {
+        Ok(built) => (built, None),
+        Err(why) => (None, Some(why)),
+    };
+    // The plan as it stands: a call circle already worked on as one piece
+    // stays one.
+    let path = crate::ledger::Ledger::of(ctx).plan_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(Error::io(&path, e)),
+    };
+    let before = match &text {
+        Some(text) => Some(Plan::parse_here(&path, text)?),
+        None => None,
+    };
+    let mut computed = match &built {
+        Some(built) => {
+            let placed = header_functions(facts, &built.functions);
+            let planning = placing_header_functions(facts, &placed);
+            compute_units_in(ctx, &planning, before.as_ref())?
+        }
+        None => compute_units_in(ctx, facts, before.as_ref())?,
+    };
+    if let Some(built) = &built {
+        keep_built(&mut computed, &built.functions);
+        keep_built_variables(&mut computed, &built.variables, facts);
+        keep_needed(&mut computed, built, facts);
+        keep_built_calls(&mut computed, built, facts);
+    }
+    if let Some(before) = &before {
+        crate::plan::adopt_existing_ids(&mut computed, before);
+    }
+    let (content, mut changes) = crate::plan::reconcile_to_string(
+        &path,
+        text.as_deref(),
+        &ctx.config.target.name,
+        &computed,
+    )?;
+    let (content, yeses_gone, lines) = crate::plan::yeses_for_other_text(&path, content, facts)?;
+    changes.extend(lines);
+    Ok(Planned {
+        before,
+        plan: Plan::parse(&path, &content)?,
+        content,
+        changes,
+        yeses_gone,
+        units: computed.len(),
+        map_unread,
+    })
+}
+
 /// A unit the plan holds, as the cutting of circles sees it.
 struct Held<'a> {
     files: BTreeSet<&'a str>,
@@ -2951,7 +3034,13 @@ mod tests {
             circle, so each is now a piece of its own: u-a, u-b. The work done on it as one piece \
             stays in its folder and no longer counts";
         assert!(said.iter().any(|l| l == aside), "{said:?}");
-        assert!(!said.iter().any(|l| l.contains("no longer in facts")));
+        // Not as one whose files are gone, in either of the words of that.
+        let gone_words = "no longer among the program's files";
+        assert!(!said.iter().any(|l| l.contains(gone_words)), "{said:?}");
+        assert!(
+            !said.contains(&crate::plan::set_aside_line("u-a-b")),
+            "{said:?}"
+        );
         assert!(
             gone.contains("status = \"blocked\" # planner: its files are other pieces now"),
             "{gone}"
