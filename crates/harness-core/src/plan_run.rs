@@ -574,6 +574,18 @@ fn piece_now(
     })
 }
 
+/// Whether the last verdict of `unit`, red, says nothing against its Rust yet
+/// ([`crate::rust_varied::only_to_check_again`]).
+fn only_to_check_again(ctx: &TargetContext, ledger: &Ledger, unit: &Unit) -> Result<bool, Error> {
+    let Some(krate) = unit.oracle_param_str("rust_crate") else {
+        return Ok(false);
+    };
+    let verdict = crate::Verdict::load(&ledger.verdict_latest_path(&unit.id))?;
+    let dir = ledger.unit_dir(&unit.id).join(krate);
+    let limit = ctx.config.run_limit_secs();
+    crate::rust_varied::only_to_check_again(ledger, &unit.id, &dir, &verdict, limit)
+}
+
 /// What `unit` is now: the cockpit's states (its `unit_state`), read from
 /// the same records, folded into the rule's.
 fn now_of(
@@ -624,6 +636,9 @@ fn now_of(
             return Ok(Now::NeedsAttention(words));
         }
     }
+    if let Some(words) = r.linked_words() {
+        return Ok(Now::NeedsAttention(words));
+    }
     if present && r.made_elsewhere {
         return Ok(Now::NeedsAttention(format!(
             "its last check was made on another computer: {} makes it here",
@@ -636,9 +651,6 @@ fn now_of(
         .map(|(said, to_do)| format!("{said}; {to_do}"));
     let records = attempts::load_unit_attempts(ledger, id)?;
     if let Some(digest) = attempts::unit_crate_digest(ledger, unit)? {
-    if let Some(words) = r.linked_words() {
-        return Ok(Now::NeedsAttention(words));
-    }
         let recorded = records
             .iter()
             .any(|a| !a.candidate_digest.is_empty() && a.candidate_digest == digest);
@@ -685,6 +697,12 @@ fn now_of(
         // What its next Rust is judged by, before it is left to the person.
         return Ok(match measure {
             true => Now::Next(Step::Measure { then_rust: false }),
+            false if only_to_check_again(ctx, ledger, unit)? => Now::NeedsAttention(format!(
+                "a run of its test program with its Rust did not end in time or could not be \
+                 started, and nothing else was wrong. A busy machine does that too: {} checks it \
+                 again and asks no model",
+                cmd(&format!("verify {id}"))
+            )),
             false => Now::Failing,
         });
     }

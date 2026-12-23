@@ -653,6 +653,7 @@ impl ProviderAdapter for TraceAdapter {
             Err(Error::Awaiting {
                 path: response_path,
                 attempt: None,
+                said: None,
             })
         } else {
             Err(Error::Invariant(format!(

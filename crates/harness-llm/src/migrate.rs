@@ -1862,7 +1862,9 @@ pub fn library_module(facts: &Facts, plan: &Plan, unit: &Unit, built: Option<&In
 /// `in-progress` human record under it (or a record-less dir) is this same
 /// edit, left by an override that was killed mid-judge — no live writer
 /// owns it under the lock: it is reclaimed and judged again. A FINISHED one
-/// is refused ("already recorded").
+/// is refused ("already recorded"), but for one that was red only for runs
+/// that were cut off, once a run is given longer: that one was never judged
+/// fairly, and a new sample of the edit is.
 pub fn record_human_attempt(
     oracle: &dyn OracleStrategy,
     target: &TargetContext,
@@ -1935,6 +1937,16 @@ pub fn record_human_attempt(
         "-",
         &response_hash,
     );
+    let attempts_dir = ledger.unit_dir(&unit.id).join("attempts");
+    let latest = crate::trajectory::sample_ids(&attempts_dir, &id)?.pop();
+    let latest = latest.map_or_else(|| id.clone(), |(_, sample)| sample);
+    let limit = target.config.run_limit_secs();
+    let id = match attempts::load_pinned(&ledger, &unit.id, &latest)? {
+        Some(rec) if judged_again(&ledger, &rec, limit) => {
+            crate::trajectory::live_sample_id(&attempts_dir, &id, true)?
+        }
+        _ => latest,
+    };
     match attempts::load_pinned(&ledger, &unit.id, &id)? {
         Some(rec) if rec.outcome != IN_PROGRESS => {
             return Err(Error::Invariant(format!(
@@ -2089,6 +2101,16 @@ pub fn record_human_attempt(
         features,
         check_times: stage.check_times.take(),
     })
+}
+
+/// Whether the hand edit recorded as `record` is judged again when it is given
+/// again: it was red only for runs that were cut off, and a run is given
+/// longer now, `limit_secs` ([`harness_core::rust_varied::lapsed_try`]).
+pub fn judged_again(ledger: &Ledger, record: &AttemptRecord, limit_secs: u64) -> bool {
+    let dir = attempts::attempt_dir(ledger, &record.unit, &record.id);
+    record.provider_kind == attempts::HUMAN_KIND
+        && record.outcome == "red"
+        && harness_core::rust_varied::lapsed_try(ledger, &record.unit, &dir, limit_secs)
 }
 
 /// Keep a hand edit's two files verbatim in `<work_dir>/edit/src/`
@@ -4043,6 +4065,7 @@ int add(int a, int b) { return a + b; }\n";
                     Some(path) => Err(Error::Awaiting {
                         path: std::path::PathBuf::from(path),
                         attempt: None,
+                        said: None,
                     }),
                     None => Err(Error::Invariant(message)),
                 },
@@ -6527,7 +6550,7 @@ int add(int a, int b) { return a + b; }\n";
                 assert_eq!(ended(&fx), [("green".into(), 1), ("in-progress".into(), 1)]);
                 continue;
             }
-            let Error::Awaiting { path, attempt } = done.unwrap_err() else {
+            let Error::Awaiting { path, attempt, .. } = done.unwrap_err() else {
                 panic!("it waits");
             };
             assert!(path.ends_with(format!("{}.response.json", repair[0])));
@@ -8151,8 +8174,8 @@ int add(int a, int b) { return a + b; }\n";
     /// first time away, and twice in a row it is recorded, red.
     #[test]
     fn a_hand_edit_cut_off_once_is_judged_again() {
-        let fx = fixture("cut-off-edit");
-        let edit = |ffi: &str, judge| {
+        let mut fx = fixture("cut-off-edit");
+        let edit = |fx: &Fx, ffi: &str, judge| {
             let edit = HumanEdit {
                 logic: LOGIC,
                 ffi,
@@ -8165,19 +8188,122 @@ int add(int a, int b) { return a + b; }\n";
             let judge = oracle(vec![judge]);
             record_human_attempt(&judge, &fx.target, &fx.facts, &fx.plan, fx.unit(), &edit)
         };
-        let err = edit(FFI, rust_cut_off(&[])).unwrap_err();
+        let err = edit(&fx, FFI, rust_cut_off(&[])).unwrap_err();
         assert!(
             matches!(&err, Error::CannotMeasure(words) if words.contains("nothing was recorded")),
             "{err}"
         );
         assert_eq!(listed(&fx), (vec![], 1));
-        assert_eq!(edit(FFI, green()).unwrap().record.outcome, "green");
+        assert_eq!(edit(&fx, FFI, green()).unwrap().record.outcome, "green");
         assert_eq!(listed(&fx), (vec![], 0));
         let other = format!("{FFI}\n");
-        edit(&other, rust_cut_off(&[])).unwrap_err();
-        let red = edit(&other, rust_cut_off(&[])).unwrap();
+        edit(&fx, &other, rust_cut_off(&[])).unwrap_err();
+        let red = edit(&fx, &other, rust_cut_off(&[])).unwrap();
         assert_eq!(red.record.outcome, "red");
         assert_eq!(listed(&fx), (vec![true], 0));
+        // Recorded, it is refused, until a run is given longer: then it is
+        // judged anew, as another sample of the same edit, once.
+        let said = |done: Result<MigrationOutcome, Error>| done.unwrap_err().to_string();
+        assert!(said(edit(&fx, &other, green())).contains("already recorded"));
+        give(&mut fx, 240);
+        let again = edit(&fx, &other, green()).unwrap().record;
+        assert_eq!(again.outcome, "green");
+        assert_eq!(again.id, format!("{}.r2", red.record.id));
+        assert!(said(edit(&fx, &other, green())).contains("already recorded"));
+    }
+
+    /// The time limit of a run of the fixture, in seconds.
+    fn give(fx: &mut Fx, secs: i64) {
+        let oracle = &mut fx.target.config.oracle;
+        oracle.insert("timeout_secs".into(), secs.into());
+    }
+
+    /// An answer that was only ever refused for runs that were cut off is
+    /// judged again with `--retry` once a run is given longer, before a new
+    /// one is asked of a connected model; that one is asked when the judge
+    /// says no to it.
+    #[test]
+    fn an_answer_only_cut_off_is_judged_before_a_new_one_when_runs_get_longer() {
+        for passes in [true, false] {
+            let mut fx = fixture(&format!("cut-off-longer-{passes}"));
+            let (provider, asked) = scripted("anthropic", true, vec![good(), good()]);
+            let run =
+                |fx: &Fx, judge| run_repairing(fx, &provider, &oracle(vec![judge]), 4096, true, 0);
+            run(&fx, rust_cut_off(&[])).unwrap_err();
+            let red = run(&fx, rust_cut_off(&[])).unwrap().record;
+            assert_eq!((red.outcome.as_str(), asked.borrow().len()), ("red", 1));
+            give(&mut fx, 240);
+            let judge = if passes { green() } else { diff_failure() };
+            let again = run(&fx, judge).unwrap().record;
+            assert_eq!(asked.borrow().len(), 1, "nothing was asked");
+            assert_eq!(again.outcome, if passes { "green" } else { "red" });
+            assert_eq!(again.turns[0].response_hash, red.turns[0].response_hash);
+            assert_ne!(again.id, red.id);
+            let ledger = Ledger::new(fx.target.root.clone());
+            let turn = &again.turns[0];
+            let turn = (turn.request_key.as_str(), turn.response_hash.as_str());
+            assert!(
+                harness_core::waiting::recorded_answer(&ledger, &again, turn).is_some(),
+                "the new try holds the answer it is of"
+            );
+            // It was judged: the next one is asked for.
+            run(&fx, green()).unwrap();
+            assert_eq!(asked.borrow().len(), 2);
+        }
+        // Under the limit it was seen with it holds, and a new one is asked.
+        let fx = fixture("cut-off-no-longer");
+        let (provider, asked) = scripted("anthropic", true, vec![good(), good()]);
+        let run = |judge| run_repairing(&fx, &provider, &oracle(vec![judge]), 4096, true, 0);
+        run(rust_cut_off(&[])).unwrap_err();
+        run(rust_cut_off(&[])).unwrap();
+        assert_eq!(run(green()).unwrap().record.outcome, "red");
+        assert_eq!(asked.borrow().len(), 2);
+    }
+
+    /// An answer was wrong for certain and the question for its repair is
+    /// out: runs of it that are only cut off when it is judged again take
+    /// nothing back, once or twice in a row, nor does a pass while they hold.
+    /// The same question waits, no other is put, and that is said.
+    #[test]
+    fn a_question_that_is_out_is_waited_for_when_the_answer_is_cut_off() {
+        let (fx, external) = answered_once("cut-off-beside-a-question");
+        let run = |judge| run_with(&fx, &external, &oracle(vec![judge]), 1, &[]);
+        let waits = |err: Error, told: bool| {
+            let Error::Awaiting { said, .. } = &err else {
+                panic!("{err}")
+            };
+            assert_eq!(said.is_some(), told, "{said:?}");
+        };
+        waits(run(diff_failure()).unwrap_err(), false);
+        let question = unanswered_keys(&fx.traces);
+        for (judge, seen) in [
+            (rust_cut_off(&[]), (vec![], 1)),
+            (rust_cut_off(&[]), (vec![true], 0)),
+            (green(), (vec![true], 0)),
+        ] {
+            waits(run(judge).unwrap_err(), true);
+            assert_eq!(unanswered_keys(&fx.traces), question);
+            assert_eq!(listed(&fx), seen);
+        }
+        waits(run(diff_failure()).unwrap_err(), false);
+        assert_eq!(unanswered_keys(&fx.traces), question);
+        answer_to(&fx, &reply(emit(LOGIC, &format!("{FFI}\n"))).unwrap());
+        let judge = oracle(vec![rust_cut_off(&[]), green()]);
+        let done = run_with(&fx, &external, &judge, 1, &[]).unwrap();
+        let turns = [("translate", "oracle"), ("repair", "green")];
+        assert_eq!(results(&done.record), turns);
+        assert_eq!(
+            run_with(
+                &fx,
+                &external,
+                &oracle(vec![rust_cut_off(&[]), green()]),
+                1,
+                &[]
+            )
+            .unwrap()
+            .record,
+            done.record
+        );
     }
 
     /// A replay (`bench check --replay`) judges what is recorded and adds

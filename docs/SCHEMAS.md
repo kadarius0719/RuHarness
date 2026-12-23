@@ -2820,11 +2820,33 @@ A fully green verdict of the judge on the same three digests takes the first tim
 moves to `rust-not-ended/withdrawn/`, as `driver-not-measured.json` does. **So only twice in a row
 counts, and that has a price:** Rust that hangs once in very many runs can turn red and green again
 without ever being held to it; each red says so. The second time in a row the finding goes on the
-list with `"seen_twice":true` and `"limit_secs"`, the time limit of one run it was seen with (of the
-two times, the longer); the note is moved away the same way; the turn is red, and its repair is
+list with `"seen_twice":true` and `"limit_secs"`, the time limit of one run the second time (never the
+longer of the two: a second time under a longer limit is a first time again); the note is moved away the same way; the turn is red, and its repair is
 asked for. **Such a line holds while a run is given no more time than that.** With a higher
 `timeout_secs` under `[oracle]` it has lapsed, and the Rust is judged anew; put back, it holds
-again. A note lapses the same way. Every other line holds under any limit.
+again. A note lapses the same way. The setting is the project's, so raising it frees every piece's
+findings of this kind at once, not one piece's. Every other line holds under any limit.
+
+Rust with a fault between its threads can both hang and print something wrong. So a certain finding
+is always written down, beside a line about runs that were cut off too, and is the one that is said
+from then on: a longer limit does not help against it. `found-to-vary.jsonl` does the same.
+
+**What was refused for nothing but cut-off runs was never judged fairly.** Once its line has lapsed:
+
+- `migrate --retry` judges that answer first, in a new sample, with a connected model as with a
+  hand-off, and `harness run` does so for a piece it takes; a model is asked only if the judge says
+  no: for a repair, or, where the command may ask for none, by the next `--retry`, which asks for a
+  new answer. An answer another try had judged since is not taken again;
+- `override` given the same edit judges it anew, as a new sample of it (`<id>.r2`), and says so.
+  One that is the same as a model's answer is refused as before, and names `migrate --retry`.
+
+**Cut-off runs take back nothing that was certain before.** When an answer was wrong for certain, its
+repair was asked for, and the answer is then judged again under the same inputs with runs that are
+only cut off, once or twice in a row, the question that is out is the one that waits: no other is
+put beside it, and `migrate` says so in one line. The note, or the line, is written all the same.
+
+What names the next step after a red `verify` of this kind: `verify` itself, in its own line and in
+`harness run`'s for a piece it leaves out, for as long as nothing holds against the Rust.
 
 Written at the moment it is seen: by `migrate` for a reply it judges and for a finished try it
 checks again (one recorded green too: its record is never rewritten), by `verify` for the Rust in
@@ -3290,7 +3312,9 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   and its `mod sys;` line; and, for a piece whose request has `[LAYOUTS]`, the same of
   `layout.rs` and its `mod layout;` line); a `Cargo.toml` that differs from the harness-owned manifest (today's, or the one before 2026-12-18); a symlink or non-regular file; a file over 1 MiB; a
   note over 400 bytes or with a control character; source byte-identical to an existing
-  attempt bound to the current inputs ("identical to attempt …; nothing to record").
+  attempt bound to the current inputs ("identical to attempt …; nothing to record"), but
+  for an edit that was red only for runs that were cut off, once a run is given longer
+  ("rust-found-to-vary.jsonl").
   Takes the writer lock, recovers promotions, checks the migrate preconditions (plan
   staleness, R6). The migrate stage's one judge runs over the two files in a new
   `attempts/<id>/` (deny scan, harness-owned `Cargo.toml` + `src/lib.rs`, oracle,
@@ -6348,7 +6372,9 @@ share was changed, and goes on.
 
 Each piece left out is named with its reason, one line each (`run: left out: <UNIT> — <why>`):
 stays C; set aside; another harness command is working on it; cannot move (the plan's own
-sentence); needs attention first (the status line's words); the judge said no at its last check
+sentence); needs attention first (the status line's words; also a last check that was red only for
+runs of the Rust that were cut off, for the first time: `verify` checks it again, and no model is
+asked); the judge said no at its last check
 (with the `--retry` command); a try passed and waits (with the `promote <UNIT> <ATTEMPT>`
 command); the piece holding `main` while others are still C.
 

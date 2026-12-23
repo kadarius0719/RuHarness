@@ -141,10 +141,31 @@ pub(crate) fn cmd_override(
             std::fs::read_to_string(candidate.join(rel)).is_ok_and(|on_disk| on_disk == text)
         };
         if same("src/logic.rs", &logic) && same("src/ffi.rs", &ffi) {
+            let limit = ctx.config.run_limit_secs();
+            if harness_llm::judged_again(&ledger, &rec, limit) {
+                out(format!(
+                    "override: the same edit is recorded as attempt {}, red only for runs that \
+                     were cut off, when a run was given less time than now: it is judged again",
+                    harness_llm::printable(&rec.id, 64)
+                ));
+                continue;
+            }
+            // A model's answer stays one, and is judged again as one.
+            let dir = attempts::attempt_dir(&ledger, &unit_id, &rec.id);
+            let again = harness_core::rust_varied::lapsed_try(&ledger, &unit_id, &dir, limit);
             bail!(
-                "identical to attempt {} ({}); nothing to record",
+                "identical to attempt {} ({}); nothing to record{}",
                 harness_llm::printable(&rec.id, 64),
-                harness_llm::printable(&rec.outcome, 32)
+                harness_llm::printable(&rec.outcome, 32),
+                if again {
+                    let retry = crate::hint(&ctx, &format!("migrate {unit_id} --retry"));
+                    format!(
+                        ". Only runs that were cut off were wrong with it, and a run is given \
+                         longer now: `{retry}` judges it again"
+                    )
+                } else {
+                    String::new()
+                }
             );
         }
     }

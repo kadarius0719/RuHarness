@@ -428,7 +428,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
         })
     });
     if let Some(unused) = unused {
-        if let Err(harness_core::Error::Awaiting { path, attempt }) = &run {
+        if let Err(harness_core::Error::Awaiting { path, attempt, .. }) = &run {
             report::event(&report::Awaiting {
                 k: "awaiting",
                 attempt: attempt.as_deref(),
@@ -448,7 +448,7 @@ pub fn cmd_gen_driver(args: GenDriverArgs) -> Result<u8> {
                 "{}",
                 crate::handoff_line("gen-driver", &traces, &resume, Some(&model))
             );
-            if let harness_core::Error::Awaiting { path, attempt } = &e {
+            if let harness_core::Error::Awaiting { path, attempt, .. } = &e {
                 report::event(&report::Awaiting {
                     k: "awaiting",
                     attempt: attempt.as_deref(),

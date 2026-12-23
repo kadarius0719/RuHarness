@@ -137,6 +137,7 @@ pub(crate) fn cmd_ask(args: AskArgs) -> Result<u8> {
             let e = Error::Awaiting {
                 path: path.clone(),
                 attempt: None,
+                said: None,
             };
             eprintln!("{e:#}");
             eprintln!(

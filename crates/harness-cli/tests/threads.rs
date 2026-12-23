@@ -1260,6 +1260,15 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
         assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
     }
     cut_off();
+    // A run leaves it out, and names what costs nothing.
+    let r = ask(root, &["run"]);
+    assert!(
+        r.said.contains("harness verify u-work")
+            && r.said.contains("asks no model")
+            && !r.said.contains("--retry"),
+        "{}",
+        r.said
+    );
     // No model is asked for it either, and that check passes too.
     let r = ask(root, &["migrate", "u-work"]);
     assert_eq!(r.code, 0, "{}", r.said);
@@ -1286,6 +1295,46 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
     let r = ask(root, &["migrate", "u-work"]);
     assert!(
         r.said.contains("so a repair is asked for") && r.said.contains("awaiting response"),
+        "{}",
+        r.said
+    );
+}
+
+/// A hand edit that was red only for runs that were cut off, twice in a row,
+/// is recorded; given again it is refused, until a run is given longer.
+#[test]
+fn a_hand_edit_only_cut_off_is_judged_again_when_runs_get_longer() {
+    let (tmp, busy, logic) = rust_that_can_be_busy("cli-threads-edit-busy");
+    let root = tmp.path();
+    let edit = root.join("edit");
+    common::write(&edit.join("src/logic.rs"), &logic);
+    common::write(&edit.join("src/ffi.rs"), FFI);
+    let edit = edit.to_str().unwrap();
+    let given = || harness(root, &["override", "u-work", edit, "--target", "."]);
+    for recorded in [false, true] {
+        one_run_ends(&busy);
+        let r = given();
+        calm(&busy);
+        assert_ne!(r.code, 0, "{}", r.said);
+        assert_eq!(
+            r.said.contains("nothing was recorded"),
+            !recorded,
+            "{}",
+            r.said
+        );
+    }
+    let r = given();
+    assert!(r.said.contains("nothing to record"), "{}", r.said);
+    run_limit(root, TIME_LIMIT + 1);
+    let r = given();
+    assert!(
+        r.code == 0 && r.said.contains("it is judged again") && r.said.contains("GREEN"),
+        "{}",
+        r.said
+    );
+    let r = given();
+    assert!(
+        r.code == 1 && r.said.contains("(green); nothing to record"),
         "{}",
         r.said
     );

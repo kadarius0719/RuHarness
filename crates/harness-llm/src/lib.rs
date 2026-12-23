@@ -66,11 +66,11 @@ pub use emission::{deny_scan, parse_emission, EmissionResult};
 pub use locks::{LOCK_DROPPED, LOCK_MADE, LOCK_ROOM_FORM};
 pub use migrate::{
     candidate_lib_rs, candidate_manifest, cmem_items, human_edit_hash, is_harness_cmem_rs,
-    is_harness_manifest, library_module, record_human_attempt, run_migration, sys_items,
-    unit_tables_rs, validate_note, CompilerProbe, HumanEdit, MigrateParams, MigrationOutcome,
-    SteerArgs, ALIGNED_BLOCK_FORM, CANDIDATE_LIB_RS, CANDIDATE_LIB_RS_WITH_SYS, CMEM_LIB_LINE,
-    CMEM_PATH, CMEM_RS, EXPORTED_STATIC_FORM, MAX_HUMAN_NOTE_BYTES, MAX_STEER_NOTE_BYTES, SYS_PATH,
-    SYS_RS, TABLES_LIB_LINE, TABLES_PATH,
+    is_harness_manifest, judged_again, library_module, record_human_attempt, run_migration,
+    sys_items, unit_tables_rs, validate_note, CompilerProbe, HumanEdit, MigrateParams,
+    MigrationOutcome, SteerArgs, ALIGNED_BLOCK_FORM, CANDIDATE_LIB_RS, CANDIDATE_LIB_RS_WITH_SYS,
+    CMEM_LIB_LINE, CMEM_PATH, CMEM_RS, EXPORTED_STATIC_FORM, MAX_HUMAN_NOTE_BYTES,
+    MAX_STEER_NOTE_BYTES, SYS_PATH, SYS_RS, TABLES_LIB_LINE, TABLES_PATH,
 };
 pub use missed_bugs::InUse;
 pub use progress::Progress;

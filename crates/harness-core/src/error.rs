@@ -158,6 +158,9 @@ pub enum Error {
         path: PathBuf,
         /// The attempt id, when the hand-off happened inside a trajectory.
         attempt: Option<String>,
+        /// One line for the person, where the question that waits needs one:
+        /// why it is still the one, after what the judge said this time.
+        said: Option<String>,
     },
     /// The harness was cancelled (SIGINT/SIGTERM/SIGHUP) while a child was
     /// running: the child was killed and its end is NOT evidence

@@ -1355,6 +1355,9 @@ impl<'a> Job<'a> {
     ///   cut short while it judged;
     /// - a hand-off that ended as cut short, for its answer's count alone,
     ///   whose answer is whole to today's reading: a new sample judges it;
+    /// - with `--retry`, a finished try with an answer that was only ever
+    ///   refused for runs that were cut off, now that a run is given longer
+    ///   ([`Job::never_judged_fairly`]): a new sample judges it;
     /// - a hand-off that waits with judged turns, when its first question
     ///   would be another today and nothing was asked in today's words yet,
     ///   or what was had finished before this one was last gone on with
@@ -1400,7 +1403,7 @@ impl<'a> Job<'a> {
             {
                 continue;
             }
-            let Some(judged) = self.judged_pairs(of) else {
+            let Some(mut judged) = self.judged_pairs(of) else {
                 continue;
             };
             let begins_otherwise = |key: &str| key != first_key;
@@ -1440,6 +1443,15 @@ impl<'a> Job<'a> {
                         (0, waits.map(|(_, question, _)| (question, None)))
                     }
                 }
+            } else if let Some(turns) = self.never_judged_fairly(of, &records)? {
+                // A hand-off's whose question is the same today is found by
+                // the run itself.
+                let first = of.turns.first().map(|t| t.request_key.as_str());
+                if handed_off && !first.is_some_and(begins_otherwise) {
+                    continue;
+                }
+                judged.truncate(turns);
+                (1, None)
             } else if of.outcome == "truncated" && handed_off && params.answer_key.is_none() {
                 let first = of.turns.first().map(|t| t.request_key.as_str());
                 let whole = (judged.last())
@@ -1473,6 +1485,43 @@ impl<'a> Job<'a> {
         }
         found.sort_by(|(a, _), (b, _)| a.cmp(b));
         Ok(found.pop().map(|(_, going_on)| going_on))
+    }
+
+    /// How many turns of `of`, a finished try at the Rust, there are up to
+    /// the first whose answer was only ever refused for runs that were cut
+    /// off, when a run is given longer now, and no later try of `records` had
+    /// that answer judged: nothing was ever proved against it. Only with
+    /// `--retry`, which would ask for another one.
+    fn never_judged_fairly(
+        &self,
+        of: &AttemptRecord,
+        records: &[AttemptRecord],
+    ) -> Result<Option<usize>, Error> {
+        let params = self.params;
+        if self.stage.texts().stage.is_some()
+            || !params.retry
+            || params.answer_key.is_some()
+            || matches!(of.outcome.as_str(), IN_PROGRESS | "green")
+            || of.driver != self.driver
+        {
+            return Ok(None);
+        }
+        let varied = Varied::load(&self.attempts_dir().join(&of.id))?;
+        for (index, turn) in of.turns.iter().enumerate() {
+            let hash = turn.response_hash.as_str();
+            let kept = (varied.first_seen(index, hash).into_iter())
+                .chain(varied.turns.iter().filter(|t| t.response_hash == hash))
+                .find(|kept| nothing_but_cut_off(&kept.evidence));
+            let Some(kept) = kept else { continue };
+            let of_it = kept.under.listed(&kept.files, self.run_limit_secs);
+            let again = |t: &Turn| t.request_key == turn.request_key && t.response_hash == hash;
+            let judged_since =
+                (records.iter()).any(|r| r.step > of.step && r.turns.iter().any(again));
+            if !judged_since && harness_core::rust_varied::lapsed(self.ledger, &of.unit, of_it)? {
+                return Ok(Some(index + 1));
+            }
+        }
+        Ok(None)
     }
 
     /// Who asks in this command, and from which try.
@@ -1740,6 +1789,7 @@ impl<'a> Job<'a> {
             recorded_pairs,
             drifted: std::cell::RefCell::new(Vec::new()),
             held: std::cell::Cell::new(false),
+            still_asked: std::cell::Cell::new(false),
             record_traces,
             max_turns,
             asked: Vec::new(),
@@ -2600,7 +2650,7 @@ fn load_record(dir: &Path, id: &str) -> Result<Option<AttemptRecord>, Error> {
 /// The sample directories that exist for `base` under `attempts_dir`, as
 /// (sample number, id) sorted by number: `<base>` is sample 1, `<base>.r<N>`
 /// sample N.
-fn sample_ids(attempts_dir: &Path, base: &str) -> Result<Vec<(u32, String)>, Error> {
+pub(crate) fn sample_ids(attempts_dir: &Path, base: &str) -> Result<Vec<(u32, String)>, Error> {
     let entries = match std::fs::read_dir(attempts_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -2658,7 +2708,11 @@ enum TraceBackedSample {
 ///   samples share a directory). An interrupted retry — the highest sample
 ///   being `in-progress` — is started over instead of being abandoned next
 ///   to yet another sample.
-fn live_sample_id(attempts_dir: &Path, base: &str, retry: bool) -> Result<String, Error> {
+pub(crate) fn live_sample_id(
+    attempts_dir: &Path,
+    base: &str,
+    retry: bool,
+) -> Result<String, Error> {
     let finished = |id: &str| -> Result<Option<String>, Error> {
         Ok(load_record(&attempts_dir.join(id), id)?
             .filter(|record| record.outcome != IN_PROGRESS)
@@ -2814,6 +2868,9 @@ struct Run<'a> {
     /// Whether the last reply looked at is failed for what was seen to vary
     /// of its files, whatever the judge said of them ([`Outcome::held`]).
     held: std::cell::Cell<bool>,
+    /// The last answer's runs were only cut off, and it is asked about what
+    /// was wrong with it for certain before.
+    still_asked: std::cell::Cell<bool>,
     /// Where each call is recorded as a replayable trace: a live sample's
     /// own trace dir. `None` for trace-backed providers.
     record_traces: Option<PathBuf>,
@@ -3259,7 +3316,10 @@ impl Run<'_> {
     ///   on another run or in another build, in the words its check has. Any
     ///   other is kept in `varied.seen`, and so is Rust that varies only
     ///   because runs were cut off: whether that holds is the list's to say;
-    /// - a new answer whose runs were only cut off, for the first time, is
+    /// - runs of the Rust that were only cut off say nothing against what was
+    ///   wrong with it for certain before, on the same inputs: that is what it
+    ///   is asked about, as before;
+    /// - any other new answer whose runs were only cut off, for the first time, is
     ///   neither: [`Error::CannotMeasure`], and nothing is asked. Not where
     ///   the question that asks its repair is answered already;
     /// - a test program that varies on the C while a Rust is judged is no
@@ -3290,6 +3350,9 @@ impl Run<'_> {
                 ))
             })
         };
+        self.still_asked.set(false);
+        let stands =
+            |kept: &VariedTurn| under.is_some_and(|now| kept.holds(now)) && !kept.only_cut_off();
         let was = self.verifying.and_then(|rec| rec.turns.get(index));
         let was_green = was.is_some_and(|was| was.result == "green");
         let of_the_rust = self.job.stage.texts().stage.is_none();
@@ -3379,8 +3442,12 @@ impl Run<'_> {
                 let mut kept_already = false;
                 if let Some(kept) = varied.first_seen(index, reply.response_hash) {
                     let first = as_kept(kept)?;
-                    // Cut off both times: it was asked about once already.
-                    kept_already = kept.only_cut_off() && rust_only_cut_off(&failure.evidence);
+                    // Cut off both times: it was asked about once already. So
+                    // it was about what was wrong for certain.
+                    let still_asked = rust_only_cut_off(&failure.evidence) && stands(kept);
+                    self.still_asked.set(still_asked);
+                    kept_already =
+                        still_asked || kept.only_cut_off() && rust_only_cut_off(&failure.evidence);
                     if kept_already || answered(&first)? {
                         failure = first;
                     }
@@ -3402,6 +3469,13 @@ impl Run<'_> {
             Some(of) => list_what_varies(ledger, record, of, &failure)?,
             None => !(of_the_rust && rust_only_cut_off(&failure.evidence)),
         };
+        if let (None, true) = (self.verifying, nothing_but_cut_off(&failure.evidence)) {
+            let before = varied.first_seen(index, reply.response_hash);
+            if let Some(before) = before.filter(|kept| stands(kept)) {
+                self.still_asked.set(true);
+                return as_kept(before).map(Some);
+            }
+        }
         let nothing_yet = says_nothing_yet(&failure, holds);
         // A test program accepted before it was held to what it prints with
         // the memory checker on.
@@ -3666,6 +3740,7 @@ impl Run<'_> {
             return Err(Error::Awaiting {
                 path: harness_core::traces::response_path(params.traces_dir, &key),
                 attempt: Some(of.id),
+                said: None,
             });
         }
         let back_to = back_to.map(|of| of.id);
@@ -3766,6 +3841,7 @@ impl Run<'_> {
         if let Error::Awaiting {
             path,
             attempt: None,
+            ..
         } = e
         {
             record.awaiting = (path.file_name().and_then(|n| n.to_str()))
@@ -3777,6 +3853,8 @@ impl Run<'_> {
             return Error::Awaiting {
                 path,
                 attempt: Some(record.id.clone()),
+                said: (self.still_asked.get())
+                    .then(|| harness_core::rust_varied::STILL_ASKED.to_string()),
             };
         }
         if self.verifying.is_some() || !is_context_error(&e) {

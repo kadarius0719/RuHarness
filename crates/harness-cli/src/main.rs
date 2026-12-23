@@ -3908,7 +3908,7 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             why,
         })
     });
-    if let Err(Error::Awaiting { path, attempt }) = &run {
+    if let Err(Error::Awaiting { path, attempt, .. }) = &run {
         if let Some(unused) = unused.take() {
             report::event(&report::Awaiting {
                 k: "awaiting",
@@ -3924,12 +3924,18 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
     let outcome = match run {
         Ok(o) => o,
         Err(e @ Error::Awaiting { .. }) => {
+            if let Error::Awaiting {
+                said: Some(said), ..
+            } = &e
+            {
+                out(format!("migrate: {said}"));
+            }
             eprintln!("{e:#}");
             eprintln!(
                 "{}",
                 handoff_line("migrate", &traces, &resume, Some(&model))
             );
-            if let Error::Awaiting { path, attempt } = &e {
+            if let Error::Awaiting { path, attempt, .. } = &e {
                 report::event(&report::Awaiting {
                     k: "awaiting",
                     attempt: attempt.as_deref(),

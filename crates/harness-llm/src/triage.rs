@@ -707,6 +707,7 @@ pub fn run_triage(
         return Err(Error::Awaiting {
             path,
             attempt: None,
+            said: None,
         });
     }
 
