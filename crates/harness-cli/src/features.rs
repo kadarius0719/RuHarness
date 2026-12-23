@@ -79,10 +79,7 @@ pub(crate) fn cmd_save(target: TargetArg, expect: String, bytes: u64) -> Result<
         Err(e) => return Err(e).with_context(|| format!("inspecting {}", path.display())),
     };
     if current != expect {
-        bail!(
-            "{} changed since the edit started; nothing was saved",
-            display(&ctx.root, &path)
-        );
+        bail!(crate::changed_since(&display(&ctx.root, &path), &current));
     }
     // The refusal names the file by its own path (a tool's is under
     // migration/tools/<id>/), in the reader's words.

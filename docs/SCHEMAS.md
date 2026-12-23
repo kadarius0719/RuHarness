@@ -4067,7 +4067,8 @@ before anything is built. Gap: non-C includes (`.inc`) are not in it.
   symlink. Exit 0/1.
 - `harness features save --expect <blake3|none> --bytes N [--target]` — the text on stdin
   (exactly N bytes, ≤ 64 KiB, UTF-8, not a terminal), saved only when it validates and the file
-  is still the one `--expect` names. Exit 0/1. An outside editor racing it is not covered.
+  is still the one `--expect` names; when it is not, the refusal gives the fingerprint of the file as
+  it is now, to give instead (`none` when it is gone). Exit 0/1. An outside editor racing it is not covered.
 - `harness features map [--target] [--allow-unsandboxed]` — refuses without a file, scenarios,
   fresh facts, or a sandbox; writes `map.json`; events `scenario {feature, scenario, n, of, end,
   stable, probe_agrees, noted, functions}`. Exit 0 when written, 1 otherwise.
@@ -4208,8 +4209,8 @@ plan-order | computer | compilers`, and the cockpit's own `measuring | too-large
 - `harness perf init [--target]` — the starter (no workload); never overwrites, never through a
   symlink. Exit 0/1.
 - `harness perf save --expect <blake3|none> --bytes N [--target]` — the text on stdin (exactly N
-  bytes, ≤ 64 KiB), saved only when it validates and the file is still the one `--expect` names.
-  Exit 0/1.
+  bytes, ≤ 64 KiB), saved only when it validates and the file is still the one `--expect` names;
+  the refusal is `features save`'s. Exit 0/1.
 - `harness perf run [--target] [--unit ID]… [--workload ID]… [--runs 5–31] [--as-it-stands-only]
   [--c-only] [--allow-unsandboxed]` — `--c-only` measures only the C alone on the chosen workloads
   (all when none is named), builds no crate and leaves every other stored row as it is; with

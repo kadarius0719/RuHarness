@@ -308,7 +308,11 @@ fn init_writes_a_starter_once_and_save_guards_the_file() {
     );
     assert_eq!(stale.code, 1, "{}", stale.stderr);
     assert!(
-        stale.stderr.contains("changed since the edit started"),
+        stale.stderr.contains(&format!(
+            "changed since the edit started; nothing was saved. Its fingerprint now is {0}: when \
+             the file on disk is the one to replace, give `--expect {0}`",
+            blake3_of(&path)
+        )),
         "{}",
         stale.stderr
     );

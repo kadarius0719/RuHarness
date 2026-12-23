@@ -131,8 +131,12 @@ fn init_writes_a_starter_once_and_save_guards_the_file() {
         Some(FEATURES.as_bytes()),
     );
     assert_eq!(r.code, 1);
+    let now = blake3_of(&file);
     assert!(
-        r.stderr.contains("changed since the edit started"),
+        r.stderr.contains(&format!(
+            "changed since the edit started; nothing was saved. Its fingerprint now is {now}: \
+             when the file on disk is the one to replace, give `--expect {now}`"
+        )),
         "{}",
         r.stderr
     );
@@ -162,6 +166,22 @@ fn init_writes_a_starter_once_and_save_guards_the_file() {
     );
     assert_eq!(r.code, 1);
     assert!(r.stderr.contains("cut short"), "{}", r.stderr);
+
+    // The file gone meanwhile: said, with what to give then.
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let r = harness(
+        &["features", "save", &expect, "--bytes", &bytes, &target],
+        Some(FEATURES.as_bytes()),
+    );
+    assert_eq!(r.code, 1);
+    assert!(
+        r.stderr
+            .contains("There is no such file now: to write a new one, give `--expect none`"),
+        "{}",
+        r.stderr
+    );
+    std::fs::write(&file, kept).unwrap();
 
     // --expect none only when there is no file.
     let r = harness(

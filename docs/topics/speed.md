@@ -19,7 +19,7 @@ args = ["-9", "{input}"]
 input = "bench/big.txt"
 ```
 
-`{input}` stands for the input file. `runs` (5 to 31) says how many times each side runs; left out, it is 15. Save it through the harness, which checks it first: `harness perf save --expect none --bytes "$(wc -c < ~/lzg-practice/workloads.toml | tr -d ' ')" --target targets/lzg < ~/lzg-practice/workloads.toml`. `harness perf init --target targets/lzg` writes a starter file with these rules as comments. Measuring with no workloads file is refused with `error: write your workloads file first …`.
+`{input}` stands for the input file. `runs` (5 to 31) says how many times each side runs; left out, it is 15. Save it through the harness, which checks it first: `harness perf save --expect none --bytes "$(wc -c < ~/lzg-practice/workloads.toml | tr -d ' ')" --target targets/lzg < ~/lzg-practice/workloads.toml`. `--expect none` says that there is no such file yet; when there is one, the refusal gives its fingerprint and you put that in place of `none`. `harness perf init --target targets/lzg` writes a starter file with these rules as comments. Measuring with no workloads file is refused with `error: write your workloads file first …`.
 
 For each workload perf runs the original C alone, then each verified unit's Rust swapped in on its own, then every verified unit together ("the program as it stands"). The C and the Rust take turns, 15 times each by default, on the same computer. It measures **CPU time** (processor's working time), which varies a little from run to run, and **instructions** (processor's basic steps), which vary much less.
 

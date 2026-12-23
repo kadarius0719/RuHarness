@@ -97,10 +97,7 @@ pub(crate) fn cmd_save(target: TargetArg, expect: String, bytes: u64) -> Result<
         Err(e) => return Err(e).with_context(|| format!("inspecting {}", path.display())),
     };
     if current != expect {
-        bail!(
-            "{} changed since the edit started; nothing was saved",
-            shown(&ctx.root, &path)
-        );
+        bail!(crate::changed_since(&shown(&ctx.root, &path), &current));
     }
     match wl::parse(&text, &path) {
         Ok(_) => {}

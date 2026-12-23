@@ -1612,6 +1612,20 @@ pub(crate) fn facts_are_current(ctx: &TargetContext, facts: &Facts) -> Result<()
     }
 }
 
+/// Why a `save` stopped: `file` is not the one its `--expect` names. `now`
+/// is what `--expect` is to be for the file as it is (`none` when there is
+/// none): nothing else on the command line tells a person.
+pub(crate) fn changed_since(file: &str, now: &str) -> String {
+    let next = match now {
+        "none" => "There is no such file now: to write a new one, give `--expect none`".to_string(),
+        now => format!(
+            "Its fingerprint now is {now}: when the file on disk is the one to replace, give \
+             `--expect {now}`"
+        ),
+    };
+    format!("{file} changed since the edit started; nothing was saved. {next}")
+}
+
 /// `harness <cmd>` as a next-step hint spells it for `ctx`'s target: with
 /// `--tool <id>` when a mapped tool is open, so the hint run as written
 /// opens the same tool (docs/PROJECT-MAP-DESIGN.md §3.7).
