@@ -2289,7 +2289,7 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   the project's C that is run, compared or measured (`verify`, a test program's checks, the
   whole program's builds, the features map, `inputs check`, `export`, `build`, `perf`): each
   compile gets `-fmacro-prefix-map=<root>/=` after its other arguments. It was the full path on
-  this computer, which no Rust can print and no other computer repeats. A copy the harness
+  this computer, which no other computer repeats. A copy the harness
   compiles (a planted bug's file, a header's folder, the features map's mirror) gets a second
   one after it, its own folder as the original's; the copy's folder is the longer of the two and
   comes last, so a compiler that takes the longest match and one that takes the last agree. A

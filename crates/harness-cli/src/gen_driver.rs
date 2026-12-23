@@ -970,7 +970,8 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     });
     if folder && !in_rust && now.full_paths {
         out(format!(
-            "gen-driver: or, where the C can do without its full path, take full_file_paths out \
+            "gen-driver: or, if it is __FILE__ that prints it and the C can do without its full \
+             path, take full_file_paths out \
              of {} and measure this one again: `{}`. __FILE__ then holds no folder, and no model \
              is asked. Do that before the next run, which asks for a new one by itself",
             harness_core::memory_checker::config_rel(ctx),

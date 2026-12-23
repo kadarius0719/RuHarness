@@ -2164,7 +2164,8 @@ fn a_test_program_that_prints_the_projects_folder_is_refused() {
             "its earlier record no longer counts: what it prints holds the project's folder on \
              this computer; `",
             "asks for a new one that does not print the folder",
-            "take full_file_paths out of harness.toml and measure this one again: `harness \
+            "or, if it is __FILE__ that prints it and the C can do without its full path, take \
+             full_file_paths out of harness.toml and measure this one again: `harness \
              gen-driver u-say --measure-again",
             "no model is asked. Do that before the next run",
         ],

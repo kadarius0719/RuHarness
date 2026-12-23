@@ -461,9 +461,9 @@ fn short_name_note(ctx: &TargetContext, cut: &CutFile) -> Option<String> {
     (on && files.any(names_itself)).then(|| {
         format!(
             "{} uses __FILE__, and its parts name it by its path from the project's folder, also \
-             with {} on. C that needs the full path is not to be cut: `[plan] \
-             cut_files_above_bytes` in {}, set above {}, keeps a file of this size whole when it \
-             is not cut yet",
+             with {} on. C that needs the full path is not to be cut, and this cut \
+             stays: no command takes it back. `[plan] cut_files_above_bytes` in {}, set above {}, \
+             keeps a file of this size whole only when it is not cut yet",
             harness_core::text::safe_line(&cut.file),
             harness_core::file_names::SETTING,
             harness_core::memory_checker::config_rel(ctx),

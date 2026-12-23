@@ -526,7 +526,8 @@ fn a_file_that_names_itself_is_cut_and_cut_again_with_full_file_paths_on() {
     );
     let note = "src/big.c uses __FILE__, and its parts name it by its path from the project's \
                 folder, also with full_file_paths on. C that needs the full path is not to be \
-                cut: `[plan] cut_files_above_bytes` in harness.toml, set above";
+                cut, and this cut stays: no command takes it back. `[plan] cut_files_above_bytes` \
+                in harness.toml, set above";
     line(&said, note);
     // An edit: nothing is built until the parts are made again, and they are.
     common::write(&root.join("src/big.c"), &names_itself(2));
