@@ -2,11 +2,14 @@
 # The checks before a push. From the repository's top folder:
 #   devtools/gates.sh <tag> <crate>...
 # One line per step on stdout; each step's whole output in
-# target/gates/g-<tag>-<step>.log. A full run names all six crates:
+# target/gates/g-<tag>-<step>.log. A full run names all eight crates:
 #   harness-core harness-llm harness-oracle harness-cli harness-tui harness-mcp
-# It takes about 30 minutes (2026-12-17, with other work on the machine), so
-# run it in the background under nice, and read every line before pushing:
-#   CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 nice -n 10 devtools/gates.sh m1 <crates...>
+#   harness-scan harness-detect
+# (Until 2026-12-23 the last two were run beside it by hand, and detect in
+# no gate at all: a critic found that.) It takes about 42 minutes
+# (2026-12-23), so run it in the background under nice, and read every line
+# before pushing:
+#   CARGO_BUILD_JOBS=6 RUST_TEST_THREADS=4 nice -n 10 devtools/gates.sh m1 <crates...>
 # This script's own exit status is always 0: the lines are the result.
 # Far slower than that? Count the files in target/debug/deps: hundreds of
 # thousands means stale object files (see [profile.dev] in Cargo.toml), and
