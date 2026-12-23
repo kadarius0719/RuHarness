@@ -2056,8 +2056,9 @@ After three in a row whose answer is new to this run it stops (`run-end`'s `stop
 are: where the C did not end, that this machine is too busy or too slow or `[oracle] timeout_secs`
 too short, since every further answer would be paid for and judged no better; the same, of the Rust,
 where a run of that did not end for the first time and the C ended; else that the set-up
-is not at fault; and the command for the piece that would have come next. An answer that was kept
-before the run came to its piece cost nothing now: judged again in vain, it neither counts nor ends
+is not at fault; and the command for the piece that would have come next. An answer that was there
+before the run came to its piece (kept, or counted by a try and kept again when `migrate` takes
+back a wrong question for its repair) cost nothing now: judged again in vain, it neither counts nor ends
 the row, so pieces that can never be judged keep no run from the later ones. They do not count
 towards the three that stop it for that. A measure of a test program that could not be made asks no
 model, and counts for neither. `run --list` and `state status` say that the answer is kept, and the
@@ -2835,7 +2836,8 @@ timed out or could not be started, beside runs that ended well, holds only with 
 only while a run is given no more time than that (`Finding::holds`): with a higher `timeout_secs`
 under `[oracle]` it has lapsed, the test program is measured again, and the Rust is judged by it. Put
 back, it holds again. What stops at such a finding names the setting beside the way to mend the test
-program. The same rule holds for the Rust (below). Without `seen_twice` the line, or an earlier
+program. A line of an earlier harness has no `limit_secs`: it holds under any limit, and the setting
+is not named for it. The same rule holds for the Rust (below). Without `seen_twice` the line, or an earlier
 harness's record that says so, is no finding.
 Such a record is not copied to the list, such a line stays where it is and nobody goes by it, and
 the test program is measured again. The reader
@@ -3525,6 +3527,9 @@ The kinds come from typed `harness_core::Error` variants (`Locked`, `Stale`,
   harness writes from the judge's words, with `note_by: "varies"`; they pose it before anything
   else when the piece's last check already says that the Rust (or the test program) in place
   varies, and go on with one that waits, with its stored note (`--retry` changes neither). `gen-driver` takes no other steer.
+  The note over a piece's Rust ends with what may change: what varied, and what the rules of the
+  request ask for that the files lack (Rust accepted before a rule was there, such as the line after
+  every `#[repr(C)]` struct, does not have it, and the reply is held to it).
   A test program that varies stops `migrate` (exit 1) with the `gen-driver … --promote` command.
 - *Since 2026-12-22:* the closed set of `note_by` gains `memory-checker`, in a driver-stage
   record: the repair of a test program accepted before it was held to what it prints with the
@@ -4331,8 +4336,9 @@ line (and `"made_elsewhere": true` to the `unit` event and to harness-mcp's stat
 line naming those units and the one command to run: "status: 2 verdicts (u-a, u-b) were made
 elsewhere, before you adopted this folder; run `harness verify --made-elsewhere` to make them
 here" (for one verdict, "1 verdict (u-a) was …; run `harness verify u-a` to make it here");
-the cockpit shows the unit as needing attention, "its verdict was made elsewhere, before you
-adopted this folder — Re-check it to make it here". A record of the Rust program's last write
+the cockpit shows the unit as needing attention, "its last check was not made in this folder on
+this computer — Re-check with the judge". A unit that is no piece of the program any more
+(`no_piece`) is never marked: no check of it can be made. A record of the Rust program's last write
 (`export.json`) that came with it was made elsewhere the same way: `state status`
 says "status: the Rust program: written to <folder> on another computer, before you adopted
 this folder; `harness export --to <folder>` writes it here" instead of the export line,
