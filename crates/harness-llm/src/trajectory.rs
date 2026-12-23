@@ -419,7 +419,7 @@ impl Varied {
     /// piece's list says when it was seen twice in a row.
     fn of(&self, reply: Reply<'_>, now: Option<&JudgedUnder>) -> Option<&VariedTurn> {
         let now = now?;
-        (self.turns.iter()).find(|t| t.is_of(reply) && t.holds(now) && !t.only_cut_off())
+        (self.turns.iter()).find(|t| t.is_of(reply) && t.holds(now) && !t.rust_only_cut_off())
     }
 
     /// How turn `index`, this reply, failed when all that was seen is that
@@ -434,7 +434,7 @@ impl Varied {
         let now = now?;
         (self.first_seen(index, reply.response_hash).into_iter())
             .chain(self.turns.iter().filter(|t| t.is_of(reply)))
-            .find(|t| t.holds(now) && t.only_cut_off())
+            .find(|t| t.holds(now) && t.rust_only_cut_off())
     }
 
     /// How turn `index` was first seen to fail, with this very reply.
@@ -454,7 +454,7 @@ impl Varied {
                     && (!t.files.is_empty() || t.response_hash == turn.response_hash)
                     && t.under.inputs == turn.under.inputs
                     && t.under.modules == turn.under.modules
-                    && t.only_cut_off() == turn.only_cut_off()
+                    && t.rust_only_cut_off() == turn.rust_only_cut_off()
             };
             if !self.turns.iter().any(same) {
                 self.turns.push(turn);
@@ -487,7 +487,7 @@ impl VariedTurn {
     }
 
     /// Whether all it says is that runs of the Rust were cut off.
-    fn only_cut_off(&self) -> bool {
+    fn rust_only_cut_off(&self) -> bool {
         rust_only_cut_off(&self.evidence)
     }
 
@@ -3351,8 +3351,9 @@ impl Run<'_> {
             })
         };
         self.still_asked.set(false);
-        let stands =
-            |kept: &VariedTurn| under.is_some_and(|now| kept.holds(now)) && !kept.only_cut_off();
+        let stands = |kept: &VariedTurn| {
+            under.is_some_and(|now| kept.holds(now)) && !kept.rust_only_cut_off()
+        };
         let was = self.verifying.and_then(|rec| rec.turns.get(index));
         let was_green = was.is_some_and(|was| was.result == "green");
         let of_the_rust = self.job.stage.texts().stage.is_none();
@@ -3446,8 +3447,8 @@ impl Run<'_> {
                     // it was about what was wrong for certain.
                     let still_asked = rust_only_cut_off(&failure.evidence) && stands(kept);
                     self.still_asked.set(still_asked);
-                    kept_already =
-                        still_asked || kept.only_cut_off() && rust_only_cut_off(&failure.evidence);
+                    kept_already = still_asked
+                        || kept.rust_only_cut_off() && rust_only_cut_off(&failure.evidence);
                     if kept_already || answered(&first)? {
                         failure = first;
                     }
@@ -3487,11 +3488,8 @@ impl Run<'_> {
                 });
             }
         }
-        let said = varying_words(&failure.evidence).map(|(check, words)| {
-            let of_the_test = says_test_varies(words);
-            let only_cut_off = harness_core::verdict::says_only_cut_off(words);
-            (of_the_test, only_cut_off, format!("{check}: {words}"))
-        });
+        let said = varying_words(&failure.evidence)
+            .map(|(check, words)| (says_test_varies(words), format!("{check}: {words}")));
         let varies = said.is_some();
         // A test program accepted once that does otherwise from run to run,
         // in the words of a piece without threads.
@@ -3504,16 +3502,14 @@ impl Run<'_> {
                 });
             }
         }
-        if let Some((of_the_test, only_cut_off, said)) = said {
+        if let Some((of_the_test, said)) = said {
             if self.job.stage.texts().stage.is_none() && of_the_test {
-                // How each is followed up, with the commands, is the caller's
-                // to say (`harness migrate`).
+                // How it is followed up, with the commands, is the caller's to
+                // say (`harness migrate`).
                 let unit = &self.job.unit.id;
-                return Err(if only_cut_off {
-                    Error::CannotMeasure(harness_core::did_not_end::while_judging(unit, &said))
-                } else {
-                    Error::InvalidPlan(harness_core::found_to_vary::while_judging(unit, &said))
-                });
+                return Err(Error::InvalidPlan(
+                    harness_core::found_to_vary::while_judging(unit, &said),
+                ));
             }
             match was {
                 // Runs of it were cut off, for the first time: no repair of

@@ -105,6 +105,65 @@ impl Drop for Scratch {
     }
 }
 
+/// A pipe with a name that tells each run of a program the harness built, in
+/// turn, whether it goes on: the C of [`Turns::c`] waits for one letter, goes
+/// on when it is `x`, and never ends otherwise, nor when nothing is said. No
+/// clock is asked, so a slow start changes no turn. In a folder of the test's
+/// own among the system's temporary ones, since a run may not read the
+/// project.
+pub struct Turns {
+    dir: Scratch,
+    /// Open both ways, so nothing waits here, and what no run took yet stays.
+    pipe: std::fs::File,
+}
+
+impl Turns {
+    pub fn new(tag: &str) -> Turns {
+        let dir = Scratch::new(std::env::temp_dir().join(format!(
+            "ruharness-turns-{tag}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        )));
+        std::fs::create_dir_all(&*dir).expect("the folder of the turns");
+        let path = dir.join("turns");
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.expect("mkfifo").success());
+        let pipe = (std::fs::OpenOptions::new().read(true).write(true))
+            .open(&path)
+            .expect("the pipe");
+        Turns { dir, pipe }
+    }
+
+    /// The folder: what else the runs are to find goes here.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// What the next runs are told, one letter each.
+    pub fn say(&self, turns: &str) {
+        std::io::Write::write_all(&mut &self.pipe, turns.as_bytes()).expect("said");
+    }
+
+    /// Take back what was said and no run took. No run is waiting.
+    pub fn take_back(&self) {
+        self.say("e");
+        let mut got = [0u8; 1];
+        while got != *b"e" {
+            std::io::Read::read_exact(&mut &self.pipe, &mut got).expect("taken back");
+        }
+    }
+
+    /// Statements that wait for this run's turn (`fcntl.h`, `unistd.h`).
+    pub fn c(&self) -> String {
+        format!(
+            "char got = 0;\n  int turn = open(\"{}\", O_RDONLY);\n  \
+             if (turn < 0 || read(turn, &got, 1) != 1 || got != 'x') for (;;) sleep(1);\n  \
+             close(turn);",
+            self.dir.join("turns").display()
+        )
+    }
+}
+
 /// Remove `paths` unless the test is failing (this thread is panicking:
 /// they are kept and named on stderr) or `RUHARNESS_KEEP_TEST_FOLDERS=1`.
 pub fn remove_unless_failed(paths: &[PathBuf]) {

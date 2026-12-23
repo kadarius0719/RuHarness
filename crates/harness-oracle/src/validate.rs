@@ -345,6 +345,7 @@ fn run(
         pinned,
         not_ended,
     } = ctx.checks(&policy, watch)?;
+    let not_ended = not_ended.or_else(|| ctx.compiler_timed_out(&checks));
     for check in &mut checks {
         scrubber.scrub_check(check);
     }
@@ -1316,6 +1317,22 @@ impl Ctx<'_> {
         )
     }
 
+    /// The last of `checks` failed because the compiler was stopped at the
+    /// time limit: a busy machine does that too.
+    fn compiler_timed_out(&self, checks: &[Check]) -> Option<DidNotEnd> {
+        let last = checks.last().filter(|c| !c.passed)?;
+        (last.detail)
+            .ends_with(&self.runner.tool_timed_out("cc"))
+            .then(|| DidNotEnd {
+                check: last.name.clone(),
+                of: 1,
+                not_ended: 1,
+                secs: self.runner.timeout.as_secs(),
+                not_started: 0,
+                compiler: true,
+            })
+    }
+
     /// Run the checks in order, stopping at the first failure; what the
     /// run pinned when it reached the end.
     fn checks(
@@ -1389,6 +1406,11 @@ impl Ctx<'_> {
             not_ended = repeat::did_not_end("determinism", &ended);
             gate!(match repeat::test_varies(&ended, false) {
                 Some(words) if self.threaded => fail("determinism", words),
+                // It had printed another line before it was stopped.
+                Some(words) if repeat::last_printed_otherwise(&ended) => fail("determinism", words),
+                // What the runs before it gave says more than a time-out.
+                _ if ended.last().is_some_and(|r| repeat::c_cut_off(r).is_some()) =>
+                    two_that_differ(&outputs, &lefts).unwrap_or(check),
                 _ => check,
             });
         }
@@ -1404,8 +1426,7 @@ impl Ctx<'_> {
                 if let Some(words) = repeat::test_varies(&ended, false).filter(|_| self.threaded) {
                     gate!(fail("determinism", words));
                 }
-                let differs = determinism_check(&outputs);
-                if !differs.passed {
+                if let Some(differs) = two_that_differ(&outputs, &lefts) {
                     gate!(differs);
                 }
             }
@@ -1468,17 +1489,32 @@ impl Ctx<'_> {
                 // One that ended and gave something else says so for certain,
                 // whatever became of the others.
                 let stopped = repeat::did_not_end("opt-levels", &runs);
+                let as_pinned = Ok(pinned.clone());
+                let o0_and_o2 = diff_lines::Sides {
+                    a: "the -O2 build",
+                    b: "the -O0 build",
+                };
+                let printed = |r: &repeat::Run| repeat::printed_otherwise(&as_pinned, r, o0_and_o2);
                 let otherwise = (runs.iter())
-                    .position(|r| {
-                        r.as_ref().is_ok_and(|r| {
-                            r.out != pinned.out || !r.left.same_but_time(&pinned.left)
-                        })
+                    .position(|r| match r {
+                        Ok(r) => r.out != pinned.out || !r.left.same_but_time(&pinned.left),
+                        Err(_) => printed(r).is_some(),
                     })
                     .filter(|_| stopped.is_some());
                 not_ended = stopped.filter(|_| otherwise.is_none());
                 let varies = repeat::test_varies(&runs, false).filter(|_| otherwise.is_none());
-                match runs.swap_remove(otherwise.unwrap_or(0)) {
+                let shown = runs.swap_remove(otherwise.unwrap_or(0));
+                let differs = printed(&shown).filter(|_| otherwise.is_some());
+                match shown {
                     _ if varies.is_some() => fail("opt-levels", varies.unwrap_or_default()),
+                    Err(e) if differs.is_some() => fail(
+                        "opt-levels",
+                        format!(
+                            "the -O0 build was stopped, and what it had printed differs from \
+                             -O2, {}; {e}",
+                            differs.unwrap_or_default()
+                        ),
+                    ),
                     Err(e) => fail("opt-levels", format!("the -O0 build's run failed: {e}")),
                     Ok(run) if run.out == pinned.out && !run.left.same_but_time(&pinned.left) => {
                         fail(
@@ -2529,6 +2565,19 @@ fn left_determinism(lefts: &[Left]) -> Option<Check> {
     ))
 }
 
+/// The check of runs that ended when two of them did not give the same: what
+/// they printed first, then what they left. `None` when all did.
+fn two_that_differ(outputs: &[RunOutput], lefts: &[Left]) -> Option<Check> {
+    if outputs.windows(2).any(|two| two[0] != two[1]) {
+        return Some(determinism_check(outputs));
+    }
+    lefts
+        .windows(2)
+        .any(|two| !two[0].same_but_time(&two[1]))
+        .then(|| left_determinism(lefts))
+        .flatten()
+}
+
 /// Which streams two runs differ in, as a label for the detail, and the
 /// byte strings its lens/first-diff describe: stdout alone → no label (the
 /// wording predating stderr comparison); stderr alone → ` on stderr`; both →
@@ -2831,6 +2880,7 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)\
                     stdout_len: 0,
                     ending: String::new(),
                     by_line: true,
+                    printed: Vec::new(),
                 }),
                 &pinned,
                 bin

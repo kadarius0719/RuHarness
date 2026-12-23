@@ -563,8 +563,9 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         for (folder, when) in &facts.not_judged {
             text.push_str(&format!(
                 "- `{}/`: checked against its C and found the same, but its newest check, of {}, \
-                 ended with no verdict: its test program did something else with the memory \
-                 checker on before this Rust was part of it, so nothing could be said of it\n",
+                 ended with no verdict: before this Rust was part of it, its test program did \
+                 something else with the memory checker on, or did not end in time, so nothing \
+                 could be said of it\n",
                 code_span(folder),
                 crate::text::safe_line(when)
             ));

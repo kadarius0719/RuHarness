@@ -1144,6 +1144,9 @@ fn unit(app: &App, id: &str) -> Explained {
     {
         let seen = harness_core::text::safe_line(&n.why.replace('\n', " "));
         card.push(format!("What was seen: {seen}"));
+        if n.cut_off.is_some() {
+            card.push(format!("What to do, in a terminal: {}.", n.to_do(None)));
+        }
     }
     if let UnitState::Attention(Cause::TestProgramCheck {
         way_out,

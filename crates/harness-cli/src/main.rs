@@ -2287,7 +2287,7 @@ fn verify_after(
             }
         }
         Some(harness_core::program::PROGRAM_DIFFERENTIAL_KIND) => {
-            harness_oracle::ProgramDifferential.verify_timed(&ctx, unit, &features)?
+            harness_oracle::ProgramDifferential.verify_all(&ctx, unit, &features)?
         }
         Some(kind) => bail!("unknown oracle kind `{kind}` for unit `{unit_id}`"),
         // The piece holding the start gets its judge on its first migrate.
@@ -2301,6 +2301,9 @@ fn verify_after(
             model_hint(&ctx, &format!("gen-driver {unit_id}"))
         ),
     };
+    if let Some(none) = harness_core::did_not_end::no_verdict(ctx.tool.as_deref(), &verdict) {
+        return Err(cut_off(&ctx, &ledger, &facts, unit, &verdict, none)?.into());
+    }
     announce_skips(&verdict);
     // Where the check's time went: beside the verdict, never in it, and
     // said last, after the lines a verify has always printed (at a terminal
@@ -2326,12 +2329,7 @@ fn not_judged(
         let switches =
             harness_core::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
         harness_core::not_judged::Recheck::keep(ledger, &id, &switches, &pieces, &words)?;
-        format!(
-            "{words}\n{id}'s Rust stays in use, and its last verdict stays on record. But it does \
-             not count as checked, and every output of the harness says so, until a check of it \
-             ends with a verdict: once that is done, `{}` makes one.",
-            hint(ctx, &format!("verify {id}"))
-        )
+        stays_in_use(ctx, &id, &words)
     } else {
         words
     };
@@ -2340,6 +2338,71 @@ fn not_judged(
         words,
         pieces,
     })
+}
+
+/// [`not_judged`] of the check of `unit`, `verdict`, that ended as `none`
+/// since runs of the C were cut off. The second time in a row, or once its
+/// test program ended with nothing but C, it says what the first could not.
+fn cut_off(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &harness_core::Unit,
+    verdict: &harness_core::Verdict,
+    none: Error,
+) -> Result<Error> {
+    let Error::NotJudged {
+        unit: id,
+        words,
+        pieces,
+    } = none
+    else {
+        return Ok(none);
+    };
+    if harness_core::deps::accepted_crate(ledger, unit).is_none() {
+        return Ok(Error::NotJudged {
+            unit: id,
+            words,
+            pieces,
+        });
+    }
+    let switches =
+        harness_core::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
+    let kept = harness_core::not_judged::Recheck::keep_cut_off(ledger, &switches, &words, verdict)?;
+    let words = match kept.more_than_a_busy_machine() {
+        None => words,
+        Some(seen) => {
+            let on_the_list = kept.cut_off.as_ref().is_some_and(|c| c.on_the_list);
+            let next = match on_the_list {
+                true => format!(
+                    "the test program is what must be mended, not the Rust: {}",
+                    varies::how_to_mend(ctx, ledger, facts, unit, "varied")?
+                ),
+                false => kept.to_do(ctx.tool.as_deref()),
+            };
+            let said = words.split_once("The judge said: ").map_or("", |(_, s)| s);
+            format!(
+                "the Rust of `{id}` could not be judged: {seen}. What to do: {next}. The judge \
+                 said: {said}"
+            )
+        }
+    };
+    Ok(Error::NotJudged {
+        words: stays_in_use(ctx, &id, &words),
+        unit: id,
+        pieces,
+    })
+}
+
+/// `words` of a check of `id` that ended without a verdict, and what that
+/// makes of its Rust, which is in use.
+fn stays_in_use(ctx: &TargetContext, id: &str, words: &str) -> String {
+    format!(
+        "{words}\n{id}'s Rust stays in use, and its last verdict stays on record. But it does not \
+         count as checked, and every output of the harness says so, until a check of it ends with \
+         a verdict: once that is done, `{}` makes one.",
+        hint(ctx, &format!("verify {id}"))
+    )
 }
 
 /// What was once found of `unit`'s test program that `verdict`, which
@@ -2419,10 +2482,8 @@ fn verify_outcome(
     // whatever verdict came in between. The list is told what the judge saw
     // this time, not what an earlier check is quoted for above.
     let has_a_test_program = !harness_core::program::is_program_unit(unit);
-    let mut seen_twice = false;
     if has_a_test_program {
-        seen_twice =
-            harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
+        harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
         if now.green {
             if let Some(found) = known_of_the_test(ctx, ledger, plan_path, facts, unit, verdict)? {
                 now = now.held_to(&found);
@@ -2476,7 +2537,7 @@ fn verify_outcome(
             }
             _ => out(format!("verify: {unit_id} RED")),
         }
-        if let Some(line) = varies::next_step(ctx, ledger, facts, unit, verdict, seen_twice)? {
+        if let Some(line) = varies::next_step(ctx, ledger, facts, unit, verdict)? {
             out(line);
         }
         Ok(EXIT_ORACLE_RED)
@@ -3432,7 +3493,11 @@ impl OracleStrategy for TellsTheList<'_> {
         unit: &harness_core::Unit,
         features: &harness_core::features::FeatureSnapshot,
     ) -> Result<(harness_core::Verdict, harness_core::timings::RunTimes), Error> {
-        let judged = harness_oracle::CAbiDifferential.verify_timed(target, unit, features)?;
+        let judged = harness_oracle::CAbiDifferential.verify_after(target, unit, features, &[])?;
+        let tool = target.tool.as_deref();
+        if let Some(none) = harness_core::not_judged::no_verdict(self.0, tool, &judged.0) {
+            return Err(none);
+        }
         harness_core::found_to_vary::add_judged(self.0, &unit.id, &judged.0, None)?;
         Ok(judged)
     }
@@ -3835,8 +3900,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             &params, &*oracle, &ctx, &facts, &plan_doc, unit, &hazards,
         );
     }
-    // The judge found that the test program varies, or its runs with the C
-    // were cut off: what comes next, for this target and tool.
+    // The judge found that the test program varies: what comes next, for this
+    // target and tool.
     let run = match run {
         Err(Error::InvalidPlan(m)) => {
             let to_mend = harness_core::found_to_vary::to_mend(&unit_id);
@@ -3847,13 +3912,6 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 ),
                 false => m,
             }))
-        }
-        Err(Error::CannotMeasure(m)) => {
-            let measure = format!("gen-driver {unit_id} --measure-again");
-            Err(Error::CannotMeasure(m.replace(
-                &format!("`harness {measure}`"),
-                &format!("`{}`", hint(&ctx, &measure)),
-            )))
         }
         run => run,
     };
@@ -3973,7 +4031,11 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
                 && params.steer.as_ref().is_none_or(|s| {
                     (s.note_by).is_some_and(|by| attempts::NOTE_BY_REPAIR.contains(&by))
                 });
-            let next = match own && run::judges_the_kept_answer(&target, &unit_id, &asks) {
+            let by_a_run = own && run::judges_the_kept_answer(&target, &unit_id, &asks);
+            let cut_off = harness_core::did_not_end::says_so(&words);
+            let next = match by_a_run {
+                true if cut_off => format!("`{run_command}` judges it again, and so does `{resume}`"),
+                false if cut_off => format!("`{resume}` judges it again"),
                 true => format!(
                     "`{run_command}` does the rest: it measures the test program again where that is due, \
                      then judges this Rust. For this piece alone: {alone}"
@@ -3982,7 +4044,8 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
             };
             let words = format!(
                 "{words}\nThis Rust is kept as it was answered: it does not count as a failed turn, \
-                 and no model was asked to repair it. Once that is done, {next}. That {}.",
+                 and no model was asked to repair it. {}{next}. That {}.",
+                if cut_off { "" } else { "Once that is done, " },
                 harness_core::waiting::KEPT_ASKS_ONLY
             );
             return Err(Error::NotJudged {

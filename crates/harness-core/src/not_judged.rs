@@ -1,6 +1,7 @@
 //! Tries at a piece's Rust whose answer the judge could say nothing of
 //! ([`crate::Error::NotJudged`]): the checks with the memory checker on
-//! failed for a reason that is not the Rust's ([`crate::memory_checker`]).
+//! failed for a reason that is not the Rust's ([`crate::memory_checker`]), or
+//! a run of the C itself did not end ([`crate::did_not_end::not_judged`]).
 //!
 //! Such an answer was paid for and is kept: the turn is not counted, no
 //! repair is asked, and the next `harness migrate` of the piece judges it
@@ -22,6 +23,7 @@
 //! ([`store_verdict`]).
 
 use crate::attempts::{self, AttemptRecord, Turn};
+use crate::deps::Dependency;
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::verdict::{
@@ -55,6 +57,10 @@ pub struct NotJudged {
     /// ([`AttemptRecord::step`]); absent when an earlier harness wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<u32>,
+    /// A measure of the test program passed since a run of the C was cut off
+    /// while this answer was judged: it ended with the C of every piece.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended_with_c_alone: bool,
 }
 
 /// An answer that was paid for, by what it answers and what it says.
@@ -216,6 +222,163 @@ pub struct Recheck {
     /// there was none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub verdict: String,
+    /// It ended so because runs of the C were cut off: of what, and what is
+    /// known since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_off: Option<CutOff>,
+}
+
+/// The check of a piece in which runs of the C were cut off
+/// ([`crate::did_not_end`]): the files it was made on, so that the next one
+/// knows it for the second in a row, and what is known of them since.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CutOff {
+    /// The digest of the piece's C.
+    pub unit_source: String,
+    /// The digest of the test program's text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub driver: String,
+    /// The pieces it was linked with; their order says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Dependency>,
+    /// It was the whole program that was cut off, not a test program.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_program: bool,
+    /// The check before this one ended so too, on the same files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// A measure of the test program passed since the first of them: it ended
+    /// with the C of every piece.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended_with_c_alone: bool,
+    /// What was seen is on the list of what was found to vary
+    /// ([`crate::found_to_vary`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_the_list: bool,
+}
+
+impl CutOff {
+    /// That of `verdict`, when it is none for that reason
+    /// ([`Verdict::only_cut_off`]).
+    pub fn of(verdict: &Verdict) -> Option<CutOff> {
+        let check = verdict.only_cut_off()?;
+        let inputs = &verdict.inputs;
+        Some(CutOff {
+            unit_source: inputs.unit_source.clone(),
+            driver: inputs.driver.clone(),
+            dependencies: inputs.dependencies.clone(),
+            whole_program: crate::did_not_end::of_the_whole_program(check),
+            again: false,
+            ended_with_c_alone: false,
+            on_the_list: false,
+        })
+    }
+
+    /// The pieces whose Rust was linked there.
+    fn in_rust(&self) -> Vec<String> {
+        crate::did_not_end::in_rust(&self.dependencies)
+    }
+
+    /// The Rust of another piece is what did not end, as far as is known: the
+    /// test program ended with the C of every piece.
+    fn suspects(&self) -> Option<String> {
+        let rust = self.in_rust();
+        (self.ended_with_c_alone && !self.whole_program && !rust.is_empty())
+            .then(|| crate::plan_run::named(&rust))
+    }
+
+    /// This, with what `before` it is known when that was of the same files.
+    fn after(self, before: Option<CutOff>) -> CutOff {
+        let same = |b: &CutOff| {
+            b.unit_source == self.unit_source
+                && b.driver == self.driver
+                && b.whole_program == self.whole_program
+                && crate::found_to_vary::same_pieces(&b.dependencies, &self.dependencies)
+        };
+        // All of it C, and a measure of just that passed in between: not the
+        // second in a row.
+        let of_c = self.in_rust().is_empty() && !self.whole_program;
+        match before.filter(|b| same(b) && !(of_c && b.ended_with_c_alone)) {
+            Some(before) => CutOff {
+                again: true,
+                ended_with_c_alone: before.ended_with_c_alone,
+                ..self
+            },
+            None => self,
+        }
+    }
+}
+
+/// The refusal to call `verdict` one ([`crate::did_not_end::no_verdict`]).
+/// Once a measure of its test program passed since an answer that is kept
+/// ended so, the Rust linked here is the suspect, and that is said.
+pub fn no_verdict(ledger: &Ledger, tool: Option<&str>, verdict: &Verdict) -> Option<Error> {
+    let none = crate::did_not_end::no_verdict(tool, verdict)?;
+    let now = CutOff::of(verdict)?;
+    let ended_since =
+        kept(ledger, &verdict.unit)
+            .unwrap_or_default()
+            .iter()
+            .any(|(record, note)| {
+                note.ended_with_c_alone
+                    && record.unit_source == now.unit_source
+                    && record.driver == now.driver
+            });
+    let now = CutOff {
+        ended_with_c_alone: ended_since,
+        ..now
+    };
+    let (Some(_), Error::NotJudged { words, pieces, .. }) = (now.suspects(), &none) else {
+        return Some(none);
+    };
+    let said = words.split_once("The judge said: ").map_or("", |(_, s)| s);
+    Some(Error::NotJudged {
+        unit: verdict.unit.clone(),
+        words: crate::did_not_end::the_linked_rust_is_the_suspect(
+            tool,
+            &verdict.unit,
+            said,
+            &now.in_rust(),
+        ),
+        pieces: pieces.clone(),
+    })
+}
+
+/// A measure of `unit`'s test program passed, on the C and the text that
+/// `inputs` name: a check of the piece's Rust, in use or kept, that ended
+/// without a verdict since runs were cut off is told so. The caller holds the
+/// writer lock.
+pub(crate) fn ended_with_c_alone(
+    ledger: &Ledger,
+    unit: &str,
+    inputs: &crate::driver::DriverValidationInputs,
+) -> Result<(), Error> {
+    for (record, note) in kept(ledger, unit)? {
+        if crate::did_not_end::says_so(&note.why)
+            && record.unit_source == inputs.unit_source
+            && record.driver == inputs.driver
+        {
+            NotJudged {
+                ended_with_c_alone: true,
+                ..note
+            }
+            .store(&attempts::attempt_dir(ledger, unit, &record.id))?;
+        }
+    }
+    let Some(mut found) = Recheck::of(ledger, unit) else {
+        return Ok(());
+    };
+    match &mut found.cut_off {
+        Some(cut_off)
+            if !cut_off.ended_with_c_alone
+                && cut_off.unit_source == inputs.unit_source
+                && cut_off.driver == inputs.driver =>
+        {
+            cut_off.ended_with_c_alone = true;
+            found.store(ledger)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The hash of `unit`'s latest verdict; empty when there is none.
@@ -241,18 +404,73 @@ impl Recheck {
         pieces: &[String],
         why: &str,
     ) -> Result<(), Error> {
-        let mut text = serde_json::to_string_pretty(&Recheck {
+        Recheck {
             unit: unit.to_string(),
             when: crate::ledger::now_utc(),
             switches: switches.entry(),
             pieces: pieces.to_vec(),
             why: why.to_string(),
             verdict: verdict_digest(ledger, unit),
-        })
-        .map_err(|e| Error::Invariant(format!("serialize {RECHECK_FILE}: {e}")))?;
+            cut_off: None,
+        }
+        .store(ledger)
+    }
+
+    /// [`Recheck::keep`] of `verdict`, which is none since runs of the C were
+    /// cut off ([`CutOff::of`]). The second time in a row on the same files,
+    /// when nothing but C was linked and other runs of the same program
+    /// ended, that goes on the list of what was found to vary, as a measure's
+    /// second time does.
+    pub fn keep_cut_off(
+        ledger: &Ledger,
+        switches: &crate::memory_checker::Switches,
+        why: &str,
+        verdict: &Verdict,
+    ) -> Result<Recheck, Error> {
+        let unit = &verdict.unit;
+        let before = Recheck::of(ledger, unit).and_then(|before| before.cut_off);
+        let mut cut_off = CutOff::of(verdict).map(|now| now.after(before));
+        if let Some(now) = cut_off.as_mut().filter(|now| now.again) {
+            now.on_the_list = crate::found_to_vary::add_seen_twice(ledger, verdict)?;
+        }
+        let kept = Recheck {
+            unit: unit.clone(),
+            when: crate::ledger::now_utc(),
+            switches: switches.entry(),
+            pieces: Vec::new(),
+            why: why.to_string(),
+            verdict: verdict_digest(ledger, unit),
+            cut_off,
+        };
+        kept.store(ledger)?;
+        Ok(kept)
+    }
+
+    fn store(&self, ledger: &Ledger) -> Result<(), Error> {
+        let mut text = serde_json::to_string_pretty(self)
+            .map_err(|e| Error::Invariant(format!("serialize {RECHECK_FILE}: {e}")))?;
         text.push('\n');
-        let path = ledger.unit_dir(unit).join(RECHECK_FILE);
+        let path = ledger.unit_dir(&self.unit).join(RECHECK_FILE);
         crate::ledger::write_atomic(&path, text.as_bytes())
+    }
+
+    /// What was seen when runs of the C were cut off, beyond what one busy
+    /// moment does: `None` the first time, when nothing more is known.
+    pub fn more_than_a_busy_machine(&self) -> Option<String> {
+        let cut_off = self.cut_off.as_ref()?;
+        let ran = match cut_off.whole_program {
+            true => "a run of the whole program",
+            false => "a run of its test program",
+        };
+        if let Some(pieces) = cut_off.suspects() {
+            return Some(format!(
+                "{ran} with the C itself did not end, though it ended with the C of every piece \
+                 when it was measured since: the Rust of {pieces}, linked here, is the suspect"
+            ));
+        }
+        (cut_off.again).then(|| {
+            format!("for the second time in a row, {ran} with the C itself did not end in time")
+        })
     }
 
     /// That it is so, why, and the pieces with a part in it.
@@ -264,9 +482,24 @@ impl Recheck {
                 crate::text::safe_line(&crate::memory_checker::some_of(pieces, 3))
             ),
         };
+        let whole_program = self.cut_off.as_ref().is_some_and(|c| c.whole_program);
+        let why = match self.cut_off.is_some() || crate::did_not_end::says_so(&self.why) {
+            true => self.more_than_a_busy_machine().unwrap_or_else(|| {
+                format!(
+                    "a run of {} with the C itself did not end, which a busy machine does too",
+                    if whole_program {
+                        "the whole program"
+                    } else {
+                        "its test program"
+                    }
+                )
+            }),
+            false => "with the memory checker on, its test program already does something else \
+                      there before its Rust is linked"
+                .to_string(),
+        };
         format!(
-            "{} ({}): with the memory checker on, its test program already does something else \
-             there before its Rust is linked{part}",
+            "{} ({}): {why}{part}",
             crate::status::NOT_JUDGED_WORDS,
             crate::text::safe_line(&self.when)
         )
@@ -278,6 +511,9 @@ impl Recheck {
             let id = crate::text::safe_line(id);
             crate::runtime_view::command_line(&format!("verify {id}"), tool)
         };
+        if let Some(cut_off) = &self.cut_off {
+            return self.to_do_when_cut_off(cut_off, tool);
+        }
         let again = format!(
             "`{}` judges it again and says what stands in the way",
             verify(&self.unit)
@@ -289,6 +525,60 @@ impl Recheck {
                 verify(one)
             ),
             _ => format!("look at the Rust of those pieces first; then {again}"),
+        }
+    }
+}
+
+impl Recheck {
+    /// [`Recheck::to_do`] when runs of the C were cut off.
+    fn to_do_when_cut_off(&self, cut_off: &CutOff, tool: Option<&str>) -> String {
+        let unit = crate::text::safe_line(&self.unit);
+        let command = |c: String| crate::runtime_view::command_line(&c, tool);
+        let again = format!("`{}` judges it again", command(format!("verify {unit}")));
+        let measure = command(format!("gen-driver {unit} --measure-again"));
+        const CALM: &str = "best when the machine has little else to do";
+        const MORE_TIME: &str =
+            "give a run more time (`timeout_secs` under `[oracle]` in harness.toml)";
+        if cut_off.whole_program {
+            return match cut_off.again {
+                true => format!("{MORE_TIME}; then {again}"),
+                false => format!("{again}, {CALM}; if it happens again, {MORE_TIME}"),
+            };
+        }
+        if cut_off.on_the_list {
+            return format!(
+                "its test program is what must be mended first, since that is on record now: \
+                 `{}` asks for it",
+                command(format!("gen-driver {unit} --promote"))
+            );
+        }
+        if let Some(pieces) = cut_off.suspects() {
+            let first = cut_off.in_rust();
+            let look = match first.as_slice() {
+                [one] => format!(
+                    " (`{}`)",
+                    command(format!("verify {}", crate::text::safe_line(one)))
+                ),
+                _ => String::new(),
+            };
+            return format!("look at the Rust of {pieces} first{look}; then {again}");
+        }
+        let suspect = match cut_off.in_rust().as_slice() {
+            [] => String::new(),
+            rust => format!(
+                "; if it passes, the Rust of {}, linked here, is the suspect",
+                crate::plan_run::named(rust)
+            ),
+        };
+        match cut_off.again {
+            true => format!(
+                "`{measure}` measures its test program with the C of every piece, and asks no \
+                 model{suspect}; then {again}"
+            ),
+            false => format!(
+                "{again}, {CALM}; if it happens again, `{measure}` settles whether it is its \
+                 test program, with the C of every piece and no model{suspect}"
+            ),
         }
     }
 }
@@ -495,6 +785,133 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    /// What is known of runs of the C that were cut off while a piece in Rust
+    /// was checked again: the first time that they were, the second time in a
+    /// row on the same files what settles it, and once a measure with nothing
+    /// but C passed, whose Rust is the suspect.
+    #[test]
+    fn a_check_that_was_cut_off_says_more_the_second_time_and_after_a_measure() {
+        use crate::deps::{Dependency, DependencyKind};
+        let root = std::env::temp_dir().join(format!("ruharness-cut-off-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let ledger = Ledger::new(&root);
+        std::fs::create_dir_all(ledger.unit_dir("u")).unwrap();
+        std::fs::write(ledger.verdict_latest_path("u"), "{}").unwrap();
+        let none = |check: &str, seen: &str, linked: DependencyKind| {
+            let inputs = crate::verdict::VerdictInputs {
+                unit_source: "c".into(),
+                rust_crate: "r".into(),
+                driver: "d".into(),
+                dependencies: vec![Dependency {
+                    unit: "u-a".into(),
+                    kind: linked,
+                    digest: "x".into(),
+                }],
+                ..Default::default()
+            };
+            Verdict::new("u", inputs, vec![Check::cut_off(check, seen)])
+        };
+        let switches = crate::memory_checker::Switches::default();
+        let keep = |v: &Verdict| {
+            let kept = Recheck::keep_cut_off(&ledger, &switches, "why", v).unwrap();
+            assert_eq!(Recheck::of(&ledger, "u").as_ref(), Some(&kept));
+            kept
+        };
+        let hung = "C-side run failed: timed out after 9s";
+        let measured = || {
+            let inputs = crate::driver::DriverValidationInputs {
+                unit_source: "c".into(),
+                driver: "d".into(),
+                toolchain: Vec::new(),
+                dependencies: Vec::new(),
+            };
+            ended_with_c_alone(&ledger, "u", &inputs).unwrap();
+            Recheck::of(&ledger, "u").unwrap()
+        };
+        let measure = "`harness gen-driver u --measure-again --tool t`";
+        let has = |n: &Recheck, words: &[&str], not: &[&str]| {
+            let said = format!("{} ~ {}", n.words(), n.to_do(Some("t")));
+            for w in words {
+                assert!(said.contains(w), "no {w:?} in: {said}");
+            }
+            for w in not {
+                assert!(!said.contains(w), "{w:?} in: {said}");
+            }
+        };
+
+        let v = none("differential-driver", hung, DependencyKind::Rust);
+        let first = keep(&v);
+        assert_eq!(first.more_than_a_busy_machine(), None);
+        has(
+            &first,
+            &["`harness verify u --tool t` judges it again", measure],
+            &["second time"],
+        );
+        let second = keep(&v);
+        has(
+            &second,
+            &[
+                "for the second time in a row",
+                measure,
+                "the Rust of u-a, linked here, is the suspect",
+            ],
+            &["busy machine", "ended with the C of every piece"],
+        );
+        let after = measured();
+        has(
+            &after,
+            &[
+                "it ended with the C of every piece",
+                "the Rust of u-a",
+                "`harness verify u-a --tool t`",
+            ],
+            &["busy machine", "--measure-again"],
+        );
+        // It is remembered when it happens again; other files know nothing.
+        has(
+            &keep(&v),
+            &["it ended with the C of every piece"],
+            &["busy machine"],
+        );
+        let mut other = v.clone();
+        other.inputs.unit_source = "c2".into();
+        assert_eq!(keep(&other).more_than_a_busy_machine(), None);
+
+        // All of it C: the measure takes the first time away; no measure in
+        // between, and what varied is on the list.
+        let varies = format!(
+            "{}1 of 9 runs differed from the others. The first difference: most runs exited 0, one \
+             run timed out (timed out after 9s)",
+            crate::verdict::TEST_VARIES_LEAD_IN
+        );
+        let v = none("differential-driver", &varies, DependencyKind::C);
+        keep(&v);
+        measured();
+        assert_eq!(keep(&v).more_than_a_busy_machine(), None);
+        let second = keep(&v);
+        assert!(second.cut_off.as_ref().is_some_and(|c| c.on_the_list));
+        has(
+            &second,
+            &["`harness gen-driver u --promote --tool t` asks for it"],
+            &["busy"],
+        );
+        assert_eq!(crate::found_to_vary::load(&ledger, "u").unwrap().len(), 1);
+
+        // The whole program: no test program is named.
+        let v = none("whole-program:a", hung, DependencyKind::Rust);
+        for words in [
+            "which a busy machine does too",
+            "for the second time in a row",
+        ] {
+            has(
+                &keep(&v),
+                &[words, "a run of the whole program", "`timeout_secs`"],
+                &["test program", "--measure-again"],
+            );
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// The words the harness of 2026-12-21 left on the three parked pieces

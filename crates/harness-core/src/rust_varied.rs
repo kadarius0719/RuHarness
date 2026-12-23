@@ -211,13 +211,15 @@ pub fn lapsed_try(ledger: &Ledger, unit: &str, dir: &Path, limit_secs: u64) -> b
             modules: &modules_digest(&candidate).ok()?,
             limit_secs,
         };
-        (only_cut_off(&verdict) && lapsed(ledger, unit, of).ok()?).then_some(())
+        (only_the_rust_cut_off(&verdict) && lapsed(ledger, unit, of).ok()?).then_some(())
     };
     of_it().is_some()
 }
 
-/// All that is wrong in `verdict` is that runs of the Rust were cut off.
-fn only_cut_off(verdict: &Verdict) -> bool {
+/// All that is wrong in `verdict` is that runs of the Rust were cut off. That
+/// is what the judge found, not [`Verdict::only_cut_off`]: there a run of the
+/// C was, and nothing was judged.
+fn only_the_rust_cut_off(verdict: &Verdict) -> bool {
     let mut failed = (verdict.checks.iter()).filter(|c| !c.passed).peekable();
     failed.peek().is_some() && failed.all(|c| says_rust_only_cut_off(&c.detail))
 }
@@ -233,7 +235,7 @@ pub fn only_to_check_again(
     verdict: &Verdict,
     limit_secs: u64,
 ) -> Result<bool, Error> {
-    Ok(only_cut_off(verdict)
+    Ok(only_the_rust_cut_off(verdict)
         && known_of_crate(ledger, unit, dir, &verdict.inputs, limit_secs)?.is_none())
 }
 
@@ -457,7 +459,7 @@ pub fn held_to_what_varied(
     if verdict.green {
         passed(ledger, unit, of)?;
     }
-    let cut_off_once = !holds && only_cut_off(&verdict);
+    let cut_off_once = !holds && only_the_rust_cut_off(&verdict);
     let found = match verdict.green {
         true => known(ledger, unit, of)?,
         false => None,

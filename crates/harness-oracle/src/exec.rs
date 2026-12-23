@@ -371,6 +371,10 @@ pub(crate) enum RunFailure {
         /// complete line it printed had arrived. `false` for the project's
         /// own program, which may hold some of its output back.
         by_line: bool,
+        /// The complete lines of its stdout that had arrived, as a clean
+        /// run's output reads them: what it printed for certain
+        /// ([`crate::repeat::printed_otherwise`]).
+        printed: Vec<u8>,
     },
     /// It could not be started: the computer's doing, as a time-out may be.
     NotStarted(String),
@@ -403,12 +407,14 @@ impl RunFailure {
                 secs,
                 stdout_len,
                 ending,
+                printed,
                 ..
             } => RunFailure::TimedOut {
                 secs,
                 stdout_len,
                 ending,
                 by_line: true,
+                printed,
             },
             other => other,
         }
@@ -423,6 +429,7 @@ impl std::fmt::Display for RunFailure {
                 stdout_len,
                 ending,
                 by_line,
+                ..
             } => {
                 use harness_core::verdict::{
                     TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS, TIMED_OUT_SOME_ENDS,
@@ -633,6 +640,12 @@ impl Runner {
         Ok(self.tool_outcome_both(argv)?.map(|(stdout, _)| stdout))
     }
 
+    /// What [`Runner::tool_outcome`] says of the tool `exe` stopped at the
+    /// time limit.
+    pub(crate) fn tool_timed_out(&self, exe: &str) -> String {
+        format!("{exe} timed out after {}s", self.timeout.as_secs())
+    }
+
     /// [`Runner::tool_outcome`] with the stderr of a run that succeeded
     /// (`cc -H` lists the headers there).
     pub(crate) fn tool_outcome_both(
@@ -647,7 +660,7 @@ impl Runner {
                 "{exe} failed ({status}):\n{}",
                 stderr_excerpt(&out.stderr)
             )),
-            ChildEnd::TimedOut => Err(format!("{exe} timed out after {}s", self.timeout.as_secs())),
+            ChildEnd::TimedOut => Err(self.tool_timed_out(&exe)),
             ChildEnd::OutputOverflow => Err(format!(
                 "{exe} produced more than {} bytes of output",
                 self.max_output
@@ -793,6 +806,7 @@ impl Runner {
                     // The run of a test program says so
                     // ([`RunFailure::of_test_program`]).
                     by_line: false,
+                    printed: complete_lines(&out.stdout, tmpdir),
                 })
             }
             ChildEnd::OutputOverflow => Err(RunFailure::Failed(format!(
@@ -946,6 +960,23 @@ const ENDING_BYTES: usize = 240;
 /// How many bytes from the end of stdout are looked at for them: far more
 /// than [`ENDING_BYTES`], so the lines shown are whole whenever they fit.
 const ENDING_WINDOW: usize = 4096;
+
+/// The complete lines of a stopped run's `stdout`, its own temp dir reading
+/// as a clean run's output reads it.
+fn complete_lines(stdout: &[u8], tmpdir: Option<&std::ffi::OsStr>) -> Vec<u8> {
+    let end = stdout
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(0, |i| i + 1);
+    match tmpdir {
+        Some(tmp) => crate::confine::replace_bytes(
+            &stdout[..end],
+            tmp.as_encoded_bytes(),
+            crate::confine::TMPDIR_TOKEN,
+        ),
+        None => stdout[..end].to_vec(),
+    }
+}
 
 /// What a timed-out run's stdout ended with, ready to go into a check's
 /// words: its last complete lines (a trailing part line is left out when a
@@ -2142,6 +2173,7 @@ mod tests {
             stdout_len: 0,
             ending: String::new(),
             by_line: true,
+            printed: Vec::new(),
         };
         // As this module says it when the end of a run cannot be waited for.
         let unknown = Error::Invariant(format!("{WAITING_FOR}drv`: no child"));

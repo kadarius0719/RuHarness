@@ -259,20 +259,35 @@ fn test_program_step(a: &mut App, log: &Path, rid: &str, unit: &str, outcome: &s
     assert!(told(log, rid, outcome));
 }
 
-/// Three pieces in a row whose Rust the judge could say nothing of: the run
-/// stops and says what they are, never that the set-up is wrong; the piece
-/// says so on its row, and the check-up of this computer is not run.
-#[test]
-fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
-    let tmp = TmpDir::new("plan-kept");
-    let (mut a, log) = started("plan-kept", &tmp);
-    for (n, unit) in ["u-cache", "u-hash", "u-lz77"].iter().enumerate() {
+/// Why the judge could say nothing of `unit`'s Rust: the memory checker stops
+/// its test program with the C itself.
+fn stopped_by_the_checker(_unit: &str) -> String {
+    "seen before its Rust".into()
+}
+
+/// The same when it was a run of the C that did not end, as the judge says it.
+fn c_did_not_end(unit: &str) -> String {
+    let said = "timed out after 120s";
+    match harness_core::did_not_end::not_judged(Some("t"), unit, said, &[]) {
+        harness_core::Error::NotJudged { words, .. } => words,
+        e => panic!("{e}"),
+    }
+}
+
+/// A plan run stopped by three pieces in a row whose Rust is kept, each for
+/// its reason in `whys`: what it said. On the way, each piece says so on its
+/// row and what judges it, and the check-up of this computer is not run.
+fn three_kept(tag: &str, whys: [fn(&str) -> String; 3]) -> String {
+    let tmp = TmpDir::new(tag);
+    let (mut a, log) = started(tag, &tmp);
+    let units = ["u-cache", "u-hash", "u-lz77"];
+    for (n, (unit, why)) in units.iter().zip(whys).enumerate() {
         a.plan_run_step(quiet());
         test_program_step(&mut a, &log, &format!("t{n}"), unit, "green");
         ask(&mut a, &format!("m{n}"), "harness_migrate", unit);
         assert_eq!(spawned(&mut a).act, Act::Migrate);
         rust_try(&mut a, unit, TRY, "in-progress");
-        crate::view::tests::support::keep_answer(&a, unit, TRY, "seen before its Rust");
+        crate::view::tests::support::keep_answer(&a, unit, TRY, &why(unit));
         reaped(&mut a, 1);
         turn_ends(&mut a);
         a.plan_run_step(quiet());
@@ -299,9 +314,66 @@ fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
         ),
         "{said}"
     );
-    assert!(said.contains("nothing is wrong with your set-up"), "{said}");
     assert!(!said.contains(SETUP_DOUBT), "{said}");
     assert_eq!(a.checkup_step(), Command::None);
+    // The next run goes on past them, whatever becomes of them.
+    assert!(said.contains("it goes on with the later pieces"), "{said}");
+    let next = a.plan_run_pieces();
+    assert!(!next.is_empty() && units.iter().all(|u| !next.contains(&u.to_string())));
+    said
+}
+
+/// Three pieces in a row whose test programs the memory checker stops: the
+/// run says so, and never that the set-up or the machine is wrong.
+#[test]
+fn three_kept_in_a_row_stop_the_run_and_blame_no_set_up() {
+    let said = three_kept("plan-kept", [stopped_by_the_checker; 3]);
+    assert!(
+        said.contains("the memory checker stops their test programs before that Rust")
+            && said.contains("nothing is wrong with your set-up"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("machine") && !said.contains("timeout_secs"),
+        "{said}"
+    );
+}
+
+/// Three pieces in a row whose C did not end: the run names the machine and
+/// the setting for the time, never the memory checker, and does not say that
+/// the set-up is right.
+#[test]
+fn three_kept_in_a_row_whose_c_did_not_end_name_the_machine() {
+    let said = three_kept("plan-kept-slow", [c_did_not_end; 3]);
+    assert!(
+        said.contains(
+            "runs with the C itself did not end in time or could not be started while it was judged"
+        )
+            && said.contains("this machine is too busy or too slow")
+            && said.contains("`timeout_secs` under `[oracle]` in harness.toml")
+            && said.contains("when the machine has little else to do")
+            && said.contains("no verdict"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("memory checker") && !said.contains("nothing is wrong"),
+        "{said}"
+    );
+}
+
+/// Some of each: each piece is named with its own reason.
+#[test]
+fn three_kept_in_a_row_for_two_reasons_say_which_is_which() {
+    let said = three_kept(
+        "plan-kept-both",
+        [c_did_not_end, stopped_by_the_checker, c_did_not_end],
+    );
+    assert!(
+        said.contains("while the Rust of u-cache and u-lz77 was judged")
+            && said.contains("the memory checker stops the test programs of u-hash before"),
+        "{said}"
+    );
+    assert!(!said.contains("nothing is wrong"), "{said}");
 }
 
 /// The chat was told `rid`'s outcome: `word`.
@@ -3332,7 +3404,11 @@ fn each_stop_ends_the_record_and_only_the_runs_own_open_the_report() {
         ),
         (
             "three-kept",
-            Stop::ThreeNotJudged(["u-a".into(), "u-b".into(), "u-c".into()]),
+            Stop::ThreeNotJudged([
+                ("u-a".into(), false),
+                ("u-b".into(), true),
+                ("u-c".into(), false),
+            ]),
             true,
         ),
         ("esc", Stop::Esc, false),

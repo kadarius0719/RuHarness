@@ -24,7 +24,7 @@ use harness_core::did_not_end::DidNotEnd;
 use harness_core::error::Error;
 use harness_core::threads::RUNS;
 use harness_core::verdict::{
-    FAULT_ON_SOME_RUNS, RUST_VARIES_LEAD_IN, SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
+    Check, FAULT_ON_SOME_RUNS, RUST_VARIES_LEAD_IN, SANITIZERS_RUST_FAULTS, TEST_VARIES_LEAD_IN,
 };
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -92,8 +92,14 @@ impl Repeats {
     ) -> Result<Vec<Run>, Error> {
         if !self.threaded {
             let mut runs = vec![first];
-            // A run stopped at the time limit is not waited for twice.
-            while runs.len() < alone && !cut_off(&runs[0]) {
+            // One cut off is made once more, as where threads run: whichever
+            // run a busy moment hits, the two are not alike.
+            let wanted = if cut_off(&runs[0]) {
+                alone.max(2)
+            } else {
+                alone
+            };
+            while runs.len() < wanted {
                 runs.push(once()?);
             }
             return Ok(runs);
@@ -140,10 +146,82 @@ fn on_the_c(runs: &[Run], checked: bool, rust: bool) -> Option<String> {
     test_varies(runs, checked).filter(|_| !(rust && only_cut_off))
 }
 
+/// One run of the C for the Rust to be held to. One that was cut off
+/// ([`cut_off`]) is made once more: a busy machine does that too, and
+/// nothing can be held to a run that did not end.
+pub(crate) fn to_hold_to(once: &dyn Fn() -> Result<Run, Error>) -> Result<Run, Error> {
+    let run = once()?;
+    if cut_off(&run) {
+        return once();
+    }
+    Ok(run)
+}
+
+/// How the words of a run of the C that did not end well begin.
+pub(crate) const C_SIDE_FAILED: &str = "C-side run failed: ";
+
+/// The words of a run of the C that was cut off ([`cut_off`]); `None` for
+/// any other. No Rust is held to such a run: every good one would differ
+/// from it, and one that was cut off too would match.
+pub(crate) fn c_cut_off(c: &Run) -> Option<String> {
+    c.as_ref()
+        .err()
+        .filter(|_| cut_off(c))
+        .map(|e| format!("{C_SIDE_FAILED}{e}"))
+}
+
+/// Whether every one of `held`, the checks of runs held to the C's run `c`,
+/// passed, and `c` ended: runs that were all cut off match one another.
+pub(crate) fn all_held(c: &Run, held: &[Check]) -> bool {
+    c_cut_off(c).is_none() && held.iter().all(|check| check.passed)
+}
+
 /// Whether one of `runs` that did not pass was not merely cut off: it gave
-/// something else, or ended badly by itself.
-pub(crate) fn failed_for_certain(runs: &[Run], passed: &[bool]) -> bool {
-    (runs.iter().zip(passed)).any(|(run, passed)| !passed && !cut_off(run))
+/// something else than the C they are held to, or ended badly by itself.
+/// That C, `c`, ended by itself ([`c_cut_off`]).
+pub(crate) fn failed_for_certain(c: Option<&Run>, runs: &[Run], passed: &[bool]) -> bool {
+    (runs.iter().zip(passed)).any(|(run, passed)| !passed && !merely_cut_off(run, c))
+}
+
+/// Whether the last of `runs` had printed something else than one before it
+/// when it was stopped ([`printed_otherwise`]).
+pub(crate) fn last_printed_otherwise(runs: &[Run]) -> bool {
+    runs.split_last().is_some_and(|(last, before)| {
+        (before.iter()).any(|ended| printed_otherwise(ended, last, RUNS_OF_ONE).is_some())
+    })
+}
+
+/// Whether `run` was cut off ([`cut_off`]) and, as far as it got, had printed
+/// what `other` did: nothing certain is known of it.
+fn merely_cut_off(run: &Run, other: Option<&Run>) -> bool {
+    cut_off(run)
+        && other
+            .and_then(|o| printed_otherwise(o, run, RUNS_OF_ONE))
+            .is_none()
+}
+
+/// Where `run`, a test program that was stopped at the time limit, had
+/// already printed something else than `ended`, a run that ended well: no
+/// busy machine does that. `None` when what had arrived is how the other
+/// begins, or for any other two.
+pub(crate) fn printed_otherwise(
+    ended: &Run,
+    run: &Run,
+    sides: diff_lines::Sides<'_>,
+) -> Option<String> {
+    match (ended, run) {
+        (
+            Ok(ended),
+            Err(RunFailure::TimedOut {
+                by_line: true,
+                printed,
+                ..
+            }),
+        ) if !ended.out.stdout.starts_with(printed) => {
+            Some(diff_lines::words(&ended.out.stdout, printed, sides))
+        }
+        _ => None,
+    }
 }
 
 /// `first` and runs of `once` after it until there are `wanted`, or, once
@@ -194,10 +272,12 @@ fn repeat(
 /// Stopped at the time limit, or never started: what a busy machine does to
 /// a program that has nothing wrong with it.
 fn cut_off(run: &Run) -> bool {
-    matches!(
-        run,
-        Err(RunFailure::TimedOut { .. } | RunFailure::NotStarted(_))
-    )
+    run.as_ref().is_err_and(a_cut_off)
+}
+
+/// The same of how a run ended.
+pub(crate) fn a_cut_off(end: &RunFailure) -> bool {
+    matches!(end, RunFailure::TimedOut { .. } | RunFailure::NotStarted(_))
 }
 
 /// A copy of `run`, as far as [`same`] and its words read it.
@@ -218,6 +298,7 @@ pub(crate) fn did_not_end(check: &str, runs: &[Run]) -> Option<DidNotEnd> {
         not_ended: 0,
         secs: 0,
         not_started: 0,
+        compiler: false,
     };
     let mut ended: Option<&Run> = None;
     for run in runs {
@@ -231,6 +312,12 @@ pub(crate) fn did_not_end(check: &str, runs: &[Run]) -> Option<DidNotEnd> {
             Ok(_) if ended.is_some_and(|first| !same(first, run)) => return None,
             Ok(_) => ended = ended.or(Some(run)),
         }
+    }
+    if runs
+        .iter()
+        .any(|run| cut_off(run) && !merely_cut_off(run, ended))
+    {
+        return None;
     }
     (seen.not_ended + seen.not_started > 0).then_some(seen)
 }
@@ -252,6 +339,7 @@ pub(crate) fn took_too_long(
             not_ended: slow,
             secs: limit.as_secs(),
             not_started: 0,
+            compiler: false,
         })
 }
 
@@ -278,20 +366,25 @@ pub(crate) enum Together {
     Varies {
         /// How many failed.
         failed: usize,
-        /// The first that failed.
+        /// The first that failed and was not merely cut off ([`cut_off`]),
+        /// since that says more; else the first that failed.
         example: usize,
     },
 }
 
-/// `runs` judged together: `passed[i]` says whether run `i` passed.
-pub(crate) fn together(runs: &[Run], passed: &[bool]) -> Together {
+/// `runs` judged together: `passed[i]` says whether run `i` passed, held to
+/// the C's run `c`.
+pub(crate) fn together(c: Option<&Run>, runs: &[Run], passed: &[bool]) -> Together {
     let failed = passed.iter().filter(|p| !**p).count();
-    let Some(example) = passed.iter().position(|p| !p) else {
+    let Some(first) = passed.iter().position(|p| !p) else {
         return Together::Passed;
     };
     if failed == runs.len() && runs.iter().all(|r| same(r, &runs[0])) {
         return Together::FailedAlike;
     }
+    let example = (first..runs.len())
+        .find(|&i| !passed[i] && !merely_cut_off(&runs[i], c))
+        .unwrap_or(first);
     Together::Varies { failed, example }
 }
 
@@ -355,7 +448,8 @@ pub(crate) fn test_varies(runs: &[Run], checked: bool) -> Option<String> {
     let (usual, most) = (0..runs.len())
         .map(|i| (i, agree(i)))
         .fold((0, 0), |best, now| if now.1 > best.1 { now } else { best });
-    let odd = runs.iter().find(|r| !same(r, &runs[usual]))?;
+    let odd = || runs.iter().filter(|r| !same(r, &runs[usual]));
+    let odd = (odd().find(|r| !merely_cut_off(r, Some(&runs[usual])))).or(odd().next())?;
     let of = runs.len();
     let count = if most == 1 {
         format!("no two of {of} runs agreed")
@@ -377,6 +471,17 @@ pub(crate) fn test_varies(runs: &[Run], checked: bool) -> Option<String> {
 
 /// Where `odd` first differs from `usual`, two runs of one program.
 fn difference(usual: &Run, odd: &Run) -> String {
+    for (ended, stopped) in [(usual, odd), (odd, usual)] {
+        let sides = diff_lines::Sides {
+            a: "a run that ended",
+            b: "that run",
+        };
+        if let (Err(e), Some(differs)) = (stopped, printed_otherwise(ended, stopped, sides)) {
+            return format!(
+                "one run was stopped, and what it had printed differs, {differs} ({e})"
+            );
+        }
+    }
     let (Ok(a), Ok(b)) = (usual, odd) else {
         let ended = |run: &Run| match run {
             Err(e) => format!("{} ({e})", End::of(run).words()),
@@ -414,7 +519,7 @@ mod tests {
     use super::*;
     use crate::exec::RunOutput;
     use crate::left::Left;
-    use harness_core::verdict::{says_rust_varies, says_test_varies};
+    use harness_core::verdict::{says_only_cut_off, says_rust_varies, says_test_varies};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn printed(out: &str) -> Run {
@@ -433,12 +538,13 @@ mod tests {
             stdout_len: 0,
             ending: String::new(),
             by_line: true,
+            printed: Vec::new(),
         })
     }
 
     /// Where threads run, every kind of run is made [`RUNS`] times; where
-    /// none run, as often as the caller says; and a run stopped at the
-    /// time limit is not waited for again and again.
+    /// none run, as often as the caller says; and a first run stopped at the
+    /// time limit is made once more in both, never again and again.
     #[test]
     fn how_many_times_a_program_is_run() {
         let made = AtomicUsize::new(0);
@@ -456,9 +562,79 @@ mod tests {
             made.fetch_add(1, Ordering::SeqCst);
             Ok(stopped())
         };
-        assert_eq!(alone.runs(RUST_RUNS_ALONE, &slow).unwrap().len(), 1);
-        assert_eq!(Repeats::new(true).runs(1, &slow).unwrap().len(), 2);
-        assert_eq!(made.load(Ordering::SeqCst), 3);
+        for alone in [1, RUST_RUNS_ALONE] {
+            assert_eq!(Repeats::new(false).runs(alone, &slow).unwrap().len(), 2);
+            assert_eq!(Repeats::new(true).runs(alone, &slow).unwrap().len(), 2);
+        }
+        assert_eq!(made.load(Ordering::SeqCst), 8);
+    }
+
+    /// A run that printed a wrong line and was then stopped gave another
+    /// result: no busy machine does that. One whose lines are how the others
+    /// begin was only cut off.
+    #[test]
+    fn a_wrong_line_before_the_time_limit_is_a_result() {
+        let hung = |lines: &str| {
+            Err(RunFailure::TimedOut {
+                secs: 5,
+                stdout_len: lines.len(),
+                ending: String::new(),
+                by_line: true,
+                printed: lines.as_bytes().to_vec(),
+            })
+        };
+        let c = || printed("a\nb\n");
+        for (lines, certain) in [("", false), ("a\n", false), ("a\nx\n", true)] {
+            let runs = [c(), c(), hung(lines)];
+            assert_eq!(did_not_end("", &runs).is_none(), certain, "{lines:?}");
+            let words = test_varies(&runs, false).expect("they differ");
+            assert!(says_test_varies(&words));
+            assert_eq!(says_only_cut_off(&words), !certain, "{words}");
+            assert_eq!(
+                words.contains(
+                    "one run was stopped, and what it had printed differs, at line 2, after \
+                     \"a\": a run that ended printed \"b\", that run \"x\" (timed out after 5s"
+                ),
+                certain,
+                "{words}"
+            );
+            // The Rust the same: it is what the check shows, and a run of the
+            // C that is cut off later takes no blame off it.
+            let (c, rust) = (c(), [hung(""), hung(lines), c()]);
+            let passed = [false, false, true];
+            assert_eq!(failed_for_certain(Some(&c), &rust, &passed), certain);
+            assert_eq!(
+                together(Some(&c), &rust, &passed),
+                Together::Varies {
+                    failed: 2,
+                    example: usize::from(certain)
+                }
+            );
+        }
+    }
+
+    /// Without threads, a busy moment that cuts one of the two runs of the
+    /// Rust off reads the same whichever of them it hits.
+    #[test]
+    fn a_cut_off_first_run_reads_as_a_cut_off_second_one() {
+        let said = |cut: usize| {
+            let made = AtomicUsize::new(0);
+            let runs = Repeats::new(false)
+                .runs(RUST_RUNS_ALONE, &|| {
+                    Ok(match made.fetch_add(1, Ordering::SeqCst) {
+                        n if n == cut => stopped(),
+                        _ => printed("x\n"),
+                    })
+                })
+                .unwrap();
+            let passed: Vec<bool> = runs.iter().map(Result::is_ok).collect();
+            match together(None, &runs, &passed) {
+                Together::Varies { failed, .. } => (runs.len(), failed),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(said(0), (2, 1));
+        assert_eq!(said(0), said(1));
     }
 
     /// Runs cut off are told apart only when nothing else is wrong: the
@@ -513,7 +689,7 @@ mod tests {
         let x = || printed("x\n");
         let c = [x(), x(), stopped()];
         let blamed = |rust: &[Run], passed: &[bool]| {
-            on_the_c(&c, false, failed_for_certain(rust, passed)).is_none()
+            on_the_c(&c, false, failed_for_certain(None, rust, passed)).is_none()
         };
         assert!(blamed(&[x(), printed("y\n")], &[true, false]));
         let crashed = Err(RunFailure::Exited {
@@ -527,6 +703,75 @@ mod tests {
         assert!(!blamed(&[x(), stopped()], &[true, false]));
         // The C itself gave two results: no Rust is to blame.
         assert!(on_the_c(&[x(), printed("y\n")], false, true).is_some());
+    }
+
+    /// A run of the C that was cut off is made once more, and no Rust is held
+    /// to one that did not end: a good Rust would be blamed for it.
+    #[test]
+    fn no_rust_is_held_to_a_run_of_the_c_that_was_cut_off() {
+        let unstarted = || Err(RunFailure::NotStarted("cannot spawn: busy".into()));
+        for cut_off in [stopped, unstarted] {
+            let made = AtomicUsize::new(0);
+            let busy_once = || {
+                Ok(match made.fetch_add(1, Ordering::SeqCst) {
+                    0 => cut_off(),
+                    _ => printed("x\n"),
+                })
+            };
+            let c = to_hold_to(&busy_once).unwrap();
+            assert!(c.is_ok() && c_cut_off(&c).is_none());
+            assert_eq!(made.load(Ordering::SeqCst), 2);
+            let c = to_hold_to(&|| Ok(cut_off())).unwrap();
+            let words = c_cut_off(&c).expect("cut off both times");
+            assert!(words.starts_with(C_SIDE_FAILED), "{words}");
+            // A Rust that was cut off too matches it, and has not passed.
+            let passed = |c: &Run| {
+                let check = Check {
+                    name: "d".into(),
+                    passed: true,
+                    detail: String::new(),
+                };
+                all_held(c, &[check])
+            };
+            assert!(passed(&printed("x\n")) && !passed(&c));
+        }
+        let made = AtomicUsize::new(0);
+        let steady = || {
+            made.fetch_add(1, Ordering::SeqCst);
+            Ok(printed("x\n"))
+        };
+        assert!(to_hold_to(&steady).unwrap().is_ok());
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+        // One that ended badly by itself is what it is.
+        let too_much = Err(RunFailure::Failed("`drv` produced too much".into()));
+        assert_eq!(c_cut_off(&too_much), None);
+    }
+
+    /// The run that is quoted says the most: one that ended, not one that was
+    /// only cut off before it.
+    #[test]
+    fn the_run_quoted_is_one_that_was_not_cut_off() {
+        let quoted = |runs: &[Run], passed: &[bool]| match together(None, runs, passed) {
+            Together::Varies { example, .. } => example,
+            other => panic!("{other:?}"),
+        };
+        let x = || printed("x\n");
+        let y = || printed("y\n");
+        assert_eq!(quoted(&[stopped(), y()], &[false, false]), 1);
+        assert_eq!(quoted(&[x(), stopped(), y()], &[true, false, false]), 2);
+        assert_eq!(quoted(&[stopped(), x()], &[false, true]), 0);
+        assert_eq!(quoted(&[y(), stopped()], &[false, false]), 0);
+        // What the check says of a Rust whose first run was cut off.
+        let runs = [stopped(), y()];
+        let held = runs
+            .each_ref()
+            .map(|rust| crate::driver_check("d", &x(), rust));
+        let example = quoted(&runs, &[false, false]);
+        let words = rust_varies(false, 2, 2, 1, &held[example].detail);
+        assert!(
+            words.contains("\"x\"") && words.contains("\"y\"") && !words.contains("timed out"),
+            "{words}"
+        );
     }
 
     /// Runs that took too long are a note only when they all gave the same.
@@ -615,19 +860,19 @@ mod tests {
     fn a_rust_that_varies_is_said_with_its_count() {
         let runs = [printed("a"), printed("b"), printed("a")];
         assert_eq!(
-            together(&runs, &[true, false, true]),
+            together(None, &runs, &[true, false, true]),
             Together::Varies {
                 failed: 1,
                 example: 1
             }
         );
-        assert_eq!(together(&runs, &[true; 3]), Together::Passed);
+        assert_eq!(together(None, &runs, &[true; 3]), Together::Passed);
         assert_eq!(
-            together(&[printed("b"), printed("b")], &[false; 2]),
+            together(None, &[printed("b"), printed("b")], &[false; 2]),
             Together::FailedAlike
         );
         assert_eq!(
-            together(&runs, &[false; 3]),
+            together(None, &runs, &[false; 3]),
             Together::Varies {
                 failed: 3,
                 example: 0

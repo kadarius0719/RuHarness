@@ -16,7 +16,7 @@
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
 
-use common::TempDir;
+use common::{TempDir, Turns};
 use harness_core::driver::DriverValidation;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -848,14 +848,16 @@ fn a_text_that_varied_once_is_not_taken_from_a_model_either() {
 }
 
 /// A project whose runs may take [`TIME_LIMIT`], with a test program that
-/// counts, and a file outside it: while that file is there, `in_sum` runs
-/// once at the start of `work_sum`, with `TURN` for the path [`one_run_ends`]
-/// makes. No digest knows of the file: it stands in for a busy machine.
-fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
+/// counts, and a file outside it: while that file is there ([`busy`]),
+/// `in_sum` runs once at the start of `work_sum`, with `TURN;` for a wait for
+/// this run's turn and `THE_PIPE` for the path of the pipe it waits at. No digest knows of the file: it stands in for a busy
+/// machine.
+fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, Turns) {
     let tmp = with_a_test_program(tag);
     let root = tmp.path();
-    let busy = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
-    let in_sum = in_sum.replace("TURN", turn(&busy).to_str().unwrap());
+    let turns = Turns::new(tag);
+    let in_sum = (in_sum.replace("TURN;", &turns.c()))
+        .replace("THE_PIPE", turns.dir().join("turns").to_str().unwrap());
     let toml = root.join("harness.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
     common::write(&toml, &format!("{text}timeout_secs = {TIME_LIMIT}\n"));
@@ -863,7 +865,7 @@ fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
         "#if __has_include(\"{0}\")\n#include <fcntl.h>\n#include <stdio.h>\n#include <unistd.h>\n\
          static void busy(void) {{\n  static int once;\n  if (once) return;\n  once = 1;\n  \
          {in_sum}\n}}\n#else\nstatic void busy(void) {{}}\n#endif\n{1}",
-        busy.display(),
+        turns.dir().join("busy").display(),
         WORK_C.replace("  pthread_t worker;\n", "  pthread_t worker;\n  busy();\n"),
     );
     common::write(&root.join("src/work.c"), &c);
@@ -871,52 +873,28 @@ fn busy_when_told(tag: &str, in_sum: &str) -> (TempDir, PathBuf) {
     ok(root, &["plan", "--target", "."]);
     let r = measured_again(root);
     assert_eq!(r.code, 0, "{}", r.said);
-    (tmp, busy)
+    (tmp, turns)
 }
 
-/// The time limit of one run in these tests, in seconds.
-const TIME_LIMIT: u32 = 8;
+/// The time limit of one run in these tests, in seconds: what a run that is
+/// to end, or a compiler, has at the most, so a machine slower than that
+/// fails the test wrongly. It cannot be without one, since a run that never
+/// ends is what the tests are about, and each of those takes it whole.
+const TIME_LIMIT: u32 = 20;
 const NEVER_ENDS: &str = "for (;;) sleep(1);";
 
-/// C that goes on in the first run that asks ([`one_run_ends`]) and never in
-/// another: a pipe with a name, opened for reading, waits until it is opened
-/// for writing. No clock is asked, so a slow start changes nothing.
-const ONE_RUN_ENDS: &str = "char got = 0;\n  int turn = open(\"TURN\", O_RDONLY);\n  \
-     if (turn < 0 || read(turn, &got, 1) != 1) for (;;) sleep(1);\n  close(turn);";
+/// C that goes on in as many runs as were told to ([`Turns::say`]), whichever
+/// they are, and never in another.
+const WAITS_FOR_ITS_TURN: &str = "TURN;";
 
-/// Beside the file, since a run may not read the project.
-fn turn(busy: &Path) -> PathBuf {
-    busy.with_extension("turn")
-}
-
-/// Let one run of the next command end.
-fn one_run_ends(busy: &Path) {
-    let turn = turn(busy);
-    if !turn.exists() {
-        let made = Command::new("mkfifo").arg(&turn).status();
-        assert!(made.expect("mkfifo").success());
-    }
-    std::thread::spawn(move || std::fs::write(turn, "x"));
-}
-
-/// Let every run end that asks from now on: the pipe stays open, with more in
-/// it than all of them take.
-fn every_run_ends(busy: &Path) {
-    let turn = turn(busy);
-    std::thread::spawn(move || {
-        let mut open = std::fs::File::create(turn).expect("the pipe");
-        std::io::Write::write_all(&mut open, &[b'x'; 4000]).expect("written");
-        loop {
-            std::thread::park();
-        }
-    });
+/// The machine is busy from now on.
+fn busy(turns: &Turns) {
+    std::fs::write(turns.dir().join("busy"), "").unwrap();
 }
 
 /// The machine is no longer busy.
-fn calm(busy: &Path) {
-    for file in [busy, &turn(busy)] {
-        std::fs::remove_file(file).ok();
-    }
+fn calm(turns: &Turns) {
+    std::fs::remove_file(turns.dir().join("busy")).unwrap();
 }
 
 fn measured_again(root: &Path) -> Run {
@@ -939,12 +917,12 @@ fn records(unit: &Path) -> [Option<Vec<u8>>; 3] {
 
 /// The first measure whose runs do not end: a note, said as one, and every
 /// record as it was.
-fn first_time_a_note(root: &Path, count: &str) {
+fn first_time_a_note(root: &Path, what: &str) {
     let unit = root.join("migration/units/u-work");
     let before = records(&unit);
     let r = measured_again(root);
     assert_eq!(r.code, 1, "{}", r.said);
-    let seen = format!("{count} did not end within {TIME_LIMIT} seconds");
+    let seen = format!("{what} did not end within {TIME_LIMIT} seconds");
     for words in [
         "the test program of `u-work` could not be measured: ",
         &seen,
@@ -969,12 +947,12 @@ fn first_time_a_note(root: &Path, count: &str) {
 /// takes it away.
 #[test]
 fn runs_that_do_not_end_are_a_note_the_first_time() {
-    let (tmp, busy) = busy_when_told("cli-threads-busy", NEVER_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-busy", NEVER_ENDS);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
+    busy(&turns);
     first_time_a_note(root, "1 of 1 run");
-    calm(&busy);
+    calm(&turns);
     let r = measured_again(root);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(!unit.join("driver-not-measured.json").exists());
@@ -987,14 +965,14 @@ fn runs_that_do_not_end_are_a_note_the_first_time() {
 /// The second time, on the same files, it is the result it is.
 #[test]
 fn runs_that_never_end_are_a_result_the_second_time() {
-    let (tmp, busy) = busy_when_told("cli-threads-never", NEVER_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-never", NEVER_ENDS);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
+    busy(&turns);
     first_time_a_note(root, "1 of 1 run");
     let [record, ..] = records(&unit);
     let r = measured_again(root);
-    calm(&busy);
+    calm(&turns);
     assert_eq!(r.code, 10, "{}", r.said);
     assert!(
         r.said.contains("it counts as a result now")
@@ -1011,21 +989,42 @@ fn runs_that_never_end_are_a_result_the_second_time() {
     assert_eq!(found(&unit), Vec::<String>::new());
 }
 
+/// A compiler that a busy machine does not let end is no fault of the test
+/// program either: the same note first, a result the second time.
+#[test]
+fn a_compiler_that_does_not_end_is_a_note_the_first_time() {
+    // It reads the pipe, where nothing is said.
+    let (tmp, turns) = busy_when_told("cli-threads-compiler", "\n#include \"THE_PIPE\"\n");
+    let root = tmp.path();
+    busy(&turns);
+    first_time_a_note(root, "the compiler");
+    let r = measured_again(root);
+    calm(&turns);
+    assert_eq!(r.code, 10, "{}", r.said);
+    assert!(
+        r.said.contains("it counts as a result now")
+            && r.said
+                .contains("the test program did not pass: driver-build"),
+        "{}",
+        r.said
+    );
+}
+
 /// Where threads run, one run that does not end beside others that do reads
 /// as a result that varies: that too is a note first, and goes on the list of
 /// what was found to vary only the second time.
 #[test]
 fn one_run_that_does_not_end_varies_only_the_second_time() {
-    let (tmp, busy) = busy_when_told("cli-threads-one-run", ONE_RUN_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-one-run", WAITS_FOR_ITS_TURN);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
-    one_run_ends(&busy);
+    busy(&turns);
+    turns.say("x");
     first_time_a_note(root, "1 of 2 runs");
     assert_eq!(found(&unit), Vec::<String>::new());
-    one_run_ends(&busy);
+    turns.say("x");
     let r = measured_again(root);
-    calm(&busy);
+    calm(&turns);
     assert_eq!(r.code, 10, "{}", r.said);
     assert!(
         r.said.contains("it counts as a result now")
@@ -1056,14 +1055,15 @@ fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
             "did not pass: opt-levels",
         ),
     ] {
-        let in_sum = format!("{here}#ifdef HERE\n  {ONE_RUN_ENDS}\n  puts(\"other\");\n#endif\n");
-        let (tmp, busy) = busy_when_told(tag, &in_sum);
+        let in_sum =
+            format!("{here}#ifdef HERE\n  {WAITS_FOR_ITS_TURN}\n  puts(\"other\");\n#endif\n");
+        let (tmp, turns) = busy_when_told(tag, &in_sum);
         let root = tmp.path();
         let unit = root.join("migration/units/u-work");
-        std::fs::write(&busy, "").unwrap();
-        one_run_ends(&busy);
+        busy(&turns);
+        turns.say("x");
         let r = measured_again(root);
-        calm(&busy);
+        calm(&turns);
         assert_eq!(r.code, 10, "{}", r.said);
         assert!(
             r.said.contains(said)
@@ -1078,23 +1078,23 @@ fn a_print_that_differs_is_a_result_at_once_beside_a_run_that_does_not_end() {
 
 /// While the Rust is judged, a run of the test program with the C that does
 /// not end says nothing against the test program: `migrate` keeps the answer,
-/// the same command judges it again, and no repair is asked for. A run takes
-/// it as a measure that could not be made, and goes on.
+/// the same command judges it again, and no repair is asked for.
 #[test]
 fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
-    let (tmp, busy) = busy_when_told("cli-threads-judged-busy", ONE_RUN_ENDS);
+    let (tmp, turns) = busy_when_told("cli-threads-judged-busy", WAITS_FOR_ITS_TURN);
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
-    std::fs::write(&busy, "").unwrap();
-    one_run_ends(&busy);
+    busy(&turns);
+    turns.say("x");
     let r = rust_given(root);
     assert_eq!(r.code, 1, "{}", r.said);
     for words in [
         "the Rust of `u-work` could not be judged: a run of its test program with the C itself did \
          not end in time or could not be started. A busy machine does that too",
-        "the same command judges it again",
+        "The same command judges it again",
         "gen-driver u-work --measure-again",
         "settles whether it is the test program, and asks no model",
+        "no model was asked to repair it. `harness run ",
     ] {
         assert!(r.said.contains(words), "{words}: {}", r.said);
     }
@@ -1104,18 +1104,18 @@ fn a_run_of_the_c_that_does_not_end_leaves_the_answer_to_be_judged_again() {
         r.said
     );
     assert_eq!(found(&unit), Vec::<String>::new());
-    one_run_ends(&busy);
+    turns.say("x");
     let r = ask(root, &["run"]);
     assert!(
         r.said
-            .contains("not moved — the Rust of `u-work` could not be judged"),
+            .contains("not moved — its Rust could not be judged yet, and is kept"),
         "{}",
         r.said
     );
     // The file stays, since the question says which files the C opens.
-    every_run_ends(&busy);
+    turns.say(&"x".repeat(4000));
     let r = ask(root, &["migrate", "u-work"]);
-    calm(&busy);
+    calm(&turns);
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(!r.said.contains("awaiting response"), "{}", r.said);
 }
@@ -1176,9 +1176,9 @@ fn rust_on_the_list_and_its_repair_are_repaired_with_one_question() {
 }
 
 /// A project whose runs may take [`TIME_LIMIT`] with a question for the Rust of
-/// `u-work` out, a Rust for it that waits at a pipe while the machine is busy,
-/// and the file that pipe is beside ([`one_run_ends`]).
-fn rust_that_can_be_busy(tag: &str) -> (TempDir, PathBuf, String) {
+/// `u-work` out, and a Rust for it that waits for its turn while the machine
+/// is [`busy`], and never ends when told otherwise than to go on.
+fn rust_that_can_be_busy(tag: &str) -> (TempDir, Turns, String) {
     // The C opens a file, so that its Rust may.
     let c = WORK_C.replace(
         "#include <time.h>\n",
@@ -1190,22 +1190,38 @@ fn rust_that_can_be_busy(tag: &str) -> (TempDir, PathBuf, String) {
     );
     let tmp = with_a_test_program_of(tag, &c);
     run_limit(tmp.path(), TIME_LIMIT);
-    let busy = std::env::temp_dir().join(format!("ruharness-{tag}-{}", std::process::id()));
+    let turns = Turns::new(tag);
     let logic = LOGIC.replace(
         "pub fn sum(n: i32) -> Option<i32> {\n",
         &format!(
             "pub fn sum(n: i32) -> Option<i32> {{\n    \
              static ONCE: std::sync::Once = std::sync::Once::new();\n    \
              ONCE.call_once(|| {{\n        \
+             if std::fs::File::open({:?}).is_err() {{\n            return;\n        }}\n        \
              if let Ok(mut f) = std::fs::File::open({:?}) {{\n            \
              let mut got = [0u8; 1];\n            \
-             let _ = std::io::Read::read(&mut f, &mut got);\n        }}\n    }});\n",
-            turn(&busy).display().to_string()
+             let _ = std::io::Read::read(&mut f, &mut got);\n            \
+             while got != *b\"x\" {{\n                std::thread::park();\n            }}\n        \
+             }}\n    }});\n",
+            turns.dir().join("busy").display().to_string(),
+            turns.dir().join("turns").display().to_string()
         ),
     );
+    assert_ne!(logic, LOGIC);
     let r = ask(tmp.path(), &["migrate", "u-work"]);
     assert!(r.said.contains("awaiting response"), "{}", r.said);
-    (tmp, busy, logic)
+    (tmp, turns, logic)
+}
+
+/// While the machine is busy, `command` runs: one run of the Rust in it goes
+/// on, and no other ends. One that is cut off among others is made again
+/// alone, and only that one counts.
+fn cut_off_once(turns: &Turns, command: &dyn Fn() -> Run) -> Run {
+    busy(turns);
+    turns.say("x");
+    let r = command();
+    calm(turns);
+    r
 }
 
 /// Give a run `secs` seconds.
@@ -1230,7 +1246,7 @@ fn marked(root: &Path) -> Vec<bool> {
 /// is what it says, for good, unless a run is given longer.
 #[test]
 fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
-    let (tmp, busy, logic) = rust_that_can_be_busy("cli-threads-rust-busy");
+    let (tmp, turns, logic) = rust_that_can_be_busy("cli-threads-rust-busy");
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
     answer_rust(&question(&unit.join("traces")).0, &logic);
@@ -1240,9 +1256,7 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
     let verify = || harness(root, &["verify", "u-work", "--target", "."]);
     let asks = "asks for a repair of the Rust, told what varied";
     let cut_off = || {
-        one_run_ends(&busy);
-        let r = verify();
-        calm(&busy);
+        let r = cut_off_once(&turns, &verify);
         assert_eq!(r.code, 10, "{}", r.said);
         r.said
     };
@@ -1304,7 +1318,7 @@ fn accepted_rust_cut_off_once_is_checked_again_before_a_repair() {
 /// is recorded; given again it is refused, until a run is given longer.
 #[test]
 fn a_hand_edit_only_cut_off_is_judged_again_when_runs_get_longer() {
-    let (tmp, busy, logic) = rust_that_can_be_busy("cli-threads-edit-busy");
+    let (tmp, turns, logic) = rust_that_can_be_busy("cli-threads-edit-busy");
     let root = tmp.path();
     let edit = root.join("edit");
     common::write(&edit.join("src/logic.rs"), &logic);
@@ -1312,9 +1326,7 @@ fn a_hand_edit_only_cut_off_is_judged_again_when_runs_get_longer() {
     let edit = edit.to_str().unwrap();
     let given = || harness(root, &["override", "u-work", edit, "--target", "."]);
     for recorded in [false, true] {
-        one_run_ends(&busy);
-        let r = given();
-        calm(&busy);
+        let r = cut_off_once(&turns, &given);
         assert_ne!(r.code, 0, "{}", r.said);
         assert_eq!(
             r.said.contains("nothing was recorded"),
@@ -1340,22 +1352,21 @@ fn a_hand_edit_only_cut_off_is_judged_again_when_runs_get_longer() {
     );
 }
 
-/// The same of a new answer: a run says the piece is not moved, keeps the
-/// answer and asks nothing. And of a green try that is put in its place: it is
+/// The same of a new answer: `migrate` keeps it and asks nothing, and never
+/// says it of the C, which ended. And of a green try that is put in its place: it is
 /// rolled back, and the command that tries again asks no model.
 #[test]
 fn a_new_answer_or_a_try_put_in_place_that_is_cut_off_once_is_tried_again() {
-    let (tmp, busy, logic) = rust_that_can_be_busy("cli-threads-new-busy");
+    let (tmp, turns, logic) = rust_that_can_be_busy("cli-threads-new-busy");
     let root = tmp.path();
     let unit = root.join("migration/units/u-work");
     answer_rust(&question(&unit.join("traces")).0, &logic);
-    one_run_ends(&busy);
-    let r = ask(root, &["run"]);
-    calm(&busy);
+    let r = cut_off_once(&turns, &|| ask(root, &["migrate", "u-work"]));
     assert!(
         r.said
-            .contains("not moved — the Rust of `u-work` could not be judged yet")
+            .contains("the Rust of `u-work` could not be judged yet: a run of its test program with this Rust")
             && r.said.contains("no repair is asked for")
+            && !r.said.contains("with the C itself")
             && !r.said.contains("awaiting"),
         "{}",
         r.said
@@ -1373,9 +1384,7 @@ fn a_new_answer_or_a_try_put_in_place_that_is_cut_off_once_is_tried_again() {
         panic!("one try: {tries:?}")
     };
     let promote = || harness(root, &["promote", "u-work", id, "--target", "."]);
-    one_run_ends(&busy);
-    let r = promote();
-    calm(&busy);
+    let r = cut_off_once(&turns, &promote);
     assert_eq!(r.code, 10, "{}", r.said);
     assert!(
         r.said.contains("rolled back")
@@ -1387,6 +1396,244 @@ fn a_new_answer_or_a_try_put_in_place_that_is_cut_off_once_is_tried_again() {
     let r = promote();
     assert_eq!(r.code, 0, "{}", r.said);
     assert!(marked(root).is_empty());
+}
+
+/// The C with the memory checker, in `busy_when_told`'s words: goes on in as
+/// many runs as were told to, and never in another.
+fn waits_when_checked() -> String {
+    format!(
+        "\n#if defined(__SANITIZE_ADDRESS__)\n#define HERE 1\n#elif defined(__has_feature)\n#if \
+         __has_feature(address_sanitizer)\n#define HERE 1\n#endif\n#endif\n#ifdef HERE\n  \
+         {WAITS_FOR_ITS_TURN}\n#endif\n"
+    )
+}
+
+/// A machine busy enough to cut off a run of the C also brings out a race in
+/// the Rust. That fault was seen: the check is red, what varied is recorded,
+/// a repair is asked for, and a later check that sees none of it takes
+/// nothing back. The same for a Rust that is plainly wrong.
+#[test]
+fn a_fault_of_the_rust_seen_beside_a_cut_off_run_of_the_c_stays_red() {
+    let wrong = LOGIC.replace("sum - 7", "sum - 8");
+    assert_ne!(wrong, LOGIC);
+    for (tag, logic, varies) in [
+        ("cli-threads-race-busy", varying_logic(), true),
+        ("cli-threads-wrong-busy", wrong, false),
+    ] {
+        let (tmp, turns) = busy_when_told(tag, &waits_when_checked());
+        let root = tmp.path();
+        let unit = root.join("migration/units/u-work");
+        let traces = unit.join("traces");
+        busy(&turns);
+        turns.say("x");
+        let r = ask(root, &["migrate", "u-work"]);
+        assert!(r.said.contains("awaiting response"), "{}", r.said);
+        answer_rust(&question(&traces).0, &logic);
+        let r = ask(root, &["migrate", "u-work"]);
+        assert!(
+            r.said.contains("awaiting response") && !r.said.contains("could not be judged"),
+            "{}",
+            r.said
+        );
+        let a_try = std::fs::read_dir(unit.join("attempts"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .next()
+            .unwrap();
+        let kept = std::fs::read(a_try.join("varied.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+        let that_varied = kept["turns"].as_array().is_some_and(|t| !t.is_empty());
+        assert_eq!(that_varied, varies, "{kept}");
+        assert!(!a_try.join("not-judged.json").exists());
+        let (repair, user) = question(&traces);
+        assert_eq!(user.contains(RUST_VARIES), varies, "{user}");
+        assert!(!user.contains("timed out"), "it proves nothing: {user}");
+        assert_eq!(found(&unit), Vec::<String>::new());
+        // The machine has time again.
+        turns.say(&"x".repeat(4000));
+        let r = ask(root, &["migrate", "u-work"]);
+        calm(&turns);
+        assert!(r.said.contains("awaiting response"), "{}", r.said);
+        assert_eq!(question(&traces).0, repair);
+    }
+}
+
+/// When no run of the C ends, that is no failure of the Rust either: the
+/// answer is kept with that reason, no repair is asked for, and a check of
+/// Rust in use that ends so leaves its verdict as it is.
+#[test]
+fn a_c_that_never_ends_says_nothing_of_the_rust() {
+    let (tmp, turns) = busy_when_told("cli-threads-c-never", NEVER_ENDS);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    busy(&turns);
+    let r = rust_given(root);
+    assert_eq!(r.code, 1, "{}", r.said);
+    let tries: Vec<PathBuf> = std::fs::read_dir(unit.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let kept = std::fs::read_to_string(tries[0].join("not-judged.json")).unwrap();
+    for said in [&r.said, &kept] {
+        assert!(
+            said.contains("the Rust of `u-work` could not be judged: a run of its test program")
+                && said.contains("The judge said: differential-driver: C-side run failed: timed"),
+            "{said}"
+        );
+    }
+    let list = ask(root, &["run", "--list"]).said;
+    assert!(
+        list.contains("its answer is kept, not judged yet"),
+        "{list}"
+    );
+    // The machine has time again: the same answer is judged, and accepted.
+    calm(&turns);
+    let r = ask(root, &["migrate", "u-work", "--promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    assert!(!r.said.contains("awaiting response"), "{}", r.said);
+    let verdict = unit.join("oracle-latest.json");
+    let before = std::fs::read(&verdict).unwrap();
+    busy(&turns);
+    let r = harness(root, &["verify", "u-work", "--target", "."]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    assert!(
+        r.said.contains("could not be judged") && r.said.contains("its last verdict stays"),
+        "{}",
+        r.said
+    );
+    assert!(std::fs::read(&verdict).unwrap() == before, "it stands");
+    let said = ok(root, &["state", "status", "--target", "."]);
+    assert!(
+        said.contains("[verified; not judged since]")
+            && said.contains("a run of its test program with the C itself did not end, which a"),
+        "{said}"
+    );
+    calm(&turns);
+    ok(root, &["verify", "u-work", "--target", "."]);
+}
+
+/// A piece in Rust checked again while the machine is busy: one run of its C
+/// in many is cut off. That says nothing of its Rust, which keeps its verdict
+/// and its place, and `verify --behind` goes on. The second time in a row it
+/// is the test program that varies, and that is what is said.
+#[test]
+fn a_verify_with_one_run_of_the_c_cut_off_keeps_the_verdict() {
+    let (tmp, turns) = busy_when_told("cli-threads-verify-busy", WAITS_FOR_ITS_TURN);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let r = rust_given(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let verdict = std::fs::read(unit.join("oracle-latest.json")).unwrap();
+    let status = || ok(root, &["state", "status", "--target", "."]);
+    busy(&turns);
+    turns.say("x");
+    let r = harness(root, &["verify", "u-work", "--target", "."]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    assert!(
+        r.said
+            .contains("could not be judged: a run of its test program with the C itself did not")
+            && r.said.contains("its last verdict stays on record")
+            && !r.said.contains("demoted"),
+        "{}",
+        r.said
+    );
+    assert!(std::fs::read(unit.join("oracle-latest.json")).unwrap() == verdict);
+    assert_eq!(found(&unit), Vec::<String>::new());
+    let said = status();
+    assert!(
+        said.contains("[verified; not judged since]")
+            && said.contains("which a busy machine does too")
+            && said.contains("if it happens again, `harness gen-driver u-work --measure-again"),
+        "{said}"
+    );
+    turns.say("x");
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    calm(&turns);
+    assert_eq!(r.code, 1, "{}", r.said);
+    for words in [
+        "could not be judged: for the second time in a row, a run of its test program with the C",
+        "the test program is what must be mended, not the Rust: `harness gen-driver u-work",
+        "its last verdict stays on record",
+    ] {
+        assert!(r.said.contains(words), "{words}: {}", r.said);
+    }
+    let refused = r.said.lines().find(|l| l.contains("could not be judged: "));
+    assert!(!refused.unwrap().contains("busy machine"), "{}", r.said);
+    assert!(std::fs::read(unit.join("oracle-latest.json")).unwrap() == verdict);
+    assert_eq!(found(&unit).len(), 1);
+    let said = status();
+    assert!(
+        said.contains("[verified; not judged since]") && said.contains("for the second time in a"),
+        "{said}"
+    );
+}
+
+/// Neither does a run of the C that is cut off count against a try that is
+/// accepted by hand, or against a person's own edit: nothing is put in place,
+/// the piece stays what it was, and the same command goes on from there.
+#[test]
+fn promote_and_override_put_nothing_in_place_when_the_c_is_cut_off() {
+    let (tmp, turns) = busy_when_told("cli-threads-by-hand", WAITS_FOR_ITS_TURN);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let by_hand = ["migrate", "u-work", "--no-promote"];
+    assert!(ask(root, &by_hand).said.contains("awaiting response"));
+    answer_rust(&question(&unit.join("traces")).0, LOGIC);
+    let r = ask(root, &by_hand);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let a_try = std::fs::read_dir(unit.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .next()
+        .unwrap();
+    // A person's edit of it: the same sums, worked out in another order.
+    let edit = root.join("target-of-the-edit/src");
+    let logic = LOGIC.replace("(n + i) * (i + 2)", "(i + 2) * (n + i)");
+    assert_ne!(logic, LOGIC);
+    common::write(&edit.join("logic.rs"), &logic);
+    common::write(&edit.join("ffi.rs"), FFI);
+    let status = || ok(root, &["state", "status", "--target", "."]);
+    let commands = [
+        vec!["promote", "u-work", &a_try],
+        vec!["override", "u-work", "target-of-the-edit"],
+    ];
+    for command in &commands {
+        let run = || {
+            let mut args = command.clone();
+            args.extend(["--target", "."]);
+            harness(root, &args)
+        };
+        let before = (
+            status(),
+            std::fs::read(unit.join("oracle-latest.json")).ok(),
+        );
+        busy(&turns);
+        turns.say("x");
+        let r = run();
+        calm(&turns);
+        assert_eq!(r.code, 1, "{command:?}: {}", r.said);
+        assert!(
+            r.said.contains(
+                "could not be judged: a run of its test program with the C itself did not"
+            ) && !r.said.contains("RED"),
+            "{command:?}: {}",
+            r.said
+        );
+        let after = (
+            status(),
+            std::fs::read(unit.join("oracle-latest.json")).ok(),
+        );
+        assert!(before.1 == after.1, "{command:?}");
+        assert_eq!(
+            before.0.contains("[verified]"),
+            after.0.contains("[verified]"),
+            "{command:?}: {}",
+            after.0
+        );
+        assert_eq!(found(&unit), Vec::<String>::new());
+        let r = run();
+        assert_eq!(r.code, 0, "{command:?}: {}", r.said);
+    }
 }
 
 /// A text a model hands over that does not end is the model's to mend: a

@@ -371,6 +371,39 @@ fn a_rust_that_does_something_else_with_signals_is_caught() {
     }
 }
 
+/// Whether what the Rust does with signals under the memory checker is a fault
+/// of its own is asked once more with nothing heard of signals. When no run of
+/// the C ends there, that stays open: it is not judged, and not red.
+#[test]
+fn a_c_that_does_not_end_when_asked_without_signals_leaves_the_rust_not_judged() {
+    let tmp = TempDir::new("signal-piece-quiet");
+    signal_target(tmp.path(), LOGIC_RS, DRIVER_C, true);
+    let c = UNIT_C.replace(
+        "  (void)on_end;\n",
+        "  (void)on_end;\n  if (getenv(\"RUHARNESS_SIGNALS\")) for (;;) unfinished = NULL;\n",
+    );
+    assert_ne!(c, UNIT_C);
+    write(&tmp.path().join("src/sig/unit.c"), &c);
+    let toml = tmp.path().join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    write(&toml, &format!("{text}timeout_secs = 20\n"));
+    harness_core::adopt::testing::adopt(tmp.path());
+    let target = TargetContext::load(tmp.path()).expect("target loads");
+    let (_, unit) = {
+        let other = TempDir::new("signal-piece-quiet-unit");
+        signal_target(other.path(), LOGIC_RS, DRIVER_C, true)
+    };
+    let judged = CAbiDifferential.verify(&target, &unit);
+    let Err(harness_core::Error::NotJudged { words, .. }) = &judged else {
+        panic!("a verdict: {}", describe(&judged.expect("oracle runs")));
+    };
+    assert!(
+        harness_core::did_not_end::says_so(words)
+            && words.contains("The judge said: sanitizers-rust: C-side run failed: timed out"),
+        "{words}"
+    );
+}
+
 /// The C handles signals differently under the memory checker, so what the
 /// Rust does with them is not compared there; a memory fault inside its
 /// handler is red all the same, which no plain run shows.

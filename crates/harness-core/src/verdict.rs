@@ -142,6 +142,13 @@ pub fn says_only_cut_off(detail: &str) -> bool {
     }
 }
 
+/// How the detail of a failed check begins when a run of the C it needed was
+/// cut off: it did not end in time or could not be started, however often it
+/// was made, and nothing else was wrong. Then that check says nothing of the
+/// Rust, nor for certain of the test program ([`Check::cut_off`]).
+pub const C_CUT_OFF_LEAD_IN: &str = "C-side run failed: it was cut off, which a busy machine \
+     does too and which says nothing of the Rust. ";
+
 /// Whether `run`, the words of one run held to one of the C, begin by saying
 /// that either was cut off: against a run of the C that did not end, no other
 /// says anything.
@@ -314,6 +321,25 @@ pub struct Check {
     pub passed: bool,
     /// Human-readable evidence (byte counts, first-diff offset, …).
     pub detail: String,
+}
+
+impl Check {
+    /// The failed check `name` of a run of the C that was cut off, `seen`
+    /// ([`C_CUT_OFF_LEAD_IN`]).
+    pub fn cut_off(name: &str, seen: &str) -> Check {
+        Check {
+            name: name.into(),
+            passed: false,
+            detail: format!("{C_CUT_OFF_LEAD_IN}{seen}"),
+        }
+    }
+
+    /// What was seen of the run when this is a check [`Check::cut_off`].
+    pub fn seen_when_cut_off(&self) -> Option<&str> {
+        self.detail
+            .strip_prefix(C_CUT_OFF_LEAD_IN)
+            .filter(|_| !self.passed)
+    }
 }
 
 /// Digests of everything the oracle consumed, computed from the tree it
@@ -504,16 +530,58 @@ impl Verdict {
         }
     }
 
+    /// Takes the checks [`Check::cut_off`] out of `checks` when another says
+    /// that something is wrong: beside that they say nothing, and a repair is
+    /// asked for in the same words whether or not the machine was busy.
+    pub fn drop_what_says_nothing(checks: &mut Vec<Check>) {
+        let cut_off = |c: &Check| c.seen_when_cut_off().is_some() || says_only_cut_off(&c.detail);
+        if checks.iter().any(|c| !c.passed && !cut_off(c)) {
+            checks.retain(|c| c.seen_when_cut_off().is_none());
+        }
+    }
+
+    /// The failed check that says a run of the C was cut off, when this is no
+    /// verdict at all: there is one, and every other check that failed did
+    /// only because a run was cut off too. `None` as soon as one of them says
+    /// anything else, which stands whatever was cut off beside it, and when
+    /// no run of the C was: a run of the Rust that is cut off is no matter of
+    /// the C's. The one rule by which cut-off runs make a check end as "could
+    /// not be judged".
+    ///
+    /// So a Rust that was cut off beside such a C has no verdict either, and
+    /// no first time is noted of it ([`crate::rust_varied`]), on purpose: when
+    /// the C did not end, nothing was learned about the Rust, so nothing is
+    /// held against it.
+    pub fn only_cut_off(&self) -> Option<&Check> {
+        self.only_cut_off_as(says_only_cut_off)
+    }
+
+    /// [`Verdict::only_cut_off`] where `cut_off` reads the words of a result
+    /// that varies only because runs were cut off: of the test program with
+    /// the C, or of anything else.
+    fn only_cut_off_as(&self, cut_off: impl Fn(&str) -> bool) -> Option<&Check> {
+        let failed = || self.checks.iter().filter(|c| !c.passed);
+        let of_the_c = |c: &&Check| {
+            c.seen_when_cut_off().is_some() || says_test_varies(&c.detail) && cut_off(&c.detail)
+        };
+        let all = failed().all(|c| of_the_c(&c) || cut_off(&c.detail));
+        failed().find(of_the_c).filter(|_| all)
+    }
+
     /// The failed check whose result is not the same on every run, when
     /// there is one: a test program that varies on the C first, since
-    /// nothing said of the Rust counts then.
+    /// nothing said of the Rust counts then. Runs that were cut off are not
+    /// that ([`says_only_cut_off`]).
     pub fn what_varies(&self) -> Option<&Check> {
+        fn of_the_test(detail: &str) -> bool {
+            says_test_varies(detail) && !says_only_cut_off(detail)
+        }
         let failed = |says: fn(&str) -> bool| {
             self.checks
                 .iter()
                 .find(move |c| !c.passed && says(&c.detail))
         };
-        failed(says_test_varies)
+        failed(of_the_test)
             .or_else(|| failed(says_rust_varies_for_certain))
             .or_else(|| failed(says_rust_varies))
     }
@@ -651,6 +719,76 @@ mod varying_tests {
         assert_ne!(
             of(&[a.clone(), b]),
             of(&[a, piece("u-b", DependencyKind::Rust)])
+        );
+    }
+
+    /// Runs of the C that were cut off make a check no verdict only where
+    /// every failed check is of that kind: a fault of the Rust beside one is
+    /// what the verdict says, and what varies in it.
+    #[test]
+    fn a_fault_beside_a_cut_off_run_is_never_lost() {
+        let v = |checks: &[Check]| Verdict::new("u1", VerdictInputs::default(), checks.to_vec());
+        let check = |name: &str, passed: bool, detail: &str| Check {
+            name: name.into(),
+            passed,
+            detail: detail.into(),
+        };
+        let cut = |name: &str| Check::cut_off(name, "timed out after 9s");
+        let passed = check("differential-driver", true, "same");
+        let varies = format!("{RUST_VARIES_LEAD_IN}3 of 20 runs did not match the C");
+        let varies = check("differential-driver", false, &varies);
+        let wrong = check("feature:f/a", false, "exit 0 vs exit 1");
+
+        for no_verdict in [
+            v(&[passed.clone(), cut("sanitizers")]),
+            v(&[cut("whole-program:text.bin"), cut("sanitizers")]),
+        ] {
+            let first = no_verdict.only_cut_off().expect("no verdict");
+            assert_eq!(first.seen_when_cut_off(), Some("timed out after 9s"));
+            assert!(!no_verdict.green && no_verdict.what_varies().is_none());
+        }
+        assert_eq!(v(std::slice::from_ref(&passed)).only_cut_off(), None);
+        for red in [
+            v(&[varies.clone(), cut("sanitizers")]),
+            v(&[cut("sanitizers"), wrong]),
+        ] {
+            assert_eq!(red.only_cut_off(), None);
+        }
+        let both = v(&[varies.clone(), cut("sanitizers")]);
+        assert_eq!(both.what_varies(), Some(&varies));
+        let mut checks = both.checks;
+        Verdict::drop_what_says_nothing(&mut checks);
+        assert_eq!(checks, v(std::slice::from_ref(&varies)).checks);
+        let mut nothing_else = vec![passed.clone(), cut("sanitizers")];
+        Verdict::drop_what_says_nothing(&mut nothing_else);
+        assert_eq!(nothing_else.len(), 2);
+        // The same where an earlier harness left the words of such a run.
+        let earlier = format!(
+            "{TEST_VARIES_LEAD_IN}1 of 20 runs differed from the others. The first difference: \
+             most runs exited 0, one run timed out (timed out after 9s)"
+        );
+        let both = v(&[check("sanitizers", false, &earlier), varies.clone()]);
+        assert_eq!(both.what_varies(), Some(&varies));
+
+        // A run of the Rust that was cut off is not the C's, whoever learns
+        // to read its words; beside one of the C it proves nothing.
+        let rust = format!(
+            "{RUST_VARIES_LEAD_IN}1 of 20 runs did not match the C. One run that did not match: \
+             candidate run failed: timed out after 9s"
+        );
+        let rust = check("differential-driver", false, &rust);
+        let reads_both = |d: &str| says_only_cut_off(d) || d.ends_with("timed out after 9s");
+        assert_eq!(
+            v(std::slice::from_ref(&rust)).only_cut_off_as(reads_both),
+            None
+        );
+        for of_the_c in [cut("sanitizers"), check("sanitizers", false, &earlier)] {
+            let both = v(&[rust.clone(), of_the_c.clone()]);
+            assert_eq!(both.only_cut_off_as(reads_both), Some(&of_the_c));
+        }
+        assert_eq!(
+            v(&[varies, cut("sanitizers")]).only_cut_off_as(reads_both),
+            None
         );
     }
 

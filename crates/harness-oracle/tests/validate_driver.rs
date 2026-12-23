@@ -482,6 +482,67 @@ fn a_test_program_that_never_ends_says_how_far_it_got() {
     );
 }
 
+/// Two runs that printed something else and a third that does not end: the
+/// difference is said, not the time-out, since no busy machine makes it.
+#[test]
+fn a_print_that_differs_is_said_before_a_run_that_does_not_end() {
+    let v = two_prints("dv-differs-then-stops", "axbx");
+    let det = v.checks.last().expect("a check");
+    assert!(
+        det.name == "determinism"
+            && det
+                .detail
+                .starts_with("run 2 printed something else than run 1"),
+        "{}",
+        describe(&v)
+    );
+}
+
+/// The same when the run that does not end is the one that printed
+/// something else: what it had printed by then counts.
+#[test]
+fn a_wrong_line_before_the_time_limit_is_a_test_program_that_varies() {
+    let v = two_prints("dv-other-line-then-stops", "axb");
+    let det = v.checks.last().expect("a check");
+    assert!(
+        det.name == "determinism"
+            && harness_core::verdict::says_test_varies(&det.detail)
+            && !harness_core::verdict::says_only_cut_off(&det.detail)
+            && det.detail.contains("what it had printed differs"),
+        "{}",
+        describe(&v)
+    );
+}
+
+/// The check of a test program that prints two letters, each on a line, as
+/// `told`; one told no more waits for ever.
+fn two_prints(tag: &str, told: &str) -> DriverValidation {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = score_target_with(tmp.path(), "timeout_secs = 20\n");
+    let turns = common::Turns::new(tag);
+    turns.say(told);
+    let c = format!(
+        "#include <fcntl.h>\n#include <unistd.h>\n{}",
+        UNIT_C.replace(
+            "int unit_twice(int x) { return x * 2 + 1; }",
+            &format!(
+                "int unit_twice(int x) {{\n  char got = 0;\n  int turn = open(\"{}\", O_RDONLY);\n  \
+                 if (read(turn, &got, 1) != 1) return -1;\n  return x * 2 + got;\n}}",
+                turns.dir().join("turns").display()
+            )
+        )
+    );
+    write(&tmp.path().join("src/score/unit.c"), &c);
+    let path = tmp.path().join(CANDIDATE);
+    write(
+        &path,
+        "#include <stdio.h>\n#include \"unit.h\"\nint main(void) {\n\
+         printf(\"%d %d\\n\", unit_score(1, 2), unit_twice(3));\n  \
+         printf(\"%d\\n\", unit_twice(4));\n  return 0;\n}\n",
+    );
+    validate_driver(&target, &unit, &path).expect("validation runs")
+}
+
 /// Where `gen-driver` puts a candidate (`CANDIDATE`) and where a promoted
 /// test program lives (`IN_PLACE`), under the target root.
 const CANDIDATE: &str = "migration/units/u-score/driver-attempts/d-000000000000/candidate/driver.c";

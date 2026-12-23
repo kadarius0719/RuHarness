@@ -111,7 +111,10 @@ run's time and usage and names the pieces not moved (`The plan run is done in 16
 move it: … (8 min 46 s, $5.42)`). The run declines by itself anything the chat asks that is not
 a piece's test program or its Rust. It stops, with the way out, for Esc (after the step in
 hand), your own message to the chat, a New chat of yours, three pieces in a row not moved, or
-the chat's sign-in. At your Claude subscription's usage limit it waits instead, when the limit
+the chat's sign-in. After three pieces in a row whose Rust is kept but could not be judged, the
+end line says why for each: the memory checker stops the test program with the C itself, or runs
+with the C itself did not end, and then it names this machine and the setting for the time
+(`timeout_secs`). The next run leaves those pieces out and goes on with the later ones. At your Claude subscription's usage limit it waits instead, when the limit
 resets within five and a half hours: `Paused: your Claude subscription's usage limit is reached
 — the run goes on at 13:00 · Esc ends it`. Nothing is sent meanwhile; a minute after the reset
 the piece in hand is tried again in a new chat (a try the limit left waiting for its answer is
@@ -161,7 +164,8 @@ The screen and the command line use different words for the same things:
   **Re-check the N pieces not yet checked** brings every such piece up to date at
   once; a plan run does it by itself at its end.
 - `⚑ Rust kept, not judged yet`: the piece's test program already does something else
-  with the memory checker on before that Rust is part of it. That is no verdict on
+  with the memory checker on before that Rust is part of it, or a run of it with the
+  C did not end in time. That is no verdict on
   the Rust, and the answer is kept: the card (`i`) says what stands in the way and what
   judges it then. A model is asked only if the judge says no to it
   ([the judge page](judge.md)). A later try that finished takes its place on the row.

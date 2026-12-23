@@ -582,3 +582,66 @@ fn a_release_the_plain_run_does_not_notice_is_caught() {
         san.detail
     );
 }
+
+/// [`verify`] of the correct Rust where `unit_peek` first waits for this
+/// run's turn in the builds `when` names, and the runs are told `turns`: `h`
+/// stands for one a busy machine does not let end.
+fn verify_in_turns(
+    tag: &str,
+    when: &str,
+    turns: &str,
+) -> Result<Verdict, harness_core::error::Error> {
+    let told = common::Turns::new(tag);
+    told.say(turns);
+    let c = UNIT_C.replace(
+        "int unit_peek(const char* p) {",
+        &format!(
+            "#include <fcntl.h>\n#include <unistd.h>\n#if defined(__SANITIZE_ADDRESS__)\n\
+             #define CHECKED 1\n#elif defined(__has_feature)\n#if \
+             __has_feature(address_sanitizer)\n#define CHECKED 1\n#endif\n#endif\n\
+             static void wait_for_the_turn(void) {{\n{when}\n  {}\n#endif\n}}\n\
+             int unit_peek(const char* p) {{\n  wait_for_the_turn();",
+            told.c()
+        ),
+    );
+    let tmp = TempDir::new(tag);
+    let (target, unit) = memory_target(tmp.path(), LIB_RS_WITH_CMEM, FFI_RS, true);
+    write(&tmp.path().join("src/mem/unit.c"), &c);
+    let toml = tmp.path().join("harness.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    write(&toml, &format!("{text}timeout_secs = 20\n"));
+    harness_core::adopt::testing::adopt(tmp.path());
+    let target = TargetContext::load(target.root).expect("target loads");
+    CAbiDifferential.verify(&target, &unit)
+}
+
+/// A run of the C that a busy machine cut off is nothing to hold a Rust to:
+/// with the memory checker it is made again, and the good Rust passes; cut
+/// off again, or in the run without the checker, nothing is said of the Rust.
+#[test]
+fn a_good_rust_is_not_blamed_for_a_run_of_the_c_that_was_cut_off() {
+    let checked = "#ifdef CHECKED";
+    let verdict = verify_in_turns("cmem-busy-once", checked, "xhx").expect("oracle runs");
+    assert!(verdict.green, "{}", describe(&verdict));
+    let by_the_c = "sanitizers-rust: C-side run failed: ";
+    for (tag, when, turns, judge) in [
+        ("cmem-busy-first", checked, "h", "sanitizers: "),
+        ("cmem-busy-twice", checked, "xhh", by_the_c),
+        (
+            "cmem-busy-plain",
+            "#ifndef CHECKED",
+            "h",
+            "differential-driver: C-side run failed: ",
+        ),
+    ] {
+        let said = match verify_in_turns(tag, when, turns) {
+            Err(e @ harness_core::error::Error::NotJudged { .. }) => e.to_string(),
+            other => panic!("a verdict: {other:?}"),
+        };
+        assert!(
+            harness_core::did_not_end::says_so(&said)
+                && said.contains(&format!("The judge said: {judge}timed out after 20s")),
+            "{said}"
+        );
+    }
+}

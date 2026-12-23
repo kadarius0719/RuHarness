@@ -402,10 +402,22 @@ fn export_inner(
         scrubber.scrub_check(check);
     }
     if checks.iter().any(|c| !c.passed) {
+        let failed = checks.iter().filter(|c| !c.passed);
+        let words = match failed.clone().all(|c| c.seen_when_cut_off().is_some()) {
+            true => {
+                "the C program itself did not end in time on the judge's samples, or could not be \
+                 started, so the exported program was not compared with it, and nothing was \
+                 written. A busy machine does that too: run the same command again when it has \
+                 little else to do, or give a run more time (`timeout_secs` under `[oracle]` in \
+                 harness.toml)"
+            }
+            false => {
+                "the exported program does not behave like the C program on the judge's samples, \
+                 so nothing was written"
+            }
+        };
         return Ok(ExportOutcome::Failed(ExportFailed {
-            words: "the exported program does not behave like the C program on the judge's \
-                    samples, so nothing was written"
-                .to_string(),
+            words: words.to_string(),
             checks,
         }));
     }

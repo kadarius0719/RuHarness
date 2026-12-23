@@ -242,6 +242,28 @@ fn a_file_units_test_program_works_with_files_and_is_checked_on_them() {
     );
 }
 
+/// Slow runs that leave other files too: that difference is what is said.
+#[test]
+fn slow_runs_that_leave_other_files_say_which() {
+    let driver = "#include <stdio.h>\n#include \"unit.h\"\n\
+                  static volatile unsigned long long spin;\n\
+                  int main(void) {\n\
+                    int local = 0;\n\
+                    FILE *f = fopen(\"where.txt\", \"wb\");\n\
+                    if (f) { fprintf(f, \"%lu\\n\", (unsigned long)&local); fclose(f); }\n\
+                    for (unsigned long long i = 0; i < 16000000000ULL; i++) spin += i;\n\
+                    printf(\"%d %d\\n\", unit_size(\"where.txt\") > 0, unit_save(\"o\", \"ab\", 2));\n\
+                    return local;\n\
+                  }\n";
+    let (_tmp, v) = validate("drvdir-slow-nondet", true, driver);
+    let det = check(&v, "determinism");
+    assert!(
+        !det.passed && det.detail.contains(" left other files than run 1: "),
+        "{}",
+        describe(&v)
+    );
+}
+
 #[test]
 fn a_test_program_that_leaves_other_files_on_each_run_fails_determinism() {
     // The same lines printed on every run; an address written to a file.

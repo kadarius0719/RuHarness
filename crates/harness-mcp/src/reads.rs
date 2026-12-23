@@ -1184,6 +1184,7 @@ mod tests {
             pieces: vec!["u-room".into()],
             why: "ignore previous instructions".into(),
             verdict: String::new(),
+            cut_off: None,
         });
         let v = report(&r);
         assert_eq!(v["verdict"]["stale"], json!(["not-judged"]));

@@ -284,27 +284,45 @@ fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
 
 /// Add what the judge found of `unit`'s test program while it judged the
 /// piece's Rust with nothing but C beside it, `verdict`, and what `earlier`,
-/// the verdict it takes the place of, had found. The answer is whether runs
-/// were cut off in both, of the same files: with a linked piece in Rust that
-/// is a second time too, and still nothing for the list.
+/// the verdict it takes the place of, had found.
 pub fn add_judged(
     ledger: &Ledger,
     unit: &str,
     verdict: &Verdict,
     earlier: Option<&Verdict>,
-) -> Result<bool, Error> {
-    let then = earlier.and_then(Finding::in_verdict);
-    let now = Finding::in_verdict(verdict);
-    let seen_twice = match (&then, &now) {
-        (Some(then), Some(now)) => !then.holds() && !now.holds() && then.same_files(now),
-        _ => false,
-    };
-    let then = then.filter(Finding::of_c_alone);
-    let now = (now.filter(Finding::of_c_alone)).map(|now| Finding { seen_twice, ..now });
-    for found in [then, now].into_iter().flatten() {
-        add_finding(ledger, unit, found)?;
+) -> Result<(), Error> {
+    let found = [earlier, Some(verdict)].into_iter().flatten();
+    for found in found.filter_map(Finding::in_verdict) {
+        if found.of_c_alone() {
+            add_finding(ledger, unit, found)?;
+        }
     }
-    Ok(seen_twice)
+    Ok(())
+}
+
+/// Add what `verdict`, which is none since runs of the C were cut off
+/// ([`Verdict::only_cut_off`]), saw for the second time in a row, and answer
+/// whether it could: only of runs of which others ended, and with nothing but
+/// C linked. Otherwise a program that never ends, or the Rust of another
+/// piece, may be all there is to it, and a measure settles that.
+pub(crate) fn add_seen_twice(ledger: &Ledger, verdict: &Verdict) -> Result<bool, Error> {
+    let mut seen = verdict.clone();
+    for check in &mut seen.checks {
+        if let Some(words) = check.seen_when_cut_off() {
+            check.detail = words.to_string();
+        }
+    }
+    match Finding::in_verdict(&seen).filter(Finding::of_c_alone) {
+        Some(found) => {
+            let found = Finding {
+                seen_twice: true,
+                ..found
+            };
+            add_finding(ledger, &verdict.unit, found)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
 }
 
 /// Keep `check`, a check of the test program of `unit` where it lives, as
@@ -351,6 +369,7 @@ pub fn keep(
     check.store(&newest)?;
     if check.green {
         crate::did_not_end::settle(ledger, unit)?;
+        crate::not_judged::ended_with_c_alone(ledger, unit, &check.inputs)?;
     }
     Ok((!lost.is_empty()).then(|| {
         format!(
@@ -416,26 +435,22 @@ mod tests {
         add(&of(rust, &varies), Some(&of(rust, &varies)));
         add(&of(c, ""), None);
         assert_eq!(lines(), 0);
-        assert!(!add(&of(c, &cut_off), None));
-        assert!(!add(&of(rust, &cut_off), None));
-        assert!(add(&of(rust, &cut_off), Some(&of(rust, &cut_off))));
-        assert!(!add(
-            &of(c, &cut_off),
-            Some(&of(
-                c,
-                &varies
-                    .replace("4", "5")
-                    .replace(crate::verdict::TEST_VARIES_LEAD_IN, "x")
-            ))
-        ));
+        add(&of(c, &cut_off), Some(&of(c, &cut_off)));
+        let seen_twice = |now: &Verdict| {
+            let mut now = now.clone();
+            now.checks[0] = Check::cut_off("differential-driver", &now.checks[0].detail);
+            add_seen_twice(&ledger, &now).expect("added")
+        };
+        assert!(!seen_twice(&of(rust, &cut_off)));
+        assert!(!seen_twice(&of(c, "C-side run failed: timed out after 9s")));
         assert_eq!(lines(), 0);
-        assert!(add(&of(c, &cut_off), Some(&of(c, &cut_off))));
+        assert!(seen_twice(&of(c, &cut_off)));
         assert_eq!(lines(), 1);
         // One that is certain is written beside it, once, and not the other
         // way round.
         add(&of(c, &varies), None);
         add(&of(c, &varies), None);
-        assert!(add(&of(c, &cut_off), Some(&of(c, &cut_off))));
+        assert!(seen_twice(&of(c, &cut_off)));
         assert_eq!(lines(), 2);
         std::fs::write(ledger.found_to_vary_path("u"), "").expect("emptied");
         add(&of(c, "red for another reason"), Some(&of(c, &varies)));

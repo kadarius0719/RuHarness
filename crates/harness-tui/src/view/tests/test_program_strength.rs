@@ -499,6 +499,7 @@ fn a_measure_that_did_not_end_is_said_and_holds_nothing_up() {
         not_ended: 1,
         secs: 60,
         not_started: 0,
+        compiler: false,
     };
     let before = (
         first.files.units[0].state.clone(),

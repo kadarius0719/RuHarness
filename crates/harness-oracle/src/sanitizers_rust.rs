@@ -256,6 +256,11 @@ fn red_words(
     };
     let c_end = End::of(reference);
     if let Err(e @ RunFailure::TimedOut { .. }) = san {
+        if let Some(differs) = crate::stopped_after_another_line(reference, san) {
+            return Some(format!(
+                "with the memory checker on, linked with the Rust, {differs}; {e}"
+            ));
+        }
         if c_end != End::TimedOut {
             return Some(format!("the run with the memory checker on {e}"));
         }
@@ -735,6 +740,7 @@ SUMMARY: AddressSanitizer: double-free\n";
                 stdout_len: 0,
                 ending: String::new(),
                 by_line: true,
+                printed: Vec::new(),
             })
         };
         let c = check(Some(&clean("hi\n", "")), timed_out());

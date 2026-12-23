@@ -354,8 +354,9 @@ pub enum Stop {
     /// Three pieces in a row were not moved (the last three).
     ThreeInARow([String; 3]),
     /// Three pieces in a row have Rust the judge could say nothing of (the
-    /// last three): kept, and no fault of the set-up.
-    ThreeNotJudged([String; 3]),
+    /// last three), each with whether it was a run of the C that did not end
+    /// ([`harness_core::did_not_end::says_so`]): kept, and no fault of theirs.
+    ThreeNotJudged([(String, bool); 3]),
     /// The person's Esc, after the step in hand.
     Esc,
     /// The person stopped the chat ([Stop], Ctrl-C).
@@ -384,6 +385,66 @@ pub(crate) const SETUP_DOUBT: &str = "something may be wrong with the setup";
 
 /// The way out of three in a row: each piece's card says why.
 pub(crate) const OPEN_THEM: &str = "open them and read why";
+
+/// The last three of `row`, when it has three.
+fn last_three<T: Clone>(row: &[T]) -> Option<[T; 3]> {
+    row.last_chunk().cloned()
+}
+
+/// What [`Stop::ThreeNotJudged`] says, and the way out: the machine is named
+/// for the pieces whose C did not end, the memory checker for the others.
+fn three_not_judged(three: &[(String, bool); 3]) -> (String, String) {
+    let named = |cut_off: bool| {
+        let these: Vec<String> = (three.iter())
+            .filter(|(_, c)| *c == cut_off)
+            .map(|(id, _)| id.clone())
+            .collect();
+        (!these.is_empty()).then(|| harness_core::plan_run::named(&these))
+    };
+    let slow = |theirs: &str| {
+        format!(
+            "runs with the C itself did not end in time or could not be started while {theirs} \
+             was judged, so this machine is too busy or too slow for them, or the time one run \
+             may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
+        )
+    };
+    let checked = |theirs: &str, their: &str| {
+        format!("the memory checker stops {theirs} before {their} Rust is part of them")
+    };
+    let (why, kept, first) = match (named(true), named(false)) {
+        (None, _) => (
+            checked("their test programs", "that"),
+            "It is kept, and nothing is wrong with your set-up",
+            "",
+        ),
+        (Some(_), None) => (
+            slow("it"),
+            "It is kept, and this is no verdict on it",
+            "when the machine has little else to do, or that time is longer, ",
+        ),
+        (Some(cut_off), Some(others)) => (
+            format!(
+                "{}; {}",
+                slow(&format!("the Rust of {cut_off}")),
+                checked(&format!("the test programs of {others}"), "their")
+            ),
+            "It is kept, and this is no verdict on it",
+            "when the machine has little else to do, or that time is longer, ",
+        ),
+    };
+    let ids: Vec<String> = three.iter().map(|(id, _)| id.clone()).collect();
+    (
+        format!(
+            "the judge could say nothing of the Rust of three pieces in a row, {}: {why}. {kept}",
+            harness_core::plan_run::named(&ids)
+        ),
+        format!(
+            "{first}open one and press i: its card says what stands in the way and, once that is \
+             gone, what judges it; {AGAIN}, without them: it goes on with the \
+             later pieces"
+        ),
+    )
+}
 
 impl Stop {
     /// What happened, and the way out.
@@ -415,17 +476,7 @@ impl Stop {
                 ),
                 format!("{OPEN_THEM}; then {AGAIN}"),
             ),
-            Stop::ThreeNotJudged([a, b, c]) => (
-                format!(
-                    "the judge could say nothing of the Rust of three pieces in a row, {a}, {b} \
-                     and {c}: the memory checker stops their test programs before that Rust is \
-                     part of them. It is kept, and nothing is wrong with your set-up"
-                ),
-                format!(
-                    "open one and press i: its card says what stands in the way and, once that is \
-                     gone, what judges it; {AGAIN}"
-                ),
-            ),
+            Stop::ThreeNotJudged(three) => three_not_judged(three),
             Stop::Esc => ("you pressed Esc".into(), again()),
             Stop::ChatStopped => ("you stopped the chat".into(), again()),
             Stop::Cancelled => ("you stopped the running command".into(), again()),
@@ -602,8 +653,9 @@ pub struct PlanRun {
     in_a_row: Vec<String>,
     /// The pieces, one after another, whose Rust the judge could say nothing
     /// of: the set-up made and judged it as far as it goes, so they are not
-    /// among [`Self::in_a_row`].
-    not_judged_in_a_row: Vec<String>,
+    /// among [`Self::in_a_row`]. Each with whether a run of the C did not
+    /// end.
+    not_judged_in_a_row: Vec<(String, bool)>,
     /// The person's Esc: stop after the step in hand.
     pub esc: bool,
     /// The chat's generation the current piece's message went to.
@@ -2201,7 +2253,7 @@ impl App {
             self.plan_run_last_words()
                 .map_or_else(String::new, |w| format!(" — it said: “{}”", quoted(&w)))
         };
-        if self.rust_kept(id) {
+        if self.rust_kept(id).is_some() {
             return KEPT_REASON.into();
         }
         if u.held_up_by().next().is_some() {
@@ -2248,9 +2300,12 @@ impl App {
     }
 
     /// Piece `id`'s Rust is kept, not judged yet
-    /// ([`harness_core::not_judged`]).
-    fn rust_kept(&self, id: &str) -> bool {
-        (self.snapshot.unit(id)).is_some_and(|u| u.waiting.iter().any(|w| w.not_judged.is_some()))
+    /// ([`harness_core::not_judged`]): whether that is because a run of the C
+    /// did not end; `None` when it is not kept.
+    fn rust_kept(&self, id: &str) -> Option<bool> {
+        let waiting = &self.snapshot.unit(id)?.waiting;
+        let why = waiting.iter().find_map(|w| w.not_judged.as_deref())?;
+        Some(harness_core::did_not_end::says_so(why))
     }
 
     /// The current piece is not moved, for `reason`: kept, logged, and the
@@ -2288,18 +2343,14 @@ impl App {
             tail = tail_of(&run.spent, id);
             run.green.retain(|g| g != id);
             run.not_moved.push((id.to_string(), reason.clone()));
-            let (this, other) = match kept {
-                true => (&mut run.not_judged_in_a_row, &mut run.in_a_row),
-                false => (&mut run.in_a_row, &mut run.not_judged_in_a_row),
-            };
-            other.clear();
-            this.push(id.to_string());
-            if let [.., a, b, c] = this.as_slice() {
-                let ids = [a.clone(), b.clone(), c.clone()];
-                three = Some(match kept {
-                    true => Stop::ThreeNotJudged(ids),
-                    false => Stop::ThreeInARow(ids),
-                });
+            if let Some(cut_off) = kept {
+                run.in_a_row.clear();
+                run.not_judged_in_a_row.push((id.to_string(), cut_off));
+                three = last_three(&run.not_judged_in_a_row).map(Stop::ThreeNotJudged);
+            } else {
+                run.not_judged_in_a_row.clear();
+                run.in_a_row.push(id.to_string());
+                three = last_three(&run.in_a_row).map(Stop::ThreeInARow);
             }
         }
         self.runlog.push(

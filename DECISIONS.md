@@ -142,6 +142,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-21, the night — **zstd at 39 of 46: a file too large for one question is cut, and the memory checker turns out to judge a different C** — `harness plan` cuts a C file above 110,000 bytes into parts, with four checks and what they do not show; a clean gate on a version with a real fault, and the rule that came from it (an independent review before the gate); zstd's main compression file in nine parts, four of them in Rust; three Rust answers no judge could accept, why, and the fix designed; permissions and four small gaps built and in review; what is next
 - 2026-12-22 — **Permissions a person gives, one answer on whether a test program counts, and a third answer that took four rounds** — `harness allow` for the environment and for signals, what a yes covers and what independent reviews found after our own tests had passed; a test that passed or failed by luck; the four gaps closed and the hashing piece measured at last (24 of 24); the rule "a note is never a pass" and the working rule from it: a change that adds a state many places read gets its rule and a list of its readers in the first brief; the memory-checker fix built and tried on a copy, not on `main`; what waits for the person
 - 2026-12-22, the morning — **The memory-checker fix is on `main`: a check with no verdict is neither green nor red, and a line that promises "no model" keeps it everywhere** — the C is asked before the Rust is blamed; an answer that was paid for is kept and judged later; the search for the piece behind a failure says only what it saw; `harness run` measures test programs again by itself; five readings by a reviewer and the rule from them; 42 of 46 on a copy, 39 on the real run; known limits; clock pieces to be judged on many runs; what is in review and why its programs must not reach the trial yet; the order of what is left
+- 2026-12-22, the afternoon — **What once varied varies for good, and a run that did not end proves nothing the first time** — a list in the piece's folder of every test program found to vary, only added to; a time-out is first a note, then a result; the free measure before a paid question once the files were mended; when what the judge finds of a test program is recorded, and a decision reversed the same day; in a question of trust every doubt answers "made elsewhere" (not on `main` yet); gates `q41` and `q42`; the copies and the real run (still 39 of 46); known limits; what is in review; the order of what is left
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -8910,3 +8911,120 @@ the clock pieces. The kickoff has the detail.
 
 **Revisit when** the person has answered about the switch: then the three kept answers are judged on the real
 run, and it is known whether what the copy showed holds there.
+
+## 2026-12-22, the afternoon — What once varied varies for good, and a run that did not end proves nothing the first time
+
+Two follow-ups to the memory-checker fix went onto `main`: nine commits (gate `q41`, pushed at 10:55) and
+fourteen (gate `q42`, pushed at 13:55). Both are about one question: when may the tool trust a test
+program? zstd's real run has the new programs and stands where it stood, at 39 of 46.
+
+**What the tool does now.**
+- *A test program that did not pass is measured first, for nothing, once something was mended:* its C, its own
+  text, or a piece it is linked with. Before, a model was asked at once.
+- *What was found to vary is written down.* The piece's folder holds a list, `found-to-vary.jsonl`: the C, the
+  text of the test program and the linked pieces it was found on. It is only ever added to.
+- *What the judge finds of a test program goes on that list too,* when every piece linked with it was C.
+  `harness verify` holds a result that passes to the list, so a lucky run does not turn it green.
+- *A run that did not end in time, or could not be started, is first a note.* The tool keeps every record as it
+  was, says "A busy machine does that too, so it says nothing certain", and names the free measure. The
+  second time on the same files it is a result.
+- *A run that ended and printed something else is a result at once.* No busy machine does that.
+- *A measure that does not pass is a result, and stops no run.* After three in a row, one line names
+  `harness doctor`, and the run goes on.
+- *Lines that promised a replay "at no cost" now say it of a hand-off only.* With a model connected directly
+  every turn is a new call.
+- *`harness run --list` reads the pieces once.* On a zstd copy with 42 pieces behind that took it from 3.26
+  to 1.65 seconds, by the builder's measure.
+
+**Decided: what was once found to vary on a set of files varies on those files for good,** whatever was
+measured in between, and in whatever order the linked pieces are listed. *Why.* A pass after such a finding
+is luck. If only the last finding counts, an edit that is made and then undone gives the old text a clean
+start. The way on is a new test program, or a mended one. The tool compares bytes, so a changed comment
+also counts as other files; the page on test programs says to change what varies.
+
+**Decided: a run that did not end says nothing certain about a test program that is in place.** First it is a
+note, the second time a result. *Why.* A busy machine does it to a good program too. A note is never a pass,
+is never put on the list, and stops no run. A test program that a model has just written gets no such second
+chance: there the model mends it.
+
+**Decided, then reversed the same day: what the judge finds of a test program is recorded.** The main session
+first decided not to, for fear of blaming the test program for the Rust of a neighbouring piece. The
+reviewer showed what that left open. The tool stops and stores nothing, and the same Rust can be accepted
+later on a lucky run. The reviewer also gave the rule that settles it: record it only when no linked piece is
+in Rust, because then the test program ran as it does in its own check.
+
+**Decided, NOT on `main` yet: in a question of trust every doubt answers "made elsewhere", never "made
+here".** *Why.* A wrong "elsewhere" costs one more check. A wrong "here" lets a result count that nobody on this
+computer made. It is part of the work in review, below.
+
+**What the reviews found,** by the main session's account; the order of the commits fits it.
+- The first version remembered only the last text that varied, so an older one could come back clean.
+- The list that mended this then made a busy machine's time-out a finding for good. That version was on
+  `main` after `q41`, and the trial's programs were held back until the note was in.
+- In one narrow case the note made the judging of Rust milder: a run of the C that was cut off could clear a
+  Rust that varies. Mended before the gate.
+- `migrate` still called a run of the C that did not end a fault of the test program. Mended too.
+
+*The lesson:* each repair of a rule about trust opened a new way round it, and it was the next reading, not
+the tests, that saw it.
+
+**The gates.** Both ran the six crates and were clean.
+
+| Gate | On | From, to | Tests passed: core, llm, oracle, cli, tui, mcp | `harness-scan` |
+|---|---|---|---|---|
+| `q41` | `88dd3b59` | 10:24:21, 10:55:25 | 531, 429, 788, 312, 1001, 102 | 157 |
+| `q42` | `066896c7` | 13:20:03, 13:54:35 | 532, 429, 791, 325, 1002, 102 | 157 |
+
+**Shown on fresh COPIES of the zstd run. They do not count for the real one.**
+- An untouched copy reads word for word the same with the final build as with an earlier one.
+- With zstd's switch set, one `harness run`, 201 seconds, measured the test programs of parts 4, 1 and 2
+  again, accepted their three kept answers with no question put, and stopped at part 3's question.
+- `harness verify --behind`, 428 seconds: "41 pieces re-checked on the program as it stands — all green". The
+  copy stood at 42 of 46.
+- The note was shown on a real piece, `u-divsufsort`, given a limit of one second: "1 of 1 run did not end
+  within 1 second". Its check still counted. With the limit put back it was measured in 13 seconds, 17 of
+  24 planted bugs caught, and the note was gone.
+
+**On the real run** the status after the new programs (13:55) has no line that differs from the one of 08:39,
+but for the clock. The switch is not set and the two permissions are not given: the person was asked again
+and has not answered.
+
+**Known limits.**
+- A test program that hangs once in very many runs may never be caught twice in a row, and then it counts.
+  Accepted: the other choice blames good test programs for a busy machine.
+- On `main` the tool knows "it varies" by name only for pieces that run threads. For the others the check does
+  not pass, and nothing goes on the list. The work in review adds them.
+- A compiler that runs out of time during a measure is still a result at once.
+- A line that an earlier version put on a list for one time-out stays in the file, and nobody goes by it.
+- With a model connected directly, "the answer is kept, and the same command judges it again" is not true yet.
+  It is true of a hand-off. The work in review makes it true.
+- An older version of the tool stops at a line of the new kind in the list. So a project never goes back to an
+  older build.
+
+**In review, NOT on `main`: the question work,** thirty commits by now, read six times by the reviewer, by the
+main session's account. Beyond what the last entry says of it:
+- A kept answer is judged first, whatever its question would say today. Shown on two copies: the three kept
+  answers were accepted with no question put, though the questions have new words. The next piece's question
+  did get a new name, and stands beside the old one.
+- Rust once seen to vary is remembered, as a test program is.
+- What decides is read from the records, never from a file's time. A copy made with plain `cp -R` squeezed the
+  times of 317 files into four seconds and lost the order of most of them, and must read the same.
+- A question that a newer one took the place of is shown as replaced.
+
+It still has to be joined with the two landings of today, and read once more. **Before its programs reach the
+trial,** they go into a staging folder, the trial's status is read with them, and the two are compared.
+
+**Also in review,** a last small round on the memory-checker work: Rust is no longer blamed for a run of the C
+that was itself cut off; the words quote a run that says more than a time-out; a C that never ends is
+"could not be judged", and the answer is kept; and three such in a row stop a run, because with a connected
+model each one is paid for.
+
+**Later, in the kickoff's list:** "made elsewhere" by a list of what this computer made (today the tool lists
+what came with a project, so a result changed after the adoption reads as made here); a hand-off run that
+first does all the work that asks no model; a compiler time-out as a note.
+
+**Next, in this order:** the question work and the small round, with gate `q43`; the real zstd run, once the
+person has answered; the clock pieces. The kickoff has the detail.
+
+**Revisit when** a test program is found that hangs now and then: then it is known whether two in a row is the
+right line.

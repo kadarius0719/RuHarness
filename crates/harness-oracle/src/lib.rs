@@ -178,6 +178,7 @@ use exec::{RunFailure, RunOutput, Runner};
 use features::{feature_step, FeatureStepCtx};
 use harness_core::config::flags::Flag;
 use harness_core::config::{Form, TargetContext};
+use harness_core::did_not_end;
 use harness_core::error::Error;
 use harness_core::features::{FeatureSnapshot, Sample};
 use harness_core::hash;
@@ -1064,14 +1065,16 @@ impl OracleStrategy for CAbiDifferential {
     }
 
     /// The checks, each timed by wall clock with its stretches; the times
-    /// stay beside the verdict, never in it.
+    /// stay beside the verdict, never in it. One in which only runs of the C
+    /// were cut off is none ([`did_not_end::no_verdict`]).
     fn verify_timed(
         &self,
         target: &TargetContext,
         unit: &Unit,
         features: &FeatureSnapshot,
     ) -> Result<(Verdict, RunTimes), Error> {
-        self.verify_after(target, unit, features, &[])
+        let judged = self.verify_after(target, unit, features, &[])?;
+        a_verdict(target, judged)
     }
 }
 
@@ -1079,7 +1082,9 @@ impl CAbiDifferential {
     /// [`OracleStrategy::verify_timed`], in a run that judges one piece after
     /// another: `found_earlier` are the pieces whose Rust an
     /// [`Error::NotJudged`] of this run named. When the same is seen here,
-    /// they are tried first, and the search ends at one that does it.
+    /// they are tried first, and the search ends at one that does it. The
+    /// caller asks whether it is a verdict at all
+    /// ([`did_not_end::no_verdict`]): what was seen is there to be kept.
     pub fn verify_after(
         &self,
         target: &TargetContext,
@@ -1201,6 +1206,7 @@ impl CAbiDifferential {
         // The single place check details are scrubbed: every verdict this
         // method returns is built here, so no machine path reaches the ledger.
         let finish = |inputs: VerdictInputs, mut checks: Vec<Check>| -> Verdict {
+            Verdict::drop_what_says_nothing(&mut checks);
             for check in &mut checks {
                 scrubber.scrub_check(check);
             }
@@ -1507,15 +1513,15 @@ impl CAbiDifferential {
         let mut c_runs = repeats.runs(1, &run_c)?;
         // A test program that varies on the C itself can judge no Rust.
         if let Some(words) = repeat::test_varies(&c_runs, false) {
-            checks.push(Check {
-                name: "differential-driver".into(),
-                passed: false,
-                detail: words,
-            });
+            checks.push(on_the_c("differential-driver", words));
             return Ok(finish(inputs, checks));
         }
         let steady_runs = c_runs.len();
         let c_run = c_runs.remove(0);
+        if let Some(words) = repeat::c_cut_off(&c_run) {
+            checks.push(Check::cut_off("differential-driver", &words));
+            return Ok(finish(inputs, checks));
+        }
         watch.part("run the Rust side");
         let drv_rs = build.join("drv_rs");
         let mut rs_runs =
@@ -1533,7 +1539,7 @@ impl CAbiDifferential {
             .map(|rs| driver_check("differential-driver", &c_run, rs))
             .collect();
         let passed: Vec<bool> = held.iter().map(|c| c.passed).collect();
-        let (judged, shown) = match repeat::together(&rs_runs, &passed) {
+        let (judged, shown) = match repeat::together(Some(&c_run), &rs_runs, &passed) {
             repeat::Together::Passed => {
                 let mut check = held[0].clone();
                 if threaded {
@@ -1546,13 +1552,9 @@ impl CAbiDifferential {
                 // Before the Rust is blamed: does the C hold up over more
                 // runs still?
                 watch.part("run the C side again");
-                let sure = repeat::failed_for_certain(&rs_runs, &passed);
+                let sure = repeat::failed_for_certain(Some(&c_run), &rs_runs, &passed);
                 if let Some(words) = repeats.c_varies_after_all(&c_run, false, sure, &run_c)? {
-                    checks.push(Check {
-                        name: "differential-driver".into(),
-                        passed: false,
-                        detail: words,
-                    });
+                    checks.push(on_the_c("differential-driver", words));
                     return Ok(finish(inputs, checks));
                 }
                 let check = Check {
@@ -1603,7 +1605,8 @@ impl CAbiDifferential {
         let san_bin = build.join("drv_c_san");
         watch.check("sanitizers");
         watch.part("build");
-        // Whether the C-linked build gave one result there on every run.
+        // Whether the C-linked build gave one result there on every run, and
+        // was not cut off.
         let mut c_san_steady = true;
         // How it ended there; nothing when it did not build.
         let mut c_san_end = sanitizers_rust::End::Failed;
@@ -1614,9 +1617,14 @@ impl CAbiDifferential {
                 let (check, run, _) = sanitizer_check(&runner, &confined, &san_bin, &repeats)?;
                 c_san_end = sanitizers_rust::End::of(&run);
                 c_san_fault = other_pieces::memory_fault(&run);
-                let steady = !harness_core::verdict::says_test_varies(&check.detail);
-                checks.push(check);
-                c_san_steady = steady;
+                let varies = harness_core::verdict::says_test_varies(&check.detail);
+                let cut_off = repeat::c_cut_off(&run).is_some();
+                c_san_steady = !varies && !cut_off;
+                checks.push(match (check.passed, varies) {
+                    (false, true) => on_the_c("sanitizers", check.detail),
+                    (false, false) if cut_off => Check::cut_off("sanitizers", &check.detail),
+                    _ => check,
+                });
                 true
             }
             Err(e) => {
@@ -1637,27 +1645,33 @@ impl CAbiDifferential {
         // Rust side with step 7's flags, run as step 5 runs it, and held to
         // step 7's C-linked build run the same way (the C can print
         // differently under the sanitizers: `sanitizers_rust`'s docs).
-        // Skipped when that build does not give one result on every run:
-        // there is nothing to hold the Rust to, and the check above is red.
-        if let Some(plain) = san_plain.as_ref().filter(|_| c_san_steady) {
+        // Skipped when that build does not give one result on every run, or
+        // did not end: there is nothing to hold the Rust to, and the check
+        // above did not pass.
+        let san_plain = san_plain.filter(|_| c_san_steady);
+        let mut env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
+            .iter()
+            .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
+            .collect();
+        let run_with = |env: &[(&str, &std::ffi::OsStr)], bin: &Path| {
+            let extras = confine::Extras { env, collect: None };
+            Ok(confined.run_driver_with(bin, &[], &extras)?.0)
+        };
+        let mut reference = None;
+        if san_plain.is_some() && c_san_built {
+            watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
+            watch.part("run the C side");
+            reference = Some(repeat::to_hold_to(&|| run_with(&env, &san_bin))?);
+        }
+        if let Some(words) = reference.as_ref().and_then(repeat::c_cut_off) {
+            let name = harness_core::verdict::SANITIZERS_RUST_CHECK;
+            checks.push(Check::cut_off(name, &words));
+        } else if let Some(plain) = &san_plain {
             let san_rs_bin = build.join("drv_rs_san");
             watch.check(harness_core::verdict::SANITIZERS_RUST_CHECK);
             watch.part("build");
             match cc(&san_rs_bin, &drv_rs_inputs, &san_flags) {
                 Ok(()) => {
-                    let mut env: Vec<(&str, &std::ffi::OsStr)> = sanitizers_rust::ENV
-                        .iter()
-                        .map(|(k, v)| (*k, std::ffi::OsStr::new(*v)))
-                        .collect();
-                    let run_with = |env: &[(&str, &std::ffi::OsStr)], bin: &Path| {
-                        let extras = confine::Extras { env, collect: None };
-                        Ok(confined.run_driver_with(bin, &[], &extras)?.0)
-                    };
-                    let mut reference = None;
-                    if c_san_built {
-                        watch.part("run the C side");
-                        reference = Some(run_with(&env, &san_bin)?);
-                    }
                     watch.part("run the Rust side");
                     // One run without threads: the plain runs above already
                     // showed whether its result can vary.
@@ -1672,27 +1686,37 @@ impl CAbiDifferential {
                     // the checker: what is left is then compared with the
                     // stand-in silent on both sides. Only a pass is taken
                     // from that; when those differ too, the difference is
-                    // another one, and the runs above say it.
+                    // another one, and the runs above say it. When the C is
+                    // cut off there, whose the difference is stays open.
+                    let mut quiet_cut_off = None;
                     if prep.base.signals
                         && sanitizers_rust::ask_again_silent(plain, reference.as_ref(), &runs)
                     {
                         let (name, value) = signals::OFF;
                         let mut off = env.clone();
                         off.push((name, std::ffi::OsStr::new(value)));
-                        let quiet = Some(run_with(&off, &san_bin)?);
-                        let again = repeats.runs(1, &|| run_with(&off, &san_rs_bin))?;
-                        let silent = judge(&quiet, &again);
-                        if silent.iter().all(|check| check.passed) {
-                            held = silent
-                                .into_iter()
-                                .map(sanitizers_rust::not_compared)
-                                .collect();
-                            (reference, runs, env) = (quiet, again, off);
+                        let quiet = repeat::to_hold_to(&|| run_with(&off, &san_bin))?;
+                        quiet_cut_off = repeat::c_cut_off(&quiet);
+                        if quiet_cut_off.is_none() {
+                            let quiet = Some(quiet);
+                            let again = repeats.runs(1, &|| run_with(&off, &san_rs_bin))?;
+                            let silent = judge(&quiet, &again);
+                            if quiet.as_ref().is_some_and(|c| repeat::all_held(c, &silent)) {
+                                held = silent
+                                    .into_iter()
+                                    .map(sanitizers_rust::not_compared)
+                                    .collect();
+                                (reference, runs, env) = (quiet, again, off);
+                            }
                         }
                     }
                     let run_san = |bin: &Path| run_with(&env, bin);
                     let passed: Vec<bool> = held.iter().map(|c| c.passed).collect();
-                    checks.push(match repeat::together(&runs, &passed) {
+                    let name = harness_core::verdict::SANITIZERS_RUST_CHECK;
+                    checks.push(match repeat::together(reference.as_ref(), &runs, &passed) {
+                        _ if quiet_cut_off.is_some() => {
+                            Check::cut_off(name, &quiet_cut_off.unwrap_or_default())
+                        }
                         repeat::Together::Passed => Check {
                             detail: held[0].detail.clone() + &repeat::passed_tail(runs.len()),
                             ..held[0].clone()
@@ -1704,7 +1728,8 @@ impl CAbiDifferential {
                             let words = &held[example].detail;
                             let fault = (harness_core::verdict::SANITIZERS_RUST_FAULTS.iter())
                                 .any(|f| words.starts_with(f));
-                            let sure = repeat::failed_for_certain(&runs, &passed);
+                            let sure =
+                                repeat::failed_for_certain(reference.as_ref(), &runs, &passed);
                             let on_c = match &reference {
                                 Some(c) if !fault => {
                                     repeats
@@ -1712,12 +1737,19 @@ impl CAbiDifferential {
                                 }
                                 _ => None,
                             };
-                            Check {
-                                name: harness_core::verdict::SANITIZERS_RUST_CHECK.into(),
-                                passed: false,
-                                detail: on_c.unwrap_or_else(|| {
-                                    repeat::rust_varies(threaded, failed, runs.len(), 1, words)
-                                }),
+                            match on_c {
+                                Some(on_c) => on_the_c(name, on_c),
+                                None => Check {
+                                    name: name.into(),
+                                    passed: false,
+                                    detail: repeat::rust_varies(
+                                        threaded,
+                                        failed,
+                                        runs.len(),
+                                        1,
+                                        words,
+                                    ),
+                                },
                             }
                         }
                     });
@@ -1732,13 +1764,15 @@ impl CAbiDifferential {
 
         // 7c. Before the Rust is blamed for either: does the C alone fail
         // or print otherwise with the checker? Then this is no verdict of
-        // this Rust. Only when nothing else already says it is wrong.
+        // this Rust. Only when nothing else already says it is wrong, and
+        // when something other than a run that was cut off says so here.
         let only_checked = |c: &Check| {
             c.passed
                 || c.name == "sanitizers"
                 || c.name == harness_core::verdict::SANITIZERS_RUST_CHECK
         };
-        if checks.iter().any(|c| !c.passed) && checks.iter().all(only_checked) {
+        let says_something = |c: &Check| !c.passed && c.seen_when_cut_off().is_none();
+        if checks.iter().any(says_something) && checks.iter().all(only_checked) {
             watch.check("sanitizers");
             watch.part("ask the C before blaming the Rust");
             let plain_end = sanitizers_rust::End::of(&c_run);
@@ -2030,7 +2064,9 @@ impl CAbiDifferential {
 /// One `whole-program:<sample>` check per deterministic sample (written
 /// into `build`): `built.c` against `mixed`, both run with `args` and the
 /// sample's path, each run reading exactly its sample. A C program whose
-/// bytes changed fails this check and every one after it.
+/// bytes changed fails this check and every one after it. A run of the C
+/// program that is cut off is made once more; when that one is too, the
+/// check says so and nothing of the Rust ([`Check::cut_off`]).
 pub(crate) fn sample_checks(
     build: &Path,
     confined: &Confinement<'_>,
@@ -2060,10 +2096,17 @@ pub(crate) fn sample_checks(
             });
             continue;
         }
-        match (
-            confined.run(&built.c, &argv, inputs)?,
-            confined.run(mixed, &argv, inputs)?,
-        ) {
+        let run_c = || confined.run(&built.c, &argv, inputs);
+        let mut c_run = run_c()?;
+        if c_run.as_ref().is_err_and(repeat::a_cut_off) {
+            c_run = run_c()?;
+        }
+        if let Some(e) = c_run.as_ref().err().filter(|e| repeat::a_cut_off(e)) {
+            let seen = format!("{}{e}", repeat::C_SIDE_FAILED);
+            checks.push(Check::cut_off(&check_name, &seen));
+            continue;
+        }
+        match (c_run, confined.run(mixed, &argv, inputs)?) {
             (Ok(gz_c), Ok(gz_mixed)) => {
                 checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
             }
@@ -2396,13 +2439,59 @@ pub(crate) fn sanitizer_check(
     Ok((check, run, not_ended))
 }
 
+/// The failed check `name` of a test program that did not give one result on
+/// every run with the C, in the `words` of [`repeat::test_varies`]: what they
+/// say of it, or, when runs were only cut off, that nothing is said.
+fn on_the_c(name: &str, words: String) -> Check {
+    if harness_core::verdict::says_only_cut_off(&words) {
+        return Check::cut_off(name, &words);
+    }
+    Check {
+        name: name.into(),
+        passed: false,
+        detail: words,
+    }
+}
+
+/// `judged`, unless it is no verdict, since every check that failed did only
+/// because a run of the C was cut off ([`did_not_end::no_verdict`]).
+pub(crate) fn a_verdict(
+    target: &TargetContext,
+    judged: (Verdict, RunTimes),
+) -> Result<(Verdict, RunTimes), Error> {
+    match did_not_end::no_verdict(target.tool.as_deref(), &judged.0) {
+        Some(none) => Err(none),
+        None => Ok(judged),
+    }
+}
+
 /// The check of one run of the test program linked with the Rust against
 /// one linked with the C.
 fn driver_check(name: &str, c: &repeat::Run, rs: &repeat::Run) -> Check {
     match (c, rs) {
         (Ok(c), Ok(rs)) => driver_diff_check(name, c, rs),
+        (Ok(_), Err(e)) if stopped_after_another_line(c, rs).is_some() => Check {
+            name: name.into(),
+            passed: false,
+            detail: format!(
+                "candidate run failed: {}; {e}",
+                stopped_after_another_line(c, rs).unwrap_or_default()
+            ),
+        },
         (c, rs) => run_failure_check(name, c.as_ref().err(), rs.as_ref().err()),
     }
+}
+
+/// The words of a run linked with the Rust that was stopped at the time limit
+/// after it had printed something else than the C
+/// ([`repeat::printed_otherwise`]).
+pub(crate) fn stopped_after_another_line(c: &repeat::Run, rs: &repeat::Run) -> Option<String> {
+    let sides = diff_lines::Sides {
+        a: "the C side",
+        b: "the Rust side",
+    };
+    repeat::printed_otherwise(c, rs, sides)
+        .map(|differs| format!("before it was stopped it had printed something else, {differs}"))
 }
 
 /// A failed check for a run where at least one side did not exit cleanly
@@ -2417,7 +2506,7 @@ fn run_failure_check(
 ) -> Check {
     let mut parts: Vec<String> = Vec::new();
     if let Some(e) = c_side {
-        parts.push(format!("C-side run failed: {e}"));
+        parts.push(format!("{}{e}", repeat::C_SIDE_FAILED));
     }
     if let Some(e) = candidate {
         parts.push(format!("candidate run failed: {e}"));
@@ -3734,6 +3823,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_line_before_the_time_limit_is_said_of_the_rust() {
+        let c: repeat::Run = Ok(confine::DriverRun {
+            out: RunOutput {
+                stdout: b"a\nb\n".to_vec(),
+                stderr: Vec::new(),
+            },
+            left: left::Left::empty(),
+        });
+        let said = |lines: &str| {
+            let rs = Err(RunFailure::TimedOut {
+                secs: 3,
+                stdout_len: lines.len(),
+                ending: String::new(),
+                by_line: true,
+                printed: lines.as_bytes().to_vec(),
+            });
+            driver_check("differential-driver", &c, &rs).detail
+        };
+        assert!(said("a\n").starts_with("candidate run failed: timed out after 3s"));
+        assert!(
+            said("x\n").starts_with(
+                "candidate run failed: before it was stopped it had printed something else, at \
+                 line 1: the C side printed \"a\", the Rust side \"x\"; timed out after 3s"
+            ),
+            "{}",
+            said("x\n")
+        );
+    }
+
+    #[test]
     fn timeouts_of_built_binaries_become_failed_checks() {
         let check = run_failure_check(
             "differential-driver",
@@ -3743,6 +3862,7 @@ mod tests {
                 stdout_len: 80_412,
                 ending: "\"nest n=64 obj=1 len=385 ok=1\"".into(),
                 by_line: true,
+                printed: Vec::new(),
             }),
         );
         assert!(!check.passed);
@@ -3762,6 +3882,7 @@ mod tests {
                 stdout_len: 0,
                 ending: String::new(),
                 by_line: true,
+                printed: Vec::new(),
             }),
         );
         assert_eq!(

@@ -92,6 +92,7 @@ fn a_recheck_with_no_verdict_is_no_pass() {
         pieces: vec![],
         why: "seen".into(),
         verdict: String::new(),
+        cut_off: None,
     });
     let i = (app.snapshot.units.iter())
         .position(|u| u.unit.id == green)
@@ -115,6 +116,7 @@ fn a_recheck_with_no_verdict_is_no_pass() {
         pieces: vec![],
         why: "seen".into(),
         verdict: String::new(),
+        cut_off: None,
     };
     // The very note an earlier check left: this one said nothing at all.
     assert_eq!(
