@@ -329,9 +329,17 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
                 "No scenario could be compared. ".to_string()
             }
         }));
+        // Files were run too: then the samples are not all there was.
+        let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
+            || reach.start.real_inputs.is_some();
         text.push_str(&format!(
-            "Only the judge's three samples were run, by the C program and by this one, with the \
-             same result:\n\n{samples}\n"
+            "{} the judge's three samples were run, by the C program and by this one, with the \
+             same result:\n\n{samples}\n",
+            if ran_files {
+                "Beside the runs on real inputs told of below, only"
+            } else {
+                "Only"
+            }
         ));
     } else {
         text.push_str(&format!(
@@ -1018,6 +1026,12 @@ mod tests {
              A way of calling",
         );
         r.scenarios.compared.clear();
+        says(
+            &r,
+            "No scenario could be compared. Beside the runs on real inputs told of below, only \
+             the judge's three samples were run, by",
+        );
+        r.real_inputs = RealInputs::NotRun;
         says(
             &r,
             "No scenario could be compared. Only the judge's three samples",
