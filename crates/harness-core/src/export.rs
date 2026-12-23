@@ -1250,7 +1250,7 @@ A way of calling the program that is neither listed here nor among the forms bel
 \n\
 **How much of the C the scenarios run.** Together they ran 2 of the 3 functions in the program's C that the tool could watch. Functions that this build leaves out may be among them: the record does not tell. 1 could not be watched, so whether a scenario runs it is not known.\n\
 \n\
-1 piece has no function that any scenario runs. As far as the records tell, only its own test program checked it (whether one of the judge's three samples or a run on a real input reaches one is not recorded): `pieces/caller_rs`.\n\
+1 piece has no function in its own files that any scenario runs. As far as the records tell, only its own test program checked it (whether one of the judge's three samples or a run on a real input reaches one is not recorded): `pieces/caller_rs`.\n\
 \n\
 **The program's start.** It has no test program of its own: only runs of the whole program checked it.\n\
 \n\

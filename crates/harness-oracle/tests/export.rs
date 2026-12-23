@@ -643,7 +643,7 @@ changed since.
 
 **How much of the C the scenarios run.** Together they ran 3 of the 3 functions in the program's \
 C that the tool could watch. Functions that this build leaves out may be among them: the record \
-does not tell. Every piece that has functions of its own had at least one of them run.
+does not tell. Every piece that has functions in its own files had at least one of them run.
 
 **The program's start.** It has no test program of its own: only runs of the whole program \
 checked it. When it was last checked, the whole program was run on real inputs too, the judge's \

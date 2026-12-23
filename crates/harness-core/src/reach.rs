@@ -110,7 +110,7 @@ pub enum Functions {
         /// Those of which no function was seen to run and some could not be
         /// watched; empty while `incomplete` is not 0.
         not_known: Vec<String>,
-        /// Those that hold no function of their own the tool could watch
+        /// Those with no function in their own files that the tool could watch
         /// (tables of data): in none of the lists above. Empty while
         /// `incomplete` is not 0.
         no_function: Vec<String>,
@@ -740,29 +740,43 @@ fn functions(reach: &Reach) -> Option<String> {
             _ => "their own test programs checked them",
         };
         text.push_str(&format!(
-            "\n\n{} no function that any scenario runs. As far as the records tell, \
+            "\n\n{} own files that any scenario runs. As far as the records tell, \
              only {only}{also}: {}.",
-            count(never_run.len() as u64, "piece has", "pieces have"),
+            count(
+                never_run.len() as u64,
+                "piece has no function in its",
+                "pieces have no function in their"
+            ),
             folders(never_run)
         ));
     }
     if !not_known.is_empty() {
         text.push_str(&format!(
-            "\n\nOf {} no function was seen to run, and some could not be watched, so whether a \
+            "\n\nOf {} own files was seen to run, and some could not be watched, so whether a \
              scenario runs one is not known: {}.",
-            count(not_known.len() as u64, "piece", "pieces"),
+            count(
+                not_known.len() as u64,
+                "piece no function in its",
+                "pieces no function in their"
+            ),
             folders(not_known)
         ));
     }
     // Every piece but the start has a line there.
     let with_functions = reach.test_programs.len() > no_function.len();
     if never_run.is_empty() && not_known.is_empty() && with_functions {
-        text.push_str(" Every piece that has functions of its own had at least one of them run.");
+        text.push_str(
+            " Every piece that has functions in its own files had at least one of them run.",
+        );
     }
     if !no_function.is_empty() {
         text.push_str(&format!(
-            "\n\n{} no function the tool could watch: {}.",
-            count(no_function.len() as u64, "piece holds", "pieces hold"),
+            "\n\n{} own files that the tool could watch: {}.",
+            count(
+                no_function.len() as u64,
+                "piece has no function in its",
+                "pieces have no function in their"
+            ),
             folders(no_function)
         ));
     }
@@ -1631,8 +1645,8 @@ mod tests {
         let mut r = reach();
         says(
             &r,
-            "1 piece has no function that any scenario runs. As far as the records tell, only its \
-             own test program checked it (whether one of the judge's three samples or a run on a \
+            "1 piece has no function in its own files that any scenario runs. As far as the records \
+             tell, only its own test program checked it (whether one of the judge's three samples or a run on a \
              real input reaches one is not recorded): `pieces/caller_rs`.\n\n",
         );
         r.real_inputs = RealInputs::NotRun;
@@ -1677,7 +1691,7 @@ mod tests {
         says(
             &r,
             "4 could not be watched, so whether a scenario runs them is not known.\n\nOf \
-             1 piece no function was seen to run, and some could not be watched, so whether a \
+             1 piece no function in its own files was seen to run, and some could not be watched, so whether a \
              scenario runs one is not known: `pieces/caller_rs`.\n\n",
         );
         r.functions = Functions::Recorded {
@@ -1691,7 +1705,7 @@ mod tests {
         };
         says(
             &r,
-            " Every piece that has functions of its own had at least one of them run.\n\n",
+            " Every piece that has functions in its own files had at least one of them run.\n\n",
         );
         // A piece of tables alone is not among those of which one was run.
         let mut none = |no_function: Vec<String>| {
@@ -1709,15 +1723,15 @@ mod tests {
         let text = none(vec!["pieces/callee_rs".into()]);
         assert!(
             text.contains(
-                " Every piece that has functions of its own had at least one of them run.\n\n\
-                 1 piece holds no function the tool could watch: `pieces/callee_rs`.\n\n"
+                " Every piece that has functions in its own files had at least one of them run.\n\n\
+                 1 piece has no function in its own files that the tool could watch: `pieces/callee_rs`.\n\n"
             ),
             "{text}"
         );
         let text = none(vec!["pieces/caller_rs".into(), "pieces/callee_rs".into()]);
         assert!(
             text.contains(
-                "the record does not tell.\n\n2 pieces hold no function the tool could watch: \
+                "the record does not tell.\n\n2 pieces have no function in their own files that the tool could watch: \
                  `pieces/caller_rs`, `pieces/callee_rs`.\n\n"
             ),
             "{text}"
@@ -2328,14 +2342,14 @@ this check ran; the C or the scenarios may have changed since.
 C that the tool could watch. Functions that this build leaves out may be among them: the record \
 does not tell. 2 could not be watched, so whether a scenario runs them is not known.
 
-1 piece has no function that any scenario runs. As far as the records tell, only its own test \
-program checked it (whether one of the judge's three samples or a run on a real input reaches one \
+1 piece has no function in its own files that any scenario runs. As far as the records tell, only \
+its own test program checked it (whether one of the judge's three samples or a run on a real input reaches one \
 is not recorded): `pieces/a`.
 
-Of 1 piece no function was seen to run, and some could not be watched, so whether a scenario runs \
+Of 1 piece no function in its own files was seen to run, and some could not be watched, so whether a scenario runs \
 one is not known: `pieces/b`.
 
-1 piece holds no function the tool could watch: `pieces/tables`.
+1 piece has no function in its own files that the tool could watch: `pieces/tables`.
 
 **The program's start.** It has no test program of its own: only runs of the whole program \
 checked it. When it was last checked, the whole program was run on real inputs too, the judge's \
