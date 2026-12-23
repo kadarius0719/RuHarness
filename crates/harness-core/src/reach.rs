@@ -105,6 +105,10 @@ pub enum Functions {
         /// Those of which no function was seen to run and some could not be
         /// watched; empty while `incomplete` is not 0.
         not_known: Vec<String>,
+        /// Those that hold no function of their own the tool could watch
+        /// (tables of data): in none of the lists above. Empty while
+        /// `incomplete` is not 0.
+        no_function: Vec<String>,
     },
 }
 
@@ -536,22 +540,32 @@ fn by_form(name: &str, report: &Report) -> Option<String> {
 /// How much of the C the scenarios ran.
 fn functions(reach: &Reach) -> Option<String> {
     const TITLE: &str = "**How much of the C the scenarios run.**";
-    let (ran, watched, unwatched, incomplete, never_run, not_known) = match &reach.functions {
-        Functions::NotRecorded(why) => {
-            return Some(format!(
-                "{TITLE} Not recorded: {}.",
-                crate::text::safe_line(why)
-            ))
-        }
-        Functions::Recorded {
-            ran,
-            watched,
-            unwatched,
-            incomplete,
-            never_run,
-            not_known,
-        } => (ran, watched, unwatched, incomplete, never_run, not_known),
-    };
+    let (ran, watched, unwatched, incomplete, never_run, not_known, no_function) =
+        match &reach.functions {
+            Functions::NotRecorded(why) => {
+                return Some(format!(
+                    "{TITLE} Not recorded: {}.",
+                    crate::text::safe_line(why)
+                ))
+            }
+            Functions::Recorded {
+                ran,
+                watched,
+                unwatched,
+                incomplete,
+                never_run,
+                not_known,
+                no_function,
+            } => (
+                ran,
+                watched,
+                unwatched,
+                incomplete,
+                never_run,
+                not_known,
+                no_function,
+            ),
+        };
     let mut text = format!(
         "{TITLE} Together they ran {} of the {} in the program's C that the tool could watch. \
          Functions that this build leaves out may be among them: the record does not \
@@ -599,8 +613,17 @@ fn functions(reach: &Reach) -> Option<String> {
             folders(not_known)
         ));
     }
-    if never_run.is_empty() && not_known.is_empty() {
-        text.push_str(" Every piece had at least one of its functions run.");
+    // Every piece but the start has a line there.
+    let with_functions = reach.test_programs.len() > no_function.len();
+    if never_run.is_empty() && not_known.is_empty() && with_functions {
+        text.push_str(" Every piece that has functions of its own had at least one of them run.");
+    }
+    if !no_function.is_empty() {
+        text.push_str(&format!(
+            "\n\n{} no function the tool could watch: {}.",
+            count(no_function.len() as u64, "piece holds", "pieces hold"),
+            folders(no_function)
+        ));
     }
     Some(text)
 }
@@ -995,6 +1018,7 @@ pub(crate) mod fixture {
                 incomplete: 0,
                 never_run: vec!["pieces/caller_rs".into()],
                 not_known: Vec::new(),
+                no_function: Vec::new(),
             },
             test_programs: vec![
                 (
@@ -1237,6 +1261,7 @@ mod tests {
             incomplete: 1,
             never_run: Vec::new(),
             not_known: Vec::new(),
+            no_function: Vec::new(),
         };
         let text = section("two", &r);
         assert!(
@@ -1254,6 +1279,7 @@ mod tests {
             incomplete: 0,
             never_run: Vec::new(),
             not_known: vec!["pieces/caller_rs".into()],
+            no_function: Vec::new(),
         };
         says(
             &r,
@@ -1268,10 +1294,40 @@ mod tests {
             incomplete: 0,
             never_run: Vec::new(),
             not_known: Vec::new(),
+            no_function: Vec::new(),
         };
         says(
             &r,
-            " Every piece had at least one of its functions run.\n\n",
+            " Every piece that has functions of its own had at least one of them run.\n\n",
+        );
+        // A piece of tables alone is not among those of which one was run.
+        let mut none = |no_function: Vec<String>| {
+            r.functions = Functions::Recorded {
+                ran: 3,
+                watched: 3,
+                unwatched: 0,
+                incomplete: 0,
+                never_run: Vec::new(),
+                not_known: Vec::new(),
+                no_function,
+            };
+            section("two", &r)
+        };
+        let text = none(vec!["pieces/callee_rs".into()]);
+        assert!(
+            text.contains(
+                " Every piece that has functions of its own had at least one of them run.\n\n\
+                 1 piece holds no function the tool could watch: `pieces/callee_rs`.\n\n"
+            ),
+            "{text}"
+        );
+        let text = none(vec!["pieces/caller_rs".into(), "pieces/callee_rs".into()]);
+        assert!(
+            text.contains(
+                "the record does not tell.\n\n2 pieces hold no function the tool could watch: \
+                 `pieces/caller_rs`, `pieces/callee_rs`.\n\n"
+            ),
+            "{text}"
         );
     }
 

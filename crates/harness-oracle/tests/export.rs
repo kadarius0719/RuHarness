@@ -631,7 +631,7 @@ both sides. 5 files were left out by the check's limit on files.
 
 **How much of the C the scenarios run.** Together they ran 3 of the 3 functions in the program's \
 C that the tool could watch. Functions that this build leaves out may be among them: the record \
-does not tell. Every piece had at least one of its functions run.
+does not tell. Every piece that has functions of its own had at least one of them run.
 
 **The program's start.** It has no test program of its own: only runs of the whole program \
 checked it. When it was last checked, the whole program was run on real inputs too: 9 runs (9 \

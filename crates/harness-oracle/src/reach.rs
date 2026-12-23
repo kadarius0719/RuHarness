@@ -222,17 +222,20 @@ fn functions(from: &From<'_>, snapshot: &FeatureSnapshot) -> Functions {
         })
     };
     let incomplete = list.scenarios.iter().filter(|s| !whole(s)).count();
-    let (mut never_run, mut not_known) = (Vec::new(), Vec::new());
+    let (mut never_run, mut not_known, mut no_function) = (Vec::new(), Vec::new(), Vec::new());
     if incomplete == 0 {
         for (unit, folder) in &from.pieces {
             let own = || all.iter().filter(|p| unit.files.contains(&p.0));
-            if own().next().is_none() || own().any(|p| ran.contains(p)) {
+            let list = if own().next().is_none() {
+                &mut no_function
+            } else if own().any(|p| ran.contains(p)) {
                 continue;
-            }
-            match own().any(|p| unwatched.contains(p)) {
-                true => not_known.push(folder.clone()),
-                false => never_run.push(folder.clone()),
-            }
+            } else if own().any(|p| unwatched.contains(p)) {
+                &mut not_known
+            } else {
+                &mut never_run
+            };
+            list.push(folder.clone());
         }
     }
     Functions::Recorded {
@@ -242,6 +245,7 @@ fn functions(from: &From<'_>, snapshot: &FeatureSnapshot) -> Functions {
         incomplete,
         never_run,
         not_known,
+        no_function,
     }
 }
 
@@ -471,6 +475,122 @@ mod tests {
             }),
         );
         assert_eq!(strength(&ledger, &unit), Strength::NothingToPlant);
+    }
+
+    /// A program of three files: `main` calls `add`, and `table.c` holds data
+    /// alone. Its scenario ran both functions, and the map says so.
+    #[test]
+    fn a_piece_of_data_alone_is_not_counted_as_one_that_was_run() {
+        let tmp = TempDir::new("reach-data-alone");
+        let root = tmp.path();
+        let put = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+            std::fs::write(path, text).expect("written");
+        };
+        put(
+            "harness.toml",
+            "schema_version = 1\n[target]\nname = \"p\"\nsource_dir = \"src\"\n",
+        );
+        put(
+            "src/main.c",
+            "int add(int);\nint main(void) { return add(0); }\n",
+        );
+        put("src/add.c", "int add(int a) { return a; }\n");
+        put("src/table.c", "const int table[2] = {1, 2};\n");
+        // Before its results are there: they would be somebody else's.
+        let target = TargetContext::load(root).expect("the target");
+        put(
+            "migration/features/features.toml",
+            "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n[[scenario]]\n\
+             feature = \"f\"\nid = \"s\"\nargs = [\"-c\"]\n",
+        );
+        let symbol = |name: &str, file: &str, kind: &str| harness_core::facts::SymbolRecord {
+            name: name.into(),
+            kind: kind.into(),
+            file: file.into(),
+            visibility: "extern".into(),
+            signature: String::new(),
+            span: (1, 1),
+        };
+        let file = |path: &str| harness_core::facts::FileRecord {
+            path: path.into(),
+            hash: harness_core::hash::file_hash(&root.join(path)).expect("hash"),
+            includes: Vec::new(),
+        };
+        let facts = Facts {
+            frontend: "t".into(),
+            files: ["src/add.c", "src/main.c", "src/table.c"].map(file).into(),
+            symbols: vec![
+                symbol("main", "src/main.c", "function"),
+                symbol("add", "src/add.c", "function"),
+                symbol("table", "src/table.c", "global"),
+            ],
+            ..Facts::default()
+        };
+        let ledger = Ledger::of(&target);
+        let snapshot = FeatureSnapshot::load(&target);
+        let pair = |file: &str, name: &str| (file.to_string(), name.to_string());
+        let map = features::FeatureMap {
+            schema: features::MAP_SCHEMA_NAME.into(),
+            schema_version: features::MAP_SCHEMA_VERSION,
+            inputs: MapInputs {
+                facts: features::facts_digest(&facts).expect("digest"),
+                features: snapshot.digest().to_string(),
+                program: features::program_digest_now(&target, &facts),
+                platform: features::platform(),
+                probe: features::MAP_PROBE.to_string(),
+            },
+            unwatched: Vec::new(),
+            unwatched_reasons: Vec::new(),
+            scenarios: vec![features::ScenarioRecord {
+                feature: "f".into(),
+                scenario: "s".into(),
+                end: "exit 0".into(),
+                stdout_bytes: 0,
+                stderr_bytes: 0,
+                stderr_head: String::new(),
+                stable: true,
+                probe_agrees: true,
+                noted: "complete".into(),
+                reason: None,
+                functions: vec![pair("src/add.c", "add"), pair("src/main.c", "main")],
+                files_left: 0,
+            }],
+        };
+        std::fs::write(features::map_path(&ledger), map.to_bytes().expect("bytes"))
+            .expect("the map");
+        let piece = |id: &str, file: &str| -> Unit {
+            toml::from_str(&format!(
+                "id = \"{id}\"\nstatus = \"verified\"\nfiles = [\"{file}\"]\nsymbols = [\"x\"]\n"
+            ))
+            .expect("unit")
+        };
+        let (main, add) = (piece("u-main", "src/main.c"), piece("u-add", "src/add.c"));
+        let table = piece("u-table", "src/table.c");
+        let plan: Plan = toml::from_str("schema_version = 1\n").expect("plan");
+        let from = From {
+            target: &target,
+            ledger: &ledger,
+            plan: &plan,
+            facts: &facts,
+            main: (&main, "p"),
+            pieces: vec![(&add, "pieces/add".into()), (&table, "pieces/table".into())],
+            unmeasured: BTreeSet::new(),
+            rust: Vec::new(),
+        };
+        assert_eq!(
+            functions(&from, &snapshot),
+            Functions::Recorded {
+                ran: 2,
+                watched: 2,
+                unwatched: 0,
+                incomplete: 0,
+                never_run: Vec::new(),
+                not_known: Vec::new(),
+                no_function: vec!["pieces/table".into()],
+            }
+        );
     }
 
     #[test]
