@@ -1102,6 +1102,74 @@ fn a_verify_with_one_run_of_the_c_cut_off_keeps_the_verdict() {
     );
 }
 
+/// Neither does a run of the C that is cut off count against a try that is
+/// accepted by hand, or against a person's own edit: nothing is put in place,
+/// the piece stays what it was, and the same command goes on from there.
+#[test]
+fn promote_and_override_put_nothing_in_place_when_the_c_is_cut_off() {
+    let (tmp, turns) = busy_when_told("cli-threads-by-hand", WAITS_FOR_ITS_TURN);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    let by_hand = ["migrate", "u-work", "--no-promote"];
+    assert!(ask(root, &by_hand).said.contains("awaiting response"));
+    answer_rust(&question(&unit.join("traces")).0, LOGIC);
+    let r = ask(root, &by_hand);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let a_try = std::fs::read_dir(unit.join("attempts"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .next()
+        .unwrap();
+    // A person's edit of it: the same sums, worked out in another order.
+    let edit = root.join("target-of-the-edit/src");
+    let logic = LOGIC.replace("(n + i) * (i + 2)", "(i + 2) * (n + i)");
+    assert_ne!(logic, LOGIC);
+    common::write(&edit.join("logic.rs"), &logic);
+    common::write(&edit.join("ffi.rs"), FFI);
+    let status = || ok(root, &["state", "status", "--target", "."]);
+    let commands = [
+        vec!["promote", "u-work", &a_try],
+        vec!["override", "u-work", "target-of-the-edit"],
+    ];
+    for command in &commands {
+        let run = || {
+            let mut args = command.clone();
+            args.extend(["--target", "."]);
+            harness(root, &args)
+        };
+        let before = (
+            status(),
+            std::fs::read(unit.join("oracle-latest.json")).ok(),
+        );
+        busy(&turns);
+        turns.say("x");
+        let r = run();
+        calm(&turns);
+        assert_eq!(r.code, 1, "{command:?}: {}", r.said);
+        assert!(
+            r.said.contains(
+                "could not be judged: a run of its test program with the C itself did not"
+            ) && !r.said.contains("RED"),
+            "{command:?}: {}",
+            r.said
+        );
+        let after = (
+            status(),
+            std::fs::read(unit.join("oracle-latest.json")).ok(),
+        );
+        assert!(before.1 == after.1, "{command:?}");
+        assert_eq!(
+            before.0.contains("[verified]"),
+            after.0.contains("[verified]"),
+            "{command:?}: {}",
+            after.0
+        );
+        assert_eq!(found(&unit), Vec::<String>::new());
+        let r = run();
+        assert_eq!(r.code, 0, "{command:?}: {}", r.said);
+    }
+}
+
 /// A text a model hands over that does not end is the model's to mend: a
 /// result at once.
 #[test]
