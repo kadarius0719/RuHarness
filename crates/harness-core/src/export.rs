@@ -463,6 +463,11 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// [`crate::worth_knowing::CLOSING`] after a list that also holds notes it is
+/// not true of: those say themselves what was checked.
+const CLOSING_AMONG_OTHERS: &str = "The judge compares the C and the Rust from outside, so where \
+     a note does not say what was checked, it cannot see this.";
+
 /// The tick of a check that passed in the README's table.
 pub const TICK: &str = "✓";
 
@@ -552,66 +557,75 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         ));
     }
     text.push_str("\n## Worth knowing\n\n");
-    // Two lists, each crate under its folder: first the notes the closing
-    // sentence applies to, then that sentence, so that it stands right
-    // after what it says of; then memory given back by the Rust itself,
-    // whose own last sentence says what the judge did.
-    let list = |text: &mut String, closes: bool| {
-        let mut any = false;
-        for crate_notes in &facts.worth_knowing {
-            let notes: Vec<_> = crate_notes
-                .notes
-                .iter()
-                .filter(|n| n.kind.closes() == closes)
-                .collect();
-            if notes.is_empty() {
-                continue;
-            }
-            any = true;
-            text.push_str(&format!("- `{}/`\n", code_span(&crate_notes.folder)));
-            for note in notes {
-                text.push_str(&format!(
-                    "  - {}\n",
-                    crate::text::safe_line(&note.long(crate_notes.memory_grant))
-                ));
-            }
-        }
-        if any {
-            text.push('\n');
-        }
-        any
+    // One entry a piece, in the README's order, all that is said of it under
+    // its folder; then, once, the sentence the notes on its Rust end with.
+    let mut said: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut say = |folder, note: String| match said.iter_mut().find(|(f, _)| *f == folder) {
+        Some((_, notes)) => notes.push(note),
+        None => said.push((folder, vec![note])),
     };
-    if list(&mut text, true) {
-        text.push_str(&format!("{}\n\n", crate::worth_knowing::CLOSING));
+    let (mut closes, mut others) = (false, false);
+    for of in &facts.worth_knowing {
+        // Those the sentence closes first.
+        let (first, then): (Vec<_>, Vec<_>) = of.notes.iter().partition(|n| n.kind.closes());
+        closes |= !first.is_empty();
+        others |= !then.is_empty();
+        for note in first.into_iter().chain(then) {
+            say(
+                &of.folder,
+                crate::text::safe_line(&note.long(of.memory_grant)),
+            );
+        }
     }
-    list(&mut text, false);
-    if !facts.not_judged.is_empty() {
-        for (folder, when) in &facts.not_judged {
-            text.push_str(&format!(
-                "- `{}/`: checked against its C and found the same, but its newest check, of {}, \
+    for (folder, when) in &facts.not_judged {
+        others = true;
+        say(
+            folder,
+            format!(
+                "It was checked against its C and found the same, but its newest check, of {}, \
                  ended with no verdict: before this Rust was part of it, its test program did \
                  something else with the memory checker on, or did not end in time, so nothing \
-                 could be said of it\n",
-                code_span(folder),
+                 could be said of it.",
                 crate::text::safe_line(when)
-            ));
-        }
-        text.push('\n');
+            ),
+        );
     }
-    if !facts.test_programs.is_empty() {
-        for t in &facts.test_programs {
-            text.push_str(&format!(
-                "- `{}/`: how well its test program catches mistakes is {}: {}\n",
-                code_span(&t.folder),
+    for t in &facts.test_programs {
+        others = true;
+        say(
+            &t.folder,
+            format!(
+                "How well its test program catches mistakes is {}: {}.",
                 if t.in_part {
                     "known only in part"
                 } else {
                     "not known today"
                 },
                 crate::text::safe_line(&t.why)
-            ));
+            ),
+        );
+    }
+    let place = |folder: &str| {
+        std::iter::once(&facts.start)
+            .chain(&facts.pieces)
+            .position(|p| p.folder == folder)
+    };
+    said.sort_by_key(|(folder, _)| place(folder).unwrap_or(usize::MAX));
+    for (folder, notes) in &said {
+        text.push_str(&format!("- `{}/`\n", code_span(folder)));
+        for note in notes {
+            text.push_str(&format!("  - {note}\n"));
         }
+    }
+    if !said.is_empty() {
         text.push('\n');
+    }
+    if closes {
+        text.push_str(match others {
+            false => crate::worth_knowing::CLOSING,
+            true => CLOSING_AMONG_OTHERS,
+        });
+        text.push_str("\n\n");
     }
     text.push_str(
         "It is a faithful translation: it behaves like the C wherever it was compared. Inside, \
@@ -1240,9 +1254,11 @@ This is a translation of the original program, and its licence terms apply. The 
         );
         assert!(!text.contains("cannot see this"), "{text}");
         // Beside notes the closing sentence applies to (in another crate,
-        // and in the same one): those first, then the closing sentence
-        // right after them, then memory given back, each crate under its
-        // folder again.
+        // and in the same one): one entry a piece, in the order of the
+        // pieces, what is known of its test program and of its newest check
+        // in it too, and the sentence once, after the list (zstd's README,
+        // 2026-12-22: `u_util_rs` stood there twice, and the sentence
+        // between the two broke the list).
         let mut both = facts();
         both.worth_knowing.push(ReadmeNotes {
             folder: "pieces/caller_rs".into(),
@@ -1250,6 +1266,12 @@ This is a translation of the original program, and its licence terms apply. The 
             memory_grant: true,
         });
         both.worth_knowing[0].notes.extend(releases);
+        both.test_programs = vec![ReadmeTestProgram {
+            folder: "pieces/callee_rs".into(),
+            why: "it was checked on other C".into(),
+            in_part: false,
+        }];
+        both.not_judged = vec![("two".into(), "2026-12-22T10:00:00Z".into())];
         let text = readme_text(&both);
         assert_eq!(text.matches("cannot see this").count(), 1, "{text}");
         let released = "This Rust takes memory from C's allocator and gives it back itself \
@@ -1258,15 +1280,23 @@ This is a translation of the original program, and its licence terms apply. The 
                         with this Rust linked, which sees what that program does and no more.";
         assert!(
             text.contains(&format!(
-                "with several, each thread sees its own.\n\n\
-                 The judge compares the C and the Rust from outside, so it cannot see this.\n\n\
-                 - `pieces/callee_rs/`\n  - {released}\n\
-                 - `pieces/caller_rs/`\n  - {released}\n\n\
+                "with several, each thread sees its own.\n  - {released}\n  - How well its test \
+                 program catches mistakes is not known today: it was checked on other C.\n\n\
+                 The judge compares the C and the Rust from outside, so where a note does not \
+                 say what was checked, it cannot see this.\n\n\
                  It is a faithful translation:"
             )),
             "{text}"
         );
-        assert_eq!(text.matches("- `pieces/callee_rs/`\n").count(), 2, "{text}");
+        let caller = format!(
+            "## Worth knowing\n\n- `two/`\n  - It was checked against its C and found the same, \
+             but its newest check, of 2026-12-22T10:00:00Z, ended with no verdict: before this \
+             Rust was part of it, its test program did something else with the memory checker \
+             on, or did not end in time, so nothing could be said of it.\n\
+             - `pieces/caller_rs/`\n  - {released}\n- `pieces/callee_rs/`\n  - Some memory"
+        );
+        assert!(text.contains(&caller), "{text}");
+        assert_eq!(text.matches("- `pieces/callee_rs/`\n").count(), 1, "{text}");
     }
 
     #[test]
@@ -1283,24 +1313,24 @@ This is a translation of the original program, and its licence terms apply. The 
         }];
         assert!(
             readme_text(&f).contains(
-                "\n## Worth knowing\n\n- `pieces/callee_rs/`: how well its test program catches \
-                 mistakes is not known today: it was checked on other C\n\nIt is a faithful"
+                "\n## Worth knowing\n\n- `pieces/callee_rs/`\n  - How well its test program catches \
+                 mistakes is not known today: it was checked on other C.\n\nIt is a faithful"
             ),
             "{}",
             readme_text(&f)
         );
         f.test_programs[0].in_part = true;
         assert!(readme_text(&f).contains(
-            "- `pieces/callee_rs/`: how well its test program catches mistakes is known only in \
-             part: it was checked on other C\n"
+            "- `pieces/callee_rs/`\n  - How well its test program catches mistakes is known only \
+             in part: it was checked on other C.\n"
         ));
         f.test_programs.clear();
         // So is a newest check that ended with no verdict.
         f.not_judged = vec![("pieces/callee_rs".into(), "2026-12-22T10:00:00Z".into())];
         assert!(
             readme_text(&f).contains(
-                "\n## Worth knowing\n\n- `pieces/callee_rs/`: checked against its C and found the \
-                 same, but its newest check, of 2026-12-22T10:00:00Z, ended with no verdict: "
+                "\n## Worth knowing\n\n- `pieces/callee_rs/`\n  - It was checked against its C and \
+                 found the same, but its newest check, of 2026-12-22T10:00:00Z, ended with no verdict: "
             ),
             "{}",
             readme_text(&f)
