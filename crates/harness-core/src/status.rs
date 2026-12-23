@@ -1463,8 +1463,9 @@ fn compute(
             _ => Vec::new(),
         },
         features: coverage,
-        made_elsewhere,
-        linked_folder,
+        // No check of a unit that is no piece can be made here.
+        made_elsewhere: made_elsewhere && no_piece.is_none(),
+        linked_folder: linked_folder.filter(|_| no_piece.is_none()),
         not_judged,
         rust_only_cut_off,
         changed_callees,

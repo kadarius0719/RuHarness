@@ -548,15 +548,33 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
     assert_eq!(r.stdout, NOTHING_ELSEWHERE, "{}", r.stderr);
 
     // Another copy, whose Rust builds: both are green in one go, in the
-    // events stream.
+    // events stream. Its plan keeps a unit whose file left the project, once
+    // checked: no piece any more, so it is none of them and no check waits.
     let copy = copy.with_file_name(format!("verify-elsewhere-again-{}", std::process::id()));
     let _cleanup = common::Scratch::new(&copy);
     let _ = std::fs::remove_dir_all(&copy);
     copy_tree(&t, &copy);
     let c = copy.canonicalize().unwrap();
     let target = c.to_str().unwrap();
+    let plan = c.join("migration/plan.toml");
+    let text = std::fs::read_to_string(&plan).unwrap();
+    let gone = "[[unit]]\nid = \"u-gone\"\nstatus = \"blocked\"\nfiles = [\"src/gone.c\"]\n";
+    std::fs::write(&plan, format!("{text}\n{gone}")).unwrap();
+    let units = c.join("migration/units");
+    std::fs::create_dir_all(units.join("u-gone")).unwrap();
+    std::fs::copy(
+        units.join("u-util/oracle-latest.json"),
+        units.join("u-gone/oracle-latest.json"),
+    )
+    .unwrap();
     let r = harness(&["state", "status", "--target", target, "--adopt"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout
+            .contains("status: 2 verdicts (u001-katajainen, u-util) were made elsewhere"),
+        "{}",
+        r.stdout
+    );
     let r = harness(&["--json", "verify", "--made-elsewhere", "--target", target]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let events: Vec<serde_json::Value> = r
