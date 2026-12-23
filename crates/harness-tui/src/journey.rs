@@ -478,7 +478,7 @@ impl App {
                 }
                 let current = current.filter(|c| *c >= 4 || !done[c - 1]);
                 let mut line = Journey::of(&done, counts, current, None);
-                // Its last check made on another computer: its step is the
+                // Its last check made elsewhere: its step is the
                 // re-check here.
                 if matches!(
                     self.files.units.get(u).map(|i| &i.state),

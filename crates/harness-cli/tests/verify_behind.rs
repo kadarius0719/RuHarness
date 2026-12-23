@@ -425,8 +425,8 @@ fn made_elsewhere_takes_no_piece_and_not_behind() {
     assert_eq!(r.code, 2, "{}\n{}", r.stdout, r.stderr);
     assert!(
         r.stderr.contains(
-            "give one piece to verify, or --made-elsewhere for every piece last checked on \
-             another computer — not both"
+            "give one piece to verify, or --made-elsewhere for every piece last checked \
+             elsewhere, not in this folder on this computer — not both"
         ),
         "{}",
         r.stderr
@@ -449,15 +449,18 @@ fn made_elsewhere_takes_no_piece_and_not_behind() {
     }
     let r = harness(&["verify"]);
     assert!(
-        r.stderr
-            .contains(", or --made-elsewhere for every piece last checked on another computer"),
+        r.stderr.contains(
+            ", or --made-elsewhere for every piece last checked elsewhere, not in this folder on \
+             this computer"
+        ),
         "{}",
         r.stderr
     );
 }
 
 const NOTHING_ELSEWHERE: &str =
-    "verify: nothing here was checked on another computer: there is nothing to re-check\n";
+    "verify: every check here was made in this folder on this computer: there is nothing to \
+     re-check\n";
 
 /// A project copied with two verified pieces (u001 and u-util) and adopted
 /// for real (`--adopt`): the adoption and status lines name the one

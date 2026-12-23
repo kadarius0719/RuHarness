@@ -549,7 +549,8 @@ enum Cmd {
     Verify {
         /// Unit id from plan.toml (or --behind, for every piece not yet
         /// checked on the program as it stands, or --made-elsewhere, for
-        /// every piece last checked on another computer)
+        /// every piece last checked elsewhere, not in this folder on this
+        /// computer)
         unit: Option<String>,
         /// Verify, in plan order, every piece in Rust whose check is not
         /// yet made on the program as it stands (your features not yet
@@ -558,9 +559,9 @@ enum Cmd {
         /// is not green
         #[arg(long)]
         behind: bool,
-        /// Verify, in plan order, every piece whose last check was made on
-        /// another computer (it came with the folder, before you adopted
-        /// it); a piece that fails does not stop the others
+        /// Verify, in plan order, every piece last checked elsewhere, not in
+        /// this folder on this computer (the check came with the folder,
+        /// before you adopted it); a piece that fails does not stop the others
         #[arg(long)]
         made_elsewhere: bool,
         #[command(flatten)]
@@ -2054,8 +2055,8 @@ fn verify_usage(cmd: &Cmd) -> Option<&'static str> {
             made_elsewhere: true,
             ..
         } => Some(
-            "give one piece to verify, or --made-elsewhere for every piece last checked on \
-             another computer — not both",
+            "give one piece to verify, or --made-elsewhere for every piece last checked \
+             elsewhere, not in this folder on this computer — not both",
         ),
         Cmd::Verify {
             unit: Some(_),
@@ -2073,7 +2074,7 @@ fn verify_usage(cmd: &Cmd) -> Option<&'static str> {
         } => Some(
             "say which piece to verify (harness verify <UNIT>), or --behind for every piece \
              not yet checked on the program as it stands, or --made-elsewhere for every piece \
-             last checked on another computer",
+             last checked elsewhere, not in this folder on this computer",
         ),
         _ => None,
     }
@@ -2127,13 +2128,13 @@ fn piece_of(unit: &str, i: usize, n: usize) -> String {
     format!("verify: {unit} ({} of {n})", i + 1)
 }
 
-/// The one line `verify --made-elsewhere` says when nothing came checked
-/// from another computer.
+/// The one line `verify --made-elsewhere` says when no check came with the
+/// folder.
 const NOTHING_MADE_ELSEWHERE: &str =
-    "verify: nothing here was checked on another computer: there is nothing to re-check";
+    "verify: every check here was made in this folder on this computer: there is nothing to re-check";
 
 /// `harness verify --made-elsewhere`: [`cmd_verify`] on every piece whose
-/// last check was made on another computer, before the person adopted
+/// last check was made elsewhere, before the person adopted
 /// this folder (`made-elsewhere` in `state status`), in plan order, each
 /// preceded by its "(1 of 3)" line. Unlike `--behind`, a piece that fails
 /// (red, or a verify that cannot run) does not stop the others: each is a

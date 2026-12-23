@@ -144,7 +144,7 @@ impl App {
         )
     }
 
-    /// A. Pieces checked on another computer: that check here comes first.
+    /// A. Pieces checked elsewhere: that check here comes first.
     pub(super) fn start_recheck(&self, due: &[String]) -> Start {
         let n = due.len();
         let (cells, cells_line) = self.start_recheck_cells(due, None);
@@ -161,7 +161,7 @@ impl App {
             )),
             fact("Pieces", named(due), State::Attention),
             Row::More(format!(
-                "came with this folder; {their} last check was made on another computer"
+                "came with this folder; {their} last check was made elsewhere, not here"
             )),
             fact(
                 "The check",

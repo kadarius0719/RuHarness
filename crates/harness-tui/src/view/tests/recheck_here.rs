@@ -114,12 +114,12 @@ fn the_needs_attention_list_says_it_once_for_several_pieces() {
     show("the needs-attention list of 7 pieces at 80×40", &screen);
     let w = view_words(&screen);
     assert!(
-        w.contains("Needs attention: ⚠ 7 pieces were checked on another computer"),
+        w.contains("Needs attention: ⚠ 7 pieces were last checked elsewhere, not here"),
         "{screen}"
     );
     // Five named (each one of the seven), then how many more.
     let named = w
-        .split_once("another computer ")
+        .split_once("elsewhere, not here ")
         .and_then(|(_, rest)| {
             rest.split_once(" and 2 more — Re-check all 7 pieces on this computer")
         })
@@ -132,7 +132,7 @@ fn the_needs_attention_list_says_it_once_for_several_pieces() {
         "{named} {ids:?}"
     );
     assert!(
-        !w.contains("its last check was not made on this computer"),
+        !w.contains("its last check was not made in this folder on this computer"),
         "{screen}"
     );
     // While they are re-checked, the list says so.
@@ -154,7 +154,9 @@ fn the_needs_attention_list_says_it_once_for_several_pieces() {
     let w = view_words(&screen);
     assert!(w.contains(&format!("⚠ {}", ids[0])), "{screen}");
     assert!(
-        w.contains("its last check was not made on this computer — Re-check with the judge"),
+        w.contains(
+            "its last check was not made in this folder on this computer — Re-check with the judge"
+        ),
         "{screen}"
     );
 }
@@ -175,7 +177,7 @@ fn the_one_action_asks_once_in_words() {
     show("the dialog at 80×30", &screen);
     let w = words(&screen);
     for said in [
-        "These 3 pieces were checked on another computer.",
+        "These 3 pieces were last checked elsewhere, not in this folder on this",
         "No model is used.",
         "does not stop the others",
         "Esc stops after the piece in hand.",

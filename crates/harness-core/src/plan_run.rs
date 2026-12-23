@@ -647,7 +647,7 @@ fn now_of(
     }
     if present && r.made_elsewhere {
         return Ok(Now::NeedsAttention(format!(
-            "its last check was made on another computer: {} makes it here",
+            "it was last checked elsewhere, not in this folder on this computer: {} checks it here",
             cmd(&format!("verify {id}"))
         )));
     }

@@ -214,7 +214,7 @@ pub(crate) fn piece_counts_of(app: &App, of: impl Fn(usize) -> bool) -> (usize, 
 }
 
 /// Piece `i`'s Rust is in use and its last check green, but that check was
-/// made on another computer (an adopted folder): in Rust, not checked here.
+/// made elsewhere (an adopted folder): in Rust, not checked here.
 pub(crate) fn in_rust_not_checked_here(app: &App, i: usize) -> bool {
     app.files.units.get(i).is_some_and(|info| {
         matches!(
@@ -236,7 +236,7 @@ pub(crate) fn not_checked_here(app: &App) -> usize {
 
 /// The one sentence about moving with what this computer has checked (fix
 /// 5 of the newcomer walk): [`moved_words`], except that pieces in Rust
-/// whose last check was made on another computer count as in Rust, said
+/// whose last check was made elsewhere count as in Rust, said
 /// so — `8 in Rust — none checked on this computer yet`.
 pub(crate) fn moved_words_of(app: &App) -> String {
     let (pieces, done, _) = piece_counts(app);
@@ -954,7 +954,9 @@ fn cause_words(c: &Cause) -> String {
         }
         Cause::ChangedOutside => "its Rust was changed outside the cockpit".into(),
         Cause::NoEvidence => "the judge's check of its Rust is missing".into(),
-        Cause::MadeElsewhere { .. } => "the judge's check was made on another computer".into(),
+        Cause::MadeElsewhere { .. } => {
+            "the judge's check was made elsewhere, not in this folder on this computer".into()
+        }
     }
 }
 

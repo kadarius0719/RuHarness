@@ -17,7 +17,7 @@ the one thing to do next, and **Space** to do it. It shows one of four states:
 - **Running**: the run on, a cell per piece; `Esc` stops it after the step in hand.
 - **Done**: the program in Rust and written out; what is not proved says so.
 
-Pieces that came with the folder checked on another computer come first:
+Pieces that came with the folder, last checked elsewhere, come first:
 **One thing first: check N pieces on this computer**. Space has the judge
 check them here (no model is asked), then the screen goes on to what is true.
 

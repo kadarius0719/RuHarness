@@ -220,7 +220,7 @@ pub const ONLY_CUT_OFF: &str =
 
 impl Cause {
     /// The cause alone, plainly, for the unit's one state line ("needs
-    /// attention: its verdict was made on another computer, not here yet").
+    /// attention: it was last checked elsewhere, not in this folder on this computer").
     pub fn lead(&self) -> String {
         match self {
             Cause::Contradiction => "its record and its last check disagree".into(),
@@ -242,12 +242,14 @@ impl Cause {
             Cause::ExportsChanged { gained } => exports_changed(*gained).into(),
             Cause::ChangedOutside => "its Rust changed outside the harness".into(),
             Cause::NoEvidence => "its last check's record is missing".into(),
-            Cause::MadeElsewhere { .. } => "its last check was not made on this computer".into(),
+            Cause::MadeElsewhere { .. } => {
+                "its last check was not made in this folder on this computer".into()
+            }
         }
     }
 
     /// The cause and its action in a few words, for a list of units
-    /// ("its last check was not made on this computer — Re-check with the judge").
+    /// ("its last check was not made in this folder on this computer — Re-check with the judge").
     pub fn short(&self) -> String {
         match self {
             Cause::Contradiction => "its record and its last check disagree — Re-check with the judge".into(),
@@ -296,7 +298,7 @@ impl Cause {
                     .into()
             }
             Cause::MadeElsewhere { .. } => {
-                "its last check was not made on this computer — Re-check with the judge".into()
+                "its last check was not made in this folder on this computer — Re-check with the judge".into()
             }
         }
     }
@@ -376,7 +378,7 @@ impl Cause {
                     .into()
             }
             Cause::MadeElsewhere { .. } => {
-                "its last check was not made on this computer — Re-check with the judge".into()
+                "its last check was not made in this folder on this computer — Re-check with the judge".into()
             }
         }
     }
@@ -1822,7 +1824,7 @@ mod tests {
         };
         assert_eq!(
             made.words("migration/tools/t-lz4cli"),
-            "its last check was not made on this computer — Re-check with the judge"
+            "its last check was not made in this folder on this computer — Re-check with the judge"
         );
         for c in [
             Cause::Contradiction,
@@ -1979,12 +1981,12 @@ mod tests {
         // The needs-attention list's words: the cause and the action.
         assert_eq!(
             cause.short(),
-            "its last check was not made on this computer — Re-check with the judge"
+            "its last check was not made in this folder on this computer — Re-check with the judge"
         );
         // No command and no bracket (fix 6 of the newcomer walk).
         assert_eq!(
             cause.words("migration"),
-            "its last check was not made on this computer — Re-check with the judge"
+            "its last check was not made in this folder on this computer — Re-check with the judge"
         );
         // Written here, after the adoption: no longer a claim, though it says
         // the same.

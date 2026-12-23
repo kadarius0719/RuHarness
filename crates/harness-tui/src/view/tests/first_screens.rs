@@ -218,14 +218,14 @@ fn a_unit_that_needs_attention_has_one_state_and_the_tree_words_are_glossed() {
     // One state, with its cause, first.
     assert!(
         screen.contains(&format!(
-            "⚠ {id} needs attention: its last check was not made on this computer"
+            "⚠ {id} needs attention: its last check was not made in this folder on this computer"
         )),
         "{screen}"
     );
     // The judge's words under it, as its last verdict — never beside
     // it as a second state.
     assert!(
-        screen.contains("The judge's last check: green, but not made on this computer · its Rust "),
+        screen.contains("The judge's last check: green, but not made in this folder on this computer · its Rust "),
         "{screen}"
     );
     assert!(!screen.contains("· verdict green"), "{screen}");

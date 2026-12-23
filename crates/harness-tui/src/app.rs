@@ -6287,7 +6287,7 @@ impl App {
             .zip(&self.files.units)
             .map(|(u, i)| (u.unit.id.as_str(), &i.state))
             .collect();
-        // Two or more pieces whose last check was made on another computer:
+        // Two or more pieces whose last check was made elsewhere:
         // all of them re-checked here in one go (one piece keeps its own
         // line below, naming it).
         let here = self.recheck_here_offered();

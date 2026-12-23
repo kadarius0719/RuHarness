@@ -1435,7 +1435,7 @@ impl App {
                 None,
             ));
         }
-        // Every piece checked on another computer, re-checked here in one
+        // Every piece checked elsewhere, re-checked here in one
         // go, on the tool row (two or more: one keeps its own Re-check).
         let here = self.recheck_here_offered();
         if project && here > 0 {

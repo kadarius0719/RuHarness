@@ -19,7 +19,7 @@ use crate::tree::Selection;
 /// zopfli's piece in Rust, the one the README's first run shows.
 const IN_RUST: &str = "u001-katajainen";
 
-/// `ids` marked as checked on another computer; the tree's rows rebuilt.
+/// `ids` marked as checked elsewhere; the tree's rows rebuilt.
 fn elsewhere(app: &mut App, ids: &[String]) {
     for id in ids {
         let i = app
@@ -79,7 +79,7 @@ fn flat(s: &str) -> String {
 #[test]
 fn one_piece_checked_elsewhere_and_others_to_move() {
     let mut app = readme_shape("start-recheck-one");
-    let s = screen(&mut app, "one piece checked on another computer");
+    let s = screen(&mut app, "one piece checked elsewhere");
     assert!(
         s.contains("One thing first: check 1 piece on this computer"),
         "{s}"
@@ -87,7 +87,7 @@ fn one_piece_checked_elsewhere_and_others_to_move() {
     assert!(s.contains(IN_RUST), "named: {s}");
     let w = flat(&s);
     assert!(
-        w.contains("came with this folder; its last check was made on another computer"),
+        w.contains("came with this folder; its last check was made elsewhere, not here"),
         "{s}"
     );
     assert!(
@@ -118,7 +118,7 @@ fn every_piece_checked_elsewhere_and_none_to_move() {
         .collect();
     elsewhere(&mut app, &ids);
     let mut app = up(app);
-    let s = screen(&mut app, "every piece checked on another computer");
+    let s = screen(&mut app, "every piece checked elsewhere");
     let n = ids.len();
     assert!(
         s.contains(&format!(
@@ -128,7 +128,7 @@ fn every_piece_checked_elsewhere_and_none_to_move() {
     );
     assert!(s.contains(&format!("Pieces        ⚠ {n} pieces")), "{s}");
     assert!(
-        flat(&s).contains("their last check was made on another computer"),
+        flat(&s).contains("their last check was made elsewhere, not here"),
         "{s}"
     );
     assert!(s.contains("▶  press Space to check them"), "{s}");

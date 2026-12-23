@@ -187,7 +187,7 @@ impl RecheckRun {
 }
 
 impl App {
-    /// The pieces whose last check was made on another computer, in the
+    /// The pieces whose last check was made elsewhere, in the
     /// plan's order: what the one action re-checks.
     pub fn made_elsewhere_pieces(&self) -> Vec<String> {
         self.snapshot
@@ -218,8 +218,8 @@ impl App {
         let n = pieces.len();
         vec![
             format!(
-                "These {n} pieces were checked on another computer. The judge checks each again \
-                 here, one after another in the plan's order: it builds the piece's Rust and \
+                "These {n} pieces were last checked elsewhere, not in this folder on this \
+                 computer. The judge checks each again here, one after another in the plan's order: it builds the piece's Rust and \
                  compares it with the C{}.",
                 if self.config.allow_unsandboxed {
                     ""

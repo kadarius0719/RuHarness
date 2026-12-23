@@ -140,7 +140,7 @@ pub struct RunPeek {
 enum Screen {
     /// A plan run is on.
     Running,
-    /// Pieces checked on another computer: their check here comes first.
+    /// Pieces checked elsewhere: their check here comes first.
     Recheck(Vec<String>),
     /// That check is on.
     Rechecking,
@@ -436,7 +436,7 @@ impl App {
                 _ => Screen::Tool(next),
             };
         }
-        // Pieces checked on another computer: their check here first, before
+        // Pieces checked elsewhere: their check here first, before
         // what moves, what needs you, the Next step and the end.
         if let Some(screen) = self.start_recheck_screen() {
             return screen;

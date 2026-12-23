@@ -118,7 +118,7 @@ pub struct ToolProgress {
     pub pieces: usize,
     /// Of them, done (verified or merged).
     pub done: usize,
-    /// Of the done, those whose last check was made on another computer
+    /// Of the done, those whose last check was made elsewhere
     /// (it came with the adopted folder): in Rust, to re-check here.
     pub not_here: usize,
     /// Of them, with a green try that waits for Accept.

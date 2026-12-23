@@ -98,7 +98,7 @@ pub fn card_words(adoption_file: &str, refusal: Option<&str>) -> Vec<String> {
          signals) counts only where you said it: each such piece is named and asks you again \
          here."
             .into(),
-        "Each check that came with them is marked \"not made on this computer\" until the judge \
+        "Each check that came with them is marked \"not made in this folder on this computer\" until the judge \
          runs it here: the Next line offers to re-check every finished piece in one go."
             .into(),
     ];
@@ -250,7 +250,9 @@ mod tests {
                     "{text}"
                 );
                 assert!(
-                    text.contains("is marked \"not made on this computer\" until the judge"),
+                    text.contains(
+                        "is marked \"not made in this folder on this computer\" until the judge"
+                    ),
                     "{text}"
                 );
                 assert!(

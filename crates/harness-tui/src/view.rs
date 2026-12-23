@@ -802,9 +802,9 @@ fn project_counts(app: &App) -> String {
 }
 
 /// The "Needs attention" list's one line for `n` pieces whose last check
-/// was made on another computer.
+/// was made elsewhere.
 pub(crate) fn made_elsewhere_words(n: usize) -> String {
-    format!("{n} pieces were checked on another computer")
+    format!("{n} pieces were last checked elsewhere, not here")
 }
 
 /// A folder's rollup: its files' states, and, once there is a plan, its
@@ -835,7 +835,7 @@ fn project_count_words(app: &App) -> String {
     }
     r.migratable = 0;
     r.origin_unknown = 0;
-    // A piece in Rust whose check was made on another computer is said by
+    // A piece in Rust whose check was made elsewhere is said by
     // the moved words (fix 5 of the newcomer walk): not a second time as
     // needing attention.
     let elsewhere: usize = (0..app.files.units.len())
@@ -1719,15 +1719,15 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 &unit.report.verdict.green,
                 unit.report.verdict.stale.is_empty(),
             ) {
-                // Made on another computer (an adopted folder): not "up to
+                // Made elsewhere (an adopted folder): not "up to
                 // date" beside "needs attention" (fix 6 of the newcomer
                 // walk).
                 (Some(true), true) if unit.report.made_elsewhere => {
-                    "green, but not made on this computer".to_string()
+                    "green, but not made in this folder on this computer".to_string()
                 }
                 (Some(true), true) => "green, up to date".to_string(),
                 (Some(false), true) if unit.report.made_elsewhere => {
-                    "red, and not made on this computer".to_string()
+                    "red, and not made in this folder on this computer".to_string()
                 }
                 (Some(false), true) => "red".to_string(),
                 (Some(g), false) if unit.report.verdict.stale.iter().any(|s| s == "source") => {
@@ -3079,7 +3079,7 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(format!("{title}:"), bold())));
-        // Two or more pieces whose last check was made on another computer
+        // Two or more pieces whose last check was made elsewhere
         // wait for the same thing: said once, the pieces named briefly (the
         // checker's walk of 2026-12-15 read the same line under each of
         // cmark's 18 pieces). One piece keeps its own line.
@@ -8187,7 +8187,7 @@ pub(crate) mod tests {
     /// A piece in Rust whose check is due again because a piece it is
     /// checked with changed: calm, not needing attention (2026-12-09).
     mod recheck_due;
-    /// Every piece checked on another computer, re-checked here in one go
+    /// Every piece checked elsewhere, re-checked here in one go
     /// (2026-12-15).
     mod recheck_here;
     /// Ask for a revision of this Rust, from what is worth knowing of it
@@ -8219,7 +8219,7 @@ pub(crate) mod tests {
     /// The start screen before a plan: the begin chain, the one thing to
     /// decide, a tool's own Next step.
     mod start_chain;
-    /// The start screen when pieces were checked on another computer:
+    /// The start screen when pieces were checked elsewhere:
     /// their check here first.
     mod start_recheck;
     /// The start screen in the cockpit: its states, keys and motion
