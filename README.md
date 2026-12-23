@@ -132,9 +132,9 @@ A folder of its own, outside your project, holding the program in Rust. `cargo b
 
 Yes. On a working copy of cmark, the reference program for CommonMark (Markdown), all 19 pieces were moved, the program's start among them. The result builds with cargo alone and gave the same output as the C on 21,606 runs over 831 real input files.
 
-On zstd (150 C files; the `zstd` program is about 45,000 lines) all 46 pieces were moved, the program's start among them. The result is about 70,000 lines of Rust, builds with cargo alone, and gave the same output as the C on 5,784 runs over 723 files, decompression included.
+On zstd (150 C files; the `zstd` program is about 45,000 lines) all 46 pieces were moved, the program's start among them. The result is about 70,000 lines of Rust and builds with cargo alone, with no C left. It gave the same output as the C on 5,784 runs over 723 files. Read that number with care: the runs use eight forms of the command, three quarters of them compress, and only 86 runs (43 files) really decompress; most of the program's options were never compared with the C. It is a faithful translation, not safe Rust: about 12,000 of its lines are glue that holds `unsafe`. And every answer came from a model through the hand-off; the tool has never called a model itself on a real program.
 
-[What has been run, and what never was](docs/STATUS.md) keeps the honest count: every program tried, how far it got, and what the numbers do not say.
+[What has been run, and what never was](docs/STATUS.md) keeps the honest count: every program tried, how far it got, and what the numbers do not say. An independent critic was asked whether any of this is cheating or claimed falsely; [its report](docs/reviews/2026-12-23-critic-is-the-result-real.md) is kept whole.
 
 It is young. zstd is the largest program it has finished whole; the others are small command-line tools. zstd showed where it needs you: C that behaves differently under a memory checker (a switch you set for it), and signals and the environment (a yes you give). It took all three to finish zstd, and each was a person's decision. What no check saw is written into the finished program's own README: no test sends a signal, and some of the Rust gives C's memory back by hand. It is built to say so rather than guess.
 
