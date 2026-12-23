@@ -465,8 +465,8 @@ fn count(n: usize, one: &str, many: &str) -> String {
 
 /// [`crate::worth_knowing::CLOSING`] after a list that also holds notes it is
 /// not true of: those say themselves what was checked.
-const CLOSING_AMONG_OTHERS: &str = "The judge compares the C and the Rust from outside, so where \
-     a note does not say what was checked, it cannot see this.";
+const CLOSING_AMONG_OTHERS: &str = "The judge compares the C and the Rust from outside. What a \
+     note describes was not checked unless the note says how.";
 
 /// The tick of a check that passed in the README's table.
 pub const TICK: &str = "✓";
@@ -1273,7 +1273,8 @@ This is a translation of the original program, and its licence terms apply. The 
         }];
         both.not_judged = vec![("two".into(), "2026-12-22T10:00:00Z".into())];
         let text = readme_text(&both);
-        assert_eq!(text.matches("cannot see this").count(), 1, "{text}");
+        assert_eq!(text.matches("The judge compares").count(), 1, "{text}");
+        assert!(!text.contains("cannot see this"), "{text}");
         let released = "This Rust takes memory from C's allocator and gives it back itself \
                         (`cmem::finish` at ffi.rs:1). The compiler cannot check that each \
                         release is right. The judge ran the test program under a memory checker \
@@ -1282,8 +1283,8 @@ This is a translation of the original program, and its licence terms apply. The 
             text.contains(&format!(
                 "with several, each thread sees its own.\n  - {released}\n  - How well its test \
                  program catches mistakes is not known today: it was checked on other C.\n\n\
-                 The judge compares the C and the Rust from outside, so where a note does not \
-                 say what was checked, it cannot see this.\n\n\
+                 The judge compares the C and the Rust from outside. What a note describes was \
+                 not checked unless the note says how.\n\n\
                  It is a faithful translation:"
             )),
             "{text}"
