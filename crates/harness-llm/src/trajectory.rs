@@ -114,6 +114,7 @@ use harness_core::verdict::{
     says_test_prints_otherwise, says_test_varies, TIMED_OUT_NONE, TIMED_OUT_NONE_ENDS,
     TIMED_OUT_SOME_ENDS,
 };
+use harness_core::writer_notes::WriterNote;
 use std::path::{Path, PathBuf};
 
 /// Provider kind that verifies a recorded attempt without touching the ledger.
@@ -1274,6 +1275,7 @@ impl<'a> Job<'a> {
             began,
             step: 0,
             awaiting: None,
+            writer_notes: Vec::new(),
             features: String::new(),
             program: String::new(),
             schema: ATTEMPT_SCHEMA_NAME.to_string(),
@@ -3107,6 +3109,7 @@ impl Run<'_> {
             );
             let mut outcome: Option<&'static str> = None;
             let mut judged_now = false;
+            let mut said: Vec<String> = Vec::new();
             // Only a judged turn stores a verdict; any other kind of turn
             // leaves none for this turn.
             last_verdict = None;
@@ -3124,7 +3127,12 @@ impl Run<'_> {
                     state.format = Some(message);
                     "format"
                 }
-                ParsedEmission::Files { files, guesses } => {
+                ParsedEmission::Files {
+                    files,
+                    guesses,
+                    notes,
+                } => {
+                    said = notes;
                     state.format = None;
                     let ctx = RunCtx {
                         work_dir: self.work_dir,
@@ -3299,6 +3307,10 @@ impl Run<'_> {
                 input_tokens: usage(response.input_tokens),
                 output_tokens: usage(response.output_tokens),
             });
+            // The writer's own words on this answer: kept with the try, and
+            // read by nothing that decides anything.
+            let turn = u32::try_from(record.turns.len()).unwrap_or(u32::MAX);
+            (record.writer_notes).extend(said.into_iter().map(|words| WriterNote { turn, words }));
             if let Some(turn) = record.turns.last() {
                 crate::progress::sink().turn_end(&record.unit, &record.id, index + 1, turn);
             }

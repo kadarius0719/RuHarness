@@ -1569,6 +1569,7 @@ mod tests {
             step: 0,
             began: 0,
             awaiting: None,
+            writer_notes: Vec::new(),
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),

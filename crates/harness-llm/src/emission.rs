@@ -127,6 +127,10 @@ pub enum ParsedEmission {
         files: Vec<String>,
         /// Notes on every leniency applied (see [`EmissionResult::Files`]).
         guesses: Vec<String>,
+        /// What its writer said of the answer, from the section after the
+        /// files ([`harness_core::writer_notes::kept`]); empty for a reply
+        /// without one. Never a reason to accept or refuse it.
+        notes: Vec<String>,
     },
     /// See [`EmissionResult::Blocked`].
     Blocked(String),
@@ -145,7 +149,7 @@ pub fn parse_emission(
     max_tokens: u32,
 ) -> EmissionResult {
     match parse_spec(text, stop, output_tokens, max_tokens, &MIGRATE_SPEC) {
-        ParsedEmission::Files { files, guesses } => match <[String; 2]>::try_from(files) {
+        ParsedEmission::Files { files, guesses, .. } => match <[String; 2]>::try_from(files) {
             Ok([logic, ffi]) => EmissionResult::Files {
                 logic,
                 ffi,
@@ -187,7 +191,10 @@ pub fn parse_emission(
 ///    reply that delivers files and mentions the tag in passing is not
 ///    declining);
 /// 6. the sentinel [`END_SENTINEL`] (outside any block) is missing: accepted
-///    with a note when `stop == EndTurn`, `Truncated` when `stop == Other`;
+///    with a note when `stop == EndTurn`, `Truncated` when `stop == Other`.
+///    The section of notes ([`harness_core::writer_notes::SECTION`]) stands
+///    before it and is set aside first: nothing in it is a file, a refusal
+///    (unless the reply holds no file) or the end of the reply;
 /// 7. each block's path is, in order: the nearest non-blank line within the
 ///    2 lines above the fence (leading `#`, `*`, backticks and a `File:` /
 ///    `Path:` prefix stripped, trailing `:` / `*` / backticks stripped); a
@@ -250,7 +257,16 @@ pub fn parse_spec(
     let mut outside: Vec<&str> = Vec::new();
     let mut open: Option<(usize, usize)> = None;
     let mut floor = 0;
+    let section = notes_section(spec, &lines);
+    let mut notes: Vec<&str> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
+        if section.is_some_and(|(from, to)| (from..to).contains(&index)) {
+            if section.is_some_and(|(from, _)| index > from) && fence_open(line).is_none() {
+                notes.push(line);
+            }
+            floor = index + 1;
+            continue;
+        }
         match open {
             None => match fence_open(line) {
                 Some(ticks) => open = Some((index, ticks)),
@@ -320,8 +336,13 @@ pub fn parse_spec(
         found[slot] = Some(file);
     }
 
-    let prose = outside.join("\n");
+    let mut prose = outside.join("\n");
     let delivered_files = found.iter().any(Option::is_some);
+    if !delivered_files {
+        // No file: what is written under the notes' line is all the reply
+        // says, a refusal too.
+        prose = format!("{prose}\n{}", notes.join("\n"));
+    }
     if let Some(reason) = blocked_reason(&prose, delivered_files) {
         return ParsedEmission::Blocked(reason);
     }
@@ -397,7 +418,51 @@ pub fn parse_spec(
         return ParsedEmission::Format(message);
     }
 
-    ParsedEmission::Files { files, guesses }
+    ParsedEmission::Files {
+        files,
+        guesses,
+        notes: harness_core::writer_notes::kept(&notes),
+    }
+}
+
+/// The section of notes in `lines` ([`harness_core::writer_notes`]): from the
+/// line that opens it to the reply's last line, or to a file that comes after
+/// it all the same (to the line that names it), or to the end. Nothing in it
+/// is read as a file, as a refusal or as the end of the reply.
+fn notes_section(spec: &FileSpec, lines: &[&str]) -> Option<(usize, usize)> {
+    let is = |line: &str, mark: &str| {
+        line.trim_matches(|c: char| !c.is_ascii_alphanumeric()) == mark && !line.starts_with(' ')
+    };
+    let mut open: Option<usize> = None;
+    let start = lines.iter().position(|line| {
+        match open {
+            Some(ticks) if is_fence_close(line, ticks) => open = None,
+            Some(_) => {}
+            None => open = fence_open(line),
+        }
+        open.is_none() && is(line, harness_core::writer_notes::SECTION)
+    })?;
+    for at in start + 1..lines.len() {
+        if is(lines[at], END_SENTINEL) {
+            return Some((start, at));
+        }
+        if fence_open(lines[at]).is_none() {
+            continue;
+        }
+        let above = &lines[start + 1..at];
+        if label_path(spec, above).is_some() {
+            let named = above.iter().rposition(|l| !l.trim().is_empty());
+            return Some((start, start + 1 + named.unwrap_or(0)));
+        }
+        let info = lines[at].trim_start_matches('`').trim();
+        let first = lines.get(at + 1);
+        if info_path(spec, info).is_some()
+            || first.is_some_and(|line| first_line_path(spec, line).is_some())
+        {
+            return Some((start, at));
+        }
+    }
+    Some((start, lines.len()))
 }
 
 /// Render two files in the MIGRATE emission layout — [`render_spec`] over
@@ -2759,7 +2824,9 @@ mod tests {
 
     fn driver_of(text: &str) -> (String, Vec<String>) {
         match parse_driver(text) {
-            ParsedEmission::Files { mut files, guesses } => {
+            ParsedEmission::Files {
+                mut files, guesses, ..
+            } => {
                 assert_eq!(files.len(), 1);
                 (files.remove(0), guesses)
             }
@@ -2775,12 +2842,91 @@ mod tests {
             ParsedEmission::Files {
                 files: vec![LOGIC.to_string(), FFI.to_string()],
                 guesses: vec![],
+                notes: vec![],
             }
         );
         assert_eq!(
             render_spec(&MIGRATE_SPEC, &[LOGIC, FFI]),
             render_files(LOGIC, FFI)
         );
+    }
+
+    /// The files and the notes of a reply cut by nothing but its text.
+    fn files_and_notes(text: &str) -> (Vec<String>, Vec<String>) {
+        match parse_spec(text, StopKind::Other, None, 8192, &MIGRATE_SPEC) {
+            ParsedEmission::Files { files, notes, .. } => (files, notes),
+            other => panic!("expected the files, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_reply_with_notes_is_the_same_files_and_its_notes() {
+        let files = render_files(LOGIC, FFI);
+        let plain = files_and_notes(&format!("{files}{END_SENTINEL}\n"));
+        assert!(plain.1.is_empty());
+        let with = |section: &str| format!("{files}RUHARNESS_NOTES\n{section}{END_SENTINEL}\n");
+        // A path, a fence, a refusal, the words that end a reply: under the
+        // notes' line all of it is a note, never a part of the answer.
+        let section = "- guessed the version: 202405\n- src/logic.rs\n```rust\nsrc/other.rs\n```\n\
+                       <blocked>no</blocked>\n- it ends with RUHARNESS_END_OF_OUTPUT, says the C\n";
+        let (same, notes) = files_and_notes(&with(section));
+        assert_eq!(same, plain.0);
+        assert_eq!(
+            notes,
+            [
+                "guessed the version: 202405",
+                "src/logic.rs src/other.rs <blocked>no</blocked>",
+                "it ends with RUHARNESS_END_OF_OUTPUT, says the C",
+            ]
+        );
+        // Decorated, and an open fence in it, which ends nothing.
+        let text = with("- a\n```\n- b\n").replace("RUHARNESS_NOTES", "**RUHARNESS_NOTES**:");
+        assert_eq!(
+            files_and_notes(&text),
+            (plain.0.clone(), vec!["a".into(), "b".into()])
+        );
+        // The notes first, the files after them: both are read.
+        let first = format!("RUHARNESS_NOTES\n- a\n\n{files}{END_SENTINEL}\n");
+        assert_eq!(files_and_notes(&first), (plain.0.clone(), vec!["a".into()]));
+        // The line inside a file is the file's.
+        let logic = format!("{LOGIC}/*\nRUHARNESS_NOTES\n*/\n");
+        let inside = format!("{}{END_SENTINEL}\n", render_files(&logic, FFI));
+        assert_eq!(files_and_notes(&inside), (vec![logic, FFI.into()], vec![]));
+    }
+
+    #[test]
+    fn a_reply_cut_short_in_its_notes_is_cut_short() {
+        let cut = format!(
+            "{}RUHARNESS_NOTES\n- guessed RUHARNESS_END_OF_OUT",
+            canonical_files()
+        );
+        let read = |stop| parse_spec(&cut, stop, None, 8192, &MIGRATE_SPEC);
+        for stop in [StopKind::Other, StopKind::MaxTokens] {
+            assert!(
+                matches!(read(stop), ParsedEmission::Truncated(_)),
+                "{stop:?}"
+            );
+        }
+        // As before for a turn that ended: accepted, and said.
+        let ParsedEmission::Files { guesses, notes, .. } = read(StopKind::EndTurn) else {
+            panic!("the files are whole");
+        };
+        assert!(guesses[0].contains("is missing"), "{guesses:?}");
+        assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn a_refusal_under_the_notes_line_is_one_when_there_is_no_file() {
+        let text = "RUHARNESS_NOTES\n<blocked>it needs mmap</blocked>\nRUHARNESS_END_OF_OUTPUT\n";
+        assert_eq!(
+            parse_spec(text, StopKind::EndTurn, None, 8192, &MIGRATE_SPEC),
+            ParsedEmission::Blocked("it needs mmap".into())
+        );
+    }
+
+    /// The canonical reply without its last line.
+    fn canonical_files() -> String {
+        render_files(LOGIC, FFI)
     }
 
     #[test]

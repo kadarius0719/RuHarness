@@ -2755,6 +2755,7 @@ mod tests {
             step: at,
             began: 0,
             awaiting: None,
+            writer_notes: Vec::new(),
             linked: linked.iter().map(|s| s.to_string()).collect(),
             driver_rules,
             features: String::new(),

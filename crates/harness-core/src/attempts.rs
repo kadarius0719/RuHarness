@@ -319,6 +319,14 @@ pub struct AttemptRecord {
     /// optional: a record without it says nothing about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaiting: Option<String>,
+    /// What the writers of its answers said they had to guess or could not
+    /// do as the C does ([`crate::writer_notes`]): their own words, safe to
+    /// show and cut, never checked and never read to decide anything.
+    /// Additive and optional: omitted when empty (an answer without the
+    /// section, every record written before it was asked for). Not an input
+    /// of the attempt's id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writer_notes: Vec<crate::writer_notes::WriterNote>,
 }
 
 /// `skip_serializing_if` for the numbers of [`AttemptRecord`].
@@ -1151,7 +1159,7 @@ pub fn load_supersessions(ledger: &Ledger, unit: &str) -> Result<Vec<Supersessio
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1254,6 +1262,7 @@ mod tests {
             step: 0,
             began: 0,
             awaiting: None,
+            writer_notes: Vec::new(),
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),
@@ -1328,6 +1337,7 @@ mod tests {
             step: 0,
             began: 0,
             awaiting: None,
+            writer_notes: Vec::new(),
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),
@@ -1382,11 +1392,12 @@ mod tests {
         assert!(json.contains("\"input_tokens\":null"), "{json}");
     }
 
-    fn prov_rec(id: &str, kind: &str, outcome: &str, digest: &str) -> AttemptRecord {
+    pub(crate) fn prov_rec(id: &str, kind: &str, outcome: &str, digest: &str) -> AttemptRecord {
         AttemptRecord {
             step: 0,
             began: 0,
             awaiting: None,
+            writer_notes: Vec::new(),
             linked: Vec::new(),
             driver_rules: 0,
             features: String::new(),

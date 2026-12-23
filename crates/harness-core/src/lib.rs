@@ -59,6 +59,7 @@ pub mod verdict;
 pub mod waiting;
 pub mod walk;
 pub mod worth_knowing;
+pub mod writer_notes;
 
 pub use config::{TargetConfig, TargetContext};
 pub use error::Error;
