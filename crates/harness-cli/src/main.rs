@@ -2381,8 +2381,7 @@ fn cut_off(
                 true => format!(
                     "the test program is what must be mended, not the Rust: {}{}",
                     varies::how_to_mend(ctx, ledger, facts, unit, "varied")?,
-                    (verdict.only_cut_off().and_then(|c| c.seen_when_cut_off()))
-                        .map_or("", harness_core::found_to_vary::or_give_longer)
+                    varies::or_give_longer(ctx, ledger, facts, unit)?
                 ),
                 false => kept.to_do(ctx.tool.as_deref()),
             };
@@ -2418,7 +2417,6 @@ fn stays_in_use(ctx: &TargetContext, id: &str, words: &str) -> String {
 fn known_of_the_test(
     ctx: &TargetContext,
     ledger: &Ledger,
-    plan_path: &Path,
     facts: &Facts,
     unit: &harness_core::Unit,
     verdict: &harness_core::Verdict,
@@ -2426,12 +2424,7 @@ fn known_of_the_test(
     if !harness_core::found_to_vary::as_the_test_program_is_checked(verdict) {
         return Ok(None);
     }
-    let plan = Plan::load(plan_path)?;
-    let lookup = harness_core::deps::Lookup::new(&plan);
-    let now = harness_core::test_program::Now::read(ctx, facts, &lookup, unit)?;
-    Ok(harness_core::test_program::known_to_vary(
-        ledger, &unit.id, &now,
-    )?)
+    varies::known_of_the_test(ctx, ledger, facts, unit)
 }
 
 /// What `verify` stores and says of `verdict`, and its exit code.
@@ -2491,16 +2484,16 @@ fn verify_outcome(
     if has_a_test_program {
         harness_core::found_to_vary::add_judged(ledger, unit_id, verdict, earlier.as_ref())?;
         if now.green {
-            if let Some(found) = known_of_the_test(ctx, ledger, plan_path, facts, unit, verdict)? {
+            if let Some(found) = known_of_the_test(ctx, ledger, facts, unit, verdict)? {
                 now = now.held_to(&found);
                 out(format!(
                     "verify: this time every run gave the same result, but {unit_id}'s test \
                      program was found once not to print the same on every run with the C itself, \
                      on these same files. One steady check does not take that back: {unit_id} \
                      stays red until its test program changes{}",
-                    match found.certain() {
-                        true => "",
-                        false => ", or a run is given longer (`timeout_secs` under [oracle])",
+                    match found.ends_with_a_longer_limit() {
+                        true => ", or a run is given longer (`timeout_secs` under [oracle])",
+                        false => "",
                     }
                 ));
             }

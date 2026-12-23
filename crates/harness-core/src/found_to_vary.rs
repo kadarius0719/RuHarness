@@ -139,6 +139,26 @@ impl Finding {
         !says_only_cut_off(&self.detail)
     }
 
+    /// It says nothing any more once a run is given longer: it came of runs
+    /// that were cut off, and says how long each was given. One without that,
+    /// of an earlier harness, holds under any limit ([`counts_under`]).
+    pub fn ends_with_a_longer_limit(&self) -> bool {
+        !self.certain() && self.limit_secs.is_some()
+    }
+
+    /// What to say beside the way to mend the test program: where it is one,
+    /// that a longer limit is the other way. Empty for every other finding.
+    pub fn or_give_longer(&self) -> &'static str {
+        match self.ends_with_a_longer_limit() {
+            true => {
+                ". If it only needs longer than a run is given, raise `timeout_secs` under \
+                 [oracle] in harness.toml instead: what runs that were cut off said of it holds \
+                 no longer then"
+            }
+            false => "",
+        }
+    }
+
     /// `<check>: <detail>`.
     pub fn words(&self) -> String {
         format!("{}: {}", self.check, self.detail)
@@ -177,19 +197,6 @@ impl Finding {
 /// Rust.
 pub fn counts_under(then: Option<u64>, now: u64) -> bool {
     then.is_none_or(|then| now <= then)
-}
-
-/// What to say beside the way to mend a test program of which `detail` was
-/// found: with runs that were only cut off, that a longer limit is the other
-/// way. Empty for what is certain.
-pub fn or_give_longer(detail: &str) -> &'static str {
-    match says_only_cut_off(detail) {
-        true => {
-            ". If it only needs longer than a run is given, raise `timeout_secs` under [oracle] \
-             in harness.toml instead: what runs that were cut off said of it holds no longer then"
-        }
-        false => "",
-    }
 }
 
 /// Whether the judge ran the test program of `verdict` on nothing but C, as

@@ -500,10 +500,11 @@ fn known_with(
         return Ok(Some(found));
     }
     let listed = crate::found_to_vary::load(ledger, unit)?;
-    // What is certain first; of equals, the first.
+    // What a longer limit does not end comes first, and of that what is
+    // certain; of equals, the first.
     Ok((listed.into_iter().filter(|f| f.holds(now.limit_secs)))
         .filter_map(|found| now.found(found))
-        .min_by_key(|found| !found.certain()))
+        .min_by_key(|found| (found.ends_with_a_longer_limit(), !found.certain())))
 }
 
 /// The note of a measure of `unit`'s test program whose runs did not end in
@@ -558,7 +559,7 @@ fn why_not(
     match known_with(ledger, id, now, record) {
         Ok(None) => {}
         Ok(Some(found)) => {
-            let longer = crate::found_to_vary::or_give_longer(&found.detail);
+            let longer = found.or_give_longer();
             return of_other_inputs(
                 "it does not print the same on every run".into(),
                 format!("{}{longer}", anew()),
@@ -1051,6 +1052,23 @@ mod tests {
             .expect("read")
             .is_none());
         assert_eq!(why(&longer, Some(&good)), None);
+        // One an earlier harness wrote says no limit: a longer one does not
+        // end it, so nobody is told to raise it, whatever stands beside it.
+        let listed = std::fs::read_to_string(&list).expect("list");
+        let limited = listed.lines().last().expect("a line");
+        let without = limited.replace(",\"limit_secs\":9", "");
+        assert_ne!(without, limited);
+        for lines in [format!("{without}\n"), format!("{limited}\n{without}\n")] {
+            std::fs::write(&list, lines).expect("an earlier list");
+            for now in [&now, &longer] {
+                let said = why(now, Some(&good)).expect("still held");
+                assert!(
+                    said.starts_with(new_one) && !said.contains("timeout_secs"),
+                    "{said}"
+                );
+            }
+        }
+        std::fs::write(&list, listed).expect("put back");
         let red = check(&ledger, &unit, &longer, Some(&cut_off), None);
         let red = red.out_of_date.expect("it did not pass");
         assert_eq!(red.comes_first(false), First::Measure);

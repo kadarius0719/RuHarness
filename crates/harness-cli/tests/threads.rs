@@ -1727,6 +1727,26 @@ fn a_verify_with_one_run_of_the_c_cut_off_keeps_the_verdict() {
     run_limit(root, TIME_LIMIT + 1);
     let r = verify();
     assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
+    // The line of an earlier harness says no limit: it still holds, and nobody
+    // is told that more time ends it.
+    let list = unit.join("found-to-vary.jsonl");
+    let listed = std::fs::read_to_string(&list).unwrap();
+    let without = listed.replace(&format!(",\"limit_secs\":{TIME_LIMIT}"), "");
+    assert_ne!(without, listed);
+    std::fs::write(&list, without).unwrap();
+    let measure = ["gen-driver", "u-work", "--measure-again", "--target", "."];
+    for (r, held) in [
+        (verify(), "stays red until its test program changes\n"),
+        (harness(root, &measure), "so it is not measured again"),
+    ] {
+        assert_eq!(r.code, 10, "{}", r.said);
+        assert!(r.said.contains(held), "{held}: {}", r.said);
+        assert!(
+            !r.said.contains("given longer") && !r.said.contains("timeout_secs"),
+            "{}",
+            r.said
+        );
+    }
 }
 
 /// Neither does a run of the C that is cut off count against a try that is

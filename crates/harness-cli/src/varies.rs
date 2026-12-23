@@ -25,7 +25,7 @@ use crate::speed::{waiting, Asker, Posed};
 use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::driver::DriverValidation;
-use harness_core::found_to_vary::or_give_longer;
+use harness_core::found_to_vary::Finding;
 use harness_core::ledger::Ledger;
 use harness_core::test_program::{known_to_vary, Now};
 use harness_core::verdict::{
@@ -61,6 +61,31 @@ impl Of {
             Of::TestProgram => "test program",
         }
     }
+}
+
+/// What is known against the test program of `unit` in place, of the C and the
+/// pieces it is linked with as they are now.
+pub(crate) fn known_of_the_test(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+) -> Result<Option<Finding>> {
+    let plan = harness_core::Plan::load(&ledger.plan_path())?;
+    let lookup = harness_core::deps::Lookup::new(&plan);
+    let now = Now::read(ctx, facts, &lookup, unit)?;
+    Ok(known_to_vary(ledger, &unit.id, &now)?)
+}
+
+/// [`Finding::or_give_longer`] of that; empty where nothing is known.
+pub(crate) fn or_give_longer(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    unit: &Unit,
+) -> Result<&'static str> {
+    let known = known_of_the_test(ctx, ledger, facts, unit)?;
+    Ok(known.map_or("", |found| found.or_give_longer()))
 }
 
 /// The last check of `unit`, when it was made on the piece's C, test
@@ -234,7 +259,7 @@ pub(crate) fn to_mend(
         Some(found) => format!(
             "The test program is what must be mended, not the Rust: {}{}",
             how_to_mend(ctx, ledger, facts, unit, "varied")?,
-            or_give_longer(&found.detail)
+            found.or_give_longer()
         ),
         None => format!(
             "It was linked with Rust of other pieces: `{}` measures it with the C of every piece, \
@@ -286,7 +311,7 @@ pub(crate) fn test_program_first(
              no Rust can be judged by it: mend the test program first, {}{}. The judge said: {words}",
             unit.id,
             how_to_mend(ctx, ledger, facts, unit, "varied")?,
-            or_give_longer(detail_of(&words))
+            or_give_longer(ctx, ledger, facts, unit)?
         );
     }
     Ok(())
@@ -557,7 +582,7 @@ pub(crate) fn next_step(
         format!(
             "verify: next: the test program is what must be mended, not the Rust: {}{}",
             how_to_mend(ctx, ledger, facts, unit, "varied")?,
-            or_give_longer(&check.detail)
+            or_give_longer(ctx, ledger, facts, unit)?
         )
     } else {
         format!(

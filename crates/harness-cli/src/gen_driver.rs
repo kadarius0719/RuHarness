@@ -777,7 +777,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
              with are the same as then. A check of them that passes now would prove nothing, so \
              it is not measured again, and no Rust is judged by it; {}{}",
             how_to_mend("varied")?,
-            harness_core::found_to_vary::or_give_longer(&found.detail)
+            found.or_give_longer()
         ));
         return Ok(EXIT_ORACLE_RED);
     }
@@ -905,7 +905,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
             "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
              counts; {}{}",
             how_to_mend("varied")?,
-            harness_core::found_to_vary::or_give_longer(&found.detail)
+            known_to_vary(ledger, unit_id, &now)?.map_or("", |kept| kept.or_give_longer())
         ));
         return Ok(EXIT_ORACLE_RED);
     }
