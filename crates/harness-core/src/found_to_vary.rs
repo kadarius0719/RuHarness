@@ -50,6 +50,11 @@ pub struct Finding {
     /// nothing ([`crate::did_not_end`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seen_twice: bool,
+    /// How long a run was given then, in seconds; only of one that came from
+    /// runs cut off alone. With more time the same program may end well, so it
+    /// says nothing under a longer limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_secs: Option<u64>,
     /// The day, `YYYY-MM-DD` (UTC).
     pub on: String,
 }
@@ -102,19 +107,35 @@ impl Finding {
             check: check.name.clone(),
             detail: check.detail.clone(),
             seen_twice: false,
+            limit_secs: None,
             on: crate::ledger::now_utc().chars().take(10).collect(),
         })
     }
 
-    /// It holds against the files it was made on. One made of runs that did
-    /// not end or could not be started holds once it was seen twice: until
-    /// then a busy machine may be all there was to it.
-    pub fn holds(&self) -> bool {
-        self.seen_twice || self.certain()
+    /// This, seen for the second time, on runs given `limit_secs`; one that is
+    /// certain needs neither.
+    fn seen_again(self, limit_secs: u64) -> Finding {
+        if self.certain() {
+            return self;
+        }
+        Finding {
+            seen_twice: true,
+            limit_secs: Some(limit_secs),
+            ..self
+        }
     }
 
-    /// Runs that ended differed: no busy machine does that.
-    pub(crate) fn certain(&self) -> bool {
+    /// It holds against the files it was made on where runs are given
+    /// `limit_secs`. One made of runs that did not end or could not be started
+    /// holds once it was seen twice (until then a busy machine may be all
+    /// there was to it), and not once they are given longer.
+    pub fn holds(&self, limit_secs: u64) -> bool {
+        self.certain() || self.seen_twice && counts_under(self.limit_secs, limit_secs)
+    }
+
+    /// Runs that ended differed: no busy machine does that, and no time limit
+    /// had a part in it.
+    pub fn certain(&self) -> bool {
         !says_only_cut_off(&self.detail)
     }
 
@@ -147,6 +168,27 @@ impl Finding {
             && self.driver == other.driver
             && self.memory_checker == other.memory_checker
             && same_pieces(&self.dependencies, &other.dependencies)
+    }
+}
+
+/// Whether runs that were cut off when each was given `then` seconds (`None`:
+/// an earlier harness did not say) say anything where one is given `now`: only
+/// when that is no longer. The one rule for the test program, the C and the
+/// Rust.
+pub fn counts_under(then: Option<u64>, now: u64) -> bool {
+    then.is_none_or(|then| now <= then)
+}
+
+/// What to say beside the way to mend a test program of which `detail` was
+/// found: with runs that were only cut off, that a longer limit is the other
+/// way. Empty for what is certain.
+pub fn or_give_longer(detail: &str) -> &'static str {
+    match says_only_cut_off(detail) {
+        true => {
+            ". If it only needs longer than a run is given, raise `timeout_secs` under [oracle] \
+             in harness.toml instead: what runs that were cut off said of it holds no longer then"
+        }
+        false => "",
     }
 }
 
@@ -251,18 +293,20 @@ fn read(path: &Path) -> Result<(String, Vec<Finding>), Error> {
 /// Add what `record`, a check of `unit`'s test program, found of that kind,
 /// every earlier line kept as it is; nothing when it found none that holds
 /// ([`Finding::holds`]), or when the file holds a finding of the same files
-/// already: a certain one is added beside one of runs that were cut off.
+/// already: a certain one is added beside one of runs that were cut off, and
+/// one of those beside one that has lapsed.
 pub fn add(ledger: &Ledger, unit: &str, record: &DriverValidation) -> Result<(), Error> {
     Finding::of(record).map_or(Ok(()), |found| add_finding(ledger, unit, found))
 }
 
 fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
-    if !new.holds() {
+    let limit = new.limit_secs.unwrap_or_default();
+    if !new.holds(limit) {
         return Ok(());
     }
     let path = ledger.found_to_vary_path(unit);
     let (mut text, found) = read(&path).map_err(|e| unreadable(unit, &e))?;
-    let as_good = |f: &Finding| f.holds() && (f.certain() || !new.certain());
+    let as_good = |f: &Finding| f.certain() || !new.certain() && f.holds(limit);
     if found.iter().any(|f| as_good(f) && f.same_files(&new)) {
         return Ok(());
     }
@@ -301,11 +345,16 @@ pub fn add_judged(
 }
 
 /// Add what `verdict`, which is none since runs of the C were cut off
-/// ([`Verdict::only_cut_off`]), saw for the second time in a row, and answer
-/// whether it could: only of runs of which others ended, and with nothing but
-/// C linked. Otherwise a program that never ends, or the Rust of another
-/// piece, may be all there is to it, and a measure settles that.
-pub(crate) fn add_seen_twice(ledger: &Ledger, verdict: &Verdict) -> Result<bool, Error> {
+/// ([`Verdict::only_cut_off`]), saw for the second time in a row, each run
+/// given `limit_secs`, and answer whether it could: only of runs of which
+/// others ended, and with nothing but C linked. Otherwise a program that never
+/// ends, or the Rust of another piece, may be all there is to it, and a measure
+/// settles that.
+pub(crate) fn add_seen_twice(
+    ledger: &Ledger,
+    verdict: &Verdict,
+    limit_secs: u64,
+) -> Result<bool, Error> {
     let mut seen = verdict.clone();
     for check in &mut seen.checks {
         if let Some(words) = check.seen_when_cut_off() {
@@ -314,11 +363,7 @@ pub(crate) fn add_seen_twice(ledger: &Ledger, verdict: &Verdict) -> Result<bool,
     }
     match Finding::in_verdict(&seen).filter(Finding::of_c_alone) {
         Some(found) => {
-            let found = Finding {
-                seen_twice: true,
-                ..found
-            };
-            add_finding(ledger, &verdict.unit, found)?;
+            add_finding(ledger, &verdict.unit, found.seen_again(limit_secs))?;
             Ok(true)
         }
         None => Ok(false),
@@ -330,8 +375,9 @@ pub(crate) fn add_seen_twice(ledger: &Ledger, verdict: &Verdict) -> Result<bool,
 /// found of varying is added to the list first, and so is what the records
 /// it takes the place of had found (one an earlier harness made is on no
 /// list). One that passed takes the note of a measure whose runs did not end
-/// away ([`crate::did_not_end`]). `seen_twice`: runs of it were cut off, and
-/// so they were in an earlier measure of the same files.
+/// away ([`crate::did_not_end`]). `seen_again`: runs of it were cut off, and
+/// so they were in an earlier measure of the same files; then how long each
+/// was given, in seconds.
 ///
 /// `Some`: one line for the person, that a record it took the place of could
 /// not be read, so that what it had found is lost. That stops nothing: a new
@@ -341,7 +387,7 @@ pub fn keep(
     unit: &str,
     check: &DriverValidation,
     counts: bool,
-    seen_twice: bool,
+    seen_again: Option<u64>,
 ) -> Result<Option<String>, Error> {
     let record = ledger.driver_validation_path(unit);
     let newest = ledger.driver_measure_path(unit);
@@ -354,14 +400,11 @@ pub fn keep(
         }
     }
     if let Some(found) = Finding::of(check) {
-        add_finding(
-            ledger,
-            unit,
-            Finding {
-                seen_twice,
-                ..found
-            },
-        )?;
+        let found = match seen_again {
+            Some(limit) => found.seen_again(limit),
+            None => found,
+        };
+        add_finding(ledger, unit, found)?;
     }
     if counts {
         check.store(&record)?;
@@ -439,7 +482,7 @@ mod tests {
         let seen_twice = |now: &Verdict| {
             let mut now = now.clone();
             now.checks[0] = Check::cut_off("differential-driver", &now.checks[0].detail);
-            add_seen_twice(&ledger, &now).expect("added")
+            add_seen_twice(&ledger, &now, 9).expect("added")
         };
         assert!(!seen_twice(&of(rust, &cut_off)));
         assert!(!seen_twice(&of(c, "C-side run failed: timed out after 9s")));
@@ -452,6 +495,18 @@ mod tests {
         add(&of(c, &varies), None);
         assert!(seen_twice(&of(c, &cut_off)));
         assert_eq!(lines(), 2);
+        // One of runs that were cut off lapses where a run is given longer, and
+        // the next is written beside it; what is certain holds under any limit.
+        std::fs::write(ledger.found_to_vary_path("u"), "").expect("emptied");
+        assert!(seen_twice(&of(c, &cut_off)) && seen_twice(&of(c, &cut_off)));
+        let found = load(&ledger, "u").expect("the list");
+        assert_eq!((found.len(), found[0].limit_secs), (1, Some(9)));
+        assert!(found[0].holds(9) && found[0].holds(3) && !found[0].holds(10));
+        let longer = Finding::in_verdict(&of(c, &cut_off)).expect("found");
+        add_finding(&ledger, "u", longer.seen_again(10)).expect("added");
+        assert_eq!(lines(), 2);
+        let certain = Finding::in_verdict(&of(c, &varies)).expect("found");
+        assert!(certain.holds(1_000_000) && certain.clone().seen_again(9) == certain);
         std::fs::write(ledger.found_to_vary_path("u"), "").expect("emptied");
         add(&of(c, "red for another reason"), Some(&of(c, &varies)));
         assert_eq!(lines(), 1, "what the verdict before it had found is kept");

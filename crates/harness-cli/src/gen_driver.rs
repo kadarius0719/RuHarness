@@ -775,8 +775,9 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
             "gen-driver: {unit_id}'s test program was found not to print the same on every run \
              ({words}), and the piece's C, the test program's text and the pieces it is linked \
              with are the same as then. A check of them that passes now would prove nothing, so \
-             it is not measured again, and no Rust is judged by it; {}",
-            how_to_mend("varied")?
+             it is not measured again, and no Rust is judged by it; {}{}",
+            how_to_mend("varied")?,
+            harness_core::found_to_vary::or_give_longer(&found.detail)
         ));
         return Ok(EXIT_ORACLE_RED);
     }
@@ -803,16 +804,19 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     let (v, times, not_ended) =
         harness_oracle::measure_again(ctx, unit, &ledger.driver_path(unit_id))?;
     tell_times(ledger, unit_id, &times);
-    let seen_twice = not_ended.is_some();
+    let limit = ctx.config.run_limit_secs();
+    let seen_again = not_ended.is_some().then_some(limit);
     if let Some(seen) = not_ended {
         let once = seen.words();
-        if harness_core::test_program::runs_did_not_end(ledger, unit_id, &now).is_none() {
-            Note::keep(ledger, unit_id, &v.inputs, &seen)?;
+        let before = harness_core::test_program::runs_did_not_end(ledger, unit_id, &now);
+        if !before.is_some_and(|note| note.counts_under(limit)) {
+            Note::keep(ledger, unit_id, &v.inputs, &seen, limit)?;
             return Err(harness_core::Error::CannotMeasure(format!(
                 "the test program of `{unit_id}` could not be measured: {once}. A busy machine \
                  does that too, so it says nothing certain, and what is recorded of the test \
                  program stays as it is. `{}` measures it again and asks no model, best when \
-                 the machine has little else to do; a second time it counts as a result",
+                 the machine has little else to do; a second time it counts as a result, unless a \
+                 run is given longer until then (`timeout_secs` under [oracle] in harness.toml)",
                 crate::hint(ctx, &format!("gen-driver {unit_id} --measure-again"))
             ))
             .into());
@@ -851,7 +855,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     if v.green {
-        keep(ledger, unit_id, &v, true, false)?;
+        keep(ledger, unit_id, &v, true, None)?;
         out(format!(
             "gen-driver: measured {unit_id}'s test program again and recorded {}",
             validation_path.display()
@@ -861,7 +865,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
         return Ok(0);
     }
-    let varies = Finding::of(&v).map(|found| found.words());
+    let varies = Finding::of(&v);
     let differs = varies::what_a_measure_differs(&v);
     let in_rust = harness_core::deps::accepted_crate(ledger, unit).is_some();
     // One that does not print the same on every run can judge nothing: the
@@ -870,7 +874,7 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     // Rust either; the record of a piece already in Rust stays, since that
     // Rust was held to the C in the plain build.
     let counts = varies.is_some() || (differs.is_some() && !in_rust);
-    keep(ledger, unit_id, &v, counts, seen_twice)?;
+    keep(ledger, unit_id, &v, counts, seen_again)?;
     out(format!("gen-driver: {}", stopped_words(&v)));
     for line in crate::missed::refusal_lines(
         &ctx.root,
@@ -895,12 +899,13 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         }
     }
     let ask = crate::model_hint(ctx, &format!("gen-driver {unit_id} --promote"));
-    if let Some(words) = varies {
-        out(format!("gen-driver: {words}"));
+    if let Some(found) = varies {
+        out(format!("gen-driver: {}", found.words()));
         out(format!(
             "gen-driver: so no Rust can be judged by it, and its earlier record no longer \
-             counts; {}",
-            how_to_mend("varied")?
+             counts; {}{}",
+            how_to_mend("varied")?,
+            harness_core::found_to_vary::or_give_longer(&found.detail)
         ));
         return Ok(EXIT_ORACLE_RED);
     }
@@ -1060,10 +1065,10 @@ fn keep(
     unit_id: &str,
     check: &DriverValidation,
     counts: bool,
-    seen_twice: bool,
+    seen_again: Option<u64>,
 ) -> Result<()> {
     if let Some(lost) =
-        harness_core::found_to_vary::keep(ledger, unit_id, check, counts, seen_twice)?
+        harness_core::found_to_vary::keep(ledger, unit_id, check, counts, seen_again)?
     {
         out(format!("gen-driver: {lost}"));
     }
@@ -1160,7 +1165,7 @@ fn promote_driver(
             Ok((harness_oracle::InPlace::Same, times)) => {
                 out(same_in_place_line().to_string());
                 tell_times(ledger, &unit.id, &times);
-                keep(ledger, &unit.id, validation, true, false)?;
+                keep(ledger, &unit.id, validation, true, None)?;
                 return Ok(());
             }
             // Something differs where it now lives: the full check says.
@@ -1179,7 +1184,7 @@ fn promote_driver(
         });
     match validation {
         Ok(v) if v.green => {
-            keep(ledger, &unit.id, &v, true, false)?;
+            keep(ledger, &unit.id, &v, true, None)?;
             Ok(())
         }
         Ok(v) => {

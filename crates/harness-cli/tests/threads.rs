@@ -928,7 +928,7 @@ fn first_time_a_note(root: &Path, what: &str) {
         &seen,
         "A busy machine does that too",
         "`harness gen-driver u-work --measure-again` measures it again and asks no model",
-        "a second time it counts as a result",
+        "a second time it counts as a result, unless a run is given longer until then",
     ] {
         assert!(r.said.contains(words), "{words}: {}", r.said);
     }
@@ -1035,6 +1035,40 @@ fn one_run_that_does_not_end_varies_only_the_second_time() {
     );
     assert_eq!(found(&unit).len(), 1);
     known_to_vary(root);
+
+    // With more time for a run it holds no longer: the stop said so, and the
+    // measure, which asks no model, says what holds now.
+    assert!(r.said.contains("raise `timeout_secs`"), "{}", r.said);
+    run_limit(root, TIME_LIMIT + 1);
+    let r = measured_again(root);
+    assert_eq!(r.code, 0, "{}", r.said);
+    run_limit(root, TIME_LIMIT);
+    let r = measured_again(root);
+    assert!(
+        r.code == 10 && r.said.contains("was found not to print the same"),
+        "{}",
+        r.said
+    );
+}
+
+/// The time limit was raised between two measures whose runs did not end: the
+/// second is a first time again, and nothing goes on the list for it.
+#[test]
+fn a_measure_after_the_limit_was_raised_is_a_first_time_again() {
+    let (tmp, turns) = busy_when_told("cli-threads-raised", WAITS_FOR_ITS_TURN);
+    let root = tmp.path();
+    let unit = root.join("migration/units/u-work");
+    busy(&turns);
+    turns.say("x");
+    first_time_a_note(root, "1 of 2 runs");
+    run_limit(root, TIME_LIMIT + 1);
+    for (code, listed) in [(1, 0), (10, 1)] {
+        turns.say("x");
+        let r = measured_again(root);
+        assert_eq!(r.code, code, "{}", r.said);
+        assert_eq!(found(&unit).len(), listed, "{}", r.said);
+    }
+    calm(&turns);
 }
 
 /// A run that ended and printed something else with the memory checker on, or
@@ -1672,6 +1706,21 @@ fn a_verify_with_one_run_of_the_c_cut_off_keeps_the_verdict() {
         said.contains("[verified; not judged since]") && said.contains("for the second time in a"),
         "{said}"
     );
+    // The machine has time again. It passes and is held to the list, with what
+    // to do; with more time for a run, what was cut off says nothing.
+    let verify = || harness(root, &["verify", "u-work", "--target", "."]);
+    let r = verify();
+    assert_eq!(r.code, 10, "{}", r.said);
+    for words in [
+        "stays red until its test program changes, or a run is given longer",
+        "verify: next: the test program is what must be mended, not the Rust: ",
+        "raise `timeout_secs` under [oracle]",
+    ] {
+        assert!(r.said.contains(words), "{words}: {}", r.said);
+    }
+    run_limit(root, TIME_LIMIT + 1);
+    let r = verify();
+    assert!(r.code == 0 && r.said.contains("GREEN"), "{}", r.said);
 }
 
 /// Neither does a run of the C that is cut off count against a try that is

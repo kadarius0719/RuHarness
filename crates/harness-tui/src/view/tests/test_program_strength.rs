@@ -506,7 +506,7 @@ fn a_measure_that_did_not_end_is_said_and_holds_nothing_up() {
         first.next_step(),
         first.snapshot.units[0].no_new_rust(),
     );
-    harness_core::did_not_end::Note::keep(&ledger, PIECE, &record.inputs, &seen).unwrap();
+    harness_core::did_not_end::Note::keep(&ledger, PIECE, &record.inputs, &seen, 60).unwrap();
     let mut app = app_of_path(&first.config.target);
     let after = (
         app.files.units[0].state.clone(),

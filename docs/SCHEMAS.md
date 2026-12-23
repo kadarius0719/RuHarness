@@ -2050,7 +2050,7 @@ no longer speak of a busy machine: that Rust is named as the suspect.
 **A re-check of Rust in use that ends so** is stored beside the verdict, which stays:
 `units/<id>/oracle-not-judged.json`, `{"unit", "when", "switches"?, "pieces"?: [<unit>], "why",
 "verdict": "<the hash of oracle-latest.json>", "cut_off"?: {"unit_source", "driver"?, "dependencies"?,
-"whole_program"?, "again"?, "ended_with_c_alone"?, "on_the_list"?}}`. While it is there, and is of that verdict,
+"whole_program"?, "limit_secs"?, "again"?, "ended_with_c_alone"?, "on_the_list"?}}`. While it is there, and is of that verdict,
 `state status` adds `not-judged` to the stale inputs and shows `[verified; not judged since]`
 with what to do; the report carries it as `not_judged`. The piece does not count as current
 anywhere: `run --list`, `build` and the cockpit name it as one that needs attention (never as
@@ -2062,7 +2062,9 @@ after one, names it at the end and exits 1. The next verdict on the piece moves 
 `units/<id>/withdrawn/`; one made by an older harness ends it too, by its hash.
 
 `cut_off` is there when runs of the C were cut off, with the files of that check. `again`: the check
-before it ended so too, on the same files (with nothing but C linked, a measure that passed in
+before it ended so too, on the same files, and a run was given no more time than then (`limit_secs`:
+after a person raised it, as the tool advises, it is a first time again; with nothing but C
+linked, a measure that passed in
 between takes the first away, as in `driver-not-measured.json`). `ended_with_c_alone`: a measure of
 the test program passed since the first. `on_the_list`: seen for the second time, with nothing but C
 linked and beside runs that ended, it is certain of the test program and went to
@@ -2753,8 +2755,9 @@ gave. One that gave something else is a result at once, said as that difference,
 had printed another line before it was stopped. A compiler stopped at
 the same limit while it built the program for a check is such a case too. Then the command ends with `Error::CannotMeasure` (exit 1) and stores
 nothing else: `driver-validation.json`, `driver-measure.json` and `found-to-vary.jsonl` stay as they
-are. When the note is there already, of the same files, the measure is the result it is: stored as
-any other, and a finding of varying goes on the list with `seen_twice`. A measure that passes moves
+are. When the note is there already, of the same files, and a run is given no more time than then, the
+measure is the result it is: stored as any other, and a finding of varying goes on the list with
+`seen_twice`. A measure that passes moves
 the note to `withdrawn/`, and with it the first time: a test program that hangs once in very many
 runs may never be seen to twice in a row, and counts (known and accepted, 2026-12-22). A run ended by a signal, or that printed too much, is a result at once; so
 is every run of a text a model has just handed over, and of a planted bug.
@@ -2765,6 +2768,8 @@ is every run of a text a model has just handed over, and of a planted bug.
 `unit_source`, `driver`, `dependencies`, `memory_checker`: the files, as in `found-to-vary.jsonl`,
 compared the same way. `check`; `of`: how many runs it made; `not_ended`: how many of them did not
 end within `secs` seconds (the run limit, or the shorter limit on a test program's own time);
+`limit_secs`: how long a run was given then (`timeout_secs`; absent in a note of an earlier harness):
+once a run is given longer, the next such measure is a first time again;
 `not_started` (when not 0): how many could not be started. `compiler` (when true): it was the
 compiler that did not end, and `of` and `not_ended` are 1. `measure`: the hash of
 `driver-measure.json` then (left out when there was none); once another measure is stored the note is
@@ -2799,9 +2804,14 @@ was linked with, as `driver-validation.json`'s `inputs` give them (`dependencies
 empty; compared without regard to order). `memory_checker`: only for a finding of the `sanitizers`
 or `sanitizers-rust` check, what those builds were given, as `inputs.toolchain` says it; such a finding counts only under
 the same. `check`, `detail`: the check that found it and its words. `seen_twice` (when true): it was
-seen in two measures, or two checks of the piece's Rust, of these files. `on`: the day (UTC). A finding whose words show only a run that
-timed out or could not be started, beside runs that ended well, holds only with `seen_twice`
-(`Finding::holds`): without it the line, or an earlier harness's record that says so, is no finding.
+seen in two measures, or two checks of the piece's Rust, of these files. `limit_secs`: beside it, how
+long a run was given the second time. `on`: the day (UTC). A finding whose words show only a run that
+timed out or could not be started, beside runs that ended well, holds only with `seen_twice`, and
+only while a run is given no more time than that (`Finding::holds`): with a higher `timeout_secs`
+under `[oracle]` it has lapsed, the test program is measured again, and the Rust is judged by it. Put
+back, it holds again. What stops at such a finding names the setting beside the way to mend the test
+program. The same rule holds for the Rust (below). Without `seen_twice` the line, or an earlier
+harness's record that says so, is no finding.
 Such a record is not copied to the list, such a line stays where it is and nobody goes by it, and
 the test program is measured again. The reader
 (`harness_core::found_to_vary::load`) is strict: a link, a file over 4 MiB, an unknown key or a

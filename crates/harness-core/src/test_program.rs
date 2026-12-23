@@ -66,6 +66,10 @@ pub struct Now<'a, 'p> {
     /// Its functions that are written in a header
     /// ([`Facts::written_in_headers`]).
     pub in_headers: Vec<(String, (u32, u32))>,
+    /// How long a run is given ([`crate::config::TargetConfig::run_limit_secs`]):
+    /// no part of which files these are, but of what runs that were cut off
+    /// say of them ([`Finding::holds`]).
+    pub limit_secs: u64,
 }
 
 /// The project a [`Now`] was read from.
@@ -102,6 +106,7 @@ impl<'a, 'p> Now<'a, 'p> {
             rust_in_use: deps::accepted_crate(&Ledger::of(ctx), unit).is_some(),
             project: Some(Project { ctx, facts, lookup }),
             in_headers: facts.written_in_headers(&unit.files, &unit.symbols),
+            limit_secs: ctx.config.run_limit_secs(),
         })
     }
 
@@ -465,8 +470,8 @@ pub fn record_gone(ledger: &Ledger, unit: &str, tool: Option<&str>) -> Option<Le
 /// records of its checks and of the list of every such finding
 /// ([`crate::found_to_vary`]), here and nowhere else: a check of those files
 /// that passes proves nothing against it, whatever was measured in between.
-/// Only other files clear it, most often a new test program's. A list that
-/// cannot be read is an error that says how to put it right.
+/// Only other files clear it, most often a new test program's, or, of runs
+/// that were only cut off, a longer time limit. A list that cannot be read is an error that says how to put it right.
 pub fn known_to_vary(
     ledger: &Ledger,
     unit: &str,
@@ -485,7 +490,7 @@ fn known_with(
     record: Option<&DriverValidation>,
 ) -> Result<Option<Finding>, Error> {
     let of = |v: &DriverValidation| {
-        (Finding::of(v).filter(Finding::holds)).and_then(|found| now.found(found))
+        (Finding::of(v).filter(|f| f.holds(now.limit_secs))).and_then(|found| now.found(found))
     };
     if let Some(found) = record.and_then(of) {
         return Ok(Some(found));
@@ -496,14 +501,15 @@ fn known_with(
     }
     let listed = crate::found_to_vary::load(ledger, unit)?;
     // What is certain first; of equals, the first.
-    Ok((listed.into_iter().filter(Finding::holds))
+    Ok((listed.into_iter().filter(|f| f.holds(now.limit_secs)))
         .filter_map(|found| now.found(found))
         .min_by_key(|found| !found.certain()))
 }
 
 /// The note of a measure of `unit`'s test program whose runs did not end in
 /// time ([`crate::did_not_end`]), when it is of the files `now` tells of:
-/// a second such measure of them is a result.
+/// a second such measure of them is a result, unless runs are given longer
+/// since ([`Note::counts_under`]).
 pub fn runs_did_not_end(ledger: &Ledger, unit: &str, now: &Now<'_, '_>) -> Option<Note> {
     Note::load(ledger, unit).and_then(|note| now.noted(note))
 }
@@ -551,12 +557,13 @@ fn why_not(
     // stands, whatever it says.
     match known_with(ledger, id, now, record) {
         Ok(None) => {}
-        Ok(Some(_)) => {
+        Ok(Some(found)) => {
+            let longer = crate::found_to_vary::or_give_longer(&found.detail);
             return of_other_inputs(
                 "it does not print the same on every run".into(),
-                anew(),
+                format!("{}{longer}", anew()),
                 true,
-            )
+            );
         }
         Err(e) => {
             return Some(Leaning {
@@ -590,7 +597,7 @@ fn why_not(
         }
         // Runs that were cut off, as a harness before 2026-12-22 recorded
         // them: nothing certain, so it is measured again.
-        if Finding::of(record).is_some_and(|found| !found.holds() && now.found(found).is_some()) {
+        if Finding::of(record).is_some_and(|f| !f.holds(now.limit_secs) && now.found(f).is_some()) {
             return of_other_inputs(
                 "a run of its last check did not end in time or could not be started, which a \
                  busy machine does too"
@@ -802,6 +809,7 @@ mod tests {
             rust_in_use: false,
             project: None,
             in_headers: Vec::new(),
+            limit_secs: 9,
         };
         let good = DriverValidation::new(
             "u",
@@ -981,7 +989,7 @@ mod tests {
         assert_eq!(why(&now, Some(&good)), None);
         // What an older harness's record had found is not lost with it.
         varied.store(&path).expect("stored");
-        crate::found_to_vary::keep(&ledger, "u", &good, true, false).expect("kept");
+        crate::found_to_vary::keep(&ledger, "u", &good, true, None).expect("kept");
         assert_eq!(why(&now, Some(&good)).as_deref(), Some(new_one));
         assert!(DriverValidation::load(&path).expect("record").green);
         // A list that cannot be read is said, and stops at the person.
@@ -1003,7 +1011,7 @@ mod tests {
             crate::verdict::TEST_VARIES_LEAD_IN
         );
         let finding = Finding::of(&cut_off).expect("it says that it varies");
-        assert!(!finding.holds());
+        assert!(!finding.holds(now.limit_secs));
         let line = serde_json::to_string(&finding).expect("a line");
         std::fs::write(&list, format!("{line}\n")).expect("an earlier list");
         assert_eq!(why(&now, Some(&good)), None);
@@ -1017,7 +1025,7 @@ mod tests {
             red.why
         );
         assert_eq!(red.comes_first(false), First::Measure);
-        crate::found_to_vary::keep(&ledger, "u", &good, true, false).expect("kept");
+        crate::found_to_vary::keep(&ledger, "u", &good, true, None).expect("kept");
         assert_eq!(why(&now, Some(&good)), None);
         let lines = || {
             std::fs::read_to_string(&list)
@@ -1026,8 +1034,26 @@ mod tests {
                 .count()
         };
         assert_eq!(lines(), 1, "nothing carried over, nothing taken away");
-        crate::found_to_vary::keep(&ledger, "u", &cut_off, true, true).expect("kept");
-        assert_eq!(why(&now, Some(&cut_off)).as_deref(), Some(new_one));
+        crate::found_to_vary::keep(&ledger, "u", &cut_off, true, Some(9)).expect("kept");
+        // The way out names the time limit too, and with a longer one nothing
+        // holds: it is measured again.
+        let said = why(&now, Some(&cut_off)).expect("known");
+        assert!(
+            said.starts_with(new_one) && said.contains("raise `timeout_secs`"),
+            "{said}"
+        );
+        let longer = Now {
+            limit_secs: 10,
+            ..now.clone()
+        };
+        assert!(known_to_vary(&ledger, "u", &now).expect("read").is_some());
+        assert!(known_to_vary(&ledger, "u", &longer)
+            .expect("read")
+            .is_none());
+        assert_eq!(why(&longer, Some(&good)), None);
+        let red = check(&ledger, &unit, &longer, Some(&cut_off), None);
+        let red = red.out_of_date.expect("it did not pass");
+        assert_eq!(red.comes_first(false), First::Measure);
         assert_eq!(lines(), 2);
         std::fs::rename(&list, root.join("aside")).expect("aside");
         std::fs::remove_file(&measure).expect("no measure");
@@ -1076,7 +1102,7 @@ mod tests {
         };
         let noted = |now: &Now<'_, '_>| runs_did_not_end(&ledger, "u", now).is_some();
         assert!(!noted(&now));
-        Note::keep(&ledger, "u", &good.inputs, &seen).expect("kept");
+        Note::keep(&ledger, "u", &good.inputs, &seen, 9).expect("kept");
         assert!(noted(&now) && noted(&reordered));
         let c = check(&ledger, &unit, &now, Some(&good), None);
         assert!(c.out_of_date.is_none() && c.state == TestProgramState::Ready);
@@ -1127,14 +1153,14 @@ mod tests {
             check: "sanitizers".into(),
             ..seen
         };
-        Note::keep(&ledger, "u", &good.inputs, &checked).expect("kept");
+        Note::keep(&ledger, "u", &good.inputs, &checked, 9).expect("kept");
         let switched = Now {
             switches: checked_otherwise.clone(),
             ..now.clone()
         };
         assert!(noted(&now) && !noted(&switched));
         // A measure that passes takes it away.
-        crate::found_to_vary::keep(&ledger, "u", &good, true, false).expect("kept");
+        crate::found_to_vary::keep(&ledger, "u", &good, true, None).expect("kept");
         assert!(!noted(&now) && Note::load(&ledger, "u").is_none());
         std::fs::remove_file(&measure).expect("no measure");
         // No test program in place: nothing to say of its check.
@@ -1354,6 +1380,7 @@ mod tests {
             rust_in_use: false,
             project: None,
             in_headers: Vec::new(),
+            limit_secs: 10,
         };
         let of = |toolchain: Vec<String>| {
             DriverValidation::new(

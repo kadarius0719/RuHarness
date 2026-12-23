@@ -2368,15 +2368,19 @@ fn cut_off(
     }
     let switches =
         harness_core::memory_checker::Switches::of(&ctx.config).map_err(Error::InvalidPlan)?;
-    let kept = harness_core::not_judged::Recheck::keep_cut_off(ledger, &switches, &words, verdict)?;
+    let limit = ctx.config.run_limit_secs();
+    let kept =
+        harness_core::not_judged::Recheck::keep_cut_off(ledger, &switches, &words, verdict, limit)?;
     let words = match kept.more_than_a_busy_machine() {
         None => words,
         Some(seen) => {
             let on_the_list = kept.cut_off.as_ref().is_some_and(|c| c.on_the_list);
             let next = match on_the_list {
                 true => format!(
-                    "the test program is what must be mended, not the Rust: {}",
-                    varies::how_to_mend(ctx, ledger, facts, unit, "varied")?
+                    "the test program is what must be mended, not the Rust: {}{}",
+                    varies::how_to_mend(ctx, ledger, facts, unit, "varied")?,
+                    (verdict.only_cut_off().and_then(|c| c.seen_when_cut_off()))
+                        .map_or("", harness_core::found_to_vary::or_give_longer)
                 ),
                 false => kept.to_do(ctx.tool.as_deref()),
             };
@@ -2491,7 +2495,11 @@ fn verify_outcome(
                     "verify: this time every run gave the same result, but {unit_id}'s test \
                      program was found once not to print the same on every run with the C itself, \
                      on these same files. One steady check does not take that back: {unit_id} \
-                     stays red until its test program changes"
+                     stays red until its test program changes{}",
+                    match found.certain() {
+                        true => "",
+                        false => ", or a run is given longer (`timeout_secs` under [oracle])",
+                    }
                 ));
             }
         }

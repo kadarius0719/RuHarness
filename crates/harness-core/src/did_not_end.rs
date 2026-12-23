@@ -88,6 +88,12 @@ pub struct Note {
     /// What was seen.
     #[serde(flatten)]
     pub seen: DidNotEnd,
+    /// How long a run was given then, in seconds (`secs` may be the shorter
+    /// limit on a test program's own time). Once one is given longer, this is
+    /// no first time any more ([`Note::counts_under`]). Absent when an earlier
+    /// harness wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_secs: Option<u64>,
     /// When (UTC).
     pub when: String,
     /// The hash of the newest measure then: once another was made, nobody is
@@ -106,12 +112,14 @@ impl Note {
     }
 
     /// Store that a measure of `unit`'s test program, made on `inputs`, saw
-    /// `seen`. The caller holds the writer lock.
+    /// `seen` of runs that were given `limit_secs` each. The caller holds the
+    /// writer lock.
     pub fn keep(
         ledger: &Ledger,
         unit: &str,
         inputs: &DriverValidationInputs,
         seen: &DidNotEnd,
+        limit_secs: u64,
     ) -> Result<(), Error> {
         let path = ledger.driver_not_measured_path(unit);
         let mut text = serde_json::to_string_pretty(&Note {
@@ -121,12 +129,19 @@ impl Note {
             memory_checker: (seen.check == crate::verdict::SANITIZERS_CHECK)
                 .then(|| checked_under(&inputs.toolchain)),
             seen: seen.clone(),
+            limit_secs: Some(limit_secs),
             when: crate::ledger::now_utc(),
             measure: newest_measure(ledger, unit),
         })
         .map_err(|e| Error::Invariant(format!("serialize {}: {e}", path.display())))?;
         text.push('\n');
         crate::ledger::write_atomic(&path, text.as_bytes())
+    }
+
+    /// Runs are given no more time than then, so the same again is the second
+    /// time: with more, the test program was not asked that yet.
+    pub fn counts_under(&self, limit_secs: u64) -> bool {
+        crate::found_to_vary::counts_under(self.limit_secs, limit_secs)
     }
 
     /// No other measure was stored since.

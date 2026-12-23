@@ -136,7 +136,7 @@ impl Finding {
 
     /// Runs are given no more time than when it was seen.
     fn counts_under(&self, limit_secs: u64) -> bool {
-        self.limit_secs.is_none_or(|then| limit_secs <= then)
+        crate::found_to_vary::counts_under(self.limit_secs, limit_secs)
     }
 
     /// Whether `of` is not accepted for it: one that names no module of the

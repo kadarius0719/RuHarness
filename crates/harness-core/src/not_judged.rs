@@ -244,7 +244,12 @@ pub struct CutOff {
     /// It was the whole program that was cut off, not a test program.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole_program: bool,
-    /// The check before this one ended so too, on the same files.
+    /// How long a run was given, in seconds. Absent when an earlier harness
+    /// wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_secs: Option<u64>,
+    /// The check before this one ended so too, on the same files, and its runs
+    /// were given no less time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
     /// A measure of the test program passed since the first of them: it ended
@@ -268,6 +273,7 @@ impl CutOff {
             driver: inputs.driver.clone(),
             dependencies: inputs.dependencies.clone(),
             whole_program: crate::did_not_end::of_the_whole_program(check),
+            limit_secs: None,
             again: false,
             ended_with_c_alone: false,
             on_the_list: false,
@@ -287,24 +293,31 @@ impl CutOff {
             .then(|| crate::plan_run::named(&rust))
     }
 
-    /// This, with what `before` it is known when that was of the same files.
-    fn after(self, before: Option<CutOff>) -> CutOff {
+    /// This, whose runs were given `limit_secs`, with what `before` it is known
+    /// when that was of the same files. It is the second time in a row only
+    /// when a run was given no more time than the first time: a person who
+    /// raised the limit, as was said to, is told the first time again.
+    fn after(self, before: Option<CutOff>, limit_secs: u64) -> CutOff {
+        let now = CutOff {
+            limit_secs: Some(limit_secs),
+            ..self
+        };
         let same = |b: &CutOff| {
-            b.unit_source == self.unit_source
-                && b.driver == self.driver
-                && b.whole_program == self.whole_program
-                && crate::found_to_vary::same_pieces(&b.dependencies, &self.dependencies)
+            b.unit_source == now.unit_source
+                && b.driver == now.driver
+                && b.whole_program == now.whole_program
+                && crate::found_to_vary::same_pieces(&b.dependencies, &now.dependencies)
         };
         // All of it C, and a measure of just that passed in between: not the
         // second in a row.
-        let of_c = self.in_rust().is_empty() && !self.whole_program;
+        let of_c = now.in_rust().is_empty() && !now.whole_program;
         match before.filter(|b| same(b) && !(of_c && b.ended_with_c_alone)) {
             Some(before) => CutOff {
-                again: true,
+                again: crate::found_to_vary::counts_under(before.limit_secs, limit_secs),
                 ended_with_c_alone: before.ended_with_c_alone,
-                ..self
+                ..now
             },
-            None => self,
+            None => now,
         }
     }
 }
@@ -420,18 +433,19 @@ impl Recheck {
     /// cut off ([`CutOff::of`]). The second time in a row on the same files,
     /// when nothing but C was linked and other runs of the same program
     /// ended, that goes on the list of what was found to vary, as a measure's
-    /// second time does.
+    /// second time does. Its runs were given `limit_secs` each.
     pub fn keep_cut_off(
         ledger: &Ledger,
         switches: &crate::memory_checker::Switches,
         why: &str,
         verdict: &Verdict,
+        limit_secs: u64,
     ) -> Result<Recheck, Error> {
         let unit = &verdict.unit;
         let before = Recheck::of(ledger, unit).and_then(|before| before.cut_off);
-        let mut cut_off = CutOff::of(verdict).map(|now| now.after(before));
+        let mut cut_off = CutOff::of(verdict).map(|now| now.after(before, limit_secs));
         if let Some(now) = cut_off.as_mut().filter(|now| now.again) {
-            now.on_the_list = crate::found_to_vary::add_seen_twice(ledger, verdict)?;
+            now.on_the_list = crate::found_to_vary::add_seen_twice(ledger, verdict, limit_secs)?;
         }
         let kept = Recheck {
             unit: unit.clone(),
@@ -548,7 +562,7 @@ impl Recheck {
         if cut_off.on_the_list {
             return format!(
                 "its test program is what must be mended first, since that is on record now: \
-                 `{}` asks for it",
+                 `{}` asks for it; or, if it only needs longer, {MORE_TIME}, and then {again}",
                 command(format!("gen-driver {unit} --promote"))
             );
         }
@@ -814,11 +828,12 @@ mod tests {
             Verdict::new("u", inputs, vec![Check::cut_off(check, seen)])
         };
         let switches = crate::memory_checker::Switches::default();
-        let keep = |v: &Verdict| {
-            let kept = Recheck::keep_cut_off(&ledger, &switches, "why", v).unwrap();
+        let keep_under = |v: &Verdict, limit: u64| {
+            let kept = Recheck::keep_cut_off(&ledger, &switches, "why", v, limit).unwrap();
             assert_eq!(Recheck::of(&ledger, "u").as_ref(), Some(&kept));
             kept
         };
+        let keep = |v: &Verdict| keep_under(v, 9);
         let hung = "C-side run failed: timed out after 9s";
         let measured = || {
             let inputs = crate::driver::DriverValidationInputs {
@@ -899,14 +914,25 @@ mod tests {
         );
         assert_eq!(crate::found_to_vary::load(&ledger, "u").unwrap().len(), 1);
 
+        // The limit was raised between two of them: the first time again, and
+        // nothing on the list for it; the next under that limit is the second.
+        let raised = keep_under(&v, 10);
+        assert_eq!(raised.more_than_a_busy_machine(), None);
+        assert!(!raised.cut_off.unwrap().on_the_list);
+        let list = || crate::found_to_vary::load(&ledger, "u").unwrap().len();
+        assert_eq!(list(), 1);
+        assert!(keep_under(&v, 10).cut_off.unwrap().on_the_list);
+        assert_eq!(list(), 2);
+
         // The whole program: no test program is named.
         let v = none("whole-program:a", hung, DependencyKind::Rust);
-        for words in [
-            "which a busy machine does too",
-            "for the second time in a row",
+        for (limit, words) in [
+            (9, "which a busy machine does too"),
+            (10, "which a busy machine does too"),
+            (10, "for the second time in a row"),
         ] {
             has(
-                &keep(&v),
+                &keep_under(&v, limit),
                 &[words, "a run of the whole program", "`timeout_secs`"],
                 &["test program", "--measure-again"],
             );

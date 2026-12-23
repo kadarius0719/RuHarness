@@ -25,6 +25,7 @@ use crate::speed::{waiting, Asker, Posed};
 use anyhow::{bail, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::driver::DriverValidation;
+use harness_core::found_to_vary::or_give_longer;
 use harness_core::ledger::Ledger;
 use harness_core::test_program::{known_to_vary, Now};
 use harness_core::verdict::{
@@ -230,9 +231,10 @@ pub(crate) fn to_mend(
     let lookup = harness_core::deps::Lookup::new(plan);
     let now = Now::read(ctx, facts, &lookup, unit)?;
     Ok(match known_to_vary(ledger, &unit.id, &now)? {
-        Some(_) => format!(
-            "The test program is what must be mended, not the Rust: {}",
-            how_to_mend(ctx, ledger, facts, unit, "varied")?
+        Some(found) => format!(
+            "The test program is what must be mended, not the Rust: {}{}",
+            how_to_mend(ctx, ledger, facts, unit, "varied")?,
+            or_give_longer(&found.detail)
         ),
         None => format!(
             "It was linked with Rust of other pieces: `{}` measures it with the C of every piece, \
@@ -281,9 +283,10 @@ pub(crate) fn test_program_first(
         }
         bail!(
             "{}'s test program does not give the same result on every run with the C itself, so \
-             no Rust can be judged by it: mend the test program first, {}. The judge said: {words}",
+             no Rust can be judged by it: mend the test program first, {}{}. The judge said: {words}",
             unit.id,
-            how_to_mend(ctx, ledger, facts, unit, "varied")?
+            how_to_mend(ctx, ledger, facts, unit, "varied")?,
+            or_give_longer(detail_of(&words))
         );
     }
     Ok(())
@@ -516,7 +519,13 @@ pub(crate) fn next_step(
     unit: &Unit,
     verdict: &Verdict,
 ) -> Result<Option<String>> {
-    let Some(check) = verdict.what_varies() else {
+    // Beside what varies for certain: a verdict that passed and is held to runs
+    // of the test program that were only cut off, twice in a row, says those.
+    let held_to = || {
+        let mut failed = verdict.checks.iter().filter(|c| !c.passed);
+        failed.find(|c| says_test_varies(&c.detail))
+    };
+    let Some(check) = verdict.what_varies().or_else(held_to) else {
         return Ok(None);
     };
     if says_rust_only_cut_off(&check.detail) {
@@ -540,8 +549,9 @@ pub(crate) fn next_step(
     }
     Ok(Some(if says_test_varies(&check.detail) {
         format!(
-            "verify: next: the test program is what must be mended, not the Rust: {}",
-            how_to_mend(ctx, ledger, facts, unit, "varied")?
+            "verify: next: the test program is what must be mended, not the Rust: {}{}",
+            how_to_mend(ctx, ledger, facts, unit, "varied")?,
+            or_give_longer(&check.detail)
         )
     } else {
         format!(
