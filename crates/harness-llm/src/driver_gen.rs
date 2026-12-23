@@ -1207,9 +1207,12 @@ fn explanation(class: &str, validation: &DriverValidation) -> &'static str {
         return crate::trajectory::CHECKED_DIFFERS_EXPLANATION;
     }
     if first_failed(validation).is_some_and(|c| says_the_folder(&c.detail)) {
-        return "the driver built and ran the same on every run, but it makes the unit print the \
-                project's folder on this computer, which is another on every other: no Rust could \
-                pass such a test. Remove the calls that print it, and keep the rest";
+        return "the driver built and ran the same on every run, but it prints, or makes the C \
+                print, the project's folder on this computer: the same driver in another folder \
+                or on another computer would not print the same. Remove what prints it, and keep \
+                the rest. Only where the unit's own C cannot avoid printing it: leave that path \
+                out and say so in your notes, or, when no driver is left to write without it, \
+                reply with <blocked>reason</blocked>";
     }
     match (class, first_failed(validation).map(|c| c.name.as_str())) {
         ("build", _) => {

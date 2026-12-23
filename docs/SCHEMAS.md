@@ -1981,8 +1981,8 @@ event keeps `passed: true`.
   their file by that path, as their `#line` gives it. C that needs its full path is not to be cut:
   raise `[plan] cut_files_above_bytes` over that file's size (it holds for the whole project; `0`
   cuts none) before it is cut, since a cut that exists stays.
-- A test program that makes the C print the full path is refused, with the setting on or off
-  (`determinism`, "driver-validation.json" below).
+- A test program whose output holds the project's folder is refused, with the setting on or off
+  (`determinism`, "driver-validation.json" below). A piece in Rust keeps the record it has.
 - `project accept` leaves the setting as it is.
 
 ### The builds with the memory checker (2026-12-22)
@@ -2717,9 +2717,10 @@ set on the driver's own TU), `driver-shape`, `symbols-called`, `determinism` (3 
 byte-identical stdout AND stderr, exit 0, stdout 1 B–256 KiB, each run within
 `harness_core::driver::MAX_DRIVER_RUN_SECS` = 3 s, a third of the 10 s a mutant's run is
 given; since 2026-12-19 the contract states the limit, read from that constant; since 2026-12-23
-neither stream may hold the project's folder: `the C printed the project's folder on this
-computer, on stderr at line 1: "<target>/src/a.c: 10"…`, which no Rust can match, though the C
-does against itself), `opt-levels` (-O0 ==
+neither stream may hold the project's folder, whoever printed it: `what the test program prints
+holds the project's folder on this computer, on stderr at line 1: "<target>/src/a.c: 10"…`. Such
+an output depends on where the project sits, though the C passes against itself; a path to the
+folder spelled through a link, in a `-D` flag for example, is not found), `opt-levels` (-O0 ==
 -O2, both streams), `sanitizers`, `mutation` (a mutant is killed when EITHER stream
 differs from the pinned run, or it fails/times out).
 

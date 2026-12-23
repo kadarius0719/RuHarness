@@ -1479,18 +1479,17 @@ impl Ctx<'_> {
             check => check,
         });
 
-        // The same on every run here, but on no other computer: the C against
-        // itself would pass every check, and no Rust ever.
-        if let Some(words) =
-            crate::file_names::folder_printed([&self.base.root, &self.target.root], &pinned.out)
-        {
+        // The same on every run here, and in no other folder: such an output
+        // says nothing that lasts, though the C passes against itself.
+        if let Some(words) = crate::file_names::folder_printed(&self.base.root, &pinned.out) {
             gate!(fail(
                 "determinism",
                 format!(
-                    "{words}. Leave out of the test program what makes the C print it (a message \
-                     that holds __FILE__, most often). Where the C can do nothing without \
-                     printing it, there is nothing here that a Rust can match, and the piece \
-                     stays in C"
+                    "{words}. So the output depends on where the project sits: the same check in \
+                     another folder or on another computer would not give the same answer. Leave \
+                     out of the test program what prints it (most often a call after which the C \
+                     prints a message that holds __FILE__). Where the piece's own C cannot avoid \
+                     printing it, the piece cannot be tested on that"
                 )
             ));
         }

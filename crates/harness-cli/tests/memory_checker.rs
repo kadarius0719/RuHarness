@@ -18,7 +18,7 @@
 //! - changing the setting puts results out of date by name, and `harness
 //!   verify --behind` takes them. `full_file_paths`, a setting of the same
 //!   kind, does the same;
-//! - a test program that makes the C print the project's folder is refused.
+//! - a test program whose output holds the project's folder is refused.
 
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
@@ -2105,42 +2105,71 @@ fn asks_say(last: u32) -> String {
     )
 }
 
-/// What the refusal of a test program that makes the C print the project's
-/// folder says, and never the folder itself.
+/// What the refusal of a test program whose output holds the project's folder
+/// says, and never the folder itself.
 #[track_caller]
 fn has_the_folders_words(root: &Path, said: &str) {
     has(
         said,
         &[
-            "the C printed the project's folder on this computer, on stderr at line 1: \"",
+            "what the test program prints holds the project's folder on this computer, on stderr \
+             at line 1: \"",
             "/src/say.c: 10\"",
-            "no Rust can match it",
-            "Leave out of the test program what makes the C print it",
-            "the piece stays in C",
+            "the same check in another folder or on another computer would not give the same \
+             answer",
+            "Leave out of the test program what prints it",
+            "Where the piece's own C cannot avoid printing it, the piece cannot be tested on that",
         ],
     );
     let here = root.canonicalize().unwrap().join("src/say.c");
     assert!(!said.contains(here.to_str().unwrap()), "{said}");
 }
 
-/// C that prints its full path passes every check against itself, and no Rust
-/// can match it: the test program is refused, a repair is told why, and an
-/// old one is found out when it is measured again.
-#[test]
-fn a_test_program_that_prints_the_projects_folder_is_refused() {
+/// The project with the piece `u-say`, whose test program prints `say`'s
+/// message: the short name in it, then the setting on.
+fn printing_its_name(tag: &str, rust: bool) -> TempDir {
     let more = [("src/say.h", "int say(int v);\n"), ("src/say.c", SAY_C)];
-    let (tmp, _) = project_with("cli-folder-printed", &more);
+    let (tmp, _) = project_with(tag, &more);
     let root = tmp.path();
-    // From the project's folder it is a name any Rust can print.
     let r = give_test_program(root, "u-say", &asks_say(12));
     assert_eq!(r.code, 0, "{}", r.said);
-    set(root, "full_file_paths = true\n");
-    let r = harness(
-        root,
-        &["gen-driver", "u-say", "--measure-again", "--target=."],
-    );
+    if rust {
+        let logic = "/// Twice `v`; a large one is told.\npub fn say(v: i32) -> i32 {\n    \
+                     if v > 9 {\n        eprintln!(\"src/say.c: {v}\");\n    }\n    2 * v\n}\n";
+        let ffi = "use crate::logic;\n\n#[no_mangle]\npub extern \"C\" fn say(v: i32) -> i32 \
+                   {\n    logic::say(v)\n}\n";
+        let r = give_rust(root, "u-say", logic, ffi);
+        assert_eq!(r.code, 0, "{}", r.said);
+    }
+    set(root, FULL);
+    tmp
+}
+
+const FULL: &str = "full_file_paths = true\n";
+const MEASURE: [&str; 4] = ["gen-driver", "u-say", "--measure-again", "--target=."];
+
+/// An output that holds the project's folder is the same on every run here
+/// and nowhere else: the test program is refused, a repair is told why, and
+/// an old one is found out when it is measured again.
+#[test]
+fn a_test_program_that_prints_the_projects_folder_is_refused() {
+    let tmp = printing_its_name("cli-folder-printed", false);
+    let root = tmp.path();
+    let r = harness(root, &MEASURE);
     assert_eq!(r.code, 10, "{}", r.said);
     has_the_folders_words(root, &r.said);
+    has(
+        &r.said,
+        &[
+            "its earlier record no longer counts: what it prints holds the project's folder on \
+             this computer; `",
+            "asks for a new one that does not print the folder",
+            "take full_file_paths out of harness.toml and measure this one again: `harness \
+             gen-driver u-say --measure-again",
+            "no model is asked. Do that before the next run",
+        ],
+    );
+    assert!(!r.said.contains("stronger"), "{}", r.said);
     // The repair of it is told, and what it takes out passes.
     let traces = unit_dir(root, "u-say").join("driver-traces");
     let mut r = ask(root, &["gen-driver", "u-say"]);
@@ -2157,12 +2186,54 @@ fn a_test_program_that_prints_the_projects_folder_is_refused() {
     has(
         user,
         &[
-            "print the project's folder on this computer",
-            "no Rust could pass such a test",
+            "it prints, or makes the C print, the project's folder on this computer",
+            "leave that path out and say so in your notes",
         ],
     );
     has_the_folders_words(root, user);
     answer(&asked, &[("driver.c", "c", &asks_say(9))]);
     let r = ask(root, &["gen-driver", "u-say", "--promote"]);
     assert_eq!(r.code, 0, "{}", r.said);
+}
+
+/// The setting taken away after such a refusal: the test program in place is
+/// measured first, with no model, and counts again.
+#[test]
+fn a_test_program_refused_for_the_folder_comes_back_without_the_setting() {
+    let tmp = printing_its_name("cli-folder-setting-off", false);
+    let root = tmp.path();
+    let r = harness(root, &MEASURE);
+    assert_eq!(r.code, 10, "{}", r.said);
+    set(root, "");
+    let asked = requests(&unit_dir(root, "u-say").join("driver-traces"));
+    has(
+        &harness(root, &["run", "--list", "--target", "."]).said,
+        &["u-say — its test program measured again, with no model (its check is out of date: "],
+    );
+    let r = harness(root, &MEASURE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let said = harness(root, &["state", "status", "--target", "."]).said;
+    assert!(!said.contains("the project's folder"), "{said}");
+    let now = requests(&unit_dir(root, "u-say").join("driver-traces"));
+    assert_eq!(now, asked);
+}
+
+/// A piece in Rust was held to its test program before the setting came: the
+/// record of that stays, and is said to count.
+#[test]
+fn a_piece_in_rust_keeps_its_record_when_the_folder_is_printed() {
+    let tmp = printing_its_name("cli-folder-in-rust", true);
+    let root = tmp.path();
+    let record = unit_dir(root, "u-say").join("driver-validation.json");
+    let before = std::fs::read(&record).unwrap();
+    let r = harness(root, &MEASURE);
+    assert_eq!(r.code, 10, "{}", r.said);
+    has_the_folders_words(root, &r.said);
+    has(&r.said, &["its earlier record is kept and still counts; `"]);
+    has(
+        &r.said,
+        &["asks for a new one that does not print the folder"],
+    );
+    assert!(!r.said.contains("before the next run"), "{}", r.said);
+    assert_eq!(std::fs::read(&record).unwrap(), before);
 }

@@ -890,8 +890,8 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     // record it had was one lucky run's, so this one takes its place. One
     // that prints something else with the memory checker on can judge no
     // Rust either; the record of a piece already in Rust stays, since that
-    // Rust was held to the C in the plain build. The same of one that makes
-    // the C print the project's folder, which no Rust can match.
+    // Rust was held to the C in the plain build. The same of one whose
+    // output holds the project's folder.
     let folder = (v.checks.iter())
         .any(|c| !c.passed && harness_core::file_names::says_the_folder(&c.detail));
     let counts = varies.is_some() || ((differs.is_some() || folder) && !in_rust);
@@ -960,10 +960,23 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
         DriverValidation::load(&validation_path).ok().as_ref(),
         ctx.tool.as_deref(),
     );
+    let which = match folder {
+        true => "a new one that does not print the folder",
+        false => "a stronger test program",
+    };
     out(match &kept.out_of_date {
-        Some(l) => lapsed_record_line(&l.why, &ask),
-        None => kept_record_line(&ask),
+        Some(l) => lapsed_record_line(&l.why, &ask, which),
+        None => kept_record_line(&ask, which),
     });
+    if folder && !in_rust && now.full_paths {
+        out(format!(
+            "gen-driver: or, where the C can do without its full path, take full_file_paths out \
+             of {} and measure this one again: `{}`. __FILE__ then holds no folder, and no model \
+             is asked. Do that before the next run, which asks for a new one by itself",
+            harness_core::memory_checker::config_rel(ctx),
+            crate::hint(ctx, &format!("gen-driver {unit_id} --measure-again"))
+        ));
+    }
     Ok(EXIT_ORACLE_RED)
 }
 
@@ -985,11 +998,8 @@ pub(crate) fn switch_offered(
 
 /// [`kept_record_line`] for a record that does not count today (`why`): it
 /// is kept all the same.
-fn lapsed_record_line(why: &str, ask: &str) -> String {
-    format!(
-        "gen-driver: its earlier record no longer counts: {why}; `{ask}` asks for a stronger \
-         test program"
-    )
+fn lapsed_record_line(why: &str, ask: &str, which: &str) -> String {
+    format!("gen-driver: its earlier record no longer counts: {why}; `{ask}` asks for {which}")
 }
 
 /// `the test program did not pass: <the failed checks>`.
@@ -1014,13 +1024,10 @@ fn no_test_program_to_measure(unit: &str, ask: &str) -> String {
 }
 
 /// What `--measure-again` says when today's check does not pass: the
-/// record made before stays, and how to get a stronger test program
-/// (`ask`, the command that asks for one in its place).
-fn kept_record_line(ask: &str) -> String {
-    format!(
-        "gen-driver: its earlier record is kept and still counts; `{ask}` asks for a stronger \
-         test program"
-    )
+/// record made before stays, and how to get another test program (`ask`, the
+/// command that asks for `which` in its place).
+fn kept_record_line(ask: &str, which: &str) -> String {
+    format!("gen-driver: its earlier record is kept and still counts; `{ask}` asks for {which}")
 }
 
 /// What `gen-driver` says of a promoted test program's strength: when it

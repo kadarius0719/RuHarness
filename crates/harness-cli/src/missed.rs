@@ -429,8 +429,8 @@ fn listed(
 
 /// What a check that did not pass says of its planted bugs: the check's own
 /// line, then every missed bug as `--missed` lists it, without its C; or that
-/// the C printed the project's folder. For a measure just made in the project
-/// at `root`.
+/// its output holds the project's folder. For a measure just made in the
+/// project at `root`.
 pub(crate) fn refusal_lines(
     root: &Path,
     unit: &Unit,

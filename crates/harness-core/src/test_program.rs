@@ -629,8 +629,10 @@ fn why_not(
             )
             .map(measured_first);
         }
-        let varies = (record.checks.iter())
-            .any(|c| !c.passed && crate::verdict::says_test_changes_from_run_to_run(&c.detail));
+        let said =
+            |what: fn(&str) -> bool| record.checks.iter().any(|c| !c.passed && what(&c.detail));
+        let varies = said(crate::verdict::says_test_changes_from_run_to_run);
+        let folder = said(crate::file_names::says_the_folder);
         // A check that did not pass says nothing of other files than its own:
         // of those in place now, the measure is made first, which asks no
         // model. One made with the memory checker says nothing of what other
@@ -648,9 +650,10 @@ fn why_not(
             return of_other_inputs(
                 format!(
                     "{}, and {since}",
-                    match varies {
-                        true => "it did not print the same on every run",
-                        false => "its last check did not pass",
+                    match (varies, folder) {
+                        (true, _) => "it did not print the same on every run",
+                        (_, true) => "what it printed held the project's folder on this computer",
+                        _ => "its last check did not pass",
                     }
                 ),
                 crate::ruled_out::way_out(&cmd, not_passed_since),
@@ -661,6 +664,8 @@ fn why_not(
         let failed = of_other_inputs(
             if varies {
                 "it does not print the same on every run".into()
+            } else if folder {
+                "what it prints holds the project's folder on this computer".into()
             } else {
                 "its last check did not pass".into()
             },
@@ -922,6 +927,8 @@ mod tests {
         let mut weak = varied.clone();
         varied.checks[0].detail = format!("{}x", crate::verdict::TEST_VARIES_LEAD_IN);
         weak.checks[0].detail = "caught 3 of 24".into();
+        let mut placed = weak.clone();
+        placed.checks[0].detail = format!("{}, on x", crate::file_names::FOLDER_LEAD_IN);
         let config: crate::config::TargetConfig = toml::from_str(
             "schema_version = 1\n[target]\nname = \"x\"\nsource_dir = \"src\"\n\
              [oracle]\nmemory_checker_defines = [\"OFF\"]\n",
@@ -938,6 +945,11 @@ mod tests {
                 &weak,
                 "its last check did not pass",
                 "its last check did not pass",
+            ),
+            (
+                &placed,
+                "what it prints holds the project's folder on this computer",
+                "what it printed held the project's folder on this computer",
             ),
         ] {
             let of = |now: &Now<'_, '_>| {

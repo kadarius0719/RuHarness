@@ -636,9 +636,12 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
         .unwrap()
         .map(|e| e.unwrap().path()))
     .map(|p| std::fs::read_to_string(p).unwrap())
-    .find(|t| t.contains("the C printed the project's folder on this computer, on stderr"));
+    .find(|t| t.contains("holds the project's folder on this computer, on stderr at line 1"));
     let next = next.expect("the next question says why");
-    assert!(next.contains("no Rust could pass such a test"), "{next}");
+    assert!(
+        next.contains("Remove what prints it, and keep the rest"),
+        "{next}"
+    );
     assert!(!next.contains(here.to_str().unwrap()), "{next}");
 
     // One that fails with and without the flag has said nothing of it.
