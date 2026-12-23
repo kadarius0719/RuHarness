@@ -2719,7 +2719,7 @@ byte-identical stdout AND stderr, exit 0, stdout 1 B–256 KiB, each run within
 given; since 2026-12-19 the contract states the limit, read from that constant; since 2026-12-23
 neither stream may hold the project's folder: `the C printed the project's folder on this
 computer, on stderr at line 1: "<target>/src/a.c: 10"…`, which no Rust can match, though the C
-does against itself; a red sample of the whole program says the same words), `opt-levels` (-O0 ==
+does against itself), `opt-levels` (-O0 ==
 -O2, both streams), `sanitizers`, `mutation` (a mutant is killed when EITHER stream
 differs from the pinned run, or it fails/times out).
 

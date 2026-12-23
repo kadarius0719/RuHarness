@@ -233,34 +233,43 @@ fn c_that_needs_its_full_path_is_told_of_the_setting_and_judged_with_it() {
     assert!(said.contains("nowhere.h"), "{said}");
     assert!(!said.contains("full_file_paths"), "{said}");
 
-    // Where the whole program prints its folder, a red sample says that no
-    // Rust can match it; the folder itself is not shown.
-    let tmp = TempDir::new("mini-prints-its-folder");
-    let (target, unit) = mini_target(tmp.path(), "full_file_paths = true", GOOD_LIB);
-    write(
-        &tmp.path().join("src/mini/unit.c"),
-        "#include <stdio.h>\n#include \"unit.h\"\nint unit_add(int a, int b) {\n\
-         \x20 fprintf(stderr, \"%s\\n\", __FILE__);\n\
-         \x20 return (int)((unsigned)a + (unsigned)b);\n}\n",
-    );
-    let verdict = CAbiDifferential
-        .verify(&target, &unit)
-        .expect("oracle runs");
-    let samples: Vec<_> = (verdict.checks.iter())
-        .filter(|c| c.name.starts_with("whole-program:") && !c.passed)
-        .collect();
-    assert!(!samples.is_empty(), "{}", describe(&verdict));
-    for sample in samples {
-        let words = "the C printed the project's folder on this computer, on stderr at line 1: \
-                     \"<target>/src/mini/unit.c\"";
-        assert!(sample.detail.contains(words), "{}", sample.detail);
-        assert!(!sample.detail.contains(tmp.path().to_str().unwrap()));
-    }
-
     let bad = "#include \"nowhere.h\"\nint main(void) { return 0; }\n";
     let (green, said, _) = judged("mini-pasted-driver", "", Some(bad));
     assert!(!green && said.contains("nowhere.h"), "{said}");
     assert!(!said.contains("full_file_paths"), "{said}");
+}
+
+/// The whole program is given a sample by its path, which lies in the
+/// project: C that prints the name of its input prints the folder, and so
+/// does the Rust. A sample that is red for another reason says that reason,
+/// and nothing of the folder.
+#[test]
+fn a_program_that_prints_its_inputs_name_is_not_said_to_print_the_folder() {
+    let tmp = TempDir::new("mini-prints-its-input");
+    let wrong = GOOD_LIB.replace("wrapping_add(b)", "wrapping_add(b ^ 1)");
+    let (target, unit) = mini_target(tmp.path(), "full_file_paths = true", &wrong);
+    let main = tmp.path().join("src/mini/main.c");
+    let text = std::fs::read_to_string(&main).expect("main.c");
+    let text = text.replace("fclose(f);", "fclose(f); printf(\"%s: \", argv[2]);");
+    write(&main, &text);
+    let verdict = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    let red: Vec<_> = (verdict.checks.iter())
+        .filter(|c| c.name.starts_with("whole-program:") && !c.passed)
+        .collect();
+    assert!(!red.is_empty(), "{}", describe(&verdict));
+    for sample in red {
+        let said = &sample.detail;
+        assert!(
+            said.contains("the C side printed \"") && said.contains("/sample_"),
+            "{said}"
+        );
+        assert!(
+            !said.contains("folder") && !said.contains("no Rust can"),
+            "{said}"
+        );
+    }
 }
 
 #[test]
