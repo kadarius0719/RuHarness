@@ -33,6 +33,7 @@ use super::asks::{refused, request_input, Request};
 use super::*;
 use crate::chat::transcript::Tone as T;
 use crate::chat::{runtime as chat_runtime, Event as ChatEvent, Problem, Trouble, LIMIT_REACHED};
+use harness_core::not_judged::KeptFor;
 
 /// What the person's own acts say while a run is on (greyed and refused).
 pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this step";
@@ -354,9 +355,8 @@ pub enum Stop {
     /// Three pieces in a row were not moved (the last three).
     ThreeInARow([String; 3]),
     /// Three pieces in a row have Rust the judge could say nothing of (the
-    /// last three), each with whether it was a run of the C that did not end
-    /// ([`harness_core::did_not_end::says_so`]): kept, and no fault of theirs.
-    ThreeNotJudged([(String, bool); 3]),
+    /// last three), each with what for: kept, and no fault of theirs.
+    ThreeNotJudged([(String, KeptFor); 3]),
     /// The person's Esc, after the step in hand.
     Esc,
     /// The person stopped the chat ([Stop], Ctrl-C).
@@ -392,42 +392,26 @@ fn last_three<T: Clone>(row: &[T]) -> Option<[T; 3]> {
 }
 
 /// What [`Stop::ThreeNotJudged`] says, and the way out: the machine is named
-/// for the pieces whose C did not end, the memory checker for the others.
-fn three_not_judged(three: &[(String, bool); 3]) -> (String, String) {
-    let named = |cut_off: bool| {
-        let these: Vec<String> = (three.iter())
-            .filter(|(_, c)| *c == cut_off)
-            .map(|(id, _)| id.clone())
-            .collect();
-        (!these.is_empty()).then(|| harness_core::plan_run::named(&these))
-    };
-    let slow = |theirs: &str| {
-        format!(
-            "runs with the C itself did not end in time or could not be started while {theirs} \
-             was judged, so this machine is too busy or too slow for them, or the time one run \
-             may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
-        )
-    };
+/// for the pieces of which a run did not end, the memory checker for the
+/// others.
+fn three_not_judged(three: &[(String, KeptFor); 3]) -> (String, String) {
     let checked = |theirs: &str, their: &str| {
         format!("the memory checker stops {theirs} before {their} Rust is part of them")
     };
-    let (why, kept, first) = match (named(true), named(false)) {
-        (None, _) => (
-            checked("their test programs", "that"),
-            "It is kept, and nothing is wrong with your set-up",
-            "",
+    let slow = harness_core::not_judged::too_slow_words(three);
+    let ended = slow.is_none();
+    let others = KeptFor::TheMemoryChecker.named(three);
+    let why = match (slow, others) {
+        (Some(slow), Some(others)) => format!(
+            "{slow}; {}",
+            checked(&format!("the test programs of {others}"), "their")
         ),
-        (Some(_), None) => (
-            slow("it"),
-            "It is kept, and this is no verdict on it",
-            "when the machine has little else to do, or that time is longer, ",
-        ),
-        (Some(cut_off), Some(others)) => (
-            format!(
-                "{}; {}",
-                slow(&format!("the Rust of {cut_off}")),
-                checked(&format!("the test programs of {others}"), "their")
-            ),
+        (Some(slow), None) => slow,
+        (None, _) => checked("their test programs", "that"),
+    };
+    let (kept, first) = match ended {
+        true => ("It is kept, and nothing is wrong with your set-up", ""),
+        false => (
             "It is kept, and this is no verdict on it",
             "when the machine has little else to do, or that time is longer, ",
         ),
@@ -655,7 +639,7 @@ pub struct PlanRun {
     /// of: the set-up made and judged it as far as it goes, so they are not
     /// among [`Self::in_a_row`]. Each with whether a run of the C did not
     /// end.
-    not_judged_in_a_row: Vec<(String, bool)>,
+    not_judged_in_a_row: Vec<(String, KeptFor)>,
     /// The person's Esc: stop after the step in hand.
     pub esc: bool,
     /// The chat's generation the current piece's message went to.
@@ -2300,12 +2284,11 @@ impl App {
     }
 
     /// Piece `id`'s Rust is kept, not judged yet
-    /// ([`harness_core::not_judged`]): whether that is because a run of the C
-    /// did not end; `None` when it is not kept.
-    fn rust_kept(&self, id: &str) -> Option<bool> {
+    /// ([`harness_core::not_judged`]): what for; `None` when it is not kept.
+    fn rust_kept(&self, id: &str) -> Option<KeptFor> {
         let waiting = &self.snapshot.unit(id)?.waiting;
         let why = waiting.iter().find_map(|w| w.not_judged.as_deref())?;
-        Some(harness_core::did_not_end::says_so(why))
+        Some(KeptFor::of(why))
     }
 
     /// The current piece is not moved, for `reason`: kept, logged, and the
@@ -2343,9 +2326,9 @@ impl App {
             tail = tail_of(&run.spent, id);
             run.green.retain(|g| g != id);
             run.not_moved.push((id.to_string(), reason.clone()));
-            if let Some(cut_off) = kept {
+            if let Some(why) = kept {
                 run.in_a_row.clear();
-                run.not_judged_in_a_row.push((id.to_string(), cut_off));
+                run.not_judged_in_a_row.push((id.to_string(), why));
                 three = last_three(&run.not_judged_in_a_row).map(Stop::ThreeNotJudged);
             } else {
                 run.not_judged_in_a_row.clear();

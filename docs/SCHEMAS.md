@@ -2030,7 +2030,8 @@ piece and judge that answer.
 After three in a row whose answer is new to this run it stops (`run-end`'s `stopped`:
 `not-judged-in-a-row`) and says what they
 are: where the C did not end, that this machine is too busy or too slow or `[oracle] timeout_secs`
-too short, since every further answer would be paid for and judged no better; else that the set-up
+too short, since every further answer would be paid for and judged no better; the same, of the Rust,
+where a run of that did not end for the first time and the C ended; else that the set-up
 is not at fault; and the command for the piece that would have come next. An answer that was kept
 before the run came to its piece cost nothing now: judged again in vain, it neither counts nor ends
 the row, so pieces that can never be judged keep no run from the later ones. They do not count

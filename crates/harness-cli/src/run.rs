@@ -11,6 +11,7 @@
 use anyhow::{Context, Result};
 use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
+use harness_core::not_judged::KeptFor;
 use harness_core::plan_run::{self, Asks, Step, Taken};
 use harness_core::waiting::KEPT_ASKS_ONLY;
 use harness_core::{Error, Facts, Plan, TargetContext};
@@ -51,8 +52,8 @@ enum Ended {
     NotJudged {
         /// The pieces whose Rust was found to have a part in that.
         pieces: Vec<String>,
-        /// A run of the C did not end ([`harness_core::did_not_end`]).
-        cut_off: bool,
+        /// What for.
+        why: KeptFor,
     },
     /// The measure of its test program says why it is not moved, in a
     /// sentence: it did not pass, or could not be made for a reason of the
@@ -446,7 +447,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
     let mut doctor_named = false;
     // The pieces, one after another, whose Rust could not be judged, and
     // those whose Rust has a part in that.
-    let mut kept_in_a_row: Vec<(String, bool)> = Vec::new();
+    let mut kept_in_a_row: Vec<(String, KeptFor)> = Vec::new();
     let mut stand_in_the_way: Vec<String> = Vec::new();
     let end = |moved: &[String], not_moved: &[String], stopped: Option<&'static str>| {
         report::event(&EndEvent {
@@ -542,7 +543,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     seconds: piece_started.elapsed().as_secs(),
                 });
             }
-            Ended::NotJudged { pieces, cut_off } => {
+            Ended::NotJudged { pieces, why: kept } => {
                 let why = "its Rust could not be judged yet, and is kept: the lines above say \
                            what stands in the way";
                 // The set-up made it and judged it as far as it goes.
@@ -555,7 +556,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
                     if kept_in_a_row.is_empty() {
                         stand_in_the_way.clear();
                     }
-                    kept_in_a_row.push((t.id.clone(), cut_off));
+                    kept_in_a_row.push((t.id.clone(), kept));
                     for piece in pieces {
                         if !stand_in_the_way.contains(&piece) {
                             stand_in_the_way.push(piece);
@@ -866,19 +867,16 @@ fn answers_kept(ledger: &Ledger, id: &str) -> Vec<harness_core::not_judged::Answ
 }
 
 /// Why a run stops after the Rust of these `pieces`, one after another, could
-/// not be judged (each with whether the C did not end), and what to do. The
+/// not be judged (each with what for), and what to do. The
 /// Rust of `others` was found to have a part in it; `later` is the command for
 /// the piece that would have come next.
-fn three_not_judged(pieces: &[(String, bool)], others: &[String], later: Option<&str>) -> String {
-    let named = |cut_off: bool| {
-        let these: Vec<String> = (pieces.iter())
-            .filter(|(_, c)| *c == cut_off)
-            .map(|(id, _)| id.clone())
-            .collect();
-        (!these.is_empty()).then(|| plan_run::named(&these))
-    };
+fn three_not_judged(
+    pieces: &[(String, KeptFor)],
+    others: &[String],
+    later: Option<&str>,
+) -> String {
     let mut why = Vec::new();
-    let checked = named(false);
+    let checked = KeptFor::TheMemoryChecker.named(pieces);
     if let Some(these) = &checked {
         let part = match others {
             [] => String::new(),
@@ -893,20 +891,18 @@ fn three_not_judged(pieces: &[(String, bool)], others: &[String], later: Option<
         ));
     }
     let mut first = Vec::new();
-    if let Some(these) = named(true) {
-        why.push(format!(
-            "runs with the C itself did not end in time or could not be started while the Rust \
-             of {these} was judged, so this machine is too busy or too slow for them, or the time \
-             one run may take is too short (`timeout_secs` under `[oracle]` in harness.toml)"
-        ));
+    let slow = harness_core::not_judged::too_slow_words(pieces);
+    let ended = slow.is_none();
+    if let Some(words) = slow {
+        why.push(words);
         first.push("once the machine has little else to do, or that time is longer");
     }
     if checked.is_some() {
         first.push("once what the lines above say is done");
     }
-    let cause = match named(true) {
-        Some(_) => "",
-        None => "the set-up is not the cause, and ",
+    let cause = match ended {
+        false => "",
+        true => "the set-up is not the cause, and ",
     };
     let round = later.map_or(String::new(), |command| {
         format!(
@@ -957,7 +953,17 @@ fn sort_error(e: anyhow::Error, again: &str) -> Ended {
             }
             Ended::NotJudged {
                 pieces: pieces.clone(),
-                cut_off: harness_core::did_not_end::says_so(words),
+                why: KeptFor::of(words),
+            }
+        }
+        // The answer is kept as well: a run of that Rust did not end, for the
+        // first time. Bought again and again on a busy machine, each would be
+        // paid for and judged no better.
+        Some(Error::CannotMeasure(why)) if harness_core::rust_varied::says_cut_off_once(why) => {
+            out(report::terminal_safe(why));
+            Ended::NotJudged {
+                pieces: Vec::new(),
+                why: KeptFor::TheRust,
             }
         }
         Some(Error::CannotMeasure(why)) => Ended::Measured(first_line(why)),
@@ -1202,13 +1208,15 @@ mod tests {
     /// Three in a row that could not be judged: what is behind it is said of
     /// each piece as it was, the machine only where the C did not end.
     #[test]
-    fn three_not_judged_names_the_machine_only_where_the_c_did_not_end() {
-        let said = |cut_off: [bool; 3], others: &[String]| {
+    fn three_not_judged_names_the_machine_only_where_a_run_did_not_end() {
+        const C: KeptFor = KeptFor::TheC;
+        const CHECKER: KeptFor = KeptFor::TheMemoryChecker;
+        let said = |whys: [KeptFor; 3], others: &[String]| {
             let pieces = ["u-a", "u-b", "u-c"].map(str::to_string);
-            let pieces: Vec<_> = pieces.into_iter().zip(cut_off).collect();
+            let pieces: Vec<_> = pieces.into_iter().zip(whys).collect();
             three_not_judged(&pieces, others, None)
         };
-        let slow = said([true; 3], &[]);
+        let slow = said([C; 3], &[]);
         assert!(
             slow.contains(
                 "runs with the C itself did not end in time or could not be started while the \
@@ -1218,20 +1226,30 @@ mod tests {
                 && !slow.contains("not the cause"),
             "{slow}"
         );
-        let checked = said([false; 3], &["u-d".to_string()]);
+        let rust = said([KeptFor::TheRust; 3], &[]);
+        assert!(
+            rust.contains(
+                "runs with the Rust of u-a, u-b and u-c did not end in time or could not be started"
+            ) && rust.contains("`timeout_secs` under `[oracle]`")
+                && !rust.contains("the C itself")
+                && !rust.contains("memory checker")
+                && !rust.contains("not the cause"),
+            "{rust}"
+        );
+        let checked = said([CHECKER; 3], &["u-d".to_string()]);
         assert!(
             checked.starts_with("the set-up is not the cause")
                 && checked.contains("the Rust of u-d has a part in that")
                 && !checked.contains("machine"),
             "{checked}"
         );
-        let both = said([true, false, true], &[]);
+        let both = said([C, CHECKER, C], &[]);
         assert!(
             both.contains("test programs of u-b already do something else")
                 && both.contains("while the Rust of u-a and u-c was judged"),
             "{both}"
         );
-        let later = three_not_judged(&[("u-a".into(), true)], &[], Some("harness migrate u-z"));
+        let later = three_not_judged(&[("u-a".into(), C)], &[], Some("harness migrate u-z"));
         assert!(
             later.ends_with("to take the next one now: `harness migrate u-z`"),
             "{later}"

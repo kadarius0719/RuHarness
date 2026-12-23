@@ -1082,6 +1082,82 @@ fn three_pieces_whose_c_does_not_end_stop_the_run_and_name_the_machine() {
     );
 }
 
+/// On a machine too busy for the Rust of three pieces in a row, one run of
+/// each is cut off where the C ended: a run stops there too, since every
+/// further answer would be paid for and judged no better, and names the
+/// machine, never the memory checker. Judged again, the answers it had count
+/// for nothing.
+#[test]
+fn three_pieces_whose_rust_does_not_end_stop_the_run_and_name_the_machine() {
+    let names = ["one", "two", "three"];
+    let turns = names.map(|name| common::Turns::new(&format!("cli-checker-rust-{name}")));
+    // The C opens a file, so that its Rust may.
+    let c = format!(
+        "#include <stdio.h>\n{}",
+        STORE_C.replace(
+            "  int sum = 0;\n",
+            "  int sum = 0;\n  FILE* f = fopen(\"/nonexistent/f\", \"r\");\n  if (f) fclose(f);\n"
+        )
+    );
+    let tmp = three_answered("cli-checker-rust-slow", &c, "timeout_secs = 20\n", SETTING);
+    let root = tmp.path();
+    set_aside(root, "u-store");
+    for (name, turns) in names.iter().zip(&turns) {
+        // In the place of the answer on file.
+        let traces = unit_dir(root, &format!("u-{name}")).join("traces");
+        let asked = std::fs::read_dir(traces)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".request.json"))
+            .unwrap();
+        let logic = STORE_LOGIC.replace(
+            "pub fn sum(n: i32) -> i32 {\n",
+            &format!(
+                "pub fn sum(n: i32) -> i32 {{\n    \
+                 static ONCE: std::sync::Once = std::sync::Once::new();\n    \
+                 ONCE.call_once(|| {{\n        \
+                 if let Ok(mut f) = std::fs::File::open({:?}) {{\n            \
+                 let mut got = [0u8; 1];\n            \
+                 let _ = std::io::Read::read(&mut f, &mut got);\n            \
+                 while got != *b\"x\" {{\n                std::hint::spin_loop();\n            \
+                 }}\n        }}\n    }});\n",
+                turns.dir().join("turns").display().to_string()
+            ),
+        );
+        assert_ne!(logic, STORE_LOGIC);
+        let ffi = STORE_FFI.replace("store_sum", &format!("{name}_sum"));
+        answer(
+            &asked,
+            &[
+                ("src/logic.rs", "rust", &logic),
+                ("src/ffi.rs", "rust", &ffi),
+            ],
+        );
+        turns.say(&format!("n{}", "x".repeat(400)));
+    }
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 1, "{}", r.said);
+    has(
+        &r.said,
+        &[
+            "run: stopped after the Rust of 3 pieces in a row could not be judged",
+            "runs with the Rust of u-one, u-three and u-two did not end in time or could not be \
+             started, for the first time, where the C ended, so this machine is too busy",
+        ],
+    );
+    let last = r.said.lines().last().unwrap();
+    for not in ["memory checker", "the C itself", "not the cause"] {
+        assert!(!last.contains(not), "{not}: {last}");
+    }
+    assert!(!r.said.contains("doctor"), "{}", r.said);
+
+    // The machine has time again: the same answers are judged.
+    let r = ask(root, &["run"]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    has(&r.said, &[": 3 pieces moved"]);
+    assert!(!r.said.contains("awaiting response"), "{}", r.said);
+}
+
 /// An answer is kept for the C it was given: the C changed, nothing of it is
 /// said to wait, and it does not hide what the judge said of the next one.
 #[test]

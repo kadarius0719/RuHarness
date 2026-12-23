@@ -347,9 +347,9 @@ fn three_kept_in_a_row_whose_c_did_not_end_name_the_machine() {
     let said = three_kept("plan-kept-slow", [c_did_not_end; 3]);
     assert!(
         said.contains(
-            "runs with the C itself did not end in time or could not be started while it was judged"
-        )
-            && said.contains("this machine is too busy or too slow")
+            "runs with the C itself did not end in time or could not be started while the Rust of \
+             u-cache, u-hash and u-lz77 was judged"
+        ) && said.contains("this machine is too busy or too slow")
             && said.contains("`timeout_secs` under `[oracle]` in harness.toml")
             && said.contains("when the machine has little else to do")
             && said.contains("no verdict"),
@@ -359,6 +359,30 @@ fn three_kept_in_a_row_whose_c_did_not_end_name_the_machine() {
         !said.contains("memory checker") && !said.contains("nothing is wrong"),
         "{said}"
     );
+}
+
+/// The same when it was a run of the Rust that did not end, for the first time.
+fn rust_did_not_end(unit: &str) -> String {
+    harness_core::rust_varied::while_judging(unit, "timed out after 120s")
+}
+
+/// Three pieces in a row of which a run of the Rust did not end, where the C
+/// did: the machine and the setting for the time, never the memory checker,
+/// and never the C.
+#[test]
+fn three_kept_in_a_row_whose_rust_did_not_end_name_the_machine() {
+    let said = three_kept("plan-kept-rust", [rust_did_not_end; 3]);
+    assert!(
+        said.contains(
+            "runs with the Rust of u-cache, u-hash and u-lz77 did not end in time or could not be \
+             started, for the first time, where the C ended, so this machine is too busy"
+        ) && said.contains("`timeout_secs` under `[oracle]` in harness.toml")
+            && said.contains("no verdict"),
+        "{said}"
+    );
+    for not in ["memory checker", "the C itself", "nothing is wrong"] {
+        assert!(!said.contains(not), "{not}: {said}");
+    }
 }
 
 /// Some of each: each piece is named with its own reason.
@@ -3405,9 +3429,9 @@ fn each_stop_ends_the_record_and_only_the_runs_own_open_the_report() {
         (
             "three-kept",
             Stop::ThreeNotJudged([
-                ("u-a".into(), false),
-                ("u-b".into(), true),
-                ("u-c".into(), false),
+                ("u-a".into(), KeptFor::TheMemoryChecker),
+                ("u-b".into(), KeptFor::TheC),
+                ("u-c".into(), KeptFor::TheRust),
             ]),
             true,
         ),

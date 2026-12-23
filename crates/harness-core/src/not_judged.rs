@@ -101,6 +101,65 @@ impl NotJudged {
     }
 }
 
+/// What kept the judge from saying anything of a piece's Rust that is kept,
+/// as its words say it: what a run that stops after three such pieces names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptFor {
+    /// With the memory checker on, its test program does something else before
+    /// that Rust is part of it.
+    TheMemoryChecker,
+    /// A run of the C did not end ([`crate::did_not_end`]).
+    TheC,
+    /// A run of that Rust did not end, for the first time, where the C did
+    /// ([`crate::rust_varied`]).
+    TheRust,
+}
+
+impl KeptFor {
+    /// By the words that were said, a note's ([`NotJudged::why`]) or a
+    /// refusal's.
+    pub fn of(why: &str) -> KeptFor {
+        if crate::did_not_end::says_so(why) {
+            KeptFor::TheC
+        } else if crate::rust_varied::says_cut_off_once(why) {
+            KeptFor::TheRust
+        } else {
+            KeptFor::TheMemoryChecker
+        }
+    }
+
+    /// The pieces of `kept` that are kept for this, as a line names them.
+    pub fn named(self, kept: &[(String, KeptFor)]) -> Option<String> {
+        let these: Vec<String> = (kept.iter())
+            .filter(|(_, why)| *why == self)
+            .map(|(id, _)| id.clone())
+            .collect();
+        (!these.is_empty()).then(|| crate::plan_run::named(&these))
+    }
+}
+
+/// What a run that stops after `kept`, the pieces in a row whose Rust is kept,
+/// says of those whose runs did not end, of the C or of the Rust: which, that
+/// this machine or the time limit is the cause, and nothing of a memory
+/// checker. `None` when each of them ended.
+pub fn too_slow_words(kept: &[(String, KeptFor)]) -> Option<String> {
+    const NOT_ENDED: &str = "did not end in time or could not be started";
+    let of_the_c = KeptFor::TheC.named(kept).map(|these| {
+        format!("runs with the C itself {NOT_ENDED} while the Rust of {these} was judged")
+    });
+    let of_the_rust = KeptFor::TheRust.named(kept).map(|these| {
+        format!("runs with the Rust of {these} {NOT_ENDED}, for the first time, where the C ended")
+    });
+    let seen: Vec<String> = [of_the_c, of_the_rust].into_iter().flatten().collect();
+    (!seen.is_empty()).then(|| {
+        format!(
+            "{}, so this machine is too busy or too slow for them, or the time one run may take \
+             is too short (`timeout_secs` under `[oracle]` in harness.toml)",
+            seen.join(", and ")
+        )
+    })
+}
+
 /// Keep the answer of the try recorded in `dir`: its last answer, `answer`,
 /// got no verdict, for `why`.
 pub fn keep(dir: &Path, why: &str, answer: Answer) -> Result<(), Error> {
@@ -799,6 +858,38 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    /// What an answer is kept for is read from its words, each kind as the
+    /// judge or the turn says it, and a run that stops after three names the
+    /// machine for the C and for the Rust, never for the memory checker.
+    #[test]
+    fn what_an_answer_is_kept_for_is_read_from_its_words() {
+        let said = "differential-driver: timed out after 9s";
+        let Error::NotJudged { words, .. } = crate::did_not_end::not_judged(None, "u", said, &[])
+        else {
+            panic!("no verdict")
+        };
+        assert_eq!(KeptFor::of(&words), KeptFor::TheC);
+        let rust = crate::rust_varied::while_judging("u", said);
+        assert_eq!(KeptFor::of(&rust), KeptFor::TheRust);
+        let checker = "with the memory checker on, its test program does something else";
+        assert_eq!(KeptFor::of(checker), KeptFor::TheMemoryChecker);
+        let kept = |whys: [KeptFor; 3]| -> Vec<(String, KeptFor)> {
+            (["u-a", "u-b", "u-c"].map(str::to_string).into_iter())
+                .zip(whys)
+                .collect()
+        };
+        assert_eq!(too_slow_words(&kept([KeptFor::TheMemoryChecker; 3])), None);
+        let words = too_slow_words(&kept([KeptFor::TheRust, KeptFor::TheC, KeptFor::TheRust]))
+            .expect("said");
+        assert!(
+            words.contains(
+                "while the Rust of u-b was judged, and runs with the Rust of u-a and u-c"
+            ) && words.contains("so this machine is too busy")
+                && words.matches("`timeout_secs`").count() == 1,
+            "{words}"
+        );
     }
 
     /// What is known of runs of the C that were cut off while a piece in Rust

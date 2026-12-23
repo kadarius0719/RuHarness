@@ -353,6 +353,12 @@ const WHEN_CALM: &str = "best when the machine has little else to do";
 const IF_IT_NEEDS_LONGER: &str =
     "if it only needs longer, raise `timeout_secs` under [oracle] in harness.toml first";
 
+/// Whether `words`, a refusal's or a note's, are those of runs of the Rust that
+/// were only cut off, for the first time.
+pub fn says_cut_off_once(words: &str) -> bool {
+    words.contains(CUT_OFF_ONCE)
+}
+
 /// Said when an answer whose runs were only cut off this time is still asked
 /// about what was wrong with it before.
 pub const STILL_ASKED: &str =
