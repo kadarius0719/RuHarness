@@ -32,6 +32,10 @@ pub struct Read {
     pub macros: BTreeSet<String>,
     /// The files read, the computer's own headers left out.
     pub files: BTreeSet<String>,
+    /// The functions of the file itself, and the helpers its code reaches,
+    /// that call what a failed `assert` of `<assert.h>` calls
+    /// ([`harness_core::in_build::ASSERT_FAILS`]).
+    pub asserting: BTreeSet<String>,
 }
 
 /// Read `preprocessed`, what `cc -E -dD` printed of the C file `own_file`
@@ -99,7 +103,16 @@ pub fn read(preprocessed: &str, own_file: &str) -> Option<Read> {
             .map_or(node.end_byte(), |b| b.start_byte());
         out.functions
             .insert(name.to_string(), one_line(&text[node.start_byte()..body]));
-        if origin == Origin::Project && shared_only(node, src) && reached.contains(&row) {
+        let helper = origin == Origin::Project && shared_only(node, src) && reached.contains(&row);
+        let mut words = text[body..node.end_byte()]
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| w.starts_with("__assert"));
+        if (origin == Origin::Own || helper)
+            && words.any(|w| harness_core::in_build::ASSERT_FAILS.contains(&w))
+        {
+            out.asserting.insert(name.to_string());
+        }
+        if helper {
             let file = file_of.get(row).and_then(|&i| names.get(i));
             if let Some(file) = file {
                 out.helpers.insert((file.clone(), name.to_string()));

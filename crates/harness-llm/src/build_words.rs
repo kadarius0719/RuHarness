@@ -5,30 +5,81 @@
 //! the machine the checks run on (the compiler's target, pointer size and
 //! byte order). Seven writers of the zstd run (2026-12-19) asked for it:
 //! is `ZSTD_MULTITHREAD` on, are asserts on, which platform's clock, which
-//! `#if` branch applies. Read from `harness.toml` and the project map, with
-//! no compile.
+//! `#if` branch applies. Read from `harness.toml` and the project map;
+//! whether an `assert` checks, from the piece's compiled C where the compiler
+//! was asked ([`harness_core::in_build`]).
 
 use harness_core::config::flags::{check_flag, Flag};
 use harness_core::config::TargetContext;
+use harness_core::in_build::InBuild;
 
 /// Longest flag the section shows, in bytes (a valid configuration holds
 /// its flags to the grammar of [`check_flag`]).
 const FLAG_MAX: usize = 200;
 
-/// The section, starting with its blank line and heading.
-pub(crate) fn build_section(target: &TargetContext) -> String {
+/// The section, starting with its blank line and heading. `built`: what the
+/// compiler said of the piece's C, when it was asked: whether an `assert` of
+/// it checks anything is then what the compiled C holds, and no rule.
+pub(crate) fn build_section(target: &TargetContext, built: Option<&InBuild>) -> String {
     let flags: &[String] = target
         .config
         .target
         .file_list()
         .map_or(&[], |list| list.configuration.flags.as_slice());
     let machine = harness_core::ledger::map_compiler_target(&target.root);
-    section(flags, machine.as_deref())
+    let asserts = built.and_then(assert_words);
+    section(flags, machine.as_deref(), asserts.as_deref())
+}
+
+/// Most functions named that hold an `assert` that checks.
+const SHOWN_ASSERTING: usize = 12;
+
+/// What `assert` is in the piece's C as the judge compiles it; `None` where
+/// the compiled C does not say.
+fn assert_words(built: &InBuild) -> Option<String> {
+    let own = built.macros.contains("assert");
+    let read_it = "read that definition, it may check nothing";
+    if !built.asserts()? {
+        return Some(match own {
+            true => format!(
+                " As the judge compiles this piece's C, no assert() of <assert.h> that can fail is \
+                 in it: where the C or one of its headers defines assert itself, only that \
+                 definition counts ({read_it}), and every other assert() checks nothing."
+            ),
+            false => " As the judge compiles this piece's C, no assert() in it checks anything."
+                .to_string(),
+        });
+    }
+    let names: Vec<String> = (built.asserting.iter())
+        .take(SHOWN_ASSERTING)
+        .map(|n| crate::printable(n, FLAG_MAX))
+        .collect();
+    let more = match built.asserting.len().saturating_sub(SHOWN_ASSERTING) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let place = match names.is_empty() {
+        true => String::new(),
+        false => format!(", in {}{more}", names.join(", ")),
+    };
+    let own = match own {
+        true => format!(
+            " An assert() of this piece's C outside them is the one the C or one of its headers \
+             defines itself ({read_it}), or checks nothing."
+        ),
+        false => String::new(),
+    };
+    Some(format!(
+        " As the judge compiles this piece's C, assert() of <assert.h> checks its condition{place}: \
+         a failed one writes C's own message to the error stream and ends the program as abort() \
+         does.{own}"
+    ))
 }
 
 /// [`build_section`] from the configuration's flags (none for a folder
-/// target) and the map's compiler target (`None`: the harness's own).
-fn section(flags: &[String], compiler_target: Option<&str>) -> String {
+/// target), the map's compiler target (`None`: the harness's own) and what
+/// `assert` is in the compiled C (`None`: not asked, or not known).
+fn section(flags: &[String], compiler_target: Option<&str>, asserts: Option<&str>) -> String {
     let mut shown: Vec<String> = Vec::new();
     let mut level: Option<&str> = None;
     // Whether NDEBUG ends up defined: the last -D or -U of it wins.
@@ -73,7 +124,9 @@ fn section(flags: &[String], compiler_target: Option<&str>) -> String {
             shown.join(" ")
         ));
     }
-    out.push_str(if ndebug {
+    out.push_str(if let Some(asserts) = asserts {
+        asserts
+    } else if ndebug {
         " Where the C or one of its headers defines assert itself in this build, only that \
          definition counts: read it, it may check nothing. Every other assert() is that of \
          <assert.h>, and checks nothing, because NDEBUG is defined."
@@ -169,6 +222,7 @@ mod tests {
                 "-pthread",
             ]),
             Some("arm64-apple-darwin"),
+            None,
         );
         let bits = usize::BITS;
         let order = if cfg!(target_endian = "little") {
@@ -223,7 +277,7 @@ mod tests {
             root: root.clone(),
             config,
         };
-        let text = build_section(&target);
+        let text = build_section(&target, None);
         assert!(
             text.contains("in this order: -DZSTD_MULTITHREAD. Read every"),
             "{text}"
@@ -239,12 +293,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// What the compiler said decides what is said of `assert`, whatever the
+    /// flags are.
+    #[test]
+    fn whether_assert_checks_is_what_the_compiled_c_says() {
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        let built = |names: &[&str], macros: &[&str], asserting: &[&str]| InBuild {
+            names: set(names),
+            macros: set(macros),
+            asserting: set(asserting),
+            ..InBuild::default()
+        };
+        let checks = "assert() of <assert.h> checks its condition";
+        for fails in harness_core::in_build::ASSERT_FAILS {
+            let words = assert_words(&built(&[fails, "malloc"], &[], &["a", "b"])).unwrap();
+            assert!(
+                words.contains(&format!("{checks}, in a, b: a failed one")),
+                "{words}"
+            );
+            assert!(
+                words.contains("ends the program as abort() does."),
+                "{words}"
+            );
+        }
+        // A header of the project's that defines one that does nothing, and
+        // <assert.h> read after it: both are said.
+        let both = assert_words(&built(&["__assert_fail"], &["assert"], &["a"])).unwrap();
+        assert!(
+            both.contains(checks) && both.contains("defines itself"),
+            "{both}"
+        );
+        let many: Vec<String> = (0..14).map(|n| format!("f{n:02}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let words = assert_words(&built(&["__assert_fail"], &[], &many)).unwrap();
+        assert!(words.contains("f11 and 2 more: a failed"), "{words}");
+        // None: said where this system's C library is known.
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            assert_eq!(
+                assert_words(&built(&["malloc"], &[], &[])).as_deref(),
+                Some(" As the judge compiles this piece's C, no assert() in it checks anything.")
+            );
+            let own = assert_words(&built(&[], &["assert"], &[])).unwrap();
+            assert!(
+                own.contains("no assert() of <assert.h> that can fail"),
+                "{own}"
+            );
+        }
+        // Said in place of the rule, never beside it.
+        let text = section(&flags(&["-DNDEBUG"]), None, Some(&both));
+        assert!(
+            text.contains(&both) && !text.contains("NDEBUG is defined"),
+            "{text}"
+        );
+    }
+
     /// No settings (a folder target): said so; NDEBUG follows the last -D
     /// or -U of it; a forced include is shown; with no map the harness's
     /// own machine is named.
     #[test]
     fn no_settings_ndebug_and_a_forced_include() {
-        let none = section(&[], None);
+        let none = section(&[], None, None);
         assert!(
             none.contains("with no -D or -U settings of its own"),
             "{none}"
@@ -265,14 +373,14 @@ mod tests {
             )
         );
         assert!(sizes().ends_with("-endian byte order"), "{}", sizes());
-        let on = section(&flags(&["-DNDEBUG"]), Some("x86_64-pc-linux-gnu"));
+        let on = section(&flags(&["-DNDEBUG"]), Some("x86_64-pc-linux-gnu"), None);
         assert!(
             on.contains("is that of <assert.h>, and checks nothing, because NDEBUG is defined."),
             "{on}"
         );
-        let off = section(&flags(&["-DNDEBUG=1", "-UNDEBUG"]), None);
+        let off = section(&flags(&["-DNDEBUG=1", "-UNDEBUG"]), None, None);
         assert!(off.contains("NDEBUG is not defined"), "{off}");
-        let forced = section(&flags(&["-includeconfig.h", "-isystemsys"]), None);
+        let forced = section(&flags(&["-includeconfig.h", "-isystemsys"]), None, None);
         assert!(
             forced.contains("in this order: -includeconfig.h."),
             "{forced}"

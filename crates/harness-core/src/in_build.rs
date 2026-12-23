@@ -37,7 +37,16 @@ pub struct InBuild {
     pub macros: BTreeSet<String>,
     /// The project's files this build reads for the piece, root-relative.
     pub files: BTreeSet<String>,
+    /// The functions of the piece, and the helpers it reaches, that hold a
+    /// check of `<assert.h>` once the preprocessor has been over them. Read
+    /// it with [`InBuild::asserts`], which asks the compiled C too.
+    pub asserting: BTreeSet<String>,
 }
+
+/// What a failed `assert` of `<assert.h>` calls, by C library: Apple's,
+/// then glibc's and musl's, the BSDs', and Android's. An `assert` that
+/// checks nothing calls none of them.
+pub const ASSERT_FAILS: [&str; 4] = ["__assert_rtn", "__assert_fail", "__assert", "__assert2"];
 
 /// A function written in a header, of which every file that includes the
 /// header compiles its own copy.
@@ -50,6 +59,21 @@ pub struct Helper {
 }
 
 impl InBuild {
+    /// Whether the piece's compiled C holds a check of `<assert.h>` that can
+    /// fail. `None` where that is not known: the C library of a system whose
+    /// name for it is not among [`ASSERT_FAILS`].
+    pub fn asserts(&self) -> Option<bool> {
+        let known = cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "freebsd"
+        ));
+        match ASSERT_FAILS.iter().any(|f| self.names.contains(*f)) {
+            true => Some(true),
+            false => known.then_some(false),
+        }
+    }
+
     /// One answer for a piece of several C files, from each file's.
     pub fn merged(files: Vec<InBuild>) -> InBuild {
         let mut out = InBuild::default();
@@ -64,6 +88,7 @@ impl InBuild {
             }
             out.macros.extend(file.macros);
             out.files.extend(file.files);
+            out.asserting.extend(file.asserting);
         }
         out.helpers.sort();
         out.helpers.dedup();

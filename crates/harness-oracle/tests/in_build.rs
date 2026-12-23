@@ -440,6 +440,11 @@ fn the_two_questions_of_a_piece_tell_the_same_build() {
     let old = driver_request(&target, &facts, &plan, "u-piece", false);
     let list = "\"piece_step\"\n";
     assert!(!new.contains(list));
+    // But for `assert`: the rule, and what the compiled C says of it.
+    let from = old.find(" Where the C or one of its headers defines assert").unwrap();
+    let to = old.find(" The optimisation level is").unwrap();
+    let says = " As the judge compiles this piece's C, no assert() in it checks anything.";
+    let old = format!("{}{says}{}", &old[..from], &old[to..]);
     assert_eq!(new, old.replacen(list, "", 1));
 }
 
@@ -484,6 +489,68 @@ fn a_hazard_in_code_left_out_says_so() {
     assert_eq!(asked(false), [first.clone(), second.clone()]);
     let second = format!("{second} (this build does not compile these lines)");
     assert_eq!(asked(true), [first, second]);
+}
+
+/// Whether an `assert` checks is what the compiled C says: under a header
+/// that makes it do nothing, once `<assert.h>` is read after that header,
+/// and with NDEBUG in the build. The Rust's question and the test program's
+/// say the same.
+#[test]
+fn whether_an_assert_checks_is_read_from_the_compiled_c() {
+    let quiet = "#ifndef HELP_H\n#define HELP_H\n#define assert(c) ((void)0)\n#endif\n";
+    let piece = |second: &str| {
+        format!(
+            "#include \"help.h\"\n#include \"other.h\"\n\
+             static int early(int v) {{ assert(v != 76); return v; }}\n{second}\
+             int piece(int v) {{ assert(v != 77); return early(other_used(v)); }}\n"
+        )
+    };
+    let real = "#include <assert.h>\n";
+    let asked = |tag: &str, flags: &str, header: &str, second: &str| {
+        let tmp = TempDir::new(tag);
+        let (target, _, plan) = tool(tmp.path(), flags);
+        write(&tmp.path().join("inc/help.h"), header);
+        write(&tmp.path().join("lib/piece.c"), &piece(second));
+        let facts = harness_scan::CFrontend.scan(&target).expect("scan");
+        let unit = plan.unit("u-piece").expect("the piece");
+        let built = harness_oracle::in_build(&target, unit).expect("asked");
+        let built = built.expect("compiled");
+        let build = |user: &str| {
+            let text = section(user, "BUILD AND MACHINE").expect("the build");
+            text.to_string()
+        };
+        let rust = request(&target, &facts, &plan, "u-piece", true).expect("asked");
+        let test = driver_request(&target, &facts, &plan, "u-piece", true);
+        assert_eq!(build(&rust.user), build(&test));
+        (built, build(&test))
+    };
+    // The header's own, then the C library's: one function checks.
+    let (built, says) = asked("in-build-assert-both", "", quiet, real);
+    assert_eq!(built.asserts(), Some(true), "{:?}", built.names);
+    assert_eq!(built.asserting, ["piece".to_string()].into());
+    assert!(
+        says.contains("assert() of <assert.h> checks its condition, in piece: a failed one")
+            && says.contains("outside them is the one the C or one of its headers defines itself"),
+        "{says}"
+    );
+    // The header's own alone.
+    let (built, says) = asked("in-build-assert-own", "", quiet, "");
+    assert_eq!(built.asserts(), Some(false), "{:?}", built.names);
+    assert!(built.asserting.is_empty());
+    assert!(
+        says.contains("no assert() of <assert.h> that can fail"),
+        "{says}"
+    );
+    // The C library's under NDEBUG.
+    let header = "#ifndef HELP_H\n#define HELP_H\n#include <assert.h>\n#endif\n";
+    let (built, says) = asked("in-build-assert-ndebug", "\"-DNDEBUG\"", header, "");
+    assert_eq!(built.asserts(), Some(false), "{:?}", built.names);
+    assert!(
+        says.contains("no assert() in it checks anything."),
+        "{says}"
+    );
+    let (built, _) = asked("in-build-assert-all", "", header, "");
+    assert_eq!(built.asserting.len(), 2, "{:?}", built.asserting);
 }
 
 /// C the compiler refuses is asked about from its source, and the request

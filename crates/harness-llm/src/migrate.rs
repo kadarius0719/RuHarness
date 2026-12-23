@@ -1570,7 +1570,7 @@ pub fn run_migration(
     let layouts_section = crate::layouts::section(&layouts);
     // A question too large to read shows its headers shortened.
     let views = crate::slim::view(&root, unit, &sources, params.as_built)?;
-    let mut build = crate::build_words::build_section(target);
+    let mut build = crate::build_words::build_section(target, built);
     if asked.is_some() && built.is_none() {
         build.push_str(LISTS_FROM_SOURCE);
     }

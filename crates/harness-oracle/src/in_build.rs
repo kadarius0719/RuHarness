@@ -89,12 +89,17 @@ fn of_file(
     // must be a constant) is told by the judge's object alone.
     let flags = ["-c", "-O0", "-fno-builtin", "-x", "cpp-output"];
     let mut helpers = read.helpers;
+    let mut asserting = read.asserting;
     let names = match object("plain", &flags)? {
         Some(plain) => {
             // A helper called only where the C's own text says never (an
             // `if (0)`) is in no object. One the compiler must copy into its
             // callers is in none either, and counts.
             helpers.retain(|(_, name)| {
+                let head = read.functions.get(name).map_or("", String::as_str);
+                plain.defines.contains(name) || head.contains("always_inline")
+            });
+            asserting.retain(|name| {
                 let head = read.functions.get(name).map_or("", String::as_str);
                 plain.defines.contains(name) || head.contains("always_inline")
             });
@@ -131,6 +136,7 @@ fn of_file(
         declared: read.declared,
         macros: read.macros,
         files: read.files.iter().filter_map(|f| rel(f)).collect(),
+        asserting,
     }))
 }
 
