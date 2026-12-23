@@ -76,6 +76,60 @@ fn a_faithful_program_agrees_on_every_run() {
     assert!(root.join("migration/build/.inputs-check/m/two").is_file());
 }
 
+/// A program run with `-c <file>` that copies the file to `out.bin` and
+/// prints nothing.
+const MAIN_C_COPIES: &str = "#include <stdio.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
+int main(int argc, char** argv) {\n\
+  int c;\n\
+  FILE* in = argc > 2 ? fopen(argv[2], \"rb\") : NULL;\n\
+  FILE* out = fopen(\"out.bin\", \"wb\");\n\
+  if (!in || !out || caller_sum(0) != 0) return 2;\n\
+  while ((c = fgetc(in)) != EOF) fputc(c, out);\n\
+  fclose(in);\n\
+  return fclose(out);\n\
+}\n";
+
+/// The same, but what it writes is the same whatever the file holds.
+const MAIN_C_WRITES_ONE_THING: &str =
+    "#include <stdio.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
+int main(void) {\n\
+  FILE* out = fopen(\"out.bin\", \"wb\");\n\
+  if (!out || caller_sum(0) != 0) return 2;\n\
+  fputs(\"always this\", out);\n\
+  return fclose(out);\n\
+}\n";
+
+/// A program whose answer goes to a file prints the same (nothing) on every
+/// input: it is not said to read nothing. One that leaves the same file
+/// whatever its input is.
+#[test]
+fn a_program_that_writes_its_answer_to_a_file_is_not_said_to_read_nothing() {
+    let tmp = TempDir::new("inputs-to-a-file");
+    let root = tmp.path();
+    let target = two::lay_out(root);
+    two::write_crate(root, "u-callee", "callee_rs", two::CALLEE_RS);
+    two::set_plan(root, "verified", "pending", "\"u-callee\"");
+    write(&root.join("src/two/main.c"), MAIN_C_COPIES);
+    let (report, _) = check(&target, 5);
+    assert!(report.agrees(), "{report:#?}");
+    assert_eq!(report.counts.identical, 5, "{report:#?}");
+    assert_eq!(report.counts.identical_both_error, 0, "{report:#?}");
+    assert_eq!(report.shapes[0].one_result, Some(false));
+    assert_eq!(ic::one_result_remark(&report), None);
+
+    write(&root.join("src/two/main.c"), MAIN_C_WRITES_ONE_THING);
+    let (report, _) = check(&target, 5);
+    assert_eq!(report.counts.identical, 5, "{report:#?}");
+    assert_eq!(report.shapes[0].one_result, Some(true));
+    assert_eq!(
+        ic::one_result_remark(&report).as_deref(),
+        Some(
+            "every input gave the same output: this program does not seem to read its input, so \
+             these runs show one behaviour, not 5"
+        )
+    );
+}
+
 #[test]
 fn a_wrong_piece_is_a_difference_and_its_c_makes_it_go_away() {
     let tmp = TempDir::new("inputs-wrong");

@@ -278,13 +278,20 @@ pub struct Shape {
     /// Where it comes from: [`WHOLE_PROGRAM_FROM`], or `feature/scenario`
     /// for each scenario that runs it so.
     pub from: Vec<String>,
-    /// Every input run this way gave the C program the same output (stdout
-    /// and exit code): `Some(true)` only when more than one input's C run
-    /// was compared and all were the same, `Some(false)` otherwise; `None`
-    /// when not known (a report written before this was recorded, or
-    /// nothing run). Never read as "all the same" unless it says so.
+    /// Every input run this way gave the C program the same result: exit
+    /// code, stdout, stderr and the files the run left beyond its input
+    /// (names and bytes). `Some(true)` only when there was more than one
+    /// input, every one of them was compared and all gave the same,
+    /// `Some(false)` otherwise; `None` when not known (nothing run, or a
+    /// report of an older harness). Never read as "all the same" unless it
+    /// says so.
+    ///
+    /// Until 2026-12-23 a mark named `one_output` was made from stdout and
+    /// the exit code alone, and was true of a program that writes its answer
+    /// to a file. The new mark has a name of its own, so the old one is not
+    /// read: an older report says nothing here until the check runs again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub one_output: Option<bool>,
+    pub one_result: Option<bool>,
 }
 
 impl Shape {
@@ -354,7 +361,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
         stdout: "pipe".to_string(),
         env: BTreeMap::new(),
         from: vec![WHOLE_PROGRAM_FROM.to_string()],
-        one_output: None,
+        one_result: None,
     };
     out.push(first);
     for s in scenarios
@@ -382,7 +389,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             stdout: stdout.to_string(),
             env: s.env.clone(),
             from: vec![from],
-            one_output: None,
+            one_result: None,
         });
     }
     (out, left_out)
@@ -803,18 +810,18 @@ pub fn named_words(named: &Named) -> String {
 }
 
 /// The remark said right after the agree line when the C program gave
-/// the same output on every input of a way ([`Shape::one_output`]): the
+/// the same result on every input of a way ([`Shape::one_result`]): the
 /// program does not seem to read its input, so the runs show fewer
 /// behaviours than their number says. `None` when no way is known to be
 /// so, or when the runs did not all agree.
-pub fn one_output_remark(report: &Report) -> Option<String> {
+pub fn one_result_remark(report: &Report) -> Option<String> {
     if !report.agrees() || report.counts.identical == 0 {
         return None;
     }
     let same: Vec<&Shape> = report
         .shapes
         .iter()
-        .filter(|s| s.one_output == Some(true))
+        .filter(|s| s.one_result == Some(true))
         .collect();
     if same.is_empty() {
         return None;
@@ -952,9 +959,9 @@ mod tests {
     }
 
     /// A report of `inputs` inputs run in `ways` ways, every run agreeing,
-    /// each way's `one_output` as given.
-    fn agreeing(inputs: usize, one_output: &[Option<bool>]) -> Report {
-        let runs = (inputs * one_output.len()) as u64;
+    /// each way's `one_result` as given.
+    fn agreeing(inputs: usize, one_result: &[Option<bool>]) -> Report {
+        let runs = (inputs * one_result.len()) as u64;
         Report {
             schema: SCHEMA_NAME.into(),
             schema_version: SCHEMA_VERSION,
@@ -966,7 +973,7 @@ mod tests {
             pieces: Vec::new(),
             mixed_link: None,
             run_timeout_secs: RUN_TIMEOUT_SECS,
-            shapes: one_output
+            shapes: one_result
                 .iter()
                 .enumerate()
                 .map(|(i, o)| Shape {
@@ -978,7 +985,7 @@ mod tests {
                     stdout: "pipe".into(),
                     from: vec![],
                     env: Default::default(),
-                    one_output: *o,
+                    one_result: *o,
                 })
                 .collect(),
             shapes_left_out: 0,
@@ -996,10 +1003,10 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_gives_one_output_whatever_its_input_is_said_so() {
+    fn a_program_that_gives_one_result_whatever_its_input_is_said_so() {
         // All the same, one way.
         assert_eq!(
-            one_output_remark(&agreeing(229, &[Some(true)])).as_deref(),
+            one_result_remark(&agreeing(229, &[Some(true)])).as_deref(),
             Some(
                 "every input gave the same output: this program does not seem to read its \
                  input, so these runs show one behaviour, not 229"
@@ -1007,7 +1014,7 @@ mod tests {
         );
         // All the same, in each of two ways.
         assert_eq!(
-            one_output_remark(&agreeing(1000, &[Some(true), Some(true)])).as_deref(),
+            one_result_remark(&agreeing(1000, &[Some(true), Some(true)])).as_deref(),
             Some(
                 "in each way it was run, every input gave the same output: this program does \
                  not seem to read its input, so these runs show 2 behaviours, not 2,000"
@@ -1015,21 +1022,21 @@ mod tests {
         );
         // One way of two.
         assert_eq!(
-            one_output_remark(&agreeing(10, &[Some(false), Some(true)])).as_deref(),
+            one_result_remark(&agreeing(10, &[Some(false), Some(true)])).as_deref(),
             Some(
                 "run with -1, every input gave the same output: the program does not seem to \
                  read its input that way"
             )
         );
         // All different: nothing.
-        assert_eq!(one_output_remark(&agreeing(229, &[Some(false)])), None);
+        assert_eq!(one_result_remark(&agreeing(229, &[Some(false)])), None);
         // One input only: the check says false, so nothing.
-        assert_eq!(one_output_remark(&agreeing(1, &[Some(false)])), None);
+        assert_eq!(one_result_remark(&agreeing(1, &[Some(false)])), None);
         // Runs that differ: the differences are the news, not this.
         let mut differ = agreeing(229, &[Some(true)]);
         differ.counts.different = 1;
         differ.counts.identical = 228;
-        assert_eq!(one_output_remark(&differ), None);
+        assert_eq!(one_result_remark(&differ), None);
     }
 
     #[test]
@@ -1037,17 +1044,24 @@ mod tests {
         let report = agreeing(229, &[Some(true)]);
         let bytes = report.to_bytes().unwrap();
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"one_output\": true"), "{text}");
+        assert!(text.contains("\"one_result\": true"), "{text}");
         // Written before the field: it reads, as not known, and says nothing.
-        let old = text.replace(",\n      \"one_output\": true", "");
-        assert!(!old.contains("one_output"), "{old}");
+        let old = text.replace(",\n      \"one_result\": true", "");
+        assert!(!old.contains("one_result"), "{old}");
         let read: Report = serde_json::from_str(&old).unwrap();
-        assert_eq!(read.shapes[0].one_output, None);
-        assert_eq!(one_output_remark(&read), None);
+        assert_eq!(read.shapes[0].one_result, None);
+        assert_eq!(one_result_remark(&read), None);
+        // Written with the mark that was made from stdout and the exit code
+        // alone: it reads, and that mark is not believed.
+        let old = text.replace("\"one_result\"", "\"one_output\"");
+        let read: Report = serde_json::from_str(&old).unwrap();
+        assert_eq!(read.counts.runs, 229);
+        assert_eq!(read.shapes[0].one_result, None);
+        assert_eq!(one_result_remark(&read), None);
         // Not known is never written.
         let unknown = agreeing(3, &[None]);
         let text = String::from_utf8(unknown.to_bytes().unwrap()).unwrap();
-        assert!(!text.contains("one_output"), "{text}");
+        assert!(!text.contains("one_result"), "{text}");
     }
 
     fn shown(g: &Gathered) -> Vec<&str> {
@@ -1402,7 +1416,7 @@ mod tests {
                 stdout: "pipe".into(),
                 from: vec![],
                 env: Default::default(),
-                one_output: None,
+                one_result: None,
             })
             .collect();
         assert_eq!(
@@ -1467,7 +1481,7 @@ mod tests {
             stdout: "pipe".into(),
             from: vec![],
             env: Default::default(),
-            one_output: None,
+            one_result: None,
         }];
         let finished = "inputs check: 20 runs (10 inputs, 1 way): the Rust program and the C \
                         program agree on every one";

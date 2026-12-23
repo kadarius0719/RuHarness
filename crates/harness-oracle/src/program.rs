@@ -661,7 +661,7 @@ fn real_inputs(ctx: &RealInputs<'_>) -> Result<Check, Error> {
         ..Counts::default()
     };
     let mut kept: BTreeMap<usize, Difference> = BTreeMap::new();
-    let mut one = crate::inputs_check::OneOutput::new(shapes.len(), gathered.inputs.len());
+    let mut one = crate::inputs_check::OneResult::new(shapes.len(), gathered.inputs.len());
     let runs = Runs {
         confined: &confined,
         c_bin: &c_bin,
@@ -767,7 +767,7 @@ mod tests {
                 stdout: "pipe".into(),
                 from: vec![ic::WHOLE_PROGRAM_FROM.into()],
                 env: Default::default(),
-                one_output: None,
+                one_result: None,
             }],
             shapes_left_out: 0,
             counts: Counts {

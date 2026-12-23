@@ -535,7 +535,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 ));
                 if let Some(why) = read.one_way() {
                     out.extend(one_way_lines(r, why));
-                    if let Some(remark) = ic::one_output_remark(r) {
+                    if let Some(remark) = ic::one_result_remark(r) {
                         out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
                     }
                     out.extend(notes(r));
@@ -549,7 +549,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                     ));
                     // A program that gave one output whatever its input:
                     // said plainly, in no state colour.
-                    if let Some(remark) = ic::one_output_remark(r) {
+                    if let Some(remark) = ic::one_result_remark(r) {
                         out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
                     }
                 } else {

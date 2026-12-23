@@ -439,7 +439,7 @@ fn check_inner(
         inputs: &gathered.inputs,
     };
     let mut kept: BTreeMap<usize, Difference> = BTreeMap::new();
-    let mut one = OneOutput::new(report.shapes.len(), gathered.inputs.len());
+    let mut one = OneResult::new(report.shapes.len(), gathered.inputs.len());
     run_all(&runs, jobs, progress, |i, outcome| {
         tally(&mut report.counts, &mut kept, &mut one, i, outcome)
     })?;
@@ -516,16 +516,16 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 pub(crate) fn tally(
     counts: &mut Counts,
     kept: &mut BTreeMap<usize, Difference>,
-    one: &mut OneOutput,
+    one: &mut OneResult,
     i: usize,
     outcome: Outcome,
 ) {
     match outcome {
         Outcome::Identical {
             both_error,
-            c_output,
+            c_result,
         } => {
-            one.see(i, c_output);
+            one.see(i, c_result);
             counts.identical += 1;
             if both_error {
                 counts.identical_both_error += 1;
@@ -534,8 +534,8 @@ pub(crate) fn tally(
         Outcome::Skipped(skip) => {
             *counts.skipped.entry(skip.token().to_string()).or_default() += 1;
         }
-        Outcome::Different(d, c_output) => {
-            one.see(i, c_output);
+        Outcome::Different(d, c_result) => {
+            one.see(i, c_result);
             counts.different += 1;
             kept.insert(i, *d);
             if kept.len() > ic::KEPT_DIFFERENCES {
@@ -596,61 +596,67 @@ pub(crate) enum Outcome {
     Identical {
         /// Both ended with a non-zero exit.
         both_error: bool,
-        /// The C run's output ([`c_output`]).
-        c_output: u64,
+        /// What the C run gave ([`c_result`]).
+        c_result: u64,
     },
     /// Not compared, and why.
     Skipped(Skip),
-    /// Different results, the C side stable; the C run's output
-    /// ([`c_output`]).
+    /// Different results, the C side stable; what the C run gave
+    /// ([`c_result`]).
     Different(Box<Difference>, u64),
 }
 
-/// A fingerprint of what a C run gave: how it ended (its exit code) and
-/// its stdout. Only compared within one check.
-fn c_output(c: &ScenarioRun) -> u64 {
+/// A fingerprint of everything a C run gave: how it ended (its exit code),
+/// its stdout, its stderr and what it left in its folder beyond the input it
+/// was handed (names and bytes). A program that writes its answer to a file
+/// prints the same on every input: its stdout alone would say it reads
+/// nothing. Only compared within one check.
+fn c_result(c: &ScenarioRun) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     format!("{:?}", c.end).hash(&mut h);
     c.stdout.hash(&mut h);
+    c.stderr.hash(&mut h);
+    c.after.hash_changes(&c.before, &mut h);
     h.finish()
 }
 
-/// Whether each way gave the C program one output on every input
-/// ([`ic::Shape::one_output`]): seen run by run, in any order.
-pub(crate) struct OneOutput {
+/// Whether each way gave the C program one result on every input
+/// ([`ic::Shape::one_result`]): seen run by run, in any order.
+pub(crate) struct OneResult {
     /// Inputs per way: job `i` is way `i / inputs`.
     inputs: usize,
-    /// Per way: the first output seen, whether all were the same, how many.
+    /// Per way: the first result seen, whether all were the same, how many.
     ways: Vec<(u64, bool, usize)>,
 }
 
-impl OneOutput {
+impl OneResult {
     /// For `ways` ways of `inputs` inputs each.
-    pub(crate) fn new(ways: usize, inputs: usize) -> OneOutput {
-        OneOutput {
+    pub(crate) fn new(ways: usize, inputs: usize) -> OneResult {
+        OneResult {
             inputs: inputs.max(1),
             ways: vec![(0, true, 0); ways],
         }
     }
 
-    /// Job `i`'s C run gave `output`.
-    fn see(&mut self, i: usize, output: u64) {
+    /// Job `i`'s C run gave `result`.
+    fn see(&mut self, i: usize, result: u64) {
         if let Some(way) = self.ways.get_mut(i / self.inputs) {
             if way.2 == 0 {
-                way.0 = output;
-            } else if way.0 != output {
+                way.0 = result;
+            } else if way.0 != result {
                 way.1 = false;
             }
             way.2 += 1;
         }
     }
 
-    /// Each way's [`ic::Shape::one_output`]: true only when more than one
-    /// C run was compared and all were the same.
+    /// Each way's [`ic::Shape::one_result`]: true only when there was more
+    /// than one input, every one of them was compared (a skipped run says
+    /// nothing of what its input gives) and all gave the same.
     pub(crate) fn mark(&self, shapes: &mut [ic::Shape]) {
         for (shape, (_, same, seen)) in shapes.iter_mut().zip(&self.ways) {
-            shape.one_output = Some(*same && *seen > 1);
+            shape.one_result = Some(*same && *seen > 1 && *seen == self.inputs);
         }
     }
 }
@@ -687,7 +693,7 @@ impl Runs<'_> {
         if c.same_result(&mixed) {
             return Ok(Outcome::Identical {
                 both_error: matches!(c.end, ScenarioEnd::Exited(code) if code != 0),
-                c_output: c_output(&c),
+                c_result: c_result(&c),
             });
         }
         // A difference counts only when the C program agrees with itself.
@@ -702,7 +708,7 @@ impl Runs<'_> {
                 input: input.shown.clone(),
                 parts: parts(&c, &mixed),
             }),
-            c_output(&c),
+            c_result(&c),
         ))
     }
 }
@@ -990,24 +996,36 @@ mod tests {
     }
 
     #[test]
-    fn each_way_says_whether_every_input_gave_the_c_program_one_output() {
+    fn each_way_says_whether_every_input_gave_the_c_program_one_result() {
         let mut shapes = ic::shapes(&["-a".into()], &[]).0;
         shapes.push(shapes[0].clone());
         shapes.push(shapes[0].clone());
-        // Three ways of three inputs, seen out of order: the first gave one
-        // output on every input, the second two, the third ran one input
-        // only (the others skipped).
-        let mut one = OneOutput::new(3, 3);
-        for (i, out) in [(2, 7), (0, 7), (1, 7), (3, 1), (5, 2), (4, 1), (6, 9)] {
+        shapes.push(shapes[0].clone());
+        // Four ways of three inputs, seen out of order: the first gave one
+        // result on every input, the second two; of the third one input was
+        // compared, of the fourth two, alike (the others skipped: nobody
+        // knows what they give).
+        let mut one = OneResult::new(4, 3);
+        for (i, out) in [
+            (2, 7),
+            (0, 7),
+            (1, 7),
+            (3, 1),
+            (5, 2),
+            (4, 1),
+            (6, 9),
+            (9, 4),
+            (11, 4),
+        ] {
             one.see(i, out);
         }
         one.mark(&mut shapes);
-        let marks: Vec<Option<bool>> = shapes.iter().map(|s| s.one_output).collect();
-        assert_eq!(marks, [Some(true), Some(false), Some(false)]);
-        // Identical and different runs both count, by their C output.
+        let marks: Vec<Option<bool>> = shapes.iter().map(|s| s.one_result).collect();
+        assert_eq!(marks, [Some(true), Some(false), Some(false), Some(false)]);
+        // Identical and different runs both count, by their C result.
         let mut counts = Counts::default();
         let mut kept = BTreeMap::new();
-        let mut one = OneOutput::new(1, 2);
+        let mut one = OneResult::new(1, 2);
         tally(
             &mut counts,
             &mut kept,
@@ -1015,7 +1033,7 @@ mod tests {
             0,
             Outcome::Identical {
                 both_error: false,
-                c_output: 5,
+                c_result: 5,
             },
         );
         tally(
@@ -1035,8 +1053,65 @@ mod tests {
         );
         let mut shapes = ic::shapes(&[], &[]).0;
         one.mark(&mut shapes);
-        assert_eq!(shapes[0].one_output, Some(true));
+        assert_eq!(shapes[0].one_result, Some(true));
         assert_eq!((counts.identical, counts.different), (1, 1));
+    }
+
+    /// A look that holds `files`, each a name and its content's digest.
+    fn holding(files: &[(&str, &str)]) -> Left {
+        Left::Entries(
+            files
+                .iter()
+                .map(|(name, content)| crate::left::Entry {
+                    path: name.as_bytes().to_vec(),
+                    kind: crate::left::Kind::File,
+                    mode: 0o644,
+                    size: 1,
+                    content: Some((*content).to_string()),
+                    target: None,
+                    mtime: None,
+                })
+                .collect(),
+        )
+    }
+
+    /// Two C runs gave the same only when all four agree: the exit code,
+    /// stdout, stderr and the files left beyond the input itself.
+    #[test]
+    fn what_a_run_gave_is_its_end_both_streams_and_the_files_it_left() {
+        let run = |input: &str| {
+            let mut c = exited(0, b"");
+            c.before = holding(&[(input, input)]);
+            c.after = c.before.clone();
+            c
+        };
+        // Two inputs of other names and bytes, nothing said, nothing left:
+        // the same. The input itself is not something the run left.
+        assert_eq!(c_result(&run("a.txt")), c_result(&run("b.txt")));
+        // A file of one name and other bytes: not the same (`zstd -o out`).
+        let leaves = |input: &str, name: &str, content: &str| {
+            let mut c = run(input);
+            c.after = holding(&[(input, input), (name, content)]);
+            c
+        };
+        let a = leaves("a.txt", "out", "1");
+        assert_eq!(c_result(&a), c_result(&leaves("b.txt", "out", "1")));
+        assert_ne!(c_result(&a), c_result(&leaves("b.txt", "out", "2")));
+        assert_ne!(c_result(&a), c_result(&leaves("b.txt", "other", "1")));
+        assert_ne!(c_result(&a), c_result(&run("a.txt")));
+        // The input taken away, or written over.
+        let mut gone = run("a.txt");
+        gone.after = Left::Entries(Vec::new());
+        assert_ne!(c_result(&gone), c_result(&run("a.txt")));
+        let mut over = run("a.txt");
+        over.after = holding(&[("a.txt", "other bytes")]);
+        assert_ne!(c_result(&over), c_result(&run("a.txt")));
+        // The streams and the exit code.
+        let mut said = run("a.txt");
+        said.stderr = b"a warning".to_vec();
+        assert_ne!(c_result(&said), c_result(&run("a.txt")));
+        assert_ne!(c_result(&exited(0, b"x")), c_result(&exited(0, b"y")));
+        assert_ne!(c_result(&exited(0, b"")), c_result(&exited(1, b"")));
     }
 
     #[test]

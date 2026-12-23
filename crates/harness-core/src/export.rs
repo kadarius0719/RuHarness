@@ -373,7 +373,7 @@ pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInp
         (false, "no run could be compared".to_string())
     } else if c.runs == 1 {
         (true, format!("{runs}, it agrees"))
-    } else if let Some(remark) = crate::inputs_check::one_output_remark(report) {
+    } else if let Some(remark) = crate::inputs_check::one_result_remark(report) {
         (true, format!("{runs}, all agree; {remark}"))
     } else {
         (true, format!("{runs}, all agree"))
@@ -1491,7 +1491,7 @@ This is a translation of the original program, and its licence terms apply. The 
         assert_eq!(row(&report), (true, "229 runs, all agree".to_string()));
         // Every input gave the same output: said in the row.
         report.shapes = crate::inputs_check::shapes(&[], &[]).0;
-        report.shapes[0].one_output = Some(true);
+        report.shapes[0].one_result = Some(true);
         assert_eq!(
             row(&report),
             (
@@ -1501,7 +1501,7 @@ This is a translation of the original program, and its licence terms apply. The 
                     .to_string()
             )
         );
-        report.shapes[0].one_output = None;
+        report.shapes[0].one_result = None;
         report.counts.different = 3;
         assert_eq!(row(&report), (false, "3 of 229 runs differ".to_string()));
         report.counts.different = 1;

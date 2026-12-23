@@ -507,7 +507,7 @@ fn the_tool_rows_next_step_in_three_states() {
 #[test]
 fn a_program_that_reads_no_input_is_said_on_the_card() {
     let mut app = with_report(&zopfli_one_way("in-card-one-output"), |r| {
-        r.shapes[0].one_output = Some(true);
+        r.shapes[0].one_result = Some(true);
         r.counts.identical_both_error = 0;
     });
     app.select(Selection::Inputs);
@@ -535,9 +535,9 @@ fn a_program_that_reads_no_input_is_said_on_the_card() {
             assert_eq!(r.fg, Color::Reset, "{}", r.text);
         }
     }
-    for one_output in [None, Some(false)] {
+    for one_result in [None, Some(false)] {
         let mut app = with_report(&zopfli_one_way("in-card-not-one"), |r| {
-            r.shapes[0].one_output = one_output;
+            r.shapes[0].one_result = one_result;
         });
         let all = joined(&card(&mut app));
         assert!(all.contains("agree on every file."), "{all}");

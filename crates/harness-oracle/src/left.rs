@@ -13,6 +13,7 @@
 //! [`MAX_LEFT_BYTES`] bytes read, the look is [`Left::TooMuch`].
 
 use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -92,6 +93,34 @@ impl Left {
             (Left::TooMuch, Left::TooMuch) => true,
             _ => false,
         }
+    }
+
+    /// Add to `hasher` what a run changed in its folder, times aside:
+    /// `self` is the look after it, `before` the one before it. Every entry
+    /// that is new or not as it was (path, kind, permissions, size, contents,
+    /// link target), and how many of the old ones are gone (how many, not
+    /// which: the input's own name is not something the run chose).
+    pub(crate) fn hash_changes(&self, before: &Left, hasher: &mut impl Hasher) {
+        let (Left::Entries(after), Left::Entries(before)) = (self, before) else {
+            "too much".hash(hasher);
+            return;
+        };
+        for e in after
+            .iter()
+            .filter(|e| !before.iter().any(|b| b.same_but_time(e)))
+        {
+            e.path.hash(hasher);
+            format!("{:?}", e.kind).hash(hasher);
+            e.mode.hash(hasher);
+            e.size.hash(hasher);
+            e.content.hash(hasher);
+            e.target.hash(hasher);
+        }
+        before
+            .iter()
+            .filter(|b| !after.iter().any(|a| a.path == b.path))
+            .count()
+            .hash(hasher);
     }
 
     /// How many entries of `self` (the look after a run) are new or changed

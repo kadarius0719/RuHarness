@@ -214,7 +214,7 @@ Read such a line as a hint where to look: it may be right, wrong, or about somet
 harness inputs check --target targets/lzg
 ```
 
-Look for: progress lines while it runs, then a last line such as `inputs check: 120 runs (40 inputs, 3 ways): the Rust program and the C program agree on every one`. Exit code 0 when every run agreed, 10 when one differed. When every input gave the C program the same output, a line after it says so (`every input gave the same output: this program does not seem to read its input, so these runs show one behaviour, not 229`): a program that reads no input is one run, however many times it is run.
+Look for: progress lines while it runs, then a last line such as `inputs check: 120 runs (40 inputs, 3 ways): the Rust program and the C program agree on every one`. Exit code 0 when every run agreed, 10 when one differed. When every input gave the C program the same result (exit code, stdout, stderr and the files it left, none of the runs skipped), a line after it says so (`every input gave the same output: this program does not seem to read its input, so these runs show one behaviour, not 229`): a program that reads no input is one run, however many times it is run.
 
 In the cockpit, the `Inputs` row under `Speed` shows the last check and **Check on real inputs** on its menu runs it (the cockpit reference says what each state means).
 
