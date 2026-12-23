@@ -1592,6 +1592,9 @@ pub fn run_migration(
     if asked.is_some() && built.is_none() {
         build.push_str(LISTS_FROM_SOURCE);
     }
+    if let Some(built) = built {
+        build.push_str(&crate::build_words::outside_words(built));
+    }
     let left_out = match (params.as_built, built) {
         (Some(pass), Some(_)) if !hazards.is_empty() => {
             crate::slim::not_compiled_lines(&root, unit, &sources, pass)?

@@ -36,6 +36,117 @@ pub struct Read {
     /// that call what a failed `assert` of `<assert.h>` calls
     /// ([`harness_core::in_build::ASSERT_FAILS`]).
     pub asserting: BTreeSet<String>,
+    /// The macros without arguments that the text prints from outside the
+    /// project (the computer's headers, the compiler itself), by name, each
+    /// with the text it stands for once every macro in it is put in: only
+    /// those the file's own code never sees change, whose text is then a value
+    /// (a number, a string, an expression of them).
+    pub outside: BTreeMap<String, String>,
+    /// The words of every macro of the project's files, by its name.
+    bodies: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Read {
+    /// The names of `written` (a C file's text, its comments taken out), and
+    /// of the project's macros it uses, however deep.
+    pub fn names_used(&self, written: &str) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        let mut waiting: Vec<String> = words(written).map(str::to_string).collect();
+        while let Some(word) = waiting.pop() {
+            if out.contains(&word) {
+                continue;
+            }
+            if let Some(body) = self.bodies.get(&word) {
+                waiting.extend(body.iter().cloned());
+            }
+            out.insert(word);
+        }
+        out
+    }
+}
+
+/// The names in a text of C: a number's own letters are none.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+}
+
+/// How deep one macro's text is followed into others, and the longest text
+/// that is followed at all: above it the text is no value to show.
+const EXPAND_DEPTH: usize = 16;
+const EXPAND_MAX: usize = 400;
+
+/// The words a value's text may hold: C's own names of number types. A name
+/// that ends in `_t` is a type of a header's.
+const TYPE_WORDS: [&str; 9] = [
+    "char", "short", "int", "long", "signed", "unsigned", "float", "double", "_Bool",
+];
+
+/// `body` with every macro of `macros` in it put in; `None` when what is left
+/// is no value.
+fn value(body: &str, macros: &BTreeMap<String, String>, depth: usize) -> Option<String> {
+    if depth > EXPAND_DEPTH || body.contains('#') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        let quoted = c == '"' || c == '\'';
+        let len = if quoted {
+            let mut escaped = false;
+            let end = rest.char_indices().skip(1).find(|&(_, d)| {
+                let ends = d == c && !escaped;
+                escaped = d == '\\' && !escaped;
+                ends
+            });
+            end?.0 + 1
+        } else if c.is_ascii_digit() || c.is_ascii_alphabetic() || c == '_' {
+            rest.find(|d: char| !(d.is_ascii_alphanumeric() || d == '_' || d == '.'))
+                .unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (token, after) = rest.split_at(len);
+        rest = after;
+        if quoted || !(c.is_ascii_alphabetic() || c == '_') {
+            out.push_str(token);
+        } else if let Some(body) = macros.get(token) {
+            out.push_str(&value(body, macros, depth + 1)?);
+        } else if TYPE_WORDS.contains(&token) || (token.ends_with("_t") && !token.contains('.')) {
+            out.push_str(token);
+        } else {
+            return None;
+        }
+        if out.len() > EXPAND_MAX {
+            return None;
+        }
+    }
+    let out = one_line(&out);
+    let says = out.contains(|c: char| c.is_ascii_digit() || c == '"' || c == '\'');
+    says.then_some(out)
+}
+
+/// The macros of [`Read::outside`]: `defined` holds, by name, the text of
+/// each macro without arguments that does not change, and whether it
+/// was defined outside the project.
+fn outside(defined: BTreeMap<String, Option<(bool, String)>>) -> BTreeMap<String, String> {
+    let mut macros = BTreeMap::new();
+    let mut from_outside = BTreeSet::new();
+    for (name, one) in defined {
+        if let Some((outside, body)) = one {
+            if outside {
+                from_outside.insert(name.clone());
+            }
+            macros.insert(name, body);
+        }
+    }
+    from_outside
+        .into_iter()
+        .filter_map(|name| {
+            let value = value(&macros[&name], &macros, 0)?;
+            Some((name, value))
+        })
+        .collect()
 }
 
 /// Read `preprocessed`, what `cc -E -dD` printed of the C file `own_file`
@@ -48,6 +159,11 @@ pub fn read(preprocessed: &str, own_file: &str) -> Option<Read> {
     let mut names: Vec<String> = vec![own_file.to_string()];
     let mut file_of: Vec<usize> = Vec::with_capacity(origins.len());
     let mut now = 0;
+    // Every macro without arguments, as it stands where the file's own code
+    // begins (clang's <limits.h> takes the system's names back and defines
+    // them again): `None` once that changes after it.
+    let mut in_code = false;
+    let mut defined: BTreeMap<String, Option<(bool, String)>> = BTreeMap::new();
     for (line, origin) in preprocessed.split('\n').zip(&origins) {
         if let Some((name, _)) = line_marker(line) {
             let name = name.replace("\\\"", "\"").replace("\\\\", "\\");
@@ -59,13 +175,29 @@ pub fn read(preprocessed: &str, own_file: &str) -> Option<Read> {
             if *origin != Origin::System && !name.starts_with('<') {
                 out.files.insert(name);
             }
-        } else if *origin != Origin::System {
-            if let Some(name) = macro_name(line) {
+        } else if let Some(name) = macro_name(line) {
+            let after = &line["#define ".len() + name.len()..];
+            if *origin != Origin::System {
                 out.macros.insert(name.to_string());
+                let body = out.bodies.entry(name.to_string()).or_default();
+                body.extend(words(after).map(str::to_string));
             }
+            let one = (!after.starts_with('(')).then(|| {
+                let outside = *origin == Origin::System || names[now] == "<built-in>";
+                (outside, after.trim().to_string())
+            });
+            let was = defined.get(name);
+            let changed = in_code && was.is_some_and(|was| *was != one);
+            defined.insert(name.to_string(), if changed { None } else { one });
+        } else if let Some(name) = line.strip_prefix("#undef ") {
+            defined.insert(name.trim().to_string(), None);
+        } else if *origin == Origin::Own && !line.trim().is_empty() && !line.starts_with('#') {
+            in_code = true;
         }
         file_of.push(now);
     }
+
+    out.outside = outside(defined);
 
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&tree_sitter_c::LANGUAGE.into()).ok()?;
@@ -226,6 +358,70 @@ int add(int a, int b) { return isErr(a) + mine(b) + sys_inline(a); }
         ] {
             assert_eq!(read.macros.contains(name), there, "{name}");
         }
+    }
+
+    /// The values of the macros the computer's headers define: put in whole,
+    /// and only where the code sees one definition whose text is a value.
+    #[test]
+    fn a_macro_from_outside_the_project_is_known_by_its_value() {
+        let printed = "\
+# 1 \"/p/unit.c\"
+# 1 \"<built-in>\" 1
+#define __INT_MAX__ 2147483647
+#define __VERSION__ \"a compiler 1.0\"
+# 1 \"<command line>\" 1
+#define LEVEL 3
+# 1 \"<built-in>\" 2
+# 1 \"/p/unit.c\" 2
+# 1 \"/usr/include/unistd.h\" 1 3 4
+#define _POSIX_VERSION 200112L
+#define INT_MAX __INT_MAX__
+#define TICKS ((clock_t)TICKS_RAW)
+#define TICKS_RAW 1000000
+#define stdin __stdinp
+#define EMPTY
+#define TWICE 1
+#undef TWICE
+#define TWICE 2
+#define CHANGED 5
+#define GONE 7
+#undef GONE
+#define CALLED(x) 8
+#define PASTE a ## 1
+#define SELF SELF + 1
+# 2 \"/p/unit.c\" 2
+#define OWN _POSIX_VERSION
+#define SHOW(x) show(OWN, x)
+int f(void) { return 200112L; }
+# 1 \"/usr/include/late.h\" 1 3 4
+#undef CHANGED
+#define CHANGED 6
+#define LATE 9
+# 5 \"/p/unit.c\" 2
+";
+        let read = read(printed, "/p/unit.c").expect("read");
+        let value = |name: &str| read.outside.get(name).map(String::as_str);
+        for (name, stands_for) in [
+            ("_POSIX_VERSION", Some("200112L")),
+            ("INT_MAX", Some("2147483647")),
+            ("TICKS", Some("((clock_t)1000000)")),
+            ("TWICE", Some("2")),
+            ("LATE", Some("9")),
+            ("__VERSION__", Some("\"a compiler 1.0\"")),
+        ] {
+            assert_eq!(value(name), stands_for, "{name}");
+        }
+        for name in [
+            "stdin", "EMPTY", "CHANGED", "GONE", "CALLED", "PASTE", "SELF", "OWN", "LEVEL",
+        ] {
+            assert_eq!(value(name), None, "{name}");
+        }
+        // A name of the project's own macro counts, through another.
+        let used = read.names_used("int f(void) { return SHOW(INT_MAX); }");
+        for name in ["SHOW", "OWN", "_POSIX_VERSION", "INT_MAX"] {
+            assert!(used.contains(name), "{name}: {used:?}");
+        }
+        assert!(!used.contains("TICKS"));
     }
 
     #[test]

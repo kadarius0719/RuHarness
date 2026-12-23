@@ -555,6 +555,66 @@ fn whether_an_assert_checks_is_read_from_the_compiled_c() {
     assert_eq!(built.asserting.len(), 2, "{:?}", built.asserting);
 }
 
+/// What the C gets from outside the project (zstd prints `_POSIX_VERSION`
+/// and its file's name) is in the question for the Rust, with the value it
+/// has as built; and the test program's question names the lines that ask for
+/// a memory checker.
+#[test]
+fn the_values_from_outside_the_project_are_in_the_question() {
+    let tmp = TempDir::new("in-build-outside");
+    let (target, _, plan) = tool(tmp.path(), "");
+    let help = "#ifndef HELP_H\n#define HELP_H\n#include <errno.h>\n#include <limits.h>\n\
+                #define STAMP _POSIX_VERSION\n#define WHERE __FILE__\n\
+                #ifdef __SANITIZE_ADDRESS__\n#define CHECKED 1\n#endif\n#endif\n";
+    write(&tmp.path().join("inc/help.h"), help);
+    write(
+        &tmp.path().join("lib/piece.c"),
+        "#include <stdio.h>\n#include <unistd.h>\n#include \"help.h\"\n#include \"other.h\"\n\
+         /* ERANGE is not used */\n\
+         int piece(int v) {\n\
+         #ifndef CHECKED\n  v += 0;\n#endif\n\
+         \x20 if (v == INT_MAX) return EINTR;\n\
+         \x20 fprintf(stderr, \"%s %ld\\n\", WHERE, (long)STAMP);\n\
+         \x20 return other_used(v);\n}\n",
+    );
+    let facts = harness_scan::CFrontend.scan(&target).expect("scan");
+    let unit = plan.unit("u-piece").expect("the piece");
+    let built = harness_oracle::in_build(&target, unit).expect("asked");
+    let built = built.expect("compiled");
+    let value = |name: &str| built.outside.get(name).map(String::as_str);
+    assert_eq!(value("INT_MAX"), Some("2147483647"));
+    assert_eq!(value("EINTR"), Some("4"));
+    let posix = value("_POSIX_VERSION").expect("its value");
+    assert!(posix.starts_with("20") && posix.ends_with('L'), "{posix}");
+    // Not used, a pointer, and the project's own.
+    for name in ["ERANGE", "stderr", "STAMP", "INT_MIN"] {
+        assert_eq!(value(name), None, "{name}");
+    }
+    assert_eq!(built.file_names, [("lib/piece.c".into(), None)].into());
+
+    let rust = request(&target, &facts, &plan, "u-piece", true).expect("asked");
+    let says = section(&rust.user, "BUILD AND MACHINE").expect("the build");
+    for words in [
+        "- EINTR = 4\n",
+        "- INT_MAX = 2147483647\n",
+        &format!("- _POSIX_VERSION = {posix}\n"),
+        "__FILE__ in lib/piece.c stands for the full path",
+        "write \"lib/piece.c\", and say so in your notes.",
+    ] {
+        assert!(says.contains(words), "{words}: {says}");
+    }
+    let root = target.root.to_string_lossy().into_owned();
+    assert!(!rust.user.contains(&root), "{says}");
+    // Nothing to say when the compiler was not asked.
+    let old = request(&target, &facts, &plan, "u-piece", false).expect("asked");
+    assert!(!old.user.contains("EINTR = 4"));
+
+    let test = driver_request(&target, &facts, &plan, "u-piece", true);
+    let says = section(&test, "BUILD AND MACHINE").expect("the build");
+    assert!(says.contains("lib/piece.c:7 (CHECKED)."), "{says}");
+    assert!(!says.contains("EINTR"), "{says}");
+}
+
 /// C the compiler refuses is asked about from its source, and the request
 /// says that its lists are.
 #[test]

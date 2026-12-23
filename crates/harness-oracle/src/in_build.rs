@@ -5,7 +5,9 @@
 //! For each of the piece's C files, in the sandbox every compile runs in:
 //! 1. `cc -E -dD` with exactly the arguments the judge compiles the file
 //!    with. harness-scan reads the functions, the helpers reached and the
-//!    macros from that text ([`harness_scan::in_build`]);
+//!    macros from that text ([`harness_scan::in_build`]), and what the
+//!    macros of the computer's headers stand for that the file's own text
+//!    uses;
 //! 2. that same text (its `#define` lines taken out) is compiled twice and
 //!    each object's undefined symbols are read. Nothing is linked or run.
 //!
@@ -71,6 +73,11 @@ fn of_file(
         return Ok(None);
     };
 
+    let written = std::fs::read(c).map_err(|e| Error::io(c, e))?;
+    let written = harness_core::sources::strip_comments(&written);
+    let written = String::from_utf8_lossy(&written);
+    let used = read.names_used(&written);
+
     let plain = dir.join(format!("{n}.i"));
     crate::write_file(
         &plain,
@@ -121,6 +128,20 @@ fn of_file(
         let rel = canon.strip_prefix(&base.root).ok()?;
         Some(rel.to_str()?.to_string())
     };
+    let mut outside = read.outside;
+    outside.retain(|name, _| used.contains(name));
+    let file_names = (used
+        .contains("__FILE__")
+        .then(|| rel(crate::path_str(c).ok()?)))
+    .flatten()
+    .map(|file| {
+        // Elsewhere a `#line` names what follows it and no more.
+        let part = base.part(c).is_some();
+        let name = part.then(|| named_by_its_line(&written)).flatten();
+        (file, name)
+    })
+    .into_iter()
+    .collect();
     Ok(Some(InBuild {
         names,
         helpers: helpers
@@ -137,7 +158,19 @@ fn of_file(
         macros: read.macros,
         files: read.files.iter().filter_map(|f| rel(f)).collect(),
         asserting,
+        outside,
+        file_names,
     }))
+}
+
+/// The name a C file's first `#line` gives it, where that is a path from the
+/// project's root: what the harness writes at the head of a part of a cut
+/// file. A full path of the computer's is not told.
+fn named_by_its_line(written: &str) -> Option<String> {
+    let line = written.lines().find_map(|l| l.strip_prefix("#line "))?;
+    let (_, name) = line.split_once(' ')?;
+    let name = name.trim().strip_prefix('"')?.strip_suffix('"')?;
+    (!name.contains('\\') && Path::new(name).is_relative()).then(|| name.to_string())
 }
 
 /// What one object says of itself, its names as C writes them.

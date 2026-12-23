@@ -55,7 +55,10 @@ fn big() -> String {
     let mut text = "#include \"tool.h\"\n#include \"own.h\"\n#include \"shared.h\"\n".to_string();
     for (head, body) in [
         ("int first(int n)", "    return twice(n) - 1;\n"),
-        ("int second(int n)", "    return plus(n) ^ 31;\n"),
+        (
+            "int second(int n)",
+            "    (void)__FILE__;\n    return plus(n) ^ 31;\n",
+        ),
         ("int third(int n)", "    return thrice(n) - twice(n);\n"),
     ] {
         text.push_str(&padded(head, body));
@@ -162,6 +165,19 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
         "{missed:?}"
     );
 
+    // What `__FILE__` stands for: the full path the compiler is handed, not
+    // told; and in a part, the name its first line gives, the original's.
+    let named = |plan: &Plan, unit: &str| {
+        let unit = plan.unit(unit).expect("the piece");
+        let built = harness_oracle::in_build(&open(root), unit).expect("asked");
+        built.expect("compiled").file_names
+    };
+    let plan = planned(root);
+    assert_eq!(
+        named(&plan, "u-big"),
+        [("src/big.c".to_string(), None)].into()
+    );
+
     // Cut: the units folder holds only what this test wrote for `u-big`.
     limit("10_000");
     let scratch = root.join("migration/units/u-big");
@@ -171,6 +187,9 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
     assert!(kept.changed, "{:?}", kept.notes);
     let plan = planned(root);
     assert_eq!(plan.units[0].cut_from, "src/big.c", "{plan:?}");
+    let of_part: Vec<_> = named(&plan, "u-big-2").into_values().collect();
+    assert_eq!(of_part, [Some("src/big.c".to_string())]);
+    assert!(named(&plan, "u-big-1").is_empty());
     let parts = places(root, &plan);
     assert_eq!(parts.len(), 3, "{:?}", parts.keys());
     assert_eq!(parts.values().map(|(n, _)| n).sum::<u32>(), *sites);

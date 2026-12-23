@@ -41,6 +41,16 @@ pub struct InBuild {
     /// check of `<assert.h>` once the preprocessor has been over them. Read
     /// it with [`InBuild::asserts`], which asks the compiled C too.
     pub asserting: BTreeSet<String>,
+    /// The macros the piece's own text uses (itself, or through a macro of
+    /// the project) that the computer's headers or the compiler define, each
+    /// with the value it stands for: those that do not change within the
+    /// piece's code and whose text is a value once every macro in it is put in.
+    pub outside: BTreeMap<String, String>,
+    /// The piece's C files, root-relative, whose text uses `__FILE__` the
+    /// same way, and what it stands for there: the path the file's own
+    /// `#line` gives (a part of a cut file names the original), or `None`
+    /// for the full path the compiler is handed.
+    pub file_names: BTreeMap<String, Option<String>>,
 }
 
 /// What a failed `assert` of `<assert.h>` calls, by C library: Apple's,
@@ -89,6 +99,8 @@ impl InBuild {
             out.macros.extend(file.macros);
             out.files.extend(file.files);
             out.asserting.extend(file.asserting);
+            out.outside.extend(file.outside);
+            out.file_names.extend(file.file_names);
         }
         out.helpers.sort();
         out.helpers.dedup();

@@ -76,6 +76,57 @@ fn assert_words(built: &InBuild) -> Option<String> {
     ))
 }
 
+/// Most values from outside the project shown, and the longest shown, in
+/// characters.
+const SHOWN_OUTSIDE: usize = 60;
+const OUTSIDE_MAX: usize = 100;
+
+/// What the C gets from outside the project and the request's C does not
+/// show: the values of the macros of the computer's headers (zstd prints
+/// `_POSIX_VERSION`), and what `__FILE__` stands for. For the Rust's
+/// question; a test program is C and has the names themselves. Empty where
+/// the piece uses none.
+pub(crate) fn outside_words(built: &InBuild) -> String {
+    let mut out = String::new();
+    let fits = |value: &str| value.chars().count() <= OUTSIDE_MAX;
+    let shown: Vec<_> = (built.outside.iter())
+        .filter(|(_, value)| fits(value))
+        .take(SHOWN_OUTSIDE)
+        .collect();
+    if !shown.is_empty() {
+        out.push_str(
+            "Macros this piece's C uses that the computer's headers or the compiler define, each \
+             with what it stands for as the judge compiles the C here (every macro in it put in):\n",
+        );
+        for (name, value) in &shown {
+            out.push_str(&format!(
+                "- {} = {}\n",
+                crate::printable(name, FLAG_MAX),
+                crate::printable(value, FLAG_MAX)
+            ));
+        }
+        let more = built.outside.len() - shown.len();
+        if more > 0 {
+            out.push_str(&format!("{more} more are not shown.\n"));
+        }
+    }
+    for (file, name) in &built.file_names {
+        let file = crate::printable(file, FLAG_MAX);
+        out.push_str(&match name {
+            Some(name) => format!(
+                "__FILE__ in {file} stands for \"{}\".\n",
+                crate::printable(name, FLAG_MAX)
+            ),
+            None => format!(
+                "__FILE__ in {file} stands for the full path the judge hands the compiler, on the \
+                 machine it runs on: this request leaves it out, and another build has another. \
+                 Where the C prints it, write \"{file}\", and say so in your notes.\n"
+            ),
+        });
+    }
+    out
+}
+
 /// [`build_section`] from the configuration's flags (none for a folder
 /// target), the map's compiler target (`None`: the harness's own) and what
 /// `assert` is in the compiled C (`None`: not asked, or not known).
