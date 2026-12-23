@@ -189,7 +189,7 @@ struct BuildEvent<'a> {
     start_in_rust: bool,
     /// The static libraries, in the order to link them.
     libraries: Vec<Library<'a>>,
-    /// Pieces in Rust last checked on another computer.
+    /// Pieces in Rust last checked elsewhere.
     made_elsewhere: &'a [String],
     /// Pieces in Rust not yet checked on the program as it stands.
     behind: &'a [String],

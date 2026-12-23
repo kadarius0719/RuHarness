@@ -148,8 +148,9 @@ pub fn as_it_stands_words(in_rust: usize, of: usize) -> String {
 }
 
 /// The lines that say which pieces in Rust are not yet checked here: how
-/// many were last checked on another computer (`made_elsewhere`), how many
-/// are not yet checked on the program as it stands (`behind`), each with
+/// many were last checked elsewhere (`made_elsewhere`: on another computer, or
+/// here in the folder this one was copied from, which nothing tells apart), how
+/// many are not yet checked on the program as it stands (`behind`), each with
 /// the one command that checks them (`tool`: `--tool`). Empty when both
 /// are none.
 pub fn recheck_lines(made_elsewhere: usize, behind: usize, tool: Option<&str>) -> Vec<String> {
@@ -158,8 +159,8 @@ pub fn recheck_lines(made_elsewhere: usize, behind: usize, tool: Option<&str>) -
     if made_elsewhere > 0 {
         let (n, was) = counted(made_elsewhere);
         lines.push(format!(
-            "{n} in Rust {was} last checked on another computer, before you adopted this \
-             folder: `{}` checks {} here",
+            "{n} in Rust {was} last checked elsewhere, not in this folder on this computer: \
+             `{}` checks {} here",
             cmd("verify --made-elsewhere"),
             them(made_elsewhere)
         ));
@@ -266,9 +267,8 @@ mod tests {
         assert_eq!(
             recheck_lines(18, 1, Some("t-src-main")),
             [
-                "18 pieces in Rust were last checked on another computer, before you adopted \
-                 this folder: `harness verify --made-elsewhere --tool t-src-main` checks them \
-                 here",
+                "18 pieces in Rust were last checked elsewhere, not in this folder on this \
+                 computer: `harness verify --made-elsewhere --tool t-src-main` checks them here",
                 "1 piece in Rust is not yet checked on the program as it stands: `harness \
                  verify --behind --tool t-src-main` checks it"
             ]

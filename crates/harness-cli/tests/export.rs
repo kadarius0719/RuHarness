@@ -355,8 +355,7 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     assert!(!third.exists());
 }
 
-/// An export of a project that came from another computer: every check in it
-/// was made there. Nothing is refused for that, and it is said, on the screen
+/// An export of a project that was copied: every check in it was made elsewhere. Nothing is refused for that, and it is said, on the screen
 /// and in the README, with the command that checks the pieces here.
 #[test]
 fn an_export_says_that_its_pieces_were_checked_elsewhere() {
@@ -381,12 +380,12 @@ fn an_export_says_that_its_pieces_were_checked_elsewhere() {
     ];
     let (code, stdout, stderr) = harness(&args);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
-    let line = "export: 3 pieces in Rust were last checked on another computer, before you \
-                adopted this folder: `harness verify --made-elsewhere";
+    let line = "export: 3 pieces in Rust were last checked elsewhere, not in this folder on this \
+                computer: `harness verify --made-elsewhere";
     assert!(stdout.contains(line), "{stdout}");
     let readme = || std::fs::read_to_string(out.join("README.md")).unwrap();
-    let count = "| 2 of 2 pieces; 2 of them on another computer (`harness verify \
-                 --made-elsewhere`, in the project's folder, checks them where it is run) |";
+    // The same count in both, the program's start in it.
+    let count = "Of the 3 pieces, the program's start counted, 3 were last checked elsewhere";
     assert!(readme().contains(count), "{}", readme());
 
     // Checked here, one after another: said of what is left, then of none.
@@ -397,10 +396,11 @@ fn an_export_says_that_its_pieces_were_checked_elsewhere() {
         let (code, stdout, stderr) = harness(&args);
         assert_eq!(code, 0, "{stdout}\n{stderr}");
         assert_eq!(
-            stdout.contains("another computer"),
+            stdout.contains("last checked elsewhere"),
             unit != "u-main",
             "{stdout}"
         );
     }
     assert!(readme().contains("| 2 of 2 pieces |"), "{}", readme());
+    assert!(!readme().contains("elsewhere"), "{}", readme());
 }

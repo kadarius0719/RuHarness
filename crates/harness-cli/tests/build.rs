@@ -118,11 +118,11 @@ fn both_programs_and_the_library_are_written_and_a_second_run_replaces_only_them
         lines[libs + 1],
         "     1. libkatajainen_rs.a  (u001-katajainen)"
     );
-    // The copy came with its verdict: checked on another computer.
+    // The copy came with its verdict: checked elsewhere.
     assert!(
         stdout.contains(
-            "build: 1 piece in Rust was last checked on another computer, before you adopted \
-             this folder: `harness verify --made-elsewhere"
+            "build: 1 piece in Rust was last checked elsewhere, not in this folder on this \
+             computer: `harness verify --made-elsewhere"
         ),
         "{stdout}"
     );
@@ -315,7 +315,7 @@ fn with_no_piece_in_rust_yet_the_two_programs_are_the_same_c() {
         "{stdout}"
     );
     assert!(!stdout.contains("as libraries"), "{stdout}");
-    assert!(!stdout.contains("another computer"), "{stdout}");
+    assert!(!stdout.contains("elsewhere"), "{stdout}");
     assert_eq!(
         listing(&out),
         [".ruharness-build", "as-it-stands/zopfli", "c/zopfli"]
@@ -404,7 +404,7 @@ fn with_every_piece_and_the_start_in_rust_the_libraries_link_a_program_of_the_pe
     assert!(lines[libs].ends_with("(2 files)"), "{stdout}");
     assert_eq!(lines[libs + 1], "     1. libcaller_rs.a  (u-caller)");
     assert_eq!(lines[libs + 2], "     2. libcallee_rs.a  (u-callee)");
-    assert!(!stdout.contains("another computer"), "{stdout}");
+    assert!(!stdout.contains("elsewhere"), "{stdout}");
     assert!(!stdout.contains("not yet checked"), "{stdout}");
 
     let sample = root.join("src/two/caller.c");

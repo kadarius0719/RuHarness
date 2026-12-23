@@ -409,9 +409,15 @@ pub struct ReadmeFacts {
     pub start: ReadmePiece,
     /// Every other piece, in the plan's order.
     pub pieces: Vec<ReadmePiece>,
-    /// How many of them were last checked on another computer, before the
-    /// person adopted the project ([`crate::adopt::made_before_adoption`]).
+    /// How many of them, and of the start, were last checked elsewhere than in
+    /// the project's folder on the computer of the export
+    /// ([`crate::adopt::made_before_adoption`]), and `verify --made-elsewhere`
+    /// checks them there.
     pub checked_elsewhere: usize,
+    /// How many of them stand behind a linked folder, so that no check of
+    /// them there can be told from one made elsewhere
+    /// ([`crate::adopt::linked_words`]).
+    pub linked: usize,
     /// The mapped tool the project was opened as, for the command that
     /// checks those: it names no folder of this machine.
     pub tool: Option<String>,
@@ -489,19 +495,10 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         )
     };
     let n = facts.pieces.len();
-    let elsewhere = match facts.checked_elsewhere {
-        0 => String::new(),
-        some => format!(
-            "; {some} of them on another computer (`harness verify --made-elsewhere{}`, in the project's folder, checks {} where \
-             it is run)",
-            (facts.tool.as_ref()).map_or_else(String::new, |t| format!(" --tool {}", code_span(t))),
-            if some == 1 { "it" } else { "them" }
-        ),
-    };
     text.push_str(&row(
         true,
         "Each piece against its C, with its own test program",
-        &format!("{n} of {}{elsewhere}", count(n, "piece", "pieces")),
+        &format!("{n} of {}", count(n, "piece", "pieces")),
     ));
     let samples = if facts.scenarios == 0 {
         "same output on 3 samples".to_string()
@@ -524,6 +521,35 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             &crate::text::safe_line(&real.result).replace('|', "/"),
         )),
         None => text.push_str(&row(false, inputs, "not run since the last change")),
+    }
+    // Of all the pieces, the start too, as the command counts them.
+    let of = |some: usize| {
+        let all = facts.pieces.len() + 1;
+        format!(
+            "Of the {all} pieces, the program's start counted, {some} {}",
+            if some == 1 { "was" } else { "were" }
+        )
+    };
+    if facts.checked_elsewhere > 0 {
+        let tool = facts.tool.as_ref();
+        text.push_str(&format!(
+            "\n{} last checked elsewhere, not in the project's folder on the computer this was \
+             written on: `harness verify --made-elsewhere{}`, in that folder, checks {} there.\n",
+            of(facts.checked_elsewhere),
+            tool.map_or_else(String::new, |t| format!(" --tool {}", code_span(t))),
+            if facts.checked_elsewhere == 1 {
+                "it"
+            } else {
+                "them"
+            }
+        ));
+    }
+    if facts.linked > 0 {
+        text.push_str(&format!(
+            "\n{} checked behind a linked folder of the project, so the tool cannot tell where. \
+             `harness state status`, in the project's folder, names the link and what to do.\n",
+            of(facts.linked)
+        ));
     }
     text.push_str("\n## Worth knowing\n\n");
     // Two lists, each crate under its folder: first the notes the closing
@@ -1063,6 +1089,7 @@ mod tests {
                 },
             ],
             checked_elsewhere: 0,
+            linked: 0,
             tool: None,
             scenarios: 2,
             real_inputs: Some(ReadmeRealInputs {
@@ -1130,10 +1157,22 @@ This is a translation of the original program, and its licence terms apply. The 
     fn the_readme_is_the_golden() {
         assert_eq!(readme_text(&facts()), README_GOLDEN);
         let mut f = facts();
-        f.checked_elsewhere = 1;
-        let said = "2 of 2 pieces; 1 of them on another computer (`harness verify \
-                    --made-elsewhere`, in the project's folder, checks it where it is run) |";
+        // Checked elsewhere: one count, the start in it, as the screen's; the
+        // command names the tool; one behind a link is not sent to it.
+        f.checked_elsewhere = 3;
+        f.tool = Some("t-cli".into());
+        let said = "12 runs, all agree |\n\nOf the 3 pieces, the program's start counted, 3 were \
+                    last checked elsewhere, not in the project's folder on the computer this was \
+                    written on: `harness verify --made-elsewhere --tool t-cli`, in that folder, \
+                    checks them there.\n\n## Worth";
         assert!(readme_text(&f).contains(said), "{}", readme_text(&f));
+        (f.checked_elsewhere, f.linked) = (0, 1);
+        let text = readme_text(&f);
+        assert!(
+            text.contains("counted, 1 was checked behind a linked folder of the project")
+                && !text.contains("--made-elsewhere"),
+            "{text}"
+        );
     }
 
     /// A piece with the memory grant: its long form does not say that no

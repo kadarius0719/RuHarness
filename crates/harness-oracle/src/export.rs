@@ -122,7 +122,7 @@ pub struct Exported {
     /// [`harness_core::status::UnitReport::test_program_attention`]): said, and
     /// noted in the README, never a refusal.
     pub attention: Vec<(String, String)>,
-    /// The pieces in it that were last checked on another computer
+    /// The pieces in it that were last checked elsewhere
     /// ([`harness_core::status::UnitReport::made_elsewhere`]), each with what
     /// to say when no check of it here can change that: said, and counted in
     /// the README, never a refusal.
@@ -721,7 +721,7 @@ struct Assembly<'a> {
     test_programs: &'a [TestProgram],
     /// Those whose newest check ended with no verdict.
     not_judged: &'a [NotJudged],
-    /// Those last checked on another computer.
+    /// Those last checked elsewhere.
     made_elsewhere: &'a [(String, Option<String>)],
 }
 
@@ -1017,7 +1017,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             files: a.main.files.clone(),
         },
         checked_elsewhere: (a.made_elsewhere.iter())
-            .filter(|(unit, _)| a.pieces.iter().any(|p| p.unit == *unit))
+            .filter(|(_, linked)| linked.is_none())
+            .count(),
+        linked: (a.made_elsewhere.iter())
+            .filter(|(_, linked)| linked.is_some())
             .count(),
         tool: a.target.tool.clone(),
         pieces: readme_pieces,

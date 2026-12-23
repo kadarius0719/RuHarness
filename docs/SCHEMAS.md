@@ -6101,10 +6101,13 @@ them …`); a piece whose test program's own check does not count stops nothing:
 of date: <why>; <what to do>`, and the README says under Worth knowing that how well its test
 program catches mistakes is not known today; so does one whose newest check ended with no verdict
 ("The answer is kept", below "The builds with the memory checker"), while its last verdict is of
-the program as it stands. Pieces last checked on another computer, before the project was adopted
-here, stop nothing either: `export: N pieces in Rust were last checked on another computer, before
-you adopted this folder: `harness verify --made-elsewhere` checks them here`, and the README says how
-many beside its count of pieces, with the same command. The last line:
+the program as it stands. Pieces whose verdict is older than the project's adoption here stop nothing
+either. That is known of them, and no more: a folder copied on this computer looks like one from
+another. So it reads `export: N pieces in Rust were last checked elsewhere, not in this folder on
+this computer: `harness verify --made-elsewhere` checks them here`, and the README says the same count
+under its table (the program's start is one of them), with the same command, its `--tool` too. A piece
+behind a linked folder, which that command cannot settle, is said on its own, on the screen and in
+the README, without it. The last line:
 `export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
 cargo build --release`. Events (`--json`): `export-check` per sample (`name`, `passed`,
 `detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`, `attention [{unit,
@@ -6253,7 +6256,7 @@ build: the program as it stands (18 of 19 pieces in Rust): <dir>/as-it-stands/<n
 build: the Rust pieces as libraries, in the order to link them: <dir>/as-it-stands/lib/ (18 files)
      1. libu_blocks_rs.a  (u-blocks)
      …
-build: 18 pieces in Rust were last checked on another computer, before you adopted this folder: `harness verify --made-elsewhere --tool t-src-main` checks them here
+build: 18 pieces in Rust were last checked elsewhere, not in this folder on this computer: `harness verify --made-elsewhere --tool t-src-main` checks them here
 build: 1 piece in Rust is not yet checked on the program as it stands: `harness verify --behind --tool t-src-main` checks it
 build: to see whether your project's own tests pass on the Rust, run them with each of the two programs and compare: what passes with the first should pass with the second, and about as fast
 ```
