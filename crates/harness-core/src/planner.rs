@@ -3022,7 +3022,18 @@ mod tests {
         less.files.retain(|f| f.path != "b.c");
         less.symbols.retain(|s| s.file != "b.c");
         less.refs.retain(|r| r.file != "b.c" && r.to != "b_one");
-        let (_, said) = replan(&less, 1_000, 100_000, &text);
+        let (now, said) = replan(&less, 1_000, 100_000, &text);
+        // Nothing of it is C of its own any more.
+        let plan = Plan::parse(Path::new("plan.toml"), &now).unwrap();
+        assert_eq!(
+            crate::program::no_piece(Some(&less), &plan, plan.unit("u-a-b").unwrap())
+                .map(|n| n.words())
+                .as_deref(),
+            Some(
+                "one of its files is no longer in the project, and the rest now belongs to \
+                 another piece: u-a"
+            )
+        );
         assert!(
             said.contains(
                 &"unit u-a-b: set aside (blocked). Some of its files are no longer in the facts; \

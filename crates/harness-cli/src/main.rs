@@ -3412,7 +3412,7 @@ fn no_piece_first(
             hint(ctx, "scan"),
             hint(ctx, "plan")
         ),
-        NoPiece::Held(_) => "what is left to do is done there".into(),
+        NoPiece::Held { .. } => "what is left to do is done there".into(),
     };
     bail!(
         "{} is set aside: {}, {}, and there is nothing to do for it; {helps}",

@@ -188,7 +188,7 @@ In the cockpit, the `Inputs` row under `Speed` shows the last check and **Check 
 
 ## The program's start
 
-The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness migrate` and `harness verify` on it refuse and name the pieces still C (not a unit the plan only keeps, set aside, because its file was once in the project or because its C belongs to other pieces now: such a unit is counted nowhere and holds nothing back); `harness migrate` also refuses while the whole-program check is off. That check is the only judge this piece has, and it is on once the tool's `harness.toml` (for an accepted program, the one in `migration/tools/<its id>/`) says the flags the program is run with on a sample file:
+The piece holding `main` moves last. Until every other piece is accepted in Rust, `harness migrate` and `harness verify` on it refuse and name the pieces still C (not a unit the plan only keeps, set aside, because each of its files has left the project or belongs to another piece now: such a unit is counted nowhere and holds nothing back); `harness migrate` also refuses while the whole-program check is off. That check is the only judge this piece has, and it is on once the tool's `harness.toml` (for an accepted program, the one in `migration/tools/<its id>/`) says the flags the program is run with on a sample file:
 
 ```toml
 [oracle.whole_program]

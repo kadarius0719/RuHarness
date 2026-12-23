@@ -260,38 +260,53 @@ pub enum NoPiece {
     /// None of its files is among the project's files any more: how many it
     /// had.
     Left(usize),
-    /// Every file of it is held by these pieces, which are not set aside.
-    Held(Vec<String>),
+    /// None of its files is C of its own any more: `gone` of them left the
+    /// project, and the others, one at least, are held by the pieces `by`,
+    /// which are not set aside.
+    Held {
+        /// How many of its files left the project.
+        gone: usize,
+        /// The pieces that hold the others.
+        by: Vec<String>,
+    },
 }
 
 impl NoPiece {
     /// The reason as a clause: "its file is no longer in the project", "its C
-    /// now belongs to other pieces: u-a and u-b".
+    /// now belongs to other pieces: u-a and u-b", "one of its files is no
+    /// longer in the project, and the rest now belongs to another piece: u-a".
     pub fn words(&self) -> String {
         match self {
             NoPiece::Left(1) => "its file is no longer in the project".into(),
             NoPiece::Left(_) => "its files are no longer in the project".into(),
-            NoPiece::Held(by) => format!(
-                "its C now belongs to {}: {}",
-                if by.len() == 1 {
+            NoPiece::Held { gone, by } => {
+                let what = match gone {
+                    0 => "its C".to_string(),
+                    1 => "one of its files is no longer in the project, and the rest".into(),
+                    n => format!("{n} of its files are no longer in the project, and the rest"),
+                };
+                let whose = if by.len() == 1 {
                     "another piece"
                 } else {
                     "other pieces"
-                },
-                crate::plan_run::named(by)
-            ),
+                };
+                format!(
+                    "{what} now belongs to {whose}: {}",
+                    crate::plan_run::named(by)
+                )
+            }
         }
     }
 }
 
 /// Why `unit` is no piece of the program although `plan` keeps it: it is set
-/// aside (`blocked`) and stands for no C of its own. Either none of its files
-/// is among the project's files any more (zstd, 2026-12-22: a test's C file
-/// that a later scan left out), or each of them is held by a unit that is not
-/// set aside, as one of its files or as the larger file its own is a part of:
-/// a call circle taken apart, a file cut into parts. `None` for every piece
-/// of the program: each unit that is not set aside, and one set aside while a
-/// file of it is held by no such unit.
+/// aside (`blocked`) and none of its files is C of its own any more. Each has
+/// either left the project (zstd, 2026-12-22: a test's C file that a later
+/// scan left out) or is held by a unit that is not set aside, as one of its
+/// files or as the larger file its own is a part of: a call circle taken
+/// apart, a file cut into parts. `None` for every piece of the program: each
+/// unit that is not set aside, and one set aside while a file of it is still
+/// in the project and held by no such unit.
 ///
 /// The one question every reader asks: a unit that is no piece is not
 /// counted and holds nothing back, and where it is named this is said.
@@ -304,11 +319,12 @@ pub fn no_piece(facts: Option<&crate::Facts>, plan: &Plan, unit: &Unit) -> Optio
         return None;
     }
     let there = |file: &String| facts.is_none_or(|f| f.files.iter().any(|r| &r.path == file));
-    if !unit.files.iter().any(there) {
-        return Some(NoPiece::Left(unit.files.len()));
+    let (here, left): (Vec<&String>, Vec<&String>) = unit.files.iter().partition(|f| there(f));
+    if here.is_empty() {
+        return Some(NoPiece::Left(left.len()));
     }
     let mut by: Vec<String> = Vec::new();
-    for file in &unit.files {
+    for file in here {
         let before = by.len();
         let mut held = false;
         for other in plan.units.iter().filter(|u| {
@@ -323,7 +339,10 @@ pub fn no_piece(facts: Option<&crate::Facts>, plan: &Plan, unit: &Unit) -> Optio
             return None;
         }
     }
-    Some(NoPiece::Held(by))
+    Some(NoPiece::Held {
+        gone: left.len(),
+        by,
+    })
 }
 
 /// The units of `plan` that are [`no_piece`], by id, for a reader that holds
@@ -933,7 +952,11 @@ use u_blocks_rs as _;\n";
             Some("its C now belongs to other pieces: u-big-1 and u-big-2")
         );
         assert_eq!(
-            NoPiece::Held(vec!["u-a".into()]).words(),
+            NoPiece::Held {
+                gone: 0,
+                by: vec!["u-a".into()]
+            }
+            .words(),
             "its C now belongs to another piece: u-a"
         );
         for id in ["u-a", "u-big-1", "u-main"] {
@@ -943,6 +966,53 @@ use u_blocks_rs as _;\n";
         let aside = plan("blocked");
         assert_eq!(why(&aside, "u-a-b"), None);
         assert_eq!(still(&aside), ["u-a", "u-a-b", "u-b", "u-big-1", "u-big-2"]);
+    }
+
+    /// One file of a unit set aside left the project, another is in it and
+    /// held by no unit that is not set aside: that one is C of its own, and
+    /// the unit holds the last piece back. Once a live unit holds it, or it
+    /// is gone too, nothing of the unit is left.
+    #[test]
+    fn a_file_still_its_own_holds_back_beside_one_that_left() {
+        let file = |path: &str| crate::facts::FileRecord {
+            path: path.into(),
+            hash: "blake3:00".into(),
+            includes: Vec::new(),
+        };
+        let facts = |paths: &[&str]| crate::Facts {
+            files: paths.iter().map(|p| file(p)).collect(),
+            ..crate::Facts::default()
+        };
+        let plan = |holds_c: &str| {
+            let text = format!(
+                "schema_version = 1\n[[unit]]\nid = \"u-abc\"\nstatus = \"blocked\"\n\
+                 files = [\"a.c\", \"b.c\", \"c.c\"]\n[[unit]]\nid = \"u-a\"\n\
+                 status = \"pending\"\nfiles = [\"a.c\"]\n[[unit]]\nid = \"u-c\"\n\
+                 status = \"{holds_c}\"\nfiles = [\"c.c\"]\n"
+            );
+            Plan::parse(Path::new("plan.toml"), &text).expect("plan")
+        };
+        let why = |plan: &Plan, paths: &[&str]| {
+            let unit = plan.unit("u-abc").expect("unit");
+            no_piece(Some(&facts(paths)), plan, unit).map(|n| n.words())
+        };
+        // b.c left; c.c is there, and only a unit set aside holds it.
+        let own = plan("blocked");
+        assert_eq!(why(&own, &["a.c", "c.c"]), None);
+        assert_eq!(
+            why(&plan("pending"), &["a.c", "c.c"]).as_deref(),
+            Some(
+                "one of its files is no longer in the project, and the rest now belongs to other \
+                 pieces: u-a and u-c"
+            )
+        );
+        assert_eq!(
+            why(&own, &["a.c"]).as_deref(),
+            Some(
+                "2 of its files are no longer in the project, and the rest now belongs to \
+                 another piece: u-a"
+            )
+        );
     }
 
     #[test]

@@ -236,19 +236,22 @@ replaces = ["src/zopfli/katajainen.c"]
   <id>`, or `Some of its files are no longer in the facts; the others are now in <ids>`).
   Either comment marks the block as the planner's to lift: a unit computed again is `pending`
   again, with a change line; a `blocked` without one is a person's and stays.
-  A `blocked` unit is no piece of the program when it stands for no C of its own (2026-12-22;
-  `harness_core::program::no_piece`, the one question every reader asks): none of its `files` is
-  among the facts' files, or each of them is held by units that are not `blocked`, in their
-  `files` or as their `cut_from` (a circle that came apart, a file cut into parts). It is not
+  A `blocked` unit is no piece of the program when none of its `files` is C of its own any more
+  (2026-12-22; `harness_core::program::no_piece`, the one question every reader asks): each file
+  has either left the project (it is not among the facts' files) or is held by a unit that is not
+  `blocked`, in its `files` or as its `cut_from` (a circle that came apart, a file cut into
+  parts). It is not
   counted, it does not hold back the piece holding `main` (`program::still_c`), it stops no
   export and is not in one, and where it is named it is said why: `its file is no longer in the
-  project`, or `its C now belongs to other pieces: u-a and u-b` (at most five named). Its status
+  project`, or `its C now belongs to other pieces: u-a and u-b` (at most five named), or both:
+  `one of its files is no longer in the project, and the rest now belongs to another piece: u-a`.
+  Its status
   line is `status: u-parent-race [blocked] its file is no longer in the project, so it is no piece
   of the program plan=… verdict=…`; the `unit` event has those first words as `no_piece`, omitted
   for every piece, and harness-mcp's status gives the whole sentence as `no_piece`. `verify`,
   `gen-driver` and `migrate` on it are refused with that and what helps. A `blocked` unit one of
-  whose files is held by no such unit, whoever set it aside, holds that piece back as any piece
-  still C.
+  whose files is still in the project and held by no such unit, whoever set it aside, holds that
+  piece back as any piece still C.
 - **A C file that is too large (2026-12-21).** `harness plan` cuts a listed C file above
   `[plan] cut_files_above_bytes` of `harness.toml` (default 110,000 bytes; `0` = never; 1 to
   9,999 is refused when the file is read) into C files that are together the same program,
