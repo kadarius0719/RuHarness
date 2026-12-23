@@ -1,0 +1,490 @@
+//! How far the checks of a finished program reach, read from the ledger for
+//! the README that [`crate::export`] writes: the facts of
+//! [`harness_core::reach`], each from the record that holds it. A record that
+//! is missing, cannot be read or is of another program than today's comes out
+//! as not known, never as an error: the README says so, and the export goes
+//! on.
+
+use crate::{whole_program_args, REAL_INPUTS_CHECK};
+use harness_core::allowed::{self, standing, Permission, Standing};
+use harness_core::attempts::{self, AttemptRecord, Authorship};
+use harness_core::driver::DriverValidation;
+use harness_core::features::{self, FeatureSnapshot, MapInputs, MapState};
+use harness_core::inputs_check as ic;
+use harness_core::ledger::Ledger;
+use harness_core::perf::{self, results, workloads};
+use harness_core::reach::{
+    Caught, Functions, Reach, RealInputs, Scenarios, Speed, Start, Strength, UnsafeUses, Writer,
+};
+use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What [`gather`] reads.
+pub(crate) struct From<'a> {
+    /// The target.
+    pub target: &'a TargetContext,
+    /// Its ledger.
+    pub ledger: &'a Ledger,
+    /// Its plan.
+    pub plan: &'a Plan,
+    /// Its facts, of today's scan.
+    pub facts: &'a Facts,
+    /// The program's start, and its folder in the README.
+    pub main: (&'a Unit, &'a str),
+    /// Every other piece, in the plan's order, and its folder.
+    pub pieces: Vec<(&'a Unit, String)>,
+    /// The pieces whose test program's own check does not count, or could not
+    /// say how strong it is, by unit id.
+    pub unmeasured: BTreeSet<&'a str>,
+    /// Every Rust file written out: its name in its crate's `src/`, its text.
+    pub rust: Vec<(&'a str, &'a [u8])>,
+}
+
+/// The facts of the README's section.
+pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
+    let snapshot = FeatureSnapshot::load(from.target);
+    let verdict = Verdict::load(&from.ledger.verdict_latest_path(&from.main.0.id)).ok();
+    let mut unsafe_uses = UnsafeUses::default();
+    for (name, bytes) in &from.rust {
+        unsafe_uses.add(name, &String::from_utf8_lossy(bytes));
+    }
+    Ok(Reach {
+        flags: whole_program_args(from.target)?.unwrap_or_default(),
+        scenarios: scenarios(&snapshot, verdict.as_ref()),
+        real_inputs: real_inputs(from),
+        start: Start {
+            test_program: from.main.0.oracle_param_str("driver").is_some(),
+            real_inputs: verdict.as_ref().and_then(|v| {
+                v.checks
+                    .iter()
+                    .find(|c| c.name == REAL_INPUTS_CHECK && c.passed)
+                    .map(|c| c.detail.clone())
+            }),
+        },
+        functions: functions(from, &snapshot),
+        test_programs: from
+            .pieces
+            .iter()
+            .map(|(unit, folder)| {
+                let strength = match from.unmeasured.contains(unit.id.as_str()) {
+                    true => Strength::NotKnown,
+                    false => strength(from.ledger, unit),
+                };
+                (folder.clone(), strength)
+            })
+            .collect(),
+        unsafe_uses,
+        speed: speed(from),
+        writers: std::iter::once((from.main.0, from.main.1))
+            .chain(
+                from.pieces
+                    .iter()
+                    .map(|(unit, folder)| (*unit, folder.as_str())),
+            )
+            .map(|(unit, folder)| (folder.to_string(), writer(from.ledger, unit)))
+            .collect(),
+        reads_environment: std::iter::once((from.main.0, from.main.1))
+            .chain(
+                from.pieces
+                    .iter()
+                    .map(|(unit, folder)| (*unit, folder.as_str())),
+            )
+            .filter(|(unit, _)| may_read_environment(from.facts, unit))
+            .map(|(_, folder)| folder.to_string())
+            .collect(),
+    })
+}
+
+/// The scenarios as the last check of the program's start left them: one
+/// counts as compared only when that check holds its own green line, made
+/// under today's scenarios.
+fn scenarios(snapshot: &FeatureSnapshot, verdict: Option<&Verdict>) -> Scenarios {
+    let mut out = Scenarios::default();
+    let list = match snapshot {
+        FeatureSnapshot::None => return out,
+        FeatureSnapshot::Invalid(why) => {
+            out.unreadable = Some(why.clone());
+            return out;
+        }
+        FeatureSnapshot::Valid { features, .. } => features,
+    };
+    let todays = verdict.filter(|v| v.inputs.features == snapshot.digest());
+    let skips: BTreeMap<(String, String), features::SkipReason> = todays
+        .iter()
+        .flat_map(|v| &v.inputs.features_skipped)
+        .filter_map(|entry| features::parse_skip(entry))
+        .map(|(feature, scenario, why)| ((feature, scenario), why))
+        .collect();
+    for s in &list.scenarios {
+        let compared = todays.is_some_and(|v| {
+            let name = s.check_name();
+            v.checks.iter().any(|c| c.name == name && c.passed)
+        });
+        if compared {
+            out.compared.push(s.clone());
+            continue;
+        }
+        let why = match skips.get(&(s.feature.clone(), s.id.clone())) {
+            Some(why) => why.words(),
+            None => "no check of it is recorded for the program as it stands",
+        };
+        out.not_compared.push((s.clone(), why.to_string()));
+    }
+    out
+}
+
+/// The check on many real inputs, and whether it is of the program as it is.
+fn real_inputs(from: &From<'_>) -> RealInputs {
+    let report = ic::load(from.ledger);
+    match (
+        ic::state(report.as_ref(), &ic::pieces_now(from.target)),
+        report,
+    ) {
+        (ic::State::Fresh, Some(report)) => RealInputs::Current(Box::new(report)),
+        (_, Some(report)) => RealInputs::OutOfDate(
+            report
+                .ran_at
+                .get(..10)
+                .unwrap_or(&report.ran_at)
+                .to_string(),
+        ),
+        (_, None) => RealInputs::NotRun,
+    }
+}
+
+/// How much of the C the scenarios ran, from the features map when it is of
+/// today's program and scenarios. Only the program's own files count: a scan
+/// may know others.
+fn functions(from: &From<'_>, snapshot: &FeatureSnapshot) -> Functions {
+    let not = |why: &str| Functions::NotRecorded(why.to_string());
+    let list = match snapshot {
+        FeatureSnapshot::Valid { features, .. } if !features.scenarios.is_empty() => features,
+        FeatureSnapshot::Invalid(_) => {
+            return not("the file that describes the scenarios could not be read")
+        }
+        _ => return not("no scenario is described"),
+    };
+    let map = match features::load_map(from.ledger, from.facts) {
+        MapState::None => {
+            return not("no map of it was made (`harness features map` makes one)");
+        }
+        MapState::Unreadable(why) => {
+            return not(&format!("the map of it could not be read ({why})"));
+        }
+        MapState::Loaded { map, .. } => map,
+    };
+    let Ok(facts) = features::facts_digest(from.facts) else {
+        return not("the scan of the C could not be read");
+    };
+    let why = map.out_of_date(&MapInputs {
+        facts,
+        features: snapshot.digest().to_string(),
+        program: features::program_digest_now(from.target, from.facts),
+        platform: features::platform(),
+        probe: features::MAP_PROBE.to_string(),
+    });
+    if !why.is_empty() {
+        return not(&format!(
+            "the map of it is out of date ({}; `harness features map` makes it again)",
+            why.join(", ")
+        ));
+    }
+    type Pair = (String, String);
+    let program: BTreeSet<String> = features::program_paths(from.target, from.facts)
+        .into_iter()
+        .collect();
+    let all: BTreeSet<Pair> = from
+        .facts
+        .symbols
+        .iter()
+        .filter(|s| s.is_function() && program.contains(&s.file))
+        .map(|s| (s.file.clone(), s.name.clone()))
+        .collect();
+    let ran: BTreeSet<&Pair> = map
+        .scenarios
+        .iter()
+        .flat_map(|r| &r.functions)
+        .filter(|p| all.contains(*p))
+        .collect();
+    // One that ran was watched, whatever else the map says of it.
+    let unwatched: BTreeSet<&Pair> = map
+        .unwatched
+        .iter()
+        .filter(|p| all.contains(*p) && !ran.contains(*p))
+        .collect();
+    let whole = |s: &&features::Scenario| {
+        map.scenarios.iter().any(|r| {
+            r.feature == s.feature && r.scenario == s.id && r.noted == "complete" && r.probe_agrees
+        })
+    };
+    let incomplete = list.scenarios.iter().filter(|s| !whole(s)).count();
+    let (mut never_run, mut not_known) = (Vec::new(), Vec::new());
+    if incomplete == 0 {
+        for (unit, folder) in &from.pieces {
+            let own = || all.iter().filter(|p| unit.files.contains(&p.0));
+            if own().next().is_none() || own().any(|p| ran.contains(p)) {
+                continue;
+            }
+            match own().any(|p| unwatched.contains(p)) {
+                true => not_known.push(folder.clone()),
+                false => never_run.push(folder.clone()),
+            }
+        }
+    }
+    Functions::Recorded {
+        ran: ran.len(),
+        watched: all.len() - unwatched.len(),
+        unwatched: unwatched.len(),
+        incomplete,
+        never_run,
+        not_known,
+    }
+}
+
+/// Whether the plan allows `unit` to read the environment and its C does. A
+/// yes said on another computer counts here: the README tells what the plan
+/// holds, and gives nothing.
+fn may_read_environment(facts: &Facts, unit: &Unit) -> bool {
+    standing(unit, Permission::Environment) != Standing::NotSaid
+        && allowed::needed(facts, unit)
+            .iter()
+            .any(|(p, _)| *p == Permission::Environment)
+}
+
+/// How strong `unit`'s test program was found to be, from the record of the
+/// mistakes planted in its C; its caller knows that the record counts today.
+fn strength(ledger: &Ledger, unit: &Unit) -> Strength {
+    let path = ledger.driver_validation_path(&unit.id);
+    let Ok(record) = DriverValidation::load(&path) else {
+        return match harness_core::driver::written_by_hand(ledger, unit) {
+            Some(_) => Strength::ByHand,
+            None => Strength::NotKnown,
+        };
+    };
+    let Some(m) = record.mutation.filter(|_| record.green) else {
+        return Strength::NotKnown;
+    };
+    if m.nothing_to_plant {
+        return Strength::NothingToPlant;
+    }
+    if m.compiled == 0 || m.could_not_be_measured.is_some() {
+        return Strength::NotKnown;
+    }
+    Strength::Measured(Caught {
+        caught: m.killed,
+        counted: m.compiled,
+        tried: m.sampled,
+        places: m.sites,
+        ruled_out: m.ruled_out.len() as u32,
+        permille: record.policy.min_kill_permille,
+    })
+}
+
+/// On how many workloads the program was measured as it stands. Speed is
+/// measured with the start in C, so only the other pieces are held to it;
+/// which computer and compilers it was measured with is not looked at.
+fn speed(from: &From<'_>) -> Speed {
+    let dir = perf::perf_dir(from.ledger);
+    let Ok(Some(program)) = results::read_program(&results::program_path(&dir)) else {
+        return Speed::NotMeasured;
+    };
+    let Ok(workloads::WorkloadsState::Ready(list)) = workloads::load(from.ledger) else {
+        return Speed::NotMeasured;
+    };
+    let Ok(measurable) = crate::perf_measurable_for_currency(from.target, from.plan, from.facts)
+    else {
+        return Speed::NotMeasured;
+    };
+    let root = &from.target.root;
+    let digest = features::program_digest_now(from.target, from.facts);
+    let name = features::program_name(&from.target.config);
+    let crate_digest = |id: &str| -> Option<String> {
+        let unit = from.plan.units.iter().find(|u| u.id == id)?;
+        let krate = unit.oracle_param_str("rust_crate")?;
+        harness_core::hash::unit_crate_file_set_hash(root, &from.ledger.unit_dir(id).join(krate))
+            .ok()
+    };
+    let measured: BTreeSet<&str> = program
+        .as_it_stands
+        .iter()
+        .filter(|row| results::is_measured(&row.outcome))
+        // A row may leave an accepted piece out: then the C was measured
+        // in its place, and it is not a measure of this program.
+        .filter(|row| {
+            let held = || row.inputs.units.iter().flatten();
+            (from.pieces.iter()).all(|(piece, _)| held().any(|u| u.id == piece.id))
+        })
+        .filter(|row| {
+            let Some(w) = list.get(&row.workload) else {
+                return false;
+            };
+            let input = match &w.input {
+                Some(rel) => match workloads::read_input(root, rel) {
+                    Ok(bytes) => Some(bytes),
+                    Err(_) => return false,
+                },
+                None => None,
+            };
+            let workload = workloads::digest(w, input.as_deref());
+            let today = perf::currency::Today {
+                workload: Some(&workload),
+                program: &digest,
+                crate_digest: &crate_digest,
+                replaces: None,
+                program_name: &name,
+                measurable: Some(&measurable),
+                computer: None,
+                compilers: None,
+            };
+            perf::currency::out_of_date(row, results::RowKind::AsItStands, &today).is_empty()
+        })
+        .map(|row| row.workload.as_str())
+        .collect();
+    if measured.is_empty() {
+        return Speed::NotMeasured;
+    }
+    Speed::Measured {
+        workloads: measured.len(),
+        command: harness_core::runtime_view::command_line("perf show", from.target.tool.as_deref()),
+    }
+}
+
+/// Who wrote the Rust `unit` has in use: the try whose answer it is, an
+/// accepted one before others and then the last. A try that began from a
+/// person's own edit is a person's.
+fn writer(ledger: &Ledger, unit: &Unit) -> Writer {
+    let (Ok(tries), Ok(Some(in_use))) = (
+        attempts::load_unit_attempts(ledger, &unit.id),
+        attempts::unit_crate_digest(ledger, unit),
+    ) else {
+        return Writer::NotRecorded;
+    };
+    let made: Option<&AttemptRecord> = tries
+        .iter()
+        .filter(|r| r.stage.is_none() && r.outcome == "green" && r.candidate_digest == in_use)
+        .max_by_key(|r| (r.promoted, r.step));
+    match made {
+        None => Writer::NotRecorded,
+        Some(r) if matches!(attempts::authorship(&tries, r), Authorship::Human(_)) => {
+            Writer::ByHand
+        }
+        Some(r) => Writer::Model {
+            name: r.model.clone(),
+            handed_over: r.provider_kind == attempts::EXTERNAL_KIND,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use harness_core::config::DriverPolicy;
+    use harness_core::driver::{DriverValidationInputs, MutationStats, RuledOutBug};
+    use harness_core::verdict::Check;
+
+    fn unit(more: &str) -> Unit {
+        toml::from_str(&format!(
+            "id = \"u1\"\nstatus = \"verified\"\nfiles = [\"src/u.c\"]\nsymbols = [\"u\"]\n{more}\
+             [oracle]\nkind = \"c-abi-differential\"\n\
+             driver = \"migration/units/u1/driver.c\"\nrust_crate = \"u_rs\"\n"
+        ))
+        .expect("unit")
+    }
+
+    #[test]
+    fn a_test_programs_strength_is_what_its_record_counts() {
+        let tmp = TempDir::new("reach-strength");
+        let ledger = Ledger::new(tmp.path());
+        let unit = unit("");
+        // No test program at all, then a person's, never measured.
+        assert_eq!(strength(&ledger, &unit), Strength::NotKnown);
+        let dir = ledger.unit_dir("u1");
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("driver.c"), "int main(void) { return 0; }\n").expect("driver");
+        assert_eq!(strength(&ledger, &unit), Strength::ByHand);
+        let store = |passed: bool, mutation: Option<MutationStats>| {
+            let check = Check {
+                name: "mutation".into(),
+                passed,
+                detail: String::new(),
+            };
+            let inputs = DriverValidationInputs {
+                unit_source: String::new(),
+                driver: String::new(),
+                toolchain: Vec::new(),
+                dependencies: Vec::new(),
+            };
+            let policy = DriverPolicy {
+                max_mutants: 24,
+                min_kill_permille: 600,
+            };
+            let record = DriverValidation::new("u1", inputs, policy, vec![check], mutation);
+            record
+                .store(&ledger.driver_validation_path("u1"))
+                .expect("stored");
+        };
+        // 24 tried: one gone for changing nothing, one ruled out by a
+        // person, 22 counted and 20 caught.
+        let ruled: RuledOutBug = serde_json::from_str(
+            r#"{"file": "src/u.c", "line": 3, "function": "u", "operator": "+ to -", "original": "+",
+                "replacement": "-", "reason": "never read"}"#,
+        )
+        .expect("a ruled out one");
+        let stats = MutationStats {
+            sites: 300,
+            sampled: 24,
+            compiled: 22,
+            equivalent: 1,
+            killed: 20,
+            ruled_out: vec![ruled],
+            ..MutationStats::default()
+        };
+        store(true, Some(stats.clone()));
+        assert_eq!(
+            strength(&ledger, &unit),
+            Strength::Measured(Caught {
+                caught: 20,
+                counted: 22,
+                tried: 24,
+                places: 300,
+                ruled_out: 1,
+                permille: 600,
+            })
+        );
+        // A red one, one that holds no measure, one that counted nothing.
+        store(false, Some(stats.clone()));
+        assert_eq!(strength(&ledger, &unit), Strength::NotKnown);
+        store(true, None);
+        assert_eq!(strength(&ledger, &unit), Strength::NotKnown);
+        store(true, Some(MutationStats::default()));
+        assert_eq!(strength(&ledger, &unit), Strength::NotKnown);
+        store(
+            true,
+            Some(MutationStats {
+                nothing_to_plant: true,
+                ..MutationStats::default()
+            }),
+        );
+        assert_eq!(strength(&ledger, &unit), Strength::NothingToPlant);
+    }
+
+    #[test]
+    fn a_piece_may_read_the_environment_when_the_plan_says_so_and_its_c_does() {
+        let calls = |name: &str| Facts {
+            frontend: "t".into(),
+            refs: vec![harness_core::facts::RefRecord {
+                from: "u".into(),
+                file: "src/u.c".into(),
+                to: name.into(),
+                refkind: "call".into(),
+                resolved: false,
+            }],
+            ..Facts::default()
+        };
+        let allowed = unit("allowed = [\"environment\"]\n");
+        assert!(may_read_environment(&calls("getenv"), &allowed));
+        assert!(!may_read_environment(&calls("puts"), &allowed));
+        assert!(!may_read_environment(&calls("getenv"), &unit("")));
+    }
+}

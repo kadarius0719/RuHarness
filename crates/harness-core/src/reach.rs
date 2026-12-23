@@ -1,0 +1,1330 @@
+//! How far the checks of a finished program reach, in plain words: the
+//! section "How far the checks reach" of the README that `harness export`
+//! writes ([`crate::export::readme_text`]), and the one line the command
+//! ends with.
+//!
+//! The rule of every sentence here: a number says what it counts; a record
+//! that is missing is said to be missing, never passed over; and nothing is
+//! said that a record does not hold. Where two records disagree, the smaller
+//! claim is made. Pure words: harness-oracle reads the records and fills
+//! [`Reach`].
+
+use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
+use crate::inputs_check::{skipped_words, thousands, Report, Shape};
+use crate::runtime_view::shell_quote;
+
+/// What stands for each input in a form of the command.
+const FILE: &str = "FILE";
+
+/// How far the checks reach, from the tool's records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The whole-program check's own arguments, put before a sample's name.
+    pub flags: Vec<String>,
+    /// The scenarios.
+    pub scenarios: Scenarios,
+    /// The check on many real inputs.
+    pub real_inputs: RealInputs,
+    /// The program's start: how it was checked.
+    pub start: Start,
+    /// How much of the C the scenarios ran.
+    pub functions: Functions,
+    /// Each piece but the start, by its folder, and how strong its test
+    /// program was found to be.
+    pub test_programs: Vec<(String, Strength)>,
+    /// The uses of `unsafe` in the Rust written out.
+    pub unsafe_uses: UnsafeUses,
+    /// The speed measured of the program.
+    pub speed: Speed,
+    /// Every crate, by its folder, the start's too, and who wrote its Rust.
+    pub writers: Vec<(String, Writer)>,
+    /// The folders of the pieces that were allowed to read the environment.
+    pub reads_environment: Vec<String>,
+}
+
+/// The person's scenarios, as the last check of the program's start left
+/// them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scenarios {
+    /// Those whose result was compared with the C's, and was the same.
+    pub compared: Vec<Scenario>,
+    /// Those described and not compared, each with why.
+    pub not_compared: Vec<(Scenario, String)>,
+    /// The file that describes them could not be read, and why: how many it
+    /// holds is not known.
+    pub unreadable: Option<String>,
+}
+
+/// The check on many real inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RealInputs {
+    /// There is no report.
+    NotRun,
+    /// A piece's Rust changed since the report, of this date.
+    OutOfDate(String),
+    /// The report is of the program as it stands.
+    Current(Box<Report>),
+}
+
+/// How the program's start was checked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Start {
+    /// It has a test program of its own.
+    pub test_program: bool,
+    /// What its last check says of the real inputs it ran the whole program
+    /// on, when it did.
+    pub real_inputs: Option<String>,
+}
+
+/// How much of the C the scenarios ran, from the map of the features.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Functions {
+    /// Why it is not recorded, for after a colon.
+    NotRecorded(String),
+    /// A map that is of the program and the scenarios as they are.
+    Recorded {
+        /// The program's functions that a scenario ran.
+        ran: usize,
+        /// Those that could be watched, the ones that ran among them.
+        watched: usize,
+        /// Those that could not.
+        unwatched: usize,
+        /// How many scenarios have no whole record of what they ran: `ran`
+        /// may then be too low, and which pieces none of them ran is not
+        /// known.
+        incomplete: usize,
+        /// The folders of the pieces whose every function was watched and
+        /// none was run; empty while `incomplete` is not 0.
+        never_run: Vec<String>,
+        /// Those of which no function was seen to run and some could not be
+        /// watched; empty while `incomplete` is not 0.
+        not_known: Vec<String>,
+    },
+}
+
+/// How strong a piece's test program was found to be: mistakes were planted
+/// in the piece's C, and those it noticed were counted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Strength {
+    /// The measure.
+    Measured(Caught),
+    /// There was no place in its C to plant one.
+    NothingToPlant,
+    /// A person wrote the test program, and it was never measured.
+    ByHand,
+    /// There is no measure of it, or none that counts today.
+    NotKnown,
+}
+
+/// The mistakes planted in one piece's C.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Caught {
+    /// Caught by the test program.
+    pub caught: u32,
+    /// Those that counted: they compiled, changed the program, and no person
+    /// ruled them out.
+    pub counted: u32,
+    /// Every one that was tried.
+    pub tried: u32,
+    /// The places in the C where one could be planted.
+    pub places: u32,
+    /// Missed, and ruled out by a person: not among the counted.
+    pub ruled_out: u32,
+    /// Of 1,000 counted ones, how many had to be caught.
+    pub permille: u32,
+}
+
+/// Files of one kind, and the uses of `unsafe` in them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Uses {
+    /// How many files.
+    pub files: usize,
+    /// How many uses of the word in their code
+    /// ([`crate::worth_knowing::unsafe_uses`]).
+    pub uses: usize,
+}
+
+/// The uses of `unsafe` in the Rust written out, by the kind of file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnsafeUses {
+    /// `logic.rs`: what a piece does.
+    pub logic: Uses,
+    /// `ffi.rs`: what joins a piece to the others.
+    pub joins: Uses,
+    /// The files the tool writes itself.
+    pub tool: Uses,
+    /// Any other.
+    pub other: Uses,
+}
+
+impl UnsafeUses {
+    /// Count the Rust file `name` (from its crate's `src/`), holding `text`.
+    pub fn add(&mut self, name: &str, text: &str) {
+        // The tool's own `lib.rs` only names the modules: one with a function
+        // in it is somebody else's.
+        let names_modules_only = || {
+            !crate::worth_knowing::code_only(text)
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| word == "fn")
+        };
+        let of = match name {
+            "logic.rs" => &mut self.logic,
+            "ffi.rs" => &mut self.joins,
+            "lib.rs" if names_modules_only() => &mut self.tool,
+            _ if crate::worth_knowing::written_by_the_harness(name) => &mut self.tool,
+            _ => &mut self.other,
+        };
+        of.files += 1;
+        of.uses += crate::worth_knowing::unsafe_uses(text);
+    }
+}
+
+/// The speed measured of the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Speed {
+    /// No measure of it, or none of it as it stands.
+    NotMeasured,
+    /// Measured with every piece as it stands, the start apart: speed is
+    /// measured with the start in C.
+    Measured {
+        /// On how many workloads.
+        workloads: usize,
+        /// The command that shows the figures.
+        command: String,
+    },
+}
+
+/// Who wrote a crate's Rust.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Writer {
+    /// The model the accepted answer was recorded under.
+    Model {
+        /// Its name.
+        name: String,
+        /// Its answer was handed over as files: the tool did not call it.
+        handed_over: bool,
+    },
+    /// A person wrote or changed it.
+    ByHand,
+    /// No record of an accepted answer is of this Rust.
+    NotRecorded,
+}
+
+/// `text` in a code span: no backtick and no control character in it.
+fn code(text: &str) -> String {
+    format!("`{}`", crate::text::safe_line(text).replace('`', "'"))
+}
+
+/// `n` and its noun: "1 run", "5,784 runs".
+fn count(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n), if n == 1 { one } else { many })
+}
+
+/// Folders as a sentence lists them, in code spans.
+fn folders<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
+    let names: Vec<String> = names.into_iter().map(|n| code(n)).collect();
+    names.join(", ")
+}
+
+/// A run as a person types it: the variables it sets, the program's name,
+/// its arguments, each a shell word.
+fn command<'a>(
+    name: &str,
+    env: impl IntoIterator<Item = (&'a String, &'a String)>,
+    args: impl IntoIterator<Item = String>,
+) -> String {
+    env.into_iter()
+        .map(|(var, value)| format!("{var}={}", shell_quote(value)))
+        .chain(std::iter::once(name.to_string()))
+        .chain(args.into_iter().map(|a| shell_quote(&a)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Said beside a run whose output goes to a file.
+const TO_A_FILE: &str = " (output to a file)";
+
+/// A scenario's line.
+fn scenario_line(name: &str, s: &Scenario) -> String {
+    let to = match s.stdout {
+        Stdout::File => TO_A_FILE,
+        Stdout::Pipe => "",
+    };
+    format!("{}{to}", code(&command(name, &s.env, s.argv())))
+}
+
+/// A form of the command, [`FILE`] where the input's name goes.
+fn form_line(name: &str, shape: &Shape) -> String {
+    let args = shape.args.iter().map(|a| match a.as_str() {
+        INPUT_ARG => FILE.to_string(),
+        _ => a.clone(),
+    });
+    let to = match shape.stdout() {
+        Stdout::File => TO_A_FILE,
+        Stdout::Pipe => "",
+    };
+    // A bar would end the table's cell.
+    format!(
+        "{}{to}",
+        code(&command(name, &shape.env, args)).replace('|', "\\|")
+    )
+}
+
+/// The section, from its heading to the blank line after it. `name` is the
+/// program's.
+pub fn section(name: &str, reach: &Reach) -> String {
+    let mut text = String::from(
+        "## How far the checks reach\n\n\
+         All of this is counted from the tool's own records, as they were when this file was \
+         written.\n\n",
+    );
+    for paragraph in [
+        whole_program(name, reach),
+        real_inputs(name, &reach.real_inputs),
+        functions(reach),
+        start(&reach.start),
+        test_programs(&reach.test_programs),
+        unsafe_rust(&reach.unsafe_uses),
+        speed(&reach.speed),
+        writers(&reach.writers),
+        environment(reach),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        text.push_str(&paragraph);
+        text.push_str("\n\n");
+    }
+    text
+}
+
+/// The runs of the whole program, one line each.
+fn whole_program(name: &str, reach: &Reach) -> Option<String> {
+    let samples: Vec<String> = Sample::ALL
+        .iter()
+        .map(|s| {
+            let args = reach.flags.iter().cloned();
+            let args = args.chain(std::iter::once(s.file_name().to_string()));
+            format!(
+                "- {}, {}\n",
+                code(&command(name, std::iter::empty(), args)),
+                s.words()
+            )
+        })
+        .collect();
+    let samples = samples.concat();
+    let scenarios = &reach.scenarios;
+    let mut text = String::from("**The runs of the whole program.** ");
+    let unreadable = scenarios.unreadable.as_ref().map(|why| {
+        format!(
+            "The file that describes the scenarios could not be read ({}), so none is counted. ",
+            crate::text::safe_line(why)
+        )
+    });
+    if scenarios.compared.is_empty() {
+        text.push_str(&unreadable.unwrap_or_else(|| {
+            if scenarios.not_compared.is_empty() {
+                "No scenario is described for this program. ".to_string()
+            } else {
+                "No scenario could be compared. ".to_string()
+            }
+        }));
+        text.push_str(&format!(
+            "Only the judge's three samples were run, by the C program and by this one, with the \
+             same result:\n\n{samples}\n"
+        ));
+    } else {
+        text.push_str(&format!(
+            "{} and the judge's three samples were run by the C program and by this one, with \
+             the same result:\n\n{samples}",
+            count(scenarios.compared.len() as u64, "scenario", "scenarios")
+        ));
+        for s in &scenarios.compared {
+            text.push_str(&format!("- {}\n", scenario_line(name, s)));
+        }
+        text.push('\n');
+    }
+    if !scenarios.not_compared.is_empty() {
+        text.push_str("Described, and not compared with the C:\n\n");
+        for (s, why) in &scenarios.not_compared {
+            text.push_str(&format!(
+                "- {}: {}\n",
+                scenario_line(name, s),
+                crate::text::safe_line(why)
+            ));
+        }
+        text.push('\n');
+    }
+    text.push_str(
+        "A way of calling the program that is not listed here was never compared with the C.",
+    );
+    Some(text)
+}
+
+/// The check on many real inputs.
+fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
+    const TITLE: &str = "**The real inputs.**";
+    let report = match real {
+        RealInputs::NotRun => {
+            return Some(format!(
+                "{TITLE} The check of the whole program on many real inputs was not run."
+            ))
+        }
+        RealInputs::OutOfDate(when) => {
+            return Some(format!(
+                "{TITLE} The check of the whole program on many real inputs is older than the \
+                 program: it was made on {}, and the Rust changed since. Nothing of it is \
+                 counted here.",
+                crate::text::safe_line(when)
+            ))
+        }
+        RealInputs::Current(report) => report,
+    };
+    if report.mixed_link.is_some() {
+        return Some(format!(
+            "{TITLE} The program did not link when it was to be checked on many real inputs, so \
+             nothing was run."
+        ));
+    }
+    let c = &report.counts;
+    let forms = count(report.shapes.len() as u64, "form", "forms");
+    let mut text = format!(
+        "{TITLE} {}: {} in {forms} of the command.",
+        count(c.runs, "run", "runs"),
+        count(c.inputs_run as u64, "file", "files"),
+    );
+    if c.different > 0 {
+        text.push_str(&format!(
+            " In {} the two programs gave different results.",
+            count(c.different, "run", "runs")
+        ));
+    }
+    if c.skipped_total() > 0 {
+        text.push_str(&format!(" {}.", skipped_words(c)));
+    }
+    text.push_str(&match c.identical_both_error {
+        0 => " None ended with the same error on both sides.".to_string(),
+        n => format!(
+            " {} ended with the same error on both sides (an exit code other than 0): such a \
+             run compares an error message, not the program's work.",
+            count(n, "run", "runs")
+        ),
+    });
+    for (n, why) in [
+        (c.inputs_left_out, "by the check's limit on files"),
+        (c.inputs_too_large, "as too large"),
+    ] {
+        if n > 0 {
+            text.push_str(&format!(
+                " {}{} left out {why}.",
+                if c.inputs_count_stopped {
+                    "At least "
+                } else {
+                    ""
+                },
+                count(n as u64, "file was", "files were")
+            ));
+        }
+    }
+    if report.shapes_left_out > 0 {
+        text.push_str(&format!(
+            " {} left out by its limit on forms.",
+            count(
+                report.shapes_left_out as u64,
+                "form of the command was",
+                "forms of the command were"
+            )
+        ));
+    }
+    match by_form(name, report) {
+        Some(table) => text.push_str(&format!("\n\n{table}")),
+        None if report.shapes.iter().any(|s| s.counts.is_none()) => text.push_str(
+            " What the runs of each form came to is not recorded: an older version of the tool \
+             made the check.",
+        ),
+        None => text.push_str(
+            " What the runs of each form came to is not said here: the record's counts of them \
+             do not add up to these.",
+        ),
+    }
+    Some(text)
+}
+
+/// The table of the forms, when the report counts each of them and their
+/// counts add up to the whole check's.
+fn by_form(name: &str, report: &Report) -> Option<String> {
+    let counts: Vec<_> = report
+        .shapes
+        .iter()
+        .map(|s| s.counts)
+        .collect::<Option<_>>()?;
+    let sum = |of: fn(&crate::inputs_check::WayCounts) -> u64| counts.iter().map(of).sum::<u64>();
+    let c = &report.counts;
+    let adds_up = sum(|w| w.runs) == c.runs
+        && sum(|w| w.identical) == c.identical
+        && sum(|w| w.identical_both_error) == c.identical_both_error
+        && sum(|w| w.different) == c.different;
+    if !adds_up || counts.is_empty() {
+        return None;
+    }
+    let mut text = format!(
+        "| Form (`{FILE}` is each file in turn) | Runs | Same result | Of those, the same error \
+         |\n|---|---|---|---|"
+    );
+    for (shape, w) in report.shapes.iter().zip(&counts) {
+        text.push_str(&format!(
+            "\n| {} | {} | {} | {} |",
+            form_line(name, shape),
+            thousands(w.runs),
+            thousands(w.identical),
+            thousands(w.identical_both_error)
+        ));
+    }
+    Some(text)
+}
+
+/// How much of the C the scenarios ran.
+fn functions(reach: &Reach) -> Option<String> {
+    const TITLE: &str = "**How much of the C the scenarios run.**";
+    let (ran, watched, unwatched, incomplete, never_run, not_known) = match &reach.functions {
+        Functions::NotRecorded(why) => {
+            return Some(format!(
+                "{TITLE} Not recorded: {}.",
+                crate::text::safe_line(why)
+            ))
+        }
+        Functions::Recorded {
+            ran,
+            watched,
+            unwatched,
+            incomplete,
+            never_run,
+            not_known,
+        } => (ran, watched, unwatched, incomplete, never_run, not_known),
+    };
+    let mut text = format!(
+        "{TITLE} Together they ran {} of the {} in the program's C that the tool could watch. \
+         Functions that this build leaves out may be among them: the record does not \
+         tell.",
+        thousands(*ran as u64),
+        count(*watched as u64, "function", "functions"),
+    );
+    if *unwatched > 0 {
+        text.push_str(&format!(
+            " {} could not be watched, so whether a scenario runs {} is not known.",
+            thousands(*unwatched as u64),
+            if *unwatched == 1 { "it" } else { "them" }
+        ));
+    }
+    if *incomplete > 0 {
+        text.push_str(&format!(
+            " Of {} what ran is not recorded whole, so the first number may be too low, and \
+             which pieces no scenario runs is not recorded.",
+            count(*incomplete as u64, "scenario", "scenarios")
+        ));
+        return Some(text);
+    }
+    let also = if matches!(reach.real_inputs, RealInputs::Current(_)) {
+        " (whether a run on a real input reaches one is not recorded)"
+    } else {
+        ""
+    };
+    if !never_run.is_empty() {
+        let only = match never_run.len() {
+            1 => "its own test program checked it",
+            _ => "their own test programs checked them",
+        };
+        text.push_str(&format!(
+            "\n\n{} no function that any scenario runs. As far as the records tell, \
+             only {only}{also}: {}.",
+            count(never_run.len() as u64, "piece has", "pieces have"),
+            folders(never_run)
+        ));
+    }
+    if !not_known.is_empty() {
+        text.push_str(&format!(
+            "\n\nOf {} no function was seen to run, and some could not be watched, so whether a \
+             scenario runs one is not known: {}.",
+            count(not_known.len() as u64, "piece", "pieces"),
+            folders(not_known)
+        ));
+    }
+    if never_run.is_empty() && not_known.is_empty() {
+        text.push_str(" Every piece had at least one of its functions run.");
+    }
+    Some(text)
+}
+
+/// The program's start.
+fn start(start: &Start) -> Option<String> {
+    let mut text = String::from("**The program's start.** ");
+    text.push_str(if start.test_program {
+        "It has a test program of its own, as the other pieces have, beside the runs above."
+    } else {
+        "It has no test program of its own: only runs of the whole program checked it."
+    });
+    if let Some(said) = &start.real_inputs {
+        text.push_str(&format!(
+            " When it was last checked, the whole program was run on real inputs too: {}.",
+            crate::text::safe_line(said).trim_end_matches('.')
+        ));
+    }
+    Some(text)
+}
+
+/// The rule by which a test program was taken, of the measures `all`.
+fn rule(all: &[(&String, &Caught)]) -> String {
+    let few = crate::driver::RATIO_RULE_MIN_COMPILED;
+    let per_100 = |permille: u32| {
+        if permille.is_multiple_of(10) {
+            format!("{} of 100", permille / 10)
+        } else {
+            format!("{permille} of 1,000")
+        }
+    };
+    let low = all.iter().map(|(_, c)| c.permille).min().unwrap_or(0);
+    let high = all.iter().map(|(_, c)| c.permille).max().unwrap_or(0);
+    let asked = if low == high {
+        per_100(low)
+    } else {
+        format!(
+            "{} (the share asked changed between pieces; the highest was {})",
+            per_100(low),
+            per_100(high)
+        )
+    };
+    format!(
+        "A test program was taken when it caught at least {asked} of the mistakes that counted, \
+         or all but one where fewer than {few} counted."
+    )
+}
+
+/// The strength of the pieces' test programs.
+fn test_programs(all: &[(String, Strength)]) -> Option<String> {
+    let mut text = String::from(
+        "**The pieces' test programs.** To see whether a test program notices a mistake, the \
+         tool plants mistakes in the piece's C and counts those it catches.",
+    );
+    let measured: Vec<(&String, &Caught)> = all
+        .iter()
+        .filter_map(|(folder, s)| match s {
+            Strength::Measured(c) => Some((folder, c)),
+            _ => None,
+        })
+        .collect();
+    if measured.is_empty() {
+        text.push_str(" No record of that counts for any piece of this program.");
+    } else {
+        let sum = |of: fn(&Caught) -> u32| -> u64 {
+            measured.iter().map(|(_, c)| u64::from(of(c))).sum::<u64>()
+        };
+        text.push_str(&format!(
+            " {} Over the {} measured, {} of the {} mistakes that counted were caught ({} were \
+             tried; the C has {} where one could be planted).",
+            rule(&measured),
+            count(measured.len() as u64, "piece", "pieces"),
+            thousands(sum(|c| c.caught)),
+            thousands(sum(|c| c.counted)),
+            thousands(sum(|c| c.tried)),
+            count(sum(|c| c.places), "place", "places"),
+        ));
+        match sum(|c| c.ruled_out) {
+            0 => {}
+            1 => text.push_str(
+                " 1 more was missed and does not count: a person ruled that no test can see it.",
+            ),
+            n => text.push_str(&format!(
+                " {} more were missed and do not count: a person ruled that no test can see them.",
+                thousands(n)
+            )),
+        }
+        // The smallest share caught first; the sort keeps the plan's order.
+        let mut weakest: Vec<&(&String, &Caught)> = measured
+            .iter()
+            .filter(|(_, c)| c.caught < c.counted)
+            .collect();
+        weakest.sort_by(|(_, a), (_, b)| {
+            let share = |x: &Caught, y: &Caught| u64::from(x.caught) * u64::from(y.counted);
+            share(a, b).cmp(&share(b, a))
+        });
+        let weakest: Vec<String> = weakest
+            .iter()
+            .take(3)
+            .map(|(folder, c)| format!("{} ({} of {})", code(folder), c.caught, c.counted))
+            .collect();
+        text.push_str(&match weakest.as_slice() {
+            [] => " No test program missed one that counted.".to_string(),
+            [one] => format!(" Only one missed any: {one}."),
+            many => format!(" The weakest: {}.", many.join(", ")),
+        });
+    }
+    let of = |wanted: Strength| -> Vec<&String> {
+        all.iter()
+            .filter(|(_, s)| *s == wanted)
+            .map(|(folder, _)| folder)
+            .collect()
+    };
+    for (names, said) in [
+        (
+            of(Strength::NotKnown),
+            "No measure that counts today, so how strong the test program is is not known",
+        ),
+        (
+            of(Strength::ByHand),
+            "Written by a person and never measured",
+        ),
+        (
+            of(Strength::NothingToPlant),
+            "No place in the C to plant a mistake",
+        ),
+    ] {
+        if !names.is_empty() {
+            text.push_str(&format!(" {said}: {}.", folders(names)));
+        }
+    }
+    Some(text)
+}
+
+/// The uses of `unsafe`.
+fn unsafe_rust(u: &UnsafeUses) -> Option<String> {
+    let mut text = String::from(
+        "**`unsafe` Rust.** How often the word stands in the code of this folder, comments and \
+         texts not counted:\n",
+    );
+    let files = |n: usize| count(n as u64, "file", "files");
+    let mut line = |what: String, said: String| text.push_str(&format!("\n- {what}: {said}"));
+    if u.logic.files > 0 {
+        line(
+            format!("what the pieces do (`logic.rs`, {})", files(u.logic.files)),
+            match u.logic.uses {
+                0 => "none; the tool takes no answer that has it there".to_string(),
+                n => thousands(n as u64),
+            },
+        );
+    }
+    if u.joins.files > 0 {
+        line(
+            format!(
+                "what joins a piece to the others (`ffi.rs`, {})",
+                files(u.joins.files)
+            ),
+            thousands(u.joins.uses as u64),
+        );
+    }
+    if u.tool.files > 0 {
+        line(
+            format!("what the tool writes itself ({})", files(u.tool.files)),
+            thousands(u.tool.uses as u64),
+        );
+    }
+    if u.other.files > 0 {
+        line(
+            format!("other Rust files ({})", files(u.other.files)),
+            thousands(u.other.uses as u64),
+        );
+    }
+    Some(text)
+}
+
+/// The speed.
+fn speed(speed: &Speed) -> Option<String> {
+    Some(match speed {
+        Speed::NotMeasured => "**Speed.** Not measured.".to_string(),
+        Speed::Measured { workloads, command } => format!(
+            "**Speed.** Measured beside the C on {}, every piece in Rust and the program's start \
+             still in C. {}, in the project's folder, gives the figures.",
+            count(*workloads as u64, "workload", "workloads"),
+            code(command)
+        ),
+    })
+}
+
+/// Who wrote the Rust.
+fn writers(all: &[(String, Writer)]) -> Option<String> {
+    let total = all.len();
+    let mut models: Vec<(&str, bool, usize)> = Vec::new();
+    for (_, w) in all {
+        if let Writer::Model { name, handed_over } = w {
+            match models
+                .iter_mut()
+                .find(|(n, h, _)| n == name && h == handed_over)
+            {
+                Some((_, _, n)) => *n += 1,
+                None => models.push((name, *handed_over, 1)),
+            }
+        }
+    }
+    let mut text = format!(
+        "**Who wrote the Rust.** As the accepted answers are recorded, of the {} (the program's \
+         start is one):\n",
+        count(total as u64, "piece", "pieces")
+    );
+    for (name, handed_over, n) in &models {
+        text.push_str(&format!(
+            "\n- {}: {}. {}",
+            code(name),
+            thousands(*n as u64),
+            if *handed_over {
+                "Its answers were handed to the tool as files, so the name is the one given \
+                 with them: the tool did not call the model."
+            } else {
+                "The tool called it."
+            }
+        ));
+    }
+    let of = |wanted: Writer| -> Vec<&String> {
+        all.iter()
+            .filter(|(_, w)| *w == wanted)
+            .map(|(folder, _)| folder)
+            .collect()
+    };
+    for (names, said) in [
+        (of(Writer::ByHand), "written or changed by a person"),
+        (of(Writer::NotRecorded), "not recorded"),
+    ] {
+        if !names.is_empty() {
+            text.push_str(&format!(
+                "\n- {said}: {} ({})",
+                thousands(names.len() as u64),
+                folders(names)
+            ));
+        }
+    }
+    Some(text)
+}
+
+/// The environment, when a piece may read it.
+fn environment(reach: &Reach) -> Option<String> {
+    if reach.reads_environment.is_empty() {
+        return None;
+    }
+    let set: std::collections::BTreeSet<&String> = reach
+        .scenarios
+        .compared
+        .iter()
+        .flat_map(|s| s.env.keys())
+        .collect();
+    let set: Vec<String> = set.into_iter().map(|v| code(v)).collect();
+    let said = if set.is_empty() {
+        "No scenario above sets one, so no variable of the program's own was ever set in a run \
+         of the whole program"
+            .to_string()
+    } else {
+        format!(
+            "The scenarios above set {}; any other variable of the program's own was never set \
+             in a run of the whole program",
+            set.join(", ")
+        )
+    };
+    Some(format!(
+        "**The environment.** Allowed to read environment variables: {}. {said} (a run is given \
+         only `PATH` and `TMPDIR` beside).",
+        folders(&reach.reads_environment)
+    ))
+}
+
+/// The three widest facts in one line, for the end of `harness export`.
+pub fn one_line(reach: &Reach) -> String {
+    let scenarios = match reach.scenarios.compared.len() as u64 {
+        0 => "the judge's 3 samples and no scenario".to_string(),
+        n => format!(
+            "the judge's 3 samples and {}",
+            count(n, "scenario", "scenarios")
+        ),
+    };
+    let real = match &reach.real_inputs {
+        RealInputs::NotRun => "not run on many real inputs".to_string(),
+        RealInputs::OutOfDate(_) => {
+            "the check on many real inputs is older than the program".to_string()
+        }
+        RealInputs::Current(r) if r.mixed_link.is_some() => {
+            "not run on many real inputs: it did not link".to_string()
+        }
+        RealInputs::Current(r) => format!(
+            "on real inputs {} of the command, {}, {} of them ending with the same error on both \
+             sides",
+            count(r.shapes.len() as u64, "form", "forms"),
+            count(r.counts.runs, "run", "runs"),
+            thousands(r.counts.identical_both_error)
+        ),
+    };
+    format!("how far the checks reach: {scenarios}; {real}. The README says the rest")
+}
+
+/// A program's reach for the tests here and the README's.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::*;
+    use crate::features::Input;
+    use crate::inputs_check::WayCounts;
+
+    /// A scenario of the program.
+    pub(crate) fn scenario(id: &str, args: &[&str], sample: Option<Sample>) -> Scenario {
+        Scenario {
+            feature: "f".into(),
+            id: id.into(),
+            args: args.iter().map(|a| (*a).to_string()).collect(),
+            input: sample.map(Input::Sample),
+            stdout: Stdout::Pipe,
+            env: Default::default(),
+        }
+    }
+
+    /// `LEVEL=9 two --best <16 KiB of random bytes>`, its output to a file.
+    fn to_a_file() -> Scenario {
+        Scenario {
+            stdout: Stdout::File,
+            env: [("LEVEL".to_string(), "9".to_string())].into(),
+            ..scenario("best", &["--best", INPUT_ARG], Some(Sample::Rand))
+        }
+    }
+
+    /// 6 files in 2 forms, 4 of the second ending with the same error.
+    pub(crate) fn report() -> Report {
+        let mut shapes = crate::inputs_check::shapes(&["-c".into()], &[to_a_file()]).0;
+        shapes[0].counts = Some(WayCounts {
+            runs: 6,
+            identical: 6,
+            ..WayCounts::default()
+        });
+        shapes[1].counts = Some(WayCounts {
+            runs: 6,
+            identical: 6,
+            identical_both_error: 4,
+            ..WayCounts::default()
+        });
+        let mut report: Report = serde_json::from_str(
+            r#"{"schema": "ruharness-inputs-check", "schema_version": 1,
+                "ran_at": "2026-12-12T00:00:00Z",
+                "programs": {"c": "blake3:c", "mixed": "blake3:m"},
+                "pieces": [], "mixed_link": null, "run_timeout_secs": 10,
+                "shapes": [], "shapes_left_out": 0,
+                "counts": {"inputs_found": 6, "inputs_run": 6, "inputs_left_out": 0,
+                           "inputs_too_large": 0, "inputs_count_stopped": false,
+                           "runs": 12, "identical": 12, "identical_both_error": 4,
+                           "skipped": {}, "different": 0},
+                "differences": [], "named": null}"#,
+        )
+        .expect("a report");
+        report.shapes = shapes;
+        report
+    }
+
+    /// The program `two`: its start and two pieces.
+    pub(crate) fn reach() -> Reach {
+        let model = || Writer::Model {
+            name: "claude-opus-5-5".into(),
+            handed_over: true,
+        };
+        Reach {
+            flags: vec!["-c".into()],
+            scenarios: Scenarios {
+                compared: vec![
+                    scenario("text", &["-c", INPUT_ARG], Some(Sample::Text)),
+                    to_a_file(),
+                ],
+                ..Scenarios::default()
+            },
+            real_inputs: RealInputs::Current(Box::new(report())),
+            start: Start::default(),
+            functions: Functions::Recorded {
+                ran: 2,
+                watched: 3,
+                unwatched: 1,
+                incomplete: 0,
+                never_run: vec!["pieces/caller_rs".into()],
+                not_known: Vec::new(),
+            },
+            test_programs: vec![
+                (
+                    "pieces/caller_rs".into(),
+                    Strength::Measured(Caught {
+                        caught: 20,
+                        counted: 22,
+                        tried: 24,
+                        places: 1040,
+                        ruled_out: 0,
+                        permille: 600,
+                    }),
+                ),
+                ("pieces/callee_rs".into(), Strength::ByHand),
+            ],
+            unsafe_uses: UnsafeUses {
+                logic: Uses { files: 3, uses: 0 },
+                joins: Uses { files: 3, uses: 14 },
+                tool: Uses { files: 4, uses: 9 },
+                other: Uses::default(),
+            },
+            speed: Speed::NotMeasured,
+            writers: vec![
+                ("two".into(), model()),
+                ("pieces/caller_rs".into(), model()),
+                ("pieces/callee_rs".into(), Writer::ByHand),
+            ],
+            reads_environment: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::{reach, report, scenario};
+    use super::*;
+
+    /// The section of `r`, which holds `said`.
+    fn says(r: &Reach, said: &str) {
+        let text = section("two", r);
+        assert!(text.contains(said), "not in it: {said}\n---\n{text}");
+    }
+
+    #[test]
+    fn a_program_with_no_scenario_says_what_was_run_and_nothing_more() {
+        let mut r = reach();
+        r.scenarios = Scenarios::default();
+        r.real_inputs = RealInputs::NotRun;
+        r.functions = Functions::NotRecorded("no scenario is described".into());
+        says(
+            &r,
+            "**The runs of the whole program.** No scenario is described for this program. Only \
+             the judge's three samples were run, by the C program and by this one, with the same \
+             result:\n\n\
+             - `two -c sample_text.txt`, about 30 000 bytes of repeated English text\n\
+             - `two -c sample_rand.bin`, 16 KiB of pseudo-random bytes\n\
+             - `two -c sample_empty`, an empty file\n\n\
+             A way of calling the program that is not listed here was never compared with the \
+             C.\n\n\
+             **The real inputs.** The check of the whole program on many real inputs was not \
+             run.\n\n\
+             **How much of the C the scenarios run.** Not recorded: no scenario is described.\n\n",
+        );
+        assert_eq!(
+            one_line(&r),
+            "how far the checks reach: the judge's 3 samples and no scenario; not run on many \
+             real inputs. The README says the rest"
+        );
+    }
+
+    #[test]
+    fn a_scenario_that_was_not_compared_is_not_counted_as_one_that_was() {
+        let mut r = reach();
+        let odd = scenario("time", &["--now", "a b's"], None);
+        r.scenarios.not_compared = vec![(odd, "the C program gives two results".into())];
+        says(&r, "2 scenarios and the judge's three samples were run");
+        says(
+            &r,
+            "Described, and not compared with the C:\n\n\
+             - `two --now 'a b'\\''s'`: the C program gives two results\n\n\
+             A way of calling",
+        );
+        r.scenarios.compared.clear();
+        says(
+            &r,
+            "No scenario could be compared. Only the judge's three samples",
+        );
+        r.scenarios = Scenarios {
+            unreadable: Some("line 3 is wrong".into()),
+            ..Scenarios::default()
+        };
+        says(
+            &r,
+            "The file that describes the scenarios could not be read (line 3 is wrong), so none \
+             is counted. Only the judge's three samples",
+        );
+    }
+
+    #[test]
+    fn a_check_on_real_inputs_that_is_out_of_date_is_said_so_and_not_counted() {
+        let mut r = reach();
+        r.real_inputs = RealInputs::OutOfDate("2026-12-12".into());
+        says(
+            &r,
+            "**The real inputs.** The check of the whole program on many real inputs is older \
+             than the program: it was made on 2026-12-12, and the Rust changed since. Nothing of \
+             it is counted here.\n\n",
+        );
+        assert!(!section("two", &r).contains("| Form"));
+        assert_eq!(
+            one_line(&r),
+            "how far the checks reach: the judge's 3 samples and 2 scenarios; the check on many \
+             real inputs is older than the program. The README says the rest"
+        );
+    }
+
+    #[test]
+    fn an_older_report_without_the_counts_by_form_gives_the_totals_only() {
+        let mut old = report();
+        old.shapes[1].counts = None;
+        let mut r = reach();
+        r.real_inputs = RealInputs::Current(Box::new(old));
+        says(
+            &r,
+            "**The real inputs.** 12 runs: 6 files in 2 forms of the command. 4 runs ended with \
+             the same error on both sides (an exit code other than 0): such a run compares an \
+             error message, not the program's work. What the runs of each form came to is not \
+             recorded: an older version of the tool made the check.\n\n",
+        );
+        // Counts by form that do not add up to the check's are not believed.
+        let mut odd = report();
+        odd.counts.identical_both_error = 5;
+        r.real_inputs = RealInputs::Current(Box::new(odd));
+        says(
+            &r,
+            "What the runs of each form came to is not said here: the record's counts of them do \
+             not add up to these.",
+        );
+        assert!(!section("two", &r).contains("| Form"));
+    }
+
+    #[test]
+    fn runs_that_differ_were_skipped_or_left_out_are_said() {
+        let mut odd = report();
+        odd.counts.identical = 9;
+        odd.counts.identical_both_error = 0;
+        odd.counts.different = 1;
+        odd.counts.skipped.insert("c-timed-out".into(), 2);
+        odd.counts.inputs_left_out = 1200;
+        odd.counts.inputs_too_large = 1;
+        odd.shapes_left_out = 3;
+        let mut r = reach();
+        r.real_inputs = RealInputs::Current(Box::new(odd));
+        says(
+            &r,
+            "In 1 run the two programs gave different results. 2 skipped: the C program did not \
+             finish in 10 s. None ended with the same error on both sides. 1,200 files were \
+             left out by the check's limit on files. 1 file was left out as too large. 3 forms of \
+             the command were left out by its limit on forms.",
+        );
+    }
+
+    #[test]
+    fn a_map_that_is_missing_or_in_part_says_no_more_than_it_holds() {
+        let mut r = reach();
+        r.functions = Functions::NotRecorded("the program's C changed since".into());
+        says(
+            &r,
+            "**How much of the C the scenarios run.** Not recorded: the program's C changed \
+             since.\n\n",
+        );
+        r.functions = Functions::Recorded {
+            ran: 2,
+            watched: 3,
+            unwatched: 0,
+            incomplete: 1,
+            never_run: Vec::new(),
+            not_known: Vec::new(),
+        };
+        let text = section("two", &r);
+        assert!(
+            text.contains(
+                "Of 1 scenario what ran is not recorded whole, so the first number may be too \
+                 low, and which pieces no scenario runs is not recorded.\n\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("Every piece had"), "{text}");
+        r.functions = Functions::Recorded {
+            ran: 2,
+            watched: 2,
+            unwatched: 4,
+            incomplete: 0,
+            never_run: Vec::new(),
+            not_known: vec!["pieces/caller_rs".into()],
+        };
+        says(
+            &r,
+            "4 could not be watched, so whether a scenario runs them is not known.\n\nOf \
+             1 piece no function was seen to run, and some could not be watched, so whether a \
+             scenario runs one is not known: `pieces/caller_rs`.\n\n",
+        );
+        r.functions = Functions::Recorded {
+            ran: 3,
+            watched: 3,
+            unwatched: 0,
+            incomplete: 0,
+            never_run: Vec::new(),
+            not_known: Vec::new(),
+        };
+        says(
+            &r,
+            " Every piece had at least one of its functions run.\n\n",
+        );
+    }
+
+    #[test]
+    fn the_start_says_how_it_was_checked() {
+        let mut r = reach();
+        r.start.real_inputs = Some("7 runs (7 inputs, 1 way): they agree".into());
+        says(
+            &r,
+            "**The program's start.** It has no test program of its own: only runs of the whole \
+             program checked it. When it was last checked, the whole program was run on real \
+             inputs too: 7 runs (7 inputs, 1 way): they agree.\n\n",
+        );
+        r.start = Start {
+            test_program: true,
+            real_inputs: None,
+        };
+        says(
+            &r,
+            "**The program's start.** It has a test program of its own, as the other pieces \
+             have, beside the runs above.\n\n",
+        );
+    }
+
+    /// A measure of `caught` of `counted`.
+    fn measured(caught: u32, counted: u32) -> Strength {
+        Strength::Measured(Caught {
+            caught,
+            counted,
+            tried: counted + 1,
+            places: 100,
+            ruled_out: 0,
+            permille: 600,
+        })
+    }
+
+    #[test]
+    fn the_weakest_test_programs_are_named_and_so_are_those_with_no_measure() {
+        let mut r = reach();
+        r.test_programs = vec![
+            ("pieces/a".into(), measured(24, 24)),
+            ("pieces/b".into(), measured(18, 24)),
+            ("pieces/c".into(), measured(2, 3)),
+            ("pieces/d".into(), measured(23, 24)),
+            ("pieces/e".into(), measured(15, 24)),
+            ("pieces/f".into(), Strength::NotKnown),
+            ("pieces/g".into(), Strength::NothingToPlant),
+        ];
+        says(
+            &r,
+            "**The pieces' test programs.** To see whether a test program notices a mistake, the \
+             tool plants mistakes in the piece's C and counts those it catches. A test program \
+             was taken when it caught at least 60 of 100 of the mistakes that counted, or all \
+             but one where fewer than 10 counted. Over the 5 pieces measured, 82 of the 99 \
+             mistakes that counted were caught (104 were tried; the C has 500 places where one \
+             could be planted). The weakest: `pieces/e` (15 of 24), `pieces/c` (2 of 3), \
+             `pieces/b` (18 of 24). No measure that counts today, so how strong the test program \
+             is is not known: `pieces/f`. No place in the C to plant a mistake: `pieces/g`.\n\n",
+        );
+        // Another share was asked of one piece, and a person ruled some out.
+        r.test_programs = vec![
+            ("pieces/a".into(), measured(24, 24)),
+            (
+                "pieces/b".into(),
+                Strength::Measured(Caught {
+                    caught: 9,
+                    counted: 9,
+                    tried: 11,
+                    places: 12,
+                    ruled_out: 2,
+                    permille: 755,
+                }),
+            ),
+        ];
+        says(
+            &r,
+            "at least 60 of 100 (the share asked changed between pieces; the highest was 755 of \
+             1,000) of the mistakes",
+        );
+        says(
+            &r,
+            " 2 more were missed and do not count: a person ruled that no test can see them. No \
+             test program missed one that counted.\n\n",
+        );
+        r.test_programs = vec![("pieces/a".into(), Strength::NotKnown)];
+        says(
+            &r,
+            "counts those it catches. No record of that counts for any piece of this program. No \
+             measure that counts today",
+        );
+    }
+
+    #[test]
+    fn unsafe_is_counted_as_a_word_of_the_code_by_kind_of_file() {
+        let mut u = UnsafeUses::default();
+        u.add(
+            "logic.rs",
+            "// unsafe\npub fn f() -> &'static str { \"unsafe\" }\n",
+        );
+        u.add(
+            "ffi.rs",
+            "#![allow(unsafe_code)]\npub unsafe extern \"C\" fn f() { unsafe { g() } }\n",
+        );
+        u.add("sys.rs", "fn a() { unsafe { b() } } /* unsafe */\n");
+        u.add("main.rs", "mod ffi;\n");
+        u.add(
+            "lib.rs",
+            "#![deny(unsafe_code)]\n#[allow(unsafe_code)] mod ffi;\n",
+        );
+        assert_eq!((u.logic.files, u.logic.uses), (1, 0));
+        assert_eq!((u.joins.files, u.joins.uses), (1, 2));
+        assert_eq!((u.tool.files, u.tool.uses), (3, 1));
+        assert_eq!(u.other, Uses::default());
+        // A `lib.rs` with code of its own is not the tool's.
+        u.add("lib.rs", "pub fn f() { unsafe { g() } }\n");
+        assert_eq!((u.other.files, u.other.uses), (1, 1));
+        let mut r = reach();
+        r.unsafe_uses = u;
+        r.unsafe_uses.logic.uses = 2;
+        says(
+            &r,
+            "comments and texts not counted:\n\n\
+             - what the pieces do (`logic.rs`, 1 file): 2\n\
+             - what joins a piece to the others (`ffi.rs`, 1 file): 2\n\
+             - what the tool writes itself (3 files): 1\n\
+             - other Rust files (1 file): 1\n\n",
+        );
+    }
+
+    #[test]
+    fn speed_writers_and_the_environment_are_said_as_recorded() {
+        let mut r = reach();
+        r.speed = Speed::Measured {
+            workloads: 2,
+            command: "harness perf show".into(),
+        };
+        says(
+            &r,
+            "**Speed.** Measured beside the C on 2 workloads, every piece in Rust and the \
+             program's start still in C. `harness perf show`, in the project's folder, gives the \
+             figures.\n\n",
+        );
+        r.writers[1].1 = Writer::Model {
+            name: "another-model".into(),
+            handed_over: false,
+        };
+        r.writers[2].1 = Writer::NotRecorded;
+        says(
+            &r,
+            "of the 3 pieces (the program's start is one):\n\n\
+             - `claude-opus-5-5`: 1. Its answers were handed to the tool as files, so the name \
+             is the one given with them: the tool did not call the model.\n\
+             - `another-model`: 1. The tool called it.\n\
+             - not recorded: 1 (`pieces/callee_rs`)\n\n",
+        );
+        assert!(!section("two", &r).contains("**The environment.**"));
+        r.reads_environment = vec!["pieces/caller_rs".into()];
+        says(
+            &r,
+            "**The environment.** Allowed to read environment variables: `pieces/caller_rs`. The \
+             scenarios above set `LEVEL`; any other variable of the program's own was never set \
+             in a run of the whole program (a run is given only `PATH` and `TMPDIR` beside).\n\n",
+        );
+        r.scenarios.compared.pop();
+        says(
+            &r,
+            "No scenario above sets one, so no variable of the program's own was ever set in a \
+             run of the whole program (a run",
+        );
+    }
+
+    #[test]
+    fn the_one_line_gives_the_three_widest_facts() {
+        assert_eq!(
+            one_line(&reach()),
+            "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 2 \
+             forms of the command, 12 runs, 4 of them ending with the same error on both sides. \
+             The README says the rest"
+        );
+    }
+}

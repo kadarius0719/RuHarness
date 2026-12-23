@@ -111,6 +111,7 @@ mod probebuild;
 mod probecopy;
 mod program;
 pub mod projectmap;
+mod reach;
 mod repeat;
 mod rust_names;
 mod sandbox;

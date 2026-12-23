@@ -1105,14 +1105,29 @@ fn needs_in(
         .collect()
 }
 
+/// Whether the file `name` of a crate, from its `src/`, is one the harness
+/// writes itself: its modules ([`HARNESS_MODULES`]), the tables, and the
+/// program's `main.rs`.
+pub fn written_by_the_harness(name: &str) -> bool {
+    HARNESS_MODULES.contains(&name) || name == "tables.rs" || name == "main.rs"
+}
+
+/// How many times the keyword `unsafe` stands in the code of `text`: not in
+/// a comment, a text or a character, and not as part of another name
+/// (`unsafe_code`, a lint).
+pub fn unsafe_uses(text: &str) -> usize {
+    words_of(&code_only(text))
+        .iter()
+        .filter(|(word, _)| word == "unsafe")
+        .count()
+}
+
 /// Each of the piece's own files with its words. The harness's are passed
 /// over: its modules, and the program's `tables.rs` and `main.rs`, written
 /// again before every build, so what a person types there never runs.
 fn words_of_the_piece(files: Vec<(String, String)>) -> Vec<(String, Vec<(String, usize)>)> {
-    let the_harnesss =
-        |name: &str| HARNESS_MODULES.contains(&name) || name == "tables.rs" || name == "main.rs";
     (files.into_iter())
-        .filter(|(name, _)| !the_harnesss(name))
+        .filter(|(name, _)| !written_by_the_harness(name))
         .map(|(name, text)| (name, words_of(&code_only(&text))))
         .collect()
 }

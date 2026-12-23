@@ -247,7 +247,7 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
             "| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
              | ✓ | The whole program against the C program | same output on 3 samples and 2 \
              scenarios |\n\
-             |   | The whole program on many real inputs | not run since the last change |\n"
+             |   | The whole program on many real inputs | not run |\n"
         ),
         "{readme}"
     );
@@ -384,8 +384,9 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
         "{readme}"
     );
     assert!(
-        readme.contains("| ✓ | The whole program on many real inputs | ")
-            && readme.contains(" runs, all agree |\n"),
+        readme.contains(
+            "| ✓ | The whole program on many real inputs | 4 runs: 4 files in 1 form, all agree |\n"
+        ),
         "{readme}"
     );
     let marker =
@@ -451,6 +452,228 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     assert_eq!(
         ex::record_state(&target).map(|(_, s)| s),
         Some(ex::ExportState::Gone)
+    );
+}
+
+/// A try that was accepted and made the Rust `unit` has in use.
+fn accepted_try(ledger: &Ledger, unit: &harness_core::Unit, id: &str, kind: &str, model: &str) {
+    let digest = harness_core::attempts::unit_crate_digest(ledger, unit)
+        .expect("reads")
+        .expect("a crate");
+    let record: harness_core::attempts::AttemptRecord = serde_json::from_value(serde_json::json!({
+        "schema": "ruharness-attempt", "schema_version": 1, "id": id, "unit": unit.id,
+        "provider": kind, "provider_kind": kind, "model": model, "prompt_digest": "",
+        "unit_source": "", "driver": "", "toolchain": [], "outcome": "green", "turns": [],
+        "candidate_digest": digest, "promoted": true
+    }))
+    .expect("a record");
+    let dir = ledger.unit_dir(&unit.id).join("attempts").join(id);
+    std::fs::create_dir_all(&dir).expect("folder");
+    record.store(&dir).expect("stored");
+}
+
+/// A measure of the program as it stands on one workload, `held` in Rust.
+fn measured(target: &TargetContext, held: &[&str]) {
+    use harness_core::perf::{results, workloads, PERF_LAUNCHER, PERF_RECIPE};
+    let ledger = Ledger::of(target);
+    let dir = harness_core::perf::perf_dir(&ledger);
+    write(
+        &dir.join("workloads.toml"),
+        "schema_version = 1\n\n[[workload]]\nid = \"usage\"\nargs = [\"-c\"]\n",
+    );
+    let workloads::WorkloadsState::Ready(list) = workloads::load(&ledger).expect("loads") else {
+        panic!("a workload")
+    };
+    let facts = harness_core::Facts::load(&ledger.facts_path()).expect("facts");
+    let units: Vec<serde_json::Value> = held
+        .iter()
+        .map(|id| {
+            let krate = ledger.unit_dir(id).join(id.replace("u-", "") + "_rs");
+            let digest = harness_core::hash::unit_crate_file_set_hash(&target.root, &krate);
+            serde_json::json!({"id": id, "crate": digest.expect("digest")})
+        })
+        .collect();
+    let runs: Vec<serde_json::Value> = (0..5)
+        .map(|_| serde_json::json!({"cpu_us": 9, "end": "exit 2"}))
+        .collect();
+    let program: results::ProgramResults = serde_json::from_value(serde_json::json!({
+        "schema": results::RESULTS_SCHEMA, "schema_version": results::RESULTS_SCHEMA_VERSION,
+        "c_alone": [],
+        "as_it_stands": [{
+            "workload": "usage", "outcome": "measured", "short": true, "runs": 5,
+            "platform_metrics": results::PLATFORM_METRICS[0],
+            "inputs": {
+                "workload": workloads::digest(list.get("usage").expect("usage"), None),
+                "program": harness_core::features::program_digest_now(target, &facts),
+                "program_name": harness_core::features::program_name(&target.config),
+                "units": units, "left_out": [],
+                "recipe": PERF_RECIPE, "launcher": PERF_LAUNCHER,
+                "computer": {"os": "1", "build": "1", "arch": "a", "cpu": "c",
+                             "two_kinds": false, "fast_cores": 1},
+                "compilers": {"cc": "cc", "rustc": "rustc"}
+            },
+            "c": runs, "other": runs
+        }]
+    }))
+    .expect("results");
+    results::write_program(&results::program_path(&dir), &program).expect("written");
+}
+
+/// The section "How far the checks reach", first with hardly a record, then
+/// with each one there: the whole of it, as a person reads it.
+#[test]
+fn the_readme_says_how_far_the_checks_reach() {
+    let tmp = TempDir::new("export-reach");
+    let outside = TempDir::new("export-reach-out");
+    let root = tmp.path();
+    let target = accepted(root, &two::main_ffi_rs(), false);
+    let ledger = Ledger::of(&target);
+    let to = outside.path().join("out");
+    let section = |done: &Exported| -> String {
+        let readme = std::fs::read_to_string(done.dir.join("README.md")).expect("readme");
+        let from = readme.find("## How far the checks reach\n").expect("there");
+        let upto = readme.find("## Worth knowing\n").expect("there");
+        readme[from..upto].to_string()
+    };
+    let bare = written(run(&target, &to, Some("two")));
+    assert_eq!(
+        bare.reaches,
+        "how far the checks reach: the judge's 3 samples and 2 scenarios; not run on many real \
+         inputs. The README says the rest"
+    );
+    let text = section(&bare);
+    for said in [
+        "**The real inputs.** The check of the whole program on many real inputs was not run.\n",
+        "**How much of the C the scenarios run.** Not recorded: no map of it was made (`harness \
+         features map` makes one).\n",
+        "No record of that counts for any piece of this program. Written by a person and never \
+         measured: `pieces/callee_rs`, `pieces/caller_rs`.\n",
+        "**Speed.** Not measured.\n",
+        "- not recorded: 3 (`two`, `pieces/callee_rs`, `pieces/caller_rs`)\n",
+    ] {
+        assert!(text.contains(said), "not in it: {said}\n---\n{text}");
+    }
+
+    // The map, the check on real inputs, who wrote it, and the speed.
+    let facts = harness_core::Facts::load(&ledger.facts_path()).expect("facts");
+    let harness_core::features::FeatureSnapshot::Valid { features, digest } =
+        harness_core::features::FeatureSnapshot::load(&target)
+    else {
+        panic!("valid")
+    };
+    struct Silent;
+    impl harness_oracle::MapProgress for Silent {
+        fn message(&mut self, _: &str) {}
+
+        fn scenario(&mut self, _: &harness_core::features::ScenarioRecord, _: usize, _: usize) {}
+    }
+    let map = harness_oracle::map_features(&target, &facts, &features, &digest, &mut Silent)
+        .expect("maps");
+    harness_core::ledger::write_atomic(
+        &harness_core::features::map_path(&ledger),
+        &map.to_bytes().expect("bytes"),
+    )
+    .expect("written");
+    let harness_oracle::InputsCheck::Done(report) =
+        harness_oracle::inputs_check(&target, 4, &mut Quiet).expect("the check runs")
+    else {
+        panic!("it runs")
+    };
+    harness_core::ledger::write_atomic(
+        &harness_core::inputs_check::report_path(&ledger),
+        &report.to_bytes().expect("bytes"),
+    )
+    .expect("written");
+    let plan = harness_core::Plan::load(&ledger.plan_path()).expect("plan");
+    let unit = |id: &str| plan.unit(id).expect("unit");
+    accepted_try(&ledger, unit("u-callee"), "a1", "external", "model-one");
+    accepted_try(&ledger, unit("u-caller"), "a1", "human", "none");
+    accepted_try(&ledger, unit("u-main"), "a1", "anthropic", "model-two");
+    // One accepted piece was measured as C: not a measure of this program.
+    measured(&target, &["u-callee"]);
+    assert!(
+        section(&written(run(&target, &to, Some("two")))).contains("**Speed.** Not measured.\n")
+    );
+    measured(&target, &["u-caller", "u-callee"]);
+
+    let done = written(run(&target, &to, Some("two")));
+    assert_eq!(
+        done.reaches,
+        "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 1 form \
+         of the command, 4 runs, 0 of them ending with the same error on both sides. The README \
+         says the rest"
+    );
+    assert_eq!(
+        section(&done),
+        "\
+## How far the checks reach
+
+All of this is counted from the tool's own records, as they were when this file was written.
+
+**The runs of the whole program.** 2 scenarios and the judge's three samples were run by the C \
+program and by this one, with the same result:
+
+- `two -c sample_text.txt`, about 30 000 bytes of repeated English text
+- `two -c sample_rand.bin`, 16 KiB of pseudo-random bytes
+- `two -c sample_empty`, an empty file
+- `two -c sample_text.txt`
+- `two -c`
+
+A way of calling the program that is not listed here was never compared with the C.
+
+**The real inputs.** 4 runs: 4 files in 1 form of the command. None ended with the same error on \
+both sides. 5 files were left out by the check's limit on files.
+
+| Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |
+|---|---|---|---|
+| `two -c FILE` | 4 | 4 | 0 |
+
+**How much of the C the scenarios run.** Together they ran 3 of the 3 functions in the program's \
+C that the tool could watch. Functions that this build leaves out may be among them: the record \
+does not tell. Every piece had at least one of its functions run.
+
+**The program's start.** It has no test program of its own: only runs of the whole program \
+checked it. When it was last checked, the whole program was run on real inputs too: 9 runs (9 \
+inputs, 1 way): the Rust program and the C program agree on every one.
+
+**The pieces' test programs.** To see whether a test program notices a mistake, the tool plants \
+mistakes in the piece's C and counts those it catches. No record of that counts for any piece of \
+this program. Written by a person and never measured: `pieces/callee_rs`, `pieces/caller_rs`.
+
+**`unsafe` Rust.** How often the word stands in the code of this folder, comments and texts not \
+counted:
+
+- what the pieces do (`logic.rs`, 1 file): none; the tool takes no answer that has it there
+- what joins a piece to the others (`ffi.rs`, 1 file): 1
+- what the tool writes itself (1 file): 0
+- other Rust files (2 files): 1
+
+**Speed.** Measured beside the C on 1 workload, every piece in Rust and the program's start still \
+in C. `harness perf show`, in the project's folder, gives the figures.
+
+**Who wrote the Rust.** As the accepted answers are recorded, of the 3 pieces (the program's \
+start is one):
+
+- `model-two`: 1. The tool called it.
+- `model-one`: 1. Its answers were handed to the tool as files, so the name is the one given with \
+them: the tool did not call the model.
+- written or changed by a person: 1 (`pieces/caller_rs`)
+
+"
+    );
+    // A piece's Rust changed since the check on real inputs: the report is
+    // of another program, and none of it is counted.
+    let mut old = report.clone();
+    old.pieces.retain(|p| p.unit != "u-callee");
+    harness_core::ledger::write_atomic(
+        &harness_core::inputs_check::report_path(&ledger),
+        &old.to_bytes().expect("bytes"),
+    )
+    .expect("written");
+    let text = section(&written(run(&target, &to, Some("two"))));
+    assert!(
+        text.contains("is older than the program: it was made on 20") && !text.contains("| Form"),
+        "{text}"
     );
 }
 

@@ -10,6 +10,7 @@
 //! program's name and the marker, as pure functions: no filesystem, no
 //! subprocess. harness-oracle assembles, builds and checks the folder.
 
+use crate::reach::RealInputs;
 use serde::{Deserialize, Serialize};
 
 /// The marker file at the top of an exported folder.
@@ -340,45 +341,72 @@ pub struct ReadmePiece {
 pub struct ReadmeRealInputs {
     /// Every run agreed: the row gets its tick.
     pub agree: bool,
-    /// The result in a few words: `229 runs, all agree`, `3 of 229 runs
-    /// differ`.
+    /// The result in a few words: `458 runs: 229 files in 2 forms, all
+    /// agree`, `3 of 458 runs differ (229 files in 2 forms)`.
     pub result: String,
 }
 
 /// The real-inputs row of a report that is up to date
-/// ([`crate::inputs_check::Report`]).
+/// ([`crate::inputs_check::Report`]): the runs, as how many files in how many
+/// forms of the command, and "all" only when every one was compared.
 pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInputs {
+    use crate::inputs_check::thousands;
     let c = &report.counts;
-    let runs = format!(
-        "{} run{}",
-        crate::inputs_check::thousands(c.runs),
-        if c.runs == 1 { "" } else { "s" }
+    let runs = plural(c.runs, "run", "runs");
+    let of = format!(
+        "{} in {}",
+        plural(c.inputs_run as u64, "file", "files"),
+        plural(report.shapes.len() as u64, "form", "forms")
     );
+    let not_compared = match c.skipped_total() {
+        0 => String::new(),
+        n => format!("{} could not be compared", thousands(n)),
+    };
+    let remark = crate::inputs_check::one_result_remark(report)
+        .map(|remark| format!("; {remark}"))
+        .unwrap_or_default();
     let (agree, result) = if report.mixed_link.is_some() {
         (false, "the program did not link".to_string())
     } else if c.different > 0 {
+        let differ = if c.different == 1 {
+            "differs"
+        } else {
+            "differ"
+        };
+        let and = if not_compared.is_empty() {
+            String::new()
+        } else {
+            format!(", {not_compared}")
+        };
         (
             false,
-            format!(
-                "{} of {runs} {}",
-                crate::inputs_check::thousands(c.different),
-                if c.different == 1 {
-                    "differs"
-                } else {
-                    "differ"
-                }
-            ),
+            format!("{} of {runs} {differ} ({of}){and}", thousands(c.different)),
         )
     } else if c.identical == 0 && c.runs > 0 {
         (false, "no run could be compared".to_string())
+    } else if !not_compared.is_empty() {
+        (
+            true,
+            format!(
+                "{runs}: {of}, {} agree, {not_compared}{remark}",
+                thousands(c.identical)
+            ),
+        )
     } else if c.runs == 1 {
-        (true, format!("{runs}, it agrees"))
-    } else if let Some(remark) = crate::inputs_check::one_result_remark(report) {
-        (true, format!("{runs}, all agree; {remark}"))
+        (true, format!("{runs}: {of}, it agrees"))
     } else {
-        (true, format!("{runs}, all agree"))
+        (true, format!("{runs}: {of}, all agree{remark}"))
     };
     ReadmeRealInputs { agree, result }
+}
+
+/// "1 run", "5,784 runs".
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        crate::inputs_check::thousands(n),
+        if n == 1 { one } else { many }
+    )
 }
 
 /// One crate's notes as the README lists them under "Worth knowing".
@@ -421,12 +449,9 @@ pub struct ReadmeFacts {
     /// The mapped tool the project was opened as, for the command that
     /// checks those: it names no folder of this machine.
     pub tool: Option<String>,
-    /// How many of the person's scenarios the program was compared on.
-    pub scenarios: usize,
-    /// The real-inputs check when its report is up to date
-    /// ([`readme_real_inputs`]); `None` when there is none or it is out of
-    /// date.
-    pub real_inputs: Option<ReadmeRealInputs>,
+    /// How far the checks reach: the scenarios and the check on real inputs
+    /// the table counts, and the section after it ([`crate::reach`]).
+    pub reach: crate::reach::Reach,
     /// The crates whose Rust has something worth knowing, in the README's
     /// order (the start first, then the pieces); none for the others.
     pub worth_knowing: Vec<ReadmeNotes>,
@@ -478,7 +503,8 @@ pub const TICK: &str = "✓";
 
 /// The README of the export, in plain words and short: what the folder is,
 /// how to build and run it, what was checked and when (a table of three
-/// rows, a tick for each check that passed), what is worth knowing (each
+/// rows, a tick for each check that passed), how far those checks reach
+/// ([`crate::reach`]), what is worth knowing (each
 /// crate's notes, then what the translation is and is not), the pieces and
 /// their C files, and the licence.
 pub fn readme_text(facts: &ReadmeFacts) -> String {
@@ -510,12 +536,19 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         "Each piece against its C, with its own test program",
         &format!("{n} of {}", count(n, "piece", "pieces")),
     ));
-    let samples = if facts.scenarios == 0 {
+    let compared = facts.reach.scenarios.compared.len();
+    let described = compared + facts.reach.scenarios.not_compared.len();
+    let samples = if described == 0 {
         "same output on 3 samples".to_string()
-    } else {
+    } else if compared == described {
         format!(
             "same output on 3 samples and {}",
-            count(facts.scenarios, "scenario", "scenarios")
+            count(compared, "scenario", "scenarios")
+        )
+    } else {
+        format!(
+            "same output on 3 samples and {compared} of {}",
+            count(described, "scenario", "scenarios")
         )
     };
     text.push_str(&row(
@@ -524,13 +557,19 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         &samples,
     ));
     let inputs = "The whole program on many real inputs";
-    match &facts.real_inputs {
-        Some(real) => text.push_str(&row(
-            real.agree,
-            inputs,
-            &crate::text::safe_line(&real.result).replace('|', "/"),
-        )),
-        None => text.push_str(&row(false, inputs, "not run since the last change")),
+    match &facts.reach.real_inputs {
+        RealInputs::Current(report) => {
+            let real = readme_real_inputs(report);
+            text.push_str(&row(
+                real.agree,
+                inputs,
+                &crate::text::safe_line(&real.result).replace('|', "/"),
+            ));
+        }
+        RealInputs::OutOfDate(_) => {
+            text.push_str(&row(false, inputs, "not run since the last change"));
+        }
+        RealInputs::NotRun => text.push_str(&row(false, inputs, "not run")),
     }
     // Of all the pieces, the start too, as the command counts them.
     let of = |some: usize| {
@@ -561,7 +600,9 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
             of(facts.linked)
         ));
     }
-    text.push_str("\n## Worth knowing\n\n");
+    text.push('\n');
+    text.push_str(&crate::reach::section(name, &facts.reach));
+    text.push_str("## Worth knowing\n\n");
     // One entry a piece, in the README's order, all that is said of it under
     // its folder; then, once, the sentence the notes on its Rust end with.
     let mut said: Vec<(&str, Vec<String>)> = Vec::new();
@@ -1142,11 +1183,7 @@ mod tests {
             checked_elsewhere: 0,
             linked: 0,
             tool: None,
-            scenarios: 2,
-            real_inputs: Some(ReadmeRealInputs {
-                agree: true,
-                result: "12 runs, all agree".into(),
-            }),
+            reach: crate::reach::fixture::reach(),
             worth_knowing: vec![ReadmeNotes {
                 folder: "pieces/callee_rs".into(),
                 notes: crate::worth_knowing::notes(&[(
@@ -1184,7 +1221,49 @@ On 2026-12-13 UTC.\n\
 |---|---|---|\n\
 | ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
 | ✓ | The whole program against the C program | same output on 3 samples and 2 scenarios |\n\
-| ✓ | The whole program on many real inputs | 12 runs, all agree |\n\
+| ✓ | The whole program on many real inputs | 12 runs: 6 files in 2 forms, all agree |\n\
+\n\
+## How far the checks reach\n\
+\n\
+All of this is counted from the tool's own records, as they were when this file was written.\n\
+\n\
+**The runs of the whole program.** 2 scenarios and the judge's three samples were run by the C program and by this one, with the same result:\n\
+\n\
+- `two -c sample_text.txt`, about 30 000 bytes of repeated English text\n\
+- `two -c sample_rand.bin`, 16 KiB of pseudo-random bytes\n\
+- `two -c sample_empty`, an empty file\n\
+- `two -c sample_text.txt`\n\
+- `LEVEL=9 two --best sample_rand.bin` (output to a file)\n\
+\n\
+A way of calling the program that is not listed here was never compared with the C.\n\
+\n\
+**The real inputs.** 12 runs: 6 files in 2 forms of the command. 4 runs ended with the same error on both sides (an exit code other than 0): such a run compares an error message, not the program's work.\n\
+\n\
+| Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |\n\
+|---|---|---|---|\n\
+| `two -c FILE` | 6 | 6 | 0 |\n\
+| `LEVEL=9 two --best FILE` (output to a file) | 6 | 6 | 4 |\n\
+\n\
+**How much of the C the scenarios run.** Together they ran 2 of the 3 functions in the program's C that the tool could watch. Functions that this build leaves out may be among them: the record does not tell. 1 could not be watched, so whether a scenario runs it is not known.\n\
+\n\
+1 piece has no function that any scenario runs. As far as the records tell, only its own test program checked it (whether a run on a real input reaches one is not recorded): `pieces/caller_rs`.\n\
+\n\
+**The program's start.** It has no test program of its own: only runs of the whole program checked it.\n\
+\n\
+**The pieces' test programs.** To see whether a test program notices a mistake, the tool plants mistakes in the piece's C and counts those it catches. A test program was taken when it caught at least 60 of 100 of the mistakes that counted, or all but one where fewer than 10 counted. Over the 1 piece measured, 20 of the 22 mistakes that counted were caught (24 were tried; the C has 1,040 places where one could be planted). Only one missed any: `pieces/caller_rs` (20 of 22). Written by a person and never measured: `pieces/callee_rs`.\n\
+\n\
+**`unsafe` Rust.** How often the word stands in the code of this folder, comments and texts not counted:\n\
+\n\
+- what the pieces do (`logic.rs`, 3 files): none; the tool takes no answer that has it there\n\
+- what joins a piece to the others (`ffi.rs`, 3 files): 14\n\
+- what the tool writes itself (4 files): 9\n\
+\n\
+**Speed.** Not measured.\n\
+\n\
+**Who wrote the Rust.** As the accepted answers are recorded, of the 3 pieces (the program's start is one):\n\
+\n\
+- `claude-opus-5-5`: 2. Its answers were handed to the tool as files, so the name is the one given with them: the tool did not call the model.\n\
+- written or changed by a person: 1 (`pieces/callee_rs`)\n\
 \n\
 ## Worth knowing\n\
 \n\
@@ -1214,10 +1293,10 @@ This is a translation of the original program, and its licence terms apply. The 
         // command names the tool; one behind a link is not sent to it.
         f.checked_elsewhere = 3;
         f.tool = Some("t-cli".into());
-        let said = "12 runs, all agree |\n\nOf the 3 pieces, the program's start counted, 3 were \
+        let said = "12 runs: 6 files in 2 forms, all agree |\n\nOf the 3 pieces, the program's start counted, 3 were \
                     last checked elsewhere, not in the project's folder on the computer this was \
                     written on: `harness verify --made-elsewhere --tool t-cli`, in that folder, \
-                    checks them there.\n\n## Worth";
+                    checks them there.\n\n## How far";
         assert!(readme_text(&f).contains(said), "{}", readme_text(&f));
         (f.checked_elsewhere, f.linked) = (0, 1);
         let text = readme_text(&f);
@@ -1342,8 +1421,8 @@ This is a translation of the original program, and its licence terms apply. The 
     #[test]
     fn the_readme_without_notes_scenarios_real_inputs_or_licence() {
         let mut f = facts();
-        f.scenarios = 0;
-        f.real_inputs = None;
+        f.reach.scenarios.compared.clear();
+        f.reach.real_inputs = RealInputs::OutOfDate("2026-12-12".into());
         f.worth_knowing.clear();
         // A test program whose own check does not count is said there too.
         f.test_programs = vec![ReadmeTestProgram {
@@ -1449,22 +1528,36 @@ This is a translation of the original program, and its licence terms apply. The 
             "No licence file was found in the root of `two-project`; the original program's \
              terms still apply.\n"
         ));
+        f.reach.real_inputs = RealInputs::NotRun;
+        assert!(
+            readme_text(&f).contains("|   | The whole program on many real inputs | not run |\n")
+        );
         f.licence_files = vec!["COPYING".into(), "NOTICE".into()];
-        f.scenarios = 1;
+        let scenario = || crate::reach::fixture::scenario("one", &["-c"], None);
+        f.reach.scenarios.compared = vec![scenario()];
         let text = readme_text(&f);
         assert!(
             text.contains("| same output on 3 samples and 1 scenario |\n"),
             "{text}"
         );
         assert!(text.contains("The licence files are copied from `two-project` beside this README: `COPYING`, `NOTICE`.\n"));
-        // A real-inputs check that found differences gets no tick.
-        f.real_inputs = Some(ReadmeRealInputs {
-            agree: false,
-            result: "3 of 12 runs differ".into(),
-        });
+        // One described and not compared is not counted as compared.
+        f.reach.scenarios.not_compared = vec![(scenario(), "its input is gone".into())];
         let text = readme_text(&f);
         assert!(
-            text.contains("|   | The whole program on many real inputs | 3 of 12 runs differ |\n"),
+            text.contains("| same output on 3 samples and 1 of 2 scenarios |\n"),
+            "{text}"
+        );
+        // A real-inputs check that found differences gets no tick.
+        let mut differ = crate::reach::fixture::report();
+        (differ.counts.identical, differ.counts.different) = (9, 3);
+        f.reach.real_inputs = RealInputs::Current(Box::new(differ));
+        let text = readme_text(&f);
+        assert!(
+            text.contains(
+                "|   | The whole program on many real inputs | 3 of 12 runs differ (6 files in 2 \
+                 forms) |\n"
+            ),
             "{text}"
         );
     }
@@ -1488,24 +1581,72 @@ This is a translation of the original program, and its licence terms apply. The 
             let x = readme_real_inputs(r);
             (x.agree, x.result)
         };
-        assert_eq!(row(&report), (true, "229 runs, all agree".to_string()));
-        // Every input gave the same output: said in the row.
         report.shapes = crate::inputs_check::shapes(&[], &[]).0;
+        let agrees = |words: &str| (true, words.to_string());
+        assert_eq!(
+            row(&report),
+            agrees("229 runs: 229 files in 1 form, all agree")
+        );
+        // Several forms, thousands of runs.
+        let mut many = report.clone();
+        many.shapes = vec![report.shapes[0].clone(); 8];
+        many.counts.inputs_run = 723;
+        (many.counts.runs, many.counts.identical) = (5784, 5784);
+        assert_eq!(
+            row(&many),
+            agrees("5,784 runs: 723 files in 8 forms, all agree")
+        );
+        // Some were not compared: never "all".
+        many.counts.identical = 5780;
+        many.counts.skipped.insert("c-timed-out".into(), 4);
+        assert_eq!(
+            row(&many),
+            agrees("5,784 runs: 723 files in 8 forms, 5,780 agree, 4 could not be compared")
+        );
+        many.counts.identical = 5778;
+        many.counts.different = 2;
+        assert_eq!(
+            row(&many),
+            (
+                false,
+                "2 of 5,784 runs differ (723 files in 8 forms), 4 could not be compared"
+                    .to_string()
+            )
+        );
+        // One run alone.
+        let mut one = report.clone();
+        (one.counts.runs, one.counts.identical) = (1, 1);
+        one.counts.inputs_run = 1;
+        assert_eq!(row(&one), agrees("1 run: 1 file in 1 form, it agrees"));
+        // Every input gave the same output: said in the row.
         report.shapes[0].one_result = Some(true);
         assert_eq!(
             row(&report),
             (
                 true,
-                "229 runs, all agree; every input gave the same output: this program does not \
-                 seem to read its input, so these runs show one behaviour, not 229"
+                "229 runs: 229 files in 1 form, all agree; every input gave the same output: \
+                 this program does not seem to read its input, so these runs show one \
+                 behaviour, not 229"
                     .to_string()
             )
         );
         report.shapes[0].one_result = None;
         report.counts.different = 3;
-        assert_eq!(row(&report), (false, "3 of 229 runs differ".to_string()));
+        assert_eq!(
+            row(&report),
+            (
+                false,
+                "3 of 229 runs differ (229 files in 1 form)".to_string()
+            )
+        );
         report.counts.different = 1;
-        assert_eq!(row(&report), (false, "1 of 229 runs differs".to_string()));
+        assert_eq!(
+            row(&report),
+            (
+                false,
+                "1 of 229 runs differs (229 files in 1 form)".to_string()
+            )
+        );
         report.counts.different = 0;
         report.counts.identical = 0;
         assert_eq!(

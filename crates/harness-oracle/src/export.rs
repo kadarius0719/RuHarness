@@ -39,7 +39,6 @@ use harness_core::export::{
     RecordCrate,
 };
 use harness_core::features::FeatureSnapshot;
-use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
 use harness_core::program::{self as core_program, Piece};
 use harness_core::verdict::Check;
@@ -117,6 +116,9 @@ pub struct Exported {
     /// How many of the program's crates have notes of their writers, which
     /// the README quotes ([`harness_core::writer_notes`]).
     pub writers_said: usize,
+    /// How far the checks reach, in the one line the command ends with
+    /// ([`harness_core::reach::one_line`]).
+    pub reaches: String,
     /// The sample checks it passed.
     pub checks: Vec<Check>,
     /// The pieces whose newest check ended with no verdict
@@ -473,6 +475,7 @@ fn export_inner(
         checks,
         worth_knowing: assembled.worth_knowing,
         writers_said: assembled.writers_said,
+        reaches: assembled.reaches,
         attention: (not_judged.into_iter().map(|n| (n.unit, n.words)))
             .chain(test_programs.into_iter().map(|t| (t.unit, t.words)))
             .collect(),
@@ -781,6 +784,8 @@ struct Assembled {
     worth_knowing: usize,
     /// How many crates have notes of their writers.
     writers_said: usize,
+    /// [`Exported::reaches`].
+    reaches: String,
 }
 
 /// Read a crate's source file, never through a link.
@@ -986,15 +991,28 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
     for (file, bytes) in a.licences {
         files.push((file.clone(), bytes.clone()));
     }
-    let scenarios = match FeatureSnapshot::load(a.target) {
-        FeatureSnapshot::Valid { features, .. } => features.scenarios.len(),
-        _ => 0,
-    };
-    let report = ic::load(&Ledger::of(a.target));
-    let real_inputs = match ic::state(report.as_ref(), &ic::pieces_now(a.target)) {
-        ic::State::Fresh => report.as_ref().map(ex::readme_real_inputs),
-        _ => None,
-    };
+    let mut pieces = Vec::new();
+    for (piece, readme) in a.pieces.iter().zip(&readme_pieces) {
+        pieces.push((a.plan.unit(&piece.unit)?, readme.folder.clone()));
+    }
+    let reach = crate::reach::gather(&crate::reach::From {
+        target: a.target,
+        ledger: a.ledger,
+        plan: a.plan,
+        facts: a.facts,
+        main: (a.main, a.name),
+        pieces,
+        unmeasured: (a.test_programs.iter())
+            .filter(|t| !t.in_part)
+            .map(|t| t.unit.as_str())
+            .collect(),
+        rust: files
+            .iter()
+            .filter(|(path, _)| path.ends_with(".rs"))
+            .filter_map(|(path, bytes)| Some((path.split_once("/src/")?.1, bytes.as_slice())))
+            .collect(),
+    })?;
+    let reaches = harness_core::reach::one_line(&reach);
     let noted = worth_knowing.len();
     writers_said.retain(|(_, notes)| !notes.is_empty());
     let quoted = writers_said.len();
@@ -1019,8 +1037,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             .count(),
         tool: a.target.tool.clone(),
         pieces: readme_pieces,
-        scenarios,
-        real_inputs,
+        reach,
         worth_knowing,
         writers_said,
         test_programs,
@@ -1038,6 +1055,7 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         record_pieces,
         worth_knowing: noted,
         writers_said: quoted,
+        reaches,
     }))
 }
 
