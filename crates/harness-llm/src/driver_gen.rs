@@ -39,6 +39,7 @@ use harness_core::config::TargetContext;
 use harness_core::driver::DriverValidation;
 use harness_core::error::Error;
 use harness_core::facts::Facts;
+use harness_core::file_names::says_the_folder;
 use harness_core::grants::DriverGrant;
 use harness_core::hash;
 use harness_core::ledger::Ledger;
@@ -1193,7 +1194,7 @@ fn classify(validation: &DriverValidation) -> &'static str {
     match first.name.as_str() {
         "driver-build" => "build",
         // Its words quote what the program printed, whatever that says.
-        _ if says_checked_differs(&first.detail) => "oracle",
+        _ if says_checked_differs(&first.detail) || says_the_folder(&first.detail) => "oracle",
         _ if before_printed_lines(&first.detail).contains("timed out") => "crash-timeout",
         "driver-shape" | "symbols-called" => "check",
         _ => "oracle",
@@ -1204,6 +1205,11 @@ fn classify(validation: &DriverValidation) -> &'static str {
 fn explanation(class: &str, validation: &DriverValidation) -> &'static str {
     if first_failed(validation).is_some_and(|c| says_checked_differs(&c.detail)) {
         return crate::trajectory::CHECKED_DIFFERS_EXPLANATION;
+    }
+    if first_failed(validation).is_some_and(|c| says_the_folder(&c.detail)) {
+        return "the driver built and ran the same on every run, but it makes the unit print the \
+                project's folder on this computer, which is another on every other: no Rust could \
+                pass such a test. Remove the calls that print it, and keep the rest";
     }
     match (class, first_failed(validation).map(|c| c.name.as_str())) {
         ("build", _) => {

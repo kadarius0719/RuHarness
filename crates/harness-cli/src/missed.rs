@@ -428,8 +428,9 @@ fn listed(
 }
 
 /// What a check that did not pass says of its planted bugs: the check's own
-/// line, then every missed bug as `--missed` lists it, without its C. For a
-/// measure just made in the project at `root`.
+/// line, then every missed bug as `--missed` lists it, without its C; or that
+/// the C printed the project's folder. For a measure just made in the project
+/// at `root`.
 pub(crate) fn refusal_lines(
     root: &Path,
     unit: &Unit,
@@ -437,6 +438,9 @@ pub(crate) fn refusal_lines(
     rulings: &[Ruling],
 ) -> Vec<String> {
     let mut lines: Vec<String> = planted_head(measure).into_iter().collect();
+    let folder = (measure.checks.iter())
+        .find(|c| !c.passed && harness_core::file_names::says_the_folder(&c.detail));
+    lines.extend(folder.map(|c| format!("gen-driver: {}", safe_line(&c.detail))));
     if measure.mutation.as_ref().is_some_and(|m| m.changes_kept()) {
         let list = listed(Some(root), unit, measure, rulings);
         if !list.is_empty() {

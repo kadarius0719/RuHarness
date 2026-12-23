@@ -611,6 +611,36 @@ fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
     assert!(!deaf.contains("stands for \\\"src/a/a.c"), "{deaf}");
     let here = root.canonicalize().unwrap();
     assert!(!deaf.contains(here.to_str().unwrap()), "{deaf}");
+    // An answer that prints it all the same passes against the C itself, and
+    // no Rust could match it: it is refused, and the next question says why.
+    let traces = root.join("migration/tools/t-a/units/u-a/driver-traces");
+    let request = (std::fs::read_dir(&traces)
+        .unwrap()
+        .map(|e| e.unwrap().path()))
+    .find(|p| {
+        let text = std::fs::read_to_string(p).unwrap();
+        p.to_str().unwrap().ends_with(".request.json") && text.contains("\"deaf-to-the-flag\"")
+    })
+    .unwrap();
+    let driver = "driver.c\n```c\n#include <stdio.h>\nint a_twice(int x);\n\
+                  int main(void) {\n  for (int i = 0; i < 12; i++) printf(\"%d\\n\", a_twice(i));\n  \
+                  return 0;\n}\n```\nRUHARNESS_END_OF_OUTPUT\n";
+    let reply = serde_json::json!({
+        "text": driver, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
+    });
+    let to = request.to_str().unwrap().replace(".request.", ".response.");
+    std::fs::write(to, reply.to_string()).unwrap();
+    let said = run(&deaf_path, "deaf-to-the-flag");
+    assert!(said.contains("awaiting response"), "{said}");
+    let next = (std::fs::read_dir(&traces)
+        .unwrap()
+        .map(|e| e.unwrap().path()))
+    .map(|p| std::fs::read_to_string(p).unwrap())
+    .find(|t| t.contains("the C printed the project's folder on this computer, on stderr"));
+    let next = next.expect("the next question says why");
+    assert!(next.contains("no Rust could pass such a test"), "{next}");
+    assert!(!next.contains(here.to_str().unwrap()), "{next}");
+
     // One that fails with and without the flag has said nothing of it.
     let (_bin, broken) = stand_in(
         "broken-cc-bin",

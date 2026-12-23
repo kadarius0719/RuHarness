@@ -1479,6 +1479,22 @@ impl Ctx<'_> {
             check => check,
         });
 
+        // The same on every run here, but on no other computer: the C against
+        // itself would pass every check, and no Rust ever.
+        if let Some(words) =
+            crate::file_names::folder_printed([&self.base.root, &self.target.root], &pinned.out)
+        {
+            gate!(fail(
+                "determinism",
+                format!(
+                    "{words}. Leave out of the test program what makes the C print it (a message \
+                     that holds __FILE__, most often). Where the C can do nothing without \
+                     printing it, there is nothing here that a Rust can match, and the piece \
+                     stays in C"
+                )
+            ));
+        }
+
         // 5. opt-levels: -O0 must print exactly what -O2 printed (both
         // streams), and leave the same files, times aside.
         let o0 = self.dv.join("drv_o0");

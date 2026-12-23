@@ -17,7 +17,8 @@
 //!   counted as failed, a repair of the Rust asked for) is recognised;
 //! - changing the setting puts results out of date by name, and `harness
 //!   verify --behind` takes them. `full_file_paths`, a setting of the same
-//!   kind, does the same.
+//!   kind, does the same;
+//! - a test program that makes the C print the project's folder is refused.
 
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
@@ -2091,4 +2092,77 @@ fn full_file_paths_puts_checks_out_of_date_and_a_recheck_settles_it() {
     let r = harness(root, &["state", "status", "--target", "."]);
     assert_ne!(r.code, 0, "{}", r.said);
     has(&r.said, &["[oracle] full_file_paths must be true or false"]);
+}
+
+const SAY_C: &str = "#include <stdio.h>\n#include \"say.h\"\n\
+int say(int v) {\n  if (v > 9) fprintf(stderr, \"%s: %d\\n\", __FILE__, v);\n  return 2 * v;\n}\n";
+
+/// A test program that asks `say` for numbers up to `last`.
+fn asks_say(last: u32) -> String {
+    format!(
+        "#include <stdio.h>\n#include \"say.h\"\nint main(void) {{\n  \
+         for (int i = 0; i <= {last}; i++) printf(\"%d\\n\", say(i));\n  return 0;\n}}\n"
+    )
+}
+
+/// What the refusal of a test program that makes the C print the project's
+/// folder says, and never the folder itself.
+#[track_caller]
+fn has_the_folders_words(root: &Path, said: &str) {
+    has(
+        said,
+        &[
+            "the C printed the project's folder on this computer, on stderr at line 1: \"",
+            "/src/say.c: 10\"",
+            "no Rust can match it",
+            "Leave out of the test program what makes the C print it",
+            "the piece stays in C",
+        ],
+    );
+    let here = root.canonicalize().unwrap().join("src/say.c");
+    assert!(!said.contains(here.to_str().unwrap()), "{said}");
+}
+
+/// C that prints its full path passes every check against itself, and no Rust
+/// can match it: the test program is refused, a repair is told why, and an
+/// old one is found out when it is measured again.
+#[test]
+fn a_test_program_that_prints_the_projects_folder_is_refused() {
+    let more = [("src/say.h", "int say(int v);\n"), ("src/say.c", SAY_C)];
+    let (tmp, _) = project_with("cli-folder-printed", &more);
+    let root = tmp.path();
+    // From the project's folder it is a name any Rust can print.
+    let r = give_test_program(root, "u-say", &asks_say(12));
+    assert_eq!(r.code, 0, "{}", r.said);
+    set(root, "full_file_paths = true\n");
+    let r = harness(
+        root,
+        &["gen-driver", "u-say", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 10, "{}", r.said);
+    has_the_folders_words(root, &r.said);
+    // The repair of it is told, and what it takes out passes.
+    let traces = unit_dir(root, "u-say").join("driver-traces");
+    let mut r = ask(root, &["gen-driver", "u-say"]);
+    if unanswered(&traces).is_empty() {
+        r = ask(root, &["gen-driver", "u-say", "--promote"]);
+    }
+    has(&r.said, &["awaiting response"]);
+    let (asked, _) = question(&traces);
+    answer(&asked, &[("driver.c", "c", &asks_say(11))]);
+    let r = ask(root, &["gen-driver", "u-say", "--promote"]);
+    has(&r.said, &["awaiting response"]);
+    let (asked, json) = question(&traces);
+    let user = json["user"].as_str().unwrap();
+    has(
+        user,
+        &[
+            "print the project's folder on this computer",
+            "no Rust could pass such a test",
+        ],
+    );
+    has_the_folders_words(root, user);
+    answer(&asked, &[("driver.c", "c", &asks_say(9))]);
+    let r = ask(root, &["gen-driver", "u-say", "--promote"]);
+    assert_eq!(r.code, 0, "{}", r.said);
 }

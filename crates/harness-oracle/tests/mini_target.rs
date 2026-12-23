@@ -233,6 +233,30 @@ fn c_that_needs_its_full_path_is_told_of_the_setting_and_judged_with_it() {
     assert!(said.contains("nowhere.h"), "{said}");
     assert!(!said.contains("full_file_paths"), "{said}");
 
+    // Where the whole program prints its folder, a red sample says that no
+    // Rust can match it; the folder itself is not shown.
+    let tmp = TempDir::new("mini-prints-its-folder");
+    let (target, unit) = mini_target(tmp.path(), "full_file_paths = true", GOOD_LIB);
+    write(
+        &tmp.path().join("src/mini/unit.c"),
+        "#include <stdio.h>\n#include \"unit.h\"\nint unit_add(int a, int b) {\n\
+         \x20 fprintf(stderr, \"%s\\n\", __FILE__);\n\
+         \x20 return (int)((unsigned)a + (unsigned)b);\n}\n",
+    );
+    let verdict = CAbiDifferential
+        .verify(&target, &unit)
+        .expect("oracle runs");
+    let samples: Vec<_> = (verdict.checks.iter())
+        .filter(|c| c.name.starts_with("whole-program:") && !c.passed)
+        .collect();
+    assert!(!samples.is_empty(), "{}", describe(&verdict));
+    for sample in samples {
+        let words = "the C printed the project's folder on this computer, on stderr at line 1: \
+                     \"<target>/src/mini/unit.c\"";
+        assert!(sample.detail.contains(words), "{}", sample.detail);
+        assert!(!sample.detail.contains(tmp.path().to_str().unwrap()));
+    }
+
     let bad = "#include \"nowhere.h\"\nint main(void) { return 0; }\n";
     let (green, said, _) = judged("mini-pasted-driver", "", Some(bad));
     assert!(!green && said.contains("nowhere.h"), "{said}");

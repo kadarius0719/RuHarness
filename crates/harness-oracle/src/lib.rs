@@ -2178,7 +2178,14 @@ pub(crate) fn sample_checks(
         }
         match (c_run, run_twice_at_most(mixed)?) {
             (Ok(gz_c), Ok(gz_mixed)) => {
-                checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
+                let mut check = run_diff_check(&check_name, &gz_c, &gz_mixed);
+                let root = confined.target_root;
+                if let Some(words) =
+                    file_names::folder_printed([root, root], &gz_c).filter(|_| !check.passed)
+                {
+                    check.detail += &format!("; {words}");
+                }
+                checks.push(check);
             }
             (Ok(_), Err(e)) if repeat::a_cut_off(&e) => {
                 checks.push(Check::rust_cut_off(&check_name, &e.to_string()));

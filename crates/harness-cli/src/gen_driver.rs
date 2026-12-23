@@ -890,8 +890,11 @@ pub(crate) fn measure_in_place(piece: &Piece, unit: &harness_core::Unit) -> Resu
     // record it had was one lucky run's, so this one takes its place. One
     // that prints something else with the memory checker on can judge no
     // Rust either; the record of a piece already in Rust stays, since that
-    // Rust was held to the C in the plain build.
-    let counts = varies.is_some() || (differs.is_some() && !in_rust);
+    // Rust was held to the C in the plain build. The same of one that makes
+    // the C print the project's folder, which no Rust can match.
+    let folder = (v.checks.iter())
+        .any(|c| !c.passed && harness_core::file_names::says_the_folder(&c.detail));
+    let counts = varies.is_some() || ((differs.is_some() || folder) && !in_rust);
     keep(ledger, unit_id, &v, counts, seen_again)?;
     out(format!("gen-driver: {}", stopped_words(&v)));
     for line in crate::missed::refusal_lines(

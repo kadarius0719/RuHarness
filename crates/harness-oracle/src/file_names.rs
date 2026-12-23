@@ -26,10 +26,12 @@
 //! on its full path in a way not foreseen here: a failed compile of such a
 //! project names the setting ([`FileArgs::way_on`]).
 
-use crate::exec::{ChildEnd, Runner};
+use crate::exec::{ChildEnd, RunOutput, Runner};
 use crate::{path_str, Base, ConfigFlag, FileArgs, Layout};
 use harness_core::error::Error;
+use harness_core::file_names::FOLDER_LEAD_IN;
 use harness_core::sources::{by_macro, include_names, names_a_file_in, names_in};
+use harness_core::text::{escape_bytes, line_window};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -231,6 +233,42 @@ enum NamesItself {
     Nowhere,
 }
 
+/// What a check says when the C printed the project's folder, spelled as one
+/// of `roots`: where, and that no Rust can match it. `None` when it did not.
+pub(crate) fn folder_printed(roots: [&Path; 2], out: &RunOutput) -> Option<String> {
+    let is_name = |b: &u8| b.is_ascii_alphanumeric() || !b.is_ascii() || b"._-".contains(b);
+    // `/work` in `/data/work` is another folder; a longer root is itself
+    // wherever it stands, also right behind a word (`-I/home/me/tool`).
+    let of_its_own = |before: &[u8], root: &[u8], after: &[u8]| {
+        let short = root.iter().filter(|b| **b == b'/').count() == 1;
+        let more = after.iter().take_while(|b| is_name(b)).count();
+        let more = after[..more].iter().any(|b| !b".-".contains(b));
+        let within = short && before.last().is_some_and(is_name);
+        !(more || within)
+    };
+    for (stream, bytes) in [("stdout", &out.stdout), ("stderr", &out.stderr)] {
+        for (n, line) in bytes.split(|&b| b == b'\n').enumerate() {
+            for root in roots.iter().filter_map(|r| r.to_str()) {
+                let root = root.trim_end_matches('/').as_bytes();
+                let at = (line.windows(root.len().max(1)).enumerate()).find(|(at, w)| {
+                    let after = at + root.len();
+                    root.len() > 1 && w == &root && of_its_own(&line[..*at], root, &line[after..])
+                });
+                if let Some((at, _)) = at {
+                    let shown = [&line[..at], b"<target>", &line[at + root.len()..]].concat();
+                    let shown = line_window(&shown, at, escape_bytes);
+                    return Some(format!(
+                        "{FOLDER_LEAD_IN}, on {stream} at line {}: \"{shown}\" (<target> is the \
+                         folder). It is another on every computer, so no Rust can match it",
+                        n + 1
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Whether the compiler `runner` finds takes the flag, asked once for each
 /// `PATH`: a process meets one compiler a `PATH`. Only a compiler that ends by
 /// itself with an error, and takes the same line without the flag, says that
@@ -296,4 +334,41 @@ fn does_not_work(words: &str) -> Error {
     Error::Invariant(format!(
         "the C compiler does not work here, asked to preprocess an empty file: {words}"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_projects_folder_is_found_in_what_the_c_printed() {
+        let said = |stdout: &str, stderr: &str| {
+            let out = RunOutput {
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            };
+            folder_printed([Path::new("/private/p"), Path::new("/p/")], &out)
+        };
+        let words = said("one\n", "a\nat /private/p/src/x.c:9\n").expect("found");
+        assert!(harness_core::file_names::says_the_folder(&words), "{words}");
+        assert!(
+            words.contains("on stderr at line 2: \"at <target>/src/x.c:9\""),
+            "{words}"
+        );
+        assert!(!words.contains("/private/p"), "{words}");
+        assert!(said("in /p\n", "").is_some());
+        for its_own in ["-I/private/p/inc", "in /private/p.", "in /p: no"] {
+            assert!(said("", its_own).is_some(), "{its_own}");
+        }
+        // Another folder, and no folder.
+        for other in ["/private/pq/x", "/private/p.old", "a/p/x", "src/x.c", ""] {
+            assert_eq!(said(other, ""), None, "{other}");
+        }
+        let root = [Path::new("/"), Path::new("/")];
+        let out = RunOutput {
+            stdout: b"a / b".to_vec(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(folder_printed(root, &out), None);
+    }
 }

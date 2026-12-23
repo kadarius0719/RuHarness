@@ -64,6 +64,16 @@ pub fn kept_on_the_line(said: String, words: &str) -> String {
     kept(said, words).replace('\n', ". ")
 }
 
+/// How the check of a test program begins when the C printed the project's
+/// folder ([`says_the_folder`]).
+pub const FOLDER_LEAD_IN: &str = "the C printed the project's folder on this computer";
+
+/// Whether a check's `detail` says that the C printed the project's folder:
+/// no Rust can match that, so the test program is not to make it.
+pub fn says_the_folder(detail: &str) -> bool {
+    detail.starts_with(FOLDER_LEAD_IN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
