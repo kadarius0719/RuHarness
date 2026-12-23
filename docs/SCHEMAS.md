@@ -258,10 +258,11 @@ replaces = ["src/zopfli/katajainen.c"]
   `project accept <id>` make it anew. For a unit whose C other pieces hold: what is left to do is
   done there, its work stays in its folder, and it comes back by itself if its files are one piece
   again.
-  Every command that can make a unit `verified`, ask a model about it or give it a yes is refused on
-  such a unit with that and the way back (`program::no_piece_refusal`, exit 1): `verify`, `migrate`,
-  `gen-driver` (`--measure-again` too), `promote`, `override`, and `allow` (`--take-back` is not); so is every act of the
-  cockpit and of its chat on it, but setting a waiting try aside.
+  Every command that can make a unit `verified`, ask a model about it or give it a yes is refused
+  on such a unit with that and the way back (`program::no_piece_refusal`, exit 1): `verify`,
+  `migrate`, `gen-driver` (`--measure-again` too), `promote`, `override`, and `allow`
+  (`--take-back` is not); so is every act of the cockpit and of its chat on it, but setting a
+  waiting try aside.
 - **What finishes the program asks on a current scan (2026-12-22).** Which units are pieces is read
   from the facts, so C that came back since the scan would be left out and nobody told. `verify`,
   `migrate`, `promote` and `override` of the piece holding `main`, `export`, and `inputs check` and
