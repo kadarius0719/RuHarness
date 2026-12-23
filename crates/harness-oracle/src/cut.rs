@@ -33,6 +33,7 @@
 use crate::confine::{Confinement, ScenarioEnd, ScenarioRun};
 use crate::exec::{ChildEnd, Runner};
 use crate::features::{c_side_problem, place, scenario_check};
+use crate::file_names::FileNames;
 use crate::inputs_check::{ended_as, fresh_dir_for, run_until, Outcome, Runs};
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::{objsyms, path_str, Base, CcInvocation, FileArgs, InputsProgress};
@@ -1623,6 +1624,7 @@ impl Bench {
             None => None,
         };
         let runner = Runner::new(&base.root, base.allowlist.clone(), base.timeout, profile)?;
+        base.learn_file_names(&runner)?;
         progress.message("building the C program…");
         let c_files = crate::program_c_files_in(&base, CUT_BUILD_DIR)?;
         if let Some(odd) = crate::irregular_c_file(&c_files) {
@@ -1679,13 +1681,14 @@ impl Bench {
 
     /// `file`'s own arguments, `__FILE__` reading as the project names the
     /// file: a part says the original's name that way too, wherever the
-    /// project stands.
+    /// project stands. Where the project's builds cannot name it so, a
+    /// part's could differ from the file's unseen: the flag is given all the
+    /// same, and the build then fails, which leaves the file whole.
     fn args(&self, file: &Path) -> Result<FileArgs, Error> {
         let mut args = self.base.file_args(file)?;
-        args.flags.push(format!(
-            "-fmacro-prefix-map={}/=",
-            path_str(&self.base.root)?
-        ));
+        if args.names.is_empty() {
+            args.names = FileNames::FromRoot.flags(&self.base.root)?;
+        }
         Ok(args)
     }
 

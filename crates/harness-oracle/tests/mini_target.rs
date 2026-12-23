@@ -126,6 +126,55 @@ fn describe(verdict: &Verdict) -> String {
         .join("\n")
 }
 
+/// C that prints `__FILE__` prints the file's path from the project's root,
+/// wherever the project sits: Rust can print the same, and the next computer
+/// sees the same. (It printed this computer's folders, which no Rust could.)
+#[test]
+fn c_that_prints_its_files_name_prints_the_path_from_the_root() {
+    let lib = "#[no_mangle]\n\
+               pub extern \"C\" fn unit_add(a: i32, b: i32) -> i32 {\n    \
+               if a == b { eprintln!(\"src/mini/unit.c src/mini/inc/say.h\"); }\n    \
+               a.wrapping_add(b)\n}\n";
+    let print = |name: &str| {
+        let tmp = TempDir::new(name);
+        let root = tmp.path().join("a project");
+        let (target, unit) = mini_target(&root, "", lib);
+        write(
+            &root.join("src/mini/inc/say.h"),
+            "static inline const char *say(void) { return __FILE__; }\n",
+        );
+        write(
+            &root.join("src/mini/unit.c"),
+            "#include \"unit.h\"\n#include \"inc/say.h\"\n#include <stdio.h>\n\
+             int unit_add(int a, int b) {\n\
+             \x20 if (a == b) fprintf(stderr, \"%s %s\\n\", __FILE__, say());\n\
+             \x20 return (int)((unsigned)a + (unsigned)b);\n}\n",
+        );
+        write(
+            &root.join("migration/units/u-mini/driver.c"),
+            "#include <stdio.h>\n#include \"unit.h\"\n\
+             int main(void) {\n\
+             \x20 for (int i = 0; i < 9; i++) printf(\"%d\\n\", unit_add(i, 4));\n\
+             \x20 return 0;\n}\n",
+        );
+        harness_core::adopt::testing::adopt(&root);
+        let verdict = CAbiDifferential
+            .verify(&target, &unit)
+            .expect("oracle runs");
+        assert!(verdict.green, "{}", describe(&verdict));
+        let built = root.join("migration/build/u-mini");
+        let printed = std::fs::read(built.join("drv_c.err")).expect("what the C printed");
+        assert_eq!(printed, b"src/mini/unit.c src/mini/inc/say.h\n");
+        // No program built of the C holds a folder of this computer's.
+        let program = std::fs::read(built.join("drv_c")).expect("the C's program");
+        let here = root.canonicalize().expect("the project");
+        let here = here.join("src").to_string_lossy().into_owned();
+        assert!(!program.windows(here.len()).any(|w| w == here.as_bytes()));
+        printed
+    };
+    assert_eq!(print("mini-file-one"), print("mini-file-in-another-folder"));
+}
+
 #[test]
 fn a_faithful_candidate_is_green_and_records_the_sandbox_mode() {
     let tmp = TempDir::new("mini-green");

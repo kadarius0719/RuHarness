@@ -352,17 +352,10 @@ fn try_copy(
         header,
         copies,
         c: c.to_path_buf(),
-        // A compiler that does not know the flag refuses it: then without.
-        maps_file: true,
         object: Vec::new(),
     };
     let unchanged = own.header.bytes.clone();
-    let mut built = own.compile(base, runner, &dir.join("unchanged"), &unchanged)?;
-    if built.is_err() {
-        own.maps_file = false;
-        built = own.compile(base, runner, &dir.join("unmapped"), &unchanged)?;
-    }
-    match built {
+    match own.compile(base, runner, &dir.join("unchanged"), &unchanged)? {
         Ok((_, object)) => own.object = object,
         Err(why) => return Ok(Err(format!("{copy_of} {why}"))),
     }
@@ -389,10 +382,6 @@ pub(crate) struct InACopy {
     /// The C file (canonical), whose own arguments its copy is compiled
     /// with.
     c: PathBuf,
-    /// Whether the copy is compiled with its folder named as the project's
-    /// in `__FILE__` ([`crate::validate::file_map_flag`]): an older compiler
-    /// does not take the flag.
-    maps_file: bool,
     /// The object's bytes when nothing is changed.
     pub object: Vec<u8>,
 }
@@ -418,13 +407,7 @@ impl InACopy {
             Err(_) => return Ok(Err("could not be written".to_string())),
         };
         let args = (self.copies).args(base, &base.file_args(&self.c)?, &folder)?;
-        let map: Vec<String> = self
-            .maps_file
-            .then(|| crate::validate::file_map_flag(&folder, &base.root))
-            .flatten()
-            .into_iter()
-            .collect();
-        let object = match crate::validate::compile_object_in(runner, &c, dir, &args, &map)? {
+        let object = match crate::validate::compile_object_in(runner, &c, dir, &args)? {
             Ok(object) => object,
             Err(words) => return Ok(Err(does_not_compile(&words))),
         };
@@ -534,11 +517,13 @@ impl Copies {
         // from: here, the copy's.
         let quote_first = (args.quote_first.as_deref())
             .map(|dir| there(dir).unwrap_or_else(|| dir.to_path_buf()));
-        Ok(FileArgs {
+        let there = FileArgs {
             quote_first,
             flags,
             includes,
-        })
+            names: args.names.clone(),
+        };
+        base.args_of_copy(&there, folder, &self.root)
     }
 }
 

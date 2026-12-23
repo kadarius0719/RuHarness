@@ -23,6 +23,7 @@
 //! when the judge's object prints at all) or taken out (C's allocator).
 
 use crate::exec::Runner;
+use crate::file_names::FileNames;
 use crate::layouts::{already_preprocessed, asking, compile};
 use crate::{objsyms, shape, Base, FileArgs};
 use harness_core::config::TargetContext;
@@ -30,7 +31,7 @@ use harness_core::error::Error;
 use harness_core::grants::{MEMORY_FNS, STDIO_OUTPUT_FNS};
 use harness_core::in_build::{Helper, InBuild};
 use harness_core::plan::Unit;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The folder of the question, under `migration/build/<unit>/`.
@@ -130,18 +131,22 @@ fn of_file(
     };
     let mut outside = read.outside;
     outside.retain(|name, _| used.contains(name));
-    let file_names = (used
-        .contains("__FILE__")
-        .then(|| rel(crate::path_str(c).ok()?)))
-    .flatten()
-    .map(|file| {
+    let from_root = base.file_names()? == FileNames::FromRoot;
+    let mut file_names = BTreeMap::new();
+    if let Some(file) = rel(crate::path_str(c)?).filter(|_| used.contains("__FILE__")) {
         // Elsewhere a `#line` names what follows it and no more.
-        let part = base.part(c).is_some();
-        let name = part.then(|| named_by_its_line(&written)).flatten();
-        (file, name)
-    })
-    .into_iter()
-    .collect();
+        let name = match base.part(c) {
+            Some(_) => named_by_its_line(&written),
+            None => from_root.then(|| file.clone()),
+        };
+        file_names.insert(file, name);
+    }
+    if from_root {
+        let root = crate::path_str(&base.root)?;
+        let headers = harness_scan::in_build::headers_naming_themselves(&text, root);
+        file_names
+            .extend((headers.iter()).filter_map(|(h, name)| Some((rel(h)?, Some(name.clone())))));
+    }
     Ok(Some(InBuild {
         names,
         helpers: helpers

@@ -256,6 +256,30 @@ pub fn read(preprocessed: &str, own_file: &str) -> Option<Read> {
     Some(out)
 }
 
+/// The project's headers whose text, as `preprocessed` holds it, names the
+/// header itself: `__FILE__` in a function of theirs, in a build that takes
+/// the folder `root` away from it. Each with its path as the compiler was
+/// asked for it, and what `__FILE__` is there.
+pub fn headers_naming_themselves(preprocessed: &str, root: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut now: Option<(&str, String)> = None;
+    for line in preprocessed.split('\n') {
+        if let Some((name, flags)) = line_marker(line) {
+            let system = flags.split_whitespace().any(|f| f == "3");
+            let rel = name.strip_prefix(root).and_then(|r| r.strip_prefix('/'));
+            now = rel
+                .filter(|rel| !system && !rel.ends_with(".c"))
+                // The compiler leaves out a folder that is only a dot.
+                .map(|rel| (name, format!("\"{}\"", rel.replace("/./", "/"))));
+        } else if let Some((name, literal)) = &now {
+            if !line.starts_with('#') && line.contains(literal.as_str()) {
+                out.insert(name.to_string(), literal.trim_matches('"').to_string());
+            }
+        }
+    }
+    out
+}
+
 /// `text` on one line, each run of white space one space.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -422,6 +446,26 @@ int f(void) { return 200112L; }
             assert!(used.contains(name), "{name}: {used:?}");
         }
         assert!(!used.contains("TICKS"));
+    }
+
+    #[test]
+    fn a_header_that_names_itself_is_found_by_what_it_says() {
+        let printed = "\
+# 1 \"/p/src/x.c\"
+# 1 \"/p/src/../inc/x.h\" 1
+#define WHERE \"src/../inc/x.h\"
+# 1 \"/p/src/./y.h\" 1
+static const char *y(void) { return \"src/y.h\"; }
+# 3 \"/p/src/../inc/x.h\" 2
+static int quiet(void) { return 1; }
+# 1 \"/usr/include/z.h\" 1 3
+# 2 \"/p/src/x.c\" 2
+const char *c = \"src/x.c\";
+";
+        assert_eq!(
+            headers_naming_themselves(printed, "/p"),
+            [("/p/src/./y.h".to_string(), "src/y.h".to_string())].into()
+        );
     }
 
     #[test]

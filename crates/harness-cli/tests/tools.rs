@@ -526,6 +526,78 @@ fn the_person_is_told_the_order_the_next_step_and_the_tool_read() {
     );
 }
 
+/// A compiler that does not know the flag which takes the project's folder
+/// out of `__FILE__` (gcc before 8, clang before 10; here a stand-in that
+/// refuses it): the C is built without it, and the test program's writer is
+/// told to keep `__FILE__` out of what is printed.
+#[test]
+fn an_older_compiler_keeps_full_paths_and_the_question_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = project("older-cc");
+    let target = root.to_str().unwrap();
+    std::fs::write(
+        harness_core::config::tool_dir(&root, "t-a").join("harness.toml"),
+        folder_toml("t-a", "src/a")
+            + "\n[oracle]\nallowlist = [\"cc\", \"cargo\", \"rustc\", \"nm\"]\n",
+    )
+    .unwrap();
+    harness_core::adopt::testing::adopt(&*root);
+    std::fs::write(
+        root.join("src/a/a.c"),
+        "#include <stdio.h>\nint a_twice(int x) {\n\
+         \x20 if (x > 9) fprintf(stderr, \"%s\\n\", __FILE__);\n  return 2 * x;\n}\n",
+    )
+    .unwrap();
+    for cmd in ["scan", "plan"] {
+        let r = harness(&[cmd, "--target", target, "--tool", "t-a"]);
+        assert_eq!(r.code, 0, "{cmd}: {}\n{}", r.stdout, r.stderr);
+    }
+    let bin = tmp("older-cc-bin");
+    let cc = bin.join("cc");
+    std::fs::write(
+        &cc,
+        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in -fmacro-prefix-map=*)\n\
+         echo \"cc: error: unrecognized command line option '$a'\" >&2; exit 1;; esac; done\n\
+         exec /usr/bin/cc \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let old = std::env::join_paths(
+        std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let asked = |path: &std::ffi::OsStr, model: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+            .args(["gen-driver", "u-a", "--target", target, "--tool", "t-a"])
+            .args(["--model", model])
+            .env("PATH", path)
+            .env(
+                harness_core::adopt::ADOPTED_ENV,
+                harness_core::adopt::testing::adoption_file(),
+            )
+            .output()
+            .expect("spawn harness");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let traces = root.join("migration/tools/t-a/units/u-a/driver-traces");
+        let requests = std::fs::read_dir(&traces).unwrap_or_else(|e| panic!("{e}: {said}"));
+        let text = requests
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .find(|t| t.contains(&format!("\"{model}\"")));
+        text.unwrap_or_else(|| panic!("no request: {said}"))
+    };
+    let new = asked(&path, "with-the-flag");
+    assert!(
+        new.contains("__FILE__ in src/a/a.c stands for \\\"src/a/a.c\\\" in every build"),
+        "{new}"
+    );
+    let old = asked(&old, "without-the-flag");
+    assert!(
+        old.contains("Leave out every call that makes the unit print a message holding __FILE__"),
+        "{old}"
+    );
+}
+
 /// `gen-driver` through the hand-off: the awaiting line names the envelope
 /// and `--model`; a reply that is not the envelope is refused saying what
 /// to write; a driver being checked prints a progress line first (the check

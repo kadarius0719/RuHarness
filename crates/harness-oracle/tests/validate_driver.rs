@@ -1006,15 +1006,21 @@ fn more_bugs_are_drawn_until_enough_change_the_compiled_code() {
 /// error macro, and a planted bug's copy sits in another folder, so no copy
 /// ever compiled to the original's code and none was thrown out (0 of 24),
 /// five of its survivors a pointer cast removed. The copy's `__FILE__` is
-/// now the original's: a cast that changes nothing is thrown out.
+/// now the original's: a cast that changes nothing is thrown out. The same
+/// where the file also has the name of a header, which the copy reads where
+/// the project keeps it.
 #[test]
 fn a_file_that_names_its_own_path_still_has_bugs_thrown_out() {
     let tmp = TempDir::new("dv-file-macro");
     let (target, unit) = score_target(tmp.path());
     write(
+        &tmp.path().join("src/score/where.h"),
+        "static inline const char *where(void) { return __FILE__; }\n",
+    );
+    write(
         &tmp.path().join("src/score/unit.c"),
-        "#include \"unit.h\"\n#include <stdio.h>\n\
-         static void oops(int line) { fprintf(stderr, \"%s:%d\\n\", __FILE__, line); }\n\
+        "#include \"unit.h\"\n#include \"where.h\"\n#include <stdio.h>\n\
+         static void oops(int line) { fprintf(stderr, \"%s%s:%d\\n\", where(), __FILE__, line); }\n\
          int unit_score(int x, int y) {\n\
            if (x < -1000) oops(__LINE__);\n\
            return (int)(x + y);\n\

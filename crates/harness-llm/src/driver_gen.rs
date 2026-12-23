@@ -748,6 +748,9 @@ pub fn run_driver_generation_checked(
     if asked.is_some() && built.is_none() {
         build.push_str(DRIVER_LISTS_FROM_SOURCE);
     }
+    if let Some(built) = &built {
+        build.push_str(&crate::build_words::file_name_words(built, false));
+    }
     build.push_str(&crate::checker_asked::words(&unit.files, &sources));
     let shown_unit = unit_in_build(unit, built.as_ref());
     let pinned_with = |shown| {

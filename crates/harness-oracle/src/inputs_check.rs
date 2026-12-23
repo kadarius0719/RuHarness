@@ -229,6 +229,7 @@ pub(crate) fn build_two(
         None => None,
     };
     let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
+    base.learn_file_names(&runner)?;
 
     // 3. The two programs. The all-C one not building is the set-up's
     // problem: an error. Each program sits in its own folder under one

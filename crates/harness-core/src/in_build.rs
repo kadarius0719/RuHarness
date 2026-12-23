@@ -46,10 +46,12 @@ pub struct InBuild {
     /// with the value it stands for: those that do not change within the
     /// piece's code and whose text is a value once every macro in it is put in.
     pub outside: BTreeMap<String, String>,
-    /// The piece's C files, root-relative, whose text uses `__FILE__` the
-    /// same way, and what it stands for there: the path the file's own
-    /// `#line` gives (a part of a cut file names the original), or `None`
-    /// for the full path the compiler is handed.
+    /// The piece's C files, and the headers of the project it compiles,
+    /// root-relative, whose text uses `__FILE__` the same way, and what it
+    /// stands for there in every build: the path from the project's root (a
+    /// part of a cut file names the original; a header, as the C asked for
+    /// it). `None` where the compiler could not be made to: it is then the
+    /// full path it is handed, another on every computer.
     pub file_names: BTreeMap<String, Option<String>>,
 }
 

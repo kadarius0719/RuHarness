@@ -429,6 +429,7 @@ fn run_verify(
         prep.base.timeout,
         tool_profile,
     )?;
+    prep.base.learn_file_names(&runner)?;
     let confined = Confinement {
         runner: &runner,
         host: host.as_ref(),

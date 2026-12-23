@@ -149,6 +149,7 @@ fn map_inner(
         tool_tmpdir: Some(tool_tmp),
         ..Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?
     };
+    base.learn_file_names(&runner)?;
     let confined = Confinement {
         runner: &runner,
         host: host.as_ref(),
@@ -171,7 +172,8 @@ fn map_inner(
         )));
     }
     // `-fmacro-prefix-map` takes the first `=` as its separator (fix check 6
-    // L4): the copy's `__FILE__` would be another string.
+    // L4): the copy's `__FILE__` would be another string
+    // ([`crate::file_names`]).
     if root.to_string_lossy().contains('=') {
         return Err(Error::Invariant(format!(
             "the target's folder {} has '=' in its path, which the scratch copy's compile \
@@ -233,7 +235,7 @@ fn map_inner(
     let copy_args: Vec<FileArgs> = program_args
         .iter()
         .map(|a| -> Result<FileArgs, Error> {
-            Ok(FileArgs {
+            let there = FileArgs {
                 quote_first: a.quote_first.as_deref().map(to_mirror).transpose()?,
                 flags: copy_flags.clone(),
                 includes: a
@@ -241,7 +243,9 @@ fn map_inner(
                     .iter()
                     .map(|d| to_mirror(d))
                     .collect::<Result<_, _>>()?,
-            })
+                names: a.names.clone(),
+            };
+            base.args_of_copy(&there, &mirror, &root)
         })
         .collect::<Result<_, _>>()?;
     let header = out.path().join("fnprobe.h");
@@ -292,11 +296,6 @@ fn map_inner(
     let cflags = vec![
         "-include".to_string(),
         path_string(&header)?,
-        format!(
-            "-fmacro-prefix-map={}={}",
-            path_string(&mirror)?,
-            path_string(&root)?
-        ),
         format!("-DRUHARNESS_FNPROBE_N={}", index.len()),
     ];
     let root_for_notes = root.clone();

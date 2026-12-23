@@ -573,6 +573,7 @@ impl Prep {
             None => None,
         };
         let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
+        base.learn_file_names(&runner)?;
         Ok(Prep {
             base,
             root,
@@ -1792,10 +1793,6 @@ impl Ctx<'_> {
         // every mutant's program, never mutated. Both lists' compiles run
         // a few at a time ([`crate::pool::build_workers`]), each with its
         // own arguments; a failure is the first in this order.
-        // A unit file is compiled with its own folder named in place of
-        // itself in `__FILE__` (`-fmacro-prefix-map=<dir>=<dir>`, which
-        // changes nothing), only to learn whether this compiler takes the
-        // flag a mutant's copy needs ([`Original::maps_file`]).
         let units = self.unit_c.len();
         let objects = crate::pool::in_order(
             units + self.dep_c.len(),
@@ -1823,39 +1820,24 @@ impl Ctx<'_> {
                     }
                 };
                 std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-                if i < units {
-                    if let Some(own) = path.parent().and_then(|p| file_map_flag(p, p)) {
-                        let includes = self.mutant_includes(path)?;
-                        if let Some(obj) =
-                            self.compile_object_with(path, &dir, &includes, &[own])?
-                        {
-                            return Ok(Ok((obj, true)));
-                        }
-                    }
-                }
-                Ok(self
-                    .compile_object(path, &dir)?
-                    .map(|o| (o, false))
-                    .ok_or(why))
+                Ok(self.compile_object(path, &dir)?.ok_or(why))
             },
         )?
         .map_err(Error::Invariant)?;
         let mut originals: Vec<Original> = Vec::new();
-        for ((rel, path), (obj, maps_file)) in self.unit_c.iter().zip(&objects) {
+        for ((rel, path), obj) in self.unit_c.iter().zip(&objects) {
             originals.push(Original {
                 rel: rel.clone(),
                 path: path.clone(),
                 bytes: std::fs::read(obj).map_err(|e| Error::io(obj, e))?,
                 object: obj.clone(),
-                maps_file: *maps_file,
                 headers: Vec::new(),
             });
         }
         for own in headers.ready {
             originals[own.header.of].headers.push(own);
         }
-        let mut dep_objects: Vec<PathBuf> =
-            objects[units..].iter().map(|(o, _)| o.clone()).collect();
+        let mut dep_objects: Vec<PathBuf> = objects[units..].to_vec();
         // The test program's stdout goes line by line in every build of it
         // ([`crate::stdout_by_line`]): compiled once as the driver's object
         // is, linked into every mutant's program.
@@ -2129,17 +2111,15 @@ impl Ctx<'_> {
         // Its `__FILE__` is the original's: the copy's folder is named as
         // the original's, so a file that prints where an error was raised
         // (zstd's fileio_asyncio.c, `EXM_THROW`) still compiles to the same
-        // code when the change makes no difference.
-        let includes = self.mutant_includes(&original.path)?;
-        let map: Vec<String> = original
-            .path
-            .parent()
-            .filter(|_| original.maps_file)
-            .and_then(|own| file_map_flag(&dir, own))
-            .into_iter()
-            .collect();
-        let Some(mutant_obj) = self.compile_object_with(&mutated_path, &dir, &includes, &map)?
-        else {
+        // code when the change makes no difference. Without that no planted
+        // bug in it is ever thrown out as making none: the zstd run of
+        // 2026-12-19 counted 24 of 24, five of its survivors a cast removed
+        // that changes nothing.
+        let mut args = self.mutant_includes(&original.path)?;
+        if let Some(own) = original.path.parent() {
+            args = self.base.args_of_copy(&args, &dir, own)?;
+        }
+        let Some(mutant_obj) = self.compile_object_with(&mutated_path, &dir, &args)? else {
             return Ok(Build::Done(MutantOutcome::NotCompiled));
         };
         let obj_bytes = std::fs::read(&mutant_obj).map_err(|e| Error::io(&mutant_obj, e))?;
@@ -2363,30 +2343,28 @@ impl Ctx<'_> {
     /// Compile an original unit file to `<dir>/<stem>.o`.
     fn compile_object(&self, source: &Path, dir: &Path) -> Result<Option<PathBuf>, Error> {
         let includes = self.mutant_includes(source)?;
-        self.compile_object_with(source, dir, &includes, &[])
+        self.compile_object_with(source, dir, &includes)
     }
 
-    /// `cc -c` of `source` into `<dir>/<stem>.o` with the mutant flags and
-    /// `extra`; `None` when it does not compile.
+    /// `cc -c` of `source` into `<dir>/<stem>.o` with the mutant flags;
+    /// `None` when it does not compile.
     fn compile_object_with(
         &self,
         source: &Path,
         dir: &Path,
         args: &FileArgs,
-        extra: &[String],
     ) -> Result<Option<PathBuf>, Error> {
-        Ok(compile_object_in(self.runner, source, dir, args, extra)?.ok())
+        Ok(compile_object_in(self.runner, source, dir, args)?.ok())
     }
 }
 
-/// `cc -c` of `source` into `<dir>/<stem>.o` with `args` and `extra`; the
+/// `cc -c` of `source` into `<dir>/<stem>.o` with `args`; the
 /// compiler's words when it does not compile.
 pub(crate) fn compile_object_in(
     runner: &Runner,
     source: &Path,
     dir: &Path,
     args: &FileArgs,
-    extra: &[String],
 ) -> Result<Result<PathBuf, String>, Error> {
     let stem = source
         .file_stem()
@@ -2394,9 +2372,7 @@ pub(crate) fn compile_object_in(
     let mut name = stem.to_os_string();
     name.push(".o");
     let obj = dir.join(name);
-    let cflags: Vec<String> = std::iter::once("-c".to_string())
-        .chain(extra.iter().cloned())
-        .collect();
+    let cflags = ["-c".to_string()];
     let built = crate::cc_outcome(
         runner,
         &CcInvocation {
@@ -2421,10 +2397,6 @@ struct Original {
     bytes: Vec<u8>,
     /// Its object, linked with every mutant of another file.
     object: PathBuf,
-    /// Whether the compiler took [`file_map_flag`] on it: a mutant's copy
-    /// then gets it too, its `__FILE__` the original's. An older compiler
-    /// without the flag compiles every copy as before.
-    maps_file: bool,
     /// The headers of the piece's own it compiles, ready to be changed.
     headers: Vec<InACopy>,
 }
@@ -2463,19 +2435,6 @@ enum Build {
     Done(MutantOutcome),
     /// It changed the compiled code: its object, to link and run.
     Object(PathBuf),
-}
-
-/// `-fmacro-prefix-map=<from>=<to>`: `__FILE__` of a file compiled in
-/// `from` reads as if it sat in `to`. Without it, a file that names
-/// `__FILE__` (an error message, an `assert` of some C libraries) compiled
-/// from a copy in `dv/mut-N/` never compiles to the original's very code,
-/// and no planted bug in it is ever thrown out as making no difference:
-/// zstd's fileio_asyncio.c, the run of 2026-12-19, counted 24 of 24, five
-/// of its survivors a cast removed that changes nothing. `None` when a
-/// folder holds `=` (the flag could not be read back) or is not UTF-8.
-pub(crate) fn file_map_flag(from: &Path, to: &Path) -> Option<String> {
-    let (from, to) = (from.to_str()?, to.to_str()?);
-    (!from.contains('=') && !to.contains('=')).then(|| format!("-fmacro-prefix-map={from}={to}"))
 }
 
 /// The two builds the `opt-levels` check compares.

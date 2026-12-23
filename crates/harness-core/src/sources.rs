@@ -979,6 +979,37 @@ pub fn include_names(src: &[u8]) -> Vec<(String, bool)> {
     names.into_iter().collect()
 }
 
+/// The macros `src` includes a file by (`#include CONFIG`, `#include
+/// __FILE__`), and the macros it defines as `__FILE__` and no more, in any
+/// `#if` branch.
+pub fn includes_by_macro(src: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let word = |text: &[u8]| -> String {
+        let text = trim_start(text);
+        let end = text
+            .iter()
+            .position(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+            .unwrap_or(text.len());
+        String::from_utf8_lossy(&text[..end]).into_owned()
+    };
+    let (mut included, mut defined) = (BTreeSet::new(), BTreeSet::new());
+    for line in strip_comments(&splice(src)).split(|&b| b == b'\n') {
+        if let Some(rest) = include_head(line) {
+            included.insert(word(rest));
+        } else if let Some(rest) = trim_start(line).strip_prefix(b"#") {
+            let Some(rest) = trim_start(rest).strip_prefix(b"define") else {
+                continue;
+            };
+            let name = word(rest);
+            let value = &trim_start(rest)[name.len()..];
+            if value.trim_ascii() == b"__FILE__" {
+                defined.insert(name);
+            }
+        }
+    }
+    included.remove("");
+    (included, defined)
+}
+
 /// The name an include line writes, and whether it is quoted; `None` for
 /// any other line.
 fn include_of(line: &[u8]) -> Option<(&[u8], bool)> {

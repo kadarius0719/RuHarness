@@ -165,8 +165,8 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
         "{missed:?}"
     );
 
-    // What `__FILE__` stands for: the full path the compiler is handed, not
-    // told; and in a part, the name its first line gives, the original's.
+    // What `__FILE__` stands for: the path from the root; and in a part, the
+    // name its first line gives, the original's.
     let named = |plan: &Plan, unit: &str| {
         let unit = plan.unit(unit).expect("the piece");
         let built = harness_oracle::in_build(&open(root), unit).expect("asked");
@@ -175,7 +175,7 @@ fn a_header_of_a_file_since_cut_is_measured_once_among_its_parts() {
     let plan = planned(root);
     assert_eq!(
         named(&plan, "u-big"),
-        [("src/big.c".to_string(), None)].into()
+        [("src/big.c".to_string(), Some("src/big.c".to_string()))].into()
     );
 
     // Cut: the units folder holds only what this test wrote for `u-big`.

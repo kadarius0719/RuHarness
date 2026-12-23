@@ -1428,10 +1428,14 @@ shadowing forging green — all fixed below).
       within the piece's code, and one whose text is no value (it names a function, a variable or
       a struct). At most 60, by name; a value over 100 characters is not shown; the number not
       shown is said.
-    - `__FILE__`, where the piece's text uses it (the Rust's request only): the original's name
-      for a part of a cut file (its `#line`); for any other file, that it is the full path on the
-      judge's machine, which the request never shows, and that the Rust writes the path from the
-      project's root and says so in its notes. A run that prints it differs there.
+    - `__FILE__`, where the piece's text uses it, and for a project header that names itself in
+      this build (both requests): its value, the path from the project's root, which is what every
+      build of the judge's gives it ("Oracle checks added to every `verify`"); a
+      header as the C asked for it (`src/../inc/x.h`), a part of a cut file as its original.
+      Where the builds cannot name it so, the Rust's request says that it is the full path on the
+      judge's machine, which it never shows, and that the Rust writes the path from the root and
+      says so in its notes; the test program's says to leave out every call that makes the unit
+      print a message holding `__FILE__`, and to say so.
     - a memory checker the C asks about (the test program's request only): the lines of the
       piece's own files that name `__SANITIZE_ADDRESS__`, `address_sanitizer`,
       `memory_sanitizer` or `undefined_behavior_sanitizer`, or a macro the project defines by one
@@ -2237,6 +2241,23 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
 - **Every C compile passes `-ffp-contract=off`** (Apple clang on arm64 fuses
   multiply-add even at -O0; the reference Linux build and Rust do not);
   `inputs.toolchain` gains `cflags: -ffp-contract=off`.
+- **`__FILE__` is the file's path from the project's root** (since 2026-12-23) in every build of
+  the project's C that is run, compared or measured (`verify`, a test program's checks, the
+  whole program's builds, the features map, `inputs check`, `export`, `build`, `perf`): each
+  compile gets `-fmacro-prefix-map=<root>/=` after its other arguments. It was the full path on
+  this computer, which no Rust can print and no other computer repeats. A copy the harness
+  compiles (a planted bug's file, a header's folder, the features map's mirror) gets a second
+  one after it, its own folder as the original's; the copy's folder is the longer of the two and
+  comes last, so a compiler that takes the longest match and one that takes the last agree. A
+  part of a cut file has its original's name from its `#line`.
+  The builds stay as they were, full paths and all, where the compiler does not know the flag
+  (gcc before 8, clang before 10; asked once, `cc -fmacro-prefix-map=… -E /dev/null`), where the
+  project's path holds `=` (the flag's own separator), and where the C includes a file by
+  `__FILE__` (or by a macro it defines as that), which finds it by a full path only. The
+  questions then say so.
+  No record names the flag and none goes out of date: a verdict, a test program's validation, a
+  features map and a speed measure rest on the files' contents, the settings and the tools'
+  versions.
 - **`capabilities`**: undefined symbols of the candidate crate's OWN archive members
   may not reach the classes `fs env process net os thread time dl syscall mem signal` (std paths
   by legacy mangling; libc names incl. process control: `kill ptrace sigaction
@@ -2663,8 +2684,7 @@ first gets up to `ceil((max/2)/|symbols|)` of its own body's mutants in
 blake3-key order, the rest of the budget fills from all mutants. **Trivial Compiler
 Equivalence**: a mutant whose `-c` object is byte-identical to the original file's is
 `equivalent` — discarded, never counted. A mutant's copy is compiled with
-`-fmacro-prefix-map=<its folder>=<the original's folder>` (when the compiler takes it on
-the original), so a file that names `__FILE__` (zstd's `fileio_asyncio.c`) is compared as
+its folder named as the original's in `__FILE__` ("Oracle checks added to every `verify`"), so a file that names `__FILE__` (zstd's `fileio_asyncio.c`) is compared as
 the original is. **Drawing on** (2026-12-19): the sample of `max_mutants` is the first
 round of a draw (`harness_core::driver::draw_order`: rounds of the same sampling over
 what earlier rounds left); mutants are built in that order until `max_mutants` of them

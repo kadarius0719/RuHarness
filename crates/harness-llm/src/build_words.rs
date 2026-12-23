@@ -83,8 +83,8 @@ const OUTSIDE_MAX: usize = 100;
 
 /// What the C gets from outside the project and the request's C does not
 /// show: the values of the macros of the computer's headers (zstd prints
-/// `_POSIX_VERSION`), and what `__FILE__` stands for. For the Rust's
-/// question; a test program is C and has the names themselves. Empty where
+/// `_POSIX_VERSION`), and what `__FILE__` stands for ([`file_name_words`]).
+/// For the Rust's question; a test program is C and has the names themselves. Empty where
 /// the piece uses none.
 pub(crate) fn outside_words(built: &InBuild) -> String {
     let mut out = String::new();
@@ -110,17 +110,32 @@ pub(crate) fn outside_words(built: &InBuild) -> String {
             out.push_str(&format!("{more} more are not shown.\n"));
         }
     }
+    out.push_str(&file_name_words(built, true));
+    out
+}
+
+/// What `__FILE__` is in the piece's C as the judge builds it, for the Rust's
+/// question (`rust`) or the test program's. Empty where the piece does not
+/// use it.
+pub(crate) fn file_name_words(built: &InBuild, rust: bool) -> String {
+    let mut out = String::new();
     for (file, name) in &built.file_names {
         let file = crate::printable(file, FLAG_MAX);
-        out.push_str(&match name {
-            Some(name) => format!(
-                "__FILE__ in {file} stands for \"{}\".\n",
+        out.push_str(&match (name, rust) {
+            (Some(name), _) => format!(
+                "__FILE__ in {file} stands for \"{}\" in every build of the judge's, on every \
+                 computer.\n",
                 crate::printable(name, FLAG_MAX)
             ),
-            None => format!(
+            (None, true) => format!(
                 "__FILE__ in {file} stands for the full path the judge hands the compiler, on the \
                  machine it runs on: this request leaves it out, and another build has another. \
                  Where the C prints it, write \"{file}\", and say so in your notes.\n"
+            ),
+            (None, false) => format!(
+                "__FILE__ in {file} stands for the full path of the file on the machine the judge \
+                 runs on, another in every build: no Rust can print it. Leave out every call that \
+                 makes the unit print a message holding __FILE__, and say so in the notes.\n"
             ),
         });
     }

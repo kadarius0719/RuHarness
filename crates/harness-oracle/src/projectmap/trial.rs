@@ -198,6 +198,7 @@ fn run_trial(
         None => None,
     };
     let runner = Runner::new(root, base.allowlist.clone(), base.timeout, tool_profile)?;
+    base.learn_file_names(&runner)?;
     let confined = Confinement {
         runner: &runner,
         host: host.as_ref(),

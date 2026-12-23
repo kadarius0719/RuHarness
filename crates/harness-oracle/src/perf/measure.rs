@@ -864,6 +864,7 @@ pub fn perf_run(
         ..steps.writing(&[], &[])?
     };
     let (cc, rustc) = tools::compiler_lines(&probes);
+    base.learn_file_names(&probes)?;
     let (cc, rustc) = (cc.unwrap_or_default(), rustc.unwrap_or_default());
 
     // The C: objects once, one link.

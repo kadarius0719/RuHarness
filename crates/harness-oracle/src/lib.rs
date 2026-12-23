@@ -92,6 +92,7 @@ mod exec;
 mod export;
 mod featuremap;
 mod features;
+mod file_names;
 mod fresh_build;
 mod in_build;
 mod include_rule;
@@ -342,6 +343,9 @@ pub(crate) struct FileArgs {
     pub flags: Vec<String>,
     /// The `-I` folders, in search order.
     pub includes: Vec<PathBuf>,
+    /// What `__FILE__` is ([`file_names`]): the project's root taken away,
+    /// then a copy's folder named as the original's, in this order.
+    pub names: Vec<String>,
 }
 
 impl FileArgs {
@@ -351,17 +355,17 @@ impl FileArgs {
             quote_first: None,
             flags: Vec::new(),
             includes,
+            names: Vec::new(),
         }
     }
 
     /// The same flags, `dir` searched first among the `-I` folders.
     pub(crate) fn with_first(&self, dir: PathBuf) -> FileArgs {
         FileArgs {
-            quote_first: self.quote_first.clone(),
-            flags: self.flags.clone(),
             includes: std::iter::once(dir)
                 .chain(self.includes.iter().cloned())
                 .collect(),
+            ..self.clone()
         }
     }
 
@@ -454,6 +458,8 @@ pub(crate) struct Base {
     /// What the builds with the memory checker, and no others, are given
     /// (`[oracle] memory_checker_defines`).
     pub checker: harness_core::memory_checker::Switches,
+    /// What `__FILE__` is in the builds ([`Base::learn_file_names`]).
+    file_names: std::sync::OnceLock<file_names::FileNames>,
 }
 
 impl Base {
@@ -586,6 +592,7 @@ impl Base {
             signals: false,
             checker: harness_core::memory_checker::Switches::of(&target.config)
                 .map_err(Error::InvalidPlan)?,
+            file_names: std::sync::OnceLock::new(),
         })
     }
 
@@ -692,6 +699,17 @@ impl Base {
             .collect()
     }
 
+    /// The folders the configuration's flags add to a search (canonical).
+    fn include_flag_folders(&self) -> Vec<PathBuf> {
+        self.flags
+            .iter()
+            .filter_map(|f| match f {
+                ConfigFlag::Path { path, .. } if path.is_dir() => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The configuration's flags as passed.
     pub(crate) fn flags(&self) -> Result<Vec<String>, Error> {
         self.flags_mapped(&|p| Ok(p.to_path_buf()))
@@ -709,6 +727,7 @@ impl Base {
                 .map(|_| "-pthread".to_string())
                 .collect(),
             includes: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -717,20 +736,25 @@ impl Base {
     /// include dirs); a listed file's own folders after the configuration's
     /// flags. A file that is not listed is refused by name.
     pub(crate) fn file_args(&self, file: &Path) -> Result<FileArgs, Error> {
+        let names = self.file_names()?.flags(&self.root)?;
         match &self.layout {
             Layout::Folder {
                 source_dir,
                 include_dirs,
-            } => Ok(FileArgs::includes(
-                std::iter::once(source_dir.clone())
-                    .chain(include_dirs.iter().cloned())
-                    .collect(),
-            )),
+            } => Ok(FileArgs {
+                names,
+                ..FileArgs::includes(
+                    std::iter::once(source_dir.clone())
+                        .chain(include_dirs.iter().cloned())
+                        .collect(),
+                )
+            }),
             Layout::FileList { files } => match files.iter().find(|l| l.path == file) {
                 Some(listed) => Ok(FileArgs {
                     quote_first: listed.part.as_ref().map(|p| p.folder.clone()),
                     flags: self.flags()?,
                     includes: listed.includes.clone(),
+                    names,
                 }),
                 None => Err(Error::Invariant(format!(
                     "{} is not one of the files harness.toml lists, so the harness has no \
@@ -767,6 +791,7 @@ impl Base {
                     quote_first: None,
                     flags: self.flags()?,
                     includes,
+                    names: self.file_names()?.flags(&self.root)?,
                 })
             }
         }
@@ -1197,6 +1222,7 @@ impl CAbiDifferential {
             prep.base.timeout,
             tool_profile,
         )?;
+        prep.base.learn_file_names(&runner)?;
         let confined = Confinement {
             runner: &runner,
             host: host.as_ref(),
@@ -1950,6 +1976,7 @@ impl CAbiDifferential {
             prep.base.timeout,
             tool_profile,
         )?;
+        prep.base.learn_file_names(&runner)?;
         let confined = Confinement {
             runner: &runner,
             host: host.as_ref(),
@@ -2943,7 +2970,7 @@ pub(crate) fn driver_includes(
 /// file's folders ([`Base::file_args`]):
 /// `cc -ffp-contract=off <cflags> [-O2 unless cflags sets -O*] [-w]
 /// [-iquote<mutant's original folder>] <configuration flags…> -I<dir>…
-/// -o <out> <inputs…> <libs…>`.
+/// [-fmacro-prefix-map=…]… -o <out> <inputs…> <libs…>`.
 ///
 /// `libs` (e.g. `-lm` from `extra_link_args`) go AFTER the inputs: linkers
 /// with `--as-needed` defaults (Ubuntu gcc) drop libraries listed before the
@@ -2980,6 +3007,7 @@ pub(crate) fn cc_argv(inv: &CcInvocation<'_>) -> Result<Vec<String>, Error> {
     for dir in &inv.args.includes {
         argv.push(format!("-I{}", path_str(dir)?));
     }
+    argv.extend(inv.args.names.iter().cloned());
     argv.push("-o".to_string());
     argv.push(path_str(inv.out)?.to_string());
     for input in inv.inputs {
@@ -3670,6 +3698,7 @@ mod tests {
             quote_first: None,
             flags: vec!["-DLAYOUT=2".to_string(), "-I/t/conf".to_string()],
             includes: vec![PathBuf::from("/t/own")],
+            names: vec!["-fmacro-prefix-map=/t/=".to_string()],
         };
         let argv = cc_argv(&CcInvocation {
             args: &configured,

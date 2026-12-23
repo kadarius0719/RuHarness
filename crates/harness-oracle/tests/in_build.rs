@@ -565,7 +565,8 @@ fn the_values_from_outside_the_project_are_in_the_question() {
     let (target, _, plan) = tool(tmp.path(), "");
     let help = "#ifndef HELP_H\n#define HELP_H\n#include <errno.h>\n#include <limits.h>\n\
                 #define STAMP _POSIX_VERSION\n#define WHERE __FILE__\n\
-                #ifdef __SANITIZE_ADDRESS__\n#define CHECKED 1\n#endif\n#endif\n";
+                #ifdef __SANITIZE_ADDRESS__\n#define CHECKED 1\n#endif\n\
+                static inline const char *help_where(void) { return __FILE__; }\n#endif\n";
     write(&tmp.path().join("inc/help.h"), help);
     write(
         &tmp.path().join("lib/piece.c"),
@@ -574,7 +575,7 @@ fn the_values_from_outside_the_project_are_in_the_question() {
          int piece(int v) {\n\
          #ifndef CHECKED\n  v += 0;\n#endif\n\
          \x20 if (v == INT_MAX) return EINTR;\n\
-         \x20 fprintf(stderr, \"%s %ld\\n\", WHERE, (long)STAMP);\n\
+         \x20 fprintf(stderr, \"%s %s %ld\\n\", WHERE, help_where(), (long)STAMP);\n\
          \x20 return other_used(v);\n}\n",
     );
     let facts = harness_scan::CFrontend.scan(&target).expect("scan");
@@ -590,7 +591,11 @@ fn the_values_from_outside_the_project_are_in_the_question() {
     for name in ["ERANGE", "stderr", "STAMP", "INT_MIN"] {
         assert_eq!(value(name), None, "{name}");
     }
-    assert_eq!(built.file_names, [("lib/piece.c".into(), None)].into());
+    let names = [
+        ("inc/help.h".to_string(), Some("inc/help.h".to_string())),
+        ("lib/piece.c".to_string(), Some("lib/piece.c".to_string())),
+    ];
+    assert_eq!(built.file_names, names.into());
 
     let rust = request(&target, &facts, &plan, "u-piece", true).expect("asked");
     let says = section(&rust.user, "BUILD AND MACHINE").expect("the build");
@@ -598,8 +603,8 @@ fn the_values_from_outside_the_project_are_in_the_question() {
         "- EINTR = 4\n",
         "- INT_MAX = 2147483647\n",
         &format!("- _POSIX_VERSION = {posix}\n"),
-        "__FILE__ in lib/piece.c stands for the full path",
-        "write \"lib/piece.c\", and say so in your notes.",
+        "__FILE__ in lib/piece.c stands for \"lib/piece.c\" in every build",
+        "__FILE__ in inc/help.h stands for \"inc/help.h\" in every build",
     ] {
         assert!(says.contains(words), "{words}: {says}");
     }
@@ -612,7 +617,83 @@ fn the_values_from_outside_the_project_are_in_the_question() {
     let test = driver_request(&target, &facts, &plan, "u-piece", true);
     let says = section(&test, "BUILD AND MACHINE").expect("the build");
     assert!(says.contains("lib/piece.c:7 (CHECKED)."), "{says}");
+    assert!(
+        says.contains("__FILE__ in lib/piece.c stands for \"lib/piece.c\" in every build"),
+        "{says}"
+    );
     assert!(!says.contains("EINTR"), "{says}");
+}
+
+/// A file that includes itself by `#include __FILE__` is found by its full
+/// path only: such C is built as ever, and both writers are told.
+#[test]
+fn c_that_includes_itself_is_still_built() {
+    let tmp = TempDir::new("in-build-itself");
+    let (target, _, plan) = tool(tmp.path(), "");
+    write(
+        &tmp.path().join("inc/help.h"),
+        "#ifndef HELP_AGAIN\n#define HELP_AGAIN\n#define ITSELF __FILE__ /* again */\n\
+         # include ITSELF\n#else\n\
+         static inline int help_width(int v) { return v * 2; }\n#endif\n",
+    );
+    write(
+        &tmp.path().join("lib/piece.c"),
+        "#include \"help.h\"\nconst char *piece_name = __FILE__;\n\
+         int piece(int v) { return help_width(v); }\n",
+    );
+    let unit = plan.unit("u-piece").expect("the piece");
+    let built = harness_oracle::in_build(&target, unit).expect("asked");
+    let built = built.expect("it compiles");
+    assert_eq!(built.helpers.len(), 1, "{built:?}");
+    assert_eq!(built.file_names, [("lib/piece.c".into(), None)].into());
+
+    // A macro that stands for another file is no such thing.
+    write(
+        &tmp.path().join("inc/help.h"),
+        "static inline int help_width(int v) { return v * 2; }\n",
+    );
+    write(
+        &tmp.path().join("lib/piece.c"),
+        "#define HELP_H \"help.h\"\n#include HELP_H\nconst char *piece_name = __FILE__;\n\
+         int piece(int v) { return help_width(v); }\n",
+    );
+    let built = harness_oracle::in_build(&target, unit).expect("asked");
+    let built = built.expect("it compiles");
+    assert_eq!(
+        built.file_names,
+        [("lib/piece.c".into(), Some("lib/piece.c".into()))].into()
+    );
+}
+
+/// Where the flag cannot be given (here: `=` in the project's path; a
+/// compiler that does not know it ends in the same place), `__FILE__` is this
+/// computer's path: the Rust's writer is told what to print, and the test
+/// program's to keep it out of what is printed.
+#[test]
+fn where_file_cannot_be_named_from_the_root_both_writers_are_told() {
+    let tmp = TempDir::new("in-build-equals");
+    let root = tmp.path().join("a=b");
+    let (target, _, plan) = tool(&root, "");
+    write(
+        &root.join("lib/piece.c"),
+        "#include <stdio.h>\n#include \"other.h\"\n\
+         int piece(int v) {\n  if (v > 9) fprintf(stderr, \"%s\\n\", __FILE__);\n\
+         \x20 return other_used(v);\n}\n",
+    );
+    let facts = harness_scan::CFrontend.scan(&target).expect("scan");
+    let rust = request(&target, &facts, &plan, "u-piece", true).expect("asked");
+    let says = section(&rust.user, "BUILD AND MACHINE").expect("the build");
+    assert!(
+        says.contains("__FILE__ in lib/piece.c stands for the full path the judge hands")
+            && says.contains("write \"lib/piece.c\", and say so in your notes."),
+        "{says}"
+    );
+    let test = driver_request(&target, &facts, &plan, "u-piece", true);
+    let says = section(&test, "BUILD AND MACHINE").expect("the build");
+    assert!(
+        says.contains("Leave out every call that makes the unit print a message holding __FILE__"),
+        "{says}"
+    );
 }
 
 /// C the compiler refuses is asked about from its source, and the request

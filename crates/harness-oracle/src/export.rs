@@ -339,6 +339,7 @@ fn export_inner(
         None => None,
     };
     let runner = Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?;
+    base.learn_file_names(&runner)?;
     let target_dir = build.join("target");
     std::fs::create_dir_all(&target_dir).map_err(|e| Error::io(&target_dir, e))?;
     progress.message("building the exported folder with cargo…");

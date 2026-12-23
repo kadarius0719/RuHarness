@@ -76,6 +76,7 @@ pub(crate) fn asking(
         _ => None,
     };
     let runner = Runner::new(&base.root, base.allowlist.clone(), base.timeout, profile)?;
+    base.learn_file_names(&runner)?;
     Ok((base, runner, dir))
 }
 
