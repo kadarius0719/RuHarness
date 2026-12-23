@@ -188,6 +188,47 @@ pub fn known(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<Option<Finding>,
     Ok((found.into_iter().filter(|f| f.holds_for(of))).min_by_key(|f| !f.certain()))
 }
 
+/// All that checks saw vary of the Rust of `unit` that stands in the crate
+/// `dir`, whatever it was judged with then, and whether each was held against
+/// it (a note of runs that were only cut off, once, was not). A check that
+/// passed since, with another compiler or another linked piece, does not undo
+/// what was seen: for a reader who is told of it, never for a verdict. An
+/// error names the file that cannot be read.
+pub fn seen_of_crate(
+    ledger: &Ledger,
+    unit: &str,
+    dir: &Path,
+) -> Result<Vec<(Finding, bool)>, Error> {
+    let (_, listed) = read(&ledger.rust_found_to_vary_path(unit))?;
+    let mut all: Vec<(Finding, bool)> = listed.into_iter().map(|f| (f, true)).collect();
+    let notes = ledger.rust_not_ended_dir(unit);
+    match std::fs::read_dir(&notes) {
+        Ok(entries) => {
+            let mut paths = Vec::new();
+            for entry in entries {
+                paths.push(entry.map_err(|e| Error::io(&notes, e))?.path());
+            }
+            paths.sort();
+            // The notes taken back stand in a folder beside these.
+            for path in paths
+                .iter()
+                .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            {
+                let bytes = crate::ledger::read_regular(path, MAX_BYTES)?;
+                let note = serde_json::from_slice(&bytes)
+                    .map_err(|e| Error::parse(path, e.to_string()))?;
+                all.push((note, false));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::io(&notes, e)),
+    }
+    // A crate without the two files is never on the list.
+    let files = digest_of_crate(dir).unwrap_or_default();
+    all.retain(|(f, _)| f.files == files);
+    Ok(all)
+}
+
 /// Whether all that was ever held against the Rust `of` of `unit` is that runs
 /// of it were cut off, and none of it holds any more: runs are given longer
 /// now. It was never judged fairly.
@@ -519,6 +560,71 @@ fn read_lines(path: &Path) -> Result<(String, Vec<Finding>), Error> {
 mod tests {
     use super::*;
     use crate::verdict::{ONE_RUN_THAT_DID_NOT_MATCH, RUST_VARIES_LEAD_IN};
+
+    /// What was seen of the Rust that stands there is found again whatever it
+    /// was judged with; of other Rust, nothing; and a file that cannot be read
+    /// is named.
+    #[test]
+    fn what_was_seen_of_the_rust_in_use_is_found_whatever_it_was_judged_with() {
+        let root = std::env::temp_dir().join(format!("rust-seen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ledger = Ledger::new(root.clone());
+        let dir = ledger.unit_dir("u").join("u_rs");
+        std::fs::create_dir_all(dir.join("src")).expect("dir");
+        let write = |logic: &str| {
+            std::fs::write(dir.join("src/logic.rs"), logic).expect("logic");
+            std::fs::write(dir.join("src/ffi.rs"), "// ffi\n").expect("ffi");
+        };
+        let saw = |inputs: &str, detail: &str| {
+            let files = digest_of_crate(&dir).expect("the two files");
+            let of = Of {
+                files: &files,
+                inputs,
+                modules: "",
+                limit_secs: 5,
+            };
+            add(&ledger, "u", of, ("differential-driver", detail), None).expect("added");
+        };
+        let seen = || -> Vec<(String, bool)> {
+            let seen = seen_of_crate(&ledger, "u", &dir).expect("reads");
+            seen.into_iter().map(|(f, c)| (f.inputs, c)).collect()
+        };
+        write("// one\n");
+        assert_eq!(seen(), []);
+        saw(
+            "old c",
+            &format!("{RUST_VARIES_LEAD_IN}1 of 20 runs did not match the C"),
+        );
+        let cut = format!(
+            "{RUST_VARIES_LEAD_IN}1 of 2 runs did not match the C.{ONE_RUN_THAT_DID_NOT_MATCH}\
+             candidate run failed: timed out after 5s; none of its output had arrived by then"
+        );
+        saw("new c", &cut);
+        assert_eq!(
+            seen(),
+            [("old c".to_string(), true), ("new c".to_string(), false)]
+        );
+        write("// two\n");
+        assert_eq!(seen(), []);
+        // Passed since: the note is taken back.
+        write("// one\n");
+        let files = digest_of_crate(&dir).expect("the two files");
+        let of = Of {
+            files: &files,
+            inputs: "new c",
+            modules: "",
+            limit_secs: 5,
+        };
+        passed(&ledger, "u", of).expect("passed");
+        assert_eq!(seen(), [("old c".to_string(), true)]);
+        let list = ledger.rust_found_to_vary_path("u");
+        std::fs::write(&list, "{").expect("written");
+        let Err(Error::Parse { path, .. }) = seen_of_crate(&ledger, "u", &dir) else {
+            panic!("it cannot be read")
+        };
+        assert_eq!(path, list);
+        std::fs::remove_dir_all(&root).expect("the test's own folder");
+    }
 
     /// Seen once, it stands for those files on those inputs, and for no
     /// others; the list is only ever added to.
