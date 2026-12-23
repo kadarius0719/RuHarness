@@ -11,8 +11,8 @@
 
 use crate::attempts::Asked;
 use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
-use crate::inputs_check::{files_words, skipped_words, thousands, Report, Shape};
-use crate::perf::results::Row;
+use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report, Shape};
+use crate::perf::results::{FailedRun, Row};
 use crate::runtime_view::shell_quote;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +37,7 @@ pub struct Reach {
     pub test_programs: Vec<(String, Strength)>,
     /// The uses of `unsafe` in the Rust written out.
     pub unsafe_uses: UnsafeUses,
-    /// The speed measured of the program.
+    /// The speed measured of the program and of its pieces.
     pub speed: Speed,
     /// Every crate, by its folder, the start's too, and who wrote its Rust.
     pub writers: Vec<(String, Writer)>,
@@ -66,11 +66,21 @@ pub enum RealInputs {
     /// There is one, and this file of the project's, which holds it, cannot
     /// be read.
     Unreadable(String),
-    /// The pieces in Rust, or their Rust, changed since the report, of this
-    /// date.
-    OutOfDate(String),
+    /// The pieces in Rust, or their Rust, changed since the report.
+    OutOfDate(Box<OldReport>),
     /// The report is of the program as it stands.
     Current(Box<Report>),
+}
+
+/// What a report on many real inputs held that is older than the program.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OldReport {
+    /// Its date.
+    pub when: String,
+    /// What it counted.
+    pub counts: Counts,
+    /// The program did not link then, and nothing was run.
+    pub did_not_link: bool,
 }
 
 /// How the program's start was checked.
@@ -200,25 +210,30 @@ impl UnsafeUses {
     }
 }
 
-/// The speed measured of the program.
+/// The speed measured of the program and of its pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Speed {
-    /// There is no record, or it holds no row.
+    /// There is no record, or its files hold no row.
     NotMeasured,
-    /// There is one, and this file of the project's, which holds it, cannot
-    /// be used: not read, not parsed, or of another shape.
-    Unusable(String),
     /// What the record holds.
     Recorded(Box<Measures>),
 }
 
-/// The record of the speed, every row of it.
+/// The record of the speed, every row of every file of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Measures {
     /// The rows of the program as it stood, one a workload.
     pub rows: Vec<Measure>,
     /// How many workloads have a row of the C alone, and none of the program.
     pub c_alone: usize,
+    /// The file of the project's that holds both, when it is there and cannot
+    /// be used: not read, not parsed, or of another shape.
+    pub unusable: Option<String>,
+    /// The rows of single pieces, each with the piece's folder: that piece in
+    /// Rust and the rest of the program in C. Never among the program's.
+    pub pieces: Vec<(String, Measure)>,
+    /// The pieces' files that are there and cannot be used.
+    pub pieces_unusable: Vec<String>,
     /// The file that lists the workloads, when it is there and cannot be gone
     /// by, and what could not be done with it: "read" or "used".
     pub workloads_file: Option<(String, &'static str)>,
@@ -233,15 +248,38 @@ pub struct Measure {
     pub workload: String,
     /// What it came to.
     pub came: Came,
-    /// Why it is not of the program as it stands; `None` when it is.
+    /// Why it is not of the program (or the piece) as it stands; `None` when
+    /// it is.
     pub not_counted: Option<NotCounted>,
     /// The row keeps an earlier finding that the program behaved differently
     /// from the C, which no later measure cleared
     /// ([`Row::found_before`]).
     pub found_before: bool,
-    /// The row keeps a later try that came to no measure
+    /// Why a later try, kept beside the row, came to no measure
     /// ([`Row::last_try`]).
-    pub later_try: bool,
+    pub later_try: Option<String>,
+}
+
+impl Measure {
+    /// What `row`, of the program or of a piece, holds.
+    pub fn of(row: &Row, not_counted: Option<NotCounted>) -> Measure {
+        Measure {
+            workload: row.workload.clone(),
+            came: Came::of(&row.outcome, row.failed_run.as_ref()),
+            not_counted,
+            found_before: row.found_before.is_some(),
+            later_try: (row.last_try.as_ref()).map(|t| match Came::of(&t.outcome, None) {
+                Came::NoFigure(_, why) | Came::Different(why) => why,
+                // The replace rule keeps no such try beside a row.
+                Came::Figure => "the record does not tell why".to_string(),
+            }),
+        }
+    }
+
+    /// A difference from the C stands in the row, found then or earlier.
+    fn differs(&self) -> bool {
+        self.found_before || matches!(self.came, Came::Different(_))
+    }
 }
 
 /// What a row came to, in the order the README tells it.
@@ -249,44 +287,46 @@ pub struct Measure {
 pub enum Came {
     /// A figure.
     Figure,
-    /// The program behaved differently from the C.
-    Different,
+    /// The program did not do as the C did: in words, for after a comma.
+    Different(String),
     /// No figure, and why; the number is the kind's place in the telling.
     NoFigure(u8, String),
 }
 
+/// What the program did when a measure found that it prints, or ends,
+/// otherwise than the C.
+const BEHAVED_DIFFERENTLY: &str = "the program behaved differently from the C";
+
 impl Came {
-    /// What `row`, of the program as it stood, came to: no more than its
-    /// outcome and the run it names hold.
-    pub fn of(row: &Row) -> Came {
+    /// What a row of `outcome`, whose `failed` run ended otherwise, came to:
+    /// no more than the two hold. The program ending otherwise than the C is a
+    /// difference, as it is for the check on real inputs.
+    fn of(outcome: &str, failed: Option<&FailedRun>) -> Came {
         let none = |place, why: &str| Came::NoFigure(place, why.to_string());
-        match row.outcome.as_str() {
+        match outcome {
             "measured" => Came::Figure,
-            "behaves-differently" => Came::Different,
-            o if o.starts_with("run-failed: ") && o != "run-failed: unmeasurable" => {
-                match &row.failed_run {
-                    Some(run) => Came::NoFigure(
-                        0,
-                        format!(
-                            "a timed run of {} did not end as its first runs did ({})",
-                            if run.side == "c" {
-                                "the C"
-                            } else {
-                                "the program"
-                            },
-                            match run.end.as_str() {
-                                "timeout" => "it ran out of time",
-                                end => end,
-                            }
-                        ),
+            "behaves-differently" => Came::Different(BEHAVED_DIFFERENTLY.to_string()),
+            o if o.starts_with("run-failed: ") && o != "run-failed: unmeasurable" => match failed {
+                Some(run) if run.side == "c" => Came::NoFigure(
+                    0,
+                    format!(
+                        "a timed run of the C did not end as its first runs did ({})",
+                        ended(&run.end)
                     ),
-                    // The C had ended both its runs by then.
-                    None if o == "run-failed: timeout" => {
-                        none(0, "the program ran out of time where the C did not")
-                    }
-                    None => none(0, "a run failed"),
+                ),
+                // Its first run had ended as the C's had, else it would be
+                // told as behaving differently.
+                Some(run) => Came::Different(format!(
+                    "a timed run of the program did not end as its first run did, which had ended \
+                     as the C's had ({})",
+                    ended(&run.end)
+                )),
+                // The C had ended both its runs by then.
+                None if o == "run-failed: timeout" => {
+                    Came::Different("the program ran out of time where the C did not".to_string())
                 }
-            }
+                None => none(0, "a run failed, and the record does not tell whose"),
+            },
             "could-not-start" => none(0, "the program could not be started"),
             "stopped-by-sigkill" => {
                 none(1, "a run was ended by a kill signal the tool did not send")
@@ -303,6 +343,14 @@ impl Came {
             "not-verified" | "replaces-mismatch" => none(3, "a piece could not be measured"),
             other => Came::NoFigure(4, format!("the record says only `{other}`")),
         }
+    }
+}
+
+/// How a run ended, as the record writes it.
+fn ended(end: &str) -> &str {
+    match end {
+        "timeout" => "it ran out of time",
+        end => end,
     }
 }
 
@@ -539,6 +587,37 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
     Some(text)
 }
 
+/// What a report held that is older than the program.
+fn older_real_inputs(old: &OldReport) -> String {
+    let c = &old.counts;
+    let held = if old.did_not_link {
+        "The program did not link then, so nothing was run".to_string()
+    } else {
+        let mut held = format!("It held {}", count(c.runs, "run", "runs"));
+        held.push_str(&match c.different {
+            0 if c.identical == 0 => ", and no run could be compared".to_string(),
+            0 => format!(
+                "; in the {} that could be compared the two programs gave the same result",
+                thousands(c.identical)
+            ),
+            n => format!(
+                "; in {} the two programs gave different results",
+                count(n, "run", "runs")
+            ),
+        });
+        if c.skipped_total() > 0 {
+            held.push_str(&format!("; {}", skipped_words(c)));
+        }
+        held
+    };
+    format!(
+        "The check of the whole program on many real inputs is older than the program: it was made \
+         on {}, and the pieces or their Rust changed since, so it does not count for the program \
+         as it stands. {held}.",
+        crate::text::safe_line(&old.when)
+    )
+}
+
 /// The check on many real inputs.
 fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     const TITLE: &str = "**The real inputs.**";
@@ -555,14 +634,7 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
                 code(file)
             ))
         }
-        RealInputs::OutOfDate(when) => {
-            return Some(format!(
-                "{TITLE} The check of the whole program on many real inputs is older than the \
-                 program: it was made on {}, and the pieces or their Rust changed since. Nothing \
-                 of it is counted here.",
-                crate::text::safe_line(when)
-            ))
-        }
+        RealInputs::OutOfDate(old) => return Some(format!("{TITLE} {}", older_real_inputs(old))),
         RealInputs::Current(report) => report,
     };
     if report.mixed_link.is_some() {
@@ -1001,50 +1073,98 @@ fn unsafe_rust(u: &UnsafeUses) -> Option<String> {
     Some(text)
 }
 
-/// What a row that is no figure is of: the program as it stands or not.
-fn of_today(not: &Option<NotCounted>) -> String {
+/// What a row is of: `what` ("the program as it stands") or not.
+fn of_today(not: &Option<NotCounted>, what: &str) -> String {
     match not {
-        None => "this is the program as it stands, its start still in C".to_string(),
+        None => format!("this is {what}"),
         Some(NotCounted::AsC(n)) => format!(
             "{} measured as C, the program's start not counted",
             count(*n as u64, "piece was", "pieces were")
         ),
         Some(NotCounted::Older(changed)) => format!(
             "this is older than what stands today: {}",
-            changed.join(", ")
+            crate::text::safe_line(&changed.join(", "))
         ),
         Some(NotCounted::NotKnown) => {
-            "whether this is the program as it stands could not be worked out".to_string()
+            format!(
+                "whether this is {} could not be worked out",
+                what.split(',').next().unwrap_or(what)
+            )
         }
     }
 }
 
-/// The speed: every row of the record is in one of the numbers said.
+/// The rows of one kind together, in the order the README tells them.
+fn by_kind<'a, T>(
+    rows: &'a [T],
+    measure: impl Fn(&'a T) -> &'a Measure,
+) -> BTreeMap<(&'a Came, &'a Option<NotCounted>), Vec<&'a T>> {
+    let mut kinds: BTreeMap<_, Vec<&T>> = BTreeMap::new();
+    for row in rows {
+        let m = measure(row);
+        kinds
+            .entry((&m.came, &m.not_counted))
+            .or_default()
+            .push(row);
+    }
+    kinds
+}
+
+/// The later tries kept beside `rows`, by why they came to no measure: "on 1
+/// workload, the program did not link", counted as `on` says.
+fn later_tries<'a>(
+    rows: impl Iterator<Item = &'a Measure>,
+    on: impl Fn(usize) -> String,
+) -> Option<String> {
+    let mut why: BTreeMap<&String, usize> = BTreeMap::new();
+    for row in rows {
+        if let Some(words) = &row.later_try {
+            *why.entry(words).or_default() += 1;
+        }
+    }
+    let said: Vec<String> = (why.into_iter())
+        .map(|(why, n)| format!("{}, {}", on(n), crate::text::safe_line(why)))
+        .collect();
+    (!said.is_empty()).then(|| said.join("; "))
+}
+
+/// Said of a file of the record that cannot be used.
+fn not_usable(files: &[String]) -> String {
+    format!(
+        "There is a record of it, and what it says is not known: {} could not be used.",
+        folders(files)
+    )
+}
+
+/// The speed: every row of every file of the record is in one of the numbers
+/// said, the program's here and the pieces' in a paragraph of their own.
 fn speed(speed: &Speed) -> Option<String> {
     let record = match speed {
         Speed::NotMeasured => return Some("**Speed.** Not measured.".to_string()),
-        Speed::Unusable(file) => {
-            return Some(format!(
-                "**Speed.** There is a record of it, and what it says is not known: {} could not \
-                 be used.",
-                code(file)
-            ))
-        }
         Speed::Recorded(record) => record,
     };
+    let of_pieces = !(record.pieces.is_empty() && record.pieces_unusable.is_empty());
     let on = |n: usize| format!("on {}", count(n as u64, "workload", "workloads"));
     let named = |rows: &[&Measure]| {
         let names: Vec<String> = rows.iter().map(|r| code(&r.workload)).collect();
         format!("{} ({})", on(rows.len()), names.join(", "))
     };
-    let mut kinds: BTreeMap<(&Came, &Option<NotCounted>), Vec<&Measure>> = BTreeMap::new();
-    for row in &record.rows {
-        let kind = kinds.entry((&row.came, &row.not_counted)).or_default();
-        kind.push(row);
-    }
+    let mut kinds = by_kind(&record.rows, |row| row);
     let mut said: Vec<String> = Vec::new();
     let counted = kinds.remove(&(&Came::Figure, &None)).map_or(0, |r| r.len());
     let shown = format!("{}, in the project's folder,", code(&record.command));
+    if let Some(file) = &record.unusable {
+        said.push(not_usable(std::slice::from_ref(file)));
+    } else if record.rows.is_empty() {
+        let mut words = "The program as it stands was not measured beside the C".to_string();
+        if record.c_alone > 0 {
+            words.push_str(&format!(
+                ": {}, the record holds a row of the C alone",
+                on(record.c_alone)
+            ));
+        }
+        said.push(format!("{words}."));
+    }
     if counted > 0 {
         said.push(format!(
             "Measured beside the C {}, every piece in Rust and the program's start still in C. \
@@ -1054,24 +1174,27 @@ fn speed(speed: &Speed) -> Option<String> {
     }
     let (mut figures, mut different, mut none) = (Vec::new(), Vec::new(), Vec::new());
     for ((came, not), rows) in &kinds {
-        let of = of_today(not);
+        let of = of_today(not, "the program as it stands, its start still in C");
         let n = on(rows.len());
         match came {
             Came::Figure => figures.push(match not {
                 Some(NotCounted::Older(changed)) => format!(
                     "{n}, it is older than what stands today ({})",
-                    changed.join(", ")
+                    crate::text::safe_line(&changed.join(", "))
                 ),
                 Some(NotCounted::NotKnown) => {
                     format!("{n}, whether it still holds could not be worked out")
                 }
                 _ => format!("{n}, {of}"),
             }),
-            Came::Different => different.push(format!(
-                "{}, the program behaved differently from the C ({of})",
-                named(rows)
+            Came::Different(how) => different.push(format!(
+                "{}, {} ({of})",
+                named(rows),
+                crate::text::safe_line(how)
             )),
-            Came::NoFigure(_, why) => none.push(format!("{n}, {why} ({of})")),
+            Came::NoFigure(_, why) => {
+                none.push(format!("{n}, {} ({of})", crate::text::safe_line(why)))
+            }
         }
     }
     if !figures.is_empty() {
@@ -1100,45 +1223,196 @@ fn speed(speed: &Speed) -> Option<String> {
     let before: Vec<&Measure> = record.rows.iter().filter(|r| r.found_before).collect();
     if !before.is_empty() {
         said.push(format!(
-            "An earlier speed measure found, {}, that the program behaved differently from the \
-             C. The record keeps that as not cleared by a later one, and does not tell which \
-             Rust it was.",
+            "An earlier speed measure found, {}, that {BEHAVED_DIFFERENTLY}. {NOT_CLEARED}",
             named(&before)
         ));
     }
-    match record.rows.iter().filter(|r| r.later_try).count() {
-        0 => {}
-        n => said.push(format!(
-            "Of the workloads above, {}, a later try came to no measure.",
-            on(n)
-        )),
-    }
-    if record.c_alone > 0 {
+    if let Some(tries) = later_tries(record.rows.iter(), on) {
         said.push(format!(
-            "{}, the record holds a row of the C alone and none of this program.",
+            "Of the workloads above, a later try came to no measure: {tries}."
+        ));
+    }
+    if !record.rows.is_empty() && record.c_alone > 0 {
+        said.push(format!(
+            "{}, the record holds a row of the C alone and none of the program as it stands.",
             on(record.c_alone).replacen("on ", "On ", 1)
         ));
     }
-    if let Some((file, what)) = &record.workloads_file {
-        said.push(format!(
-            "The file that lists the workloads, {}, could not be {what}.",
-            code(file)
-        ));
+    if !record.rows.is_empty() {
+        said.extend(workloads_file(record));
     }
-    if counted == 0 {
+    // The pieces' own paragraph names the command for theirs.
+    if counted == 0 && !(record.rows.is_empty() && record.c_alone == 0) {
         said.push(format!("{shown} shows the record."));
     }
-    let text = format!("**Speed.** {}", said.join(" "));
-    Some(crate::text::safe_line(&text))
+    let mut text = format!("**Speed.** {}", said.join(" "));
+    if of_pieces {
+        text.push_str(" What was measured of single pieces is told next.\n\n");
+        text.push_str(&speed_of_pieces(record));
+    }
+    Some(text)
 }
 
-/// A difference from the C is told of in the section: one the check on real
-/// inputs or the speed measure found, whatever Rust it was found in.
-pub fn tells_of_a_difference(reach: &Reach) -> bool {
-    let real = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.different > 0);
-    let speed = matches!(&reach.speed, Speed::Recorded(record)
-        if record.rows.iter().any(|r| r.found_before || r.came == Came::Different));
-    real || speed
+/// Said of an earlier difference that the record keeps beside a row.
+const NOT_CLEARED: &str = "The record keeps that as not cleared by a later one, and does not tell \
+                           which Rust it was.";
+
+/// Said when the file that lists the workloads cannot be gone by.
+fn workloads_file(record: &Measures) -> Option<String> {
+    (record.workloads_file.as_ref()).map(|(file, what)| {
+        format!(
+            "The file that lists the workloads, {}, could not be {what}.",
+            code(file)
+        )
+    })
+}
+
+/// The speed of single pieces: a list of which each row of the pieces' files
+/// is in one line, and then what is kept beside a row.
+fn speed_of_pieces(record: &Measures) -> String {
+    let mut text = String::from("**The speed of single pieces.** ");
+    let rows = &record.pieces;
+    let on = |row: &(String, Measure)| {
+        format!("{} on the workload {}", code(&row.0), code(&row.1.workload))
+    };
+    let named = |rows: &[&(String, Measure)]| {
+        let named: Vec<String> = rows.iter().map(|row| on(row)).collect();
+        named.join(", ")
+    };
+    let mut after: Vec<String> = Vec::new();
+    if rows.is_empty() {
+        after.push(not_usable(&record.pieces_unusable));
+    } else {
+        text.push_str(&format!(
+            "One piece was in Rust each time, and the rest of the program in C: that is not the \
+             program as it stands. The record holds {}of one piece on one workload:\n\n",
+            match rows.len() as u64 {
+                1 => "1 such measure, ".to_string(),
+                n => format!("{} such measures, each ", thousands(n)),
+            }
+        ));
+        for ((came, not), rows) in by_kind(rows, |row| &row.1) {
+            let n = thousands(rows.len() as u64);
+            let of = of_today(not, "the piece as it stands");
+            let pieces: BTreeSet<&String> = rows.iter().map(|(piece, _)| piece).collect();
+            let pieces = count(pieces.len() as u64, "piece", "pieces");
+            text.push_str(&match came {
+                Came::Figure => format!("- {n}, of {pieces}, came to a figure ({of})\n"),
+                Came::Different(how) => format!(
+                    "- {n} found a difference ({}): {} ({of})\n",
+                    named(&rows),
+                    crate::text::safe_line(how)
+                ),
+                Came::NoFigure(_, why) => format!(
+                    "- {n}, of {pieces}, came to no figure: {} ({of})\n",
+                    crate::text::safe_line(why)
+                ),
+            });
+        }
+        text.push('\n');
+        if !record.pieces_unusable.is_empty() {
+            after.push(format!(
+                "There is more of the record, and what it says is not known: {} could not be used.",
+                folders(&record.pieces_unusable)
+            ));
+        }
+    }
+    let before: Vec<&(String, Measure)> = rows.iter().filter(|r| r.1.found_before).collect();
+    if !before.is_empty() {
+        after.push(format!(
+            "An earlier speed measure found, with {}, that {BEHAVED_DIFFERENTLY}. {NOT_CLEARED}",
+            named(&before)
+        ));
+    }
+    let tries = later_tries(rows.iter().map(|r| &r.1), |n| {
+        format!("for {}", thousands(n as u64))
+    });
+    if let Some(tries) = tries {
+        after.push(format!(
+            "Of the measures above, a later try came to no measure: {tries}."
+        ));
+    }
+    if record.rows.is_empty() {
+        after.extend(workloads_file(record));
+    }
+    if !rows.is_empty() {
+        after.push(format!(
+            "{}, in the project's folder, shows them.",
+            code(&record.command)
+        ));
+    }
+    text.push_str(&after.join(" "));
+    text
+}
+
+/// A difference from the C that stands in a record the tool keeps, whatever
+/// Rust it was found in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// The check on many real inputs, of the Rust as it stands or, `older`, of
+    /// an earlier one: in how many of its runs the results were different.
+    RealInputs {
+        /// The runs whose results were different.
+        different: u64,
+        /// All its runs.
+        runs: u64,
+        /// The report is older than the program.
+        older: bool,
+    },
+    /// The speed measure: on how many workloads.
+    Speed {
+        /// The workloads, of the program and of single pieces, each once.
+        workloads: usize,
+        /// Only measures of single pieces hold it.
+        only_pieces: bool,
+        /// Only earlier measures found it: it is kept beside later rows.
+        only_earlier: bool,
+    },
+}
+
+/// Every difference from the C on record. The one place that decides it: the
+/// README's last word and the line `harness export` ends with both read this
+/// and nothing else.
+pub fn differences(reach: &Reach) -> Vec<Found> {
+    let mut found = Vec::new();
+    let real = match &reach.real_inputs {
+        RealInputs::Current(report) => Some((&report.counts, false)),
+        RealInputs::OutOfDate(old) => Some((&old.counts, true)),
+        RealInputs::NotRun | RealInputs::Unreadable(_) => None,
+    };
+    if let Some((counts, older)) = real.filter(|(counts, _)| counts.different > 0) {
+        found.push(Found::RealInputs {
+            different: counts.different,
+            runs: counts.runs,
+            older,
+        });
+    }
+    if let Speed::Recorded(record) = &reach.speed {
+        let rows = || {
+            let pieces = record.pieces.iter().map(|(_, row)| (row, true));
+            (record.rows.iter().map(|row| (row, false)))
+                .chain(pieces)
+                .filter(|(row, _)| row.differs())
+        };
+        let workloads: BTreeSet<&String> = rows().map(|(row, _)| &row.workload).collect();
+        if !workloads.is_empty() {
+            found.push(Found::Speed {
+                workloads: workloads.len(),
+                only_pieces: rows().all(|(_, piece)| piece),
+                only_earlier: rows().all(|(row, _)| !matches!(row.came, Came::Different(_))),
+            });
+        }
+    }
+    found
+}
+
+/// The sentence of the README's last word on [`differences`], when there is
+/// one on record.
+pub fn found_words(reach: &Reach) -> Option<&'static str> {
+    (!differences(reach).is_empty()).then_some(
+        "At least one check found it behaving differently from the C, in the Rust that is here or \
+         in an earlier one: that section tells of it.",
+    )
 }
 
 /// Who wrote the Rust.
@@ -1242,8 +1516,43 @@ fn environment(reach: &Reach) -> Option<String> {
     ))
 }
 
-/// The three widest facts in one line, for the end of `harness export`.
+/// A difference on record as its own part of [`one_line`]; `None` when the
+/// part on the real inputs says it already.
+fn on_the_line(found: &Found) -> Option<String> {
+    Some(match found {
+        Found::RealInputs { older: false, .. } => return None,
+        Found::RealInputs {
+            different, runs, ..
+        } => format!(
+            "that older check found different results in {} of its {}",
+            thousands(*different),
+            count(*runs, "run", "runs")
+        ),
+        Found::Speed {
+            workloads,
+            only_pieces,
+            only_earlier,
+        } => format!(
+            "{} found a difference on {}{}",
+            if *only_earlier {
+                "an earlier speed measure"
+            } else {
+                "the speed measure"
+            },
+            count(*workloads as u64, "workload", "workloads"),
+            if *only_pieces {
+                ", with a single piece in Rust"
+            } else {
+                ""
+            }
+        ),
+    })
+}
+
+/// The three widest facts in one line, and every difference on record
+/// ([`differences`]), for the end of `harness export`.
 pub fn one_line(reach: &Reach) -> String {
+    let found = differences(reach);
     let scenarios = match reach.scenarios.compared.len() as u64 {
         _ if reach.scenarios.unreadable.is_some() => {
             "the judge's 3 samples, and no scenario is counted because the file that describes \
@@ -1277,18 +1586,26 @@ pub fn one_line(reach: &Reach) -> String {
                 count(r.shapes.len() as u64, "form", "forms"),
                 thousands(c.identical_both_error)
             );
-            for (n, what) in [
-                (c.different, "with different results"),
-                (c.skipped_total(), "skipped"),
-            ] {
-                if n > 0 {
-                    said.push_str(&format!(", {} {what}", thousands(n)));
+            for f in &found {
+                if let Found::RealInputs { different, .. } = f {
+                    said.push_str(&format!(
+                        ", {} with different results",
+                        thousands(*different)
+                    ));
                 }
+            }
+            if c.skipped_total() > 0 {
+                said.push_str(&format!(", {} skipped", thousands(c.skipped_total())));
             }
             said
         }
     };
-    format!("how far the checks reach: {scenarios}; {real}. The README says the rest")
+    let mut said = vec![scenarios, real];
+    said.extend(found.iter().filter_map(on_the_line));
+    format!(
+        "how far the checks reach: {}. The README says the rest",
+        said.join("; ")
+    )
 }
 
 /// A program's reach for the tests here and the README's.
@@ -1355,10 +1672,10 @@ pub(crate) mod fixture {
         Speed::Recorded(Box::new(Measures {
             rows: vec![Measure {
                 workload: "odd".into(),
-                came: Came::Different,
+                came: Came::Different("the program behaved differently from the C".into()),
                 not_counted: None,
                 found_before: false,
-                later_try: false,
+                later_try: None,
             }],
             command: "harness perf show".into(),
             ..Measures::default()
@@ -1548,16 +1865,58 @@ mod tests {
         );
     }
 
+    /// An older report of `runs` runs, of which so many differed and were
+    /// skipped.
+    fn older(runs: u64, different: u64, skipped: u64) -> OldReport {
+        let mut counts = report().counts;
+        counts.runs = runs;
+        counts.different = different;
+        counts.identical = runs - different - skipped;
+        counts.skipped.clear();
+        if skipped > 0 {
+            counts.skipped.insert("c-timed-out".into(), skipped);
+        }
+        OldReport {
+            when: "2026-12-12".into(),
+            counts,
+            did_not_link: false,
+        }
+    }
+
     #[test]
     fn a_check_on_real_inputs_that_is_out_of_date_is_said_so_and_not_counted() {
         let mut r = reach();
-        r.real_inputs = RealInputs::OutOfDate("2026-12-12".into());
+        r.real_inputs = RealInputs::OutOfDate(Box::new(older(24, 1, 1)));
         says(
             &r,
             "**The real inputs.** The check of the whole program on many real inputs is older \
              than the program: it was made on 2026-12-12, and the pieces or their Rust changed \
-             since. Nothing of it is counted here.\n\n",
+             since, so it does not count for the program as it stands. It held 24 runs; in 1 run \
+             the two programs gave different results; 1 skipped: the C program did not finish in \
+             10 s.\n\n",
         );
+        for (old, held) in [
+            (
+                older(24, 0, 1),
+                "It held 24 runs; in the 23 that could be compared the two programs gave the same \
+                 result; 1 skipped: the C program did not finish in 10 s.\n\n",
+            ),
+            (
+                older(1, 0, 1),
+                "It held 1 run, and no run could be compared; 1 skipped: the C program did not \
+                 finish in 10 s.\n\n",
+            ),
+            (
+                OldReport {
+                    did_not_link: true,
+                    ..older(0, 0, 0)
+                },
+                "The program did not link then, so nothing was run.\n\n",
+            ),
+        ] {
+            r.real_inputs = RealInputs::OutOfDate(Box::new(old));
+            says(&r, held);
+        }
         assert!(!section("two", &r).contains("| Form"));
         assert_eq!(
             one_line(&r),
@@ -1974,8 +2333,13 @@ mod tests {
             came,
             not_counted,
             found_before: false,
-            later_try: false,
+            later_try: None,
         }
+    }
+
+    /// The program printed something else than the C.
+    fn differs() -> Came {
+        Came::Different("the program behaved differently from the C".into())
     }
 
     /// A record of `rows` alone.
@@ -2004,7 +2368,11 @@ mod tests {
         };
         assert_eq!(speed_says(Speed::NotMeasured), "**Speed.** Not measured.");
         assert_eq!(
-            speed_says(Speed::Unusable("migration/perf/program.json".into())),
+            speed_says(Speed::Recorded(Box::new(Measures {
+                unusable: Some("migration/perf/program.json".into()),
+                command: "harness perf show".into(),
+                ..Measures::default()
+            }))),
             "**Speed.** There is a record of it, and what it says is not known: \
              `migration/perf/program.json` could not be used."
         );
@@ -2049,16 +2417,16 @@ mod tests {
         );
         // A difference alone, of each age.
         assert_eq!(
-            speed_says(recorded(vec![row("odd", Came::Different, None)])),
+            speed_says(recorded(vec![row("odd", differs(), None)])),
             "**Speed.** The speed measure, in runs of its own, found a difference: on 1 workload \
              (`odd`), the program behaved differently from the C (this is the program as it \
              stands, its start still in C). `harness perf show`, in the project's folder, shows \
              the record."
         );
         let text = speed_says(recorded(vec![
-            row("a", Came::Different, older()),
-            row("b", Came::Different, Some(NotCounted::AsC(1))),
-            row("c", Came::Different, Some(NotCounted::NotKnown)),
+            row("a", differs(), older()),
+            row("b", differs(), Some(NotCounted::AsC(1))),
+            row("c", differs(), Some(NotCounted::NotKnown)),
         ]));
         for said in [
             "on 1 workload (`a`), the program behaved differently from the C (this is older than \
@@ -2074,7 +2442,7 @@ mod tests {
         assert_eq!(
             speed_says(recorded(vec![
                 row("a", Came::Figure, None),
-                row("odd", Came::Different, None),
+                row("odd", differs(), None),
                 row("b", Came::Figure, None),
             ])),
             "**Speed.** Measured beside the C on 2 workloads, every piece in Rust and the \
@@ -2091,7 +2459,7 @@ mod tests {
             Some(NotCounted::NotKnown),
         );
         failed.found_before = true;
-        failed.later_try = true;
+        failed.later_try = Some("the program did not link".into());
         let Speed::Recorded(mut record) = recorded(vec![failed]) else {
             panic!("a record")
         };
@@ -2103,11 +2471,273 @@ mod tests {
              this is the program as it stands could not be worked out). An earlier speed measure \
              found, on 1 workload (`a`), that the program behaved differently from the C. The \
              record keeps that as not cleared by a later one, and does not tell which Rust it was. \
-             Of the workloads above, on 1 workload, a later try came to no measure. On 2 \
-             workloads, the record holds a row of the C alone and none of this program. The file \
-             that lists the workloads, `migration/perf/workloads.toml`, could not be used. \
-             `harness perf show`, in the project's folder, shows the record."
+             Of the workloads above, a later try came to no measure: on 1 workload, the program \
+             did not link. On 2 workloads, the record holds a row of the C alone and none of the \
+             program as it stands. The file that lists the workloads, \
+             `migration/perf/workloads.toml`, could not be used. `harness perf show`, in the \
+             project's folder, shows the record."
         );
+    }
+
+    /// The paragraphs on the speed of `record`, the pieces' too.
+    fn both_speeds(record: Measures) -> String {
+        let speed = Speed::Recorded(Box::new(Measures {
+            command: "harness perf show".into(),
+            ..record
+        }));
+        let text = section("two", &Reach { speed, ..reach() });
+        let from = text.find("**Speed.** ").expect("there");
+        let to = text.find("\n\n**Who wrote").expect("its end");
+        text[from..to].to_string()
+    }
+
+    fn of_piece(piece: &str, measure: Measure) -> (String, Measure) {
+        (format!("pieces/{piece}"), measure)
+    }
+
+    /// What was measured of single pieces is told apart from the program, and
+    /// every row of it is in one line.
+    #[test]
+    fn the_speed_of_single_pieces_is_told_apart_from_the_programs() {
+        // One piece alone, and it differed.
+        assert_eq!(
+            both_speeds(Measures {
+                pieces: vec![of_piece("caller_rs", row("odd", differs(), None))],
+                ..Measures::default()
+            }),
+            "**Speed.** The program as it stands was not measured beside the C. What was measured \
+             of single pieces is told next.\n\n\
+             **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
+             program in C: that is not the program as it stands. The record holds 1 such measure, \
+             of one piece on one workload:\n\n\
+             - 1 found a difference (`pieces/caller_rs` on the workload `odd`): the program \
+             behaved differently from the C (this is the piece as it stands)\n\n\
+             `harness perf show`, in the project's folder, shows them."
+        );
+        // Fewer than two pieces to measure: a row of the C, and the piece's.
+        let said = both_speeds(Measures {
+            c_alone: 1,
+            pieces: vec![of_piece("caller_rs", row("big", Came::Figure, None))],
+            ..Measures::default()
+        });
+        assert_eq!(
+            said,
+            "**Speed.** The program as it stands was not measured beside the C: on 1 workload, \
+             the record holds a row of the C alone. `harness perf show`, in the project's folder, \
+             shows the record. What was measured of single pieces is told next.\n\n\
+             **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
+             program in C: that is not the program as it stands. The record holds 1 such measure, \
+             of one piece on one workload:\n\n\
+             - 1, of 1 piece, came to a figure (this is the piece as it stands)\n\n\
+             `harness perf show`, in the project's folder, shows them."
+        );
+        // The program and its pieces, a row of each kind, what is kept beside
+        // rows, and a file that cannot be used.
+        let mut before = row(
+            "small",
+            Came::NoFigure(2, "the runs were too short to time".into()),
+            Some(NotCounted::Older(vec!["the Rust changed".into()])),
+        );
+        before.found_before = true;
+        before.later_try = Some("a piece did not build".into());
+        assert_eq!(
+            both_speeds(Measures {
+                rows: vec![row("big", Came::Figure, None)],
+                pieces: vec![
+                    of_piece("caller_rs", row("big", Came::Figure, None)),
+                    of_piece("caller_rs", before),
+                    of_piece("callee_rs", row("big", Came::Figure, None)),
+                    of_piece("callee_rs", row("small", Came::Figure, None)),
+                    of_piece(
+                        "callee_rs",
+                        row("odd", Came::Figure, Some(NotCounted::NotKnown))
+                    ),
+                ],
+                pieces_unusable: vec!["migration/perf/units/u-x.json".into()],
+                ..Measures::default()
+            }),
+            "**Speed.** Measured beside the C on 1 workload, every piece in Rust and the \
+             program's start still in C. `harness perf show`, in the project's folder, gives the \
+             figures. What was measured of single pieces is told next.\n\n\
+             **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
+             program in C: that is not the program as it stands. The record holds 5 such measures, \
+             each of one piece on one workload:\n\n\
+             - 3, of 2 pieces, came to a figure (this is the piece as it stands)\n\
+             - 1, of 1 piece, came to a figure (whether this is the piece as it stands could not \
+             be worked out)\n\
+             - 1, of 1 piece, came to no figure: the runs were too short to time (this is older \
+             than what stands today: the Rust changed)\n\n\
+             There is more of the record, and what it says is not known: \
+             `migration/perf/units/u-x.json` could not be used. An earlier speed measure found, \
+             with `pieces/caller_rs` on the workload `small`, that the program behaved differently \
+             from the C. The record keeps that as not cleared by a later one, and does not tell \
+             which Rust it was. Of the measures above, a later try came to no measure: for 1, a \
+             piece did not build. `harness perf show`, in the project's folder, shows them."
+        );
+        // Only a file that cannot be used.
+        assert_eq!(
+            both_speeds(Measures {
+                pieces_unusable: vec!["migration/perf/units/u-x.json".into()],
+                ..Measures::default()
+            }),
+            "**Speed.** The program as it stands was not measured beside the C. What was measured \
+             of single pieces is told next.\n\n\
+             **The speed of single pieces.** There is a record of it, and what it says is not \
+             known: `migration/perf/units/u-x.json` could not be used."
+        );
+        // The program's own cannot be used, and a piece's can.
+        assert!(both_speeds(Measures {
+            unusable: Some("migration/perf/program.json".into()),
+            pieces: vec![of_piece("caller_rs", row("big", Came::Figure, None))],
+            ..Measures::default()
+        })
+        .starts_with(
+            "**Speed.** There is a record of it, and what it says is not known: \
+             `migration/perf/program.json` could not be used. What was measured of single pieces \
+             is told next.\n\n**The speed of single pieces.** One piece was in Rust each time"
+        ));
+    }
+
+    /// The README's last word and the line the export ends with tell of a
+    /// difference in exactly the same cases: every record that can hold one,
+    /// with one in it and without.
+    #[test]
+    fn the_last_word_and_the_line_tell_of_the_same_differences() {
+        let program = |rows| recorded(rows);
+        let pieces = |rows: Vec<Measure>| {
+            Speed::Recorded(Box::new(Measures {
+                pieces: rows.into_iter().map(|m| of_piece("caller_rs", m)).collect(),
+                ..Measures::default()
+            }))
+        };
+        let before = |workload: &str| Measure {
+            found_before: true,
+            ..row(workload, Came::Figure, None)
+        };
+        let old = |workload: &str| {
+            let why = NotCounted::Older(vec!["the Rust changed".into()]);
+            row(workload, differs(), Some(why))
+        };
+        let current = |different: u64| {
+            let mut report = report();
+            report.counts.different = different;
+            report.counts.identical -= different;
+            RealInputs::Current(Box::new(report))
+        };
+        let real = |real_inputs| Reach {
+            real_inputs,
+            ..reach()
+        };
+        let speed = |speed| Reach { speed, ..reach() };
+        let ended = Came::Different("the program ran out of time where the C did not".into());
+        let unusable = Speed::Recorded(Box::new(Measures {
+            unusable: Some("migration/perf/program.json".into()),
+            pieces_unusable: vec!["migration/perf/units/u.json".into()],
+            ..Measures::default()
+        }));
+        let both = Speed::Recorded(Box::new(Measures {
+            rows: vec![row("odd", differs(), None)],
+            pieces: vec![
+                of_piece("caller_rs", row("odd", differs(), None)),
+                of_piece("callee_rs", before("big")),
+            ],
+            ..Measures::default()
+        }));
+        // What stands on the line of each, and in the README's section.
+        let cases: Vec<(Reach, Option<(&str, &str)>)> = vec![
+            (reach(), None),
+            (real(RealInputs::NotRun), None),
+            (real(RealInputs::Unreadable("migration/x".into())), None),
+            (real(RealInputs::OutOfDate(Box::new(older(24, 0, 1)))), None),
+            (speed(unusable), None),
+            (speed(program(vec![row("big", Came::Figure, None)])), None),
+            (speed(pieces(vec![row("big", Came::Figure, None)])), None),
+            (
+                real(current(1)),
+                Some((
+                    ", 1 with different results. The README",
+                    "In 1 run the two programs gave different results",
+                )),
+            ),
+            (
+                real(RealInputs::OutOfDate(Box::new(older(24, 1, 1)))),
+                Some((
+                    "; the check on many real inputs is older than the program; that older check \
+                     found different results in 1 of its 24 runs. The README",
+                    "in 1 run the two programs gave different results",
+                )),
+            ),
+            (
+                speed(program(vec![row("odd", differs(), None)])),
+                Some((
+                    "; the speed measure found a difference on 1 workload. The README",
+                    "found a difference: on 1 workload (`odd`)",
+                )),
+            ),
+            (
+                speed(program(vec![old("odd"), row("slow", ended, None)])),
+                Some((
+                    "; the speed measure found a difference on 2 workloads. The README",
+                    "found a difference: on 1 workload (`odd`)",
+                )),
+            ),
+            (
+                speed(program(vec![before("odd")])),
+                Some((
+                    "; an earlier speed measure found a difference on 1 workload. The README",
+                    "An earlier speed measure found, on 1 workload (`odd`)",
+                )),
+            ),
+            (
+                speed(pieces(vec![row("odd", differs(), None)])),
+                Some((
+                    "; the speed measure found a difference on 1 workload, with a single piece in \
+                     Rust. The README",
+                    "- 1 found a difference (`pieces/caller_rs` on the workload `odd`)",
+                )),
+            ),
+            (
+                speed(pieces(vec![before("odd")])),
+                Some((
+                    "; an earlier speed measure found a difference on 1 workload, with a single \
+                     piece in Rust. The README",
+                    "An earlier speed measure found, with `pieces/caller_rs` on the workload `odd`",
+                )),
+            ),
+            (
+                speed(both),
+                Some((
+                    "; the speed measure found a difference on 2 workloads. The README",
+                    "- 1 found a difference (`pieces/caller_rs` on the workload `odd`)",
+                )),
+            ),
+        ];
+        for (reach, told) in cases {
+            let line = one_line(&reach);
+            let word = found_words(&reach);
+            let Some((on_the_line, in_the_section)) = told else {
+                assert_eq!(differences(&reach), [], "{line}");
+                assert_eq!(word, None, "{line}");
+                for words in ["different", "difference", "otherwise"] {
+                    assert!(!line.contains(words), "{line}");
+                }
+                continue;
+            };
+            assert_eq!(differences(&reach).len(), 1, "{line}");
+            assert_eq!(
+                word,
+                Some(
+                    "At least one check found it behaving differently from the C, in the Rust \
+                     that is here or in an earlier one: that section tells of it."
+                ),
+                "{line}"
+            );
+            assert!(
+                line.contains(on_the_line),
+                "not in it: {on_the_line}\n{line}"
+            );
+            says(&reach, in_the_section);
+        }
     }
 
     /// Every outcome a row of the program can have is a figure, a difference
@@ -2115,7 +2745,7 @@ mod tests {
     /// words for an outcome nobody thought of.
     #[test]
     fn every_outcome_of_a_measure_has_its_words() {
-        use crate::perf::results::{is_c_side, FailedRun, OUTCOMES};
+        use crate::perf::results::{is_c_side, OUTCOMES};
         let of = |outcome: &str, run: Option<(&str, &str)>| {
             let mut row: Row = serde_json::from_str(
                 r#"{"workload": "a", "outcome": "measured", "inputs": {"workload": "w",
@@ -2131,7 +2761,9 @@ mod tests {
                 index: 2,
                 end: end.into(),
             });
-            Came::of(&row)
+            let measure = Measure::of(&row, None);
+            assert_eq!(measure.later_try, None);
+            measure.came
         };
         for outcome in OUTCOMES
             .iter()
@@ -2139,7 +2771,10 @@ mod tests {
         {
             match of(outcome, None) {
                 Came::Figure => assert_eq!(*outcome, "measured"),
-                Came::Different => assert_eq!(*outcome, "behaves-differently"),
+                Came::Different(_) => assert!(
+                    ["behaves-differently", "run-failed: timeout"].contains(outcome),
+                    "{outcome}"
+                ),
                 Came::NoFigure(_, why) => {
                     assert!(
                         !why.contains(outcome) && !why.contains("says only"),
@@ -2149,13 +2784,14 @@ mod tests {
             }
         }
         let none = |place, why: &str| Came::NoFigure(place, why.into());
+        let other = |how: &str| Came::Different(how.into());
         for (outcome, run, came) in [
             (
                 "run-failed: exit",
                 Some(("other", "exit 3")),
-                none(
-                    0,
-                    "a timed run of the program did not end as its first runs did (exit 3)",
+                other(
+                    "a timed run of the program did not end as its first run did, which had ended \
+                     as the C's had (exit 3)",
                 ),
             ),
             (
@@ -2169,16 +2805,15 @@ mod tests {
             (
                 "run-failed: timeout",
                 Some(("other", "timeout")),
-                none(
-                    0,
-                    "a timed run of the program did not end as its first runs did (it ran out of \
-                     time)",
+                other(
+                    "a timed run of the program did not end as its first run did, which had ended \
+                     as the C's had (it ran out of time)",
                 ),
             ),
             (
                 "run-failed: timeout",
                 None,
-                none(0, "the program ran out of time where the C did not"),
+                other("the program ran out of time where the C did not"),
             ),
             (
                 "stopped-by-sigkill",
@@ -2342,7 +2977,7 @@ mod tests {
             speed: recorded(vec![
                 row("big", Came::Figure, None),
                 row("small", Came::Figure, Some(NotCounted::AsC(1))),
-                row("odd", Came::Different, None),
+                row("odd", differs(), None),
                 row(
                     "tiny",
                     Came::NoFigure(2, "the runs were too short to time".into()),

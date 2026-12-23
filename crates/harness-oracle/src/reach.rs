@@ -14,11 +14,12 @@ use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
 use harness_core::reach::{
-    Came, Caught, Functions, Measure, Measures, NotCounted, Reach, RealInputs, Scenarios, Speed,
-    Start, Strength, UnsafeUses, Writer,
+    Caught, Functions, Measure, Measures, NotCounted, OldReport, Reach, RealInputs, Scenarios,
+    Speed, Start, Strength, UnsafeUses, Writer,
 };
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// What [`gather`] reads.
 pub(crate) struct From<'a> {
@@ -100,7 +101,10 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
 
 /// The forms of the command that the last check of the program's start ran on
 /// real inputs, had it any: those it made of the scenarios it was made under,
-/// when they are today's.
+/// when they are today's. The flags may have changed since, which makes no
+/// verdict old: the first form is made of today's, and is not to be shown as
+/// one that ran. Each scenario's did, whatever the flags were: a features file
+/// holds no more scenarios than fit beside that form.
 fn start_forms(
     flags: &[String],
     snapshot: &FeatureSnapshot,
@@ -160,13 +164,15 @@ fn real_inputs(from: &From<'_>) -> RealInputs {
         report,
     ) {
         (ic::State::Fresh, Some(report)) => RealInputs::Current(Box::new(report)),
-        (_, Some(report)) => RealInputs::OutOfDate(
-            report
+        (_, Some(report)) => RealInputs::OutOfDate(Box::new(OldReport {
+            when: report
                 .ran_at
                 .get(..10)
                 .unwrap_or(&report.ran_at)
                 .to_string(),
-        ),
+            did_not_link: report.mixed_link.is_some(),
+            counts: report.counts,
+        })),
         (_, None) => {
             // No report, or one that is there and says nothing.
             let path = ic::report_path(from.ledger);
@@ -318,83 +324,212 @@ fn shown(from: &From<'_>, path: &std::path::Path) -> String {
     path.display().to_string()
 }
 
-/// What the record of the speed holds: every row of the program as it stood,
-/// a figure or not, and whether it is of the program as it stands. Speed is
-/// measured with the start in C, so only the other pieces are held to it;
-/// which computer and compilers it was measured with is not looked at.
+/// What the record of the speed holds: every row of the program as it stood
+/// and every row of every single piece, a figure or not, and whether it is of
+/// today's. Speed is measured with the start in C, so only the other pieces
+/// are held to it; which computer and compilers it was measured with is not
+/// looked at.
 fn speed(from: &From<'_>) -> Speed {
-    let path = results::program_path(&perf::perf_dir(from.ledger));
-    let program = match results::read_program(&path) {
-        Ok(Some(program)) => program,
-        Ok(None) => return Speed::NotMeasured,
-        Err(_) => return Speed::Unusable(shown(from, &path)),
+    let dir = perf::perf_dir(from.ledger);
+    let path = results::program_path(&dir);
+    let (program, unusable) = match results::read_program(&path) {
+        Ok(program) => (program.unwrap_or_default(), None),
+        Err(_) => (Default::default(), Some(shown(from, &path))),
     };
+    let (files, pieces_unusable) = piece_files(from, &dir);
     let rows = &program.as_it_stands;
     let c_alone = (program.c_alone.iter())
         .filter(|c| !rows.iter().any(|row| row.workload == c.workload))
         .count();
-    if rows.is_empty() && c_alone == 0 {
+    if rows.is_empty()
+        && c_alone == 0
+        && unusable.is_none()
+        && files.iter().all(|file| file.rows.is_empty())
+        && pieces_unusable.is_empty()
+    {
         return Speed::NotMeasured;
     }
-    let unusable = |what| Some((shown(from, &workloads::workloads_path(from.ledger)), what));
-    let (list, workloads_file) = match workloads::load(from.ledger) {
-        Ok(workloads::WorkloadsState::Ready(list)) => (Some(list), None),
-        Ok(workloads::WorkloadsState::NoFile | workloads::WorkloadsState::NoWorkload) => {
-            (None, None)
-        }
-        Ok(workloads::WorkloadsState::Invalid(_)) | Err(Error::SchemaTooNew { .. }) => {
-            (None, unusable("used"))
-        }
-        Err(_) => (None, unusable("read")),
+    let today = Today::of(from);
+    Speed::Recorded(Box::new(Measures {
+        rows: (rows.iter())
+            .map(|row| Measure::of(row, today.program_row(row)))
+            .collect(),
+        c_alone,
+        unusable,
+        pieces: (files.iter())
+            .flat_map(|file| file.rows.iter().map(move |row| (file, row)))
+            .map(|(file, row)| today.piece_row(&file.unit, row))
+            .collect(),
+        pieces_unusable,
+        workloads_file: today.workloads_file,
+        command: harness_core::runtime_view::command_line("perf show", from.target.tool.as_deref()),
+    }))
+}
+
+/// The results files of single pieces under the perf folder `dir`, in the
+/// order of their names, and those that are there and cannot be used: the
+/// folder itself when it cannot be read, or is a link.
+fn piece_files(from: &From<'_>, dir: &Path) -> (Vec<results::UnitResults>, Vec<String>) {
+    let units = dir.join(results::UNITS_DIR);
+    let mut files = Vec::new();
+    let mut unusable = Vec::new();
+    let entries = match std::fs::symlink_metadata(&units) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (files, unusable),
+        Ok(meta) if meta.is_dir() => std::fs::read_dir(&units)
+            .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+            .ok(),
+        _ => None,
     };
-    let measurable = crate::perf_measurable_for_currency(from.target, from.plan, from.facts).ok();
-    let root = &from.target.root;
-    let digest = features::program_digest_now(from.target, from.facts);
-    let name = features::program_name(&from.target.config);
-    let crate_digest = |id: &str| -> Option<String> {
-        let unit = from.plan.units.iter().find(|u| u.id == id)?;
-        let krate = unit.oracle_param_str("rust_crate")?;
-        harness_core::hash::unit_crate_file_set_hash(root, &from.ledger.unit_dir(id).join(krate))
-            .ok()
+    let Some(entries) = entries else {
+        return (files, vec![shown(from, &units)]);
     };
-    let not_counted = |row: &results::Row| -> Option<NotCounted> {
+    let mut paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        // As perf names them: one still being written is no such file.
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let unit = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        match results::read_unit(&path, &unit.unwrap_or_default()) {
+            Ok(Some(file)) => files.push(file),
+            Ok(None) => {}
+            Err(_) => unusable.push(shown(from, &path)),
+        }
+    }
+    (files, unusable)
+}
+
+/// What a row of the record of the speed is held to.
+struct Today<'a> {
+    from: &'a From<'a>,
+    /// The digest today of each workload that is listed and whose input can be
+    /// read.
+    workloads: BTreeMap<String, String>,
+    /// [`Measures::workloads_file`].
+    workloads_file: Option<(String, &'static str)>,
+    /// The pieces the program as it stands would hold.
+    measurable: Option<Vec<String>>,
+    /// The C program's digest, and its name.
+    program: (String, String),
+    /// The digest of each piece's crate, by its unit's id.
+    crates: BTreeMap<String, String>,
+}
+
+impl<'a> Today<'a> {
+    fn of(from: &'a From<'a>) -> Today<'a> {
+        let root = &from.target.root;
+        let unusable = |what| Some((shown(from, &workloads::workloads_path(from.ledger)), what));
+        let (list, workloads_file) = match workloads::load(from.ledger) {
+            Ok(workloads::WorkloadsState::Ready(list)) => (list.workloads, None),
+            Ok(workloads::WorkloadsState::NoFile | workloads::WorkloadsState::NoWorkload) => {
+                (Vec::new(), None)
+            }
+            Ok(workloads::WorkloadsState::Invalid(_)) | Err(Error::SchemaTooNew { .. }) => {
+                (Vec::new(), unusable("used"))
+            }
+            Err(_) => (Vec::new(), unusable("read")),
+        };
+        let digest = |w: &workloads::Workload| match &w.input {
+            Some(rel) => {
+                let bytes = workloads::read_input(root, rel).ok()?;
+                Some(workloads::digest(w, Some(&bytes)))
+            }
+            None => Some(workloads::digest(w, None)),
+        };
+        let crate_digest = |unit: &Unit| {
+            let krate = unit.oracle_param_str("rust_crate")?;
+            let dir = from.ledger.unit_dir(&unit.id).join(krate);
+            harness_core::hash::unit_crate_file_set_hash(root, &dir).ok()
+        };
+        Today {
+            from,
+            workloads: (list.iter())
+                .filter_map(|w| Some((w.id.clone(), digest(w)?)))
+                .collect(),
+            workloads_file,
+            measurable: crate::perf_measurable_for_currency(from.target, from.plan, from.facts)
+                .ok(),
+            program: (
+                features::program_digest_now(from.target, from.facts),
+                features::program_name(&from.target.config),
+            ),
+            crates: (from.plan.units.iter())
+                .filter_map(|unit| Some((unit.id.clone(), crate_digest(unit)?)))
+                .collect(),
+        }
+    }
+
+    /// Why `row` is not of the program as it stands.
+    fn program_row(&self, row: &results::Row) -> Option<NotCounted> {
         let Some(held) = &row.inputs.units else {
             return Some(NotCounted::NotKnown);
         };
         // A row may leave an accepted piece out: then the C was measured in
         // its place, and it is not a measure of this program.
-        let as_c = (from.pieces.iter())
+        let as_c = (self.from.pieces.iter())
             .filter(|(piece, _)| !held.iter().any(|u| u.id == piece.id))
             .count();
         if as_c > 0 {
             return Some(NotCounted::AsC(as_c));
         }
-        // Gone with its workload, or with the input it is run on.
-        let workload = (list.as_ref())
-            .and_then(|list| list.get(&row.workload))
-            .and_then(|w| match &w.input {
-                Some(rel) => {
-                    let bytes = workloads::read_input(root, rel).ok()?;
-                    Some(workloads::digest(w, Some(&bytes)))
-                }
-                None => Some(workloads::digest(w, None)),
-            });
+        self.older(row, results::RowKind::AsItStands, None)
+            .or_else(|| self.measurable.is_none().then_some(NotCounted::NotKnown))
+    }
+
+    /// The row of the piece `id` alone, under the piece's folder; under its
+    /// file when the program has no such piece.
+    fn piece_row(&self, id: &str, row: &results::Row) -> (String, Measure) {
+        let from = self.from;
+        let known = std::iter::once((from.main.0, from.main.1))
+            .chain(
+                from.pieces
+                    .iter()
+                    .map(|(unit, folder)| (*unit, folder.as_str())),
+            )
+            .find(|(unit, _)| unit.id == id);
+        let Some((unit, folder)) = known else {
+            let path = results::unit_path(&perf::perf_dir(from.ledger), id);
+            let gone = vec!["the program has no such piece".to_string()];
+            let row = Measure::of(row, Some(NotCounted::Older(gone)));
+            return (shown(from, &path), row);
+        };
+        let replaces = unit.oracle_param_list("replaces");
+        // A row that does not say which Rust it measured is of no known one.
+        let not_counted = match &row.inputs.crates {
+            Some(crates) if crates.iter().any(|c| c.id == id) => {
+                self.older(row, results::RowKind::Unit, Some(&replaces))
+            }
+            _ => Some(NotCounted::NotKnown),
+        };
+        (folder.to_string(), Measure::of(row, not_counted))
+    }
+
+    /// What changed since `row` was measured, by the tool's own test, or that
+    /// it could not be worked out.
+    fn older(
+        &self,
+        row: &results::Row,
+        kind: results::RowKind,
+        replaces: Option<&[String]>,
+    ) -> Option<NotCounted> {
         let today = perf::currency::Today {
-            workload: workload.as_deref(),
-            program: &digest,
-            crate_digest: &crate_digest,
-            replaces: None,
-            program_name: &name,
-            measurable: measurable.as_deref(),
+            // Gone with its workload, or with the input it is run on.
+            workload: self.workloads.get(&row.workload).map(String::as_str),
+            program: &self.program.0,
+            crate_digest: &|id| self.crates.get(id).cloned(),
+            replaces,
+            program_name: &self.program.1,
+            measurable: self.measurable.as_deref(),
             computer: None,
             compilers: None,
         };
         let mut changed: Vec<String> = Vec::new();
-        for why in perf::currency::reasons(row, results::RowKind::AsItStands, &today) {
+        for why in perf::currency::reasons(row, kind, &today) {
             // The README names pieces by their folder: no unit id here.
             let words = match why.token {
                 // Not known to be gone: the list could not be gone by.
-                "workload-gone" if workloads_file.is_some() => continue,
+                "workload-gone" if self.workloads_file.is_some() => continue,
                 "rust" => "the Rust changed".to_string(),
                 "workload" => "the workload changed".to_string(),
                 "left-out" | "accepted" | "verified" => "the pieces in Rust changed".to_string(),
@@ -407,24 +542,10 @@ fn speed(from: &From<'_>) -> Speed {
         if !changed.is_empty() {
             return Some(NotCounted::Older(changed));
         }
-        (workloads_file.is_some() || measurable.is_none()).then_some(NotCounted::NotKnown)
-    };
-    let rows = rows
-        .iter()
-        .map(|row| Measure {
-            workload: row.workload.clone(),
-            came: Came::of(row),
-            not_counted: not_counted(row),
-            found_before: row.found_before.is_some(),
-            later_try: row.last_try.is_some(),
-        })
-        .collect();
-    Speed::Recorded(Box::new(Measures {
-        rows,
-        c_alone,
-        workloads_file,
-        command: harness_core::runtime_view::command_line("perf show", from.target.tool.as_deref()),
-    }))
+        self.workloads_file
+            .is_some()
+            .then_some(NotCounted::NotKnown)
+    }
 }
 
 /// Who wrote the Rust `unit` has in use: the try whose answer it is, an

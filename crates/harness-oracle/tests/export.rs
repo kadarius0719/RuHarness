@@ -718,6 +718,34 @@ them: the tool did not call the model.
         text.contains("is older than the program: it was made on 20") && !text.contains("| Form"),
         "{text}"
     );
+    // What it held is told all the same.
+    assert!(
+        text.contains(
+            "so it does not count for the program as it stands. It held 4 runs; in the 4 that \
+             could be compared the two programs gave the same result.\n"
+        ),
+        "{text}"
+    );
+    old.counts.different = 1;
+    old.counts.identical -= 1;
+    harness_core::ledger::write_atomic(
+        &harness_core::inputs_check::report_path(&ledger),
+        &old.to_bytes().expect("bytes"),
+    )
+    .expect("written");
+    let done = written(run(&target, &to, Some("two")));
+    assert!(
+        section(&done)
+            .contains("It held 4 runs; in 1 run the two programs gave different results.\n"),
+        "{}",
+        section(&done)
+    );
+    assert!(
+        done.reaches
+            .contains("that older check found different results in 1 of its 4 runs"),
+        "{}",
+        done.reaches
+    );
     assert!(
         text.contains(
             "**Speed.** It was measured beside the C, and the measure does not count for the \
@@ -813,15 +841,184 @@ fn the_readme_tells_every_row_of_the_record_of_the_speed() {
         speed(&readme()),
         "**Speed.** Measured beside the C on 1 workload, every piece in Rust and the program's \
          start still in C. `harness perf show`, in the project's folder, gives the figures. The \
-         speed measure, in runs of its own, found a difference: on 1 workload (`odd`), the program \
-         behaved differently from the C (this is older than what stands today: the workload is \
-         gone or its input cannot be read). The speed measure came to no figure: on 1 workload, a \
-         timed run of the program did not end as its first runs did (exit 3) (this is older than \
+         speed measure, in runs of its own, found a difference: on 1 workload (`bad`), a timed run of \
+         the program did not end as its first run did, which had ended as the C's had (exit 3) \
+         (this is older than what stands today: the workload is gone or its input cannot be read); \
+         on 1 workload (`odd`), the program behaved differently from the C (this is older than \
          what stands today: the workload is gone or its input cannot be read). An earlier speed \
          measure found, on 1 workload (`bad`), that the program behaved differently from the C. \
          The record keeps that as not cleared by a later one, and does not tell which Rust it was. \
-         Of the workloads above, on 1 workload, a later try came to no measure. On 1 workload, the \
-         record holds a row of the C alone and none of this program."
+         Of the workloads above, a later try came to no measure: on 1 workload, the program could \
+         not be started. On 1 workload, the record holds a row of the C alone and none of the \
+         program as it stands."
+    );
+}
+
+/// The file of the piece `id` alone in the record of the speed, its rows made
+/// by `rows` from one that came to a figure.
+fn piece_file(
+    target: &TargetContext,
+    id: &str,
+    rows: impl Fn(&serde_json::Value) -> serde_json::Value,
+) {
+    use harness_core::perf::results;
+    let ledger = Ledger::of(target);
+    let dir = harness_core::perf::perf_dir(&ledger);
+    let krate = ledger.unit_dir(id).join(id.replace("u-", "") + "_rs");
+    let digest = harness_core::hash::unit_crate_file_set_hash(&target.root, &krate);
+    let program = std::fs::read_to_string(results::program_path(&dir)).expect("the program's");
+    let program: serde_json::Value = serde_json::from_str(&program).expect("JSON");
+    let mut row = program["as_it_stands"][0].clone();
+    let inputs = row["inputs"].as_object_mut().expect("inputs");
+    inputs.remove("units");
+    inputs.remove("left_out");
+    inputs.insert(
+        "crates".into(),
+        serde_json::json!([{"id": id, "digest": digest.expect("digest")}]),
+    );
+    let plan = harness_core::Plan::load(&ledger.plan_path()).expect("plan");
+    let replaces = plan.unit(id).expect("unit").oracle_param_list("replaces");
+    inputs.insert("replaces".into(), serde_json::json!(replaces));
+    let file: results::UnitResults = serde_json::from_value(serde_json::json!({
+        "schema": results::RESULTS_SCHEMA, "schema_version": results::RESULTS_SCHEMA_VERSION,
+        "unit": id, "rows": rows(&row)
+    }))
+    .expect("results");
+    results::write_unit(&results::unit_path(&dir, id), &file).expect("written");
+}
+
+/// What was measured of single pieces is in the README, each row of each file
+/// of it, and never as the program: a difference found in one is told there,
+/// under "Worth knowing" and on the line the export ends with.
+#[test]
+fn the_readme_tells_every_row_of_the_speed_of_single_pieces() {
+    let tmp = TempDir::new("export-speed-pieces");
+    let outside = TempDir::new("export-speed-pieces-out");
+    let target = accepted(tmp.path(), &two::main_ffi_rs(), false);
+    let to = outside.path().join("out");
+    let made = || {
+        let done = written(run(&target, &to, Some("two")));
+        let readme = std::fs::read_to_string(to.join("README.md")).expect("the README");
+        let from = readme.find("**Speed.** ").expect("there");
+        let upto = readme.find("\n\n**Who wrote").expect("its end");
+        let speed = readme[from..upto].to_string();
+        (speed, readme, done.reaches)
+    };
+    let found = "that section tells of it";
+    let differs = serde_json::json!({
+        "stream": "stdout", "c_len": 4, "other_len": 4, "offset": 2,
+        "c_end": "exit 0", "other_end": "exit 0"
+    });
+    // One piece alone was measured, and it printed something else.
+    recorded(&target, &["u-caller", "u-callee"], |_| {});
+    piece_file(&target, "u-caller", |row| {
+        let mut row = no_figure(row, "usage", "behaves-differently");
+        row["first_difference"] = differs.clone();
+        serde_json::json!([row])
+    });
+    let program = harness_core::perf::results::program_path(&harness_core::perf::perf_dir(
+        &Ledger::of(&target),
+    ));
+    let measured = std::fs::read(&program).expect("the program's");
+    std::fs::remove_file(&program).expect("the test's own file");
+    let (speed, readme, line) = made();
+    assert_eq!(
+        speed,
+        "**Speed.** The program as it stands was not measured beside the C. What was measured of \
+         single pieces is told next.\n\n\
+         **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
+         program in C: that is not the program as it stands. The record holds 1 such measure, of \
+         one piece on one workload:\n\n\
+         - 1 found a difference (`pieces/caller_rs` on the workload `usage`): the program behaved \
+         differently from the C (this is the piece as it stands)\n\n\
+         `harness perf show`, in the project's folder, shows them."
+    );
+    assert!(readme.contains(found), "{readme}");
+    assert!(
+        line.contains("the speed measure found a difference on 1 workload, with a single piece"),
+        "{line}"
+    );
+    // Fewer than two pieces to measure: no row of the program, one of the C.
+    std::fs::write(&program, &measured).expect("put back");
+    recorded(&target, &["u-caller", "u-callee"], |program| {
+        let mut c = no_figure(&program["as_it_stands"][0], "usage", "c-timed-out");
+        c["inputs"]["units"] = serde_json::Value::Null;
+        c["inputs"]["left_out"] = serde_json::Value::Null;
+        c["inputs"]["compilers"] = serde_json::json!({"cc": "cc"});
+        program["c_alone"] = serde_json::json!([c]);
+    });
+    piece_file(&target, "u-caller", |row| serde_json::json!([row]));
+    recorded(&target, &["u-caller", "u-callee"], |program| {
+        let mut c = no_figure(&program["as_it_stands"][0], "usage", "c-timed-out");
+        c["inputs"]["units"] = serde_json::Value::Null;
+        c["inputs"]["left_out"] = serde_json::Value::Null;
+        c["inputs"]["compilers"] = serde_json::json!({"cc": "cc"});
+        program["c_alone"] = serde_json::json!([c]);
+        program["as_it_stands"] = serde_json::json!([]);
+    });
+    let (speed, readme, line) = made();
+    assert_eq!(
+        speed,
+        "**Speed.** The program as it stands was not measured beside the C: on 1 workload, the \
+         record holds a row of the C alone. `harness perf show`, in the project's folder, shows \
+         the record. What was measured of single pieces is told next.\n\n\
+         **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
+         program in C: that is not the program as it stands. The record holds 1 such measure, of \
+         one piece on one workload:\n\n\
+         - 1, of 1 piece, came to a figure (this is the piece as it stands)\n\n\
+         `harness perf show`, in the project's folder, shows them."
+    );
+    assert!(!readme.contains(found), "{readme}");
+    assert!(!line.contains("speed"), "{line}");
+    // Both measured: a piece on a workload taken out since, with an earlier
+    // difference kept beside it; one whose Rust changed; one no longer a piece
+    // of the plan; and a file that cannot be used.
+    recorded(&target, &["u-caller", "u-callee"], |_| {});
+    piece_file(&target, "u-caller", |row| {
+        let mut gone = row.clone();
+        gone["workload"] = "gone".into();
+        gone["found_before"] = differs.clone();
+        serde_json::json!([row, gone])
+    });
+    piece_file(&target, "u-callee", |row| {
+        let mut row = no_figure(row, "usage", "too-short");
+        row["inputs"]["crates"][0]["digest"] = format!("blake3:{}", "0".repeat(64)).into();
+        serde_json::json!([row])
+    });
+    let units = harness_core::perf::perf_dir(&Ledger::of(&target)).join("units");
+    let text = std::fs::read_to_string(units.join("u-caller.json")).expect("the file");
+    write(
+        &units.join("u-old.json"),
+        &text.replace("\"unit\": \"u-caller\"", "\"unit\": \"u-old\""),
+    );
+    write(&units.join("u-torn.json"), "{");
+    let (speed, readme, line) = made();
+    assert_eq!(
+        speed,
+        "**Speed.** Measured beside the C on 1 workload, every piece in Rust and the program's \
+         start still in C. `harness perf show`, in the project's folder, gives the figures. What \
+         was measured of single pieces is told next.\n\n\
+         **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
+         program in C: that is not the program as it stands. The record holds 5 such measures, \
+         each of one piece on one workload:\n\n\
+         - 1, of 1 piece, came to a figure (this is the piece as it stands)\n\
+         - 2, of 1 piece, came to a figure (this is older than what stands today: the program has \
+         no such piece)\n\
+         - 1, of 1 piece, came to a figure (this is older than what stands today: the workload is \
+         gone or its input cannot be read)\n\
+         - 1, of 1 piece, came to no figure: the runs were too short to time (this is older than \
+         what stands today: the Rust changed)\n\n\
+         There is more of the record, and what it says is not known: \
+         `migration/perf/units/u-torn.json` could not be used. An earlier speed measure found, \
+         with `pieces/caller_rs` on the workload `gone`, `migration/perf/units/u-old.json` on the \
+         workload `gone`, that the program behaved differently from the C. The record keeps that \
+         as not cleared by a later one, and does not tell which Rust it was. `harness perf show`, \
+         in the project's folder, shows them."
+    );
+    assert!(readme.contains(found), "{readme}");
+    assert!(
+        line.contains("an earlier speed measure found a difference on 1 workload, with a single"),
+        "{line}"
     );
 }
 

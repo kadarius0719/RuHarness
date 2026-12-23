@@ -715,11 +715,8 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         "It is meant as a faithful translation of the C. \"How far the checks reach\", above, \
          says what was compared with the C and what was found.",
     );
-    if crate::reach::tells_of_a_difference(&facts.reach) {
-        text.push_str(
-            " At least one check found it behaving differently from the C, in the Rust that is \
-             here or in an earlier one: that section tells of it.",
-        );
+    if let Some(found) = crate::reach::found_words(&facts.reach) {
+        text.push_str(&format!(" {found}"));
     }
     text.push_str(
         " Inside, the pieces still call each other through C-shaped functions, and the code \
@@ -1437,7 +1434,7 @@ This is a translation of the original program, and its licence terms apply. The 
     fn the_readme_without_notes_scenarios_real_inputs_or_licence() {
         let mut f = facts();
         f.reach.scenarios.compared.clear();
-        f.reach.real_inputs = RealInputs::OutOfDate("2026-12-12".into());
+        f.reach.real_inputs = RealInputs::OutOfDate(Box::default());
         f.worth_knowing.clear();
         // A test program whose own check does not count is said there too.
         f.test_programs = vec![ReadmeTestProgram {
