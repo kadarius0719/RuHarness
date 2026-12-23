@@ -630,23 +630,35 @@ impl MapBehind {
         )
     }
 
-    /// The commands that make it anew, in order, for `ctx`.
+    /// The commands that make it anew, in order, for `ctx`. What the person
+    /// picked with `--keep` is not remembered from one acceptance to the
+    /// next, so the command says it again; the set's number is the new map's
+    /// to give.
     pub fn commands(&self, ctx: &crate::TargetContext) -> String {
         let map = crate::runtime_view::command_line("project map", None);
         // Its file list came from the map: it is accepted again.
-        let mapped = ctx
-            .config
-            .target
-            .file_list()
-            .is_some_and(|l| l.map.is_some());
-        match ctx.tool.as_deref().filter(|_| mapped) {
-            Some(id) => {
-                let accept = format!("project accept {id}");
-                let accept = crate::runtime_view::command_line(&accept, None);
-                format!("`{map}`, then `{accept}`")
-            }
-            None => format!("`{map}`"),
+        let list = ctx.config.target.file_list().filter(|l| l.map.is_some());
+        let (Some(id), Some(list)) = (ctx.tool.as_deref(), list) else {
+            return format!("`{map}`");
+        };
+        let picks: Vec<_> = list.picks.iter().filter(|p| p.by == "person").collect();
+        let mut accept = format!("project accept {id}");
+        let mut sets = Vec::new();
+        for pick in &picks {
+            let keep = crate::text::safe_line(&pick.keep);
+            let quoted = crate::runtime_view::shell_quote(&format!("<set>={keep}"));
+            accept.push_str(&format!(" --keep {quoted}"));
+            sets.push(format!(
+                "the number the new map gives the choice between {}",
+                crate::text::safe_line(&crate::plan_run::named(&pick.definers))
+            ));
         }
+        let accept = crate::runtime_view::command_line(&accept, None);
+        let sets = match sets.is_empty() {
+            true => String::new(),
+            false => format!(" (<set>: {})", sets.join("; then ")),
+        };
+        format!("`{map}`, then `{accept}`{sets}")
     }
 
     /// The typed refusal, ending with `harness plan`; `check`: of a command
@@ -697,7 +709,10 @@ pub fn map_behind<'a>(
     };
     let ids = ids.filter(|id| !left(id));
     let (why, units): (String, Vec<&str>) = match &planned.map {
-        MapRead::Unread(_) => ("it could not be read".into(), ids.collect()),
+        MapRead::Unread(why) => {
+            let why = crate::text::safe_line(why);
+            (format!("it could not be read ({why})"), ids.collect())
+        }
         MapRead::Missing => {
             let mapped = ctx
                 .config
@@ -1261,6 +1276,46 @@ u_blocks_rs = { path = \"../../u-blocks/u_blocks_rs\" }\n\
 panic = \"abort\"\n\
 \n\
 [workspace]\n";
+
+    /// A tool accepted with `--keep` is accepted again with it: without it
+    /// the command is refused. The links' own picks are made again unasked.
+    #[test]
+    fn accepting_again_names_what_the_person_kept() {
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-accept-again-keep-{}",
+            std::process::id()
+        ));
+        let tool = crate::config::tool_dir(&root, "t-a");
+        std::fs::create_dir_all(&tool).unwrap();
+        std::fs::write(root.join("a.c"), "int a;\n").unwrap();
+        let open = |picks: &str| {
+            let text = format!(
+                "schema_version = 2\n[target]\nname = \"a\"\n\
+                 files = [{{ path = \"a.c\", include_dirs = [] }}]\n\
+                 configuration = {{ name = \"make\", from = \"make\", flags = [] }}\n\
+                 map = {{ root_hash = \"blake3:{}\", inputs_hash = \"{}\" }}\n\
+                 picks = [{picks}]\n",
+                "a".repeat(64),
+                "0".repeat(64)
+            );
+            std::fs::write(tool.join("harness.toml"), text).unwrap();
+            crate::TargetContext::open(&root, Some("t-a")).unwrap()
+        };
+        let behind = MapBehind {
+            why: "it is not there".into(),
+            units: vec!["u-a".into()],
+        };
+        let linked = "{ definers = [\"x.c\", \"y.c\"], keep = \"x.c\", by = \"links\" }";
+        let plain = "`harness project map`, then `harness project accept t-a`";
+        assert_eq!(behind.commands(&open(linked)), plain);
+        let kept = "{ definers = [\"a.c\", \"my b.c\"], keep = \"my b.c\", by = \"person\" }";
+        assert_eq!(
+            behind.commands(&open(&format!("{linked}, {kept}"))),
+            "`harness project map`, then `harness project accept t-a --keep '<set>=my b.c'` \
+             (<set>: the number the new map gives the choice between a.c and my b.c)"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_manifest_of_an_accepted_crate_is_the_golden() {

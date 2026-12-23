@@ -130,7 +130,8 @@ pub enum MapRead {
     Read(BTreeSet<String>),
     /// There is none: planned from the scan alone.
     Missing,
-    /// It could not be read (why, in a sentence): planned from the scan alone.
+    /// It could not be read (why, in a few words): planned from the scan
+    /// alone.
     Unread(String),
 }
 
@@ -981,7 +982,8 @@ const MAX_BUILT_MAP_BYTES: u64 = 256 << 20;
 /// compiled `"ok"` and whose size on disk still matches the map's (a file
 /// changed since the map could define a function the map does not know, so
 /// it is left out and its unit planned from the scan alone). `Ok(None)` when
-/// `root` has no map; `Err` with one line when the map cannot be read.
+/// `root` has no map; `Err` with the reason, in one line, when the map cannot
+/// be read.
 pub fn built_functions(root: &Path) -> Result<Option<BTreeMap<String, BTreeSet<String>>>, String> {
     built_symbols(root).map(|b| b.map(|b| b.functions))
 }
@@ -1059,15 +1061,9 @@ pub fn built_symbols(root: &Path) -> Result<Option<Built>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         _ => {}
     }
-    let unreadable = |why: String| {
-        format!(
-            "the project map ({}) could not be read ({why}): run `harness project map` again",
-            crate::ledger::PROJECT_MAP_FILE
-        )
-    };
-    let bytes = crate::ledger::read_regular(&path, MAX_BUILT_MAP_BYTES)
-        .map_err(|e| unreadable(e.to_string()))?;
-    let map: Map = serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
+    let bytes =
+        crate::ledger::read_regular(&path, MAX_BUILT_MAP_BYTES).map_err(|e| e.to_string())?;
+    let map: Map = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let mut built = Built::default();
     for file in map.files {
         if file.compiled.as_ref().and_then(|c| c.as_str()) != Some("ok") {
@@ -1791,8 +1787,7 @@ mod tests {
         assert_eq!(got, want);
         std::fs::write(root.join(crate::ledger::PROJECT_MAP_FILE), "not json").unwrap();
         let err = built_functions(&root).unwrap_err();
-        assert!(err.contains("could not be read"), "{err}");
-        assert!(!err.contains('\n'), "{err}");
+        assert_eq!(err, "expected ident at line 1 column 2");
         let _ = std::fs::remove_dir_all(&root);
     }
 

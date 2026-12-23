@@ -65,8 +65,8 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   the request's key: name who answers with `--model` on the run that writes the request,
   never after (a later `--model` writes a new request).
 
-  **There is no reply limit here** (2026-12-22). `max_tokens` in the request is what a direct
-  call would be given; nothing stops a handed-off answer at that number, and the awaiting line
+  **There is no reply limit here** (2026-12-22). `max_tokens_if_called_directly` in the
+  hand-off's request file is what a direct call would be given; nothing stops a handed-off answer at that number, and the awaiting line
   says so ("the harness sets no limit on the reply's length here: the request's
   `max_tokens_if_called_directly` is only for a model the harness calls itself"). A count written into `output_tokens` is recorded nowhere
   and never makes the answer cut short, however large. What still ends such a try as cut short:
@@ -284,11 +284,14 @@ replaces = ["src/zopfli/katajainen.c"]
 
   When the project map is behind for a unit that would change, the refusal is of the map
   (`program::map_behind`), and names it first: `migration/map/project-map.json is stale: it could not
-  be read, and without it the harness cannot tell what to make of u-xxhash; run `harness project
+  be read (<why>), and without it the harness cannot tell what to make of u-xxhash; run `harness project
   map`, then `harness project accept t-zstd`, then `harness plan --tool t-zstd`, first` (`it is not
   there`, for a program whose file list the map made, or a unit whose C is what it was when the plan
   was made; `it was made before xxhash.c changed`, when that file's size is another; `project accept`
-  only where the map made the file list). `harness plan` refuses the same way, `… again. Nothing was
+  only where the map made the file list; accepting does not remember an earlier `--keep`, so the
+  command says each pick of the person's again, from the `picks` of the tool's `harness.toml`: ` --keep
+  '<set>=src/a.c'`, and after the command what the new map's `<set>` is a choice between).
+  `harness plan` refuses the same way, `… again. Nothing was
   planned`, when it would set aside a unit that is `verified` or `merged` and whose files are still
   the program's (2026-12-23; before, it did so with a line on standard error); a unit with no
   accepted Rust is set aside, its change line saying this of the map.

@@ -1890,8 +1890,11 @@ pub(crate) fn plan_target(ctx: &TargetContext) -> Result<(Vec<String>, String, u
     if let planner::MapRead::Unread(why) = &planned.map {
         let _ = writeln!(
             std::io::stderr(),
-            "harness: {}; planning from the scan alone",
-            report::terminal_safe(why)
+            "harness: the project map ({}) could not be read ({}): run `{}` again; planning from \
+             the scan alone",
+            harness_core::ledger::PROJECT_MAP_FILE,
+            report::terminal_safe(why),
+            harness_core::runtime_view::command_line("project map", None)
         );
     }
     let mut changes = std::mem::take(&mut planned.changes);

@@ -1015,7 +1015,7 @@ fn a_map_that_does_not_speak_of_the_c_sets_no_accepted_piece_aside() {
         assert_eq!(text(), accepted);
     };
     std::fs::write(&map_path, "{").unwrap();
-    held("it could not be read");
+    held("it could not be read (EOF while parsing an object at line 1 column 1)");
     std::fs::rename(&map_path, root.join("migration/map/moved.json")).unwrap();
     held("it is not there");
     std::fs::write(&map_path, &map).unwrap();
