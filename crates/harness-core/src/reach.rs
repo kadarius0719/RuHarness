@@ -13,6 +13,7 @@ use crate::attempts::Asked;
 use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
 use crate::inputs_check::{skipped_words, thousands, Report, Shape};
 use crate::runtime_view::shell_quote;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What stands for each input in a form of the command.
 const FILE: &str = "FILE";
@@ -75,6 +76,10 @@ pub struct Start {
     /// What its last check says of the real inputs it ran the whole program
     /// on, when it did.
     pub real_inputs: Option<String>,
+    /// That check was not made under today's scenarios, or today's cannot be
+    /// read: the forms of the command it ran are not known to be among those
+    /// listed.
+    pub other_forms: bool,
 }
 
 /// How much of the C the scenarios ran, from the map of the features.
@@ -264,11 +269,16 @@ fn form_line(name: &str, shape: &Shape) -> String {
         Stdout::File => TO_A_FILE,
         Stdout::Pipe => "",
     };
-    // A bar would end the table's cell.
-    format!(
-        "{}{to}",
-        code(&command(name, &shape.env, args)).replace('|', "\\|")
-    )
+    format!("{}{to}", code(&command(name, &shape.env, args)))
+}
+
+/// The forms of the command that the check on many real inputs ran, when the
+/// README counts its runs.
+fn forms(real: &RealInputs) -> &[Shape] {
+    match real {
+        RealInputs::Current(r) if r.mixed_link.is_none() && r.counts.runs > 0 => &r.shapes,
+        _ => &[],
+    }
 }
 
 /// The section, from its heading to the blank line after it. `name` is the
@@ -353,20 +363,45 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
         }
         text.push('\n');
     }
+    let forms = forms(&reach.real_inputs);
     if !scenarios.not_compared.is_empty() {
         text.push_str("Described, and not compared with the C:\n\n");
         for (s, why) in &scenarios.not_compared {
+            let its_form = |f: &&Shape| {
+                f.args == s.args
+                    && f.stdout() == s.stdout
+                    && f.env == s.env
+                    && f.counts.is_none_or(|c| c.runs > 0)
+            };
             text.push_str(&format!(
-                "- {}: {}\n",
+                "- {}: {}{}\n",
                 scenario_line(name, s),
-                crate::text::safe_line(why)
+                crate::text::safe_line(why),
+                match forms.iter().find(its_form) {
+                    Some(_) => "; this form of the command was run on real inputs, told of below",
+                    None => "",
+                }
             ));
         }
         text.push('\n');
     }
-    text.push_str(
-        "A way of calling the program that is not listed here was never compared with the C.",
-    );
+    text.push_str(match forms {
+        [] => {
+            "A way of calling the program that is not listed here was not compared in any run \
+               counted here"
+        }
+        _ => {
+            "A way of calling the program that is neither listed here nor among the forms below \
+              was not compared in any run counted here"
+        }
+    });
+    if reach.start.real_inputs.is_some() && reach.start.other_forms {
+        text.push_str(
+            ". The last check of the program's start may have run others: it tells how many ways \
+             it ran, and not which",
+        );
+    }
+    text.push('.');
     Some(text)
 }
 
@@ -447,14 +482,19 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     }
     match by_form(name, report) {
         Some(table) => text.push_str(&format!("\n\n{table}")),
-        None if report.shapes.iter().any(|s| s.counts.is_none()) => text.push_str(
-            " What the runs of each form came to is not recorded: an older version of the tool \
-             made the check.",
-        ),
-        None => text.push_str(
-            " What the runs of each form came to is not said here: the record's counts of them \
-             do not add up to these.",
-        ),
+        None => {
+            text.push_str(if report.shapes.iter().any(|s| s.counts.is_none()) {
+                " What the runs of each form came to is not recorded: an older version of the \
+                 tool made the check."
+            } else {
+                " What the runs of each form came to is not said here: the record's counts of \
+                 them do not add up to these."
+            });
+            text.push_str(&format!(" The forms (`{FILE}` is each file in turn):\n"));
+            for shape in &report.shapes {
+                text.push_str(&format!("\n- {}", form_line(name, shape)));
+            }
+        }
     }
     Some(text)
 }
@@ -483,7 +523,8 @@ fn by_form(name: &str, report: &Report) -> Option<String> {
     for (shape, w) in report.shapes.iter().zip(&counts) {
         text.push_str(&format!(
             "\n| {} | {} | {} | {} |",
-            form_line(name, shape),
+            // A bar would end the table's cell.
+            form_line(name, shape).replace('|', "\\|"),
             thousands(w.runs),
             thousands(w.identical),
             thousands(w.identical_both_error)
@@ -815,28 +856,31 @@ fn environment(reach: &Reach) -> Option<String> {
     if reach.reads_environment.is_empty() {
         return None;
     }
-    let set: std::collections::BTreeSet<&String> = reach
-        .scenarios
-        .compared
-        .iter()
-        .flat_map(|s| s.env.keys())
+    let scenarios = &reach.scenarios;
+    let set: BTreeSet<&String> = (scenarios.compared.iter().map(|s| &s.env))
+        .chain(forms(&reach.real_inputs).iter().map(|f| &f.env))
+        .flat_map(BTreeMap::keys)
         .collect();
-    let set: Vec<String> = set.into_iter().map(|v| code(v)).collect();
+    let only_described = (scenarios.not_compared.iter())
+        .flat_map(|(s, _)| s.env.keys())
+        .any(|v| !set.contains(v));
     let said = if set.is_empty() {
-        "No scenario above sets one, so no variable of the program's own was ever set in a run \
-         of the whole program"
-            .to_string()
+        "set no variable of the program's own".to_string()
     } else {
-        format!(
-            "The scenarios above set {}; any other variable of the program's own was never set \
-             in a run of the whole program",
+        format!("set {} and no other variable of the program's own", {
+            let set: Vec<String> = set.into_iter().map(|v| code(v)).collect();
             set.join(", ")
-        )
+        })
     };
     Some(format!(
-        "**The environment.** Allowed to read environment variables: {}. {said} (a run is given \
-         only `PATH` and `TMPDIR` beside).",
-        folders(&reach.reads_environment)
+        "**The environment.** Allowed to read environment variables: {}. The runs listed here{} \
+         {said} (a run is given only `PATH` and `TMPDIR` beside).",
+        folders(&reach.reads_environment),
+        if only_described {
+            ", the scenarios that were not compared left aside,"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -1008,8 +1052,8 @@ mod tests {
              - `two -c sample_text.txt`, about 30 000 bytes of repeated English text\n\
              - `two -c sample_rand.bin`, 16 KiB of pseudo-random bytes\n\
              - `two -c sample_empty`, an empty file\n\n\
-             A way of calling the program that is not listed here was never compared with the \
-             C.\n\n\
+             A way of calling the program that is not listed here was not compared in any run \
+             counted here.\n\n\
              **The real inputs.** The check of the whole program on many real inputs was not \
              run.\n\n\
              **How much of the C the scenarios run.** Not recorded: no scenario is described.\n\n",
@@ -1055,6 +1099,60 @@ mod tests {
         );
     }
 
+    /// The ways the program was called are the scenarios' and the forms run on
+    /// real inputs, whatever became of the scenario a form came from.
+    #[test]
+    fn a_form_run_on_real_inputs_is_a_way_the_program_was_called() {
+        // Its own sample gives two results; its form ran on 6 files.
+        let mut r = reach();
+        let to_a_file = r.scenarios.compared.pop().expect("the second");
+        r.scenarios.not_compared = vec![(to_a_file, "the C program gives two results".into())];
+        says(
+            &r,
+            "Described, and not compared with the C:\n\n\
+             - `LEVEL=9 two --best sample_rand.bin` (output to a file): the C program gives two \
+             results; this form of the command was run on real inputs, told of below\n\n\
+             A way of calling the program that is neither listed here nor among the forms below \
+             was not compared in any run counted here.\n\n",
+        );
+        // Another output is another form, and one that takes no file has none.
+        r.scenarios.not_compared[0].0.stdout = Stdout::Pipe;
+        says(&r, "the C program gives two results\n\nA way");
+        // The scenario was taken out since: its form is listed all the same,
+        // with a report that counts by form and with an older one.
+        r.scenarios.not_compared.clear();
+        says(
+            &r,
+            "\n| `LEVEL=9 two --best FILE` (output to a file) | 6 | 6 | 4 |\n",
+        );
+        let mut old = report();
+        old.shapes[0].counts = None;
+        old.shapes[1].counts = None;
+        r.real_inputs = RealInputs::Current(Box::new(old));
+        says(
+            &r,
+            "neither listed here nor among the forms below was not compared",
+        );
+        says(
+            &r,
+            "an older version of the tool made the check. The forms (`FILE` is each file in \
+             turn):\n\n\
+             - `two -c FILE`\n\
+             - `LEVEL=9 two --best FILE` (output to a file)\n\n",
+        );
+        // The start's own check may have run ways no record here names.
+        r.start = Start {
+            real_inputs: Some("7 runs (7 inputs, 1 way): they agree".into()),
+            other_forms: true,
+            ..Start::default()
+        };
+        says(
+            &r,
+            "was not compared in any run counted here. The last check of the program's start may \
+             have run others: it tells how many ways it ran, and not which.\n\n",
+        );
+    }
+
     #[test]
     fn a_check_on_real_inputs_that_is_out_of_date_is_said_so_and_not_counted() {
         let mut r = reach();
@@ -1084,7 +1182,10 @@ mod tests {
             "**The real inputs.** 12 runs: 6 files in 2 forms of the command. 4 runs ended with \
              the same error on both sides (an exit code other than 0): such a run compares an \
              error message, not the program's work. What the runs of each form came to is not \
-             recorded: an older version of the tool made the check.\n\n",
+             recorded: an older version of the tool made the check. The forms (`FILE` is each \
+             file in turn):\n\n\
+             - `two -c FILE`\n\
+             - `LEVEL=9 two --best FILE` (output to a file)\n\n",
         );
         // Counts by form that do not add up to the check's are not believed.
         let mut odd = report();
@@ -1093,7 +1194,8 @@ mod tests {
         says(
             &r,
             "What the runs of each form came to is not said here: the record's counts of them do \
-             not add up to these.",
+             not add up to these. The forms (`FILE` is each file in turn):\n\n\
+             - `two -c FILE`\n",
         );
         assert!(!section("two", &r).contains("| Form"));
     }
@@ -1185,7 +1287,7 @@ mod tests {
         );
         r.start = Start {
             test_program: true,
-            real_inputs: None,
+            ..Start::default()
         };
         says(
             &r,
@@ -1331,14 +1433,24 @@ mod tests {
         says(
             &r,
             "**The environment.** Allowed to read environment variables: `pieces/caller_rs`. The \
-             scenarios above set `LEVEL`; any other variable of the program's own was never set \
-             in a run of the whole program (a run is given only `PATH` and `TMPDIR` beside).\n\n",
+             runs listed here set `LEVEL` and no other variable of the program's own (a run is \
+             given only `PATH` and `TMPDIR` beside).\n\n",
         );
-        r.scenarios.compared.pop();
+        // The scenario that sets it was taken out since, or its own sample
+        // cannot be used: its form ran on real inputs all the same.
+        let to_a_file = r.scenarios.compared.pop().expect("the second");
+        says(&r, "`LEVEL=9 two --best FILE`");
+        says(&r, "The runs listed here set `LEVEL` and no other variable");
+        r.real_inputs = RealInputs::NotRun;
         says(
             &r,
-            "No scenario above sets one, so no variable of the program's own was ever set in a \
-             run of the whole program (a run",
+            "The runs listed here set no variable of the program's own (a run is given only",
+        );
+        r.scenarios.not_compared = vec![(to_a_file, "the C program gives two results".into())];
+        says(
+            &r,
+            "The runs listed here, the scenarios that were not compared left aside, set no \
+             variable of the program's own (a run",
         );
     }
 

@@ -44,6 +44,9 @@ pub(crate) struct From<'a> {
 pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
     let snapshot = FeatureSnapshot::load(from.target);
     let verdict = Verdict::load(&from.ledger.verdict_latest_path(&from.main.0.id)).ok();
+    // The start's check ran the forms of the scenarios it was made under.
+    let same_scenarios = !matches!(snapshot, FeatureSnapshot::Invalid(_))
+        && (verdict.as_ref()).is_some_and(|v| v.inputs.features == snapshot.digest());
     let mut unsafe_uses = UnsafeUses::default();
     for (name, bytes) in &from.rust {
         unsafe_uses.add(name, &String::from_utf8_lossy(bytes));
@@ -60,6 +63,7 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
                     .find(|c| c.name == REAL_INPUTS_CHECK && c.passed)
                     .map(|c| c.detail.clone())
             }),
+            other_forms: !same_scenarios,
         },
         functions: functions(from, &snapshot),
         test_programs: from

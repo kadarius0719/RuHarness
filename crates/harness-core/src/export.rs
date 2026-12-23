@@ -1235,7 +1235,7 @@ All of this is counted from the tool's own records, as they were when this file 
 - `two -c sample_text.txt`\n\
 - `LEVEL=9 two --best sample_rand.bin` (output to a file)\n\
 \n\
-A way of calling the program that is not listed here was never compared with the C.\n\
+A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.\n\
 \n\
 **The real inputs.** 12 runs: 6 files in 2 forms of the command. 4 runs ended with the same error on both sides (an exit code other than 0): such a run compares an error message, not the program's work.\n\
 \n\

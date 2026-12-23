@@ -619,7 +619,8 @@ program and by this one, with the same result:
 - `two -c sample_text.txt`
 - `two -c`
 
-A way of calling the program that is not listed here was never compared with the C.
+A way of calling the program that is neither listed here nor among the forms below was not \
+compared in any run counted here.
 
 **The real inputs.** 4 runs: 4 files in 1 form of the command. None ended with the same error on \
 both sides. 5 files were left out by the check's limit on files.
