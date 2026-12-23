@@ -3272,9 +3272,9 @@ impl App {
                 return Err(format!("{id:?} is not a plain id; not passed to a command"));
             }
         }
-        // As the command itself would refuse it, in its words: setting a
-        // waiting try aside is all that is left to do for such a unit.
-        if !matches!(act, Act::DropTry) {
+        // As the command itself would refuse it, in its words. Not what takes
+        // something back: a waiting try, or an accepted speed.
+        if !matches!(act, Act::DropTry | Act::UnacceptSpeed) {
             if let Some(why) = unit.and_then(|id| self.no_piece_refusal(id)) {
                 return Err(why);
             }
@@ -11231,6 +11231,21 @@ pub(crate) mod tests {
                 "{act:?}"
             );
         }
+        // Its accepted speed can still be taken back, as the command allows.
+        app.speed.budget = Ok(harness_core::perf::budget::Budget {
+            percent: None,
+            accepted: vec![harness_core::perf::budget::Accepted {
+                unit: "u-lib".into(),
+                crate_digest: format!("blake3:{}", "0".repeat(64)),
+                on: "2026-12-01".into(),
+                high: [("w".to_string(), 10)].into(),
+            }],
+        });
+        let undo = app.act_argv(Act::UnacceptSpeed, Some("u-lib"), None, None);
+        let argv = undo.expect("the undo").argv;
+        assert!(argv.iter().any(|a| a == "--undo"), "{argv:?}");
+        let accept = app.act_argv(Act::AcceptSpeed, Some("u-lib"), None, None);
+        assert_eq!(accept.err().as_deref(), Some(why));
         attempt(&mut app, PROVENANCE);
         assert_eq!(app.hand_edit_target().err().as_deref(), Some(why));
         let accept = (app.menu_items().into_iter())
