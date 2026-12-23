@@ -154,6 +154,7 @@ pub(crate) fn cmd_export(
                 done.pieces,
                 if done.pieces == 1 { "" } else { "s" }
             ));
+            out(format!("export: {}", done.reaches));
             Ok(0)
         }
     }
