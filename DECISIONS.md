@@ -9109,7 +9109,7 @@ are.
 - No test sends a signal. Ctrl-C in the middle of work was never compared.
 - No run set a variable the program reads (`ZSTD_CLEVEL`, `ZSTD_NBTHREADS`): a Rust that ignored them would
   pass.
-- Fourteen pieces give C's memory back themselves, and the compiler cannot check that.
+- Thirteen pieces give C's memory back themselves, and the compiler cannot check that.
 - The writer of the last piece could not call the C's "is this a terminal" helper, because the question
   gives no way to C's three standard streams. It wrote the lines of one tracing option from memory.
 - Speed was not measured on the finished program, and zstd's own tests were not run on it.

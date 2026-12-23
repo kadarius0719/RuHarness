@@ -12,7 +12,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   cJSON and zstd; lz4 8 of 10.
 - **zstd, 46 of 46** (`DECISIONS.md`, 2026-12-22, the evening): finished on the real trial and
   written out with `harness export`; 5,784 runs agree with the C. Say with the result what is not
-  proved: no test sends a signal; fourteen pieces give C's memory back themselves; speed was not
+  proved: no test sends a signal; thirteen pieces give C's memory back themselves; speed was not
   measured; no person has reviewed the Rust; one program, one computer.
 - **The trial's programs are the `q45` build.** Never put an older build back: its records would not
   be read.

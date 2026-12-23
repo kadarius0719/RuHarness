@@ -176,7 +176,7 @@ run.
   arrives was never compared: Ctrl-C in the middle of work, for one.
 - **No run set a variable the program's start reads** (`ZSTD_CLEVEL`, `ZSTD_NBTHREADS`). The judge
   starts every run with a small environment of its own, so a Rust that ignored them would pass.
-- **Fourteen pieces give C's memory back themselves,** and can do it wrongly in a way the compiler
+- **Thirteen pieces give C's memory back themselves,** and can do it wrongly in a way the compiler
   cannot see. The memory checker watched them only on what their test programs do.
 - **No person has reviewed the Rust,** and it reads like the C it came from. In the program's
   start the writer had no way to call the C's "is this a terminal" helper, because the question
