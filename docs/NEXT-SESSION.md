@@ -14,30 +14,31 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   written out with `harness export`; 5,784 runs agree with the C. Say with the result what is not
   proved: no test sends a signal; thirteen pieces give C's memory back themselves; speed was not
   measured; no person has reviewed the Rust; one program, one computer.
-- **The trial's programs are the `q45` build.** Never put an older build back: its records would not
+- **The trial's programs are the `q46` build.** Never put an older build back: its records would not
   be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Tests on main (gate `q45`, clean): core 551, llm 476, oracle 810, cli 355, tui 1008, mcp 102;
+- Tests on main (gate `q46`, clean): core 553, llm 476, oracle 810, cli 357, tui 1010, mcp 102;
   harness-scan 158 (not in the gate's list: `cargo test -p harness-scan`).
 
 ## Next, in order
 
-1. **Six smaller findings on the leftover-piece rule** (gate `q46`): (a) `migrate` and `verify` on
-   the last piece, and `export`, given by name, refuse an out-of-date scan as `run` does; (b)
-   `promote` and `override` refuse a unit that is no piece; (c) `allow` and `plan`'s permission
-   lines skip such units; (d) the way back is wrong for a file still on disk but left out of the
-   file list: say "no longer among the program's files"; (e) the refusal for a unit whose C other
-   pieces hold names no way back; (f) a file with no public function left holds the last piece back
-   for good, and no line says why or what to do.
+1. **Finishing with C nobody checked, the last known way** (gate `q47`; `DECISIONS.md`, 2026-12-23):
+   a file list where `old.c` is swapped for `new.c`, a `scan` and no `plan`: `export` writes the
+   Rust of `old.c`. What finishes the program works out the plan as `plan` does and refuses with
+   "run `harness plan` first" when a piece would be added or set aside. With it, small: an
+   interrupted accept on a unit that is no piece is never cleaned up though `status` says so;
+   `verify` on the last piece gives no reason for a file with no function left; the advice and the
+   way back for a mapped program (name `project map`, `project accept`, `--keep`); the cockpit
+   refuses undoing an accepted speed on such a unit; a test line in `planner.rs` that cannot fail.
 2. **What zstd's last writers met in the questions:** `max_tokens` is still beside `how_to_answer`;
    no way to C's `stdin`/`stdout`/`stderr`; `mmap` not listed; which `assert` counts after
    `<assert.h>`; `eprint!` against C's error stream; `__FILE__` and `_POSIX_VERSION` not given;
    plain `malloc` goes through a helper that zeroes; "logic may not release C memory" fits badly
    where the C frees inside the creating call; zstd leaves out its crash handlers under the address
    checker, so the signal record differs between builds.
-3. **The exported README:** one piece is listed twice under Worth knowing; one sentence stands
-   between two list items.
+3. **The exported README:** its closing sentence, when notes of several kinds stand above it,
+   should read "What a note describes was not checked unless the note says how."
 4. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built. `u-timefn`'s
    fault, now mended, shows why: about one check in nine saw it.
 5. **A hand-off run that first does all the work that asks no model,** and only then stops at its

@@ -144,6 +144,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-22, the morning — **The memory-checker fix is on `main`: a check with no verdict is neither green nor red, and a line that promises "no model" keeps it everywhere** — the C is asked before the Rust is blamed; an answer that was paid for is kept and judged later; the search for the piece behind a failure says only what it saw; `harness run` measures test programs again by itself; five readings by a reviewer and the rule from them; 42 of 46 on a copy, 39 on the real run; known limits; clock pieces to be judged on many runs; what is in review and why its programs must not reach the trial yet; the order of what is left
 - 2026-12-22, the afternoon — **What once varied varies for good, and a run that did not end proves nothing the first time** — a list in the piece's folder of every test program found to vary, only added to; a time-out is first a note, then a result; the free measure before a paid question once the files were mended; when what the judge finds of a test program is recorded, and a decision reversed the same day; in a question of trust every doubt answers "made elsewhere" (not on `main` yet); gates `q41` and `q42`; the copies and the real run (still 39 of 46); known limits; what is in review; the order of what is left
 - 2026-12-22, the evening — **zstd is whole in Rust: 46 of 46 pieces, and the same result as the C on 5,784 runs** — the person's three yeses; gates `q43`, `q44` and `q45`, each after an independent review; a set-aside unit whose C is nobody's own any more is no piece of the program, why, and what still holds the last piece back; the count from 39 to 46 and a real fault in the clock piece that a re-check caught; what the finished program does not prove; what the writers met in the questions; the order of what is left
+- 2026-12-23 — **What finishes a program asks for a current scan, and a unit that is no piece is refused by every command that could accept it** — gate `q46`; the reviewer's six smaller findings built; one way left to finish with C nobody checked, next.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9142,3 +9143,39 @@ was open before, the clock pieces first. The kickoff has the detail.
 
 **Revisit when** a second large program is moved: then it is known how much of this was zstd's own. And when
 a set-aside unit is ever found to hold C that no piece stands for: then the rule was too mild.
+
+## 2026-12-23 — What finishes a program asks for a current scan, and a unit that is no piece is refused by every command that could accept it
+
+**Seen.** The reviewer's read of the leftover-piece rule (2026-12-22, the evening) left six smaller findings.
+Two were ways round the rule: `migrate` and `verify` on the piece that holds the program's start, and
+`export`, given by name, did not ask whether the scan was current as `run` does, so a file put back since
+the last scan was not seen; and `promote` and `override` accepted an old green try of a unit that is no
+piece, which made it a piece again. Each got a test that failed before the mend: `export` wrote a whole
+program without the file that had been put back, and `promote` set the leftover unit to verified.
+
+**Decided.** One sentence holds the rule: every command that can change what such a unit is, or that
+finishes the program, asks the one question (`harness_core::program::no_piece`) on a scan that is current.
+"Current" is read from the files' hashes, never from a file's time. The check is paid only where the
+program is finished (the last piece by any route, `export`, `inputs check`, `build --to`); checking any
+other piece scans nothing. A refusal says what is true of the file (gone; there again; left out by a
+hand-written list, the source folder or the project map; a part of a cut file) and names commands that
+exist: no command puts one file into a list the project map made, so the words name `project map` and
+`project accept <id>`. A file that stays in the program with no function other files call still holds the
+last piece back (the safe side), and now says why and what a person can do. The written-out program's
+README lists each piece once with all its notes.
+
+**On `main`** as `e852d09d` (nine commits), after an independent read that found nothing to mend first and
+a clean gate `q46` (core 553, llm 476, oracle 810, cli 357, tui 1010, mcp 102; scan 158). On the finished
+zstd trial the new programs changed one unit's lines and nothing else (46 of 46), and `export` wrote the
+program again with them: the three samples identical, 13 pieces under Worth knowing, each once.
+
+**Left, and next.** One way to finish with C that nobody checked is still open, older than this work: a
+hand-written file list where `old.c` is swapped for `new.c` that defines the same functions, then `scan`
+without `plan`; the old piece still counts as accepted and `export` writes its Rust. The mend: what
+finishes the program works out the plan in memory as `plan` does and refuses with "run `harness plan`
+first" when a piece would be added or set aside ("every C file is held by a unit" would wrongly refuse
+files that hold only variables or static functions). Seven smaller points go with it; the kickoff lists
+them. Proposed and not built: a command that drops a set-aside unit whose compiled file defines nothing
+other files can use.
+
+**Revisit when** the plan-in-memory check is built: then say here whether any way is left.
