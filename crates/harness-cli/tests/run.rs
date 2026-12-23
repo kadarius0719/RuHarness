@@ -1067,6 +1067,12 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
         ),
         "{said}"
     );
+    // And it is written out.
+    let out = TempDir::new("run-left-the-project-out");
+    let folder = out.path().join("demo-rs");
+    let written = run(root, &["--to", folder.to_str().unwrap(), "--name", "demo"]);
+    assert_eq!(written.code, 0, "{}{}", written.stdout, written.stderr);
+    assert!(folder.join("Cargo.toml").is_file());
 }
 
 /// A piece set aside in the plan is left out with its reason, and so is

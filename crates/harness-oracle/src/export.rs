@@ -165,7 +165,11 @@ fn export_inner(
     let hint = |cmd: &str| harness_core::runtime_view::command_line(cmd, target.tool.as_deref());
 
     // 1. The program's start, accepted, and every piece in Rust.
-    let Some(main) = plan.units.iter().find(|u| u.holds_main()) else {
+    // Never a unit the plan only keeps, whose C is no longer its own: the
+    // file that held `main` may have another name now.
+    let none = core_program::no_pieces(&ledger, &plan);
+    let holds = |u: &&Unit| u.holds_main() && !none.contains(&u.id);
+    let Some(main) = plan.units.iter().find(holds) else {
         refuse!(
             "no piece of the plan holds main, so there is no program to hand over (export \
              hands over a program, not a library)"
@@ -537,6 +541,10 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
             unit,
             now.as_ref(),
         )?;
+        // No piece of the program: nothing of it is handed over.
+        if report.no_piece.is_some() {
+            continue;
+        }
         // Nothing was proved against Rust whose newest check ended with no
         // verdict, and its last verdict is of the program as it stands: the
         // export goes on, and says it there and in the README.

@@ -469,6 +469,64 @@ fn digest_of(root: &Path, unit: &str, name: &str) -> String {
     harness_core::program::crate_digest_of(&two::unit(root, unit), &dir).expect("digest")
 }
 
+/// What the plan only keeps does not stop an export, is not called behind
+/// and is not in it: a unit whose file left the project, one whose C other
+/// pieces hold now, and one that held `main` before its file was renamed,
+/// though it stands first in the plan. One set aside whose C is still its
+/// own is a piece that is still C, and the export is refused.
+#[test]
+fn an_export_passes_over_the_units_that_are_no_piece() {
+    let tmp = TempDir::new("export-no-piece");
+    let root = tmp.path();
+    let target = accepted(root, &two::main_ffi_rs(), false);
+    let outside = TempDir::new("export-no-piece-out");
+    let out = outside.path().join("two-rust");
+    let plan_path = root.join("migration/plan.toml");
+    let plan = std::fs::read_to_string(&plan_path).expect("plan");
+    let first = plan.find("[[unit]]").expect("a unit");
+    let with = |units: &[(&str, &str, &str)]| {
+        let kept: String = (units.iter())
+            .map(|(id, file, symbol)| {
+                format!(
+                    "[[unit]]\nid = \"{id}\"\nstatus = \"blocked\"\nfiles = [\"{file}\"]\n\
+                     symbols = [\"{symbol}\"]\n\n"
+                )
+            })
+            .collect();
+        write(
+            &plan_path,
+            &format!("{}{kept}{}", &plan[..first], &plan[first..]),
+        );
+    };
+    with(&[
+        ("u-old_main", "src/two/start.c", "main"),
+        ("u-gone", "tests/gone.c", "gone"),
+        ("u-held", "src/two/callee.c", "callee_mix"),
+    ]);
+    let done = written(run(&target, &out, Some("two")));
+    assert_eq!(done.pieces, 2);
+    assert_eq!(files(&out), layout(&[]));
+    assert_eq!(done.attention, Vec::new());
+    let readme = std::fs::read_to_string(out.join("README.md")).expect("README");
+    for id in ["u-old_main", "u-gone", "u-held"] {
+        assert!(!readme.contains(id), "{readme}");
+    }
+
+    // Set aside, its C still its own.
+    let facts_path = root.join("migration/facts.jsonl");
+    let mut facts = harness_core::Facts::load(&facts_path).expect("facts");
+    let mut own = facts.files[0].clone();
+    own.path = "src/two/own.c".into();
+    facts.files.push(own);
+    facts.store(&facts_path).expect("stored");
+    with(&[("u-own", "src/two/own.c", "own")]);
+    let words = refused(run(&target, &out, Some("two")));
+    assert!(
+        words.contains("u-main moves last: this piece is still C: u-own"),
+        "{words}"
+    );
+}
+
 #[test]
 fn a_wrong_program_fails_the_check_and_writes_nothing() {
     let tmp = TempDir::new("export-wrong");
