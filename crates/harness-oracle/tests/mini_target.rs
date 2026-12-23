@@ -616,7 +616,7 @@ fn a_whole_program_that_is_cut_off_on_a_sample_is_run_once_more() {
     assert_ne!(wrong, GOOD_LIB);
     // The C program and the one with the Rust in it run in turn, sample by
     // sample; `h` is a run that does not end. Then the checks of samples left.
-    let cases: [(&str, &str, &str, Option<(bool, usize)>); 6] = [
+    let cases: [Turned<'_>; 6] = [
         ("mini-cut-once", "hxxxxxx", GOOD_LIB, Some((true, 3))),
         ("mini-cut-twice", "hhxxxx", GOOD_LIB, None),
         ("mini-rust-cut-once", "xhxxxxx", GOOD_LIB, Some((true, 3))),
@@ -633,7 +633,11 @@ fn a_whole_program_that_is_cut_off_on_a_sample_is_run_once_more() {
     });
 }
 
-fn judged_with_turns((tag, turns, lib, left): (&str, &str, &str, Option<(bool, usize)>)) {
+/// A case's tag, its runs in turn, its Rust, and its verdict (green, checks of
+/// samples left), or none.
+type Turned<'a> = (&'a str, &'a str, &'a str, Option<(bool, usize)>);
+
+fn judged_with_turns((tag, turns, lib, left): Turned<'_>) {
     let tmp = TempDir::new(tag);
     let (target, unit) = mini_target(tmp.path(), "timeout_secs = 20", lib);
     let told = common::Turns::new(tag);

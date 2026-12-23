@@ -748,39 +748,6 @@ fn failed_words(checks: &[Check]) -> String {
     )
 }
 
-#[cfg(test)]
-mod failed_tests {
-    use super::*;
-
-    /// One busy moment never reads as an exported program that is wrong.
-    #[test]
-    fn a_program_that_was_cut_off_is_not_called_unlike_the_c() {
-        let c = Check::cut_off("whole-program:a", "timed out after 9s");
-        let rust = Check::rust_cut_off("whole-program:b", "timed out after 9s");
-        let wrong = Check {
-            name: "whole-program:c".into(),
-            passed: false,
-            detail: "outputs differ (3 vs 4 bytes)".into(),
-        };
-        let unlike = "does not behave like the C program";
-        let said = failed_words(std::slice::from_ref(&c));
-        assert!(
-            said.starts_with("the C program itself did not end"),
-            "{said}"
-        );
-        for checks in [vec![rust.clone()], vec![c.clone(), rust.clone()]] {
-            let said = failed_words(&checks);
-            assert!(
-                said.starts_with("the exported program did not end in time")
-                    && said.contains("`timeout_secs`")
-                    && !said.contains(unlike),
-                "{said}"
-            );
-        }
-        assert!(failed_words(&[c, rust, wrong]).contains(unlike));
-    }
-}
-
 /// The export's files and what the marker records of its crates.
 struct Assembled {
     /// Every file, relative to the folder, with its bytes.
@@ -1041,4 +1008,37 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
         record_pieces,
         worth_knowing: noted,
     }))
+}
+
+#[cfg(test)]
+mod failed_tests {
+    use super::*;
+
+    /// One busy moment never reads as an exported program that is wrong.
+    #[test]
+    fn a_program_that_was_cut_off_is_not_called_unlike_the_c() {
+        let c = Check::cut_off("whole-program:a", "timed out after 9s");
+        let rust = Check::rust_cut_off("whole-program:b", "timed out after 9s");
+        let wrong = Check {
+            name: "whole-program:c".into(),
+            passed: false,
+            detail: "outputs differ (3 vs 4 bytes)".into(),
+        };
+        let unlike = "does not behave like the C program";
+        let said = failed_words(std::slice::from_ref(&c));
+        assert!(
+            said.starts_with("the C program itself did not end"),
+            "{said}"
+        );
+        for checks in [vec![rust.clone()], vec![c.clone(), rust.clone()]] {
+            let said = failed_words(&checks);
+            assert!(
+                said.starts_with("the exported program did not end in time")
+                    && said.contains("`timeout_secs`")
+                    && !said.contains(unlike),
+                "{said}"
+            );
+        }
+        assert!(failed_words(&[c, rust, wrong]).contains(unlike));
+    }
 }
