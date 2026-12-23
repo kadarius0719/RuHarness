@@ -94,7 +94,7 @@ Look for: a refusal, `error: duplicate set d1 of t-unlzg (LZG_Decode, LZG_Decode
 harness project accept t-unlzg --keep d1=d1.2
 ```
 
-Look for: a line keeping `src/lib/decode.c` over `src/extra/lzgmini.c`, then `the program ended well each time but printed nothing on any sample`, so its whole-program check stays off (the samples are not compressed files, so there is nothing for it to print), and `wrote migration/tools/t-unlzg/harness.toml`.
+Look for: a line keeping `src/lib/decode.c` over `src/extra/lzgmini.c`, then `the program ended well each time but printed nothing on any sample`, so its whole-program check stays off (the samples are not compressed files, so there is nothing for it to print), and `wrote migration/tools/t-unlzg/harness.toml`. Accepting the program again, after a new map, does not remember the pick: give the same `--keep` again (the file you kept stands under `picks` in that `harness.toml`).
 
 ```bash
 cat migration/tools/t-lzg/harness.toml

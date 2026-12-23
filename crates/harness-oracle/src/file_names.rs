@@ -13,9 +13,9 @@
 //! features map's mirror) lies inside the root, under `migration/`, and still
 //! reads the project's own headers: it gets a second flag, its own folder
 //! named as the original's. Which of two matching flags counts is not the
-//! same in every compiler: older clangs take the longest prefix, newer ones
-//! and gcc the last one given. The copy's folder is the longer of the two and
-//! is always given last, so all of them take it.
+//! same in every compiler: clang takes the longest prefix, whatever the order
+//! (tried both ways with Apple clang 21), gcc the last one given. The copy's
+//! folder is the longer of the two and is always given last, so both take it.
 //!
 //! Where the flag cannot be used every file keeps its full path
 //! ([`FileNames::Full`]): a compiler that does not know it (gcc before 8,
