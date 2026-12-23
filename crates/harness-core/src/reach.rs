@@ -781,10 +781,25 @@ fn start(start: &Start) -> Option<String> {
         text.push_str(&format!(
             " When it was last checked, the whole program was run on real inputs too, the \
              judge's three samples among them: {}.",
-            crate::text::safe_line(said).trim_end_matches('.')
+            crate::text::safe_line(&not_every_one(said)).trim_end_matches('.')
         ));
     }
     Some(text)
+}
+
+/// A stored summary line as the README repeats it. An earlier version of the
+/// tool wrote "agree on every one" also when runs were skipped, as the bracket
+/// after it says; the stored line stays as it is.
+fn not_every_one(said: &str) -> String {
+    const EVERY: &str = "agree on every one (";
+    match said.split_once(EVERY) {
+        Some((before, bracket))
+            if (bracket.split(')').next()).is_some_and(|b| b.contains("skipped")) =>
+        {
+            format!("{before}agree on every one that could be compared ({bracket}")
+        }
+        _ => said.to_string(),
+    }
 }
 
 /// The rule by which a test program was taken, of the measures `all`.
@@ -1729,6 +1744,39 @@ mod tests {
             "**The program's start.** It has a test program of its own, as the other pieces \
              have, beside the runs above.\n\n",
         );
+    }
+
+    /// A verdict stored by an earlier version of the tool says "every one" of
+    /// runs of which some were skipped: the README does not repeat that.
+    #[test]
+    fn a_stored_line_with_skipped_runs_does_not_say_every_one() {
+        let line = |said: &str| {
+            let mut r = reach();
+            r.start.real_inputs = Some(said.into());
+            let text = section("two", &r);
+            let from = text.find("three samples among them: ").expect("there") + 26;
+            text[from..from + text[from..].find("\n\n").expect("its end")].to_string()
+        };
+        assert_eq!(
+            line(
+                "36 runs (9 inputs, 4 ways): the Rust program and the C program agree on every \
+                 one (2 ended with an error on both sides; 3 skipped: the C program did not \
+                 finish in 10 s)"
+            ),
+            "36 runs (9 inputs, 4 ways): the Rust program and the C program agree on every one \
+             that could be compared (2 ended with an error on both sides; 3 skipped: the C \
+             program did not finish in 10 s)."
+        );
+        // None skipped, and a line of another form: as they are stored.
+        for said in [
+            "36 runs (9 inputs, 4 ways): the Rust program and the C program agree on every one (2 \
+             ended with an error on both sides)",
+            "36 runs (9 inputs, 4 ways): the Rust program and the C program agree on every one",
+            "36 runs (9 inputs, 4 ways): no run could be compared (36 skipped: the C program did \
+             not finish in 10 s)",
+        ] {
+            assert_eq!(line(said), format!("{said}."));
+        }
     }
 
     /// A measure of `caught` of `counted`.
