@@ -85,11 +85,13 @@ this page does: not how few forms of the command were compared, not that speed w
 not the two variables no run set, not the lines the start's writer guessed, and not that the file
 handling reads a dictionary into memory where the C maps the file.
 
-**How much of it is `unsafe`.** The word stands 2,325 times in the Rust. Each piece has two files
-the model wrote. The 46 files of logic (39,031 lines) hold none, but they name raw pointers 397
+**How much of it is `unsafe`.** The keyword is used 2,130 times in the Rust's code (the critic's
+2,325 counts every mention, among them the lines that forbid it and comments). Each piece has two
+files the model wrote. The 46 files of logic (39,031 lines) hold none, but they name raw pointers 397
 times. The 46 files that join a piece to the others (11,858 lines) hold 597 unsafe blocks and 563
-functions in the shape of C, and the pieces call each other only through such functions. Most of
-the rest is in the helper modules. It is a faithful translation, not safe Rust.
+functions in the shape of C, and the pieces call each other only through such functions: 1,231
+uses of the keyword. The other 899 are in the helper modules the tool writes itself. It is a
+faithful translation, not safe Rust.
 
 **A real fault that eight checks in nine had missed.** The clock piece counted time from its own
 first call, so its first reading could be exactly 0, which the C's never is. It had been accepted,

@@ -13,8 +13,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **zstd, 46 of 46**, written out with `harness export`. The critic's review
   (`docs/reviews/2026-12-23-…`; `DECISIONS.md`, same day): the result is real and was told too
   strongly. Say with it: eight forms of the command, 86 of 5,784 runs really decompress, most
-  options never compared; the session wrote the scenarios and inputs, not the person; 2,325 mentions
-  of `unsafe`; no signal, no speed, no review by a person.
+  options never compared; the session wrote the scenarios and inputs, not the person; `unsafe` used
+  2,130 times in code; no signal, no speed, no review by a person.
 - **The trial runs the `q48` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).

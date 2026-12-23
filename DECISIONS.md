@@ -146,7 +146,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-22, the evening — **zstd is whole in Rust: 46 of 46 pieces, and the same result as the C on 5,784 runs** — the person's three yeses; gates `q43`, `q44` and `q45`, each after an independent review; a set-aside unit whose C is nobody's own any more is no piece of the program, why, and what still holds the last piece back; the count from 39 to 46 and a real fault in the clock piece that a re-check caught; what the finished program does not prove; what the writers met in the questions; the order of what is left
 - 2026-12-23 — **What finishes a program asks for a current scan, and a unit that is no piece is refused by every command that could accept it** — gate `q46`; the reviewer's six smaller findings built; one way left to finish with C nobody checked, next.
 - 2026-12-23, the morning — **What a writer had to guess is kept and shown as its own word, and the questions give facts from the C as built** — gate `q48`; `RUHARNESS_NOTES`; `assert` as built; macro values; a map that cannot be read is asked for first.
-- 2026-12-23 — **The critic's review: the result is real, two things said were not true, and the numbers were read too strongly** — the person asked for an independent critic; the verdict; thirteen corrections of the record with their numbers (who wrote the scenarios, eight forms of the command, 86 runs that really decompress, 2,325 mentions of `unsafe`, writers that had file tools, planted bugs in sum); what held; what only a run can tell; three rules on how a result is told.
+- 2026-12-23 — **The critic's review: the result is real, two things said were not true, and the numbers were read too strongly** — the person asked for an independent critic; the verdict; thirteen corrections of the record with their numbers (who wrote the scenarios, eight forms of the command, 86 runs that really decompress, `unsafe` used 2,130 times in code, writers that had file tools, planted bugs in sum); what held; what only a run can tell; three rules on how a result is told.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9275,6 +9275,13 @@ to the person were not true. And a reader is misled mainly by what was left out.
    set, or that speed was not measured. Those stood only in `docs/STATUS.md` and here. The README is what
    travels with the program.
 
+*A third, which the session found itself after the report.* While the critic was reading, the person built
+the written-out program and saw it finish in 0.04 seconds. The session told them that was because the tool
+had built that folder already. That was a guess, said as a fact, and it was wrong: the build folder there
+was made at 09:47 that morning, by the person's own first run of the command, and what they showed was a
+later run. The tool builds the written-out program to check it and leaves no build folder in it. The person
+was told the same day.
+
 **True, but said too strongly, or with something left out.**
 3. *The program's start is the least checked piece, and we did not say how little.* `u-zstdcli` (2,190 and
    643 lines, about 68 long options and 29 short ones) has no test program and no planted-bug measure. Its
@@ -9288,8 +9295,12 @@ to the person were not true. And a reader is misled mainly by what was left out.
 4. *"5,784 runs, decompression included" reads as more than it is.* 4,338 of the runs compress. Of the other
    1,446, 1,360 end in "not a zstd file" on both sides. That leaves 86 runs, on 43 files, that really
    decompress or test. Of 676 project files among the inputs, 449 are under 4 KB.
-5. *"In Rust" is not "safe Rust".* The finished program holds 2,325 mentions of `unsafe`. The 46 `ffi.rs`
-   files the model wrote (11,858 lines) hold 597 unsafe blocks and 563 exported functions in the shape of C,
+5. *"In Rust" is not "safe Rust".* The critic counts 2,325 mentions of `unsafe` in the finished program. The
+   session counted again the same day, with what each number counts: the keyword is used 2,130 times in
+   code, 1,231 of them in the 46 `ffi.rs` files the model wrote and 899 in the helper modules the tool
+   writes itself (`cmem.rs` 567, `sys.rs` 332); the other 195 mentions are 182 in the lines of each piece
+   that forbid `unsafe` or name it, and 13 in comments. The 46 `ffi.rs`
+   files (11,858 lines) hold 597 unsafe blocks and 563 exported functions in the shape of C,
    and pieces call each other only through such functions. The 46 `logic.rs` files (39,031 lines) hold no
    `unsafe`, which the tool enforces, and 397 mentions of raw pointers. We gave the second fact without the
    first.
