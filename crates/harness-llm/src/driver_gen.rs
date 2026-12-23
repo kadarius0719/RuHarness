@@ -2924,7 +2924,7 @@ return 0;\n}\n";
     }
 
     /// Where the compiler and the source agree, the request is the one asked
-    /// before the compiler was, byte for byte; so its question id is too.
+    /// before the compiler was, but for what it says of `assert`.
     #[test]
     fn a_unit_whose_build_does_what_its_source_says_is_asked_as_ever() {
         for names in [
@@ -2941,7 +2941,8 @@ return 0;\n}\n";
             let fx = fixture("driver-in-build-same-new");
             let (provider, seen) = scripted("anthropic", false, vec![good()]);
             built_run(&fx, &facts, &provider, Some(&built_with(&names)), None);
-            assert_eq!(seen.borrow()[0].user, old[0].user, "{names:?}");
+            let old = crate::build_words::as_compiled_without_assert(&old[0].user);
+            assert_eq!(seen.borrow()[0].user, old, "{names:?}");
         }
     }
 

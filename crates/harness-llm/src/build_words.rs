@@ -158,6 +158,16 @@ fn section(flags: &[String], compiler_target: Option<&str>, asserts: Option<&str
     out
 }
 
+/// A request asked with nothing compiled, as it reads once the compiler was
+/// asked of a piece whose compiled C has no `assert` that checks.
+#[cfg(test)]
+pub(crate) fn as_compiled_without_assert(asked: &str) -> String {
+    let from = (asked.find(" Where the C or one of its headers defines assert")).unwrap();
+    let to = from + asked[from..].find(" The optimisation level").unwrap();
+    let says = assert_words(&InBuild::default()).unwrap();
+    format!("{}{says}{}", &asked[..from], &asked[to..])
+}
+
 /// What the crate's own tests say for a target with no project map, in
 /// place of [`own_machine`].
 const TEST_MACHINE: &str = "the machine the tests run on";

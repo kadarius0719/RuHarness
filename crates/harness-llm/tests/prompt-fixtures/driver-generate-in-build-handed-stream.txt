@@ -76,7 +76,7 @@ Symbols the driver must call — every one, many times:
 </abi_269e91c63f02>
 
 [BUILD AND MACHINE]
-The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. Where the C or one of its headers defines assert itself in this build, only that definition counts: read it, it may check nothing. Every other assert() is that of <assert.h>, and checks its condition, a failed one ending the run, because NDEBUG is not defined. The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
+The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. As the judge compiles this piece's C, no assert() in it checks anything. The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
 The checks run on one machine, and both the C and the Rust are built for it: the machine the tests run on.
 
 [C SOURCE]

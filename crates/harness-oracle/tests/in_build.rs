@@ -304,7 +304,7 @@ fn what_the_c_calls_follows_the_flags_of_the_build() {
         !files.contains("the ban on std::fs does not apply"),
         "{files}"
     );
-    assert!(files.contains("write it with eprint!"), "{files}");
+    assert!(files.contains("std::io::stderr()"), "{files}");
     // C's library: what is really called, through a macro too.
     let library = section(&new.user, "C LIBRARY").expect("fflush of a stream");
     assert!(

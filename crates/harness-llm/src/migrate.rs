@@ -413,8 +413,13 @@ to you as failure evidence is a sample from a much larger hidden test set: fix t
 the sample.
 
 IF YOU CANNOT
-If the unit cannot be translated under these rules, reply with only \
-<blocked>reason</blocked> (one short paragraph) instead of code.
+The C may call something this request gives your Rust no way to call (mmap, for example, or a C \
+function that takes C's stdin as a value). Where the same behavior can be had with what this \
+request does offer, and nothing outside the unit can tell the difference (a file read into memory \
+where the C maps it), do that, and say so in the notes. Where it cannot, or if the unit cannot be \
+translated under these rules for any other reason, reply with only <blocked>reason</blocked> (one \
+short paragraph, naming the C call or the rule) instead of code. Never write a stand-in that \
+always fails or does nothing.
 
 OUTPUT FORMAT (emission contract)
 For each file: the path alone on a line, a column-0 ```rust fence, the ENTIRE file, a closing \
@@ -498,10 +503,32 @@ two outputs must match byte for byte, and the whole program is run on hidden sam
 Rust linked in and must produce byte-identical output. Every build and run is sandboxed and \
 time-limited; a crash, a panic, or a timeout is a failure.";
 
+/// How a unit's Rust writes to the error stream: one rule for every section
+/// that speaks of it, as a literal for each of them. A writer of the zstd run
+/// was told eprint! by one section and offered C's own stream by another:
+/// eprint! cannot print a name that is not UTF-8, and it ends the program
+/// where the write fails and the C goes on.
+macro_rules! stderr_rule {
+    () => {
+        "\
+The oracle compares stderr too, byte for byte, as a stream of its own: whatever this unit writes \
+to C's stderr, your Rust must write to stderr with identical bytes, in the same order; never drop \
+it and never redirect it to stdout. C's stderr is unbuffered and so is Rust's, so write the bytes \
+through Rust's, and use no other part of std::io for the standard streams: \
+`let _ = std::io::Write::write_all(&mut std::io::stderr(), bytes);` takes bytes that are not UTF-8 \
+(a file's name) and goes on when the write fails, as the C does where it does not look at the \
+result. eprint! ends the program there, so use it only for text that is always UTF-8 in a \
+program whose stderr can always be written. C's own stream (sys::standard_error, in a request \
+that offers it) is not for printing: it is there to hand on, to compare, or to write to where the \
+C chose the stream among several."
+    };
+}
+
 /// The fixed body of the `[STDOUT]` section — present ONLY for a unit whose
 /// C calls a C stdio output function, so every other unit's prompt (u001's
 /// above all) is byte-for-byte what it was.
-const STDOUT_PARAGRAPH: &str = "\
+const STDOUT_PARAGRAPH: &str = concat!(
+    "\
 The differential driver prints through C stdio too, and the oracle compares stdout byte for \
 byte, so everything this unit writes to stdout must reach the SAME C stdio stream, in the same \
 order relative to the driver's own output. Rust's std::io, print! and println! write through a \
@@ -511,11 +538,9 @@ src/ffi.rs may contain an `extern \"C\" { ... }` block that declares only C stdi
 functions (printf, puts, putchar, fputs, fputc, putc, fwrite, fprintf, vprintf) and wraps each \
 one it uses in a small safe `pub fn` (for example `pub fn put_byte(b: u8)` calling `putchar`), \
 which src/logic.rs calls. The simplest faithful way is to compute the exact bytes in safe Rust \
-and write each byte with `putchar`. Output to stderr IS compared too, byte for byte, as a stream \
-of its own: whatever this unit writes to C's stderr, your Rust must write to stderr with \
-identical bytes, in the same order. C's stderr is unbuffered and so is Rust's, so write it with \
-eprint! — the one permitted use of Rust's std::io in this unit. Never drop it and never \
-redirect it to stdout.";
+and write each byte with `putchar`. ",
+    stderr_rule!()
+);
 
 /// The part of [`FILES_PARAGRAPH`] that a unit whose build opens no file is
 /// told too, when its C prints, reads standard input or ends the program.
@@ -552,18 +577,16 @@ std::process (all but std::process::abort), std::net and std::env stay banned. "
 );
 
 /// The fixed close of the `[FILES]` section, after the module's items.
-const FILES_RULES: &str = "\
+const FILES_RULES: &str = concat!(
+    "\
 Where the C ends the program (exit), call sys::exit_program with the same code, never \
 std::process, a panic or an abort. The system's words for an error (C's strerror(errno)) are \
 sys::error_text of the std::io::Error's raw_os_error(). The processor clock (C's clock()) is \
-sys::cpu_clock, in ticks of sys::CLOCKS_PER_SEC. Output to stderr IS compared too, byte for \
-byte, as a stream of its own: whatever this unit writes to C's stderr, your Rust must write to \
-stderr with identical bytes, in the same order. C's stderr is unbuffered and so is Rust's, so \
-write it with eprint! — the one permitted use of Rust's standard streams in this unit. Never \
-drop it and never redirect it to stdout. If the C does something to stdout or stdin that \
-crate::sys has no function for, reply with <blocked>reason</blocked> naming that C call; never \
-write a stand-in that always fails or does nothing. The harness writes src/sys.rs and src/lib.rs (which \
-declares `mod sys;`) for this unit: never emit them, and never define a module named sys.";
+sys::cpu_clock, in ticks of sys::CLOCKS_PER_SEC. ",
+    stderr_rule!(),
+    " The harness writes src/sys.rs and src/lib.rs (which \
+declares `mod sys;`) for this unit: never emit them, and never define a module named sys."
+);
 
 /// What a section says after [`LEFT_OUT`] to the writer of the Rust.
 const WRITE_NONE: &str = "write no Rust for that code";
@@ -610,11 +633,7 @@ fn files_section(uses: &Uses) -> String {
 /// `[FILES]` say of standard error, for a unit that gets neither. Its C
 /// writes there through a macro the scan does not follow (zstd's
 /// `DISPLAY`), which only its compiled files show.
-const STDERR_PARAGRAPH: &str = "\
-The oracle compares stderr byte for byte, as a stream of its own: whatever this unit writes to \
-C's stderr, your Rust must write to stderr with identical bytes, in the same order. C's stderr \
-is unbuffered and so is Rust's, so write it with eprint! — the one permitted use of Rust's \
-std::io in this unit. Never drop it and never redirect it to stdout.";
+const STDERR_PARAGRAPH: &str = stderr_rule!();
 
 /// What follows the calls of `[NO PERMISSION]`: the build shows them, and
 /// neither the facts nor the plan do, so nothing of the unit's grants covers
@@ -978,10 +997,9 @@ the C's, so no test compares it.";
 /// The fixed close of the `[C LIBRARY]` section.
 const LIBRARY_RULES: &str = "\
 src/ffi.rs still declares no C library function itself, beyond those another section of this \
-request lets it declare. If the C asks something of C's library that plain Rust cannot do \
-itself and that neither crate::sys nor another section of this request covers, reply with \
-<blocked>reason</blocked> naming that C call; never write a stand-in. The harness writes \
-src/sys.rs and src/lib.rs (which declares `mod sys;`) for this unit: never emit them, and never \
+request lets it declare. For what the C asks of C's library that neither \
+crate::sys nor another section of this request covers, IF YOU CANNOT says what to do. The harness \
+writes src/sys.rs and src/lib.rs (which declares `mod sys;`) for this unit: never emit them, and never \
 define a module named sys.";
 
 /// The items of [`SYS_RS`] a request lists beside any item that works on a
@@ -12610,13 +12628,10 @@ int add(int a, int b) { return a + b; }\n";
         }
         assert_eq!(files.matches("\n- ").count(), nine.len(), "{files}");
         assert!(files.contains("never emit them"), "{files}");
-        assert!(files.contains("eprint!"), "{files}");
-        // The seek on stdout, and what to do when the module lacks a call.
+        assert!(files.contains(stderr_rule!()), "{files}");
+        // The seek on stdout; what to do when the module lacks a call is said
+        // once, of every request.
         assert!(files.contains("use sys::stdout_seek."), "{files}");
-        assert!(
-            files.contains("never write a stand-in that always fails or does nothing"),
-            "{files}"
-        );
         let at = |name: &str| user.find(&format!("\n[{name}]\n")).unwrap();
         assert!(at("ORACLE") < at("FILES") && at("FILES") < at("C SOURCE"));
         // std::fs passed the screen; the crate holds the harness's module.
@@ -12812,7 +12827,7 @@ int add(int a, int b) { return a + b; }\n";
         );
         assert!(library.contains("`stream.as_raw()`"), "{library}");
         assert!(
-            library.contains("reply with <blocked>reason</blocked> naming that C call"),
+            library.contains("covers, IF YOU CANNOT says what to do."),
             "{library}"
         );
         assert!(
@@ -13225,8 +13240,55 @@ int add(int a, int b) { return a + b; }\n";
         assert_eq!(user(&calls, &locked), with);
     }
 
+    /// What to do about a C call the request offers nothing for is said once,
+    /// in the words every request has, and how to write to the error stream
+    /// is one rule, the same in each section that speaks of it.
+    #[test]
+    fn a_call_not_offered_and_the_error_stream_have_one_rule_each() {
+        let cannot = (SYSTEM_PROMPT.split("\nIF YOU CANNOT\n").nth(1)).unwrap();
+        let cannot = cannot.split("\n\n").next().unwrap();
+        for words in [
+            "mmap",
+            "stdin as a value",
+            "say so in the notes",
+            "naming the C call",
+        ] {
+            assert!(cannot.contains(words), "{words}: {cannot}");
+        }
+        let sections = [
+            STDOUT_PARAGRAPH,
+            FILES_RULES,
+            STDERR_PARAGRAPH,
+            FILES_STREAMS,
+            LIBRARY_RULES,
+            LIBRARY_STREAMS_RULE,
+        ];
+        for section in sections {
+            assert!(!section.contains("<blocked>"), "{section}");
+            // No other word on how to print there than the rule's own.
+            let rest = section.replace(stderr_rule!(), "");
+            assert!(
+                !rest.contains("eprint!") && !rest.contains("io::stderr"),
+                "{rest}"
+            );
+        }
+        for section in &sections[..3] {
+            assert_eq!(section.matches(stderr_rule!()).count(), 1, "{section}");
+        }
+        // The rule's own line passes the screen of a unit with the file grant.
+        let line = "let _ = std::io::Write::write_all(&mut std::io::stderr(), bytes);";
+        assert!(stderr_rule!().contains(line));
+        let logic = format!("pub fn say(bytes: &[u8]) {{\n    {line}\n}}\n");
+        let none: [&str; 0] = [];
+        assert_eq!(
+            crate::emission::deny_scan_granting(&logic, "", &[], &[], true),
+            none
+        );
+        assert_eq!(crate::emission::deny_scan(&logic, ""), none);
+    }
+
     /// Where the compiler and the source agree, the request is the one asked
-    /// before the compiler was, byte for byte; so its question id is too.
+    /// before the compiler was, but for what it says of `assert`.
     #[test]
     fn a_unit_whose_build_does_what_its_source_says_is_asked_as_ever() {
         for refs in [
@@ -13247,7 +13309,8 @@ int add(int a, int b) { return a + b; }\n";
             let fx = fixture("in-build-same-new");
             let (provider, seen) = scripted("anthropic", false, vec![good()]);
             built_run(&fx, &facts, &provider, Some(&built_with(&refs)), None);
-            assert_eq!(seen.borrow()[0].user, old[0].user, "{refs:?}");
+            let old = crate::build_words::as_compiled_without_assert(&old[0].user);
+            assert_eq!(seen.borrow()[0].user, old, "{refs:?}");
         }
     }
 

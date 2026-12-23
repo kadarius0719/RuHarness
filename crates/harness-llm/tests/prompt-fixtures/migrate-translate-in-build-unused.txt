@@ -27,7 +27,7 @@ GENERALIZATION
 You are judged on inputs you never see; never special-case inputs. Any input or output shown to you as failure evidence is a sample from a much larger hidden test set: fix the cause, not the sample.
 
 IF YOU CANNOT
-If the unit cannot be translated under these rules, reply with only <blocked>reason</blocked> (one short paragraph) instead of code.
+The C may call something this request gives your Rust no way to call (mmap, for example, or a C function that takes C's stdin as a value). Where the same behavior can be had with what this request does offer, and nothing outside the unit can tell the difference (a file read into memory where the C maps it), do that, and say so in the notes. Where it cannot, or if the unit cannot be translated under these rules for any other reason, reply with only <blocked>reason</blocked> (one short paragraph, naming the C call or the rule) instead of code. Never write a stand-in that always fails or does nothing.
 
 OUTPUT FORMAT (emission contract)
 For each file: the path alone on a line, a column-0 ```rust fence, the ENTIRE file, a closing fence; then your notes, if any (below); then a final line RUHARNESS_END_OF_OUTPUT. Exactly src/logic.rs and src/ffi.rs are accepted. Your whole reply is therefore:
@@ -86,7 +86,7 @@ The harness puts its own module src/cmem.rs, and the `mod cmem;` line in src/lib
 This unit's C starts no thread in this build. Its source names pthread_create, but only in code this build leaves out (as under an #if that is false here): write no Rust for that code, and start none.
 
 [BUILD AND MACHINE]
-The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. Where the C or one of its headers defines assert itself in this build, only that definition counts: read it, it may check nothing. Every other assert() is that of <assert.h>, and checks its condition, a failed one ending the run, because NDEBUG is not defined. The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
+The judge compiles this piece's C with no -D or -U settings of its own: read every #if and #ifdef of [C SOURCE] with only what the C itself defines and what the compiler defines for the machine below. As the judge compiles this piece's C, no assert() in it checks anything. The optimisation level is the harness's own (mostly -O2; some checks build at -O0 or -O1); every compile adds -ffp-contract=off (no fused multiply-add).
 The checks run on one machine, and both the C and the Rust are built for it: the machine the tests run on.
 
 [C SOURCE]
