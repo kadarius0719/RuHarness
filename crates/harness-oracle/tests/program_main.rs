@@ -56,10 +56,43 @@ fn verify_main(root: &Path, target: &TargetContext) -> Verdict {
 /// end on a sample, the Rust that starts the program is not judged.
 #[test]
 fn a_c_program_that_does_not_end_leaves_the_programs_start_not_judged() {
-    let tmp = TempDir::new("main-cut-off");
+    match start_judged_cut_off_once("main-cut-off", &two::main_ffi_rs()) {
+        Err(harness_core::Error::NotJudged { words, .. }) => {
+            assert!(words.contains("a run of the whole program"), "{words}")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Beside a fault in the Rust that starts the program, a sample on which the C
+/// program did not end says nothing, and is not listed: the repair is asked for
+/// in the same words whether or not the machine was busy.
+#[test]
+fn a_cut_off_c_program_is_not_listed_beside_a_fault_in_the_programs_start() {
+    let verdict = start_judged_cut_off_once("main-cut-off-wrong", &two::main_ffi_rs_wrong())
+        .expect("a verdict");
+    assert!(!verdict.green && verdict.only_cut_off().is_none());
+    let named = |name: &str| verdict.checks.iter().find(|c| c.name == name);
+    assert!(
+        named("whole-program:sample_text.txt").is_none(),
+        "{}",
+        describe(&verdict)
+    );
+    let other = named("whole-program:sample_rand.bin").expect("the next sample");
+    assert!(
+        !other.passed && other.detail.starts_with("outputs differ"),
+        "{}",
+        describe(&verdict)
+    );
+}
+
+/// The start of the program, whose door is `ffi_rs`, judged while the C
+/// program does not end on the first sample, however often it is run.
+fn start_judged_cut_off_once(tag: &str, ffi_rs: &str) -> Result<Verdict, harness_core::Error> {
+    let tmp = TempDir::new(tag);
     let root = tmp.path();
-    everything_in_rust(root, "pending", &two::main_ffi_rs());
-    let told = common::Turns::new("main-cut-off");
+    everything_in_rust(root, "pending", ffi_rs);
+    let told = common::Turns::new(tag);
     told.say(&format!("hh{}", "x".repeat(400)));
     let main = root.join("src/two/main.c");
     let text = std::fs::read_to_string(&main).unwrap();
@@ -80,12 +113,7 @@ fn a_c_program_that_does_not_end_leaves_the_programs_start_not_judged() {
     );
     harness_core::adopt::testing::adopt(root);
     let target = TargetContext::load(root).expect("target loads");
-    match ProgramDifferential.verify(&target, &two::unit(root, "u-main")) {
-        Err(harness_core::Error::NotJudged { words, .. }) => {
-            assert!(words.contains("a run of the whole program"), "{words}")
-        }
-        other => panic!("{other:?}"),
-    }
+    ProgramDifferential.verify(&target, &two::unit(root, "u-main"))
 }
 
 #[test]

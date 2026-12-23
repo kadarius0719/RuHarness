@@ -431,6 +431,7 @@ fn run_verify(
         for check in &mut checks {
             scrubber.scrub_check(check);
         }
+        Verdict::drop_what_says_nothing(&mut checks);
         Verdict::new(unit.id.clone(), inputs, checks)
     };
     watch.part("ask the tools their versions");
