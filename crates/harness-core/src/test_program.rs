@@ -495,7 +495,10 @@ fn known_with(
         return Ok(Some(found));
     }
     let listed = crate::found_to_vary::load(ledger, unit)?;
-    Ok((listed.into_iter().filter(Finding::holds)).find_map(|found| now.found(found)))
+    // What is certain first; of equals, the first.
+    Ok((listed.into_iter().filter(Finding::holds))
+        .filter_map(|found| now.found(found))
+        .min_by_key(|found| !found.certain()))
 }
 
 /// The note of a measure of `unit`'s test program whose runs did not end in

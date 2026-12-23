@@ -131,7 +131,7 @@ impl Finding {
     /// then a busy machine may be all there was to it), and not once they are
     /// given longer.
     fn holds(&self, limit_secs: u64) -> bool {
-        !says_only_cut_off(&self.detail) || self.seen_twice && self.counts_under(limit_secs)
+        self.certain() || self.seen_twice && self.counts_under(limit_secs)
     }
 
     /// Runs are given no more time than when it was seen.
@@ -147,6 +147,11 @@ impl Finding {
             false => of.modules,
         };
         self.is_of(Of { modules, ..of }) && self.holds(of.limit_secs)
+    }
+
+    /// A run of it ended and was wrong: that no time limit had a part in.
+    fn certain(&self) -> bool {
+        !says_only_cut_off(&self.detail)
     }
 
     fn is_of(&self, of: Of<'_>) -> bool {
@@ -173,11 +178,63 @@ impl Finding {
     }
 }
 
-/// What was seen to vary of the Rust `of` of `unit`, and holds. A list that
-/// cannot be read is an error: a finding is never dropped in silence.
+/// What was seen to vary of the Rust `of` of `unit`, and holds: what is
+/// certain before what runs that were cut off say, since a longer limit helps
+/// against those only. A list that cannot be read is an error: a finding is
+/// never dropped in silence.
 pub fn known(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<Option<Finding>, Error> {
     let (_, found) = read(&ledger.rust_found_to_vary_path(unit))?;
-    Ok((found.into_iter()).find(|f| f.holds_for(of)))
+    // Of equals, the first.
+    Ok((found.into_iter().filter(|f| f.holds_for(of))).min_by_key(|f| !f.certain()))
+}
+
+/// Whether all that was ever held against the Rust `of` of `unit` is that runs
+/// of it were cut off, and none of it holds any more: runs are given longer
+/// now. It was never judged fairly.
+pub fn lapsed(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<bool, Error> {
+    let (_, found) = read(&ledger.rust_found_to_vary_path(unit))?;
+    let mut of_it = found.iter().filter(|f| f.is_of(of) || f.holds_for(of));
+    let any = of_it.clone().next().is_some();
+    Ok(any && of_it.all(|f| !f.holds(of.limit_secs)))
+}
+
+/// [`lapsed`] of the Rust of the finished try recorded in `dir`, when its
+/// verdict says that no more was wrong with it; `false` where that cannot be
+/// read.
+pub fn lapsed_try(ledger: &Ledger, unit: &str, dir: &Path, limit_secs: u64) -> bool {
+    let candidate = dir.join("candidate");
+    let of_it = || {
+        let verdict = Verdict::load(&dir.join("attempt-verdict.json")).ok()?;
+        let of = Of {
+            files: &digest_of_crate(&candidate)?,
+            inputs: &verdict.inputs.judged_by(),
+            modules: &modules_digest(&candidate).ok()?,
+            limit_secs,
+        };
+        (only_cut_off(&verdict) && lapsed(ledger, unit, of).ok()?).then_some(())
+    };
+    of_it().is_some()
+}
+
+/// All that is wrong in `verdict` is that runs of the Rust were cut off.
+fn only_cut_off(verdict: &Verdict) -> bool {
+    let mut failed = (verdict.checks.iter()).filter(|c| !c.passed).peekable();
+    failed.peek().is_some() && failed.all(|c| says_rust_only_cut_off(&c.detail))
+}
+
+/// Whether `verdict`, the last of the Rust of `unit` in the crate `dir`, says
+/// nothing against it yet: runs of it were cut off, for the first time or
+/// under a shorter limit than `limit_secs`. Checking it again is all there is
+/// to do.
+pub fn only_to_check_again(
+    ledger: &Ledger,
+    unit: &str,
+    dir: &Path,
+    verdict: &Verdict,
+    limit_secs: u64,
+) -> Result<bool, Error> {
+    Ok(only_cut_off(verdict)
+        && known_of_crate(ledger, unit, dir, &verdict.inputs, limit_secs)?.is_none())
 }
 
 /// [`known`] of the Rust in the crate `dir`, judged with `inputs`, its runs
@@ -203,7 +260,8 @@ pub fn known_of_crate(
 }
 
 /// Add that `check` (its name and its words) saw the Rust `of` of `unit`
-/// vary; nothing when the list holds that against it already. One made of runs
+/// vary; nothing when the list holds that against it already, for certain or
+/// (of runs that were only cut off) as well as this one could. One made of runs
 /// that were only cut off is a note the first time, and is added, marked
 /// ([`Finding::seen_twice`]), when the note of the check before is there. The
 /// answer is whether what was seen holds now. The caller holds the writer lock.
@@ -216,10 +274,12 @@ pub fn add(
 ) -> Result<bool, Error> {
     let path = ledger.rust_found_to_vary_path(unit);
     let (mut text, found) = read(&path)?;
-    if (found.iter()).any(|f| f.is_of(of) && f.holds(of.limit_secs)) {
+    let cut_off = says_only_cut_off(detail);
+    // What is certain is written down beside cut-off runs that hold: they
+    // hold no longer once a run is given more time.
+    if (found.iter()).any(|f| f.is_of(of) && f.holds(of.limit_secs) && (cut_off || f.certain())) {
         return Ok(true);
     }
-    let cut_off = says_only_cut_off(detail);
     let note = note_path(ledger, unit, of);
     let new = Finding {
         files: of.files.to_string(),
@@ -290,6 +350,13 @@ const CUT_OFF_ONCE: &str =
 const WHEN_CALM: &str = "best when the machine has little else to do";
 const IF_IT_NEEDS_LONGER: &str =
     "if it only needs longer, raise `timeout_secs` under [oracle] in harness.toml first";
+
+/// Said when an answer whose runs were only cut off this time is still asked
+/// about what was wrong with it before.
+pub const STILL_ASKED: &str =
+    "this time runs of the test program with this Rust were only cut off, which a busy machine \
+     does too. That takes back nothing: what was wrong with it before still stands, and the \
+     question about that is the one that waits for an answer";
 
 /// The refusal to judge a finished green try at the Rust of `unit` again, when
 /// runs of it were only cut off this time, as `said`: nothing is said against
@@ -390,8 +457,7 @@ pub fn held_to_what_varied(
     if verdict.green {
         passed(ledger, unit, of)?;
     }
-    let cut_off_once =
-        !holds && (verdict.checks.iter()).all(|c| c.passed || says_rust_only_cut_off(&c.detail));
+    let cut_off_once = !holds && only_cut_off(&verdict);
     let found = match verdict.green {
         true => known(ledger, unit, of)?,
         false => None,
@@ -556,6 +622,38 @@ mod tests {
         assert_eq!((lines(), notes()), ((4, 2), 1));
         limit.set(700);
         assert!(!held(verdict("same", true, "c")).green);
+        // So it is where a finding of cut-off runs holds already: it is listed
+        // beside that one, and is the one that is said from then on.
+        limit.set(5);
+        write("// hangs, then wrong\n");
+        held(verdict(&cut, false, "c"));
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((5, 3), 1));
+        held(verdict(&words, false, "c"));
+        held(verdict(&words, false, "c"));
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((6, 3), 1), "once more, and once");
+        for secs in [5, 700] {
+            limit.set(secs);
+            let now = held(verdict("same", true, "c"));
+            let said = &now.what_varies().expect("said").detail;
+            assert!(
+                said.starts_with(&words) && !said.contains("timed out"),
+                "{said}"
+            );
+        }
+        // The second time under a shorter limit than the first counts, and
+        // holds under that one: with the time of the first it is judged anew.
+        write("// less time\n");
+        limit.set(9);
+        held(verdict(&cut, false, "c"));
+        limit.set(8);
+        held(verdict(&cut, false, "c"));
+        assert_eq!((lines(), notes()), ((7, 4), 1));
+        assert!(!held(verdict("same", true, "c")).green);
+        limit.set(9);
+        assert!(held(verdict("same", true, "c")).green);
+        limit.set(5);
         write("// one\n");
         // With a module of the harness's beside them it is another program,
         // and once that module is mended another one again.

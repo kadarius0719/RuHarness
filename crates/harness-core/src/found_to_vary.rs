@@ -110,7 +110,12 @@ impl Finding {
     /// not end or could not be started holds once it was seen twice: until
     /// then a busy machine may be all there was to it.
     pub fn holds(&self) -> bool {
-        self.seen_twice || !says_only_cut_off(&self.detail)
+        self.seen_twice || self.certain()
+    }
+
+    /// Runs that ended differed: no busy machine does that.
+    pub(crate) fn certain(&self) -> bool {
+        !says_only_cut_off(&self.detail)
     }
 
     /// `<check>: <detail>`.
@@ -246,7 +251,7 @@ fn read(path: &Path) -> Result<(String, Vec<Finding>), Error> {
 /// Add what `record`, a check of `unit`'s test program, found of that kind,
 /// every earlier line kept as it is; nothing when it found none that holds
 /// ([`Finding::holds`]), or when the file holds a finding of the same files
-/// already.
+/// already: a certain one is added beside one of runs that were cut off.
 pub fn add(ledger: &Ledger, unit: &str, record: &DriverValidation) -> Result<(), Error> {
     Finding::of(record).map_or(Ok(()), |found| add_finding(ledger, unit, found))
 }
@@ -257,7 +262,8 @@ fn add_finding(ledger: &Ledger, unit: &str, new: Finding) -> Result<(), Error> {
     }
     let path = ledger.found_to_vary_path(unit);
     let (mut text, found) = read(&path).map_err(|e| unreadable(unit, &e))?;
-    if found.iter().any(|f| f.holds() && f.same_files(&new)) {
+    let as_good = |f: &Finding| f.holds() && (f.certain() || !new.certain());
+    if found.iter().any(|f| as_good(f) && f.same_files(&new)) {
         return Ok(());
     }
     if !text.is_empty() && !text.ends_with('\n') {
@@ -425,6 +431,12 @@ mod tests {
         assert_eq!(lines(), 0);
         assert!(add(&of(c, &cut_off), Some(&of(c, &cut_off))));
         assert_eq!(lines(), 1);
+        // One that is certain is written beside it, once, and not the other
+        // way round.
+        add(&of(c, &varies), None);
+        add(&of(c, &varies), None);
+        assert!(add(&of(c, &cut_off), Some(&of(c, &cut_off))));
+        assert_eq!(lines(), 2);
         std::fs::write(ledger.found_to_vary_path("u"), "").expect("emptied");
         add(&of(c, "red for another reason"), Some(&of(c, &varies)));
         assert_eq!(lines(), 1, "what the verdict before it had found is kept");
