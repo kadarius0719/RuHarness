@@ -4,18 +4,18 @@
 that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same commit; a day's diary
 belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/history/`: searched.
 
-## Where things stand (2026-12-22)
+## Where things stand (2026-12-23)
 
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Three programs whole in Rust: cmark,
   cJSON and zstd; lz4 8 of 10.
-- **zstd, 46 of 46** (`DECISIONS.md`, 2026-12-22, the evening): finished on the real trial and
-  written out with `harness export`; 5,784 runs agree with the C. Say with the result what is not
-  proved: no test sends a signal; thirteen pieces give C's memory back themselves; speed was not
-  measured; no person has reviewed the Rust; one program, one computer.
-- **The trial's programs are the `q48` build.** Never put an older build back: its records would not
-  be read.
+- **zstd, 46 of 46**, written out with `harness export`. The critic's review
+  (`docs/reviews/2026-12-23-…`; `DECISIONS.md`, same day): the result is real and was told too
+  strongly. Say with it: eight forms of the command, 86 of 5,784 runs really decompress, most
+  options never compared; the session wrote the scenarios and inputs, not the person; 2,325 mentions
+  of `unsafe`; no signal, no speed, no review by a person.
+- **The trial runs the `q48` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
 - Tests on main (gate `q48`, clean): core 558, llm 486, oracle 812, cli 361, tui 1011, mcp 102;
@@ -23,33 +23,36 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Next, in order
 
-1. **A piece whose C prints its own file name can never pass** (gate `q49`; `DECISIONS.md`,
-   2026-12-23, the morning): the C prints `__FILE__` as this computer's full path, and the Rust's
-   writer is told the short one. Decide: build the C with the project's root mapped away (every
-   verdict goes behind once), or tell the test program's writer to leave such messages out.
-2. **The questions' new words, small:** a repair is asked which earlier note no longer holds and is
-   shown none ("say what holds of this answer"); NOTES pulls against IF YOU CANNOT; a note line
-   that is only a path, then a fenced snippet, replaces that file (`emission.rs`,
-   `notes_section`); "a macro not listed here is one whose value could not be told"; "nothing
-   outside can tell" names what to compare; the map refusal says why the map could not be read
-   and names `project accept` whole, `--keep` included; SCHEMAS still says `max_tokens`.
-3. **Still open from zstd's writers:** no way to C's `stdin`/`stdout`/`stderr` as values; plain
-   `malloc` goes through a helper that zeroes; "logic may not release C memory" where the C frees
-   inside the creating call. And tests: `run`'s closing re-read; a kept answer beside an old-style
-   request through `migrate`; anything on Linux.
-4. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built. `u-timefn`'s
-   fault, now mended, shows why: about one check in nine saw it.
-5. **A hand-off run that first does all the work that asks no model,** and only then stops at its
-   questions.
-6. **`harness run` on a real program with a live model**: never done (zstd: the hand-off). Its
+1. **Make the zstd claim true, or smaller: compare what never was.** Scenarios and forms for the
+   start's options: `-h`, `-V -vv`, `-l`, `-o`, writing `file.zst` beside the input, `--rm`, `-f`,
+   `-r`, `-q`/`-v`, `--long`, `-T`, `--ultra`, `--fast`, `-D`, `--patch-from`, stdin, the names
+   `zstdcat` and `unzstd`, `ZSTD_CLEVEL`, `ZSTD_NBTHREADS`. Real decompression at size: compress all
+   723 inputs with the C at several levels, then compare `-d -c` and `-t`. zstd's own tests with the
+   Rust program as the zstd under test. The scenarios are the person's to own: the session drafts,
+   says the draft is its own, the person decides.
+2. **The tool says by itself how narrow its checks were,** in the written-out README and in
+   `status`: the forms of the command that ran; how many runs did real work and how many ended in
+   the same error on both sides; speed not measured; variables no run set; the count of `unsafe`;
+   and that only whole-program runs checked the piece with the program's start.
+3. **The gate:** `harness-detect` (13 tests) into its list; the guide's check on the pushed commit.
+4. **With a builder** (gate `q49`; `DECISIONS.md`, 2026-12-23, the morning): a piece whose C prints
+   `__FILE__` can never pass; the questions' small words (a repair's earlier notes, NOTES against IF
+   YOU CANNOT, a note line that is only a path, "a macro not listed", "nothing outside can tell",
+   the map refusal's reason and command, `max_tokens` in SCHEMAS).
+5. **Still open from zstd's writers:** C's `stdin`/`stdout`/`stderr` as values; `malloc` through a
+   helper that zeroes; "logic may not release C memory" where C frees inside the creating call.
+   Untested: `run`'s closing re-read; a kept answer beside an old-style request in `migrate`; Linux.
+6. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
+7. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
+8. **`harness run` on a real program with a live model**: never done (zstd: the hand-off). Its
    per-step lines still say unit, attempt and oracle.
-7. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
-8. **Scale.** NOT measured again since the map compiles files side by side: the 3,000-file probe
-   (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
-9. **Structure**, left: a few `view/tests/` remove their folders by hand; typed messages for the
-   three lines the cockpit matches; advice chosen by an error's words (`view.rs`); a "to check" cell
-   on the start screen. Left alone: see the review.
-10. **Smaller:** `u-pool`'s Rust never drops its locks (a small leak); the cockpit's actions for
+9. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
+10. **Scale.** NOT measured again since the map compiles files side by side: the 3,000-file probe
+    (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
+11. **Structure**, left: a few `view/tests/` remove their folders by hand; typed messages for the
+    three lines the cockpit matches; advice chosen by an error's words (`view.rs`); a "to check"
+    cell on the start screen. Left alone: see the review.
+12. **Smaller:** `u-pool`'s Rust never drops its locks (a small leak); the cockpit's actions for
     missed bugs; `u-benchzstd`'s recorded answer refused when judged again; "made elsewhere" by a
     list of what THIS computer made (a verdict changed after the adoption reads as made here).
 
@@ -60,8 +63,9 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   "macOS only, for now" in the README? May the cockpit or the command call a model itself?
 - **Asked 2026-12-21, not answered:** should `CLAUDE.md`'s hand-off line name
   `claude-opus-5-6`, as the writers report, in place of `claude-opus-5-5`?
-- **Leftovers, not asked yet, so kept:** the builders' worktrees, four of another session, an empty
-  `/tmp/x`; downloads: `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`.
+- **Leftovers, not asked yet, so kept:** the builders' worktrees, four of another session; `/tmp/x`
+  (the critic's stray list of file names) and its notes (`critic/` in the session's scratch folder);
+  downloads: `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
   (`adopted.toml`, the path ending `…cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **Also not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub
@@ -89,8 +93,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 7. 2026-12-17. "Run the plan?" could name the chat's model and what the pieces done cost
    each. A planted bug that never ends costs 20 s (a 10 s limit paid twice).
 8. 2026-12-16. `docs/IDEAS.md` holds the old ideas, sorted; first: a card that counts `unsafe`.
-9. 2026-12-15. "Run the project's own tests on the Rust" as a step of the journey: the
-   session's to design (history file, "STILL TO DESIGN"). zstd's were never run.
+9. 2026-12-15. "Run the project's own tests on the Rust" as a step: to design (history file).
 10. 2026-12-15. The revision dialog floats one column inside the frame. The map says "did not link"
     of a test with a C++ file; "0 passed, 0 failed" must never read as a pass.
 11. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; greyed items are not

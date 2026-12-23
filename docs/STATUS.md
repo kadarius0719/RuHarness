@@ -1,17 +1,18 @@
 # What has been run, and what never was
 
 The honest count, kept current. Every number here comes from the tool's own records of a run or
-from a dated entry in [DECISIONS.md](../DECISIONS.md). Last updated 2026-12-22.
+from a dated entry in [DECISIONS.md](../DECISIONS.md). Last updated 2026-12-23.
 
-**In one line.** RuHarness has moved three C programs to Rust whole: two small ones (cmark,
-cJSON) and, since the evening of 2026-12-22, a large one (zstd's command-line program, about
-45,000 lines). Most of a fourth is done (lz4). No one outside this project has used it yet.
+**In one line.** RuHarness has moved three C programs to Rust whole: two small ones (cmark, cJSON)
+and, since the evening of 2026-12-22, a large one (zstd's command-line program, about 45,000
+lines), which was compared with its C on eight forms of its command and no more. Most of a fourth
+is done (lz4). No one outside this project has used it yet.
 
 ## Real programs
 
 | Program | Size | How far | What proves it | When |
 |---|---|---|---|---|
-| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 5,784 runs over 723 files, decompression included | 2026-12-22 |
+| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 5,784 runs: 723 files, eight forms of the command, 86 of the runs really decompressing or testing a file | 2026-12-22 |
 | **cmark** (Markdown) | 19 C files, about 7,000 lines | All 19 pieces in Rust on a working copy; 18 of 19 on its owner's own project | Builds with cargo alone; same output as the C on 21,606 runs over 831 real files; cmark's own tests pass | December 2026 |
 | **cJSON** (JSON library) | 1 file, 3,206 lines | 2 of 2 pieces | Builds with cargo alone; 107 of 107 of cJSON's own public tests | December 2026 |
 | **lz4** (compression) | 12 files, about 14,000 lines | 8 of 10 pieces | Each piece by its own test program, and the program as it stands on its command-line scenarios | November 2026 |
@@ -23,9 +24,12 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
 
 **What these numbers do not say.**
 
-- *zstd:* see the section below. In short: its own tests and its speed were never run, no test
-  sends it a signal, no person has reviewed the Rust, and at least ten pieces rest on their own
-  test programs alone.
+- *zstd:* see the section below. In short: most of the program's options were never compared with
+  the C; its own tests and its speed were never run; no test sends it a signal; the Rust holds
+  much `unsafe` outside the pieces' logic, and no person has reviewed it; and at least ten pieces
+  rest on their own test programs alone. An independent critic was asked whether the result is
+  real: it is, and it had been told too strongly in places ([the
+  report](reviews/2026-12-23-critic-is-the-result-real.md)). This page has its numbers.
 - *cmark:* the last piece (the program's start) is moved only on the working copy. A crate that
   other Rust code can use as a library is not made.
 - *cJSON:* the small program around the library takes no input, so its "real inputs" are one run
@@ -38,10 +42,14 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
 ## zstd, the first program over a hundred files (2026-12-19 to 2026-12-22)
 
 zstd 1.6.0 (its development branch), downloaded for this run, on one Mac (Apple silicon). Nothing
-was written by hand: every test program and every line of Rust came from a model (Opus) that saw
-only the tool's question and, after a refusal, the tool's own words. No writer was told by us why
-an answer was refused. When a refusal turned out to be the tool's own fault, the piece was set
-aside until the fault was fixed, not given more turns.
+was written by hand: every test program and every piece's Rust came from a model (Opus) through
+the hand-off, a question file and an answer file. The writers were given the tool's question and,
+after a refusal, the tool's own words, and were told to open nothing else. That was a rule and not
+a lock: they were agents with file tools and a shell. No writer was told by us why an answer was
+refused. When a refusal turned out to be the tool's own fault, the piece was set aside until the
+fault was fixed, not given more turns. The largest answers (158 KB and 102 KB) are far longer than
+the trial's settings allow a model that is called directly; since 2026-12-22 the hand-off has no
+such limit. So this is a result of the hand-off.
 
 **Why the count went from "of 30" to "of 38" and then "of 46".** The program did not grow. Files
 that call each other in a circle used to be one piece, whatever their size, and three such
@@ -53,7 +61,7 @@ file (`zstd_compress.c`), into nine parts, so one piece became nine.
 
 | | Pieces | |
 |---|---|---|
-| In Rust and accepted | **46** | 23 went in on 2026-12-19, fifteen on 2026-12-21, one just after midnight, and the last seven between 18:50 and 23:27 on 2026-12-22. No piece's logic holds `unsafe`: the tool refuses it there. Of the first 39, 34,458 lines of C became 36,277 of Rust (the helper modules the tool writes itself not counted; not counted again for the 46), and 37 passed the judge on the first answer of the try that was accepted. Of the last seven, three were answers kept from before, and four were accepted on the first answer |
+| In Rust and accepted | **46** | 23 went in on 2026-12-19, fifteen on 2026-12-21, one just after midnight, and the last seven between 18:50 and 23:27 on 2026-12-22. No piece's logic holds `unsafe`: the tool refuses it there. The rest of the Rust holds much of it (told below). Of the first 39, 34,458 lines of C became 36,277 of Rust (the helper modules the tool writes itself not counted; not counted again for the 46), and 37 passed the judge on the first answer of the try that was accepted. Of the last seven, three were answers written the day before, judged again after the memory checker's switch was set and the tool was changed, and four were accepted on the first answer. The run as a whole took about 132 answers; 15 test programs and 8 pieces of Rust needed a second or a third |
 | Still in C | 0 | One entry of the plan is not counted: `u-parent-race`, whose file is no longer among the program's files |
 
 **The last seven, on the evening of 2026-12-22.** The person said yes to three things: the file
@@ -66,13 +74,22 @@ may be set for the builds with the memory checker (told below).
 | then | 41 | The clock piece (`u-timefn`) turned red when it was checked again. A real fault, told below |
 | 19:03 | 42 | The clock piece, repaired |
 | 21:44 | 44 | Parts 3 and 6 of the same file, each on its first answer |
-| 22:21 | 45 | The file handling (`fileio.c`), 4,974 lines of Rust. Its test program caught 22 of 24 planted bugs; both came from a first answer |
+| 22:21 | 45 | The file handling (`fileio.c`), 4,974 lines of Rust. Its test program caught 22 of the 24 planted bugs that were tried, out of 2,230 places; both came from a first answer |
 | 23:27 | 46 | The program's start (`zstdcli.c`), 2,840 lines of Rust, on its first answer |
 
 **The finished program.** `harness export` wrote it at 23:30 to a folder of its own: 182 Rust
 files, 70,651 lines with the helper modules the tool writes itself, and no C file. It builds with
 cargo alone. Its README says what was checked and names 13 pieces with something worth knowing,
-most of them because their Rust gives C's memory back itself.
+most of them because their Rust gives C's memory back itself. That README does not say everything
+this page does: not how few forms of the command were compared, not that speed was never measured,
+not the two variables no run set, not the lines the start's writer guessed, and not that the file
+handling reads a dictionary into memory where the C maps the file.
+
+**How much of it is `unsafe`.** The word stands 2,325 times in the Rust. Each piece has two files
+the model wrote. The 46 files of logic (39,031 lines) hold none, but they name raw pointers 397
+times. The 46 files that join a piece to the others (11,858 lines) hold 597 unsafe blocks and 563
+functions in the shape of C, and the pieces call each other only through such functions. Most of
+the rest is in the helper modules. It is a faithful translation, not safe Rust.
 
 **A real fault that eight checks in nine had missed.** The clock piece counted time from its own
 first call, so its first reading could be exactly 0, which the C's never is. It had been accepted,
@@ -115,9 +132,9 @@ match both. The tool had asked for them without comparing the two builds of the 
 Since 2026-12-22 the tool makes that comparison. A test program is accepted only if the C prints
 the same in both builds, and the C is asked before the Rust is blamed. zstd offers a switch that
 stops its C from doing something else under the checker. The person said yes to it, and it is set
-for those builds alone. It has a cost: the checker may no longer see what zstd marks for it. With
-it, the three kept answers were judged again and accepted, first on copies and then on the real
-run.
+for those builds alone, but for every piece's, not only the three. It has a cost: the checker may
+no longer see what zstd marks for it. With it, the three kept answers were judged again and
+accepted, first on copies and then on the real run.
 
 **What proves the 46**
 
@@ -135,13 +152,14 @@ run.
   refusal. For the other pieces the Rust is run twice. Twenty runs do not see everything: a fault
   that shows one time in twenty slips past them about one time in three.
 - *How strong those test programs are.* The tool plants small bugs in the C (a `<` made `<=`, a 1
-  made 2) and counts how many the test program catches. Measured at 24 bugs a piece, 38 of the
-  first 39 test programs pass (15 to 24 caught; two small pieces have fewer than 24 places for a
-  bug). The hashing piece was measured only on 2026-12-22, at 24 of 24: its code lives in a
-  header, and until then the tool planted bugs only in `.c` files. The tracing piece has nothing
-  to measure: its functions are switched off in this build, so all 51 bugs tried changed nothing.
-  Of the six test programs after those, the five parts' caught 18 to 24, and the file handling's
-  22.
+  made 2) and counts how many the test program catches. It is a sample, under a mild rule. Over
+  the 45 pieces that have a test program there are 30,874 places for a bug; 1,023 were tried and
+  counted, 882 were caught and 141 missed. A test program that misses 9 of 24 passes. The lowest
+  are the dictionary reader (15 of 24), six pieces at 17 of 24, the clock piece (10 of 13) and one
+  with only two places (2 of 2). The hashing piece was measured only on 2026-12-22, at 24 of 24:
+  its code lives in a header, and until then the tool planted bugs only in `.c` files. The tracing
+  piece has nothing to measure: its functions are switched off in this build, so all 51 bugs tried
+  changed nothing. The program's start has no test program, so it has no such measure.
 
   The dictionary reader was one bug short of the rule, 14 of 24 where 15 are asked. A stronger
   test program was asked for and accepted at 15, just enough. The person running the tool can
@@ -154,26 +172,39 @@ run.
   afternoon of 2026-12-21. 130 of them were then compared with what the C compiler says, and all
   agree; the last one copies nothing the C has. A piece asked for since then is checked when its
   Rust is built.
-- *The whole program, ten named ways.* Compress at levels 1, 5, 9, 13 and 19, decompress four
-  of the project's own compressed files, test one. On 2026-12-21, after the last piece went in,
-  the 34 others were checked again one by one on the program as it stands, these ten ways
-  included, and the last piece three times: all green. After the cut all 35 were checked again,
-  then 37 when three of its parts were in Rust, then the 38 others when the fourth was: all green,
-  the last time at 00:17 on 2026-12-22. At the end of that day all 46 stood green and current.
+- *The whole program, ten named ways.* Compress one generated text at levels 1, 5, 9, 13 and 19,
+  decompress four of the project's own compressed files (tiny ones), test one. The session that
+  ran the work wrote these ten on 2026-12-20, not the person, and they are narrow. On 2026-12-21,
+  after the last piece went in, the 34 others were checked again one by one on the program as it
+  stands, these ten ways included, and the last piece three times: all green. After the cut all 35
+  were checked again, then 37 when three of its parts were in Rust, then the 38 others when the
+  fourth was: all green, the last time at 00:17 on 2026-12-22. At the end of that day all 46 stood
+  green and current.
 - *The whole program on real files.* The all-C program and the finished Rust program ran on 723
-  files in 8 ways: 5,784 runs, the same result on every one. (The same check also agreed after 27
-  pieces, 29, 32, 33, 34 and 35, on fewer files at first, and after 38 and 39.) The files are
-  three samples, 678 of the project's own files, and 38 files compressed by the zstd already
-  installed on this Mac (version 1.5.7, four levels), which both programs then decompressed; and
-  four larger ones (0.7, 3, 4 and 8.3 million bytes) put together from zstd's own source files.
-  1,360 of the runs end with the same error on both sides: a file that is not compressed, given to
-  be decompressed.
+  files in 8 forms of the command: 5,784 runs, the same result on every one. The forms are `-c`,
+  `-c` at levels 1, 5, 9, 13 and 19, `-d -c` and `-t`, always writing to a pipe. (The same check
+  also agreed after 27 pieces, 29, 32, 33, 34 and 35, on fewer files at first, and after 38 and
+  39.) The files are three samples, 678 of the project's own files, and 42 the same session made:
+  38 compressed by the zstd already installed on this Mac (version 1.5.7, four levels), and four
+  larger ones (0.7, 3, 4 and 8.3 million bytes) put together from zstd's own source files. Most
+  are small: by the critic's count 449 of 676 project files are under 4 KB.
+- *What those runs did.* 4,338 of them compress. Of the 1,446 that decompress or test, 1,360 end
+  with the same error on both sides, because the file is not a compressed one. That leaves 86
+  runs, on 43 files, that really decompress or test something.
 
 **What it does not prove**
 
 - **No test sends it a signal.** The file handling's test program writes down which signals the
   code asks for, and the C and the Rust ask for the same. What the finished program does when one
   arrives was never compared: Ctrl-C in the middle of work, for one.
+- **The program's start is the least checked piece.** It has about 2,800 lines and takes about 68
+  long options and 29 short ones. It has no test program and no planted bugs: only the runs above
+  check it. Never compared with the C: `-h`, `-H`, `-V`, `-l`, `-b`, `--train`, `-o`, writing
+  `file.zst` beside the input, `--rm`, `-f`, `-r`, `-q` and `-v`, `--long`, `-T`, `--ultra`,
+  `--fast`, `-D`, `--patch-from`, input that comes through a pipe, and the names `zstdcat` and
+  `unzstd`. One case is known: for `-V -vv` the Rust prints `200112L` for `_POSIX_VERSION` as
+  fixed text, a guess of its writer, where the C prints what the build defines. No run says
+  whether they match.
 - **No run set a variable the program's start reads** (`ZSTD_CLEVEL`, `ZSTD_NBTHREADS`). The judge
   starts every run with a small environment of its own, so a Rust that ignored them would pass.
 - **Thirteen pieces give C's memory back themselves,** and can do it wrongly in a way the compiler

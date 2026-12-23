@@ -146,6 +146,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-22, the evening — **zstd is whole in Rust: 46 of 46 pieces, and the same result as the C on 5,784 runs** — the person's three yeses; gates `q43`, `q44` and `q45`, each after an independent review; a set-aside unit whose C is nobody's own any more is no piece of the program, why, and what still holds the last piece back; the count from 39 to 46 and a real fault in the clock piece that a re-check caught; what the finished program does not prove; what the writers met in the questions; the order of what is left
 - 2026-12-23 — **What finishes a program asks for a current scan, and a unit that is no piece is refused by every command that could accept it** — gate `q46`; the reviewer's six smaller findings built; one way left to finish with C nobody checked, next.
 - 2026-12-23, the morning — **What a writer had to guess is kept and shown as its own word, and the questions give facts from the C as built** — gate `q48`; `RUHARNESS_NOTES`; `assert` as built; macro values; a map that cannot be read is asked for first.
+- 2026-12-23 — **The critic's review: the result is real, two things said were not true, and the numbers were read too strongly** — the person asked for an independent critic; the verdict; thirteen corrections of the record with their numbers (who wrote the scenarios, eight forms of the command, 86 runs that really decompress, 2,325 mentions of `unsafe`, writers that had file tools, planted bugs in sum); what held; what only a run can tell; three rules on how a result is told.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9249,3 +9250,104 @@ was run on Linux.
 
 **Revisit when** the first writer's notes come back on a real piece: are they what a person needs to know,
 or noise? Eight notes of 300 characters was a guess of ours.
+
+## 2026-12-23 — The critic's review: the result is real, two things said were not true, and the numbers were read too strongly
+
+**Seen.** The person asked for an independent critic, "to verify we aren't cheating and making test runs
+work. We don't want to create code to pass tests, or make false claims." One agent on Fable 5.2 read the
+code, the trial, the records and the session's own messages. It ran no program of ours, and it was told that
+the session which led the work was the party under review. Its report is kept whole:
+`docs/reviews/2026-12-23-critic-is-the-result-real.md`.
+
+**The verdict.** The result is real. The critic found no C in the finished program, no judge bent, no input
+special-cased, no record edited to look right, and no code pushed that had not been cleared. Two things told
+to the person were not true. And a reader is misled mainly by what was left out.
+
+**Two things that were not true.**
+1. *"Your ten feature scenarios" were not the person's.* The session that led the work wrote them on
+   2026-12-20, and made the 42 input files too. The person was told "your" three times. That was false, and
+   they have now been told so. The scenarios are narrow: four decompressions of zstd's own tiny golden
+   files, five compression levels on one generated sample, one `-t`. So the party under review chose what
+   "the same" means, and chose little.
+2. *"What is not proved is also in that README" was half true.* The written-out README states three of the
+   six points: thirteen pieces give C's memory back themselves, no test sends a signal, no person has
+   reviewed the Rust. It does not state the guessed wording of the tracing option, the two variables no run
+   set, or that speed was not measured. Those stood only in `docs/STATUS.md` and here. The README is what
+   travels with the program.
+
+**True, but said too strongly, or with something left out.**
+3. *The program's start is the least checked piece, and we did not say how little.* `u-zstdcli` (2,190 and
+   643 lines, about 68 long options and 29 short ones) has no test program and no planted-bug measure. Its
+   whole check is runs of the whole program on eight forms of the command, always to a pipe: `-c`, `-c` at
+   levels 1, 5, 9, 13 and 19, `-d -c` and `-t`. Never compared with the C: `-h`, `-H`, `-V`, `-l`, `-b`,
+   `--train`, `-o`, writing `file.zst` beside the input, `--rm`, `-f`, `-r`, `-q`/`-v`, `--long`, `-T`,
+   `--ultra`, `--fast`, `-D`, `--patch-from`, input from stdin, the names `zstdcat` and `unzstd`, and either
+   variable it reads. One case is known: the Rust prints `_POSIX_VERSION defined: 200112L`, and the same for
+   `PLATFORM_POSIX_VERSION`, as fixed text that its writer guessed, where the C prints what the build
+   defines. No run used `-V -vv`, so nobody knows whether they match.
+4. *"5,784 runs, decompression included" reads as more than it is.* 4,338 of the runs compress. Of the other
+   1,446, 1,360 end in "not a zstd file" on both sides. That leaves 86 runs, on 43 files, that really
+   decompress or test. Of 676 project files among the inputs, 449 are under 4 KB.
+5. *"In Rust" is not "safe Rust".* The finished program holds 2,325 mentions of `unsafe`. The 46 `ffi.rs`
+   files the model wrote (11,858 lines) hold 597 unsafe blocks and 563 exported functions in the shape of C,
+   and pieces call each other only through such functions. The 46 `logic.rs` files (39,031 lines) hold no
+   `unsafe`, which the tool enforces, and 397 mentions of raw pointers. We gave the second fact without the
+   first.
+6. *"From the question alone" was a rule, not a lock.* The writers were agents with file tools and a shell,
+   told to open nothing else. Several said they listed folders or ran small scripts on their own drafts.
+   Their answers are larger than a direct call may be: 158 KB for `fileio` and 102 KB for the start, where
+   the trial's settings allow 16,384 tokens. The limit was lifted for the hand-off on 2026-12-22
+   (`859407ad`, `e8267cb1`). So this is a result of the hand-off, not of the tool calling a model.
+7. *Two writers' choices are not in the written-out README.* `u-fileio` reads a dictionary file into memory
+   where the C maps it (`mmap`); its writer said that a strict reading might have called for answering
+   "blocked". And the README says nothing of what the start's writer guessed.
+8. *The planted-bug measure is a small sample under a mild rule.* Over 45 test programs: 30,874 places for a
+   bug, 1,023 tried and counted, 882 caught, 141 missed. The rule passes a test program that misses 9 of 24.
+   The lowest: `u-dibio` 15 of 24, six pieces at 17 of 24, `u-timefn` 10 of 13, `u-zstd_common` 2 of 2, and
+   `u-zstdcli_trace` with none counted, because its functions are switched off in this build. "22 of 24" for
+   `u-fileio` means 24 tried out of 2,230 places.
+9. *One test program answers an earlier wording of its question.* The one of `u-zstd_decompress_block` was
+   written for the request `b4c60905`. On 2026-12-20 the session filed it again, by hand, against the
+   re-worded request `e288a6a8`. The text is the writer's, unchanged. Until now only a file of the session's
+   own said so.
+10. *"Six of the last seven on the first try" left things out.* Three of the seven (parts 4, 1 and 2) were
+    answers written a day earlier, judged again after the switch was set and the tool was changed. Parts 3
+    and 6 were held back until the questions were better. The trial as a whole took about 132 answers, and
+    15 test programs and 8 pieces of Rust needed a second or a third.
+11. *The memory-checker switch is project-wide.* It holds for every piece's builds with the checker. The
+    person was told that it weakens the check "on those pieces".
+12. *"An independent reviewer" is one Opus agent,* kept across all rounds and briefed each time by the
+    session. It reads and runs nothing. Each landing was cleared by it before its gate, and where it said
+    no, nothing was pushed.
+13. *Two gaps in the gate.* `harness-detect` (13 tests) is in none of the six gate logs, `q43` to `q48`. And
+    the guide's check was not run by the gate on the commits that changed documents only and were pushed
+    after a gate; the session says it ran that check by hand, on the tree, before each such push.
+
+**What the critic checked, and it holds.**
+- The finished program has no C file and no build script, names no crate but its own, and links only the
+  system's library. Of the two programs compared, one held no Rust and the other no compiled C.
+- Every piece's Rust is the text of its accepted answer, byte for byte, in the trial and in the written-out
+  program. Every test program stands in a writer's answer.
+- No sample, input name or hash is named in the Rust. The judge compares output, error stream and files left
+  byte for byte, and asks the C again before a difference counts.
+- All 46 verdicts are green, current and of the same Rust everywhere, with no override and no ruling by
+  hand. The writers' prompts held no hints. `u-timefn` was a real fault and a real repair.
+- The numbers in the records match, and so do the six gates. Of 3,027 test names 7 went since 2026-12-19,
+  each in a commit that says why.
+
+**What it could not check without a run:** the options never compared; decompression of files of real size;
+zstd's own tests with the Rust program in the C's place; Ctrl-C in the middle of work, and speed; a clean
+build of a fresh copy, offline; `harness-detect`'s tests; whether a writer opened a file besides its
+question. It did not trace the twelve green re-checks of `u-timefn`.
+
+**Decided: a claim that is found wrong is corrected the same day,** to the person if it was said to them,
+and in the record if it was written there. Older entries stay as they were written; this one corrects them.
+
+**Decided: a number is said with what it counts.** Not "5,784 runs" alone, but how many forms of the
+command, and how many of the runs did real work.
+
+**Decided: the README of a written-out program must itself say how narrow its checks were.** *Why.* It is
+the only page that travels with the program, and nobody who gets the program has read ours. This is work on
+the tool and is not built; so is the wider comparison. Both stand first in the kickoff.
+
+**Revisit when** the wider comparison has been run: say then what it found, whichever way it comes out.
