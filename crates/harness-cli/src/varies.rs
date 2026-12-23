@@ -488,6 +488,12 @@ fn note(of: Of, words: &str) -> String {
         );
     }
     match of {
+        Of::Rust if says_rust_only_cut_off(detail_of(words)) => format!(
+            "The judge accepted these files once. Checked again, twice in a row a run with them \
+             did not end in time, where the C's ended. The judge said:\n{plain}\nFind what in \
+             these files waits for something that does not come, goes on for ever, or takes far \
+             longer than the C, follow the C there, and change nothing else."
+        ),
         Of::Rust => format!(
             "The judge accepted these files once. Checked again, run many times with nothing \
              changed, they did not give the same result on every run. The judge said:\n{plain}\n\
@@ -532,13 +538,13 @@ pub(crate) fn next_step(
         let verify = crate::hint(ctx, &format!("verify {}", unit.id));
         if !rust_holds(ctx, ledger, unit, &verdict.inputs)? {
             return Ok(Some(format!(
-                "verify: next: a run of the test program with this Rust did not end in time or \
+                "verify: next: a run with this Rust did not end in time or \
                  could not be started, which a busy machine does too: `{verify}` checks it again, \
                  best when the machine has little else to do; a second time in a row, it counts"
             )));
         }
         return Ok(Some(format!(
-            "verify: next: twice in a row a run of the test program with this Rust did not end \
+            "verify: next: twice in a row a run with this Rust did not end \
              within {} seconds or could not be started. If it only needs longer, raise \
              `timeout_secs` under [oracle] in {}, and `{verify}` checks it again; else `{}` asks \
              for a repair of the Rust, told what varied",

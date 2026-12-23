@@ -142,6 +142,13 @@ const RUST_VARIES_EXPLANATION: &str =
      read or written without the lock the C holds there. Where the unit runs no thread, look \
      for what can change from run to run: an address, the order of a hash map, memory read \
      before it was written";
+/// The same for a Rust that the whole program was cut off with
+/// ([`harness_core::verdict::RUST_CUT_OFF_LEAD_IN`]), twice in a row: nothing
+/// varied, and no thread is meant.
+const RUST_CUT_OFF_EXPLANATION: &str =
+    "the candidate built, but the whole program with it in was stopped at the time limit on an \
+     input where the C program ends, twice in a row: look for a wait that nothing ends, a loop \
+     that does not stop, or work that takes far longer than the C's";
 /// The same for a test program that varies on the unit's own C.
 const TEST_VARIES_EXPLANATION: &str =
     "the driver built and ran, but it does not give the same result on every run with the \
@@ -545,8 +552,20 @@ fn words_of_a_note(note: &str) -> &str {
 /// for the piece's list says when that was seen twice in a row.
 fn words_that_hold(note: &str) -> Option<&str> {
     let words = words_of_a_note(note);
-    let detail = words.split_once(": ").map_or(words, |(_, detail)| detail);
-    (!says_rust_only_cut_off(detail)).then_some(words)
+    (!says_rust_only_cut_off(without_the_check(words))).then_some(words)
+}
+
+/// `<check>: <detail>` without the check's name.
+fn without_the_check(words: &str) -> &str {
+    words.split_once(": ").map_or(words, |(_, detail)| detail)
+}
+
+/// The explanation of a Rust of which `detail` says that it varies.
+fn rust_varies_explanation(detail: &str) -> &'static str {
+    match detail.starts_with(harness_core::verdict::RUST_CUT_OFF_LEAD_IN) {
+        true => RUST_CUT_OFF_EXPLANATION,
+        false => RUST_VARIES_EXPLANATION,
+    }
 }
 
 /// What the tries' own records hold of the files `record`, a finished try at
@@ -638,7 +657,7 @@ fn what_varied_in(evidence: &str) -> String {
 pub(crate) fn failure_found(found: &harness_core::rust_varied::Finding) -> Failure {
     Failure {
         class: "oracle",
-        explanation: RUST_VARIES_EXPLANATION.into(),
+        explanation: rust_varies_explanation(&found.detail).into(),
         evidence: format!(
             "check `{}` failed:\n{}",
             printable(&found.check, 64),
@@ -1004,7 +1023,7 @@ impl<'a> Job<'a> {
             // later check found is the reason for this turn.
             _ if varies => (
                 "oracle",
-                self.varies_explanation(),
+                self.varies_explanation(without_the_check(words_of_a_note(&seed.note))),
                 VARIES_SEED_EVIDENCE.to_string(),
             ),
             _ if checked => (
@@ -1052,10 +1071,11 @@ impl<'a> Job<'a> {
         )
     }
 
-    /// The explanation of a failure whose result varies, for this stage.
-    fn varies_explanation(&self) -> &'static str {
+    /// The explanation of a failure whose result varies, as `detail` says it,
+    /// for this stage.
+    fn varies_explanation(&self, detail: &str) -> &'static str {
         match self.stage.texts().stage {
-            None => RUST_VARIES_EXPLANATION,
+            None => rust_varies_explanation(detail),
             Some(_) => TEST_VARIES_EXPLANATION,
         }
     }
@@ -3157,7 +3177,14 @@ impl Run<'_> {
                         class: was
                             .and_then(|was| failed_class(&was.result))
                             .unwrap_or("oracle"),
-                        explanation: self.job.varies_explanation().into(),
+                        explanation: self
+                            .job
+                            .varies_explanation(
+                                handed_back
+                                    .map(|seed| without_the_check(words_of_a_note(&seed.note)))
+                                    .unwrap_or_default(),
+                            )
+                            .into(),
                         evidence: VARIES_SEED_EVIDENCE.to_string(),
                     });
                     self.held.set(of_the_seed.is_some());
@@ -3341,7 +3368,7 @@ impl Run<'_> {
         varied: &mut Varied,
         verdict: &mut Option<harness_core::Verdict>,
     ) -> Result<Option<Failure>, Error> {
-        let explanation = self.job.varies_explanation();
+        let explanation = self.job.varies_explanation("");
         let as_kept = |kept: &VariedTurn| {
             kept.failure(explanation).ok_or_else(|| {
                 Error::Invariant(format!(
@@ -3502,6 +3529,8 @@ impl Run<'_> {
                 });
             }
         }
+        let explanation = varying_words(&failure.evidence)
+            .map_or(explanation, |(_, words)| self.job.varies_explanation(words));
         if let Some((of_the_test, said)) = said {
             if self.job.stage.texts().stage.is_none() && of_the_test {
                 // How it is followed up, with the commands, is the caller's to

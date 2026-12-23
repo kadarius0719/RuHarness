@@ -117,6 +117,9 @@ pub const ONE_RUN_THAT_DID_NOT_MATCH: &str = " One run that did not match: ";
 /// one that was cut off. One that printed too much, or ended badly, is not of
 /// that kind.
 pub fn says_only_cut_off(detail: &str) -> bool {
+    if detail.starts_with(RUST_CUT_OFF_LEAD_IN) {
+        return true;
+    }
     if let Some(of_the_rust) = detail.strip_prefix(RUST_VARIES_LEAD_IN) {
         return (of_the_rust.split_once(ONE_RUN_THAT_DID_NOT_MATCH))
             .is_some_and(|(_, run)| run_was_cut_off(run));
@@ -141,6 +144,13 @@ pub fn says_only_cut_off(detail: &str) -> bool {
         None => cut_off(ends) && ends.contains(&format!("), one run {WELL}")),
     }
 }
+
+/// How the detail of a failed check begins when the whole program with the Rust
+/// in it was cut off on a sample both times it was run, where the C program
+/// ended: one busy moment is no verdict on a Rust, and two are held against it
+/// as every run of it that is only cut off is ([`crate::rust_varied`]).
+pub const RUST_CUT_OFF_LEAD_IN: &str = "candidate run failed: it was cut off both times, where \
+     the C program ended, and a busy machine does that too. ";
 
 /// How the detail of a failed check begins when a run of the C it needed was
 /// cut off: it did not end in time or could not be started, however often it
@@ -267,9 +277,12 @@ pub fn says_it_varies(detail: &str) -> bool {
 }
 
 /// Whether a check's `detail` says the Rust's result varies
-/// ([`RUST_VARIES_LEAD_IN`], or a memory fault on some runs only).
+/// ([`RUST_VARIES_LEAD_IN`], or a memory fault on some runs only), or that all
+/// its runs were cut off where another time may end otherwise
+/// ([`RUST_CUT_OFF_LEAD_IN`]).
 pub fn says_rust_varies(detail: &str) -> bool {
     detail.starts_with(RUST_VARIES_LEAD_IN)
+        || detail.starts_with(RUST_CUT_OFF_LEAD_IN)
         || SANITIZERS_RUST_FAULTS.iter().any(|f| {
             detail
                 .strip_prefix(f)
@@ -346,6 +359,16 @@ impl Check {
             name: name.into(),
             passed: false,
             detail: format!("{C_CUT_OFF_LEAD_IN}{seen}"),
+        }
+    }
+
+    /// The failed check `name` of the whole program with the Rust in it, cut
+    /// off both times as `seen` ([`RUST_CUT_OFF_LEAD_IN`]).
+    pub fn rust_cut_off(name: &str, seen: &str) -> Check {
+        Check {
+            name: name.into(),
+            passed: false,
+            detail: format!("{RUST_CUT_OFF_LEAD_IN}{seen}"),
         }
     }
 

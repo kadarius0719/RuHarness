@@ -1428,9 +1428,9 @@ fn a_new_answer_or_a_try_put_in_place_that_is_cut_off_once_is_tried_again() {
     answer_rust(&question(&unit.join("traces")).0, &logic);
     let r = cut_off_once(&turns, &|| ask(root, &["migrate", "u-work"]));
     assert!(
-        r.said
-            .contains("the Rust of `u-work` could not be judged yet: a run of its test program with this Rust")
-            && r.said.contains("no repair is asked for")
+        r.said.contains(
+            "the Rust of `u-work` could not be judged yet: a run with this Rust did not end"
+        ) && r.said.contains("no repair is asked for")
             && !r.said.contains("with the C itself")
             && !r.said.contains("awaiting"),
         "{}",

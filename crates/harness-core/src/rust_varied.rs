@@ -346,8 +346,7 @@ fn seen_before(path: &Path, of: Of<'_>) -> bool {
 }
 
 /// What runs of the Rust that were only cut off say, for the first time.
-const CUT_OFF_ONCE: &str =
-    "a run of its test program with this Rust did not end in time or could not be started, and \
+const CUT_OFF_ONCE: &str = "a run with this Rust did not end in time or could not be started, and \
      nothing else was wrong with it. A busy machine does that too, so it says nothing certain";
 const WHEN_CALM: &str = "best when the machine has little else to do";
 const IF_IT_NEEDS_LONGER: &str =
@@ -362,7 +361,7 @@ pub fn says_cut_off_once(words: &str) -> bool {
 /// Said when an answer whose runs were only cut off this time is still asked
 /// about what was wrong with it before.
 pub const STILL_ASKED: &str =
-    "this time runs of the test program with this Rust were only cut off, which a busy machine \
+    "this time runs with this Rust were only cut off, which a busy machine \
      does too. That takes back nothing: what was wrong with it before still stands, and the \
      question about that is the one that waits for an answer";
 

@@ -601,52 +601,83 @@ fn built_binaries_are_confined_to_their_inputs_and_tmpdir() {
     assert!(tmp.path().join("migration/build/u-mini/drv_c.out").exists());
 }
 
-/// A run of the C program on a sample that is cut off is made once more. Cut
-/// off again, that sample says nothing of the Rust: not judged, unless
-/// another check says that the Rust is wrong.
+/// A run of the whole program on a sample that is cut off is made once more,
+/// the C's and the one with the Rust in it alike. The C cut off again: that
+/// sample says nothing of the Rust, which is not judged, unless another check
+/// says that it is wrong. The Rust cut off again, where the C ended: red, in
+/// words that say no more than that.
 #[test]
-fn a_c_program_that_is_cut_off_on_a_sample_says_nothing_of_the_rust() {
+fn a_whole_program_that_is_cut_off_on_a_sample_is_run_once_more() {
+    // Wrong where the samples lead it, and nowhere the test program does.
+    let wrong = GOOD_LIB.replace(
+        "    a.wrapping_add(b)\n",
+        "    let wrong = a > 0 && a % 7919 != 0;\n    a.wrapping_add(b).wrapping_add(wrong as i32)\n",
+    );
+    assert_ne!(wrong, GOOD_LIB);
     // The C program and the one with the Rust in it run in turn, sample by
-    // sample; `h` is a run that does not end.
-    for (tag, turns, green) in [
-        ("mini-cut-once", "hxxxxxx", Some(true)),
-        ("mini-cut-twice", "hhxxxx", None),
-        ("mini-cut-and-wrong", "hhxhxx", Some(false)),
-    ] {
-        let tmp = TempDir::new(tag);
-        let (target, unit) = mini_target(tmp.path(), "timeout_secs = 20", GOOD_LIB);
-        let told = common::Turns::new(tag);
-        told.say(turns);
-        let main = tmp.path().join("src/mini/main.c");
-        let text = std::fs::read_to_string(&main).unwrap();
-        let waits = text.replace("int acc = 0, c;", &format!("int acc = 0, c;\n{}", told.c()));
-        assert_ne!(waits, text);
-        write(
-            &main,
-            &format!("#include <fcntl.h>\n#include <unistd.h>\n{waits}"),
-        );
-        let judged = CAbiDifferential.verify(&target, &unit);
-        match (green, &judged) {
-            (Some(green), Ok(verdict)) => {
-                assert_eq!(verdict.green, green, "{}", describe(verdict));
-                assert!(verdict.only_cut_off().is_none());
-                let samples = (verdict.checks.iter())
-                    .filter(|c| c.name.starts_with("whole-program:"))
-                    .count();
-                // What was cut off beside a fault is not listed.
-                assert_eq!(samples, if green { 3 } else { 2 }, "{}", describe(verdict));
-            }
-            (None, Err(harness_core::Error::NotJudged { words, .. })) => assert!(
-                harness_core::did_not_end::says_so(words)
-                    && words.contains("a run of the whole program with the C itself")
-                    && words.contains(
-                        "The judge said: whole-program:sample_text.txt: C-side run failed: timed"
-                    )
-                    && !words.contains("test program"),
-                "{words}"
-            ),
-            (_, other) => panic!("{tag}: {other:?}"),
+    // sample; `h` is a run that does not end. Then the checks of samples left.
+    let cases: [(&str, &str, &str, Option<(bool, usize)>); 6] = [
+        ("mini-cut-once", "hxxxxxx", GOOD_LIB, Some((true, 3))),
+        ("mini-cut-twice", "hhxxxx", GOOD_LIB, None),
+        ("mini-rust-cut-once", "xhxxxxx", GOOD_LIB, Some((true, 3))),
+        ("mini-rust-cut-twice", "xhhxxxx", GOOD_LIB, Some((false, 3))),
+        ("mini-both-cut", "hhxhhxx", GOOD_LIB, None),
+        // What was cut off beside a fault is not listed.
+        ("mini-cut-and-wrong", "hhxxxx", &wrong, Some((false, 2))),
+    ];
+    // Each waits at the time limit for its own runs: side by side.
+    std::thread::scope(|all| {
+        for case in cases {
+            all.spawn(move || judged_with_turns(case));
         }
+    });
+}
+
+fn judged_with_turns((tag, turns, lib, left): (&str, &str, &str, Option<(bool, usize)>)) {
+    let tmp = TempDir::new(tag);
+    let (target, unit) = mini_target(tmp.path(), "timeout_secs = 20", lib);
+    let told = common::Turns::new(tag);
+    told.say(turns);
+    let main = tmp.path().join("src/mini/main.c");
+    let text = std::fs::read_to_string(&main).unwrap();
+    let waits = text.replace("int acc = 0, c;", &format!("int acc = 0, c;\n{}", told.c()));
+    assert_ne!(waits, text);
+    write(
+        &main,
+        &format!("#include <fcntl.h>\n#include <unistd.h>\n{waits}"),
+    );
+    let judged = CAbiDifferential.verify(&target, &unit);
+    match (left, &judged) {
+        (Some((green, left)), Ok(verdict)) => {
+            let said = format!("{tag}: {}", describe(verdict));
+            assert_eq!(verdict.green, green, "{said}");
+            assert!(verdict.only_cut_off().is_none(), "{said}");
+            let failed: Vec<_> = verdict.checks.iter().filter(|c| !c.passed).collect();
+            let samples = (verdict.checks.iter())
+                .filter(|c| c.name.starts_with("whole-program:"))
+                .count();
+            assert_eq!(samples, left, "{said}");
+            let only_cut_off =
+                (failed.iter()).all(|c| harness_core::verdict::says_rust_only_cut_off(&c.detail));
+            assert_eq!(
+                !failed.is_empty() && only_cut_off,
+                tag == "mini-rust-cut-twice",
+                "{said}"
+            );
+            if tag == "mini-cut-and-wrong" {
+                assert!(failed[0].detail.starts_with("outputs differ"), "{said}");
+            }
+        }
+        (None, Err(harness_core::Error::NotJudged { words, .. })) => assert!(
+            harness_core::did_not_end::says_so(words)
+                && words.contains("a run of the whole program with the C itself")
+                && words.contains(
+                    "The judge said: whole-program:sample_text.txt: C-side run failed: timed"
+                )
+                && !words.contains("test program"),
+            "{tag}: {words}"
+        ),
+        (_, other) => panic!("{tag}: {other:?}"),
     }
 }
 

@@ -1895,18 +1895,25 @@ limit, or not started) is nothing to hold a Rust to, with the memory checker or 
 would differ from it, and one that was cut off too would match. It is made once more: the one run of
 a piece without threads, the first of the twenty of one with threads, the run that `sanitizers-rust`
 compares with, and, of the whole program, the run of the C program on each sample. A run of the Rust
-that is cut off first is made once more too, so that it does not matter which of two a busy moment
-hits. A run that printed another line before it was stopped is not of this kind: what had arrived
-must be how the other run begins, else the difference is a result at once, with the line.
+is made once more too, so that it does not matter which of two a busy moment hits: the first of the
+plain runs, and the run on each sample. In a piece without threads, a Rust that is cut off in both
+plain runs is red as any Rust that does not end, at once. On a sample, cut off both times where the C
+program ended, it is red with a detail that begins `candidate run failed: it was cut off both times,
+where the C program ended, and a busy machine does that too. `
+(`harness_core::verdict::RUST_CUT_OFF_LEAD_IN`), and is taken as every Rust whose runs were only cut
+off: held against it the second time in a row (`rust-found-to-vary.jsonl`). `export`, which runs the
+same samples, then says that a program did not end, not that it is unlike the C. A run that printed
+another line before it was stopped is not of this kind: what had arrived must be how the other run
+begins, else the difference is a result at once, with the line.
 
 What is left is a failed check whose detail begins `C-side run failed: it was cut off, which a busy
 machine does too and which says nothing of the Rust. ` (`harness_core::verdict::Check::cut_off`),
 whether no run of the C ended or only some were cut off and the others gave one result. In the plain
 runs it ends the check there; with the memory checker, or on a sample of the whole program, the
 other checks are still made. **The one rule** (`Verdict::only_cut_off`): it is no verdict when at
-least one check that failed says that of the C and every other that failed is a run that was cut off
-too. As soon as another check says something, the verdict is red for that, whatever was cut off
-beside it, and the checks that say nothing are left out of it. A run of the Rust that is cut off,
+least one check that failed says that of the C and every other that failed says only that runs were
+cut off too (a result that varies for that alone, or the words above of a sample). As soon as another
+check says something, the verdict is red for that, whatever was cut off beside it, and the checks that say nothing are left out of it. A run of the Rust that is cut off,
 with none of the C, is what the judge found, not this. One that is cut off beside the C is not noted
 as a first time either (`rust-not-ended/`, below): when the C did not end, nothing was learned about
 the Rust, so nothing is held against it.

@@ -402,22 +402,9 @@ fn export_inner(
         scrubber.scrub_check(check);
     }
     if checks.iter().any(|c| !c.passed) {
-        let failed = checks.iter().filter(|c| !c.passed);
-        let words = match failed.clone().all(|c| c.seen_when_cut_off().is_some()) {
-            true => {
-                "the C program itself did not end in time on the judge's samples, or could not be \
-                 started, so the exported program was not compared with it, and nothing was \
-                 written. A busy machine does that too: run the same command again when it has \
-                 little else to do, or give a run more time (`timeout_secs` under `[oracle]` in \
-                 harness.toml)"
-            }
-            false => {
-                "the exported program does not behave like the C program on the judge's samples, \
-                 so nothing was written"
-            }
-        };
+        harness_core::Verdict::drop_what_says_nothing(&mut checks);
         return Ok(ExportOutcome::Failed(ExportFailed {
-            words: words.to_string(),
+            words: failed_words(&checks),
             checks,
         }));
     }
@@ -736,6 +723,62 @@ struct Assembly<'a> {
     not_judged: &'a [NotJudged],
     /// Those last checked on another computer.
     made_elsewhere: &'a [(String, Option<String>)],
+}
+
+/// Why nothing was written, `checks` being those of the exported program on the
+/// samples: that it is not like the C program is said only of runs that ended.
+fn failed_words(checks: &[Check]) -> String {
+    let failed = || checks.iter().filter(|c| !c.passed);
+    let of_the_c = |c: &Check| c.seen_when_cut_off().is_some();
+    let cut_off = |c: &Check| of_the_c(c) || harness_core::verdict::says_only_cut_off(&c.detail);
+    if !failed().all(cut_off) {
+        return "the exported program does not behave like the C program on the judge's samples, \
+                so nothing was written"
+            .to_string();
+    }
+    let which = match failed().all(of_the_c) {
+        true => "the C program itself",
+        false => "the exported program",
+    };
+    format!(
+        "{which} did not end in time on the judge's samples, or could not be started, so the two \
+         were not compared on all of them, and nothing was written. A busy machine does that too: \
+         run the same command again when it has little else to do, or give a run more time \
+         (`timeout_secs` under `[oracle]` in harness.toml)"
+    )
+}
+
+#[cfg(test)]
+mod failed_tests {
+    use super::*;
+
+    /// One busy moment never reads as an exported program that is wrong.
+    #[test]
+    fn a_program_that_was_cut_off_is_not_called_unlike_the_c() {
+        let c = Check::cut_off("whole-program:a", "timed out after 9s");
+        let rust = Check::rust_cut_off("whole-program:b", "timed out after 9s");
+        let wrong = Check {
+            name: "whole-program:c".into(),
+            passed: false,
+            detail: "outputs differ (3 vs 4 bytes)".into(),
+        };
+        let unlike = "does not behave like the C program";
+        let said = failed_words(std::slice::from_ref(&c));
+        assert!(
+            said.starts_with("the C program itself did not end"),
+            "{said}"
+        );
+        for checks in [vec![rust.clone()], vec![c.clone(), rust.clone()]] {
+            let said = failed_words(&checks);
+            assert!(
+                said.starts_with("the exported program did not end in time")
+                    && said.contains("`timeout_secs`")
+                    && !said.contains(unlike),
+                "{said}"
+            );
+        }
+        assert!(failed_words(&[c, rust, wrong]).contains(unlike));
+    }
 }
 
 /// The export's files and what the marker records of its crates.

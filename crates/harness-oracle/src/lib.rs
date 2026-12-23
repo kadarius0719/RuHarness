@@ -2066,7 +2066,9 @@ impl CAbiDifferential {
 /// sample's path, each run reading exactly its sample. A C program whose
 /// bytes changed fails this check and every one after it. A run of the C
 /// program that is cut off is made once more; when that one is too, the
-/// check says so and nothing of the Rust ([`Check::cut_off`]).
+/// check says so and nothing of the Rust ([`Check::cut_off`]). So is a run of
+/// the mixed one: cut off twice where the C program ended, it is red in words
+/// that say no more than that ([`Check::rust_cut_off`]).
 pub(crate) fn sample_checks(
     build: &Path,
     confined: &Confinement<'_>,
@@ -2096,19 +2098,25 @@ pub(crate) fn sample_checks(
             });
             continue;
         }
-        let run_c = || confined.run(&built.c, &argv, inputs);
-        let mut c_run = run_c()?;
-        if c_run.as_ref().is_err_and(repeat::a_cut_off) {
-            c_run = run_c()?;
-        }
+        let run_twice_at_most = |bin: &Path| {
+            let run = confined.run(bin, &argv, inputs)?;
+            match run.as_ref().is_err_and(repeat::a_cut_off) {
+                true => confined.run(bin, &argv, inputs),
+                false => Ok(run),
+            }
+        };
+        let c_run = run_twice_at_most(&built.c)?;
         if let Some(e) = c_run.as_ref().err().filter(|e| repeat::a_cut_off(e)) {
             let seen = format!("{}{e}", repeat::C_SIDE_FAILED);
             checks.push(Check::cut_off(&check_name, &seen));
             continue;
         }
-        match (c_run, confined.run(mixed, &argv, inputs)?) {
+        match (c_run, run_twice_at_most(mixed)?) {
             (Ok(gz_c), Ok(gz_mixed)) => {
                 checks.push(run_diff_check(&check_name, &gz_c, &gz_mixed));
+            }
+            (Ok(_), Err(e)) if repeat::a_cut_off(&e) => {
+                checks.push(Check::rust_cut_off(&check_name, &e.to_string()));
             }
             (c, r) => checks.push(run_failure_check(
                 &check_name,
