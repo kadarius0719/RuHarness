@@ -14,8 +14,8 @@ use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
 use harness_core::reach::{
-    Caught, Functions, NotCounted, Reach, RealInputs, Scenarios, Speed, Start, Strength,
-    UnsafeUses, Writer,
+    Came, Caught, Functions, Measure, Measures, NotCounted, Reach, RealInputs, Scenarios, Speed,
+    Start, Strength, UnsafeUses, Writer,
 };
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -304,29 +304,34 @@ fn shown(from: &From<'_>, path: &std::path::Path) -> String {
     path.display().to_string()
 }
 
-/// On how many workloads the program was measured as it stands; when none of
-/// the measures there are counts for it, why. Speed is measured with the
-/// start in C, so only the other pieces are held to it; which computer and
-/// compilers it was measured with is not looked at.
+/// What the record of the speed holds: every row of the program as it stood,
+/// a figure or not, and whether it is of the program as it stands. Speed is
+/// measured with the start in C, so only the other pieces are held to it;
+/// which computer and compilers it was measured with is not looked at.
 fn speed(from: &From<'_>) -> Speed {
     let path = results::program_path(&perf::perf_dir(from.ledger));
     let program = match results::read_program(&path) {
         Ok(Some(program)) => program,
         Ok(None) => return Speed::NotMeasured,
-        Err(_) => return Speed::Unreadable(shown(from, &path)),
+        Err(_) => return Speed::Unusable(shown(from, &path)),
     };
-    let rows: Vec<&results::Row> = (program.as_it_stands.iter())
-        .filter(|row| results::is_measured(&row.outcome))
-        .collect();
-    if rows.is_empty() {
+    let rows = &program.as_it_stands;
+    let c_alone = (program.c_alone.iter())
+        .filter(|c| !rows.iter().any(|row| row.workload == c.workload))
+        .count();
+    if rows.is_empty() && c_alone == 0 {
         return Speed::NotMeasured;
     }
-    let list = match workloads::load(from.ledger) {
-        Ok(workloads::WorkloadsState::Ready(list)) => Some(list),
-        Ok(workloads::WorkloadsState::NoFile | workloads::WorkloadsState::NoWorkload) => None,
-        Ok(workloads::WorkloadsState::Invalid(_)) | Err(_) => {
-            return Speed::Unreadable(shown(from, &workloads::workloads_path(from.ledger)));
+    let unusable = |what| Some((shown(from, &workloads::workloads_path(from.ledger)), what));
+    let (list, workloads_file) = match workloads::load(from.ledger) {
+        Ok(workloads::WorkloadsState::Ready(list)) => (Some(list), None),
+        Ok(workloads::WorkloadsState::NoFile | workloads::WorkloadsState::NoWorkload) => {
+            (None, None)
         }
+        Ok(workloads::WorkloadsState::Invalid(_)) | Err(Error::SchemaTooNew { .. }) => {
+            (None, unusable("used"))
+        }
+        Err(_) => (None, unusable("read")),
     };
     let measurable = crate::perf_measurable_for_currency(from.target, from.plan, from.facts).ok();
     let root = &from.target.root;
@@ -339,16 +344,16 @@ fn speed(from: &From<'_>) -> Speed {
             .ok()
     };
     let not_counted = |row: &results::Row| -> Option<NotCounted> {
-        let (Some(held), Some(measurable)) = (&row.inputs.units, &measurable) else {
+        let Some(held) = &row.inputs.units else {
             return Some(NotCounted::NotKnown);
         };
         // A row may leave an accepted piece out: then the C was measured in
         // its place, and it is not a measure of this program.
-        let in_c = (from.pieces.iter())
+        let as_c = (from.pieces.iter())
             .filter(|(piece, _)| !held.iter().any(|u| u.id == piece.id))
             .count();
-        if in_c > 0 {
-            return Some(NotCounted::InC(in_c));
+        if as_c > 0 {
+            return Some(NotCounted::AsC(as_c));
         }
         // Gone with its workload, or with the input it is run on.
         let workload = (list.as_ref())
@@ -366,7 +371,7 @@ fn speed(from: &From<'_>) -> Speed {
             crate_digest: &crate_digest,
             replaces: None,
             program_name: &name,
-            measurable: Some(measurable),
+            measurable: measurable.as_deref(),
             computer: None,
             compilers: None,
         };
@@ -374,6 +379,8 @@ fn speed(from: &From<'_>) -> Speed {
         for why in perf::currency::reasons(row, results::RowKind::AsItStands, &today) {
             // The README names pieces by their folder: no unit id here.
             let words = match why.token {
+                // Not known to be gone: the list could not be gone by.
+                "workload-gone" if workloads_file.is_some() => continue,
                 "rust" => "the Rust changed".to_string(),
                 "workload" => "the workload changed".to_string(),
                 "left-out" | "accepted" | "verified" => "the pieces in Rust changed".to_string(),
@@ -383,23 +390,27 @@ fn speed(from: &From<'_>) -> Speed {
                 changed.push(words);
             }
         }
-        (!changed.is_empty()).then_some(NotCounted::Older(changed))
-    };
-    let mut measured = 0;
-    let mut why: BTreeMap<NotCounted, usize> = BTreeMap::new();
-    for row in rows {
-        match not_counted(row) {
-            None => measured += 1,
-            Some(not) => *why.entry(not).or_default() += 1,
+        if !changed.is_empty() {
+            return Some(NotCounted::Older(changed));
         }
-    }
-    if measured == 0 {
-        return Speed::DoesNotCount(why.into_iter().map(|(why, n)| (n, why)).collect());
-    }
-    Speed::Measured {
-        workloads: measured,
+        (workloads_file.is_some() || measurable.is_none()).then_some(NotCounted::NotKnown)
+    };
+    let rows = rows
+        .iter()
+        .map(|row| Measure {
+            workload: row.workload.clone(),
+            came: Came::of(row),
+            not_counted: not_counted(row),
+            found_before: row.found_before.is_some(),
+            later_try: row.last_try.is_some(),
+        })
+        .collect();
+    Speed::Recorded(Box::new(Measures {
+        rows,
+        c_alone,
+        workloads_file,
         command: harness_core::runtime_view::command_line("perf show", from.target.tool.as_deref()),
-    }
+    }))
 }
 
 /// Who wrote the Rust `unit` has in use: the try whose answer it is, an

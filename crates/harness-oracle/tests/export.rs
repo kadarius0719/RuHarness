@@ -475,6 +475,11 @@ fn accepted_try(ledger: &Ledger, unit: &harness_core::Unit, id: &str, kind: &str
 
 /// A measure of the program as it stands on one workload, `held` in Rust.
 fn measured(target: &TargetContext, held: &[&str]) {
+    recorded(target, held, |_| {});
+}
+
+/// [`measured`], and what `change` makes of the record before it is stored.
+fn recorded(target: &TargetContext, held: &[&str], change: impl Fn(&mut serde_json::Value)) {
     use harness_core::perf::{results, workloads, PERF_LAUNCHER, PERF_RECIPE};
     let ledger = Ledger::of(target);
     let dir = harness_core::perf::perf_dir(&ledger);
@@ -497,7 +502,7 @@ fn measured(target: &TargetContext, held: &[&str]) {
     let runs: Vec<serde_json::Value> = (0..5)
         .map(|_| serde_json::json!({"cpu_us": 9, "end": "exit 2"}))
         .collect();
-    let program: results::ProgramResults = serde_json::from_value(serde_json::json!({
+    let mut program = serde_json::json!({
         "schema": results::RESULTS_SCHEMA, "schema_version": results::RESULTS_SCHEMA_VERSION,
         "c_alone": [],
         "as_it_stands": [{
@@ -515,8 +520,9 @@ fn measured(target: &TargetContext, held: &[&str]) {
             },
             "c": runs, "other": runs
         }]
-    }))
-    .expect("results");
+    });
+    change(&mut program);
+    let program: results::ProgramResults = serde_json::from_value(program).expect("results");
     results::write_program(&results::program_path(&dir), &program).expect("written");
 }
 
@@ -594,8 +600,9 @@ fn the_readme_says_how_far_the_checks_reach() {
     measured(&target, &["u-callee"]);
     let text = section(&written(run(&target, &to, Some("two"))));
     let said = "**Speed.** It was measured beside the C, and the measure does not count for the \
-                program as it stands: on 1 workload, 1 piece was still in C, the program's start \
-                not counted.\n";
+                program as it stands: on 1 workload, 1 piece was measured as C, the program's \
+                start not counted. `harness perf show`, in the project's folder, shows the \
+                record.\n";
     assert!(text.contains(said), "{text}");
     measured(&target, &["u-caller", "u-callee"]);
 
@@ -678,7 +685,8 @@ them: the tool did not call the model.
     let text = section(&done);
     for said in [
         "**Speed.** It was measured beside the C, and the measure does not count for the program \
-         as it stands: on 1 workload, it is older than what stands today (the workload changed).\n",
+         as it stands: on 1 workload, it is older than what stands today (the workload changed). `harness perf \
+         show`, in the project's folder, shows the record.\n",
         "**The real inputs.** There is a record of the check of the whole program on many real \
          inputs, and it could not be read (`migration/inputs-check.json`). Nothing of it is \
          counted here.\n",
@@ -709,8 +717,10 @@ them: the tool did not call the model.
     );
     assert!(
         text.contains(
-            "**Speed.** There is a record of it, and what it says of the program as it stands is \
-             not known: `migration/perf/workloads.toml` could not be read.\n"
+            "**Speed.** It was measured beside the C, and the measure does not count for the \
+             program as it stands: on 1 workload, whether it still holds could not be worked out. \
+             The file that lists the workloads, `migration/perf/workloads.toml`, could not be \
+             used. `harness perf show`, in the project's folder, shows the record.\n"
         ),
         "{text}"
     );
@@ -720,8 +730,85 @@ them: the tool did not call the model.
     write(&program, "[]");
     let text = section(&written(run(&target, &to, Some("two"))));
     assert!(
-        text.contains("is not known: `migration/perf/program.json` could not be read.\n"),
+        text.contains(
+            "**Speed.** There is a record of it, and what it says is not known: \
+             `migration/perf/program.json` could not be used.\n"
+        ),
         "{text}"
+    );
+}
+
+/// A row of the program's record that is no figure, as perf stores one.
+fn no_figure(row: &serde_json::Value, workload: &str, outcome: &str) -> serde_json::Value {
+    serde_json::json!({
+        "workload": workload, "outcome": outcome, "inputs": row["inputs"]
+    })
+}
+
+/// A difference the speed measure recorded is in the README, however few or
+/// many workloads came to a figure; so is every other row of its record.
+#[test]
+fn the_readme_tells_every_row_of_the_record_of_the_speed() {
+    let tmp = TempDir::new("export-speed-rows");
+    let outside = TempDir::new("export-speed-rows-out");
+    let target = accepted(tmp.path(), &two::main_ffi_rs(), false);
+    let to = outside.path().join("out");
+    let readme = || {
+        written(run(&target, &to, Some("two")));
+        std::fs::read_to_string(to.join("README.md")).expect("the README")
+    };
+    let speed = |readme: &str| {
+        let text = &readme[readme.find("**Speed.** ").expect("there")..];
+        text[..text.find("\n\n").expect("its end")].to_string()
+    };
+    let differs = serde_json::json!({
+        "stream": "stdout", "c_len": 4, "other_len": 4, "offset": 2,
+        "c_end": "exit 0", "other_end": "exit 0"
+    });
+    let held = ["u-caller", "u-callee"];
+    // One workload, and the program printed something else.
+    recorded(&target, &held, |program| {
+        let mut row = no_figure(&program["as_it_stands"][0], "usage", "behaves-differently");
+        row["first_difference"] = differs.clone();
+        program["as_it_stands"] = serde_json::json!([row]);
+    });
+    assert_eq!(
+        speed(&readme()),
+        "**Speed.** The speed measure, in runs of its own, found a difference: on 1 workload \
+         (`usage`), the program behaved differently from the C (this is the program as it stands, \
+         its start still in C). `harness perf show`, in the project's folder, shows the record."
+    );
+    // Beside one that came to a figure: the difference, on a workload taken
+    // out since; a run that failed, with an earlier difference kept beside
+    // it and a later try; and one the C alone was measured on.
+    recorded(&target, &held, |program| {
+        let measured = program["as_it_stands"][0].clone();
+        let mut different = no_figure(&measured, "odd", "behaves-differently");
+        different["first_difference"] = differs.clone();
+        let mut failed = no_figure(&measured, "bad", "run-failed: exit");
+        failed["failed_run"] = serde_json::json!({"side": "other", "index": 2, "end": "exit 3"});
+        failed["found_before"] = differs.clone();
+        failed["last_try"] = serde_json::json!({"outcome": "could-not-start"});
+        let mut c = no_figure(&measured, "slow", "c-timed-out");
+        c["inputs"]["units"] = serde_json::Value::Null;
+        c["inputs"]["left_out"] = serde_json::Value::Null;
+        c["inputs"]["compilers"] = serde_json::json!({"cc": "cc"});
+        program["as_it_stands"] = serde_json::json!([different, measured, failed]);
+        program["c_alone"] = serde_json::json!([c]);
+    });
+    assert_eq!(
+        speed(&readme()),
+        "**Speed.** Measured beside the C on 1 workload, every piece in Rust and the program's \
+         start still in C. `harness perf show`, in the project's folder, gives the figures. The \
+         speed measure, in runs of its own, found a difference: on 1 workload (`odd`), the program \
+         behaved differently from the C (this is older than what stands today: the workload is \
+         gone or its input cannot be read). The speed measure came to no figure: on 1 workload, a \
+         timed run of the program did not end as its first runs did (exit 3) (this is older than \
+         what stands today: the workload is gone or its input cannot be read). An earlier speed \
+         measure found, on 1 workload (`bad`), that the program behaved differently from the C. \
+         The record keeps that as not cleared by a later one, and does not tell which Rust it was. \
+         Of the workloads above, on 1 workload, a later try came to no measure. On 1 workload, the \
+         record holds a row of the C alone and none of this program."
     );
 }
 
