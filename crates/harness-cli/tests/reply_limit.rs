@@ -253,8 +253,8 @@ fn a_first_translation_too_large_for_the_reply_limit() {
     // The awaiting line says that the number in the request is no limit.
     assert!(
         r.stderr.contains(
-            "the harness sets no limit on the reply's length here: `max_tokens` in the request \
-             is what a direct call would be given"
+            "the harness sets no limit on the reply's length here: the request's \
+             `max_tokens_if_called_directly` is only for a model the harness calls itself"
         ),
         "{}",
         r.stderr

@@ -441,7 +441,9 @@ fn the_two_questions_of_a_piece_tell_the_same_build() {
     let list = "\"piece_step\"\n";
     assert!(!new.contains(list));
     // But for `assert`: the rule, and what the compiled C says of it.
-    let from = old.find(" Where the C or one of its headers defines assert").unwrap();
+    let from = old
+        .find(" Where the C or one of its headers defines assert")
+        .unwrap();
     let to = old.find(" The optimisation level is").unwrap();
     let says = " As the judge compiles this piece's C, no assert() in it checks anything.";
     let old = format!("{}{says}{}", &old[..from], &old[to..]);

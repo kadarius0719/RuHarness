@@ -534,19 +534,22 @@ pub const ENVELOPE: &str =
 /// must not take it for a limit of theirs
 /// ([`harness_core::config::harness_calls_the_model`]).
 pub const NO_LIMIT_HERE: &str = "the harness sets no limit on the reply's length here: \
-     `max_tokens` in the request is what a direct call would be given";
+     the request's `max_tokens_if_called_directly` is only for a model the harness calls itself";
 
 /// A hand-off's request file: how to answer it, first, then the request.
 /// Whoever answers may be given this file and nothing else, so what the
 /// awaiting line says is in it too. A reader takes the request's own four
 /// fields and leaves this one, so the key is the same with and without it,
 /// and it is in no [`CompletionRequest`], so no provider the harness calls
-/// is ever sent it.
+/// is ever sent it. The number that is no limit here has a name that says so
+/// (a reader takes either: [`CompletionRequest::max_tokens`]).
 #[derive(serde::Serialize)]
 struct HandedOff<'a> {
     how_to_answer: String,
-    #[serde(flatten)]
-    request: &'a CompletionRequest,
+    model: &'a str,
+    system: &'a str,
+    user: &'a str,
+    max_tokens_if_called_directly: u32,
 }
 
 impl HandedOff<'_> {
@@ -559,7 +562,10 @@ impl HandedOff<'_> {
                  this file, as the envelope {ENVELOPE}: the whole reply is its \"text\". No limit \
                  on length: {NO_LIMIT_HERE}. A count of 0 means not counted."
             ),
-            request,
+            model: &request.model,
+            system: &request.system,
+            user: &request.user,
+            max_tokens_if_called_directly: request.max_tokens,
         }
     }
 }
@@ -1030,12 +1036,21 @@ mod tests {
             "{text}"
         );
 
-        // Read back, with the words, without them, and with others.
+        // The number that is no limit for who answers is not called one.
+        assert!(file.get("max_tokens").is_none(), "{text}");
+        assert_eq!(file["max_tokens_if_called_directly"], req().max_tokens);
+
+        // Read back, with the words, without them, with others, and as an
+        // earlier harness wrote the number.
         let mut without = file.clone();
         without.as_object_mut().unwrap().remove("how_to_answer");
         let mut other = file.clone();
         other["how_to_answer"] = "as you like".into();
-        for file in [file, without, other] {
+        let mut earlier = file.clone();
+        let fields = earlier.as_object_mut().unwrap();
+        let number = fields.remove("max_tokens_if_called_directly").unwrap();
+        fields.insert("max_tokens".into(), number);
+        for file in [file, without, other, earlier] {
             std::fs::write(&path, file.to_string()).unwrap();
             let read = harness_core::traces::load_pending(&dir, &key).unwrap();
             assert_eq!(TraceAdapter::request_key(&read).unwrap(), key);

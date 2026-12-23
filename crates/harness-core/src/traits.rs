@@ -83,7 +83,10 @@ pub struct CompletionRequest {
     pub system: String,
     /// User content (may embed untrusted material per the injection posture).
     pub user: String,
-    /// Response token budget.
+    /// Response token budget: what a call the harness makes itself is given.
+    /// The file of a question handed off names it so that nobody who answers
+    /// it takes it for a limit of theirs; it is this same field.
+    #[serde(alias = "max_tokens_if_called_directly")]
     pub max_tokens: u32,
 }
 

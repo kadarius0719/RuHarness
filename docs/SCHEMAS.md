@@ -57,7 +57,9 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
   the reader stumbled on. Every awaiting line names the envelope, and so does the request file
   itself since 2026-12-22, for whoever is given that file alone: its first field,
   `how_to_answer`, says where the reply goes, the envelope, and that no limit holds. It is a note
-  beside the request, not a part of it: readers take `model`, `system`, `user` and `max_tokens`,
+  beside the request, not a part of it: readers take `model`, `system`, `user` and `max_tokens`
+  (written in a hand-off's file as `max_tokens_if_called_directly` since 2026-12-23, read under
+  either name: a writer had taken it for a limit of its own),
   so the key is the same with and without it, and a model the harness calls itself is never sent
   it (nor has the trace of such a call the field). The model's name is part of
   the request's key: name who answers with `--model` on the run that writes the request,
@@ -65,8 +67,8 @@ is the normative spec; code implements it. Reviewed by an adversarial design pan
 
   **There is no reply limit here** (2026-12-22). `max_tokens` in the request is what a direct
   call would be given; nothing stops a handed-off answer at that number, and the awaiting line
-  says so ("the harness sets no limit on the reply's length here: `max_tokens` in the request is
-  what a direct call would be given"). A count written into `output_tokens` is recorded nowhere
+  says so ("the harness sets no limit on the reply's length here: the request's
+  `max_tokens_if_called_directly` is only for a model the harness calls itself"). A count written into `output_tokens` is recorded nowhere
   and never makes the answer cut short, however large. What still ends such a try as cut short:
   a `stop_reason` that says so, and text that stops inside a code block. Nor is a small
   `input_tokens` taken for a sign that a server dropped a part of the question. Whether a limit
