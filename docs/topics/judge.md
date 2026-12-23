@@ -134,7 +134,24 @@ GREEN means: on every input the judge tried, the Rust did exactly what the C did
 - A Rust that gives memory back through C's own allocator (its crate holds `src/cmem.rs`) is also run under the memory checkers, in `sanitizers-rust`: they watch every block C's allocator hands out, so a block the Rust gives back twice, too early, or that C never handed out stops the run, and the failure says which in plain words first. The Rust's own code is not instrumented: a fault inside memory Rust owns, which never passes through C's allocator, stays unseen.
 - A piece whose C is itself a wrapper around C's allocator (cmark's `xrealloc` passes its caller's pointer straight to `realloc`) resizes that pointer with the module's `resize_raw`, and a table of allocation functions the C fills with C's own `malloc` and `free` holds the module's `C_MALLOC` and `C_FREE`. A try whose Rust reaches Rust's own allocator instead (`std::alloc`, `core::alloc`, `alloc::alloc`) is refused before it is built and sent back to be repaired: what Rust's allocator does with a block C made is not promised, even when a run happens to pass.
 
-C that prints the name of its own source file (`__FILE__`, in an error message for example) prints the file's path from the project's folder, `src/tools/lzg.c`, in every build the judge makes, not the full path on your computer: the Rust can print the same, and another computer gets the same answer. With a compiler too old for that (gcc before 8, clang before 10), the full path stays, and the question for the test program asks its writer to leave such a message out.
+C that prints the name of its own source file (`__FILE__`, in an error message for example) prints the file's path from the project's folder, `src/tools/lzg.c`, in every build the judge makes, not the full path on your computer: the Rust can print the same, and another computer gets the same answer. With a compiler too old for that (gcc before 8, clang before 10), the full path stays, and the question for the test program asks its writer to leave such a message out. The questions say of `__FILE__` only what was read from the build: generated C whose `#line` names `parser.y` prints `parser.y`.
+
+**C that needs the full path.** Some C counts on `__FILE__` being the full path, and behaves differently without it. Three kinds are known:
+
+- C that includes itself by `#include __FILE__`. The tool sees that, also through a macro, and keeps the full paths for the whole project by itself. If it does not see it, the C does not compile, and the line after the compiler's words names the setting below.
+- C that skips as many letters of the name as the folder is long, `__FILE__ + SOURCE_PATH_SIZE`, with the number given by a `-D` in its build. It compiles, and then reads past the end of the shorter name. The tool does not notice this.
+- C that looks for the last slash, `strrchr(__FILE__, '/') + 1`, in a file that lies in the project's own folder: there is no slash in `main.c`. The tool does not notice this either. (A file in a folder below has one, and is fine.)
+
+The way on is one line in `harness.toml`, for the whole project:
+
+```toml
+[oracle]
+full_file_paths = true
+```
+
+Every build then has the full path, as your own build does. The price: a message that holds `__FILE__` is then different on every computer, so no Rust can print it, and the test programs are asked to leave it out. A file that uses `__FILE__` is not cut into parts any more; one already cut keeps the short name in its parts. Changing the setting makes earlier results out of date: `harness verify --behind` checks the pieces in Rust again, the test program of a piece not yet in Rust is measured again (a run does it by itself), and no model is asked for either. The features map and the speed measures have to be made again too.
+
+One thing here is not proved: when the judge compiles a copy of a file, it gives the compiler two such rules and counts on the longer one, given last, to win. That was tried with Apple's clang. For gcc it rests on memory of how gcc is written, and no gcc was at hand to try it.
 
 The Rust tested is built from the very bytes the verdict's fingerprint records. Cargo, left alone, rebuilds only files newer than its last build, so a file put back from a backup with its old date (`cp -p`, `rsync -a`) could leave it testing an older build; the judge keeps a note of what it last built in each `target/` folder and makes cargo rebuild any crate whose bytes differ, whatever the files' dates.
 

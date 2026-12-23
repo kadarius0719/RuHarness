@@ -386,7 +386,9 @@ pub(crate) fn records(inputs: &[Input]) -> Vec<Dependency> {
 }
 
 /// The words of a failed link for a check's detail: the linker's first two
-/// lines after the compiler's own "cc failed (…)" line, joined.
+/// lines after the compiler's own "cc failed (…)" line, joined, and the
+/// harness's own last one where it has one
+/// ([`harness_core::file_names::way_on`]).
 pub(crate) fn linker_words(words: &str) -> String {
     let lines: Vec<&str> = words
         .lines()
@@ -395,10 +397,9 @@ pub(crate) fn linker_words(words: &str) -> String {
         .take(2)
         .collect();
     if lines.is_empty() {
-        words.trim().to_string()
-    } else {
-        lines.join(" / ")
+        return words.trim().to_string();
     }
+    harness_core::file_names::kept(lines.join(" / "), words)
 }
 
 #[cfg(test)]
@@ -458,5 +459,9 @@ mod tests {
             linker_words(words),
             "Undefined symbols for architecture arm64: / \"_callee\", referenced from:"
         );
+        // The harness's own line, after the few that are shown.
+        let line = harness_core::file_names::way_on("harness.toml");
+        let words = format!("cc failed (exit status: 1):\none\ntwo\nthree\n{line}");
+        assert_eq!(linker_words(&words), format!("one / two\n{line}"));
     }
 }

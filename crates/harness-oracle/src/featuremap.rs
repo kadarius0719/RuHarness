@@ -244,6 +244,7 @@ fn map_inner(
                     .map(|d| to_mirror(d))
                     .collect::<Result<_, _>>()?,
                 names: a.names.clone(),
+                way_on: None,
             };
             base.args_of_copy(&there, &mirror, &root)
         })
@@ -1055,6 +1056,7 @@ fn reads(
                 Err(plain) => plain,
                 Ok(_) => crate::exec::stderr_excerpt(&run.stderr),
             };
+            let why = args.with_way_on(why, "");
             return Ok(Err(Error::Invariant(why)));
         }
     };

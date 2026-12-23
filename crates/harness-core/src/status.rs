@@ -371,6 +371,15 @@ pub const MEMORY_CHECKER: &str = "memory-checker";
 pub const MEMORY_CHECKER_WORDS: &str = "the C is given other switches with the memory checker on \
                                         than when it was checked (memory_checker_defines)";
 
+/// The reason in [`VerdictReport::stale`] of a verdict made when
+/// [`crate::file_names::SETTING`] was other than it is today: what `__FILE__`
+/// is in the C was something else. A re-check needs no model.
+pub const FILE_PATHS: &str = "file-paths";
+
+/// [`FILE_PATHS`] in words.
+pub const FILE_PATHS_WORDS: &str = "__FILE__ is given to the C another way than when it was \
+                                    checked (full_file_paths)";
+
 /// The reason in [`VerdictReport::stale`] of a verdict that is not of the
 /// piece's newest check: that one ended with none ([`crate::not_judged`]).
 /// Neither green nor red, so nothing changes for its Rust, but the piece is
@@ -401,6 +410,7 @@ pub fn stale_words(reason: &str) -> &str {
         "dependencies" => CHECKED_WITH_CHANGED,
         ONE_RUN => ONE_RUN_WORDS,
         MEMORY_CHECKER => MEMORY_CHECKER_WORDS,
+        FILE_PATHS => FILE_PATHS_WORDS,
         NOT_JUDGED => NOT_JUDGED_WORDS,
         other => other,
     }
@@ -410,7 +420,7 @@ pub fn stale_words(reason: &str) -> &str {
 /// put right first. Not among them: Rust that is not the Rust that was
 /// checked (whether it is wanted is the person's to say), and a test
 /// program that is gone.
-const RECHECK_CLEARS: [&str; 8] = [
+const RECHECK_CLEARS: [&str; 9] = [
     "source",
     "driver",
     "exports",
@@ -418,6 +428,7 @@ const RECHECK_CLEARS: [&str; 8] = [
     "dependencies",
     ONE_RUN,
     MEMORY_CHECKER,
+    FILE_PATHS,
     NOT_JUDGED,
 ];
 
@@ -682,7 +693,7 @@ impl UnitReport {
             && (self.verdict.stale.iter()).all(|s| {
                 matches!(
                     s.as_str(),
-                    "driver" | "dependencies" | ONE_RUN | MEMORY_CHECKER
+                    "driver" | "dependencies" | ONE_RUN | MEMORY_CHECKER | FILE_PATHS
                 )
             })
     }
@@ -1339,6 +1350,10 @@ fn compute(
                 if crate::memory_checker::switches_changed(&v.inputs.toolchain, &now) {
                     stale.push(MEMORY_CHECKER.into());
                 }
+            }
+            let full = crate::file_names::full_paths(&ctx.config).map_err(Error::InvalidPlan)?;
+            if crate::file_names::changed(&v.inputs.toolchain, full) {
+                stale.push(FILE_PATHS.into());
             }
             if not_judged.is_some() {
                 stale.push(NOT_JUDGED.into());
@@ -2216,6 +2231,7 @@ mod tests {
         for (stale, said) in [
             (&[ONE_RUN][..], ONE_RUN_WORDS.to_string()),
             (&[MEMORY_CHECKER][..], MEMORY_CHECKER_WORDS.to_string()),
+            (&[FILE_PATHS][..], FILE_PATHS_WORDS.to_string()),
             (
                 &["dependencies", ONE_RUN][..],
                 format!("{CHECKED_WITH_CHANGED}, {ONE_RUN_WORDS}"),

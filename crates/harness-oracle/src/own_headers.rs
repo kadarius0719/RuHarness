@@ -522,6 +522,7 @@ impl Copies {
             flags,
             includes,
             names: args.names.clone(),
+            way_on: None,
         };
         base.args_of_copy(&there, folder, &self.root)
     }

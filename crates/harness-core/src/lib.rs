@@ -26,6 +26,7 @@ pub mod error;
 pub mod export;
 pub mod facts;
 pub mod features;
+pub mod file_names;
 pub mod found_to_vary;
 pub mod grants;
 pub mod hash;

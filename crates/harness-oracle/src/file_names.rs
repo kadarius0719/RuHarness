@@ -20,8 +20,11 @@
 //! Where the flag cannot be used every file keeps its full path
 //! ([`FileNames::Full`]): a compiler that does not know it (gcc before 8,
 //! clang before 10), a root with `=` in its path (the flag's own separator),
-//! and C that includes itself by `#include __FILE__`, which finds a file by a
-//! full path only.
+//! C that includes itself by `#include __FILE__`, which finds a file by a
+//! full path only, and a project whose `harness.toml` asks for it
+//! ([`harness_core::file_names`]). The last is the way on for C that counts
+//! on its full path in a way not foreseen here: a failed compile of such a
+//! project names the setting ([`FileArgs::way_on`]).
 
 use crate::exec::{ChildEnd, Runner};
 use crate::{path_str, Base, ConfigFlag, FileArgs, Layout};
@@ -55,6 +58,11 @@ impl FileNames {
 }
 
 impl Base {
+    /// What a record of a check says of the setting: nothing while it is off.
+    pub(crate) fn file_names_entry(&self) -> Option<String> {
+        (self.full_paths).then(|| harness_core::file_names::ENTRY.to_string())
+    }
+
     /// Learn what `__FILE__` is in this project's builds: whether the
     /// compiler takes the flag (asked once for a `PATH`), and whether the C
     /// can do with it. To be called as soon as there is a runner; until then
@@ -62,7 +70,7 @@ impl Base {
     pub(crate) fn learn_file_names(&self, runner: &Runner) -> Result<(), Error> {
         let names = if self.root.to_str().is_none_or(|r| r.contains('=')) || !takes_flag(runner)? {
             FileNames::Full { copies: false }
-        } else if self.includes_itself() {
+        } else if self.full_paths || self.includes_itself() {
             FileNames::Full { copies: true }
         } else {
             FileNames::FromRoot
@@ -96,7 +104,8 @@ impl Base {
         copy: &Path,
         original: &Path,
     ) -> Result<FileArgs, Error> {
-        let mut args = args.clone();
+        // The original is compiled the same way, and says what there is to say.
+        let mut args = args.harness_written();
         let (from, to) = (path_str(copy)?, path_str(original)?);
         let named = match self.file_names()? {
             FileNames::FromRoot => {

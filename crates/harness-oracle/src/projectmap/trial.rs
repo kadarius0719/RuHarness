@@ -217,10 +217,12 @@ fn run_trial(
         Ok(()) => {}
         Err(Error::Interrupted) => return Err(Error::Interrupted),
         Err(e) => {
+            let words = e.to_string();
+            let why = cut_line(error_line(&scrubber.apply(&words)), MAX_WHY);
             return Ok(Outcome::NotTried(format!(
                 "it did not build: {}",
-                cut_line(error_line(&scrubber.apply(&e.to_string())), MAX_WHY)
-            )))
+                harness_core::file_names::kept(why, &words).replace('\n', ". ")
+            )));
         }
     }
     let mut runs = Vec::new();

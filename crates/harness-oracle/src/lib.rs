@@ -346,6 +346,11 @@ pub(crate) struct FileArgs {
     /// What `__FILE__` is ([`file_names`]): the project's root taken away,
     /// then a copy's folder named as the original's, in this order.
     pub names: Vec<String>,
+    /// What a failed compile with these arguments says after the compiler's
+    /// own words: the project's own C where `names` holds its root
+    /// ([`harness_core::file_names::way_on`]). Never of what the harness
+    /// wrote, a copy or a test program.
+    pub way_on: Option<String>,
 }
 
 impl FileArgs {
@@ -356,6 +361,24 @@ impl FileArgs {
             flags: Vec::new(),
             includes,
             names: Vec::new(),
+            way_on: None,
+        }
+    }
+
+    /// The same arguments for a file the harness wrote.
+    pub(crate) fn harness_written(&self) -> FileArgs {
+        FileArgs {
+            way_on: None,
+            ..self.clone()
+        }
+    }
+
+    /// `words` of a failed compile, `failed` its first ones when the compiler
+    /// itself refused (not when it was stopped), with [`FileArgs::way_on`].
+    fn with_way_on(&self, words: String, failed: &str) -> String {
+        match &self.way_on {
+            Some(line) if words.starts_with(failed) => format!("{}\n{line}", words.trim_end()),
+            _ => words,
         }
     }
 
@@ -458,6 +481,10 @@ pub(crate) struct Base {
     /// What the builds with the memory checker, and no others, are given
     /// (`[oracle] memory_checker_defines`).
     pub checker: harness_core::memory_checker::Switches,
+    /// `[oracle] full_file_paths`.
+    pub full_paths: bool,
+    /// The `harness.toml` that holds the settings, from the project's root.
+    config: String,
     /// What `__FILE__` is in the builds ([`Base::learn_file_names`]).
     file_names: std::sync::OnceLock<file_names::FileNames>,
 }
@@ -592,6 +619,9 @@ impl Base {
             signals: false,
             checker: harness_core::memory_checker::Switches::of(&target.config)
                 .map_err(Error::InvalidPlan)?,
+            full_paths: harness_core::file_names::full_paths(&target.config)
+                .map_err(Error::InvalidPlan)?,
+            config: harness_core::memory_checker::config_rel(target),
             file_names: std::sync::OnceLock::new(),
         })
     }
@@ -728,6 +758,7 @@ impl Base {
                 .collect(),
             includes: Vec::new(),
             names: Vec::new(),
+            way_on: None,
         }
     }
 
@@ -737,12 +768,14 @@ impl Base {
     /// flags. A file that is not listed is refused by name.
     pub(crate) fn file_args(&self, file: &Path) -> Result<FileArgs, Error> {
         let names = self.file_names()?.flags(&self.root)?;
+        let way_on = (!names.is_empty()).then(|| harness_core::file_names::way_on(&self.config));
         match &self.layout {
             Layout::Folder {
                 source_dir,
                 include_dirs,
             } => Ok(FileArgs {
                 names,
+                way_on,
                 ..FileArgs::includes(
                     std::iter::once(source_dir.clone())
                         .chain(include_dirs.iter().cloned())
@@ -755,6 +788,7 @@ impl Base {
                     flags: self.flags()?,
                     includes: listed.includes.clone(),
                     names,
+                    way_on,
                 }),
                 None => Err(Error::Invariant(format!(
                     "{} is not one of the files harness.toml lists, so the harness has no \
@@ -777,7 +811,7 @@ impl Base {
     ) -> Result<FileArgs, Error> {
         match &self.layout {
             // The one list, whatever the file.
-            Layout::Folder { .. } => self.file_args(&self.root),
+            Layout::Folder { .. } => Ok(self.file_args(&self.root)?.harness_written()),
             Layout::FileList { .. } => {
                 let mut includes: Vec<PathBuf> = Vec::new();
                 for rel in driver_folders(target, facts, unit) {
@@ -792,6 +826,7 @@ impl Base {
                     flags: self.flags()?,
                     includes,
                     names: self.file_names()?.flags(&self.root)?,
+                    way_on: None,
                 })
             }
         }
@@ -1310,6 +1345,7 @@ impl CAbiDifferential {
         // What the builds with the memory checker are given: `state status`
         // reads a change as a verdict out of date.
         inputs.toolchain.extend(prep.base.checker.entry());
+        inputs.toolchain.extend(prep.base.file_names_entry());
         // Where the test program may run threads, one run is one of several
         // possible results: every run an answer is taken from is repeated
         // (`repeat`), and the verdict says so.
@@ -3019,7 +3055,14 @@ pub(crate) fn cc_argv(inv: &CcInvocation<'_>) -> Result<Vec<String>, Error> {
 
 /// Compile; any failure is an `Err` (a harness-side build).
 pub(crate) fn cc_compile(runner: &Runner, inv: &CcInvocation<'_>) -> Result<(), Error> {
-    runner.tool(&cc_argv(inv)?).map(|_| ())
+    let argv = cc_argv(inv)?;
+    match runner.tool(&argv) {
+        Ok(_) => Ok(()),
+        Err(Error::Invariant(words)) => Err(Error::Invariant(
+            (inv.args).with_way_on(words, &format!("`{}` failed (", argv.join(" "))),
+        )),
+        Err(other) => Err(other),
+    }
 }
 
 /// Compile where a failure is EVIDENCE: `Ok(Err(stderr excerpt))` when the
@@ -3028,7 +3071,8 @@ pub(crate) fn cc_outcome(
     runner: &Runner,
     inv: &CcInvocation<'_>,
 ) -> Result<Result<(), String>, Error> {
-    Ok(runner.tool_outcome(&cc_argv(inv)?)?.map(|_| ()))
+    let ran = runner.tool_outcome(&cc_argv(inv)?)?;
+    Ok((ran.map(|_| ())).map_err(|words| inv.args.with_way_on(words, "cc failed (")))
 }
 
 /// First stdout line of an allowlisted tool (toolchain identity strings).
@@ -3692,6 +3736,17 @@ mod tests {
         assert!(!strict.contains(&"-w".to_string()), "{strict:?}");
         assert!(!strict.contains(&"-O2".to_string()), "{strict:?}");
         assert_eq!(strict[1], FP_CONTRACT_OFF);
+        // The way on is said when the compiler refused, not when it was
+        // stopped, and never of what the harness wrote.
+        let own = FileArgs {
+            way_on: Some("the way on".into()),
+            ..FileArgs::default()
+        };
+        let said = |args: &FileArgs, words: &str| args.with_way_on(words.into(), "cc failed (");
+        let refused = "cc failed (exit status: 1):\nx.c:1: error";
+        assert_eq!(said(&own, refused), format!("{refused}\nthe way on"));
+        assert_eq!(said(&own, "cc timed out after 9s"), "cc timed out after 9s");
+        assert_eq!(said(&own.harness_written(), refused), refused);
         // A configuration's flags come after the judge's and before the
         // file's folders.
         let configured = FileArgs {
@@ -3699,6 +3754,7 @@ mod tests {
             flags: vec!["-DLAYOUT=2".to_string(), "-I/t/conf".to_string()],
             includes: vec![PathBuf::from("/t/own")],
             names: vec!["-fmacro-prefix-map=/t/=".to_string()],
+            way_on: None,
         };
         let argv = cc_argv(&CcInvocation {
             args: &configured,

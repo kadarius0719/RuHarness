@@ -969,7 +969,8 @@ pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
 /// `(repo-relative path, current file hash)` pair, `None` for a file that is
 /// missing or unreadable (the facts' files and every top-level `.c` of
 /// `source_dir`), plus `[target] source_dir`, `include_dirs` and `[oracle]
-/// extra_link_args` as written. The one function the oracle and every
+/// extra_link_args` as written, and `full_file_paths` when it is on
+/// ([`crate::file_names`]). The one function the oracle and every
 /// reader use, so they agree on a missing file.
 ///
 /// That is the **v1 record**, the folder form's, kept byte for byte
@@ -1040,7 +1041,7 @@ fn digest_of(
     pairs.sort();
     pairs.dedup();
     let link_args = config.oracle.get("extra_link_args").map(|v| v.to_string());
-    let doc = match config.target.file_list() {
+    let mut doc = match config.target.file_list() {
         None => serde_json::json!({
             "v": 1,
             "files": pairs,
@@ -1099,6 +1100,10 @@ fn digest_of(
             })
         }
     };
+    // Only when on: every other project keeps the digest it had.
+    if crate::file_names::full_paths(config) == Ok(true) {
+        doc[crate::file_names::SETTING] = true.into();
+    }
     hash::bytes_hash(doc.to_string().as_bytes())
 }
 
@@ -2982,6 +2987,13 @@ args = ["-h"]
             ),
         ] {
             assert_ne!(base, program_digest(&other, &files), "{what}");
+        }
+        // Full paths are another program; the setting at what it is without
+        // it is not.
+        for (value, same) in [(true, false), (false, true)] {
+            let mut full = list("lzg", "\"src/include\"", "make", "", "");
+            (full.oracle).insert(crate::file_names::SETTING.into(), value.into());
+            assert_eq!(base == program_digest(&full, &files), same, "{value}");
         }
         let stamp = format!(
             "map = {{ root_hash = \"blake3:{0}\", inputs_hash = \"blake3:{0}\" }}\n",

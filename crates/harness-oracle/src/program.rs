@@ -472,6 +472,7 @@ fn run_verify(
     if let Some(entry) = harness_core::status::configuration_entry(target, unit) {
         inputs.toolchain.push(entry);
     }
+    inputs.toolchain.extend(prep.base.file_names_entry());
     inputs
         .toolchain
         .push(OBSERVABLE_TOOLCHAIN_ENTRY.to_string());

@@ -666,7 +666,7 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   comes back on the next verify, so a re-check would never clear it), or its verdict, green or
   red, is out of date only for reasons a re-check clears with no model
   (`harness_core::status::UnitReport::only_a_recheck_is_due`: `source` once planned again,
-  `driver`, `exports`, `configuration`, `dependencies`, `single-run`, `memory-checker`,
+  `driver`, `exports`, `configuration`, `dependencies`, `single-run`, `memory-checker`, `file-paths`,
   `not-judged`; a replaced test program
   since 2026-12-21; never `rust-crate`, which is the person's to settle). The second needs no
   features file, so `--behind` works in a project without one. Each piece's verify is exactly
@@ -1430,15 +1430,23 @@ shadowing forging green — all fixed below).
       `- <name> = <value>`, with every macro in the value put in. Left out: one that changes
       within the piece's code, and one whose text is no value (it names a function, a variable or
       a struct); the request says that a macro not listed is one whose value could not be told. At
-      most 60, by name; a value over 100 characters is not shown; the number not shown is said.
-    - `__FILE__`, where the piece's text uses it, and for a project header that names itself in
-      this build (both requests): its value, the path from the project's root, which is what every
-      build of the judge's gives it ("Oracle checks added to every `verify`"); a
-      header as the C asked for it (`src/../inc/x.h`), a part of a cut file as its original.
-      Where the builds cannot name it so, the Rust's request says that it is the full path on the
-      judge's machine, which it never shows, and that the Rust writes the path from the root and
-      says so in its notes; the test program's says to leave out every call that makes the unit
-      print a message holding `__FILE__`, and to say so.
+      most 60, by name; a value over 100 characters is not shown; the number left out is said,
+      and then only "any other macro not listed" is said to have no value that could be told.
+    - `__FILE__`, for every file of the project whose own text uses it and whose code, as built
+      here, holds it (both requests): a C file of the piece, and any header or `.c` file it
+      includes. The value is as read from the build, never worked out from the file's path: the C
+      is preprocessed twice, the second time with `__FILE__` defined as a mark, and where the
+      second text has the mark the first has the value. So generated C under a `#line 12
+      "parser.y"` has `parser.y`, a header has the name the C asked for it by (as the compiler
+      spells it), and a part of a cut file its original's. A file with several values names them
+      all and says that it is not one name. (Where the mark cannot be put in, as in C that
+      includes itself by `__FILE__`, the value is looked for as a string that is the file's own
+      name; one that is not found is said to be unread.)
+      Where a value is the full path on the judge's machine (the builds do not take the folder
+      away, or a compiler took the flag and did nothing with it), the Rust's request says so,
+      never which path, and that the Rust writes the path from the root and says so in its notes;
+      the test program's says to leave out every call that makes the unit print a message holding
+      `__FILE__`, and to say so.
     - a memory checker the C asks about (the test program's request only): the lines of the
       piece's own files that name `__SANITIZE_ADDRESS__`, `address_sanitizer`,
       `memory_sanitizer` or `undefined_behavior_sanitizer`, or a macro the project defines by one
@@ -1910,6 +1918,9 @@ include_dirs = ["test_case/include"]  # clean relative paths INSIDE source_dir; 
 memory_checker_defines = ["NAME", "OTHER=1"]  # given as -D to the builds with the memory
                                       # checker, and to no other ("The builds with the memory
                                       # checker", below)
+full_file_paths = true                # since 2026-12-23, default false: __FILE__ is the full
+                                      # path of each file in every build ("The full path in
+                                      # __FILE__", below)
 
 [oracle.whole_program]                # OPT-IN (was implicit and zopfli-specific before M4)
 args = ["-c"]                         # flags only: ^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$, <= 4;
@@ -1945,6 +1956,27 @@ hand (no map), `add [oracle.whole_program] args = [...] to harness.toml` (a hand
 file under `migration/tools/<id>/`, in the two refusals below). The same way out ends the
 real-inputs check's refusal and migrate's refusal of the piece holding `main`. The `check`
 event keeps `passed: true`.
+
+### The full path in `__FILE__` (2026-12-23)
+
+- **`[oracle] full_file_paths`**: `true` or `false` (anything else is refused when the file is
+  read); without it, `false`. `true` leaves the project's folder in `__FILE__` in every build, as
+  before 2026-12-23: the way on for C that counts on it (it finds itself by that name in a way
+  the harness did not see, or skips as many letters of it as its build says the folder has). Both
+  questions then say the full-path sentences. A copy the harness compiles still has its
+  original's name.
+- While it is on, `inputs.toolchain` of a verdict and of a test program's validation holds
+  `__FILE__: the full path of each file`, and the `program` digest holds the setting. While it is
+  off nothing is recorded: a record made before, or with the setting off, keeps its bytes.
+- A change of it is a change of the judge's settings. Every verdict is stale with the reason
+  `file-paths` ("`__FILE__` is given to the C another way than when it was checked
+  (full_file_paths)"), a re-check settles it with no model (`verify --behind`), and a piece in
+  Rust stays in Rust. The test program of a piece not in Rust is to be measured again
+  (`gen-driver <unit> --measure-again`, or a run does it). The features map and speed measures are
+  behind. An unanswered question whose words change is asked again.
+- A file of such a project whose text (or whose headers') uses `__FILE__` is not cut into parts.
+  A part made before keeps the name its `#line` gives, the path from the root.
+- `project accept` leaves the setting as it is.
 
 ### The builds with the memory checker (2026-12-22)
 
@@ -2255,13 +2287,21 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   comes last, so a compiler that takes the longest match and one that takes the last agree. A
   part of a cut file has its original's name from its `#line`.
   The builds stay as they were, full paths and all, where the compiler does not know the flag
-  (gcc before 8, clang before 10; asked once, `cc -fmacro-prefix-map=… -E /dev/null`), where the
-  project's path holds `=` (the flag's own separator), and where the C includes a file by
-  `__FILE__` (or by a macro it defines as that), which finds it by a full path only. The
-  questions then say so.
-  No record names the flag and none goes out of date: a verdict, a test program's validation, a
-  features map and a speed measure rest on the files' contents, the settings and the tools'
-  versions.
+  (gcc before 8, clang before 10; asked once, `cc -fmacro-prefix-map=… -E -x c /dev/null`; when
+  that fails the same line is asked without the flag, and when that fails too the command stops
+  with the compiler's own words), where the project's path holds `=` (the flag's own separator),
+  where the C includes a file by `__FILE__` or `__BASE_FILE__` (by the name, or by a macro of the
+  C or of the configuration's `-D` flags that is written with it, through as many macros as there
+  are), which finds a file by a full path only, and where the project asks for it:
+  `[oracle] full_file_paths = true` (below). It is one decision for the whole project, never one
+  file at a time. The questions then say so.
+  A compile of the project's own C that the compiler refuses while the folder is taken away says
+  the compiler's words first, then one line that names `full_file_paths` as something to try.
+  Which of two such flags counts is proved for Apple clang only (the longest match); that gcc
+  takes the last one given is from memory of its sources, and not proved.
+  No record names the flag and none went out of date with it: a verdict, a test program's
+  validation, a features map and a speed measure rest on the files' contents, the settings
+  (`full_file_paths` is one) and the tools' versions.
 - **`capabilities`**: undefined symbols of the candidate crate's OWN archive members
   may not reach the classes `fs env process net os thread time dl syscall mem signal` (std paths
   by legacy mangling; libc names incl. process control: `kill ptrace sigaction

@@ -986,6 +986,13 @@ impl Work<'_> {
             let path = root.join(rel);
             headers.push(std::fs::read(&path).map_err(|e| Error::io(&path, e))?);
         }
+        if bench.base.full_paths && uses_file(&text, &headers) {
+            return Ok(Err(Stop::NotNow(format!(
+                "the project's files are named by their full path ({} in harness.toml), and a \
+                 part's __FILE__ would be another name",
+                harness_core::file_names::SETTING
+            ))));
+        }
         // The names of every other file, and those other cuts made callable.
         let mut taken: BTreeSet<String> = BTreeSet::new();
         for (other, _, held) in &bench.files {
@@ -1581,9 +1588,28 @@ fn stopped(status: std::process::ExitStatus, said: &str) -> bool {
         .any(|words| said.contains(words))
 }
 
-/// Why nothing can be compared when the original does not build.
+/// Whether a file's text, or one of its headers', names `__FILE__`.
+fn uses_file(text: &[u8], headers: &[Vec<u8>]) -> bool {
+    std::iter::once(text)
+        .chain(headers.iter().map(Vec::as_slice))
+        .any(|text| {
+            harness_core::sources::names_in(&harness_core::sources::strip_comments(text))
+                .iter()
+                .any(|name| name == "__FILE__")
+        })
+}
+
+/// Why nothing can be compared when the original does not build; the way on
+/// at the end of `why` ([`FileArgs::way_on`]) after it, on the same line.
 fn does_not_build(why: &str) -> String {
-    format!("the program does not build as it is ({why})")
+    let said = |why: &str| format!("the program does not build as it is ({why})");
+    match harness_core::file_names::way_on_in(why) {
+        Some(line) => {
+            let own = why.trim_end().strip_suffix(line).unwrap_or(why);
+            format!("{}. {line}", said(own.trim_end()))
+        }
+        None => said(why),
+    }
 }
 
 impl Bench {
@@ -1657,7 +1683,10 @@ impl Bench {
                     Ok(_) => Held::of(&object(i)).map(Ok),
                     // The program not building is tried again by every plan,
                     // whatever the compiler's end.
-                    Err(Fault::Said(why) | Fault::Unfinished(why)) => Ok(Err(why)),
+                    Err(Fault::Said(why)) => Ok(Err(
+                        (args.way_on).map_or(why.clone(), |w| format!("{why}\n{w}"))
+                    )),
+                    Err(Fault::Unfinished(why)) => Ok(Err(why)),
                 }
             })?;
         let held = match compiled {
@@ -1686,10 +1715,11 @@ impl Bench {
     /// that includes itself, then fails to build, which leaves the file
     /// whole. With `=` in the project's path nothing fails: `__FILE__` is then
     /// neither the full path nor the part's name, and only a program that
-    /// prints it is seen to differ.
+    /// prints it is seen to differ. A project that asks for its full paths
+    /// keeps them, and no file of it that uses them is cut.
     fn args(&self, file: &Path) -> Result<FileArgs, Error> {
         let mut args = self.base.file_args(file)?;
-        if args.names.is_empty() {
+        if args.names.is_empty() && !self.base.full_paths {
             args.names = FileNames::FromRoot.flags(&self.base.root)?;
         }
         Ok(args)
@@ -1881,6 +1911,11 @@ mod tests {
         );
         let fault = Fault::Unfinished("the compiler did not finish in 5 seconds".into());
         assert!(matches!(fault.of_parts("part 1"), Stop::NotNow(_)));
+        let line = harness_core::file_names::way_on("harness.toml");
+        assert_eq!(
+            does_not_build(&format!("a.c:1: error: no\n{line}")),
+            format!("the program does not build as it is (a.c:1: error: no). {line}")
+        );
         let fault = Fault::Said("a.c:1: error: no".into());
         assert_eq!(
             fault.of_parts("part 1 does not compile"),

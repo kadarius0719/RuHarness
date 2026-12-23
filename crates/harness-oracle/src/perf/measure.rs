@@ -1681,12 +1681,13 @@ pub fn perf_launcher_cache() -> LauncherCache {
 }
 
 fn first_lines(words: &str, n: usize) -> String {
-    words
+    let first = words
         .lines()
         .filter(|l| !l.trim().is_empty())
         .take(n)
         .collect::<Vec<_>>()
-        .join(" / ")
+        .join(" / ");
+    harness_core::file_names::kept(first, words)
 }
 
 /// The program as it stands: refused with words before the link when the

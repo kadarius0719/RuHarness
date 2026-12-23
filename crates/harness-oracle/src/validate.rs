@@ -438,6 +438,7 @@ impl Setup {
         // What it prints with the memory checker on is held to what it
         // prints without, and what those builds are given.
         toolchain.push(prep.base.checker.compared_entry());
+        toolchain.extend(prep.base.file_names_entry());
         let inputs = DriverValidationInputs {
             unit_source,
             driver: driver_digest,

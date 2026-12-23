@@ -732,6 +732,7 @@ impl TargetConfig {
             .cut_part_bytes()
             .map_err(|m| Error::parse(&path, m))?;
         crate::memory_checker::Switches::of(&config).map_err(|m| Error::parse(&path, m))?;
+        crate::file_names::full_paths(&config).map_err(|m| Error::parse(&path, m))?;
         match &config.target.form {
             Form::Folder(folder) => check_folder(folder),
             Form::FileList(list) => check_paths_resolve(root, list),

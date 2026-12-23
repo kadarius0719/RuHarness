@@ -16,7 +16,8 @@
 //! - what an earlier harness left (a test program never held to this, a turn
 //!   counted as failed, a repair of the Rust asked for) is recognised;
 //! - changing the setting puts results out of date by name, and `harness
-//!   verify --behind` takes them.
+//!   verify --behind` takes them. `full_file_paths`, a setting of the same
+//!   kind, does the same.
 
 #[path = "../../harness-oracle/tests/common/mod.rs"]
 mod common;
@@ -151,7 +152,7 @@ fn set(root: &Path, line: &str) {
     let text = std::fs::read_to_string(&path).unwrap();
     let text: String = text
         .lines()
-        .filter(|l| !l.starts_with("memory_checker_defines"))
+        .filter(|l| !l.starts_with("memory_checker_defines") && !l.starts_with("full_file_paths"))
         .map(|l| format!("{l}\n"))
         .collect();
     std::fs::write(&path, text + line).unwrap();
@@ -2031,4 +2032,63 @@ fn requests(traces: &Path) -> usize {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with(".request.json"))
         .count()
+}
+
+/// What `full_file_paths` does to a project that was up to date: the judged
+/// piece is behind, by the setting's name, and a re-check with no model takes
+/// it up again; the test program of a piece not in Rust is measured again.
+/// Set to what it is without it, it changes nothing.
+#[test]
+fn full_file_paths_puts_checks_out_of_date_and_a_recheck_settles_it() {
+    let (tmp, _) = project("cli-full-paths");
+    let root = tmp.path();
+    set(root, SETTING);
+    let r = give_test_program(root, "u-area", AREA_PRINTS_THE_SIZE);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_rust(root, "u-area", AREA_LOGIC, AREA_FFI);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = give_test_program(root, "u-store", STORE_DRIVER);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let status = || harness(root, &["state", "status", "--target", "."]).said;
+    let settled = status();
+    assert!(!settled.contains("full_file_paths"), "{settled}");
+    set(root, &format!("{SETTING}full_file_paths = false\n"));
+    assert_eq!(status(), settled);
+
+    set(root, &format!("{SETTING}full_file_paths = true\n"));
+    let said = status();
+    has(
+        &said,
+        &[
+            "out of date: __FILE__ is given to the C another way than when it was checked \
+             (full_file_paths)",
+            "status: u-area was checked when __FILE__ was given to the C another way: \
+             full_file_paths in harness.toml is on now; run `harness verify u-area` to check it \
+             again (no model is asked)",
+            "it was checked with __FILE__ given to the C another way than full_file_paths gives \
+             it now",
+        ],
+    );
+    // A run takes the test program up by itself.
+    has(
+        &harness(root, &["run", "--list", "--target", "."]).said,
+        &["u-store — its test program measured again, with no model (its check is out of date: "],
+    );
+    let r = harness(root, &["verify", "--behind", "--target", "."]);
+    assert_eq!(r.code, 0, "{}", r.said);
+    let r = harness(
+        root,
+        &["gen-driver", "u-store", "--measure-again", "--target=."],
+    );
+    assert_eq!(r.code, 0, "{}", r.said);
+    let said = status();
+    assert!(!said.contains("full_file_paths"), "{said}");
+
+    // Taken away again, it is behind the other way.
+    set(root, SETTING);
+    has(&status(), &["full_file_paths in harness.toml is off now"]);
+    set(root, &format!("{SETTING}full_file_paths = \"yes\"\n"));
+    let r = harness(root, &["state", "status", "--target", "."]);
+    assert_ne!(r.code, 0, "{}", r.said);
+    has(&r.said, &["[oracle] full_file_paths must be true or false"]);
 }

@@ -2715,6 +2715,7 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     let mut no_test: Vec<String> = Vec::new();
     let mut one_run: Vec<String> = Vec::new();
     let mut switches_changed: Vec<String> = Vec::new();
+    let mut paths_changed: Vec<String> = Vec::new();
     // One look-up of the plan for every piece (each digest hashed once).
     let lookup = harness_core::deps::Lookup::new(&plan_doc);
     for unit in &plan_doc.units {
@@ -2754,6 +2755,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         if (r.verdict.stale.iter()).any(|s| s == harness_core::status::MEMORY_CHECKER) {
             switches_changed.push(r.id.clone());
         }
+        if (r.verdict.stale.iter()).any(|s| s == harness_core::status::FILE_PATHS) {
+            paths_changed.push(r.id.clone());
+        }
         report::event(&UnitEvent {
             k: "unit",
             report: &r,
@@ -2769,6 +2773,9 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         out(line);
     }
     if let Some(line) = switches_changed_line(&ctx, &switches_changed) {
+        out(line);
+    }
+    if let Some(line) = paths_changed_line(&ctx, &paths_changed) {
         out(line);
     }
     // How much of the program as it stands is Rust, which piece holds main
@@ -2844,16 +2851,8 @@ fn one_run_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
 /// ([`harness_core::status::MEMORY_CHECKER`]): which, what they are now, and
 /// the one command that checks them again.
 fn switches_changed_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
-    use harness_core::memory_checker::{config_rel, some_of, Switches, SETTING};
-    let first = units.first()?;
-    let (what, verify, them) = match units.len() {
-        1 => (format!("{first} was"), format!("verify {first}"), "it"),
-        n => (
-            format!("{n} pieces ({}) were", some_of(units, 5)),
-            "verify --behind".to_string(),
-            "them",
-        ),
-    };
+    use harness_core::memory_checker::{config_rel, Switches, SETTING};
+    let (what, verify, them) = checked_before(units)?;
     let now = Switches::of(&ctx.config).ok()?;
     let now = if now.is_empty() {
         "gives none now".to_string()
@@ -2866,6 +2865,38 @@ fn switches_changed_line(ctx: &TargetContext, units: &[String]) -> Option<String
         config_rel(ctx),
         hint(ctx, &verify),
     ))
+}
+
+/// The same when `full_file_paths` changed since
+/// ([`harness_core::status::FILE_PATHS`]).
+fn paths_changed_line(ctx: &TargetContext, units: &[String]) -> Option<String> {
+    let (what, verify, them) = checked_before(units)?;
+    let full = harness_core::file_names::full_paths(&ctx.config).ok()?;
+    Some(format!(
+        "status: {what} checked when __FILE__ was given to the C another way: {} in {} is {} now; \
+         run `{}` to check {them} again (no model is asked)",
+        harness_core::file_names::SETTING,
+        harness_core::memory_checker::config_rel(ctx),
+        if full { "on" } else { "off" },
+        hint(ctx, &verify),
+    ))
+}
+
+/// `u-a was` or `3 pieces (u-a, …) were`, the check that brings them up to
+/// date, and `it` or `them`.
+fn checked_before(units: &[String]) -> Option<(String, String, &'static str)> {
+    let first = units.first()?;
+    Some(match units.len() {
+        1 => (format!("{first} was"), format!("verify {first}"), "it"),
+        n => (
+            format!(
+                "{n} pieces ({}) were",
+                harness_core::memory_checker::some_of(units, 5)
+            ),
+            "verify --behind".to_string(),
+            "them",
+        ),
+    })
 }
 
 // ---------- M2: observer commands ----------

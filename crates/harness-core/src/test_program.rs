@@ -52,6 +52,10 @@ pub struct Now<'a, 'p> {
     /// the test program prints with the checker on to what it prints
     /// without, under these ([`Now::held_to_the_checker`]).
     pub switches: Switches,
+    /// `__FILE__` is the full path in today's builds
+    /// ([`crate::file_names::SETTING`]): a check counts only when it was so
+    /// in its own.
+    pub full_paths: bool,
     /// The piece's Rust is in use ([`deps::accepted_crate`]). It was held to
     /// the C byte for byte in the plain build, so the check of its test
     /// program does not stop counting for want of that comparison, nor when
@@ -103,6 +107,7 @@ impl<'a, 'p> Now<'a, 'p> {
             dependencies: deps::now_or_none_in(ctx, facts, lookup, unit, deps::Stand::OriginalC),
             under: grants::CheckedUnder::of(facts, unit),
             switches: Switches::of(&ctx.config).map_err(Error::InvalidPlan)?,
+            full_paths: crate::file_names::full_paths(&ctx.config).map_err(Error::InvalidPlan)?,
             rust_in_use: deps::accepted_crate(&Ledger::of(ctx), unit).is_some(),
             project: Some(Project { ctx, facts, lookup }),
             in_headers: facts.written_in_headers(&unit.files, &unit.symbols),
@@ -140,6 +145,11 @@ impl<'a, 'p> Now<'a, 'p> {
         self.switches.compared(&record.inputs.toolchain)
     }
 
+    /// Whether `__FILE__` was in `record`'s builds what it is in today's.
+    fn same_file_names(&self, record: &DriverValidation) -> bool {
+        !crate::file_names::changed(&record.inputs.toolchain, self.full_paths)
+    }
+
     /// Why `record`, green or not, does not describe this; `None` when it
     /// does ([`Now::describes`]). The one place that says so.
     pub fn otherwise(&self, record: &DriverValidation) -> Option<Otherwise> {
@@ -168,6 +178,17 @@ impl<'a, 'p> Now<'a, 'p> {
         } else {
             match self.linked(&record.inputs.dependencies).as_deref() {
                 Some(linked) if linked == record.inputs.dependencies.as_slice() => {
+                    if !self.rust_in_use && !self.same_file_names(record) {
+                        return Some(Otherwise {
+                            why: format!(
+                                "it was checked with __FILE__ given to the C another way than {} \
+                                 gives it now",
+                                crate::file_names::SETTING
+                            ),
+                            asks_for_a_new_one: false,
+                            only_the_checker: false,
+                        });
+                    }
                     if self.rust_in_use || self.held_to_the_checker(record) {
                         return None;
                     }
@@ -231,7 +252,7 @@ impl<'a, 'p> Now<'a, 'p> {
     /// Whether `record` was made on exactly this, green or not
     /// ([`DriverValidation::is_fresh`]).
     pub fn describes(&self, record: &DriverValidation) -> bool {
-        (self.rust_in_use || self.held_to_the_checker(record))
+        (self.rust_in_use || (self.held_to_the_checker(record) && self.same_file_names(record)))
             && record.is_fresh(
                 &self.unit_source,
                 &self.driver,
@@ -807,6 +828,7 @@ mod tests {
             dependencies: Some(vec![dep("u-a", "blake3:1"), dep("u-b", "blake3:2")]),
             under: grants::CheckedUnder::default(),
             switches: Switches::default(),
+            full_paths: false,
             rust_in_use: false,
             project: None,
             in_headers: Vec::new(),
@@ -1394,6 +1416,7 @@ mod tests {
             driver: "blake3:d".into(),
             dependencies: Some(Vec::new()),
             under: grants::CheckedUnder::default(),
+            full_paths: false,
             switches: none.clone(),
             rust_in_use: false,
             project: None,

@@ -175,6 +175,55 @@ fn c_that_prints_its_files_name_prints_the_path_from_the_root() {
     assert_eq!(print("mini-file-one"), print("mini-file-in-another-folder"));
 }
 
+/// C that finds itself by `__FILE__` in a way the harness does not see (here
+/// the name is pasted together) does not compile with the project's folder
+/// taken out of it. The compiler's own words come first, then the one line
+/// that names the way on; with the setting it is judged. Nothing of it is
+/// said of a test program that does not compile.
+#[test]
+fn c_that_needs_its_full_path_is_told_of_the_setting_and_judged_with_it() {
+    let judged = |name: &str, setting: &str, driver: Option<&str>| {
+        let tmp = TempDir::new(name);
+        let (target, unit) = mini_target(tmp.path(), setting, GOOD_LIB);
+        write(
+            &tmp.path().join("src/mini/unit.c"),
+            "#ifndef AGAIN\n#define AGAIN\n#define PASTE(a, b) a##b\n\
+             #include PASTE(__FI, LE__)\n#else\n#include \"unit.h\"\n\
+             int unit_add(int a, int b) { return (int)((unsigned)a + (unsigned)b); }\n#endif\n",
+        );
+        if let Some(driver) = driver {
+            write(&tmp.path().join("migration/units/u-mini/driver.c"), driver);
+        }
+        harness_core::adopt::testing::adopt(tmp.path());
+        match CAbiDifferential.verify(&target, &unit) {
+            Ok(verdict) => (
+                verdict.green,
+                describe(&verdict),
+                verdict.inputs.toolchain.clone(),
+            ),
+            Err(e) => (false, e.to_string(), Vec::new()),
+        }
+    };
+    let way_on = "If the C names itself with __FILE__ in a way the tool did not see, try \
+                  full_file_paths = true under [oracle] in harness.toml";
+    let (green, said, made) = judged("mini-pasted", "", None);
+    assert!(!green, "{said}");
+    let (first, line) = (said.find("file not found"), said.find(way_on));
+    assert!(first.is_some() && first < line, "{said}");
+    assert_eq!(said.matches(way_on).count(), 1, "{said}");
+    let entry = harness_core::file_names::ENTRY.to_string();
+    assert!(!made.contains(&entry), "{made:?}");
+
+    let (green, said, made) = judged("mini-pasted-full", "full_file_paths = true", None);
+    assert!(green, "{said}");
+    assert!(made.contains(&entry), "{made:?}");
+
+    let bad = "#include \"nowhere.h\"\nint main(void) { return 0; }\n";
+    let (green, said, _) = judged("mini-pasted-driver", "", Some(bad));
+    assert!(!green && said.contains("nowhere.h"), "{said}");
+    assert!(!said.contains("full_file_paths"), "{said}");
+}
+
 #[test]
 fn a_faithful_candidate_is_green_and_records_the_sandbox_mode() {
     let tmp = TempDir::new("mini-green");
