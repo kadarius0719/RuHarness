@@ -383,7 +383,11 @@ closure that makes the call (an argument such as `call: &mut dyn FnMut(i32)`), o
 its own.
 - The harness owns Cargo.toml and src/lib.rs (which declares `mod logic;` with unsafe code \
 forbidden, and `mod ffi;`). Never emit them. Edition 2021. No dependencies: only `core` and \
-`std` exist.
+`std` exist. What the C asks of its library or of the system, your Rust asks of them, or of what \
+a section of this request names for it (a module of the harness's, C functions it may declare), \
+and of nothing else. So a clock the C reads is read with std::time where no section names \
+another way: SystemTime counts from 1970, as C's time() does; an Instant counts from no moment \
+you can name, so only the difference of two readings can be what it is in the C.
 - Export exactly the symbols listed under [ABI CONTRACT], with exactly those C signatures. Any \
 extra or missing exported symbol fails the oracle.
 
@@ -11244,6 +11248,7 @@ int add(int a, int b) { return a + b; }\n";
             "The harness owns Cargo.toml and src/lib.rs",
             "Edition 2021",
             "No dependencies",
+            "So a clock the C reads is read with std::time where no section names another way",
             "include_str!",
             "option_env!",
             "global_asm!",
