@@ -1426,8 +1426,8 @@ shadowing forging green — all fixed below).
       the computer's headers or the compiler define (`_POSIX_VERSION`, `EINTR`), one line each,
       `- <name> = <value>`, with every macro in the value put in. Left out: one that changes
       within the piece's code, and one whose text is no value (it names a function, a variable or
-      a struct). At most 60, by name; a value over 100 characters is not shown; the number not
-      shown is said.
+      a struct); the request says that a macro not listed is one whose value could not be told. At
+      most 60, by name; a value over 100 characters is not shown; the number not shown is said.
     - `__FILE__`, where the piece's text uses it, and for a project header that names itself in
       this build (both requests): its value, the path from the project's root, which is what every
       build of the judge's gives it ("Oracle checks added to every `verify`"); a
@@ -1798,20 +1798,21 @@ stripped.
 *Since 2026-12-23:* **the writer's notes** (`harness_core::writer_notes`; both stages, repairs
 too). After the last file's closing fence and before the final line the reply may hold a line
 `RUHARNESS_NOTES` and under it at most 8 notes, one a line, each starting with `- `, at most 300
-characters: what the request did not say and the writer had to guess, and where its answer does
-something other than the C because the request gives no way. The section is optional: a reply
+characters: what the request did not say and the writer had to guess, and, where the request let
+it do something another way, what it did instead. The section is optional: a reply
 without it is read as before, and nothing in it makes a reply accepted or refused.
 - **Reading it.** The section runs from that line (outside any fence) to the final line, or to a
   file that comes after it all the same, or to the end. It is set aside before anything else is
   read: a path, a fence, `<blocked>` or the final line's word inside a note is part of the note
-  (a `<blocked>` there counts when the reply holds no file). A reply that stops inside it has no
+  (a `<blocked>` there counts when the reply holds no file). A file the reply gave before that
+  line is not taken a second time after it: a snippet under its name is a piece of it, quoted. A reply that stops inside it has no
   final line, so it is cut short by the rules above.
 - **Keeping it.** The attempt record gains the additive, optional **`writer_notes`**:
   `[{"turn": 1, "words": "…"}]`, omitted when empty. `turn` counts from 1. Each is one line, every
   control, direction and invisible character `?`, every run of blanks one blank, cut at 300
   characters (`…`); more than 8 of one answer, the example's own words and "none" are left out. A
   repair's notes **join** the earlier ones: the files it hands back may still hold what an earlier
-  answer guessed, and the request tells the writer that the notes before it are kept. The whole
+  answer guessed. No question shows them, so it asks for what holds of the answer given. The whole
   reply stands in the traces.
 - **Using it.** Never an input of an id or a digest, never quoted in a request, never read by a
   check, a count, a verdict or a rule on what is current. The try is found by the digest of the

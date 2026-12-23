@@ -109,6 +109,7 @@ pub(crate) fn outside_words(built: &InBuild) -> String {
         if more > 0 {
             out.push_str(&format!("{more} more are not shown.\n"));
         }
+        out.push_str("A macro not listed here is one whose value could not be told.\n");
     }
     out.push_str(&file_name_words(built, true));
     out

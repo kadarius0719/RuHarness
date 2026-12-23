@@ -608,6 +608,13 @@ fn the_values_from_outside_the_project_are_in_the_question() {
     ] {
         assert!(says.contains(words), "{words}: {says}");
     }
+    // `stderr` is a macro here with no plain value: it is in no line, and the
+    // list does not read as a whole one.
+    assert!(!says.contains("- stderr"), "{says}");
+    assert!(
+        says.contains("A macro not listed here is one whose value could not be told.\n"),
+        "{says}"
+    );
     let root = target.root.to_string_lossy().into_owned();
     assert!(!rust.user.contains(&root), "{says}");
     // Nothing to say when the compiler was not asked.
