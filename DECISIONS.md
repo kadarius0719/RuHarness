@@ -143,6 +143,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-22 — **Permissions a person gives, one answer on whether a test program counts, and a third answer that took four rounds** — `harness allow` for the environment and for signals, what a yes covers and what independent reviews found after our own tests had passed; a test that passed or failed by luck; the four gaps closed and the hashing piece measured at last (24 of 24); the rule "a note is never a pass" and the working rule from it: a change that adds a state many places read gets its rule and a list of its readers in the first brief; the memory-checker fix built and tried on a copy, not on `main`; what waits for the person
 - 2026-12-22, the morning — **The memory-checker fix is on `main`: a check with no verdict is neither green nor red, and a line that promises "no model" keeps it everywhere** — the C is asked before the Rust is blamed; an answer that was paid for is kept and judged later; the search for the piece behind a failure says only what it saw; `harness run` measures test programs again by itself; five readings by a reviewer and the rule from them; 42 of 46 on a copy, 39 on the real run; known limits; clock pieces to be judged on many runs; what is in review and why its programs must not reach the trial yet; the order of what is left
 - 2026-12-22, the afternoon — **What once varied varies for good, and a run that did not end proves nothing the first time** — a list in the piece's folder of every test program found to vary, only added to; a time-out is first a note, then a result; the free measure before a paid question once the files were mended; when what the judge finds of a test program is recorded, and a decision reversed the same day; in a question of trust every doubt answers "made elsewhere" (not on `main` yet); gates `q41` and `q42`; the copies and the real run (still 39 of 46); known limits; what is in review; the order of what is left
+- 2026-12-22, the evening — **zstd is whole in Rust: 46 of 46 pieces, and the same result as the C on 5,784 runs** — the person's three yeses; gates `q43`, `q44` and `q45`, each after an independent review; a set-aside unit whose C is nobody's own any more is no piece of the program, why, and what still holds the last piece back; the count from 39 to 46 and a real fault in the clock piece that a re-check caught; what the finished program does not prove; what the writers met in the questions; the order of what is left
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9028,3 +9029,116 @@ person has answered; the clock pieces. The kickoff has the detail.
 
 **Revisit when** a test program is found that hangs now and then: then it is known whether two in a row is the
 right line.
+
+## 2026-12-22, the evening — zstd is whole in Rust: 46 of 46 pieces, and the same result as the C on 5,784 runs
+
+zstd's command-line program (150 C files in the project, about 45,000 lines in the program) is the first
+large program this tool has moved whole. The Rust program builds with cargo alone. What the runs do not
+prove stands below, and belongs beside the result wherever it is told.
+
+**The person's yes, 18:13.** Three questions had been waiting: may the file handling (`u-fileio`) handle
+signals, may the program's start (`u-zstdcli`) read the environment, and may zstd's own switch,
+`ZSTD_ASAN_DONT_POISON_WORKSPACE`, be set for the builds with the memory checker. They asked first what the
+three meant. They were told in plain words, with a recommendation to say yes, and answered "then let's go
+for it". The switch went into the trial's `harness.toml` at 18:46, for those builds alone. Its cost stays:
+the checker may no longer see what zstd marks for it.
+
+**Three landings.** Each was read by an independent reviewer before its gate, and each gate was clean.
+
+| Gate | On | From, to | Pushed | Tests passed: core, llm, oracle, cli, tui, mcp | `harness-scan` |
+|---|---|---|---|---|---|
+| `q43` | `1d5c4772` | 18:01:39, 18:45:03 | 18:45 | 535, 429, 803, 333, 1004, 102 | 157 |
+| `q44` | `5cb45052` | 20:45:33, 21:29:43 | 21:30 | 546, 476, 809, 350, 1007, 102 | 158 |
+| `q45` | `7b487251` | 22:34:16, 23:15:21 | 23:15 | 551, 476, 810, 355, 1008, 102 | 158 |
+
+- *`q43`, sixteen commits: runs that were cut off.* "The C did not end: could not be judged" is said only
+  when every failed check is a run that was cut off and at least one of them is the C's. Any other fault
+  seen beside it is a red. Three new answers in a row that cannot be judged stop a run. A compiler that runs
+  out of time is a note the first time too.
+- *`q44`, 49 commits: the question work, joined with the above.* The hand-off's request has no limit on the
+  reply and says how to answer. A difference is shown as the first line that differs. The questions have
+  better words for types, `assert`, alignment, allocators and function pointers. A kept answer is judged
+  before anything new is asked. Rust that was seen to vary is remembered (`rust-found-to-vary.jsonl`), and
+  Rust that was only cut off counts against it the second time in a row. What a cut-off run said holds only
+  under the time limit it was seen with. "Made elsewhere" is read from the adoption file's digests, and
+  `harness verify --made-elsewhere` checks those pieces here.
+- *`q45`, fourteen commits: the rule below, and small points.* A longer limit is advised only where it can
+  help. `verify` names a busy machine only when nothing else failed. An answer that was there before does
+  not count towards the three that stop a run. A repair may add what the request's own rules ask for. The
+  question says that Rust may declare C functions only where a section names them, and what stands for a
+  clock. One end-to-end test had been dropped by accident and is back.
+
+**Decided: a unit that is set aside is no piece of the program when none of its files is C of its own any
+more.** Each file has left the project, or is held by a unit that is not set aside. Such a unit is not
+counted, holds nothing back, and `export` passes over it. Where it is named, the reason is said. *Why.* On
+the real run `harness run --list` said that the last piece "moves last, but u-parent-race is still C". That
+was a unit the planner had set aside because its file is no longer among the program's files. No one could
+ever have moved it, so zstd could never have been finished or written out.
+
+*What still holds the last piece back:* a file that is still in the project and that no live unit holds.
+There is one question for this, `harness_core::program::no_piece`, and every reader asks it. The reviewer
+tried every way the planner sets a unit aside, and found none by which C that nobody stands for gets past,
+given a scan that is up to date. Until the plan is made again, a unit whose files have just gone still
+counts as a piece.
+
+**The real run, from 39 to 46.** Every model answer came from an Opus writer (`claude-opus-5-6`) that saw only
+the tool's own question, through the hand-off, with no hint from the session.
+
+| | Pieces | |
+|---|---|---|
+| 18:50 | 42 | Parts 4, 1 and 2 of `zstd_compress`: the three kept answers, accepted with no model asked |
+| then | 41 | The re-check after them found `u-timefn` red |
+| 19:03 | 42 | `u-timefn` repaired by one writer through the tool's own repair question; twelve re-checks, all green |
+| 21:44 | 44 | Parts 3 and 6, each on its first answer, with the new questions |
+| 22:21 | 45 | `u-fileio`: a test program that catches 22 of 24 planted bugs, then 4,974 lines of Rust, both green on the first answer |
+| 23:27 | 46 | `u-zstdcli`, the program's start, 2,840 lines, green on its first answer, moved with `harness run` |
+
+The same `harness run` went straight on to the check on real inputs: 723 files in 8 ways, 5,784 runs. The
+Rust program and the C program agree on every one; 1,360 end with an error on both sides. The status then
+says 46 of 46, all verified, green and current. At 23:30 `harness export` wrote the program as a cargo
+workspace of its own: 182 Rust files, 70,651 lines, no C file, and a README that says what was checked and
+names 13 pieces with something worth knowing.
+
+**The clock piece was a real fault.** `u-timefn` counts from its own first call, so its first reading could
+be 0, which the C's never is. It had been accepted, and had passed re-checks since; on copies one check in
+nine had shown it. Here the red came on the real run, and the tool's own repair mended it. It is one more
+reason for the decision that is not built yet: judge a clock piece on twenty runs, as pieces with threads
+are.
+
+**What is NOT proved.** Say it wherever the result is said.
+- No test sends a signal. Ctrl-C in the middle of work was never compared.
+- No run set a variable the program reads (`ZSTD_CLEVEL`, `ZSTD_NBTHREADS`): a Rust that ignored them would
+  pass.
+- Fourteen pieces give C's memory back themselves, and the compiler cannot check that.
+- The writer of the last piece could not call the C's "is this a terminal" helper, because the question
+  gives no way to C's three standard streams. It wrote the lines of one tracing option from memory.
+- Speed was not measured on the finished program, and zstd's own tests were not run on it.
+- The Rust reads like the C it came from, and no person has reviewed it.
+- It is one program, on one computer (macOS).
+
+**What the writers met in the questions,** not mended yet:
+- The request still carries `max_tokens` beside the words that say how to answer.
+- Nothing gives C's `stdin`, `stdout` and `stderr`; `mmap` is not listed; `__FILE__` and `_POSIX_VERSION`
+  are not given.
+- It is not said which `assert` counts after `<assert.h>`, nor how `eprint!` stands to C's error stream.
+- A plain `malloc` goes through a helper that zeroes the memory. "Logic may not release C memory" fits badly
+  where the C frees inside the very call that creates.
+- zstd leaves out its crash handlers when it is built with the memory checker, so the record of signals
+  differs between the two builds.
+
+**Known limits of the new rule,** six, all in the reviewer's list and next to be mended:
+- `migrate` and `verify` on the last piece, and `export`, do not refuse an out-of-date scan as `run` does.
+- `promote` and `override` take a unit that is no piece.
+- `allow` and the permission lines of `plan` still name such units.
+- The way back that is offered is wrong for a file that is still on disk but left out of the program's
+  files.
+- The refusal for a unit whose C other pieces hold names no way back.
+- A file that stays in the program with no public function left holds the last piece back for good, and no
+  line says why or what to do.
+
+**Next, in this order:** those six, with gate `q46`; what the writers met; two slips in the exported README
+(one piece is listed twice under Worth knowing, and one sentence stands between two list items); then what
+was open before, the clock pieces first. The kickoff has the detail.
+
+**Revisit when** a second large program is moved: then it is known how much of this was zstd's own. And when
+a set-aside unit is ever found to hold C that no piece stands for: then the rule was too mild.
