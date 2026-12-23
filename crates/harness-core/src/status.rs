@@ -224,6 +224,12 @@ pub struct UnitReport {
     /// `contradiction`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub made_elsewhere: bool,
+    /// The linked folder its verdict is behind
+    /// ([`crate::adopt::linked_folder`]), from the project's folder: then no
+    /// check of it here reads as made here ([`UnitReport::linked_words`]).
+    /// Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_folder: Option<String>,
     /// Its newest check ended with no verdict ([`crate::not_judged`]): when,
     /// why, and which pieces have a part in it. Then [`NOT_JUDGED`] is in
     /// `stale`. Absent otherwise.
@@ -716,6 +722,13 @@ impl UnitReport {
         (!said.is_empty()).then(|| said.join("; "))
     }
 
+    /// That no check of it here can read as made here, and the way out
+    /// ([`crate::adopt::linked_words`]), when a linked folder is why.
+    pub fn linked_words(&self) -> Option<String> {
+        let folder = self.linked_folder.as_ref()?;
+        Some(crate::adopt::linked_words(folder, &self.id))
+    }
+
     /// Its last verdict is green, and all that is out of date about it is
     /// that a later check ended with none.
     pub fn only_not_judged(&self) -> bool {
@@ -1172,6 +1185,7 @@ fn compute(
 
     let mut coverage = None;
     let mut made_elsewhere = false;
+    let mut linked_folder = None;
     let mut changed_callees = Vec::new();
     let verdict_path = ledger.verdict_latest_path(&unit.id);
     let not_judged = crate::not_judged::Recheck::of(ledger, &unit.id);
@@ -1180,6 +1194,15 @@ fn compute(
         Ok(v) => {
             coverage = features.map(|now| now.coverage(&unit.id, &v.inputs));
             made_elsewhere = crate::adopt::made_before_adoption(&ctx.root, &verdict_path);
+            linked_folder = made_elsewhere
+                .then(|| crate::adopt::linked_folder(&ctx.root, &verdict_path))
+                .flatten()
+                .map(|f| {
+                    f.strip_prefix(&ctx.root)
+                        .unwrap_or(&f)
+                        .display()
+                        .to_string()
+                });
             let mut stale: Vec<String> = Vec::new();
             if v.inputs.unit_source != source_now {
                 stale.push("source".into());
@@ -1397,6 +1420,7 @@ fn compute(
         },
         features: coverage,
         made_elsewhere,
+        linked_folder,
         not_judged,
         changed_callees,
         part_out_of_date: crate::cut::part_out_of_date(ctx, facts, lookup, unit),
@@ -1994,6 +2018,7 @@ mod tests {
             attempts: Vec::new(),
             features: None,
             made_elsewhere: false,
+            linked_folder: None,
             not_judged: None,
             changed_callees: Vec::new(),
             part_out_of_date: None,

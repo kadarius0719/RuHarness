@@ -354,3 +354,53 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     );
     assert!(!third.exists());
 }
+
+/// An export of a project that came from another computer: every check in it
+/// was made there. Nothing is refused for that, and it is said, on the screen
+/// and in the README, with the command that checks the pieces here.
+#[test]
+fn an_export_says_that_its_pieces_were_checked_elsewhere() {
+    let tmp = TempDir::new("cli-export-elsewhere");
+    let first = tmp.path().join("two-project");
+    std::fs::create_dir_all(&first).unwrap();
+    accepted(&first);
+    let root = tmp.path().join("copied");
+    let made = Command::new("cp").arg("-R").args([&first, &root]).status();
+    assert!(made.expect("cp").success());
+    harness_core::adopt::adopt(&root).unwrap();
+    let out = tmp.path().join("out");
+    let args = [
+        "export",
+        "--target",
+        root.to_str().unwrap(),
+        "--to",
+        out.to_str().unwrap(),
+        "--name",
+        "two",
+        "--allow-unsandboxed",
+    ];
+    let (code, stdout, stderr) = harness(&args);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let line = "export: 3 pieces in Rust were last checked on another computer, before you \
+                adopted this folder: `harness verify --made-elsewhere";
+    assert!(stdout.contains(line), "{stdout}");
+    let readme = || std::fs::read_to_string(out.join("README.md")).unwrap();
+    let count = "| 2 of 2 pieces; 2 of them on another computer (`harness verify \
+                 --made-elsewhere`, in the project's folder, checks them where it is run) |";
+    assert!(readme().contains(count), "{}", readme());
+
+    // Checked here, one after another: said of what is left, then of none.
+    let ledger = Ledger::new(root.canonicalize().unwrap());
+    for unit in ["u-callee", "u-caller", "u-main"] {
+        let verdict = harness_core::Verdict::load(&ledger.verdict_latest_path(unit)).unwrap();
+        harness_core::not_judged::store_verdict(&ledger, unit, &verdict).unwrap();
+        let (code, stdout, stderr) = harness(&args);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        assert_eq!(
+            stdout.contains("another computer"),
+            unit != "u-main",
+            "{stdout}"
+        );
+    }
+    assert!(readme().contains("| 2 of 2 pieces |"), "{}", readme());
+}

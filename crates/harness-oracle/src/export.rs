@@ -122,6 +122,11 @@ pub struct Exported {
     /// [`harness_core::status::UnitReport::test_program_attention`]): said, and
     /// noted in the README, never a refusal.
     pub attention: Vec<(String, String)>,
+    /// The pieces in it that were last checked on another computer
+    /// ([`harness_core::status::UnitReport::made_elsewhere`]), each with what
+    /// to say when no check of it here can change that: said, and counted in
+    /// the README, never a refusal.
+    pub made_elsewhere: Vec<(String, Option<String>)>,
 }
 
 /// Export the program of `target` as `request` asks; see the module. Every
@@ -203,6 +208,7 @@ fn export_inner(
         stuck,
         not_judged,
         test_programs,
+        made_elsewhere,
     } = standing(target, &facts, &plan)?;
     // One of these is behind too, and a re-check of it was made: what it
     // needs is said, not "re-check it" alone.
@@ -290,6 +296,7 @@ fn export_inner(
         licences: &licences,
         test_programs: &test_programs,
         not_judged: &not_judged,
+        made_elsewhere: &made_elsewhere,
     })? {
         Ok(assembled) => assembled,
         Err(words) => return Ok(ExportOutcome::Refused(words)),
@@ -458,6 +465,7 @@ fn export_inner(
         attention: (not_judged.into_iter().map(|n| (n.unit, n.words)))
             .chain(test_programs.into_iter().map(|t| (t.unit, t.words)))
             .collect(),
+        made_elsewhere,
     })))
 }
 
@@ -474,6 +482,8 @@ struct Standing {
     /// Those whose test program's own check does not count, or could not say
     /// how strong it is.
     test_programs: Vec<TestProgram>,
+    /// [`Exported::made_elsewhere`].
+    made_elsewhere: Vec<(String, Option<String>)>,
 }
 
 /// A piece whose newest check ended with no verdict.
@@ -515,6 +525,7 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
         stuck: Vec::new(),
         not_judged: Vec::new(),
         test_programs: Vec::new(),
+        made_elsewhere: Vec::new(),
     };
     // One look-up of the plan for every piece (each digest hashed once).
     let lookup = harness_core::deps::Lookup::new(plan);
@@ -534,6 +545,9 @@ fn standing(target: &TargetContext, facts: &Facts, plan: &Plan) -> Result<Standi
             let words = format!("{}: {}", n.words(), n.to_do(target.tool.as_deref()));
             (n.when.clone(), words)
         });
+        if report.made_elsewhere {
+            (out.made_elsewhere).push((unit.id.clone(), report.linked_words()));
+        }
         let features = harness_core::status::needs_features_recheck(&ledger, unit, &report);
         let behind = (features || !report.only_not_judged())
             && (report.contradiction
@@ -708,6 +722,8 @@ struct Assembly<'a> {
     test_programs: &'a [TestProgram],
     /// Those whose newest check ended with no verdict.
     not_judged: &'a [NotJudged],
+    /// Those last checked on another computer.
+    made_elsewhere: &'a [(String, Option<String>)],
 }
 
 /// The export's files and what the marker records of its crates.
@@ -945,6 +961,10 @@ fn assemble(a: &Assembly<'_>) -> Result<Result<Assembled, String>, Error> {
             folder: a.name.to_string(),
             files: a.main.files.clone(),
         },
+        checked_elsewhere: (a.made_elsewhere.iter())
+            .filter(|(unit, _)| a.pieces.iter().any(|p| p.unit == *unit))
+            .count(),
+        tool: a.target.tool.clone(),
         pieces: readme_pieces,
         scenarios,
         real_inputs,

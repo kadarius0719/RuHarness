@@ -342,6 +342,16 @@ mod tests {
             .success());
         harness_core::adopt::testing::adopt(&dir);
         assert!(read(&dir).is_ok(), "the copy reads");
+        // A linked folder of the records: no piece of it is shown, or offered
+        // a re-check that could not count; the way out is said.
+        let units = dir.join("migration/units");
+        std::fs::rename(&units, dir.join("kept")).unwrap();
+        std::os::unix::fs::symlink("../kept", &units).unwrap();
+        let err = read(&dir).unwrap_err();
+        assert!(err.contains("units is a link; not read"), "{err}");
+        assert!(err.ends_with("put the folder itself there"), "{err}");
+        std::fs::remove_file(&units).unwrap();
+        std::fs::rename(dir.join("kept"), &units).unwrap();
         // A facts file past the cap (sparse): the loader alone would read
         // 64 MiB of zeros and report a parse error.
         std::fs::File::create(dir.join("migration/facts.jsonl"))

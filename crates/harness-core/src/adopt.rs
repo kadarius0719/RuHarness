@@ -1287,6 +1287,17 @@ pub fn linked_folder(root: &Path, path: &Path) -> Option<PathBuf> {
     })
 }
 
+/// What is said of `unit`, whose verdict is behind the link `folder`
+/// ([`linked_folder`], as the person finds it from the project's folder): no
+/// check of it here can read as made here, and the way out.
+pub fn linked_words(folder: &str, unit: &str) -> String {
+    format!(
+        "{} is a link, so every check of {unit} reads as made elsewhere: put the folder itself \
+         there",
+        crate::text::safe_line(folder)
+    )
+}
+
 /// The entry of the root that covers `root` (the project itself, or a
 /// benchmark suite above it), listed with the token it holds.
 fn covering<'a>(file: &'a AdoptedFile, root: &Path) -> Option<&'a Entry> {

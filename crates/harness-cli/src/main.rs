@@ -2141,7 +2141,11 @@ const NOTHING_MADE_ELSEWHERE: &str =
 /// failing piece's own exit (1 for a verify that could not run).
 fn cmd_verify_made_elsewhere(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> {
     require_sandbox(allow_unsandboxed, "harness verify")?;
-    let (ctx, picked) = pieces_where(&target, |_, _, r| r.made_elsewhere)?;
+    let linked = std::cell::RefCell::new(Vec::new());
+    let (ctx, picked) = pieces_where(&target, |_, _, r| {
+        linked.borrow_mut().extend(r.linked_words());
+        r.made_elsewhere
+    })?;
     let n = picked.len();
     if n == 0 {
         out(NOTHING_MADE_ELSEWHERE.to_string());
@@ -2177,9 +2181,8 @@ fn cmd_verify_made_elsewhere(target: TargetArg, allow_unsandboxed: bool) -> Resu
     if n > not_judged.len() {
         out(made_elsewhere_summary(&ctx, n - not_judged.len(), &failed));
     }
-    let ledger = Ledger::of(&ctx);
-    for line in (picked.iter()).filter_map(|unit| linked_folder_line(&ctx, &ledger, unit)) {
-        out(format!("verify: {line}"));
+    for words in linked.into_inner() {
+        out(format!("verify: {words}"));
     }
     behind::say_not_judged(&ctx, &not_judged);
     Ok(exit)
@@ -2654,11 +2657,10 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         for line in &r.permissions {
             out(format!("status:   {line}"));
         }
-        if r.made_elsewhere {
-            match linked_folder_line(&ctx, &ledger, &r.id) {
-                Some(line) => linked.push(format!("status: {line}")),
-                None => elsewhere.push(r.id.clone()),
-            }
+        match r.linked_words() {
+            Some(words) => linked.push(format!("status: {words}")),
+            None if r.made_elsewhere => elsewhere.push(r.id.clone()),
+            None => {}
         }
         if r.no_test_possible {
             no_test.push(r.id.clone());
@@ -2707,19 +2709,6 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
         out(format!("status: {line}"));
     }
     Ok(0)
-}
-
-/// Of a piece whose verdict is behind a linked folder, that no check of it
-/// here will read as made here, and the way out.
-fn linked_folder_line(ctx: &TargetContext, ledger: &Ledger, unit: &str) -> Option<String> {
-    let verdict = ledger.verdict_latest_path(unit);
-    let folder = harness_core::adopt::linked_folder(&ctx.root, &verdict)?;
-    let folder = folder.strip_prefix(&ctx.root).unwrap_or(&folder);
-    Some(format!(
-        "{} is a link, so every check of {unit} reads as made elsewhere: put the folder itself \
-         there",
-        harness_core::text::safe_line(&folder.display().to_string())
-    ))
 }
 
 /// The line under the units when some verdicts were made elsewhere (written

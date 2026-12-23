@@ -636,6 +636,9 @@ fn now_of(
         .map(|(said, to_do)| format!("{said}; {to_do}"));
     let records = attempts::load_unit_attempts(ledger, id)?;
     if let Some(digest) = attempts::unit_crate_digest(ledger, unit)? {
+    if let Some(words) = r.linked_words() {
+        return Ok(Now::NeedsAttention(words));
+    }
         let recorded = records
             .iter()
             .any(|a| !a.candidate_digest.is_empty() && a.candidate_digest == digest);

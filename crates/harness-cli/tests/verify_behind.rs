@@ -614,6 +614,22 @@ fn made_elsewhere_checks_every_piece_a_copy_brought_and_goes_on_past_a_red_one()
         r.stdout,
         r.stderr
     );
+    // So do the others that would name that command.
+    let to = c.with_file_name(format!("verify-elsewhere-built-{}", std::process::id()));
+    let _cleanup = common::Scratch::new(&to);
+    let to = to.to_str().unwrap();
+    let r = harness(&["build", "--target", target, "--to", to]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        r.stdout.contains(&format!("build: {why}")) && !r.stdout.contains("--made-elsewhere"),
+        "{}",
+        r.stdout
+    );
+    let asks = ["--provider", "external", "--model", "m", "--target", target];
+    let r = harness(&[&["run"][..], &asks].concat());
+    let said = format!("{}{}", r.stdout, r.stderr);
+    assert!(said.contains(why.trim_end()), "{said}");
+    assert!(!said.contains("harness verify u-util"), "{said}");
 }
 
 /// With NO features file: a piece in Rust whose check is out of date only

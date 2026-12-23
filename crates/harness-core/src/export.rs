@@ -409,6 +409,12 @@ pub struct ReadmeFacts {
     pub start: ReadmePiece,
     /// Every other piece, in the plan's order.
     pub pieces: Vec<ReadmePiece>,
+    /// How many of them were last checked on another computer, before the
+    /// person adopted the project ([`crate::adopt::made_before_adoption`]).
+    pub checked_elsewhere: usize,
+    /// The mapped tool the project was opened as, for the command that
+    /// checks those: it names no folder of this machine.
+    pub tool: Option<String>,
     /// How many of the person's scenarios the program was compared on.
     pub scenarios: usize,
     /// The real-inputs check when its report is up to date
@@ -483,10 +489,19 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         )
     };
     let n = facts.pieces.len();
+    let elsewhere = match facts.checked_elsewhere {
+        0 => String::new(),
+        some => format!(
+            "; {some} of them on another computer (`harness verify --made-elsewhere{}`, in the project's folder, checks {} where \
+             it is run)",
+            (facts.tool.as_ref()).map_or_else(String::new, |t| format!(" --tool {}", code_span(t))),
+            if some == 1 { "it" } else { "them" }
+        ),
+    };
     text.push_str(&row(
         true,
         "Each piece against its C, with its own test program",
-        &format!("{n} of {}", count(n, "piece", "pieces")),
+        &format!("{n} of {}{elsewhere}", count(n, "piece", "pieces")),
     ));
     let samples = if facts.scenarios == 0 {
         "same output on 3 samples".to_string()
@@ -1046,6 +1061,8 @@ mod tests {
                     files: vec!["src/two/callee.c".into()],
                 },
             ],
+            checked_elsewhere: 0,
+            tool: None,
             scenarios: 2,
             real_inputs: Some(ReadmeRealInputs {
                 agree: true,
@@ -1111,6 +1128,11 @@ This is a translation of the original program, and its licence terms apply. The 
     #[test]
     fn the_readme_is_the_golden() {
         assert_eq!(readme_text(&facts()), README_GOLDEN);
+        let mut f = facts();
+        f.checked_elsewhere = 1;
+        let said = "2 of 2 pieces; 1 of them on another computer (`harness verify \
+                    --made-elsewhere`, in the project's folder, checks it where it is run) |";
+        assert!(readme_text(&f).contains(said), "{}", readme_text(&f));
     }
 
     /// A piece with the memory grant: its long form does not say that no

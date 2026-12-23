@@ -29,7 +29,17 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
     // Read as `verify --made-elsewhere` and `verify --behind` read them,
     // among the pieces in Rust in this build.
     let in_rust = |id: &str| built.in_rust.iter().any(|u| u == id);
-    let (_, elsewhere) = crate::pieces_where(&target, |_, _, r| r.made_elsewhere)?;
+    let linked = std::cell::RefCell::new(Vec::new());
+    let (_, elsewhere) = crate::pieces_where(&target, |_, unit, r| {
+        linked.borrow_mut().extend(
+            r.linked_words()
+                .filter(|_| in_rust(&unit.id))
+                .map(|words| (unit.id.clone(), words)),
+        );
+        r.made_elsewhere
+    })?;
+    // No check of these here can count: they say so, not to check them.
+    let linked = linked.into_inner();
     let (_, behind) = crate::pieces_where(&target, harness_core::status::needs_recheck)?;
     // Whose newest check ended with no verdict, or whose test program's own
     // check does not count or could not say how strong it is: said, never a
@@ -94,8 +104,12 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
             out(format!("    {:>2}. {file}  ({unit})", i + 1));
         }
     }
-    for line in bt::recheck_lines(elsewhere.len(), to_check, ctx.tool.as_deref()) {
+    let here = elsewhere.len().saturating_sub(linked.len());
+    for line in bt::recheck_lines(here, to_check, ctx.tool.as_deref()) {
         out(format!("build: {line}"));
+    }
+    for (_, words) in &linked {
+        out(format!("build: {words}"));
     }
     if let Some(line) = waiting.waits_line() {
         out(format!("build: {line}"));

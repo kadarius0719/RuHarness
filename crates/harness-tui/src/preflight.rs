@@ -304,7 +304,8 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
 fn real_dir(path: &Path) -> Result<bool, String> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(format!(
-            "{} is a symlink; not read (the records are never linked)",
+            "{} is a link; not read, since what is checked behind one never counts as checked \
+             here: put the folder itself there",
             path.display()
         )),
         Ok(meta) => Ok(meta.is_dir()),

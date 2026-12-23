@@ -197,6 +197,9 @@ fn report(r: &UnitReport) -> Value {
     // elsewhere until `verify` runs it here (absent otherwise).
     if let (true, Some(obj)) = (r.made_elsewhere, out.as_object_mut()) {
         obj.insert("made_elsewhere".into(), json!(true));
+        if let Some(words) = r.linked_words() {
+            obj.insert("linked_folder".into(), json!(words));
+        }
     }
     out
 }
@@ -1143,6 +1146,7 @@ mod tests {
             attempts: vec![],
             features: None,
             made_elsewhere: false,
+            linked_folder: None,
             changed_callees: vec![],
             not_judged: None,
             part_out_of_date: None,

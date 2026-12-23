@@ -114,6 +114,12 @@ pub(crate) fn cmd_export(
             for (unit, words) in &done.attention {
                 out(format!("export: {unit}: {words}"));
             }
+            let linked = done.made_elsewhere.iter().filter_map(|(_, w)| w.as_ref());
+            let here = done.made_elsewhere.len() - linked.clone().count();
+            let lines = harness_core::build_to::recheck_lines(here, 0, ctx.tool.as_deref());
+            for line in lines.iter().chain(linked) {
+                out(format!("export: {line}"));
+            }
             if done.worth_knowing > 0 {
                 out(format!(
                     "export: {} worth knowing (what the checks cannot see); the README \

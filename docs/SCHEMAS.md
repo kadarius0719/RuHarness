@@ -4229,8 +4229,11 @@ adoption file cannot be read. A link is replaced by the file when `verify` store
 place, and is made here then. A verdict under a linked piece folder (or a linked `units/`, `tools/`
 or `migration/`) stays made elsewhere whoever stored it, for that folder is not only this project's:
 put the folder itself in the place of the link, and check the piece again. `state status` and
-`verify --made-elsewhere` say so in one line that names the folder, and `state status` does not count such a piece
-among those `verify --made-elsewhere` would settle. Only an adoption an
+`verify --made-elsewhere` say so in one line that names the folder, and so do `run`, `build` and
+`export`; none of them counts such a piece among those `verify --made-elsewhere` would settle. (The
+`unit` event has the folder in `linked_folder`, harness-mcp's status the sentence.) The cockpit reads
+no records behind a link: it does not open such a project, and says to put the folder itself
+there. Only an adoption an
 earlier harness recorded without a list goes by the files' times, until the next change of the
 adoption file (any verdict stored here makes one) lists what they say then: made here is what was
 written after `adopted_ms`; a time still to come, one that cannot be read, and an adoption that
@@ -5994,7 +5997,10 @@ them …`); a piece whose test program's own check does not count stops nothing:
 of date: <why>; <what to do>`, and the README says under Worth knowing that how well its test
 program catches mistakes is not known today; so does one whose newest check ended with no verdict
 ("The answer is kept", below "The builds with the memory checker"), while its last verdict is of
-the program as it stands; the last line:
+the program as it stands. Pieces last checked on another computer, before the project was adopted
+here, stop nothing either: `export: N pieces in Rust were last checked on another computer, before
+you adopted this folder: `harness verify --made-elsewhere` checks them here`, and the README says how
+many beside its count of pieces, with the same command. The last line:
 `export: wrote <dir>: <name> as a Rust program, N pieces and its start. Build it there with:
 cargo build --release`. Events (`--json`): `export-check` per sample (`name`, `passed`,
 `detail`), then `export` (`dir`, `name`, `pieces`, `files`, `replaced`, `attention [{unit,
