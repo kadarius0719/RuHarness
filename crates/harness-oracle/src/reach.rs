@@ -1222,7 +1222,22 @@ mod tests {
             },
             ..record.clone()
         });
-        assert_eq!(changed(&facts, &snapshot), "the program's C changed");
+        assert_eq!(
+            changed(&facts, &snapshot),
+            "the program's C, or how it is built, changed"
+        );
+        // The same program under another name may run other functions.
+        store(&Record {
+            made_from: MadeFrom {
+                name: "q".into(),
+                ..record.made_from.clone()
+            },
+            ..record.clone()
+        });
+        assert_eq!(
+            changed(&facts, &snapshot),
+            "the name the program runs under changed"
+        );
 
         // One of a copy that did not build, and one that cannot be read.
         // The first is told as that, whatever changed since: it held no run.

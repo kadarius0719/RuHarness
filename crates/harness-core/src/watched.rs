@@ -111,6 +111,9 @@ pub struct MadeFrom {
     pub facts: String,
     /// The C program's ([`features::program_digest_now`]).
     pub program: String,
+    /// The name the program runs under ([`features::program_name`]), which it
+    /// can see.
+    pub name: String,
     /// OS and architecture ([`features::platform`]).
     pub platform: String,
     /// What put the notes in ([`features::MAP_PROBE`]).
@@ -136,9 +139,12 @@ impl MadeFrom {
         // [`Record::adds_up`].)
         let was_behind = self.program == features::STALE_PROGRAM;
         if self.program != now.program && !(was_behind && self.facts != now.facts) {
-            why.push("the program's C changed");
+            why.push("the program's C, or how it is built, changed");
         } else if self.facts != now.facts {
             why.push("the scan of the C changed");
+        }
+        if self.name != now.name {
+            why.push("the name the program runs under changed");
         }
         if self.platform != now.platform {
             why.push("the computer is of another kind");
@@ -381,6 +387,7 @@ mod tests {
         MadeFrom {
             facts: "f".into(),
             program: "p".into(),
+            name: "gzip".into(),
             platform: "macos-aarch64".into(),
             probe: features::MAP_PROBE.into(),
             forms: shapes(&["-c".to_string()], &[]).0,
@@ -415,7 +422,12 @@ mod tests {
             then.changed(&now, true).join(", ")
         };
         assert_eq!(with(|m| m.facts = "x".into()), "the scan of the C changed");
-        assert_eq!(with(|m| m.program = "x".into()), "the program's C changed");
+        assert_eq!(with(|m| m.program = "x".into()), "the program's C, or how it is built, changed");
+        // A program may do another thing under another name.
+        assert_eq!(
+            with(|m| m.name = "gunzip".into()),
+            "the name the program runs under changed"
+        );
         assert_eq!(
             with(|m| m.platform = "x".into()),
             "the computer is of another kind"
@@ -441,7 +453,7 @@ mod tests {
                 m.program = "x".into();
                 m.files = "x".into();
             }),
-            "the program's C changed, the files it runs on changed"
+            "the program's C, or how it is built, changed, the files it runs on changed"
         );
         // Scenarios that cannot be read take away the forms they gave; where
         // they gave none, the runs are the same.
@@ -462,7 +474,7 @@ mod tests {
         // changed since it was behind before.
         let mut stale = made_from();
         stale.program = features::STALE_PROGRAM.into();
-        assert_eq!(then.changed(&stale, true), ["the program's C changed"]);
+        assert_eq!(then.changed(&stale, true), ["the program's C, or how it is built, changed"]);
         assert_eq!(stale.changed(&stale, true), [""; 0]);
         let mut scanned = made_from();
         scanned.facts = "x".into();

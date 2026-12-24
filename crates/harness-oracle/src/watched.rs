@@ -51,6 +51,7 @@ pub(crate) fn made_from(
     Ok(MadeFrom {
         facts: features::facts_digest(facts)?,
         program: features::program_digest_now(target, facts),
+        name: features::program_name(&target.config),
         platform: features::platform(),
         probe: features::MAP_PROBE.to_string(),
         forms: watched::plain_forms(forms),
@@ -90,6 +91,7 @@ pub fn watch(
             let from = MadeFrom {
                 facts: String::new(),
                 program: features::STALE_PROGRAM.to_string(),
+                name: features::program_name(&target.config),
                 platform: features::platform(),
                 probe: features::MAP_PROBE.to_string(),
                 forms: watched::plain_forms(&report.shapes),

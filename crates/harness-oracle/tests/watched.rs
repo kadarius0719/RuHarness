@@ -225,7 +225,7 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     assert_eq!(
         watched_lines(&target).expect("lines"),
         ["the record of which of the C's functions these runs run no longer holds: the program's \
-        C changed"]
+        C, or how it is built, changed"]
     );
 
     // The check takes every file there is, fewer than are watched at most:

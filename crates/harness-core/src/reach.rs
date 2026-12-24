@@ -3070,7 +3070,7 @@ mod tests {
         };
         let old = OldWatched {
             when: "2026-12-22".into(),
-            changed: "the program's C changed and the files it runs on changed".into(),
+            changed: "the program's C, or how it is built, changed and the files it runs on changed".into(),
             watched: 1,
             functions: 12,
         };
@@ -3093,8 +3093,8 @@ mod tests {
             (
                 Watched::Older(Box::new(old)),
                 "Runs on real inputs were last watched on 2026-12-22 UTC, to see which of the \
-                 C's functions they run, and since then the program's C changed and the files it \
-                 runs on changed: \
+                 C's functions they run, and since then the program's C, or how it is built, \
+                 changed and the files it runs on changed: \
                  that record no longer holds, and nothing of it is counted here. It held 1 \
                  watched run, which was seen to run 12 functions; `harness inputs check`, in the \
                  project's folder, \
@@ -3226,13 +3226,13 @@ mod tests {
             lines(
                 &functions,
                 Watched::Older(Box::new(OldWatched {
-                    changed: "the program's C changed".into(),
+                    changed: "the forms of the command changed".into(),
                     ..OldWatched::default()
                 }))
             ),
             [
                 "the record of which of the C's functions these runs run no longer holds: the \
-              program's C changed"
+              forms of the command changed"
             ]
         );
     }
