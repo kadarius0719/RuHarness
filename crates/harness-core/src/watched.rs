@@ -83,14 +83,12 @@ impl NotCounted {
         }
     }
 
-    /// In words, for after a colon.
-    pub fn words(self) -> String {
+    /// In words, of runs that were each given `secs` seconds.
+    pub fn words(self, secs: u64) -> String {
         let words = match self {
-            NotCounted::Skipped(skip) => return skip.words(),
+            NotCounted::Skipped(skip) => return skip.words_of_runs_given(secs),
             NotCounted::CopyTimedOut => {
-                return format!(
-                    "the copy that notes what runs did not finish in {RUN_TIMEOUT_SECS} s"
-                )
+                return format!("the copy that notes what runs did not finish in {secs} s")
             }
             NotCounted::CopyCrashed => "the copy that notes what runs crashed",
             NotCounted::CopyOverflow => {
@@ -225,6 +223,8 @@ pub struct Record {
     pub made_from: MadeFrom,
     /// What the watched runs were chosen from.
     pub of: Of,
+    /// The seconds a run was given.
+    pub run_timeout_secs: u64,
     /// How many files were run, in every form.
     pub files: u64,
     /// Why nothing could be watched (the copy did not build, say); every
@@ -253,6 +253,7 @@ impl Record {
             ran_at: crate::ledger::now_utc(),
             made_from,
             of,
+            run_timeout_secs: RUN_TIMEOUT_SECS,
             files,
             could_not: None,
             watched: 0,
@@ -583,6 +584,15 @@ mod tests {
         let names: std::collections::BTreeSet<&str> =
             NotCounted::ALL.iter().map(|n| n.token()).collect();
         assert_eq!(names.len(), NotCounted::ALL.len());
-        assert!(NotCounted::ALL.iter().all(|n| !n.words().is_empty()));
+        assert!(NotCounted::ALL.iter().all(|n| !n.words(10).is_empty()));
+        // The time is the one the runs were given.
+        assert_eq!(
+            NotCounted::Skipped(Skip::CTimedOut).words(3),
+            "the C program did not finish in 3 s"
+        );
+        assert_eq!(
+            NotCounted::CopyTimedOut.words(3),
+            "the copy that notes what runs did not finish in 3 s"
+        );
     }
 }

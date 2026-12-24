@@ -461,8 +461,13 @@ impl Skip {
 
     /// The reason in words.
     pub fn words(self) -> String {
+        self.words_of_runs_given(RUN_TIMEOUT_SECS)
+    }
+
+    /// The reason in words, of runs that were each given `secs` seconds.
+    pub fn words_of_runs_given(self, secs: u64) -> String {
         match self {
-            Skip::CTimedOut => format!("the C program did not finish in {RUN_TIMEOUT_SECS} s"),
+            Skip::CTimedOut => format!("the C program did not finish in {secs} s"),
             Skip::CCrashed => "the C program crashed".into(),
             Skip::COverflow => "the C program printed or left more than the cap".into(),
             Skip::CExecFailed => "the C program could not be started".into(),

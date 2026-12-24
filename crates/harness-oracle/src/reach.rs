@@ -438,7 +438,7 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         }
     }
     let not_counted = (watched::NotCounted::ALL.iter())
-        .filter_map(|why| Some((why.words(), *record.not_counted.get(why.token())?)))
+        .filter_map(|why| Some((why.words(record.run_timeout_secs), *record.not_counted.get(why.token())?)))
         .collect();
     Watched::Current(Box::new(WatchedRuns {
         when: record.day().to_string(),
@@ -1065,6 +1065,8 @@ mod tests {
         let forms = crate::watched::forms_now(&[], &snapshot);
         let record = Record {
             ran_at: "2026-12-23T10:00:00Z".into(),
+            // Not what a run is given today.
+            run_timeout_secs: 7,
             watched: 3,
             not_counted: [("c-timed-out".to_string(), 1)].into(),
             functions: vec![pair("src/add.c", "add"), pair("src/main.c", "main")],
@@ -1104,7 +1106,7 @@ mod tests {
             of: Of { runs: 9, files: 9 },
             files: 4,
             watched: 3,
-            not_counted: vec![("the C program did not finish in 10 s".into(), 1)],
+            not_counted: vec![("the C program did not finish in 7 s".into(), 1)],
             ran: 2,
             unwatched: 0,
             unknown: 0,
