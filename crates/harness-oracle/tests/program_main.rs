@@ -570,8 +570,8 @@ fn said(target: &TargetContext) -> (harness_core::inputs_check::Report, Vec<Stri
 /// `u-callee`'s crate builds as a part of the program and not as a library
 /// of its own ([`two::break_own_library`]). In the program cargo builds it is
 /// Rust, and nothing the check says or writes says C of it. Where that
-/// program is not the one compared (cargo could not build it, or the start is
-/// still C), what was said before is said.
+/// program is not there to compare (cargo could not build it), only that its
+/// Rust does not build is said; while the start is C, that its C is used.
 #[test]
 fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built() {
     use harness_core::inputs_check as ic;
@@ -590,6 +590,7 @@ fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built()
         all.push(("u-main".to_string(), "rust".to_string()));
         all
     };
+    const NO_PROGRAM: &str = "u-callee's Rust does not build now (verify it to see why)";
     const ITS_C: &str = "u-callee's Rust does not build now: its C is used (verify it to see why)";
     const NO_LIBRARY: &str = "u-callee's Rust did not build as a library of its own this time; \
                               its Rust is in the program cargo built";
@@ -623,7 +624,8 @@ fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built()
     assert!(report.mixed_link.is_some() && report.programs.mixed.is_none());
     assert_eq!(report.counts.runs, 0);
     assert_eq!(pieces(&report), with_main("c"));
-    assert!(lines.iter().any(|l| l == ITS_C), "{lines:#?}");
+    assert!(lines.iter().any(|l| l == NO_PROGRAM), "{lines:#?}");
+    assert!(!lines.iter().any(|l| l.contains("its C")), "{lines:#?}");
     assert!(!lines.iter().any(|l| l == NO_LIBRARY), "{lines:#?}");
 
     // The start still C: the piece's C really is in the program.

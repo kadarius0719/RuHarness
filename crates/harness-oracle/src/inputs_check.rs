@@ -317,14 +317,14 @@ pub(crate) fn build_two(
     let digests: BTreeMap<String, String> = now.iter().cloned().collect();
     // The program cargo built holds every piece's Rust: it took nothing of
     // `inputs`, so what came of a piece built apart says nothing of it.
-    let by_cargo = matches!(program_built, Some(Ok(_)));
+    let by_cargo = program_built.as_ref().map(|built| built.is_ok());
     let mut pieces: Vec<Piece> = inputs
         .iter()
         .map(|i| Piece {
             unit: i.dependency.unit.clone(),
             rust: digests.get(&i.dependency.unit).cloned().unwrap_or_default(),
             in_use: match i.dependency.kind {
-                DependencyKind::C if !by_cargo => "c".to_string(),
+                DependencyKind::C if by_cargo != Some(true) => "c".to_string(),
                 _ => "rust".to_string(),
             },
         })
@@ -349,13 +349,16 @@ pub(crate) fn build_two(
         .iter()
         .filter(|i| i.dependency.kind == DependencyKind::C);
     for unit in no_library.map(|i| &i.dependency.unit) {
-        progress.message(&if by_cargo {
-            format!(
+        progress.message(&match by_cargo {
+            Some(true) => format!(
                 "{unit}'s Rust did not build as a library of its own this time; its Rust is in \
                  the program cargo built"
-            )
-        } else {
-            format!("{unit}'s Rust does not build now: its C is used (verify it to see why)")
+            ),
+            // No program was made: nothing is used in it.
+            Some(false) => format!("{unit}'s Rust does not build now (verify it to see why)"),
+            None => {
+                format!("{unit}'s Rust does not build now: its C is used (verify it to see why)")
+            }
         });
     }
     if need_rust && pieces.iter().all(|p| p.in_use == "c") {
