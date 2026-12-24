@@ -6108,7 +6108,12 @@ them. It changes no piece's status and no verdict: its only result is a report.
 - **Naming the piece**, for the first difference only: for each piece in Rust, in the plan's
   order, at most 40, the program as it stands is built again with that piece's C in place
   of its Rust (`s/<name>`) and run on the differing (way, input); `goes-away` when its result
-  is the C program's, `stays` when not, `does-not-link`.
+  is the C program's, `stays` when not, `does-not-link`. When cargo
+  built the program (the piece holding `main` accepted), that piece is tried first: the program with
+  the C `main` and every piece's library. **No piece is tried or named** when cargo built the program
+  and a piece in Rust did not build as a library of its own (since 2026-12-24): each of those trial
+  programs would hold that piece's C, so its fault would go away with the C `main` and be laid on it.
+  The report then lists such pieces in `no_library`, and the summary line says why no piece is named.
 - **Watching** (*since 2026-12-23*), once the report below is written: which of the C's
   functions some of the same runs run. The copy of the C that `features map` builds, in which
   each function notes that it ran, is built in `<ledger>/build/.inputs-watched/` and run on the
@@ -6136,7 +6141,10 @@ them. It changes no piece's status and no verdict: its only result is a report.
   was skipped), or `inputs check: 3 of 17,825 runs
   differ. First: -t xml on test/spec.txt (stdout differs at byte 1,204). It goes away when
   u-xml is C again.` (`It stays whichever one piece is C again.` when no single piece's C
-  makes it go away). When every run agreed and, for a way, every input gave the C program the
+  makes it go away; `Which piece is behind the first
+  difference could not be found: u-xml's Rust did not build as a library of its own, so the trial
+  programs that look for it would hold u-xml's C. Verify u-xml, or run the check again.` when no piece
+  was tried for that reason). When every run agreed and, for a way, every input gave the C program the
   same result (`one_result`: exit code, stdout, stderr and the files left), one more line follows
   the summary (`harness_core::inputs_check::one_result_remark`): `inputs check: every input gave the same
   output: this program does not seem to read its input, so these runs show one behaviour, not
@@ -6176,7 +6184,8 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `shapes_left_out` | ways from the features past 33 |
 | `counts` | `inputs_found` (not too large, samples included), `inputs_run`, `inputs_left_out`, `inputs_too_large`, `inputs_count_stopped` (a walk stopped counting at 100,000 files: the counts are lower bounds), `runs` (ways × inputs run), `identical`, `identical_both_error`, `skipped` (`{reason: n}`, the tokens above), `different` |
 | `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |
-| `named` | null when nothing differed; else `{tried: [{unit, outcome}], goes_away_with: [unit], not_tried}` (`outcome` `goes-away`, `stays` or `does-not-link`; `not_tried` the pieces in Rust past 40) |
+| `named` | null when nothing differed, or when `no_library` says why no piece was tried; else `{tried: [{unit, outcome}], goes_away_with: [unit], not_tried}` (`outcome` `goes-away`, `stays` or `does-not-link`; `not_tried` the pieces in Rust past 40) |
+| `no_library` | (since 2026-12-24; additive, absent when empty) why a difference has no `named`: the pieces in Rust, in the plan's order, that did not build as a library of their own while cargo built the program. A report of an older version has no such field and may name the piece holding `main` for another piece's fault: that can be so where `named.goes_away_with` is that piece and another of its `pieces` has `in_use` `c`; whether it is so, the report does not say |
 | `plan_pieces` | (since 2026-12-19; additive, omitted when absent) how many pieces the plan held when it ran. When fewer of the report's `pieces` are in use as Rust, the summary names what it compared: `inputs check: 20 runs (10 inputs, 1 way): the program as it stands (3 of 30 pieces in Rust) and the all-C program agree on every one`, or `inputs check: 2 of 20 runs differ between the program as it stands (3 of 30 pieces in Rust) and the all-C program.` A finished program, or a report without it, keeps the words above |
 
 **Out of date.** `harness_core::inputs_check::state(report, pieces_now)`: `None` without a
