@@ -63,7 +63,7 @@ A feature that never runs a unit's code passes whatever that unit's Rust does. S
 
 On liblzg it shows: compressing a file runs `checksum.c`; only `lzg -V` runs `version.c`; a missing file runs neither; and `decode.c` is run by none, so if it were migrated, none of your features would test it. The cockpit says that plainly on such a unit. In its Features group, `◉ holds so far` means every check of a feature's Rust units against it has passed, and `◌ all C` means it reaches only C. A few functions cannot carry a note: they are **unwatched**, never counted as "not run", and the cockpit shows why beside each.
 
-The feature map tells of your scenarios alone. What runs on real files reach is recorded apart, by `harness inputs check` (the judge topic's "Many real inputs"): a piece that no scenario runs may well be reached there.
+The feature map tells of your scenarios alone. Which functions run on real files is recorded separately, by `harness inputs check` (the judge topic's "Many real inputs"): a piece that no scenario runs may well be reached there.
 
 ## Re-verify
 

@@ -1378,7 +1378,8 @@ fn watched(reach: &Reach) -> String {
         }
         Some(beside) => {
             text.push_str(&format!(
-                " {they} seen to run {}{}. The scenarios and these runs together were seen to run {}.",
+                " {they} seen to run {}{}. The scenarios and these runs together were seen to \
+                 run {}.",
                 count(runs.ran as u64, "function", "functions"),
                 by_no_scenario(runs.ran, beside),
                 count(beside.either as u64, "function", "functions")
@@ -3153,7 +3154,8 @@ mod tests {
                  notes each function that runs. Of the 3 runs that `harness inputs check` made \
                  on 2026-12-23 UTC, 3 were chosen for it, on 3 of its 3 files, which are the \
                  judge's three samples. 1 of them counts as watched, and 2 do not (1 because the C \
-                 program did not finish in 10 s; 1 because no notes of what ran could be read). The one \
+                 program did not finish in 10 s; 1 because no notes of what ran could be read). \
+                 The one \
                  that counts was seen to run 1 function, which a scenario ran too. The scenarios \
                  and these runs together were seen to run 2 functions. The \
                  record names 1 function that the program's C does not have, not counted here. \
@@ -3242,7 +3244,8 @@ mod tests {
             after_the_scenarios(&r),
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no map of it was \
-                 made.\n\n{runs} Which of those that ran a scenario runs is not recorded. 2 functions could \
+                 made.\n\n{runs} Which of those that ran a scenario runs is not recorded. 2 \
+                 functions could \
                  not be watched. {COMPARES_NOTHING}\n\n\
                  None of the 40 watched runs was seen to run a function in the own files of 1 \
                  piece: `pieces/caller_rs`. Whether a scenario runs one is not recorded (what 20 \
@@ -3252,7 +3255,8 @@ mod tests {
         r.start.real_inputs = Some("20 runs (20 inputs, 1 way): agree".into());
         says(
             &r,
-            "is not recorded (what 20 other runs of that check ran is not known, nor what the runs on \
+            "is not recorded (what 20 other runs of that check ran is not known, nor what the \
+             runs on \
              real inputs in the last check of the program's start ran).",
         );
         r.start.real_inputs = None;
@@ -3486,7 +3490,8 @@ mod tests {
         assert_eq!(
             lines(&functions, current(one.clone())),
             ["watched 1 of the 60 runs: it was seen to run 1 function of the C, which no scenario \
-              ran; the scenarios and these runs together were seen to run 3 functions; 39 more were chosen \
+              ran; the scenarios and these runs together were seen to run 3 functions; 39 more \
+              were chosen \
               and do not count as watched (39 because the C program crashed)"]
         );
         assert_eq!(
@@ -3500,7 +3505,8 @@ mod tests {
                 })
             ),
             [
-                "of the 60 runs, 39 were chosen to be watched, and none counts (39 because the C program \
+                "of the 60 runs, 39 were chosen to be watched, and none counts (39 because the C \
+                 program \
               crashed)"
             ]
         );

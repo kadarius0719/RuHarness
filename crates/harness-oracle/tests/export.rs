@@ -553,7 +553,8 @@ fn the_readme_says_how_far_the_checks_reach() {
     );
     let text = section(&bare);
     for said in [
-        "**The real inputs.** No report of the check of the whole program on many real inputs is here.\n",
+        "**The real inputs.** No report of the check of the whole program on many real inputs is \
+         here.\n",
         "**How much of the C the scenarios run.** Not recorded: no map of it was made (`harness \
          features map` makes one).\n\nWhich of the C's functions run on real inputs is not \
          recorded: \

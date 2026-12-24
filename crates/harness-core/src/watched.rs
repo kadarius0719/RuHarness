@@ -228,13 +228,16 @@ pub struct Record {
     pub of: Of,
     /// The seconds a run was given.
     pub run_timeout_secs: u64,
-    /// How many files were run, in every form.
+    /// The files of the runs that were chosen to be watched, each file in
+    /// every form: `files` times the forms are `watched` and `not_counted`
+    /// together.
     pub files: u64,
     /// Why nothing could be watched (the copy did not build, say); every
     /// count below is then 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub could_not: Option<String>,
-    /// The runs that were watched from start to end.
+    /// The runs that count as watched: the copy ended by itself, did as the
+    /// C program did, and left notes that could be read.
     pub watched: u64,
     /// The rest of them, by [`NotCounted::token`]: what they ran is in no
     /// count here.

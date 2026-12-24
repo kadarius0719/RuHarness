@@ -307,7 +307,8 @@ fn a_watched_run_that_does_not_finish_is_not_counted() {
         Some(
             "watched 4 of the 5 runs: they were seen to run 4 functions of the C, 1 of which no \
              scenario ran; \
-             the scenarios and these runs together were seen to run 4 functions; 1 more was chosen and \
+             the scenarios and these runs together were seen to run 4 functions; 1 more was \
+             chosen and \
              does not count as watched (1 because the C program did not finish in 10 s)"
         )
     );
