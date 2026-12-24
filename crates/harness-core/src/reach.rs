@@ -1059,13 +1059,10 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
     }
     if !not_known.is_empty() {
         text.push_str(&format!(
-            "\n\nOf {} own files was seen to run, and some could not be watched, so whether a \
-             scenario runs one is not known: {}.",
-            count(
-                not_known.len() as u64,
-                "piece no function in its",
-                "pieces no function in their"
-            ),
+            "\n\nNo scenario was seen to run a function in the own files of {}, {}, so a \
+             scenario may have run it: {}.",
+            pieces(not_known),
+            one_not_watched(not_known),
             folders(not_known)
         ));
     }
@@ -1124,18 +1121,26 @@ fn none_was_seen(runs: &WatchedRuns, or_scenario: bool) -> String {
     format!("{none} seen to run a function in the own files of")
 }
 
+/// "and at least one function there could not be watched", of the pieces
+/// `names`.
+fn one_not_watched(names: &[String]) -> String {
+    format!(
+        "and {}at least one function there could not be watched",
+        match names.len() {
+            1 => "",
+            _ => "for each of them ",
+        }
+    )
+}
+
 /// Said of the pieces of which none was seen to run a function and some could
 /// not be watched.
 fn may_have_run(runs: &WatchedRuns, or_scenario: bool) -> String {
     format!(
-        "\n\n{} {}, and {}at least one function there could not be watched, so {} may have run \
-         it: {}.",
+        "\n\n{} {}, {}, so {} may have run it: {}.",
         none_was_seen(runs, or_scenario),
         pieces(&runs.not_known),
-        match runs.not_known.len() {
-            1 => "",
-            _ => "for each of them ",
-        },
+        one_not_watched(&runs.not_known),
         match (or_scenario, runs.watched) {
             (false, 1) => "that run",
             _ => "one of these",
@@ -1349,7 +1354,7 @@ fn watched(reach: &Reach) -> String {
                 count(runs.could_be_watched as u64, "function", "functions")
             ));
             if !no_scenario(&reach.scenarios) {
-                text.push_str(" Which of those that ran a scenario runs is not recorded.");
+                text.push_str(" Which of these functions a scenario runs too is not recorded.");
             }
             if runs.unwatched > 0 {
                 text.push_str(&format!(
@@ -2879,9 +2884,20 @@ mod tests {
             &r,
             "4 could not be watched, so whether a scenario runs them is not known.\n\nWhich of \
              the C's functions run on real inputs is not recorded: `harness inputs check`, in the \
-             project's folder, records it.\n\nOf \
-             1 piece no function in its own files was seen to run, and some could not be watched, so whether a \
-             scenario runs one is not known: `pieces/caller_rs`.\n\n",
+             project's folder, records it.\n\nNo \
+             scenario was seen to run a function in the own files of 1 piece, and at least one \
+             function there could not be watched, so a scenario may have run it: \
+             `pieces/caller_rs`.\n\n",
+        );
+        let Functions::Recorded { not_known, .. } = &mut r.functions else {
+            panic!("recorded")
+        };
+        not_known.push("pieces/callee_rs".into());
+        says(
+            &r,
+            "No scenario was seen to run a function in the own files of 2 pieces, and for each of \
+             them at least one function there could not be watched, so a scenario may have run \
+             it: `pieces/caller_rs`, `pieces/callee_rs`.\n\n",
         );
         r.functions = Functions::Recorded {
             ran: 3,
@@ -3281,7 +3297,7 @@ mod tests {
             after_the_scenarios(&r),
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no map of it was \
-                 made.\n\n{runs} Which of those that ran a scenario runs is not recorded. 2 \
+                 made.\n\n{runs} Which of these functions a scenario runs too is not recorded. 2 \
                  functions could \
                  not be watched. {COMPARES_NOTHING}\n\n\
                  None of the 40 watched runs was seen to run a function in the own files of 1 \
@@ -4609,8 +4625,8 @@ records it.
 its own test program checked it (whether one of the judge's three samples or a run on a real input or any run \
 of the speed measure reaches one is not recorded): `pieces/a`.
 
-Of 1 piece no function in its own files was seen to run, and some could not be watched, so whether a scenario runs \
-one is not known: `pieces/b`.
+No scenario was seen to run a function in the own files of 1 piece, and at least one function there could not \
+be watched, so a scenario may have run it: `pieces/b`.
 
 1 piece has no function in its own files that the tool could watch: `pieces/tables`.
 

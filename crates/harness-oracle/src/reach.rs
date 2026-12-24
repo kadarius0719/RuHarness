@@ -408,7 +408,13 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         RealInputs::OutOfDate(_) => Some(NoLonger::ReportOutOfDate),
         RealInputs::Unreadable(_) => Some(NoLonger::ReportUnreadable),
         RealInputs::Current(report) => {
-            let its_own = report.counts.runs > 0 && report.ran_at == record.of.ran_at;
+            // The totals too: two of them would stand in one README.
+            let it = watched::Of {
+                ran_at: report.ran_at.clone(),
+                runs: report.counts.runs,
+                files: report.counts.inputs_run as u64,
+            };
+            let its_own = report.counts.runs > 0 && record.of == it;
             (!its_own).then_some(NoLonger::AnotherRun)
         }
     };
@@ -1301,6 +1307,12 @@ mod tests {
             ),
             (
                 of_another(|r| r.counts = ic::Counts::default()),
+                NoLonger::AnotherRun,
+            ),
+            // The same second and other totals: not the same run either.
+            (of_another(|r| r.counts.runs = 10), NoLonger::AnotherRun),
+            (
+                of_another(|r| r.counts.inputs_run = 10),
                 NoLonger::AnotherRun,
             ),
         ];

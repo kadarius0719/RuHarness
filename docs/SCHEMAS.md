@@ -6208,7 +6208,8 @@ report. It gates nothing; the export's README and the check's last lines read it
 not: the program's C, or how it is built, the scan, the program's name, the kind of computer, the way
 the tool notes what runs, the forms of the command, the files; a scenario renamed, or put in another place, changes nothing), **and
 only beside the report it was made with**: `inputs-check.json` is there, can be read, is not out of
-date (above), holds runs, and has `of.ran_at` as its `ran_at`. So a piece is told as reached by a
+date (above), holds runs, and has the three of `of` as its `ran_at` and its counts of runs and of
+files run. So a piece is told as reached by a
 watched run only where a report that counts compared those very runs. One that no longer holds is told as
 older, with its date and why (`NoLonger`: what changed since; no report is here; the report is
 older than the program; it could not be read; it is of another run of the check, and no record of
