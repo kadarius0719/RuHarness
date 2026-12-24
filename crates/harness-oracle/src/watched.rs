@@ -134,7 +134,13 @@ pub fn watch(
             Ok(Some(record))
         }
         Err(Error::Interrupted) => Err(Error::Interrupted),
-        Err(e) => Ok(Some(record.could_not(&scrubber.apply(&e.to_string())))),
+        // The words of the copy's making are the features map's.
+        Err(e) => {
+            let why = scrubber.apply(&e.to_string());
+            Ok(Some(
+                record.could_not(&why.replace("the features map", "the tool")),
+            ))
+        }
     }
 }
 

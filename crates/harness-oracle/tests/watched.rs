@@ -117,11 +117,9 @@ fn compared(target: &TargetContext, max: usize) -> (Report, RanOn) {
 
 /// The watching after it, its record stored and read back.
 fn watched(target: &TargetContext, (report, ran_on): &(Report, RanOn)) -> Record {
-    let before = report.clone();
     let record = watch_real_inputs(target, report, ran_on, &mut Said::default())
         .expect("no error")
         .expect("something ran");
-    assert_eq!(*report, before);
     let path = watched::path(&Ledger::of(target));
     write(
         &path,
@@ -369,6 +367,8 @@ fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
         why.contains("outside.h") && why.contains("the scratch copy"),
         "{why}"
     );
+    // Nothing here is the features map's.
+    assert!(!why.contains("features map"), "{why}");
     let lines = watched_lines(&target).expect("lines");
     assert_eq!(
         lines,

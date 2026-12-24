@@ -6202,8 +6202,10 @@ report. It gates nothing; the export's README and the check's last lines read it
 
 **It holds** while what it was made from is as it is today (`MadeFrom::changed` names what is
 not: the program's C, the scan, the kind of computer, the way the tool notes what runs, the forms
-of the command, the files; a scenario renamed changes nothing). The pieces' Rust is no part of it:
-only the C ran. One that no longer holds is told as older, with its date, and counted nowhere.
+of the command, the files; a scenario renamed, or put in another place, changes nothing). The pieces' Rust is no part of it:
+only the C ran. One that no longer holds is told as older, with its date, and counted nowhere;
+one with `could_not` is told as a try that came to nothing, with its date and why, and then what
+changed since.
 
 ## Writer table additions
 
