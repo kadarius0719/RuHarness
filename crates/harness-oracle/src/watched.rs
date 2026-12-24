@@ -83,8 +83,8 @@ pub fn watch(
         runs: report.counts.runs,
         files: report.counts.inputs_run as u64,
     };
-    // Without the scan there is nothing to name a function by, and nothing
-    // to hold a record to.
+    // Without the scan there is nothing to name a function by; of the files
+    // it is known all the same which the comparison ran on.
     let facts = match crate::load_facts(target) {
         Ok(facts) => facts,
         Err(e) => {
@@ -96,7 +96,7 @@ pub fn watch(
                 probe: features::MAP_PROBE.to_string(),
                 forms: watched::plain_forms(&report.shapes),
                 at_most,
-                files: String::new(),
+                files: ran_on.digest.clone(),
             };
             let why = scrubber.apply(&e.to_string());
             return Ok(Some(Record::new(from, of, files as u64).could_not(&why)));
@@ -211,7 +211,7 @@ fn runs(
     place(&copied.probed, &probed)?;
     let inputs = &ran_on.inputs;
     let run_runner = Runner {
-        timeout: Duration::from_secs(ic::RUN_TIMEOUT_SECS),
+        timeout: Duration::from_secs(record.run_timeout_secs),
         ..copied.runner.clone()
     };
     let one = One {

@@ -1298,17 +1298,20 @@ fn watched(reach: &Reach) -> String {
 /// How many names [`watched_lines`] gives.
 const NAMES_ON_A_LINE: usize = 5;
 
+/// The screen's line where nothing could be watched, and `why`.
+pub fn could_not_be_watched(why: &str) -> String {
+    format!(
+        "which of the C's functions these runs run could not be watched: {}",
+        crate::text::safe_line(why)
+    )
+}
+
 /// What the check on real inputs says on the screen of the runs it watched:
 /// the README's numbers, for the pieces in Rust so far.
 pub fn watched_lines(functions: &Functions, watched: &Watched) -> Vec<String> {
     let runs = match watched {
         Watched::Current(runs) => runs,
-        Watched::CouldNot(no) => {
-            return vec![format!(
-                "which of the C's functions these runs run could not be watched: {}",
-                crate::text::safe_line(&no.why)
-            )]
-        }
+        Watched::CouldNot(no) => return vec![could_not_be_watched(&no.why)],
         Watched::Unreadable(file) => {
             return vec![format!(
                 "the record of which of the C's functions these runs run could not be read ({file})"
@@ -3070,7 +3073,9 @@ mod tests {
         };
         let old = OldWatched {
             when: "2026-12-22".into(),
-            changed: "the program's C, or how it is built, changed and the files it runs on changed".into(),
+            changed:
+                "the program's C, or how it is built, changed and the files it runs on changed"
+                    .into(),
             watched: 1,
             functions: 12,
         };

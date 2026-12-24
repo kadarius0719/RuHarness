@@ -426,7 +426,10 @@ mod tests {
             then.changed(&now, true).join(", ")
         };
         assert_eq!(with(|m| m.facts = "x".into()), "the scan of the C changed");
-        assert_eq!(with(|m| m.program = "x".into()), "the program's C, or how it is built, changed");
+        assert_eq!(
+            with(|m| m.program = "x".into()),
+            "the program's C, or how it is built, changed"
+        );
         // A program may do another thing under another name.
         assert_eq!(
             with(|m| m.name = "gunzip".into()),
@@ -478,7 +481,10 @@ mod tests {
         // changed since it was behind before.
         let mut stale = made_from();
         stale.program = features::STALE_PROGRAM.into();
-        assert_eq!(then.changed(&stale, true), ["the program's C, or how it is built, changed"]);
+        assert_eq!(
+            then.changed(&stale, true),
+            ["the program's C, or how it is built, changed"]
+        );
         assert_eq!(stale.changed(&stale, true), [""; 0]);
         let mut scanned = made_from();
         scanned.facts = "x".into();

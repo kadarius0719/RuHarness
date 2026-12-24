@@ -397,3 +397,33 @@ fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
         None
     );
 }
+
+/// Without the scan nothing can be watched, and that is what is said: not
+/// that something is recorded. The record holds the files the comparison
+/// ran on, so none of them is said to have changed once a scan is there.
+#[test]
+fn a_scan_that_cannot_be_read_is_told_as_that_alone() {
+    let tmp = TempDir::new("watched-no-scan");
+    let root = tmp.path();
+    let target = laid_out(root);
+    let report = compared(&target, 4);
+    let facts = Ledger::of(&target).facts_path();
+    let scan = std::fs::read_to_string(&facts).expect("the scan");
+    write(&facts, "{");
+    let without = watched(&target, &report);
+    let why = without.could_not.expect("why");
+    assert!(why.contains("facts.json"), "{why}");
+    assert_eq!(
+        watched_lines(&target).expect("lines"),
+        [format!(
+            "which of the C's functions these runs run could not be watched: {why}"
+        )]
+    );
+    write(&facts, &scan);
+    let with = watched(&target, &report);
+    assert_eq!((with.watched, with.could_not), (4, None));
+    assert_eq!(
+        without.made_from.changed(&with.made_from, true),
+        ["the scan of the C changed"]
+    );
+}

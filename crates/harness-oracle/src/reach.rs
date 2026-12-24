@@ -438,7 +438,12 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         }
     }
     let not_counted = (watched::NotCounted::ALL.iter())
-        .filter_map(|why| Some((why.words(record.run_timeout_secs), *record.not_counted.get(why.token())?)))
+        .filter_map(|why| {
+            Some((
+                why.words(record.run_timeout_secs),
+                *record.not_counted.get(why.token())?,
+            ))
+        })
         .collect();
     Watched::Current(Box::new(WatchedRuns {
         when: record.day().to_string(),
@@ -469,6 +474,13 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
 /// finished program tells them. The pieces are those in Rust.
 pub fn watched_lines(target: &TargetContext) -> Result<Vec<String>, Error> {
     let ledger = Ledger::of(target);
+    // One that says nothing could be watched is told without the scan: that
+    // may be what was missing.
+    if let watched::Loaded::Record(record) = watched::load(&ledger) {
+        if let Some(why) = record.could_not {
+            return Ok(vec![harness_core::reach::could_not_be_watched(&why)]);
+        }
+    }
     let facts = crate::load_facts(target)?;
     let plan = Plan::load(&ledger.plan_path())?;
     let snapshot = FeatureSnapshot::load(target);
