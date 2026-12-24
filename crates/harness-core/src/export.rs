@@ -570,7 +570,7 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         RealInputs::OutOfDate(_) => {
             text.push_str(&row(false, inputs, "not run since the last change"));
         }
-        RealInputs::NotRun => text.push_str(&row(false, inputs, "not run")),
+        RealInputs::NotRun => text.push_str(&row(false, inputs, "no report of it is here")),
         RealInputs::Unreadable(_) => {
             text.push_str(&row(false, inputs, "its record could not be read"));
         }
@@ -1557,9 +1557,8 @@ This is a translation of the original program, and its licence terms apply. The 
              terms still apply.\n"
         ));
         f.reach.real_inputs = RealInputs::NotRun;
-        assert!(
-            readme_text(&f).contains("|   | The whole program on many real inputs | not run |\n")
-        );
+        assert!(readme_text(&f)
+            .contains("|   | The whole program on many real inputs | no report of it is here |\n"));
         f.reach.real_inputs = RealInputs::Unreadable("migration/inputs-check.json".into());
         assert!(readme_text(&f).contains(
             "|   | The whole program on many real inputs | its record could not be read |\n"

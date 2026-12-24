@@ -80,6 +80,7 @@ pub fn watch(
     let (files, at_most) = (ran_on.inputs.len(), ran_on.at_most);
     let ledger = Ledger::of(target);
     let of = Of {
+        ran_at: report.ran_at.clone(),
         runs: report.counts.runs,
         files: report.counts.inputs_run as u64,
     };

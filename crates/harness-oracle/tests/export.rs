@@ -247,7 +247,7 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
             "| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
              | ✓ | The whole program against the C program | same output on 3 samples and 2 \
              scenarios |\n\
-             |   | The whole program on many real inputs | not run |\n"
+             |   | The whole program on many real inputs | no report of it is here |\n"
         ),
         "{readme}"
     );
@@ -548,12 +548,12 @@ fn the_readme_says_how_far_the_checks_reach() {
     let bare = written(run(&target, &to, Some("two")));
     assert_eq!(
         bare.reaches,
-        "how far the checks reach: the judge's 3 samples and 2 scenarios; not run on many real \
-         inputs. The README says the rest"
+        "how far the checks reach: the judge's 3 samples and 2 scenarios; no report of a check \
+         on many real inputs is here. The README says the rest"
     );
     let text = section(&bare);
     for said in [
-        "**The real inputs.** The check of the whole program on many real inputs was not run.\n",
+        "**The real inputs.** No report of the check of the whole program on many real inputs is here.\n",
         "**How much of the C the scenarios run.** Not recorded: no map of it was made (`harness \
          features map` makes one).\n\nWhich of the C's functions run on real inputs is not \
          recorded: \
@@ -586,11 +586,12 @@ fn the_readme_says_how_far_the_checks_reach() {
         &map.to_bytes().expect("bytes"),
     )
     .expect("written");
-    let harness_oracle::InputsCheck::Done(report, ran_on) =
+    let harness_oracle::InputsCheck::Done(mut report, ran_on) =
         harness_oracle::inputs_check(&target, 4, &mut Quiet).expect("the check runs")
     else {
         panic!("it runs")
     };
+    report.ran_at = "2026-12-23T10:00:00Z".into();
     harness_core::ledger::write_atomic(
         &harness_core::inputs_check::report_path(&ledger),
         &report.to_bytes().expect("bytes"),
@@ -598,10 +599,9 @@ fn the_readme_says_how_far_the_checks_reach() {
     .expect("written");
     // And which of the C's functions those runs run, as the check records
     // it after that.
-    let mut watched = harness_oracle::watch_real_inputs(&target, &report, &ran_on, &mut Quiet)
+    let watched = harness_oracle::watch_real_inputs(&target, &report, &ran_on, &mut Quiet)
         .expect("no error")
         .expect("something ran");
-    watched.ran_at = "2026-12-23T10:00:00Z".into();
     let watched_path = harness_core::watched::path(&ledger);
     harness_core::ledger::write_atomic(&watched_path, &watched.to_bytes().expect("bytes"))
         .expect("written");

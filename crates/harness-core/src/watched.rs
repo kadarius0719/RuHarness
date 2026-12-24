@@ -200,10 +200,13 @@ pub fn files_digest(inputs: &[FoundInput]) -> String {
     crate::hash::bytes_hash(text.as_bytes())
 }
 
-/// The runs and files of the comparison that the watched runs were chosen
-/// from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The comparison that the watched runs were chosen from. The record counts
+/// beside its report alone: what the C runs says nothing of a Rust that no
+/// report on record compared in those runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Of {
+    /// Its report's own `ran_at`, which says which run of the check it is.
+    pub ran_at: String,
     /// Its runs.
     pub runs: u64,
     /// Its files, the judge's samples among them.
@@ -298,7 +301,7 @@ impl Record {
             .fold(0, |a, b| a.saturating_add(*b))
     }
 
-    /// The day it was made (`YYYY-MM-DD`, UTC).
+    /// The day the watching began (`YYYY-MM-DD`, UTC).
     pub fn day(&self) -> &str {
         self.ran_at.get(..10).unwrap_or(&self.ran_at)
     }
@@ -406,7 +409,15 @@ mod tests {
             not_counted: [("c-timed-out".to_string(), 1)].into(),
             functions: vec![("a.c".into(), "f".into())],
             unwatched: vec![("a.c".into(), "g".into())],
-            ..Record::new(made_from(), Of { runs: 9, files: 9 }, 4)
+            ..Record::new(made_from(), of(), 4)
+        }
+    }
+
+    fn of() -> Of {
+        Of {
+            ran_at: "2026-12-23T10:00:00Z".into(),
+            runs: 9,
+            files: 9,
         }
     }
 

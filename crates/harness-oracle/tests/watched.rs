@@ -8,7 +8,7 @@ mod common;
 
 use common::{two, write, TempDir};
 use harness_core::features::{self, FeatureSnapshot};
-use harness_core::inputs_check::Report;
+use harness_core::inputs_check::{report_path, Report};
 use harness_core::ledger::Ledger;
 use harness_core::watched::{self, Loaded, Record};
 use harness_core::{Facts, TargetContext};
@@ -117,8 +117,17 @@ fn compared(target: &TargetContext, max: usize) -> (Report, RanOn) {
     (*report, ran_on)
 }
 
-/// The watching after it, its record stored and read back.
+/// Store `report`, as `harness inputs check` does before it watches.
+fn stored(target: &TargetContext, report: &Report) {
+    write(
+        &report_path(&Ledger::of(target)),
+        std::str::from_utf8(&report.to_bytes().expect("bytes")).expect("text"),
+    );
+}
+
+/// The watching after it, both stored and the record read back.
 fn watched(target: &TargetContext, (report, ran_on): &(Report, RanOn)) -> Record {
+    stored(target, report);
     let record = watch_real_inputs(target, report, ran_on, &mut Said::default())
         .expect("no error")
         .expect("something ran");
@@ -179,6 +188,7 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     );
     assert_eq!((record.watched, record.files), (4, 4));
     assert_eq!((record.of.runs, record.of.files), (4, 4));
+    assert_eq!(record.of.ran_at, report.0.ran_at);
     assert_eq!(record.made_from.at_most, 4);
     assert_eq!(record.could_not, None);
     assert!(record.not_counted.is_empty(), "{record:?}");
@@ -215,10 +225,35 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
         "1 piece in Rust has no function that a scenario or one of the 4 watched runs ran: u-never",
     ];
     assert_eq!(watched_lines(&target).expect("lines"), now);
-    // The Rust is no part of what the record is of.
+    // The Rust that was compared in these runs is no longer there: no piece
+    // is one they reached.
+    let no_longer = |why: &str| {
+        assert_eq!(
+            watched_lines(&target).expect("lines"),
+            [format!(
+                "the record of which of the C's functions these runs run no longer holds: {why}"
+            )]
+        );
+    };
     let rare_rs = root.join("migration/units/u-rare/rare_rs/src/lib.rs");
     let rust = std::fs::read_to_string(&rare_rs).expect("the Rust");
     write(&rare_rs, &format!("{rust}// changed\n"));
+    no_longer("the report of the check on many real inputs is older than the program");
+    write(&rare_rs, &rust);
+    assert_eq!(watched_lines(&target).expect("lines"), now);
+    // Another run of the check, ended before anything of it was watched.
+    let mut another = report.0.clone();
+    another.ran_at = "2026-12-01T00:00:00Z".into();
+    stored(&target, &another);
+    no_longer(
+        "the report here of the check on many real inputs is of another run of it, and no record \
+         of watched runs of that one is here",
+    );
+    write(&report_path(&Ledger::of(&target)), "{");
+    no_longer("the report of the check on many real inputs could not be read");
+    std::fs::remove_file(report_path(&Ledger::of(&target))).expect("the test's own file");
+    no_longer("no report of the check on many real inputs is here");
+    stored(&target, &report.0);
     assert_eq!(watched_lines(&target).expect("lines"), now);
     // The C is.
     let c = std::fs::read_to_string(root.join("src/two/rare.c")).expect("the C");

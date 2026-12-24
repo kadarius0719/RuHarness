@@ -217,8 +217,8 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     let last: Vec<&str> = stdout.lines().rev().take(2).collect();
     assert_eq!(
         last[0],
-        "export: how far the checks reach: the judge's 3 samples and no scenario; not run on \
-         many real inputs. The README says the rest"
+        "export: how far the checks reach: the judge's 3 samples and no scenario; no report of a check \
+         on many real inputs is here. The README says the rest"
     );
     assert!(last[1].starts_with("export: wrote "), "{stdout}");
     assert_eq!(recorded(&target), (canonical(&first), "two".to_string()));

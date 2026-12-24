@@ -15,9 +15,9 @@ use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
 use harness_core::program::MAX_REAL_INPUTS;
 use harness_core::reach::{
-    BesideScenarios, Caught, Functions, Measure, Measures, NotCounted, NothingWatched, OldReport,
-    OldWatched, Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses, Varied,
-    Watched, WatchedRuns, Writer,
+    BesideScenarios, Caught, Functions, Measure, Measures, NoLonger, NotCounted, NothingWatched,
+    OldReport, OldWatched, Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses,
+    Varied, Watched, WatchedRuns, Writer,
 };
 use harness_core::watched;
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
@@ -54,17 +54,19 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
     for (name, bytes) in &from.rust {
         unsafe_uses.add(name, &String::from_utf8_lossy(bytes));
     }
+    let real_inputs = real_inputs(from.target, from.ledger);
     let (functions, watched) = what_ran(&Ran {
         target: from.target,
         ledger: from.ledger,
         facts: from.facts,
         snapshot: &snapshot,
+        real_inputs: &real_inputs,
         pieces: &from.pieces,
         flags: &flags,
     });
     Ok(Reach {
         scenarios: scenarios(&snapshot, verdict.as_ref()),
-        real_inputs: real_inputs(from),
+        real_inputs,
         start: Start {
             test_program: from.main.0.oracle_param_str("driver").is_some(),
             real_inputs: verdict.as_ref().and_then(|v| {
@@ -174,12 +176,9 @@ fn scenarios(snapshot: &FeatureSnapshot, verdict: Option<&Verdict>) -> Scenarios
 }
 
 /// The check on many real inputs, and whether it is of the program as it is.
-fn real_inputs(from: &From<'_>) -> RealInputs {
-    let report = ic::load(from.ledger);
-    match (
-        ic::state(report.as_ref(), &ic::pieces_now(from.target)),
-        report,
-    ) {
+fn real_inputs(target: &TargetContext, ledger: &Ledger) -> RealInputs {
+    let report = ic::load(ledger);
+    match (ic::state(report.as_ref(), &ic::pieces_now(target)), report) {
         (ic::State::Fresh, Some(report)) => RealInputs::Current(Box::new(report)),
         (_, Some(report)) => RealInputs::OutOfDate(Box::new(OldReport {
             when: report
@@ -192,10 +191,10 @@ fn real_inputs(from: &From<'_>) -> RealInputs {
         })),
         (_, None) => {
             // No report, or one that is there and says nothing.
-            let path = ic::report_path(from.ledger);
+            let path = ic::report_path(ledger);
             match std::fs::symlink_metadata(&path) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => RealInputs::NotRun,
-                _ => RealInputs::Unreadable(shown(from, &path)),
+                _ => RealInputs::Unreadable(in_project(target, &path)),
             }
         }
     }
@@ -212,6 +211,9 @@ pub(crate) struct Ran<'a> {
     pub facts: &'a Facts,
     /// Its scenarios.
     pub snapshot: &'a FeatureSnapshot,
+    /// What the README tells of the check whose runs were watched: one value
+    /// for both, so that they cannot disagree.
+    pub real_inputs: &'a RealInputs,
     /// Every piece but the program's start, and the name it is told by.
     pub pieces: &'a [(&'a Unit, String)],
     /// `[oracle.whole_program] args`.
@@ -372,8 +374,7 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         watched::Loaded::None => return Watched::NotRecorded,
         watched::Loaded::Unreadable => {
             let path = watched::path(of.ledger);
-            let path = path.strip_prefix(&of.target.root).unwrap_or(&path);
-            return Watched::Unreadable(path.display().to_string());
+            return Watched::Unreadable(in_project(of.target, &path));
         }
         watched::Loaded::Record(record) => record,
     };
@@ -399,10 +400,22 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
             changed,
         }));
     }
-    if !changed.is_empty() {
+    // Then the report: a piece is one that a watched run reached only where
+    // that report compared those very runs.
+    let no_longer = match of.real_inputs {
+        _ if !changed.is_empty() => Some(NoLonger::Changed(changed)),
+        RealInputs::NotRun => Some(NoLonger::NoReport),
+        RealInputs::OutOfDate(_) => Some(NoLonger::ReportOutOfDate),
+        RealInputs::Unreadable(_) => Some(NoLonger::ReportUnreadable),
+        RealInputs::Current(report) => {
+            let its_own = report.counts.runs > 0 && report.ran_at == record.of.ran_at;
+            (!its_own).then_some(NoLonger::AnotherRun)
+        }
+    };
+    if let Some(why) = no_longer {
         return Watched::Older(Box::new(OldWatched {
             when: record.day().to_string(),
-            changed,
+            why,
             watched: record.watched,
             functions: record.functions.len(),
         }));
@@ -445,8 +458,9 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
             ))
         })
         .collect();
+    let ran_at = &record.of.ran_at;
     Watched::Current(Box::new(WatchedRuns {
-        when: record.day().to_string(),
+        when: ran_at.get(..10).unwrap_or(ran_at).to_string(),
         of: record.of,
         files: record.files,
         watched: record.watched,
@@ -495,6 +509,7 @@ pub fn watched_lines(target: &TargetContext) -> Result<Vec<String>, Error> {
         ledger: &ledger,
         facts: &facts,
         snapshot: &snapshot,
+        real_inputs: &real_inputs(target, &ledger),
         pieces: &pieces,
         flags: &flags,
     });
@@ -543,8 +558,13 @@ fn strength(ledger: &Ledger, unit: &Unit) -> Strength {
 }
 
 /// `path` as the README names it: from the project's folder on.
-fn shown(from: &From<'_>, path: &std::path::Path) -> String {
-    let path = path.strip_prefix(&from.target.root).unwrap_or(path);
+fn shown(from: &From<'_>, path: &Path) -> String {
+    in_project(from.target, path)
+}
+
+/// `path` from the folder of `target` on.
+fn in_project(target: &TargetContext, path: &Path) -> String {
+    let path = path.strip_prefix(&target.root).unwrap_or(path);
     path.display().to_string()
 }
 
@@ -1029,12 +1049,28 @@ mod tests {
         let add = piece("u-add", "src/add.c");
         let table = piece("u-table", "src/table.c");
         let pieces = [(&add, "pieces/add".into()), (&table, "pieces/table".into())];
+        // The report of 9 runs on real inputs, of this program.
+        let report: ic::Report = serde_json::from_str(
+            r#"{"schema": "ruharness-inputs-check", "schema_version": 1,
+                "ran_at": "2026-12-22T23:59:58Z",
+                "programs": {"c": "blake3:c", "mixed": "blake3:m"},
+                "pieces": [], "mixed_link": null, "run_timeout_secs": 10,
+                "shapes": [], "shapes_left_out": 0,
+                "counts": {"inputs_found": 9, "inputs_run": 9, "inputs_left_out": 0,
+                           "inputs_too_large": 0, "inputs_count_stopped": false,
+                           "runs": 9, "identical": 9, "identical_both_error": 0,
+                           "skipped": {}, "different": 0},
+                "differences": [], "named": null}"#,
+        )
+        .expect("a report");
+        let real_inputs = RealInputs::Current(Box::new(report.clone()));
         let ran = || {
             what_ran(&Ran {
                 target: &target,
                 ledger: &ledger,
                 facts: &facts,
                 snapshot: &snapshot,
+                real_inputs: &real_inputs,
                 pieces: &pieces,
                 flags: &[],
             })
@@ -1075,8 +1111,13 @@ mod tests {
                 .expect("the map");
         };
         let forms = crate::watched::forms_now(&[], &snapshot);
+        let its = Of {
+            ran_at: report.ran_at.clone(),
+            runs: 9,
+            files: 9,
+        };
         let record = Record {
-            ran_at: "2026-12-23T10:00:00Z".into(),
+            ran_at: "2026-12-23T00:00:10Z".into(),
             // Not what a run is given today.
             run_timeout_secs: 7,
             watched: 3,
@@ -1084,7 +1125,7 @@ mod tests {
             functions: vec![pair("src/add.c", "add"), pair("src/main.c", "main")],
             ..Record::new(
                 crate::watched::made_from(&target, &ledger, &facts, &forms, 4).expect("made"),
-                Of { runs: 9, files: 9 },
+                its.clone(),
                 4,
             )
         };
@@ -1095,17 +1136,19 @@ mod tests {
             )
             .expect("the record");
         };
-        let now = |facts: &Facts, snapshot: &FeatureSnapshot| {
+        let beside = |real_inputs: &RealInputs, facts: &Facts, snapshot: &FeatureSnapshot| {
             let of = Ran {
                 target: &target,
                 ledger: &ledger,
                 facts,
                 snapshot,
+                real_inputs,
                 pieces: &pieces,
                 flags: &[],
             };
             what_ran(&of).1
         };
+        let now = |facts: &Facts, snapshot: &FeatureSnapshot| beside(&real_inputs, facts, snapshot);
         let current = |facts: &Facts| match now(facts, &snapshot) {
             Watched::Current(runs) => *runs,
             other => panic!("not current: {other:?}"),
@@ -1114,8 +1157,9 @@ mod tests {
         assert_eq!(now(&facts, &snapshot), Watched::NotRecorded);
         store(&record);
         let expected = WatchedRuns {
-            when: "2026-12-23".into(),
-            of: Of { runs: 9, files: 9 },
+            // The day of the comparison, and not of the watching after it.
+            when: "2026-12-22".into(),
+            of: its,
             files: 4,
             watched: 3,
             not_counted: vec![("the C program did not finish in 7 s".into(), 1)],
@@ -1216,18 +1260,52 @@ mod tests {
         assert_eq!(current(&facts), in_part);
 
         // It holds while what it was made from is as it was.
-        let changed = |facts: &Facts, snapshot: &FeatureSnapshot| match now(facts, snapshot) {
+        let older = |real_inputs: &RealInputs| match beside(real_inputs, &facts, &snapshot) {
             Watched::Older(old) => {
                 assert_eq!(
                     (old.when.as_str(), old.watched, old.functions),
                     ("2026-12-23", 3, 2)
                 );
-                old.changed
+                old.why
             }
             other => panic!("not older: {other:?}"),
         };
+        let changed = || match older(&real_inputs) {
+            NoLonger::Changed(changed) => changed,
+            other => panic!("nothing changed: {other:?}"),
+        };
+        // And only beside the report of its own runs: with none there, one
+        // that is out of date, one that cannot be read, one of another run,
+        // or one of a program that did not link, no piece is named.
+        let of_another = |change: fn(&mut ic::Report)| {
+            let mut other = report.clone();
+            change(&mut other);
+            RealInputs::Current(Box::new(other))
+        };
+        let states = [
+            (RealInputs::NotRun, NoLonger::NoReport),
+            (
+                RealInputs::OutOfDate(Box::default()),
+                NoLonger::ReportOutOfDate,
+            ),
+            (
+                RealInputs::Unreadable("migration/inputs-check.json".into()),
+                NoLonger::ReportUnreadable,
+            ),
+            (
+                of_another(|r| r.ran_at = "2026-12-23T08:00:00Z".into()),
+                NoLonger::AnotherRun,
+            ),
+            (
+                of_another(|r| r.counts = ic::Counts::default()),
+                NoLonger::AnotherRun,
+            ),
+        ];
+        for (real_inputs, why) in &states {
+            assert_eq!(older(real_inputs), *why);
+        }
         put("migration/inputs/one.txt", "2");
-        assert_eq!(changed(&facts, &snapshot), "the files it runs on changed");
+        assert_eq!(changed(), "the files it runs on changed");
         put("migration/inputs/one.txt", "1");
         store(&Record {
             made_from: MadeFrom {
@@ -1236,10 +1314,7 @@ mod tests {
             },
             ..record.clone()
         });
-        assert_eq!(
-            changed(&facts, &snapshot),
-            "the program's C, or how it is built, changed"
-        );
+        assert_eq!(changed(), "the program's C, or how it is built, changed");
         // The same program under another name may run other functions.
         store(&Record {
             made_from: MadeFrom {
@@ -1248,10 +1323,7 @@ mod tests {
             },
             ..record.clone()
         });
-        assert_eq!(
-            changed(&facts, &snapshot),
-            "the name the program runs under changed"
-        );
+        assert_eq!(changed(), "the name the program runs under changed");
 
         // One of a copy that did not build, and one that cannot be read.
         // The first is told as that, whatever changed since: it held no run.
@@ -1264,6 +1336,9 @@ mod tests {
             }))
         };
         assert_eq!(now(&facts, &snapshot), could_not(""));
+        for (real_inputs, _) in &states {
+            assert_eq!(beside(real_inputs, &facts, &snapshot), could_not(""));
+        }
         put("migration/inputs/one.txt", "2");
         assert_eq!(
             now(&facts, &snapshot),

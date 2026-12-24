@@ -146,11 +146,13 @@ pub enum Watched {
     /// There is one, and this file of the project's, which holds it, cannot
     /// be read.
     Unreadable(String),
-    /// What it was made from changed since.
+    /// What it was made from changed since, or the report of the runs it was
+    /// chosen from is not the one the README tells of.
     Older(Box<OldWatched>),
     /// Nothing could be watched.
     CouldNot(Box<NothingWatched>),
-    /// It is of the C, the forms of the command and the files as they are.
+    /// It is of the C, the forms of the command and the files as they are, and
+    /// of the very runs that [`RealInputs::Current`] tells of.
     Current(Box<WatchedRuns>),
 }
 
@@ -166,22 +168,58 @@ pub struct NothingWatched {
 }
 
 /// What a record of watched runs held that no longer holds.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OldWatched {
     /// Its date.
     pub when: String,
-    /// What changed since, for after "since then".
-    pub changed: String,
+    /// Why it no longer holds.
+    pub why: NoLonger,
     /// The runs it counted.
     pub watched: u64,
     /// The functions they ran.
     pub functions: usize,
 }
 
+/// Why a record of watched runs no longer holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoLonger {
+    /// What changed since it was made, for after "since then".
+    Changed(String),
+    /// [`RealInputs::NotRun`]: there is no report of the runs beside it.
+    NoReport,
+    /// [`RealInputs::OutOfDate`].
+    ReportOutOfDate,
+    /// [`RealInputs::Unreadable`].
+    ReportUnreadable,
+    /// The report is of another run of the check, or that one ran nothing.
+    AnotherRun,
+}
+
+impl NoLonger {
+    /// In words; what changed is told as such by `changed`.
+    fn words(&self, changed: impl Fn(&str) -> String) -> String {
+        match self {
+            NoLonger::Changed(what) => changed(what),
+            NoLonger::NoReport => "no report of the check on many real inputs is here".into(),
+            NoLonger::ReportOutOfDate => {
+                "the report of the check on many real inputs is older than the program".into()
+            }
+            NoLonger::ReportUnreadable => {
+                "the report of the check on many real inputs could not be read".into()
+            }
+            NoLonger::AnotherRun => {
+                "the report here of the check on many real inputs is of another run of it, and no \
+                 record of watched runs of that one is here"
+                    .into()
+            }
+        }
+    }
+}
+
 /// What a record of watched runs holds, of the program as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WatchedRuns {
-    /// Its date.
+    /// The date of the check's report.
     pub when: String,
     /// The runs and the files of the check they were chosen from.
     pub of: Of,
@@ -641,12 +679,12 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
         let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
             || reach.start.real_inputs.is_some();
         text.push_str(&format!(
-            "{} the judge's three samples were run, by the C program and by this one, with the \
-             same result:\n\n{samples}\n",
+            "As far as the records here tell, only the judge's three samples were run{}, by the C \
+             program and by this one, with the same result:\n\n{samples}\n",
             if ran_files {
-                "Beside the runs on real inputs told of below, only"
+                " beside the runs on real inputs told of below"
             } else {
-                "Only"
+                ""
             }
         ));
     } else {
@@ -744,7 +782,7 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     let report = match real {
         RealInputs::NotRun => {
             return Some(format!(
-                "{TITLE} The check of the whole program on many real inputs was not run."
+                "{TITLE} No report of the check of the whole program on many real inputs is here."
             ))
         }
         RealInputs::Unreadable(file) => {
@@ -1176,10 +1214,10 @@ fn watched(reach: &Reach) -> String {
         Watched::Older(old) => {
             return format!(
                 "Runs on real inputs were last watched on {} UTC, to see which of the C's \
-                 functions they run, and since then {}: that record no longer holds, and nothing \
+                 functions they run, and {}: that record no longer holds, and nothing \
                  of it is counted here. It held {}; {again} makes it again.",
                 crate::text::safe_line(&old.when),
-                old.changed,
+                (old.why).words(|changed| format!("since then {changed}")),
                 match old.watched {
                     0 => "no run that counts as watched".to_string(),
                     n => format!(
@@ -1320,7 +1358,7 @@ pub fn watched_lines(functions: &Functions, watched: &Watched) -> Vec<String> {
         Watched::Older(old) => {
             return vec![format!(
                 "the record of which of the C's functions these runs run no longer holds: {}",
-                old.changed
+                old.why.words(str::to_string)
             )]
         }
         Watched::NotRecorded => return Vec::new(),
@@ -2184,7 +2222,7 @@ pub fn one_line(reach: &Reach) -> String {
         ),
     };
     let real = match &reach.real_inputs {
-        RealInputs::NotRun => "not run on many real inputs".to_string(),
+        RealInputs::NotRun => "no report of a check on many real inputs is here".to_string(),
         RealInputs::Unreadable(_) => {
             "the record of the check on many real inputs could not be read".to_string()
         }
@@ -2380,22 +2418,22 @@ mod tests {
         r.functions = Functions::NotRecorded("no scenario is described".into());
         says(
             &r,
-            "**The runs of the whole program.** No scenario is described for this program. Only \
-             the judge's three samples were run, by the C program and by this one, with the same \
-             result:\n\n\
+            "**The runs of the whole program.** No scenario is described for this program. As far \
+             as the records here tell, only the judge's three samples were run, by the C program \
+             and by this one, with the same result:\n\n\
              - `two -c sample_text.txt`, about 30 000 bytes of repeated English text\n\
              - `two -c sample_rand.bin`, 16 KiB of pseudo-random bytes\n\
              - `two -c sample_empty`, an empty file\n\n\
              A way of calling the program that is not listed here was not compared in any run \
              counted here.\n\n\
-             **The real inputs.** The check of the whole program on many real inputs was not \
-             run.\n\n\
+             **The real inputs.** No report of the check of the whole program on many real inputs \
+             is here.\n\n\
              **How much of the C the scenarios run.** Not recorded: no scenario is described.\n\n",
         );
         assert_eq!(
             one_line(&r),
-            "how far the checks reach: the judge's 3 samples and no scenario; not run on many \
-             real inputs. The README says the rest"
+            "how far the checks reach: the judge's 3 samples and no scenario; no report of a \
+             check on many real inputs is here. The README says the rest"
         );
     }
 
@@ -2414,13 +2452,15 @@ mod tests {
         r.scenarios.compared.clear();
         says(
             &r,
-            "No scenario could be compared. Beside the runs on real inputs told of below, only \
-             the judge's three samples were run, by",
+            "No scenario could be compared. As far as the records here tell, only the judge's \
+             three samples were run beside the runs on real inputs told of below, by the C program \
+             and by this one, with",
         );
         r.real_inputs = RealInputs::NotRun;
         says(
             &r,
-            "No scenario could be compared. Only the judge's three samples",
+            "No scenario could be compared. As far as the records here tell, only the judge's \
+             three samples were run, by",
         );
         r.scenarios = Scenarios {
             unreadable: Some("line 3 is wrong".into()),
@@ -2429,7 +2469,7 @@ mod tests {
         says(
             &r,
             "The file that describes the scenarios could not be read (line 3 is wrong), so none \
-             is counted. Only the judge's three samples",
+             is counted. As far as the records here tell, only the judge's three samples",
         );
     }
 
@@ -2767,6 +2807,7 @@ mod tests {
         WatchedRuns {
             when: "2026-12-23".into(),
             of: Of {
+                ran_at: "2026-12-23T10:00:00Z".into(),
                 runs: 60,
                 files: 30,
             },
@@ -2853,22 +2894,12 @@ mod tests {
         let reached = "\n\nOf 1 piece no function in its own files was seen to run in a scenario, \
                        and one of the 40 watched runs ran one: `pieces/caller_rs`.";
         tells(&r, &format!("{numbers}{reached}"));
-        // What was compared is told in the two paragraphs it points at, which
-        // are there whatever the records hold.
-        for real in [
-            RealInputs::NotRun,
-            RealInputs::Unreadable("migration/inputs-check.json".into()),
-            RealInputs::OutOfDate(Box::new(older(9, 0, 0))),
-            reach().real_inputs,
-        ] {
-            r.real_inputs = real;
-            tells(&r, &format!("{numbers}{reached}"));
-            let text = section("two", &r);
-            let at = |words: &str| text.find(words).expect("there");
-            let watched = at("Runs on real inputs were watched too");
-            assert!(at("\n\n**The real inputs.** ") < watched);
-            assert!(at("\n\n**The program's start.** ") > watched);
-        }
+        // What was compared is told in the two paragraphs it points at.
+        let text = section("two", &r);
+        let at = |words: &str| text.find(words).expect("there");
+        let watched = at("Runs on real inputs were watched too");
+        assert!(at("\n\n**The real inputs.** ") < watched);
+        assert!(at("\n\n**The program's start.** ") > watched);
         // Reached by nothing: with the number of runs that were watched, and
         // of those that were not.
         let none = |watched: u64, pieces: &[&str]| {
@@ -2921,7 +2952,11 @@ mod tests {
         r.watched = Watched::Current(Box::new(WatchedRuns {
             files: 3,
             watched: 1,
-            of: Of { runs: 3, files: 3 },
+            of: Of {
+                runs: 3,
+                files: 3,
+                ..Of::default()
+            },
             ran: 1,
             unknown: 1,
             beside: Some(BesideScenarios {
@@ -3073,9 +3108,10 @@ mod tests {
         };
         let old = OldWatched {
             when: "2026-12-22".into(),
-            changed:
+            why: NoLonger::Changed(
                 "the program's C, or how it is built, changed and the files it runs on changed"
                     .into(),
+            ),
             watched: 1,
             functions: 12,
         };
@@ -3128,6 +3164,71 @@ mod tests {
             assert_eq!(
                 after_the_scenarios(&r),
                 format!("{SCENARIOS_RAN}{said}{}", pieces(known))
+            );
+        }
+    }
+
+    /// A record that does not count beside the report on real inputs says so
+    /// in that report's own state, one paragraph above it.
+    #[test]
+    fn a_record_of_watched_runs_agrees_with_the_paragraph_on_the_real_inputs() {
+        const REPORT: &str = "the report of the check on many real inputs";
+        let mut r = reach();
+        for (real, paragraph, why, said) in [
+            (
+                RealInputs::NotRun,
+                "No report of the check of the whole program on many real inputs is here.",
+                NoLonger::NoReport,
+                "no report of the check on many real inputs is here".to_string(),
+            ),
+            (
+                RealInputs::OutOfDate(Box::new(older(9, 0, 0))),
+                "The check of the whole program on many real inputs is older than the program:",
+                NoLonger::ReportOutOfDate,
+                format!("{REPORT} is older than the program"),
+            ),
+            (
+                RealInputs::Unreadable("migration/inputs-check.json".into()),
+                "There is a record of the check of the whole program on many real inputs, and it \
+                 could not be read",
+                NoLonger::ReportUnreadable,
+                format!("{REPORT} could not be read"),
+            ),
+            (
+                reach().real_inputs,
+                "12 runs: ",
+                NoLonger::AnotherRun,
+                "the report here of the check on many real inputs is of another run of it, and \
+                 no record of watched runs of that one is here"
+                    .to_string(),
+            ),
+        ] {
+            r.real_inputs = real;
+            let old = Watched::Older(Box::new(OldWatched {
+                when: "2026-12-22".into(),
+                why,
+                watched: 40,
+                functions: 3,
+            }));
+            let on_screen = watched_lines(&r.functions, &old);
+            r.watched = old;
+            says(&r, &format!("\n\n**The real inputs.** {paragraph}"));
+            says(
+                &r,
+                &format!(
+                    "\n\nRuns on real inputs were last watched on 2026-12-22 UTC, to see which of \
+                     the C's functions they run, and {said}: that record no longer holds, and \
+                     nothing of it is counted here. It held 40 watched runs, which were seen to \
+                     run 3 functions; `harness inputs check`, in the project's folder, makes it \
+                     again."
+                ),
+            );
+            assert_eq!(
+                on_screen,
+                [format!(
+                    "the record of which of the C's functions these runs run no longer holds: \
+                     {said}"
+                )]
             );
         }
     }
@@ -3231,8 +3332,10 @@ mod tests {
             lines(
                 &functions,
                 Watched::Older(Box::new(OldWatched {
-                    changed: "the forms of the command changed".into(),
-                    ..OldWatched::default()
+                    when: "2026-12-22".into(),
+                    why: NoLonger::Changed("the forms of the command changed".into()),
+                    watched: 1,
+                    functions: 12,
                 }))
             ),
             [
@@ -4351,8 +4454,8 @@ not recorded.
         assert_eq!(
             one_line(&r),
             "how far the checks reach: the judge's 3 samples, and no scenario is counted because \
-             the file that describes them could not be read; not run on many real inputs. The \
-             README says the rest"
+             the file that describes them could not be read; no report of a check on many real \
+             inputs is here. The README says the rest"
         );
     }
 }
