@@ -493,8 +493,12 @@ pub struct Piece {
     pub unit: String,
     /// Its crate's digest ([`crate::deps::rust_digest`]).
     pub rust: String,
-    /// What the program as it stands linked for it: `rust`, or `c` when its
-    /// crate did not build.
+    /// What the program as it stands holds of it: `rust`, or `c` when its
+    /// crate did not build and its C was linked. In the program cargo builds
+    /// (the piece holding `main` accepted) every piece is `rust`; `c` stands
+    /// there only where cargo did not build it ([`Report::mixed_link`]), and
+    /// in an older report (this was mended on 2026-12-24), where it says no
+    /// more than that the piece did not build as a library of its own.
     pub in_use: String,
 }
 

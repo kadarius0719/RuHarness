@@ -305,6 +305,15 @@ pub fn write_piece_crate(root: &Path, unit: &str, name: &str, lib_rs: &str) -> P
     dir
 }
 
+/// Make the crate `migration/units/<unit>/<name>` one that builds as a part
+/// of the program and not as a library of its own: cargo refuses a
+/// `Cargo.lock` it cannot read, and reads only that of the crate it is run
+/// on, never a dependency's.
+pub fn break_own_library(root: &Path, unit: &str, name: &str) {
+    let dir = root.join("migration/units").join(unit).join(name);
+    write(&dir.join("Cargo.lock"), "no lock file\n");
+}
+
 /// `main.c` in safe Rust: the bytes of the file it is given, counted.
 pub const MAIN_LOGIC_RS: &str = "//! The program's safe part.\n\
 /// How many bytes the file at `path` holds; `None` when it cannot be read.\n\

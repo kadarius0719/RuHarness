@@ -545,6 +545,100 @@ fn the_inputs_check_takes_the_cargo_built_program_once_main_is_accepted() {
     assert_eq!(ic::state(Some(&report), &now), ic::State::OutOfDate);
 }
 
+/// The lines the check says while it works.
+#[derive(Default)]
+struct Lines(Vec<String>);
+
+impl harness_oracle::InputsProgress for Lines {
+    fn message(&mut self, text: &str) {
+        self.0.push(text.to_string());
+    }
+
+    fn runs(&mut self, _: u64, _: u64) {}
+}
+
+/// What the check says of the pieces: its report, its lines, and the pieces
+/// with what the report says is in use.
+fn said(target: &TargetContext) -> (harness_core::inputs_check::Report, Vec<String>) {
+    let mut lines = Lines::default();
+    match harness_oracle::inputs_check(target, 4, &mut lines).expect("the check runs") {
+        harness_oracle::InputsCheck::Done(report, _) => (*report, lines.0),
+        harness_oracle::InputsCheck::Refused(why) => panic!("refused: {why}"),
+    }
+}
+
+/// `u-callee`'s crate builds as a part of the program and not as a library
+/// of its own ([`two::break_own_library`]). In the program cargo builds it is
+/// Rust, and nothing the check says or writes says C of it. Where that
+/// program is not the one compared (cargo could not build it, or the start is
+/// still C), what was said before is said.
+#[test]
+fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built() {
+    use harness_core::inputs_check as ic;
+    let tmp = TempDir::new("main-inputs-own-library");
+    let root = tmp.path();
+    let target = everything_in_rust(root, "verified", &two::main_ffi_rs());
+    two::break_own_library(root, "u-callee", "callee_rs");
+    let in_use = |callee: &str| {
+        vec![
+            ("u-callee".to_string(), callee.to_string()),
+            ("u-caller".to_string(), "rust".to_string()),
+        ]
+    };
+    let with_main = |callee: &str| {
+        let mut all = in_use(callee);
+        all.push(("u-main".to_string(), "rust".to_string()));
+        all
+    };
+    const ITS_C: &str = "u-callee's Rust does not build now: its C is used (verify it to see why)";
+    const NO_LIBRARY: &str = "u-callee's Rust did not build as a library of its own this time; \
+                              its Rust is in the program cargo built";
+
+    // The start in Rust: the program cargo built is the one that ran.
+    let (report, lines) = said(&target);
+    assert!(lines.iter().any(|l| l == NO_LIBRARY), "{lines:#?}");
+    assert!(!lines.iter().any(|l| l.contains("its C")), "{lines:#?}");
+    assert_eq!(pieces(&report), with_main("rust"));
+    assert_eq!(
+        ic::summary_line(&report),
+        "inputs check: 4 runs (4 inputs, 1 way): the Rust program and the C program agree on \
+         every one"
+    );
+    let cargo_built = root.join("migration/units/u-main/u_main_rs/target/release/two");
+    assert_eq!(
+        report.programs.mixed,
+        Some(harness_core::hash::file_hash(&cargo_built).expect("hashed"))
+    );
+    // What makes a report current is as it was: an older one that says C of
+    // that piece is current too.
+    let now = ic::pieces_now(&target);
+    assert_eq!(ic::state(Some(&report), &now), ic::State::Fresh);
+    let mut older = report.clone();
+    older.pieces[0].in_use = "c".into();
+    assert_eq!(ic::state(Some(&older), &now), ic::State::Fresh);
+
+    // Cargo cannot build the program: nothing ran, and that is the result.
+    two::place_main(root, "this is not Rust\n");
+    let (report, lines) = said(&target);
+    assert!(report.mixed_link.is_some() && report.programs.mixed.is_none());
+    assert_eq!(report.counts.runs, 0);
+    assert_eq!(pieces(&report), with_main("c"));
+    assert!(lines.iter().any(|l| l == ITS_C), "{lines:#?}");
+    assert!(!lines.iter().any(|l| l == NO_LIBRARY), "{lines:#?}");
+
+    // The start still C: the piece's C really is in the program.
+    two::set_plan_with_main(root, "verified", "verified", "pending");
+    let (report, lines) = said(&target);
+    assert!(lines.iter().any(|l| l == ITS_C), "{lines:#?}");
+    assert!(!lines.iter().any(|l| l == NO_LIBRARY), "{lines:#?}");
+    assert_eq!(pieces(&report), in_use("c"));
+    assert_eq!(
+        ic::summary_line(&report),
+        "inputs check: 4 runs (4 inputs, 1 way): the program as it stands (1 of 3 pieces in \
+         Rust) and the all-C program agree on every one"
+    );
+}
+
 #[test]
 fn a_difference_from_main_names_main_and_one_from_a_piece_names_the_piece() {
     let tmp = TempDir::new("main-inputs-named");

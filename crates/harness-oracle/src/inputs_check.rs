@@ -145,12 +145,15 @@ pub(crate) struct Two {
     pub wp_args: Vec<String>,
     /// The program's C files.
     pub c_files: Vec<PathBuf>,
-    /// Every accepted piece as the program as it stands links it (its
-    /// staticlib, or its C when its crate does not build now), in the
-    /// plan's execution order.
+    /// Every accepted piece but the one holding `main`, each built apart as
+    /// a library: its staticlib, or its C when that build came to nothing,
+    /// in the plan's execution order. While `main` is C the program as it
+    /// stands links these; the one cargo builds uses none of them, so of
+    /// that program they say nothing ([`Two::pieces`] does).
     pub inputs: Vec<deps::Input>,
     /// Every piece the program as it stands holds, in the plan's order,
-    /// the piece holding `main` included once it is accepted.
+    /// the piece holding `main` included once it is accepted, each with
+    /// what is in that program: all Rust in the one cargo built.
     pub pieces: Vec<Piece>,
     /// The accepted piece holding `main`, when the program as it stands is
     /// the one cargo built from its crate.
@@ -203,7 +206,8 @@ pub(crate) enum TwoBuilt {
 /// before anything is built when the whole-program check is off, and, with
 /// `need_rust`, when no piece is in Rust or none of their Rust builds now.
 /// A piece whose crate does not build is said through `progress` and
-/// linked as its C.
+/// linked as its C; in the program cargo built it is Rust all the same, and
+/// what is said is that it did not build as a library of its own.
 pub(crate) fn build_two(
     target: &TargetContext,
     dir_name: &str,
@@ -310,14 +314,17 @@ pub(crate) fn build_two(
     // freshly made Cargo.lock is part of a crate's digest).
     let now = ic::pieces_now(target);
     let digests: BTreeMap<String, String> = now.iter().cloned().collect();
+    // The program cargo built holds every piece's Rust: it took nothing of
+    // `inputs`, so what came of a piece built apart says nothing of it.
+    let by_cargo = matches!(program_built, Some(Ok(_)));
     let mut pieces: Vec<Piece> = inputs
         .iter()
         .map(|i| Piece {
             unit: i.dependency.unit.clone(),
             rust: digests.get(&i.dependency.unit).cloned().unwrap_or_default(),
             in_use: match i.dependency.kind {
-                DependencyKind::Rust => "rust".to_string(),
-                DependencyKind::C => "c".to_string(),
+                DependencyKind::C if !by_cargo => "c".to_string(),
+                _ => "rust".to_string(),
             },
         })
         .collect();
@@ -337,11 +344,18 @@ pub(crate) fn build_two(
             },
         );
     }
-    for piece in pieces.iter().filter(|p| p.in_use == "c") {
-        progress.message(&format!(
-            "{}'s Rust does not build now: its C is used (verify it to see why)",
-            piece.unit
-        ));
+    let no_library = inputs
+        .iter()
+        .filter(|i| i.dependency.kind == DependencyKind::C);
+    for unit in no_library.map(|i| &i.dependency.unit) {
+        progress.message(&if by_cargo {
+            format!(
+                "{unit}'s Rust did not build as a library of its own this time; its Rust is in \
+                 the program cargo built"
+            )
+        } else {
+            format!("{unit}'s Rust does not build now: its C is used (verify it to see why)")
+        });
     }
     if need_rust && pieces.iter().all(|p| p.in_use == "c") {
         return Ok(TwoBuilt::Refused(NO_RUST_BUILDS.to_string()));
