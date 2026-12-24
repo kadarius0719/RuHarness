@@ -78,8 +78,134 @@ fn map_inner(
         platform: features::platform(),
         probe: features::MAP_PROBE.to_string(),
     };
+    let copied = copy_that_notes(target, facts, FEATURES_BUILD_DIR, true, progress)?;
+    let confined = Confinement {
+        runner: &copied.runner,
+        host: copied.host.as_ref(),
+        target_root: &copied.root,
+    };
+    let (build, probed, index) = (&copied.build, &copied.probed, &copied.index);
+    let plain = copied.plain.as_ref().ok_or_else(|| {
+        Error::Invariant("internal: the map was made without the plain program".to_string())
+    })?;
+
+    // The runs: plain, probed, plain — all at the one path of §4.1.
+    let run_path = build.join("f").join(features::program_name(&target.config));
+    let notes_len = index.len() as u64 + 1;
+    let of = features.scenarios.len();
+    let mut records = Vec::with_capacity(of);
+    for (i, scenario) in features.scenarios.iter().enumerate() {
+        let argv = scenario.argv();
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        // The input's bytes, read once with the snapshot (§14.1): a file
+        // the run cannot use marks the scenario, and the others still run.
+        let bytes = match features.input_bytes(scenario) {
+            None => None,
+            Some(Ok(bytes)) => Some(bytes),
+            Some(Err(why)) => {
+                let record = ScenarioRecord::input_unusable(&scenario.feature, &scenario.id, why);
+                progress.scenario(&record, i + 1, of);
+                records.push(record);
+                continue;
+            }
+        };
+        let input = scenario
+            .input
+            .as_ref()
+            .zip(bytes.as_deref())
+            .map(|(i, bytes)| (i.file_name(), bytes));
+        let run = |bin: &Path, read: bool| -> Result<ScenarioRun, Error> {
+            place(bin, &run_path)?;
+            let notes = NotesFile {
+                len: notes_len,
+                read,
+            };
+            confined.run_scenario(
+                &run_path,
+                &args,
+                input,
+                Some(notes),
+                scenario.stdout,
+                &scenario.variables(),
+            )
+        };
+        let first = run(plain, false)?;
+        let noted = run(probed, true)?;
+        let second = run(plain, false)?;
+        let record = record(scenario, &first, &noted, &second, index);
+        progress.scenario(&record, i + 1, of);
+        records.push(record);
+    }
+
+    // The two programs stay in the build folder for a look afterwards; the
+    // random folder goes with its guard.
+    for (from, name) in [(plain, "plain"), (probed, "probed")] {
+        let to = build.join(name);
+        std::fs::copy(from, &to).map_err(|e| Error::io(&to, e))?;
+    }
+    Ok(FeatureMap {
+        schema: features::MAP_SCHEMA_NAME.to_string(),
+        schema_version: features::MAP_SCHEMA_VERSION,
+        inputs,
+        unwatched: copied.unwatched(),
+        unwatched_reasons: copied
+            .probe
+            .reasons
+            .iter()
+            .map(|((file, id), reason)| features::UnwatchedReason {
+                file: file.clone(),
+                id: id.clone(),
+                kind: reason.kind.name().to_string(),
+                detail: reason.detail.clone(),
+            })
+            .collect(),
+        scenarios: records,
+    })
+}
+
+/// The copy of the C program in which each watched function notes that it
+/// ran, built, and what is needed to run it and read its notes back.
+pub(crate) struct Copied {
+    /// The project's folder.
+    pub root: PathBuf,
+    /// The build folder under the ledger's `build/`, made anew for it.
+    pub build: PathBuf,
+    /// Runs the tools (and, under a [`Confinement`], the programs).
+    pub runner: Runner,
+    /// The host folders, when the sandbox is `sandbox-exec`.
+    pub host: Option<HostDirs>,
+    /// The program without notes, when it was asked for.
+    pub plain: Option<PathBuf>,
+    /// The copy.
+    pub probed: PathBuf,
+    /// What each note stands for.
+    pub index: PairIndex,
+    /// The probe: what it could not watch, and why.
+    probe: Probe,
+    /// The folder both programs sit in, removed with this.
+    _out: MapOut,
+}
+
+impl Copied {
+    /// The functions, `[file, canonical id]`, that have no note.
+    pub(crate) fn unwatched(&self) -> Vec<(String, String)> {
+        self.probe.unwatched()
+    }
+}
+
+/// Build the copy of `target`'s C program that notes which functions run
+/// (docs/FEATURES-PROBE-REDESIGN.md) in the ledger's build folder
+/// `dir_name`, and with `plain` the program without notes beside it. A
+/// program it cannot be made of is an error that names why.
+pub(crate) fn copy_that_notes(
+    target: &TargetContext,
+    facts: &Facts,
+    dir_name: &str,
+    plain: bool,
+    progress: &mut dyn MapProgress,
+) -> Result<Copied, Error> {
     let link_args = extra_link_args(target)?;
-    let base = Base::resolve(target, FEATURES_BUILD_DIR, &["cc"])?;
+    let base = Base::resolve(target, dir_name, &["cc"])?;
     let root = base.root.clone();
     // The facts name files by the configured `source_dir`, the mirror by the
     // path under the canonical one: a `source_dir` reached through a link or
@@ -111,7 +237,7 @@ fn map_inner(
             )));
         }
     }
-    let build = scratch_dir(&Ledger::of_under(target, &root))?;
+    let build = scratch_dir(&Ledger::of_under(target, &root), dir_name)?;
     // Everything made after the mirror goes to a fresh folder outside the
     // target, out of reach of the copy's -I folders; removed on every way out
     // (docs/FEATURES-PROBE-REDESIGN.md §3.4 "Order").
@@ -150,13 +276,8 @@ fn map_inner(
         ..Runner::new(&root, base.allowlist.clone(), base.timeout, tool_profile)?
     };
     base.learn_file_names(&runner)?;
-    let confined = Confinement {
-        runner: &runner,
-        host: host.as_ref(),
-        target_root: &root,
-    };
 
-    let c_files = program_c_files_in(&base, FEATURES_BUILD_DIR)?;
+    let c_files = program_c_files_in(&base, dir_name)?;
     // Refused by name before any build: a `.c` that is not a regular file
     // (a FIFO would hang the build until the timeout), and one linked out of
     // `source_dir` — the copy holds `source_dir` only, so the include words
@@ -493,10 +614,16 @@ fn map_inner(
     keep_times(&times);
 
     // The plain program: the whole-program check's build of `whole_c`.
-    progress.message("Building the C program…");
-    let plain = out.path().join("plain");
-    crate::perf::build::whole_cc_into(&base, &link_args, &runner, &plain, &c_files)
-        .map_err(|e| build_failed("the C program does not build", e))?;
+    let plain = match plain {
+        true => {
+            progress.message("Building the C program…");
+            let plain = out.path().join("plain");
+            crate::perf::build::whole_cc_into(&base, &link_args, &runner, &plain, &c_files)
+                .map_err(|e| build_failed("the C program does not build", e))?;
+            Some(plain)
+        }
+        false => None,
+    };
     progress.message("Building the scratch copy…");
     // The runtime: its own compile — no target include folder, no builtins
     // (its imports stay open, fstat, mmap, close) — linked first
@@ -604,76 +731,16 @@ fn map_inner(
         }
     }
 
-    // The runs: plain, probed, plain — all at the one path of §4.1.
-    let run_path = build.join("f").join(features::program_name(&target.config));
-    let notes_len = index.len() as u64 + 1;
-    let of = features.scenarios.len();
-    let mut records = Vec::with_capacity(of);
-    for (i, scenario) in features.scenarios.iter().enumerate() {
-        let argv = scenario.argv();
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        // The input's bytes, read once with the snapshot (§14.1): a file
-        // the run cannot use marks the scenario, and the others still run.
-        let bytes = match features.input_bytes(scenario) {
-            None => None,
-            Some(Ok(bytes)) => Some(bytes),
-            Some(Err(why)) => {
-                let record = ScenarioRecord::input_unusable(&scenario.feature, &scenario.id, why);
-                progress.scenario(&record, i + 1, of);
-                records.push(record);
-                continue;
-            }
-        };
-        let input = scenario
-            .input
-            .as_ref()
-            .zip(bytes.as_deref())
-            .map(|(i, bytes)| (i.file_name(), bytes));
-        let run = |bin: &Path, read: bool| -> Result<ScenarioRun, Error> {
-            place(bin, &run_path)?;
-            let notes = NotesFile {
-                len: notes_len,
-                read,
-            };
-            confined.run_scenario(
-                &run_path,
-                &args,
-                input,
-                Some(notes),
-                scenario.stdout,
-                &scenario.variables(),
-            )
-        };
-        let first = run(&plain, false)?;
-        let noted = run(&probed, true)?;
-        let second = run(&plain, false)?;
-        let record = record(scenario, &first, &noted, &second, &index);
-        progress.scenario(&record, i + 1, of);
-        records.push(record);
-    }
-
-    // The two programs stay in the build folder for a look afterwards; the
-    // random folder goes with its guard.
-    for (from, name) in [(&plain, "plain"), (&probed, "probed")] {
-        let to = build.join(name);
-        std::fs::copy(from, &to).map_err(|e| Error::io(&to, e))?;
-    }
-    Ok(FeatureMap {
-        schema: features::MAP_SCHEMA_NAME.to_string(),
-        schema_version: features::MAP_SCHEMA_VERSION,
-        inputs,
-        unwatched: probe.unwatched(),
-        unwatched_reasons: probe
-            .reasons
-            .iter()
-            .map(|((file, id), reason)| features::UnwatchedReason {
-                file: file.clone(),
-                id: id.clone(),
-                kind: reason.kind.name().to_string(),
-                detail: reason.detail.clone(),
-            })
-            .collect(),
-        scenarios: records,
+    Ok(Copied {
+        root,
+        build,
+        runner,
+        host,
+        plain,
+        probed,
+        index,
+        probe,
+        _out: out,
     })
 }
 
@@ -869,18 +936,13 @@ pub(crate) fn path_text(p: &Path) -> Result<String, Error> {
     path_string(p)
 }
 
-/// The ledger's `build/.features/`, recreated, canonical and contained.
-fn scratch_dir(ledger: &Ledger) -> Result<PathBuf, Error> {
+/// The ledger's `build/<name>/`, recreated, canonical and contained.
+fn scratch_dir(ledger: &Ledger, name: &str) -> Result<PathBuf, Error> {
     let root = ledger.target_root();
     let build_root_raw = ledger.build_dir();
     std::fs::create_dir_all(&build_root_raw).map_err(|e| Error::io(&build_root_raw, e))?;
-    let build_root = inside(
-        FEATURES_BUILD_DIR,
-        "ledger build dir",
-        &build_root_raw,
-        root,
-    )?;
-    let raw = build_root.join(FEATURES_BUILD_DIR);
+    let build_root = inside(name, "ledger build dir", &build_root_raw, root)?;
+    let raw = build_root.join(name);
     match std::fs::symlink_metadata(&raw) {
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
             std::fs::remove_file(&raw).map_err(|e| Error::io(&raw, e))?
@@ -889,7 +951,7 @@ fn scratch_dir(ledger: &Ledger) -> Result<PathBuf, Error> {
         Err(_) => {}
     }
     std::fs::create_dir(&raw).map_err(|e| Error::io(&raw, e))?;
-    inside(FEATURES_BUILD_DIR, "features build dir", &raw, &build_root)
+    inside(name, "features build dir", &raw, &build_root)
 }
 
 /// `path` relative to the target root when it is under it.
@@ -924,7 +986,7 @@ fn path_string(p: &Path) -> Result<String, Error> {
 
 /// The facts' distinct `(file, canonical id)` pairs, numbered in facts
 /// order: a note's number is its pair's index (§5.3).
-struct PairIndex {
+pub(crate) struct PairIndex {
     pairs: Vec<(String, String)>,
     by_pair: BTreeMap<(String, String), u32>,
 }
@@ -944,7 +1006,7 @@ impl PairIndex {
         PairIndex { pairs, by_pair }
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.pairs.len()
     }
 
@@ -1487,7 +1549,10 @@ fn record(
 /// and the attach byte, each 0 or 1. The attach byte 0 means the runtime's
 /// setup did not run — the program changed `TMPDIR`, exited inside its own
 /// constructor — never a record where nothing ran.
-fn decode_notes(bytes: &[u8], index: &PairIndex) -> Result<Vec<(String, String)>, &'static str> {
+pub(crate) fn decode_notes(
+    bytes: &[u8],
+    index: &PairIndex,
+) -> Result<Vec<(String, String)>, &'static str> {
     if bytes.len() != index.len() + 1 || bytes.iter().any(|b| *b > 1) {
         return Err("unreadable");
     }
