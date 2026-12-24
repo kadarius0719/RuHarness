@@ -36,7 +36,7 @@ pub extern \"C\" fn callee_mix(a: i32) -> i32 {\n\
 fn check(target: &TargetContext, max: usize) -> (Report, Seen) {
     let mut seen = Seen::default();
     match inputs_check(target, max, &mut seen).expect("the check runs") {
-        InputsCheck::Done(report) => (*report, seen),
+        InputsCheck::Done(report, _) => (*report, seen),
         InputsCheck::Refused(why) => panic!("refused: {why}"),
     }
 }
@@ -210,7 +210,7 @@ fn it_refuses_without_the_whole_program_check_or_a_piece_in_rust() {
         .expect("no error")
     {
         InputsCheck::Refused(why) => why,
-        InputsCheck::Done(_) => panic!("ran"),
+        InputsCheck::Done(..) => panic!("ran"),
     };
     assert_eq!(refusal(&target), NO_PIECE_IN_RUST);
     two::write_crate(root, "u-callee", "callee_rs", two::CALLEE_RS);

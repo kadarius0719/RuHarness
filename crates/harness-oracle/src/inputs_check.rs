@@ -33,6 +33,7 @@ use harness_core::inputs_check::{
     self as ic, Counts, Difference, FoundInput, Named, Part, Piece, Programs, Report, Shape, Skip,
     Tried,
 };
+use harness_core::program::MAX_REAL_INPUTS;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -58,8 +59,40 @@ pub trait InputsProgress {
 pub enum InputsCheck {
     /// It did not run; the sentence says why and the way out.
     Refused(String),
-    /// It ran (or found the program as it stands does not link): the report.
-    Done(Box<Report>),
+    /// It ran (or found the program as it stands does not link): the report,
+    /// and the files it ran on.
+    Done(Box<Report>, RanOn),
+}
+
+/// The files a comparison ran on, as it found them: what [`crate::watched`]
+/// makes some of its runs again on. Never listed a second time, for a file
+/// may come or change while the comparison runs.
+#[derive(Debug, Clone)]
+pub struct RanOn {
+    /// The first of its files, in their order: at most [`MAX_REAL_INPUTS`],
+    /// the choice the check of the program's start makes.
+    pub(crate) inputs: Vec<FoundInput>,
+    /// They are the first so many that [`ic::gather`] lists. Where the
+    /// comparison left no file out, one more file is one it would run.
+    pub(crate) at_most: usize,
+    /// Their [`harness_core::watched::files_digest`] before the first run.
+    pub(crate) digest: String,
+}
+
+impl RanOn {
+    /// Of `gathered`, which the comparison is about to run on.
+    fn new(gathered: &ic::Gathered) -> RanOn {
+        let n = gathered.inputs.len().min(MAX_REAL_INPUTS);
+        let inputs = gathered.inputs[..n].to_vec();
+        RanOn {
+            digest: harness_core::watched::files_digest(&inputs),
+            at_most: match gathered.left_out {
+                0 => MAX_REAL_INPUTS,
+                _ => n,
+            },
+            inputs,
+        }
+    }
 }
 
 /// Run the real-inputs check on `target`, at most `max_inputs` inputs (at
@@ -379,6 +412,7 @@ fn check_inner(
         target_root: &root,
     };
     let gathered = ic::gather(&root, &base.ledger, max_inputs);
+    let ran_on = RanOn::new(&gathered);
     let snapshot = FeatureSnapshot::load(target);
     let scenarios = match &snapshot {
         FeatureSnapshot::Valid { features, .. } => features.scenarios.as_slice(),
@@ -416,7 +450,7 @@ fn check_inner(
             // The result: red, in the linker's words, nothing run.
             report.mixed_link = Some(scrubber.apply(&words));
             report.counts.inputs_run = 0;
-            return Ok(InputsCheck::Done(Box::new(report)));
+            return Ok(InputsCheck::Done(Box::new(report), ran_on));
         }
     }
 
@@ -475,7 +509,7 @@ fn check_inner(
         )?);
     }
     report.differences = kept.into_values().collect();
-    Ok(InputsCheck::Done(Box::new(report)))
+    Ok(InputsCheck::Done(Box::new(report), ran_on))
 }
 
 /// The plan and its piece holding `main` when that piece is accepted

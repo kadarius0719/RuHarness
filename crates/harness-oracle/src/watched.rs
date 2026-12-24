@@ -9,14 +9,13 @@ use crate::confine::{Collected, Confinement, Left, NotesFile, ScenarioEnd};
 use crate::exec::Runner;
 use crate::featuremap::{copy_that_notes, decode_notes, Copied, MapProgress};
 use crate::features::place;
-use crate::inputs_check::{InputsProgress, INPUTS_CHECK_BUILD_DIR};
+use crate::inputs_check::{InputsProgress, RanOn, INPUTS_CHECK_BUILD_DIR};
 use crate::scrub::Scrubber;
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::features::{self, FeatureSnapshot, ScenarioRecord};
 use harness_core::inputs_check::{self as ic, FoundInput, Report, Shape, Skip};
 use harness_core::ledger::Ledger;
-use harness_core::program::MAX_REAL_INPUTS;
 use harness_core::watched::{self, MadeFrom, NotCounted, Of, Record};
 use harness_core::Facts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +29,16 @@ pub const WATCHED_BUILD_DIR: &str = ".inputs-watched";
 /// How often progress is said while the runs go.
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
+/// Why nothing was watched where the files are no longer those the comparison
+/// ran on.
+const FILES_CHANGED: &str =
+    "the files the program runs on changed while the check ran: run it again";
+
+/// The digest of the first `at_most` inputs as they are now. Reads them.
+fn files_now(target: &TargetContext, ledger: &Ledger, at_most: usize) -> String {
+    watched::files_digest(&ic::gather(&target.root, &ledger.dir(), at_most).inputs)
+}
+
 /// What a record of `target` would be made from today: `forms` of the
 /// command on the first `at_most` inputs. Reads those files.
 pub(crate) fn made_from(
@@ -39,7 +48,6 @@ pub(crate) fn made_from(
     forms: &[Shape],
     at_most: usize,
 ) -> Result<MadeFrom, Error> {
-    let inputs = ic::gather(&target.root, &ledger.dir(), at_most).inputs;
     Ok(MadeFrom {
         facts: features::facts_digest(facts)?,
         program: features::program_digest_now(target, facts),
@@ -47,7 +55,7 @@ pub(crate) fn made_from(
         probe: features::MAP_PROBE.to_string(),
         forms: watched::plain_forms(forms),
         at_most,
-        files: watched::files_digest(&inputs),
+        files: files_now(target, ledger, at_most),
     })
 }
 
@@ -60,18 +68,14 @@ pub(crate) fn made_from(
 pub fn watch(
     target: &TargetContext,
     report: &Report,
+    ran_on: &RanOn,
     progress: &mut dyn InputsProgress,
 ) -> Result<Option<Record>, Error> {
     if report.counts.runs == 0 {
         return Ok(None);
     }
     let scrubber = Scrubber::from_env(&target.root);
-    let files = report.counts.inputs_run.min(MAX_REAL_INPUTS);
-    // Where the check left no file out, one more file is one it would run.
-    let at_most = match report.counts.inputs_left_out {
-        0 => MAX_REAL_INPUTS,
-        _ => files,
-    };
+    let (files, at_most) = (ran_on.inputs.len(), ran_on.at_most);
     let ledger = Ledger::of(target);
     let of = Of {
         runs: report.counts.runs,
@@ -99,6 +103,7 @@ pub fn watch(
     // meanwhile makes the record old, never current for what it did not run.
     let from = made_from(target, &ledger, &facts, &report.shapes, at_most)?;
     let stale = from.program == features::STALE_PROGRAM;
+    let same_files = from.files == ran_on.digest;
     let record = Record::new(from, of, files as u64);
     if stale {
         return Ok(Some(record.could_not(
@@ -106,8 +111,27 @@ pub fn watch(
              project first",
         )));
     }
-    match runs(target, &ledger, &facts, report, record.clone(), progress) {
-        Ok(record) => Ok(Some(record)),
+    if !same_files {
+        return Ok(Some(record.could_not(FILES_CHANGED)));
+    }
+    let made = runs(
+        target,
+        &ledger,
+        &facts,
+        (report, ran_on),
+        record.clone(),
+        progress,
+    );
+    match made {
+        Ok(mut record) => {
+            // Nor did one change under these runs.
+            let files = files_now(target, &ledger, at_most);
+            if files != ran_on.digest {
+                record.made_from.files = files;
+                record = record.could_not(FILES_CHANGED);
+            }
+            Ok(Some(record))
+        }
         Err(Error::Interrupted) => Err(Error::Interrupted),
         Err(e) => Ok(Some(record.could_not(&scrubber.apply(&e.to_string())))),
     }
@@ -146,7 +170,7 @@ fn runs(
     target: &TargetContext,
     ledger: &Ledger,
     facts: &Facts,
-    report: &Report,
+    (report, ran_on): (&Report, &RanOn),
     mut record: Record,
     progress: &mut dyn InputsProgress,
 ) -> Result<Record, Error> {
@@ -176,7 +200,7 @@ fn runs(
     );
     place(&compared, &plain)?;
     place(&copied.probed, &probed)?;
-    let inputs = ic::gather(&target.root, &ledger.dir(), record.made_from.at_most).inputs;
+    let inputs = &ran_on.inputs;
     let run_runner = Runner {
         timeout: Duration::from_secs(ic::RUN_TIMEOUT_SECS),
         ..copied.runner.clone()
@@ -191,7 +215,7 @@ fn runs(
         plain,
         probed,
         forms: &report.shapes,
-        inputs: &inputs,
+        inputs,
     };
     let jobs = report.shapes.len() * inputs.len();
     progress.message(&format!(
@@ -233,7 +257,6 @@ fn runs(
     if let Some(e) = failed {
         return Err(e);
     }
-    record.files = inputs.len() as u64;
     record.not_counted = not_counted;
     record.functions = seen.into_iter().collect();
     record.unwatched = copied.unwatched();

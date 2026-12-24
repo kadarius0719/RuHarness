@@ -494,7 +494,7 @@ impl harness_oracle::InputsProgress for Quiet {
 /// The real-inputs check's report, at most `max` inputs.
 fn inputs_report(target: &TargetContext, max: usize) -> harness_core::inputs_check::Report {
     match harness_oracle::inputs_check(target, max, &mut Quiet).expect("the check runs") {
-        harness_oracle::InputsCheck::Done(report) => *report,
+        harness_oracle::InputsCheck::Done(report, _) => *report,
         harness_oracle::InputsCheck::Refused(why) => panic!("refused: {why}"),
     }
 }

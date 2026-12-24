@@ -37,9 +37,9 @@ pub(crate) fn cmd_check(
         human: report::mode() == report::Mode::Human,
     };
     let max = max_inputs.unwrap_or(ic::MAX_INPUTS).min(ic::MAX_INPUTS);
-    let report = match harness_oracle::inputs_check(&ctx, max, &mut progress)? {
+    let (report, ran_on) = match harness_oracle::inputs_check(&ctx, max, &mut progress)? {
         harness_oracle::InputsCheck::Refused(why) => bail!("inputs check: {why}"),
-        harness_oracle::InputsCheck::Done(report) => report,
+        harness_oracle::InputsCheck::Done(report, ran_on) => (report, ran_on),
     };
     let path = ic::report_path(&ledger);
     harness_core::ledger::write_atomic(&path, &report.to_bytes()?)?;
@@ -58,7 +58,7 @@ pub(crate) fn cmd_check(
         linked: report.mixed_link.is_none(),
         path: shown.display().to_string(),
     });
-    let said = watch(&ctx, &ledger, &report, &mut progress);
+    let said = watch(&ctx, &ledger, (&report, &ran_on), &mut progress);
     out(ic::summary_line(&report));
     if let Some(remark) = ic::one_result_remark(&report) {
         out(format!("inputs check: {remark}"));
@@ -75,10 +75,10 @@ pub(crate) fn cmd_check(
 fn watch(
     ctx: &TargetContext,
     ledger: &Ledger,
-    report: &Report,
+    (report, ran_on): (&Report, &harness_oracle::RanOn),
     progress: &mut Progress,
 ) -> Result<Vec<String>> {
-    let Some(record) = harness_oracle::watch_real_inputs(ctx, report, progress)? else {
+    let Some(record) = harness_oracle::watch_real_inputs(ctx, report, ran_on, progress)? else {
         return Ok(Vec::new());
     };
     let path = watched::path(ledger);

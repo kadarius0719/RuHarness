@@ -145,7 +145,7 @@ pub use export::{
 pub use featuremap::{map_features, remove_live_scratch_dirs, MapProgress, FEATURES_BUILD_DIR};
 pub use in_build::in_build;
 pub use inputs_check::{
-    inputs_check, InputsCheck, InputsProgress, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,
+    inputs_check, InputsCheck, InputsProgress, RanOn, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,
 };
 pub use layouts::layouts;
 pub use perf::load::{cores_now, load_now, perf_busy_now_words};

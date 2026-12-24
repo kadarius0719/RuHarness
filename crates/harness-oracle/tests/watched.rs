@@ -12,7 +12,9 @@ use harness_core::inputs_check::Report;
 use harness_core::ledger::Ledger;
 use harness_core::watched::{self, Loaded, Record};
 use harness_core::{Facts, TargetContext};
-use harness_oracle::{inputs_check, watch_real_inputs, watched_lines, InputsCheck, InputsProgress};
+use harness_oracle::{
+    inputs_check, watch_real_inputs, watched_lines, InputsCheck, InputsProgress, RanOn,
+};
 use std::path::Path;
 
 /// The lines of progress.
@@ -103,20 +105,20 @@ fn laid_out(root: &Path) -> TargetContext {
 }
 
 /// The comparison, its report as `harness inputs check` stores it.
-fn compared(target: &TargetContext, max: usize) -> Report {
-    let InputsCheck::Done(report) =
+fn compared(target: &TargetContext, max: usize) -> (Report, RanOn) {
+    let InputsCheck::Done(report, ran_on) =
         inputs_check(target, max, &mut Said::default()).expect("the check runs")
     else {
         panic!("it runs")
     };
     assert!(report.agrees(), "{report:#?}");
-    *report
+    (*report, ran_on)
 }
 
 /// The watching after it, its record stored and read back.
-fn watched(target: &TargetContext, report: &Report) -> Record {
+fn watched(target: &TargetContext, (report, ran_on): &(Report, RanOn)) -> Record {
     let before = report.clone();
-    let record = watch_real_inputs(target, report, &mut Said::default())
+    let record = watch_real_inputs(target, report, ran_on, &mut Said::default())
         .expect("no error")
         .expect("something ran");
     assert_eq!(*report, before);
@@ -162,9 +164,9 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     let target = laid_out(root);
     // Three samples and the person's file: fewer than the check takes.
     let report = compared(&target, 4);
-    assert_eq!(report.counts.runs, 4);
+    assert_eq!(report.0.counts.runs, 4);
     let mut said = Said::default();
-    let record = watch_real_inputs(&target, &report, &mut said)
+    let record = watch_real_inputs(&target, &report.0, &report.1, &mut said)
         .expect("no error")
         .expect("something ran");
     assert_eq!(
@@ -228,8 +230,8 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     // The check takes every file there is, fewer than are watched at most:
     // one more file is one it would run.
     let report = compared(&target, 2000);
-    let all = report.counts.inputs_run as u64;
-    assert_eq!(report.counts.inputs_left_out, 0);
+    let all = report.0.counts.inputs_run as u64;
+    assert_eq!(report.0.counts.inputs_left_out, 0);
     assert!(all > 4 && all < 200, "{all}");
     let record = watched(&target, &report);
     assert_eq!((record.watched, record.of.files), (all, all));
@@ -250,7 +252,7 @@ fn a_watched_run_that_does_not_finish_is_not_counted() {
     let target = laid_out(root);
     write(&root.join("migration/inputs/a.txt"), "Hang here");
     let report = compared(&target, 5);
-    assert_eq!(report.counts.skipped_total(), 1);
+    assert_eq!(report.0.counts.skipped_total(), 1);
     let record = watched(&target, &report);
     assert_eq!(record.watched, 4);
     assert_eq!(record.not_counted, [("c-timed-out".to_string(), 1)].into());
@@ -287,7 +289,7 @@ fn each_run_that_is_not_counted_is_told_by_what_it_was() {
         write(&root.join(format!("migration/inputs/{name}.txt")), text);
     }
     let report = compared(&target, 9);
-    assert_eq!(report.counts.skipped, [("c-timed-out".into(), 1)].into());
+    assert_eq!(report.0.counts.skipped, [("c-timed-out".into(), 1)].into());
     let record = watched(&target, &report);
     assert_eq!(record.watched, 4);
     assert_eq!(
@@ -302,6 +304,33 @@ fn each_run_that_is_not_counted_is_told_by_what_it_was() {
         .map(|(why, n)| (why.to_string(), n))
         .into()
     );
+}
+
+/// A file added, or changed, while the check ran: the runs that would be
+/// watched are not those that were compared, so none is, and the record that
+/// says so is one the tool can read.
+#[test]
+fn files_that_change_while_the_check_runs_are_not_watched() {
+    let tmp = TempDir::new("watched-files");
+    let root = tmp.path();
+    let target = laid_out(root);
+    let report = compared(&target, 2000);
+    let changed = "the files the program runs on changed while the check ran: run it again";
+    let more = root.join("migration/inputs/more.txt");
+    write(&more, "more");
+    let record = watched(&target, &report);
+    assert_eq!(record.could_not.as_deref(), Some(changed));
+    assert_eq!(record.watched, 0);
+    assert_eq!(
+        watched_lines(&target).expect("lines"),
+        [format!(
+            "which of the C's functions these runs run could not be watched: {changed}"
+        )]
+    );
+    std::fs::remove_file(&more).expect("the test's own file");
+    write(&root.join("migration/inputs/rare.txt"), "Rarely");
+    let record = watched(&target, &report);
+    assert_eq!(record.could_not.as_deref(), Some(changed));
 }
 
 /// A program the copy cannot be made of, an include that leaves `source_dir`,
@@ -342,10 +371,10 @@ fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
         )]
     );
     // A program that does not link was not run: nothing of it is watched.
-    let mut nothing = report;
+    let (mut nothing, ran_on) = report;
     nothing.counts = Default::default();
     assert_eq!(
-        watch_real_inputs(&target, &nothing, &mut Said::default()).expect("no error"),
+        watch_real_inputs(&target, &nothing, &ran_on, &mut Said::default()).expect("no error"),
         None
     );
 }

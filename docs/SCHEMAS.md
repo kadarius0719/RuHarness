@@ -6114,7 +6114,9 @@ them. It changes no piece's status and no verdict: its only result is a report.
   where it cannot be used (as in the comparison) the copy is not run. A run counts when the copy
   then ended by itself, did as the C program did, and its notes can be read; the others are
   counted apart, each for its reason. It compares no Rust and changes nothing above: not the report,
-  not a count, not the exit code, not what makes any record current. Nothing is watched when
+  not a count, not the exit code, not what makes any record current. The files are the
+  comparison's own, listed and digested once, before its first run: when one came, went or changed
+  since, nothing is watched, and the record says so. Nothing is watched when
   the program as it stands does not link (nothing was run). What cannot be done (the copy does
   not build, the scan is behind the C) is written in the record,
   `<ledger>/features/real-inputs.json` below, and said on the screen; only an interrupt ends

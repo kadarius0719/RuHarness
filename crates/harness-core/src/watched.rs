@@ -260,12 +260,19 @@ impl Record {
         self
     }
 
-    /// Its bytes on disk: pretty JSON, one newline at the end.
+    /// Its bytes on disk: pretty JSON, one newline at the end. None that
+    /// [`load`] would not read back.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| {
             Error::Invariant(format!("cannot serialize what the real inputs ran: {e}"))
         })?;
         bytes.push(b'\n');
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(Error::Invariant(format!(
+                "its record would be larger than {} MiB",
+                MAX_BYTES >> 20
+            )));
+        }
         Ok(bytes)
     }
 

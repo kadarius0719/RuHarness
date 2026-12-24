@@ -360,7 +360,7 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     std::fs::remove_file(out.join("LICENSE")).expect("rm");
     // The real-inputs report, up to date, goes into the README.
     match harness_oracle::inputs_check(&target, 4, &mut Quiet).expect("the check runs") {
-        harness_oracle::InputsCheck::Done(report) => {
+        harness_oracle::InputsCheck::Done(report, _) => {
             assert!(report.agrees());
             harness_core::ledger::write_atomic(
                 &harness_core::inputs_check::report_path(&Ledger::of(&target)),
@@ -585,7 +585,7 @@ fn the_readme_says_how_far_the_checks_reach() {
         &map.to_bytes().expect("bytes"),
     )
     .expect("written");
-    let harness_oracle::InputsCheck::Done(report) =
+    let harness_oracle::InputsCheck::Done(report, ran_on) =
         harness_oracle::inputs_check(&target, 4, &mut Quiet).expect("the check runs")
     else {
         panic!("it runs")
@@ -596,7 +596,7 @@ fn the_readme_says_how_far_the_checks_reach() {
     )
     .expect("written");
     // And what those runs run of the C, as the check records it after that.
-    let mut watched = harness_oracle::watch_real_inputs(&target, &report, &mut Quiet)
+    let mut watched = harness_oracle::watch_real_inputs(&target, &report, &ran_on, &mut Quiet)
         .expect("no error")
         .expect("something ran");
     watched.ran_at = "2026-12-23T10:00:00Z".into();
