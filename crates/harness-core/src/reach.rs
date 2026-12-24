@@ -680,16 +680,21 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
                 "No scenario could be compared. ".to_string()
             }
         }));
-        // Files were run too: then the samples are not all there was.
+        // Files or workloads were run too: then the samples are not all there
+        // was.
         let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
             || reach.start.real_inputs.is_some();
         text.push_str(&format!(
-            "As far as the records here tell, only the judge's three samples were run{}, by the C \
+            "As far as the records here tell{}, only the judge's three samples were run, by the C \
              program and by this one, with the same result:\n\n{samples}\n",
-            if ran_files {
-                " beside the runs on real inputs told of below"
-            } else {
-                ""
+            match (ran_files, speed_ran(&reach.speed)) {
+                (false, false) => "",
+                (true, false) => ", and beside the runs on real inputs told of below",
+                (false, true) => ", and beside the runs of the speed measure told of below",
+                (true, true) => {
+                    ", and beside the runs on real inputs and those of the speed measure told of \
+                     below"
+                }
             }
         ));
     } else {
@@ -2519,10 +2524,17 @@ mod tests {
         r.scenarios.compared.clear();
         says(
             &r,
-            "No scenario could be compared. As far as the records here tell, only the judge's \
-             three samples were run beside the runs on real inputs told of below, by the C program \
-             and by this one, with",
+            "No scenario could be compared. As far as the records here tell, and beside the runs \
+             on real inputs told of below, only the judge's three samples were run, by the C \
+             program and by this one, with",
         );
+        r.speed = super::fixture::differed();
+        says(
+            &r,
+            "tell, and beside the runs on real inputs and those of the speed measure told of \
+             below, only the judge's three samples were run, by",
+        );
+        r.speed = Speed::NotMeasured;
         r.real_inputs = RealInputs::NotRun;
         says(
             &r,
