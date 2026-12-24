@@ -149,6 +149,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-23 — **The critic's review: the result is real, two things said were not true, and the numbers were read too strongly** — the person asked for an independent critic; the verdict; thirteen corrections of the record with their numbers (who wrote the scenarios, eight forms of the command, 86 runs that really decompress, `unsafe` used 2,130 times in code, writers that had file tools, planted bugs in sum); what held; what only a run can tell; three rules on how a result is told.
 - 2026-12-23 — **The C's own file name is the same on every computer (gate `q49`)** — `__FILE__` is the path from the project's root in the judge's builds; its value is read from the build; `full_file_paths` as the way on; a test program whose output holds the project's folder is refused; what two refusals before the gate caught; a race in the tests' set-up; two faults of the adoption list a person can meet; what is not proved.
 - 2026-12-23 — **The wider comparison: 32 scenarios and 19,680 runs, nothing differs, and a false sentence of the tool's own** — the comparison the critic asked for, on the finished zstd: whose the scenarios and inputs are, what each number counts, what is still never compared; the tool said of a program that writes a file that it does not read its input; the program is not written out again until that is mended.
+- 2026-12-23 — **The tool says by itself how far its checks reach (gate `q50`)** — a section in every exported README, made from the tool's own records; missing, out of date and unreadable are three things; what four reads before the gate caught; the sentence "behaves like the C wherever it was compared" is gone, and why; one place that knows which differences are on record; what the new README says of zstd (555 of 1,563 functions, 705 runs that did the work); known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9551,3 +9552,141 @@ What the tool counts as a form, the limit of 32 and both faults were checked in 
 
 **Revisit when** the person has chosen among the scenarios; when a scenario can give stdin or a second file;
 and when zstd's own tests are run on the Rust program.
+
+## 2026-12-23 — The tool says by itself how far its checks reach (gate `q50`)
+
+**Seen.** Two things of the same day. The critic found that the session had read its numbers too strongly.
+The wider comparison found a false sentence of the tool's own: that the program "does not seem to read its
+input that way", said of forms that write a file. A person who gets an exported program had no way to know
+how far the checks reach unless somebody told them by hand. So the tool says it itself, in the README it
+writes, from its own records and nothing else.
+
+**The rule of the round,** given in the first brief: no sentence says more than a record holds. A record
+that is missing, one that is out of date and one that cannot be read are three different things, and are
+said in three different ways.
+
+**Built,** in 29 commits (`62864e2c..78a71558`: 41 files, 5,966 lines in) by one Opus builder.
+- *The false remark.* "Every input gave the same output" is said only when the exit code, the output, the
+  error output and the files left are the same for every input, and no run of that form was skipped. It is
+  stored as `one_result`. The older `one_output` is not read, so of an older report nothing is said.
+- *The check on real inputs counts by form of the command:* the runs, those with the same result, and of
+  these the ones that ended in the same error.
+- *Every exported README has a section "How far the checks reach".* Its paragraphs: the runs of the whole
+  program, as a person would type them; the real inputs, with a table by form; how much of the C the
+  scenarios run; the program's start; the pieces' test programs, with the rule as applied; `unsafe` Rust, by
+  kind of file; speed; the speed of single pieces; results that changed from run to run; who wrote the Rust,
+  and how it was asked; the environment. `docs/SCHEMAS.md` has them in a table, each with the record it is
+  made from and what is said when that is missing.
+- *A run that was skipped is not said to agree.* The README's row for the real inputs, the summary line, the
+  demo and the cockpit count those that do ("828 of 831 runs agree").
+- *`harness export` ends with one line on how far the checks reach,* which names the differences on record,
+  by the function told of below.
+- *From gate `q49`:* the race in the tests' set-up is mended. *From the wider comparison:* a refused
+  `features save` or `perf save` gives the fingerprint it wants. *And* the message on a file cut this minute
+  says "this cut stays: no command takes it back".
+
+**Four reads before the gate, and what each caught.** One Opus reviewer read and ran nothing. The session
+briefed it, so as before it is not independent of how the session sees things.
+1. *No.* Five things the README could say that would be false: "The tool called it", in the demo's README
+   and of a replayed answer, where no model was called; that no variable was set, under a table that shows a
+   run with one; that a way of calling the program was never compared, when it had run on real inputs; that
+   every piece had at least one of its functions run, counting a piece that is only data; and "Not measured"
+   or "was not run", of a record that is out of date or cannot be read. Seven smaller ones went with them,
+   such as the judge's three samples counted among the files without a word, and "agree on every one" beside
+   skipped runs.
+2. *No.* The paragraph on speed dropped every row that is not a figure. A workload on which the Rust behaved
+   differently from the C read "Not measured", or was left out beside "measured on 2 workloads". The
+   reviewer said that it had missed this on the first read.
+3. *No.* The speed files of single pieces were not read at all. "It behaves like the C wherever it was
+   compared" was still said over an older report that held differences, over a speed run that ended
+   otherwise than the C, and over a record that cannot be used. And the line on the screen was silent on a
+   difference the speed measure had found.
+4. *Yes:* "To fix before main: nothing."
+
+**Decided: the README no longer says that the Rust "behaves like the C wherever it was compared".** That
+sentence stood under "Worth knowing" in every exported README. *Why it goes.* It is true only if the tool
+knows every record in which a difference can stand, and three reads each found one more it did not know. The
+README now says: "It is meant as a faithful translation of the C. "How far the checks reach", above, says
+what was compared with the C and what was found." When a difference is on record, one sentence is added.
+This fails safe: a record that is ever missed costs a pointer, not a false claim. The builder, on its own,
+took the same claim out of the opening: "only after it passed the checks against its C that are told of
+below". The old sentence stood in the zstd export of 11:00 this day. By the records it was true there:
+nothing differed, and no speed was measured.
+
+**What ended the rounds.** The session asked the builder for a list of every file the tool writes that can
+hold the Rust run beside the C, each with the paragraph that reads it or the reason none needs to. The list
+found a record that nobody told: `units/<id>/rust-found-to-vary.jsonl`, what a check saw vary from run to
+run of the Rust in use. It has its paragraph now. One function, `harness_core::reach::differences`, decides
+which differences are on record; the added sentence and the screen's line read it and nothing else.
+
+**Decided, for later work: a sentence that says "all", "every", "never" or "wherever" about what was
+compared is written only beside a list of every record that could contradict it.** Otherwise it is not
+written.
+
+**The gate.** `q50` on `78a71558`, 16:08:57 to 16:51:48, clean, every line read, no test run twice: core
+584, llm 490, oracle 832, cli 367, tui 1,012, mcp 102, scan 160, detect 13. For the first time all eight
+crates went through the script itself. Pushed at 16:52. Before it the staged build had read the real zstd
+run with no line of its status different.
+
+**On the finished zstd, with the gate's build,** by the main session's account of the logs. No model was asked.
+- `harness inputs check`, 16:52:31 to 17:02:55: the same 19,680 runs (820 inputs in 24 forms), and the two
+  programs agree on every one. The false remark is gone.
+- `harness export`, done at 17:03:03: written out again, three samples identical. Status: 46 of 46.
+- *The question the wider comparison left open is answered.* The 3,395 runs with the same error all stand in
+  the five forms that expect a compressed file: `-d -c` 680, `-t` 680, `-l` 677, `-l -v` 677, `-d` 681. So
+  705 of those 4,100 runs did the work: 419 really decompressed or tested a file (140, 140 and 139) and 286
+  listed one (143 and 143). The forms differ in which files they take, which "about 140 files" had not
+  allowed for.
+- *The 32 scenarios run 555 of the 1,563 functions of the C that could be watched;* 72 could not be. 13
+  pieces have no function in their own files that any scenario runs: `u_datagen_rs`, `u_divsufsort_rs`,
+  `u_entropy_common_fse_decompress_rs`, `u_error_private_rs`, `u_huf_decompress_rs`, `u_lorem_rs`,
+  `u_benchfn_rs`, `u_zstd_compress_superblock_rs`, `u_zstd_compress_8_rs`, `u_zstd_preSplit_rs`,
+  `u_zdict_rs`, `u_fastcover_rs`, `u_dibio_rs`. Of `u_cover_rs` none was seen and some could not be watched.
+  `u_xxhash_rs` has none in its own files that could be watched.
+- *The start's last check* ran 4,800 runs (200 inputs in 24 forms), 810 with the same error.
+- *Planted mistakes:* over the 44 pieces measured, 882 of the 1,023 that counted were caught; 1,524 were
+  tried, of 30,823 places. The critic's 30,874 places also counted the 51 of `u_zstdcli_trace_rs`, none of
+  which counts.
+- *`unsafe`:* 1,231 in the 46 `ffi.rs`, 899 in the 90 files the tool writes itself, none in the 46
+  `logic.rs`: the same as the session's own count of the morning.
+- *Who wrote the Rust:* `claude-opus-5-6` 24 pieces, `claude-opus-5-5` 22. These are the names given with
+  the answers; the README says that the tool did not call the model.
+
+**The session's reading, said as its own:** the 555 of 1,563 functions is the soberest number of the day.
+The 32 named runs reach about a third of the functions, and none of them reaches the Huffman decoder or the
+reading of the entropy tables, because the four compressed files they decompress are zstd's small edge
+cases. The runs on real inputs decompress ordinary files and very likely reach both, but the features map
+watches the scenarios only, so no record says so.
+
+**Known, and not mended.**
+- One unreadable file in a piece's `rust-not-ended/` makes the tool drop a finding it had already read from
+  `rust-found-to-vary.jsonl` (`seen_of_crate`, `crates/harness-core/src/rust_varied.rs`). The README names
+  the file and says that what was seen "is not known", and the difference is not counted. It takes a file
+  damaged by hand or written by a newer tool. It is against the rule that a known difference is never
+  silent, so it is mended first.
+- Runs cut off twice in a row count as a difference from the C, also when the limit was shorter then and the
+  Rust has passed since. The words say that they were cut off.
+- "What was measured of single pieces is told next" can be followed by nothing but a file that cannot be
+  used.
+- The test that walks 17 cases of differences has them typed by hand. A new kind of difference does not
+  compile without words for the screen's line, but nothing forces a case for it.
+- Rust that builds of 2026-12-21 and 22 saw vary stands only in `attempts/**/varied.json`, and is not told.
+  The zstd run has no such file.
+- The same Rust text once judged wrong under an earlier C or test program, and green today, is not told. A
+  latest verdict that was replaced is lost the same way.
+- The tool's own helper files are not in the digest that says "the same Rust", and the paragraph on varied
+  results does not say so.
+- The total of functions may be too high; the features map covers the scenarios only; speed is measured with
+  the program's start still in C.
+- The tool's dates are UTC. The export of 17:03 on the 23rd reads 2026-12-24; the README says UTC, the
+  status line does not.
+- Not read by the reviewer: how `harness perf show` and the cockpit word the same rows on speed. Not run: a
+  real speed measure of single pieces; the tests' records are written through the tool's own writer. Not
+  tried: a person's own `cargo build --release` of the new export; the export's own build passed.
+
+**Next, in this order:** the unreadable file, with the smaller points above; then the tool records which
+pieces and functions the runs on real inputs reach, so that the README can say it. The kickoff has the
+detail.
+
+**Revisit when** an exported README is found to say more than a record holds, or a difference is found that
+`differences` does not know.

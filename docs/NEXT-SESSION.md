@@ -9,32 +9,32 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, written out. Compared more widely on 2026-12-23: 32 scenarios; 19,680 runs,
-  which are 820 files in 24 forms, about 700 of them really decompressing, testing or listing;
-  nothing differs. Say with it: the session wrote the scenarios and inputs, not the person; most
-  options never compared; `unsafe` used 2,130 times in code; no signal, no speed, no review by a
-  person. The critic's review: `docs/reviews/2026-12-23-…`.
-- **The trial runs the `q49` build.** Never an older one: its records would not be read.
+- **zstd, 46 of 46**, written out again (`q50`); its README says by itself how far the checks reach.
+  32 scenarios; 19,680 runs, which are 820 files in 24 forms, 705 of them really decompressing,
+  testing or listing; nothing differs. Say with it: the session wrote the scenarios and inputs; the
+  scenarios run 555 of 1,563 functions; most options never compared; `unsafe` used 2,130 times in
+  code; no signal, no speed, no review by a person. The critic's review:
+  `docs/reviews/2026-12-23-…`.
+- **The trial runs the `q50` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Gate `q49`, clean: core 561, llm 489, oracle 820, cli 367, tui 1011, mcp 102; scan 160, detect 13.
+- Gate `q50` (`78a71558`), clean: core 584, llm 490, oracle 832, cli 367, tui 1,012, mcp 102, scan
+  160, detect 13.
 
 ## Next, in order
 
-1. **What is left of the zstd comparison** (`DECISIONS.md`, 2026-12-23, "The wider comparison"): the
-   person chooses among the 32 scenarios, all of them the session's drafts; a scenario learns to say
-   stdin, a second file, the program's name and a folder; zstd's own tests with the Rust program as
-   the zstd under test; the program is written out again once gate `q50` is in, not before (the
-   false remark would go into its README).
-2. **With a builder, gate `q50`:** the tool says by itself how far its checks reach, in the
-   written-out README and in `status` (forms of the command, runs that did real work against runs
-   with the same error on both sides, speed not measured, variables no run set, the count of
-   `unsafe`, the start checked by whole-program runs only); the false "does not seem to read its
-   input"; the fingerprint in `features save`'s refusal; the race in the tests' set-up; the
-   reviewer's three points on `__FILE__`. Until it is in, a gate failure with "already holds
-   migration results made elsewhere" is read against the entry of gate `q49`.
-3. **The gate:** the script's list still names six crates (`harness-scan` and `harness-detect` are
-   run beside it by hand); the guide's check on the pushed commit.
+1. **A known difference is never silent** (`DECISIONS.md`, gate `q50`, "Known"): one unreadable file
+   in `rust-not-ended/` drops a finding already read from `rust-found-to-vary.jsonl`
+   (`seen_of_crate`, `rust_varied.rs`). With it: runs cut off twice, under a shorter limit, still
+   count as a difference; "is told next" with nothing after it; a test's 17 cases typed by hand;
+   `varied.json` (2026-12-21, 22) not told; the status line's UTC date, unsaid.
+2. **What is left of the zstd comparison** (same file, "The wider comparison"). First: the tool
+   records which pieces and functions the runs on real inputs reach (the features map watches the
+   scenarios only), so that the README can say it. Then a scenario that decompresses what a run
+   before it compressed, stdin, a second file, the program's name, a folder. zstd's own tests with
+   the Rust program as the zstd under test. The person chooses among the 32 scenarios, all of them
+   the session's drafts.
+3. **The guide's check on the pushed commit,** also when only documents changed after a gate.
 4. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
    keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
    once on a NEW project: the second is told `--adopt`, which would delete build folders.
@@ -119,13 +119,15 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   or what the person is told is first read by an independent reviewer; push when both clear it.
 - **A change that adds a state many places read,** or a line that promises no model or no cost, gets
   in its FIRST brief the rule in a sentence and the order to list every reader of it.
+- **"All", "every", "never" or "wherever" about what was compared** is written only beside a list of
+  every record that could contradict it; otherwise it is not written.
 - **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; about 42
-  minutes for all six crates; in the background, under `nice`; never two at once in one checkout;
-  read every line before pushing; `request_keep_awake` holds off the laptop's sleep). After a push,
-  copy `harness`, `harness-tui` and `harness-mcp` from `target/debug/` to the downloads folder's
-  `ruharness-bin/`, never while a run uses them. Touch no crate source while it runs: a file newer
-  than the built program makes harness-mcp's tests refuse. Timed tests that fail under load are
-  re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`,
+  minutes for all eight crates, named in its header; in the background, under `nice`; never two at
+  once in one checkout; read every line before pushing; `request_keep_awake` holds off the laptop's
+  sleep). After a push, copy `harness`, `harness-tui` and `harness-mcp` from `target/debug/` to the
+  downloads folder's `ruharness-bin/`, never while a run uses them. Touch no crate source while it
+  runs: a file newer than the built program makes harness-mcp's tests refuse. Timed tests that fail
+  under load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`,
   `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`; core
   `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`,
   `an_ignored_sighup_stays_ignored_when_detached`,
