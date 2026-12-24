@@ -677,21 +677,21 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
                 "No scenario could be compared. ".to_string()
             }
         }));
-        // Files or workloads were run too: then the samples are not all there
-        // was.
+        // Files were run too: then the samples are not all there was.
         let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
             || reach.start.real_inputs.is_some();
         text.push_str(&format!(
-            "As far as the records here tell{}, only the judge's three samples were run, by the C \
-             program and by this one, with the same result:\n\n{samples}\n",
-            match (ran_files, speed_ran(&reach.speed)) {
-                (false, false) => "",
-                (true, false) => ", and beside the runs on real inputs told of below",
-                (false, true) => ", and beside the runs of the speed measure told of below",
-                (true, true) => {
-                    ", and beside the runs on real inputs and those of the speed measure told of \
-                     below"
-                }
+            "As far as the records here tell{}, only the judge's three samples were run{}, by the \
+             C program and by this one, with the same result:\n\n{samples}\n",
+            if ran_files {
+                ", and beside the runs on real inputs told of below"
+            } else {
+                ""
+            },
+            match &reach.speed {
+                Speed::Recorded(record) if !record.rows.is_empty() =>
+                    " (the speed measure told of below may have run the program too)",
+                _ => "",
             }
         ));
     } else {
@@ -1035,8 +1035,8 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
         } else {
             ""
         },
-        if speed_ran(&reach.speed) {
-            " or a run of the speed measure"
+        if speed_on_record(&reach.speed) {
+            " or any run of the speed measure"
         } else {
             ""
         },
@@ -1072,16 +1072,13 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
     text
 }
 
-/// The speed measure ran the program with its pieces in Rust, and it is not
-/// known to have been an older one: it compares the results before it takes a
-/// time.
-fn speed_ran(speed: &Speed) -> bool {
-    let Speed::Recorded(record) = speed else {
-        return false;
-    };
-    let pieces = record.pieces.iter().map(|(_, row)| row);
-    (record.rows.iter().chain(pieces))
-        .any(|row| !matches!(row.not_counted, Some(NotCounted::Older(_))))
+/// A row of a speed measure is on record, the program's or a piece's: it may
+/// have run the program, whatever it came to and however old it is.
+fn speed_on_record(speed: &Speed) -> bool {
+    match speed {
+        Speed::Recorded(record) => !(record.rows.is_empty() && record.pieces.is_empty()),
+        Speed::NotMeasured => false,
+    }
 }
 
 /// The runs of which what they ran is in no count: for after what is said of
@@ -1098,8 +1095,8 @@ fn other_runs(reach: &Reach, runs: &WatchedRuns) -> String {
     if reach.start.real_inputs.is_some() {
         others.push("the runs on real inputs in the last check of the program's start".into());
     }
-    if speed_ran(&reach.speed) {
-        others.push("the runs of the speed measure".into());
+    if speed_on_record(&reach.speed) {
+        others.push("any run of the speed measure".into());
     }
     let mut others = others.iter();
     let Some(first) = others.next() else {
@@ -2456,6 +2453,51 @@ mod tests {
     use super::fixture::{reach, report, scenario, to_a_file};
     use super::*;
 
+    /// A record of the speed with one row, of the program.
+    fn one_row(came: Came, not_counted: Option<NotCounted>) -> Speed {
+        Speed::Recorded(Box::new(Measures {
+            rows: vec![Measure {
+                workload: "usage".into(),
+                came,
+                not_counted,
+                found_before: false,
+                later_try: None,
+            }],
+            command: "harness perf show".into(),
+            ..Measures::default()
+        }))
+    }
+
+    /// Its one row: nothing was started.
+    fn did_not_link() -> Speed {
+        one_row(Came::NoFigure(0, "the program did not link".into()), None)
+    }
+
+    /// Its one row: only the workload changed since.
+    fn older_speed() -> Speed {
+        let changed = vec!["the workload changed".to_string()];
+        one_row(Came::Figure, Some(NotCounted::Older(changed)))
+    }
+
+    /// Its one row is of a single piece.
+    fn of_one_piece() -> Speed {
+        let Speed::Recorded(mut record) = one_row(Came::Figure, None) else {
+            panic!("recorded")
+        };
+        let row = record.rows.remove(0);
+        record.pieces.push(("pieces/caller_rs".into(), row));
+        Speed::Recorded(record)
+    }
+
+    /// Its file is there and cannot be used.
+    fn cannot_be_read() -> Speed {
+        Speed::Recorded(Box::new(Measures {
+            unusable: Some("migration/perf/program.json".into()),
+            command: "harness perf show".into(),
+            ..Measures::default()
+        }))
+    }
+
     /// The section of `r`, which holds `said`.
     fn says(r: &Reach, said: &str) {
         let text = section("two", r);
@@ -2508,12 +2550,24 @@ mod tests {
              on real inputs told of below, only the judge's three samples were run, by the C \
              program and by this one, with",
         );
-        r.speed = super::fixture::differed();
-        says(
-            &r,
-            "tell, and beside the runs on real inputs and those of the speed measure told of \
-             below, only the judge's three samples were run, by",
-        );
+        // A row of the speed record, whatever it came to and however old, may
+        // be of runs of this program; no row, or none that can be read, tells
+        // nothing. One of a single piece is not of the program.
+        let only = "only the judge's three samples were run";
+        for speed in [did_not_link(), older_speed()] {
+            r.speed = speed;
+            says(
+                &r,
+                &format!(
+                    "told of below, {only} (the speed measure told of below may have run the \
+                     program too), by the C program and by this one, with the same result:"
+                ),
+            );
+        }
+        for speed in [Speed::NotMeasured, cannot_be_read(), of_one_piece()] {
+            r.speed = speed;
+            says(&r, &format!("told of below, {only}, by the C program"));
+        }
         r.speed = Speed::NotMeasured;
         r.real_inputs = RealInputs::NotRun;
         says(
@@ -2769,14 +2823,23 @@ mod tests {
             "checked it (whether one of the judge's three samples reaches one is not recorded): ",
         );
         // An older report compared this piece's Rust too, where another's
-        // changed since; the speed measure runs the whole program.
+        // changed since; a speed measure may have run the program.
         r.real_inputs = RealInputs::OutOfDate(Box::new(older(9, 0, 0)));
-        r.speed = super::fixture::differed();
-        says(
-            &r,
-            "checked it (whether one of the judge's three samples or a run on a real input or a \
-             run of the speed measure reaches one is not recorded): ",
-        );
+        for speed in [did_not_link(), older_speed(), of_one_piece()] {
+            r.speed = speed;
+            says(
+                &r,
+                "checked it (whether one of the judge's three samples or a run on a real input \
+                 or any run of the speed measure reaches one is not recorded): ",
+            );
+        }
+        for speed in [Speed::NotMeasured, cannot_be_read()] {
+            r.speed = speed;
+            says(
+                &r,
+                "samples or a run on a real input reaches one is not recorded): ",
+            );
+        }
         r.speed = Speed::NotMeasured;
         r.functions = Functions::NotRecorded("the program's C changed since".into());
         says(
@@ -3031,14 +3094,25 @@ mod tests {
             );
         }
         r.start.real_inputs = None;
-        // So did the speed measure, which compares before it takes a time.
-        r.speed = super::fixture::differed();
-        r.watched = none(40, &["pieces/caller_rs"]);
-        says(
-            &r,
-            "(what 20 other runs of that check ran is not known, nor what the runs of the speed \
-             measure ran).",
-        );
+        // So may a speed measure have, of the program or of a piece.
+        for speed in [did_not_link(), older_speed(), of_one_piece()] {
+            r.speed = speed;
+            r.watched = none(40, &["pieces/caller_rs"]);
+            says(
+                &r,
+                "checked it (what 20 other runs of that check ran is not known, nor what any run \
+                 of the speed measure ran).",
+            );
+            r.watched = none(60, &["pieces/caller_rs"]);
+            says(
+                &r,
+                "checked it (what any run of the speed measure ran is not known).",
+            );
+        }
+        for speed in [Speed::NotMeasured, cannot_be_read()] {
+            r.speed = speed;
+            says(&r, "only its own test program checked it.\n");
+        }
         r.speed = Speed::NotMeasured;
         // More than one of each.
         let two = || {
@@ -4532,7 +4606,7 @@ Which of the C's functions run on real inputs is not recorded: `harness inputs c
 records it.
 
 1 piece has no function in its own files that any scenario runs. As far as the records tell, only \
-its own test program checked it (whether one of the judge's three samples or a run on a real input or a run \
+its own test program checked it (whether one of the judge's three samples or a run on a real input or any run \
 of the speed measure reaches one is not recorded): `pieces/a`.
 
 Of 1 piece no function in its own files was seen to run, and some could not be watched, so whether a scenario runs \
