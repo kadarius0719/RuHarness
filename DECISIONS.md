@@ -9619,6 +9619,17 @@ found a record that nobody told: `units/<id>/rust-found-to-vary.jsonl`, what a c
 run of the Rust in use. It has its paragraph now. One function, `harness_core::reach::differences`, decides
 which differences are on record; the added sentence and the screen's line read it and nothing else.
 
+*The list's other half, kept here because no other page has it: the records that need no paragraph, and
+why.* It is the builder's, and the reviewer checked it against the code that writes them. Tries that were
+refused or replaced (`attempts/**`): if the same text is in use, it was judged again and passed. What the
+test program did against the C and its planted mistakes (`found-to-vary.jsonl`, `driver-measure.json`,
+`driver-not-measured.json`, `ruled-out.jsonl`, `driver-attempts/**`): no Rust is run there. A person's
+decisions (`superseded.jsonl`). Runs cut off once that a later check of the same Rust cleared
+(`rust-not-ended/withdrawn/`). Limits and lists (`perf/budget.toml`, `perf/workloads.toml`). What was
+written where (`export.json` and the markers in the output folders). Scratch (`build/**`). What is about
+the C alone (`observer/*`, `plan.toml`, `facts.jsonl`, `cut/`, `map/`). The reviewer named four more and
+called them harmless: `units/<id>/withdrawn/`, `oracle-latest.md`, `plan-run.json`, `cockpit.log`.
+
 **Decided, for later work: a sentence that says "all", "every", "never" or "wherever" about what was
 compared is written only beside a list of every record that could contradict it.** Otherwise it is not
 written.
