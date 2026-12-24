@@ -148,10 +148,21 @@ pub enum Watched {
     Unreadable(String),
     /// What it was made from changed since.
     Older(Box<OldWatched>),
-    /// Nothing could be watched, and why.
-    CouldNot(String),
+    /// Nothing could be watched.
+    CouldNot(Box<NothingWatched>),
     /// It is of the C, the forms of the command and the files as they are.
     Current(Box<WatchedRuns>),
+}
+
+/// A try to watch runs that came to nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NothingWatched {
+    /// Its date.
+    pub when: String,
+    /// Why.
+    pub why: String,
+    /// What changed since, for after "since then"; empty when nothing did.
+    pub changed: String,
 }
 
 /// What a record of watched runs held that no longer holds.
@@ -1160,12 +1171,18 @@ fn watched(reach: &Reach) -> String {
                 count(old.functions as u64, "function", "functions"),
             )
         }
-        Watched::CouldNot(why) => {
-            return format!(
-                "What runs on real inputs run of the C is not recorded, for they could not be \
-                 watched: {}.",
-                crate::text::safe_line(why).trim_end_matches('.')
-            )
+        Watched::CouldNot(no) => {
+            let mut text = format!(
+                "What runs on real inputs run of the C is not recorded: when {} last tried to \
+                 watch such runs, on {} UTC, it could not: {}.",
+                code(&reach.watch_command),
+                crate::text::safe_line(&no.when),
+                crate::text::safe_line(&no.why).trim_end_matches('.')
+            );
+            if !no.changed.is_empty() {
+                text.push_str(&format!(" Since then {}.", no.changed));
+            }
+            return text;
         }
         Watched::Current(runs) => runs,
     };
@@ -1248,10 +1265,10 @@ const NAMES_ON_A_LINE: usize = 5;
 pub fn watched_lines(functions: &Functions, watched: &Watched) -> Vec<String> {
     let runs = match watched {
         Watched::Current(runs) => runs,
-        Watched::CouldNot(why) => {
+        Watched::CouldNot(no) => {
             return vec![format!(
                 "which of the C's functions these runs run could not be watched: {}",
-                crate::text::safe_line(why)
+                crate::text::safe_line(&no.why)
             )]
         }
         Watched::Unreadable(file) => {
@@ -2948,6 +2965,13 @@ mod tests {
                  `pieces/caller_rs`."
             )
         };
+        let could_not = |changed: &str| {
+            Watched::CouldNot(Box::new(NothingWatched {
+                when: "2026-12-22".into(),
+                why: "the scratch copy does not build: no such file.".into(),
+                changed: changed.into(),
+            }))
+        };
         let old = OldWatched {
             when: "2026-12-22".into(),
             changed: "the program's C changed and the files it runs on changed".into(),
@@ -2978,9 +3002,18 @@ mod tests {
                 "known",
             ),
             (
-                Watched::CouldNot("the scratch copy does not build: no such file.".into()),
-                "What runs on real inputs run of the C is not recorded, for they could not be \
-                 watched: the scratch copy does not build: no such file.",
+                could_not(""),
+                "What runs on real inputs run of the C is not recorded: when `harness inputs \
+                 check` last tried to watch such runs, on 2026-12-22 UTC, it could not: the \
+                 scratch copy does not build: no such file.",
+                "recorded",
+            ),
+            (
+                could_not("the files it runs on changed"),
+                "What runs on real inputs run of the C is not recorded: when `harness inputs \
+                 check` last tried to watch such runs, on 2026-12-22 UTC, it could not: the \
+                 scratch copy does not build: no such file. Since then the files it runs on \
+                 changed.",
                 "recorded",
             ),
         ] {
@@ -3034,7 +3067,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            lines(&functions, Watched::CouldNot("it does not build".into())),
+            lines(
+                &functions,
+                Watched::CouldNot(Box::new(NothingWatched {
+                    why: "it does not build".into(),
+                    ..NothingWatched::default()
+                }))
+            ),
             ["which of the C's functions these runs run could not be watched: it does not build"]
         );
         assert_eq!(lines(&functions, Watched::NotRecorded), [""; 0]);

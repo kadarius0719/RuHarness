@@ -332,13 +332,12 @@ impl One<'_> {
     }
 }
 
-/// The forms of the command as today's scenarios give them, or `None` when
-/// they cannot be read.
-pub(crate) fn forms_now(flags: &[String], snapshot: &FeatureSnapshot) -> Option<Vec<Shape>> {
+/// The forms of the command that the comparison would run today: scenarios
+/// that cannot be read give it none.
+pub(crate) fn forms_now(flags: &[String], snapshot: &FeatureSnapshot) -> Vec<Shape> {
     let scenarios = match snapshot {
-        FeatureSnapshot::Invalid(_) => return None,
-        FeatureSnapshot::None => &[],
+        FeatureSnapshot::Invalid(_) | FeatureSnapshot::None => &[],
         FeatureSnapshot::Valid { features, .. } => features.scenarios.as_slice(),
     };
-    Some(ic::shapes(flags, scenarios).0)
+    ic::shapes(flags, scenarios).0
 }

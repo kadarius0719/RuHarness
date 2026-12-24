@@ -15,9 +15,9 @@ use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
 use harness_core::program::MAX_REAL_INPUTS;
 use harness_core::reach::{
-    BesideScenarios, Caught, Functions, Measure, Measures, NotCounted, OldReport, OldWatched,
-    Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses, Varied, Watched,
-    WatchedRuns, Writer,
+    BesideScenarios, Caught, Functions, Measure, Measures, NotCounted, NothingWatched, OldReport,
+    OldWatched, Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses, Varied,
+    Watched, WatchedRuns, Writer,
 };
 use harness_core::watched;
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
@@ -382,22 +382,30 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         of.target,
         of.ledger,
         of.facts,
-        forms.as_deref().unwrap_or_default(),
+        &forms,
         record.made_from.at_most.min(MAX_REAL_INPUTS),
     ) {
-        Ok(now) => record.made_from.changed(&now, forms.is_some()),
+        Ok(now) => {
+            (record.made_from).changed(&now, !matches!(of.snapshot, FeatureSnapshot::Invalid(_)))
+        }
         Err(_) => vec!["the scan of the C cannot be read"],
     };
+    let changed = changed.join(" and ");
+    // Before what changed since: a try that came to nothing watched no run.
+    if let Some(why) = record.could_not {
+        return Watched::CouldNot(Box::new(NothingWatched {
+            when: record.ran_at.chars().take(10).collect(),
+            why,
+            changed,
+        }));
+    }
     if !changed.is_empty() {
         return Watched::Older(Box::new(OldWatched {
             when: record.day().to_string(),
-            changed: changed.join(" and "),
+            changed,
             watched: record.watched,
             functions: record.functions.len(),
         }));
-    }
-    if let Some(why) = record.could_not {
-        return Watched::CouldNot(why);
     }
     let ran: BTreeSet<Pair> = (record.functions.iter())
         .filter(|p| all.contains(*p))
@@ -1049,7 +1057,7 @@ mod tests {
             std::fs::write(features::map_path(&ledger), map.to_bytes().expect("bytes"))
                 .expect("the map");
         };
-        let forms = crate::watched::forms_now(&[], &snapshot).expect("forms");
+        let forms = crate::watched::forms_now(&[], &snapshot);
         let record = Record {
             ran_at: "2026-12-23T10:00:00Z".into(),
             watched: 3,
@@ -1184,10 +1192,6 @@ mod tests {
         put("migration/inputs/one.txt", "2");
         assert_eq!(changed(&facts, &snapshot), "the files it runs on changed");
         put("migration/inputs/one.txt", "1");
-        assert_eq!(
-            changed(&facts, &FeatureSnapshot::Invalid("no".into())),
-            "the file that describes the scenarios cannot be read"
-        );
         store(&Record {
             made_from: MadeFrom {
                 program: "another".into(),
@@ -1198,10 +1202,20 @@ mod tests {
         assert_eq!(changed(&facts, &snapshot), "the program's C changed");
 
         // One of a copy that did not build, and one that cannot be read.
+        // The first is told as that, whatever changed since: it held no run.
         store(&record.could_not("the scratch copy does not build"));
+        let could_not = |changed: &str| {
+            Watched::CouldNot(Box::new(NothingWatched {
+                when: "2026-12-23".into(),
+                why: "the scratch copy does not build".into(),
+                changed: changed.into(),
+            }))
+        };
+        assert_eq!(now(&facts, &snapshot), could_not(""));
+        put("migration/inputs/one.txt", "2");
         assert_eq!(
             now(&facts, &snapshot),
-            Watched::CouldNot("the scratch copy does not build".into())
+            could_not("the files it runs on changed")
         );
         put("migration/features/real-inputs.json", "{");
         assert_eq!(

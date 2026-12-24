@@ -127,11 +127,15 @@ pub struct MadeFrom {
 impl MadeFrom {
     /// Which of it differs from `now`, in words for after "since then";
     /// empty when the record holds. `forms_known` is false when today's
-    /// scenarios cannot be read.
+    /// scenarios cannot be read: `now` then has the forms a check would run
+    /// without them.
     pub fn changed(&self, now: &MadeFrom, forms_known: bool) -> Vec<&'static str> {
         let mut why = Vec::new();
-        // The digest of a scan that is behind is never the same as any.
-        if self.program != now.program || now.program == features::STALE_PROGRAM {
+        // Of a scan that was behind the C, only another scan is known to be
+        // new. (A record of runs that were watched is never of one:
+        // [`Record::adds_up`].)
+        let was_behind = self.program == features::STALE_PROGRAM;
+        if self.program != now.program && !(was_behind && self.facts != now.facts) {
             why.push("the program's C changed");
         } else if self.facts != now.facts {
             why.push("the scan of the C changed");
@@ -142,10 +146,12 @@ impl MadeFrom {
         if self.probe != now.probe {
             why.push("the tool notes what runs in another way");
         }
-        if !forms_known {
-            why.push("the file that describes the scenarios cannot be read");
-        } else if !same_forms(&self.forms, &now.forms) {
-            why.push("the forms of the command changed");
+        if !same_forms(&self.forms, &now.forms) {
+            why.push(if forms_known {
+                "the forms of the command changed"
+            } else {
+                "the file that describes the scenarios cannot be read"
+            });
         }
         if self.files != now.files || self.at_most != now.at_most {
             why.push("the files it runs on changed");
@@ -154,12 +160,11 @@ impl MadeFrom {
     }
 }
 
-/// The same runs: which scenario a form comes from does not matter.
+/// The same runs: which scenario a form comes from does not matter, nor in
+/// what order they stand (each stands once, [`crate::inputs_check::shapes`]).
 fn same_forms(a: &[Shape], b: &[Shape]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(a, b)| a.args == b.args && a.stdout == b.stdout && a.env == b.env)
+    let same = |a: &Shape, b: &Shape| a.args == b.args && a.stdout == b.stdout && a.env == b.env;
+    a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| same(a, b)))
 }
 
 /// `forms` without what their runs came to.
@@ -302,7 +307,8 @@ impl Record {
             && match self.could_not {
                 Some(_) => nothing,
                 None => {
-                    self.watched.checked_add(self.not_counted_total()) == runs
+                    self.made_from.program != features::STALE_PROGRAM
+                        && self.watched.checked_add(self.not_counted_total()) == runs
                         && (self.watched > 0 || self.functions.is_empty())
                 }
             }
@@ -437,14 +443,30 @@ mod tests {
             }),
             "the program's C changed, the files it runs on changed"
         );
+        // Scenarios that cannot be read take away the forms they gave; where
+        // they gave none, the runs are the same.
+        assert_eq!(then.changed(&made_from(), false), [""; 0]);
+        let mut more = made_from();
+        let mut form = more.forms[0].clone();
+        form.args.insert(0, "-v".into());
+        more.forms.push(form);
         assert_eq!(
-            then.changed(&made_from(), false),
+            more.changed(&made_from(), false),
             ["the file that describes the scenarios cannot be read"]
         );
-        // A scan that is behind the C says nothing of the C, twice over.
+        // The same forms in another order are the same runs.
+        let mut turned = more.clone();
+        turned.forms.reverse();
+        assert_eq!(more.changed(&turned, true), [""; 0]);
+        // A scan that is behind the C says so once: nothing is known to have
+        // changed since it was behind before.
         let mut stale = made_from();
         stale.program = features::STALE_PROGRAM.into();
-        assert_eq!(stale.changed(&stale, true), ["the program's C changed"]);
+        assert_eq!(then.changed(&stale, true), ["the program's C changed"]);
+        assert_eq!(stale.changed(&stale, true), [""; 0]);
+        let mut scanned = made_from();
+        scanned.facts = "x".into();
+        assert_eq!(stale.changed(&scanned, true), ["the scan of the C changed"]);
     }
 
     /// The digest is of names and bytes, in their order.
@@ -514,6 +536,13 @@ mod tests {
             Record {
                 functions: vec![("a.c".into(), "f".into())],
                 ..could_not
+            },
+            Record {
+                made_from: MadeFrom {
+                    program: features::STALE_PROGRAM.into(),
+                    ..made_from()
+                },
+                ..record()
             },
             Record {
                 schema: "ruharness-features-map".into(),

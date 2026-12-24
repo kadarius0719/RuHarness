@@ -355,6 +355,13 @@ fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
         "the program's C changed since the scan (a file added, changed or gone): scan the project \
          first"
     );
+    // And that is what is said, not that the record is older than the C.
+    assert_eq!(
+        watched_lines(&target).expect("lines"),
+        [format!(
+            "which of the C's functions these runs run could not be watched: {why}"
+        )]
+    );
     two::scanned(root, &[]);
     let record = watched(&target, &report);
     assert_eq!((record.watched, record.functions.len()), (0, 0));
