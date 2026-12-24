@@ -660,7 +660,9 @@ does not tell. Every piece that has functions in its own files had at least one 
 Runs on real inputs were watched too, on a copy of the C that notes each function that runs: 4 of \
 the 4 runs that `harness inputs check` made on 2026-12-23 UTC, on 4 of its 4 files, the judge's \
 three samples among them. They ran 3 functions, each of which a scenario ran too. The scenarios and \
-these runs together were seen to run 3. Watching tells what the C runs; it compares nothing.
+these runs together were seen to run 3. Watching tells what the C runs, and compares \
+nothing: what was compared on real inputs is told under \"The real inputs\" above and \
+under \"The program's start\" below.
 
 **The program's start.** It has no test program of its own: only runs of the whole program \
 checked it. When it was last checked, the whole program was run on real inputs too, the judge's \

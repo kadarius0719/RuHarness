@@ -945,7 +945,7 @@ fn functions(reach: &Reach) -> Option<String> {
             text.push_str(&not_by_scenarios(reach, never_run, not_known));
         }
         if let Some(runs) = runs {
-            text.push_str(&by_neither(reach, runs));
+            text.push_str(&by_neither(runs));
         }
         if !no_function.is_empty() {
             text.push_str(&format!(
@@ -1038,7 +1038,7 @@ fn one_of_them(runs: &WatchedRuns) -> String {
 }
 
 /// The pieces that no scenario runs, by whether a watched run does.
-fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
+fn by_neither(runs: &WatchedRuns) -> String {
     let mut text = String::new();
     let of = |n: usize| {
         count(
@@ -1054,13 +1054,6 @@ fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
             one_of_them(runs),
             folders(&runs.reached)
         ));
-        // The C ran there; the Rust was held to it by the check alone.
-        if !matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0) {
-            text.push_str(
-                " That the Rust does there as the C does is not on record for the program as it \
-                 stands.",
-            );
-        }
     }
     if !runs.not_reached.is_empty() {
         text.push_str(&format!(
@@ -1272,7 +1265,11 @@ fn watched(reach: &Reach) -> String {
             count(runs.unknown as u64, "function", "functions")
         ));
     }
-    text.push_str(" Watching tells what the C runs; it compares nothing.");
+    // Both paragraphs are always there, whatever they hold.
+    text.push_str(
+        " Watching tells what the C runs, and compares nothing: what was compared on real inputs \
+         is told under \"The real inputs\" above and under \"The program's start\" below.",
+    );
     text
 }
 
@@ -2786,6 +2783,11 @@ mod tests {
                                  record does not tell. 1 could not be watched, so whether a \
                                  scenario runs it is not known.\n\n";
 
+    /// How what the watched runs tell ends.
+    const COMPARES_NOTHING: &str =
+        "Watching tells what the C runs, and compares nothing: what was compared on real inputs \
+         is told under \"The real inputs\" above and under \"The program's start\" below.";
+
     /// A record that holds: which pieces are reached is then told, and the
     /// sentence that it is not recorded is gone. Only a piece that neither a
     /// scenario nor a watched run reaches had nothing but its test program.
@@ -2795,12 +2797,13 @@ mod tests {
         let tells = |r: &Reach, more: &str| {
             assert_eq!(after_the_scenarios(r), format!("{SCENARIOS_RAN}{more}"));
         };
-        let numbers = "Runs on real inputs were watched too, on a copy of the C that notes each \
+        let numbers = format!(
+            "Runs on real inputs were watched too, on a copy of the C that notes each \
                        function that runs: 40 of the 60 runs that `harness inputs check` made on \
                        2026-12-23 UTC, on 20 of its 30 files, the judge's three samples among \
                        them. They ran 3 functions, 1 of which no scenario ran. The scenarios \
-                       and these runs together were seen to run 3. Watching tells what the C runs; \
-                       it compares nothing.";
+                       and these runs together were seen to run 3. {COMPARES_NOTHING}"
+        );
         r.watched = Watched::Current(Box::new(WatchedRuns {
             reached: vec!["pieces/caller_rs".into()],
             ..watched_runs()
@@ -2808,16 +2811,22 @@ mod tests {
         let reached = "\n\nOf 1 piece no function in its own files was seen to run in a scenario, \
                        and one of the 40 watched runs ran one: `pieces/caller_rs`.";
         tells(&r, &format!("{numbers}{reached}"));
-        // The C ran there; that the Rust did as it does is the check's to say.
-        r.real_inputs = RealInputs::NotRun;
-        tells(
-            &r,
-            &format!(
-                "{numbers}{reached} That the Rust does there as the C does is not on record for \
-                 the program as it stands."
-            ),
-        );
-        r.real_inputs = reach().real_inputs;
+        // What was compared is told in the two paragraphs it points at, which
+        // are there whatever the records hold.
+        for real in [
+            RealInputs::NotRun,
+            RealInputs::Unreadable("migration/inputs-check.json".into()),
+            RealInputs::OutOfDate(Box::new(older(9, 0, 0))),
+            reach().real_inputs,
+        ] {
+            r.real_inputs = real;
+            tells(&r, &format!("{numbers}{reached}"));
+            let text = section("two", &r);
+            let at = |words: &str| text.find(words).expect("there");
+            let watched = at("Runs on real inputs were watched too");
+            assert!(at("\n\n**The real inputs.** ") < watched);
+            assert!(at("\n\n**The program's start.** ") > watched);
+        }
         // Reached by nothing: with the number of runs that were watched, and
         // of those that were not.
         let none = |watched: u64, pieces: &[&str]| {
@@ -2895,7 +2904,7 @@ mod tests {
                  together were seen to run 2. Of 2 more runs what ran is not counted (1: the C \
                  program did not finish in 10 s; 1: no notes of what ran could be read). The \
                  record names 1 function that the program's C does not have, not counted here. \
-                 Watching tells what the C runs; it compares nothing.\n\n\
+                 {COMPARES_NOTHING}\n\n\
                  1 piece has no function in its own files that a scenario or the one watched run \
                  ran. As far as the records tell, only its own test program checked it (what 2 \
                  other runs of that check ran is not known): `pieces/caller_rs`."
@@ -2940,14 +2949,13 @@ mod tests {
         }));
         let text = after_the_scenarios(&r);
         assert!(
-            text.ends_with(
+            text.ends_with(&format!(
                 "which pieces no scenario runs is not recorded.\n\nRuns on real inputs were \
                  watched too, on a copy of the C that notes each function that runs: 40 of the 60 \
                  runs that `harness inputs check` made on 2026-12-23 UTC, on 20 of its 30 files, \
                  the judge's three samples among them. They ran 3 functions. The scenarios and \
-                 these runs together were seen to run 3. Watching tells what the C runs; it \
-                 compares nothing."
-            ),
+                 these runs together were seen to run 3. {COMPARES_NOTHING}"
+            )),
             "{text}"
         );
     }
@@ -2978,7 +2986,7 @@ mod tests {
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no map of it was \
                  made.\n\n{runs} Which of these a scenario runs is not recorded. 2 functions could \
-                 not be watched. Watching tells what the C runs; it compares nothing.\n\n\
+                 not be watched. {COMPARES_NOTHING}\n\n\
                  1 piece has no function in its own files that one of the 40 watched runs ran. \
                  Whether a scenario runs one is not recorded (what 20 other runs of that check ran \
                  is not known): `pieces/caller_rs`.{not_known}"
@@ -2990,8 +2998,7 @@ mod tests {
             after_the_scenarios(&r),
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no scenario is \
-                 described.\n\n{runs} 2 functions could not be watched. Watching tells what the C \
-                 runs; it compares nothing.\n\n\
+                 described.\n\n{runs} 2 functions could not be watched. {COMPARES_NOTHING}\n\n\
                  1 piece has no function in its own files that one of the 40 watched runs ran. As \
                  far as the records tell, only its own test program checked it (what 20 other runs \
                  of that check ran is not known): `pieces/caller_rs`.{not_known}"
