@@ -244,6 +244,9 @@ pub struct WatchedRuns {
     /// lacks a scenario, and are held to the watched runs alone when it tells
     /// nothing: then this one is empty.
     pub reached: Vec<String>,
+    /// Those of them, in no other list, whose C stood in for their Rust in
+    /// the comparison: it did not build then.
+    pub reached_as_c: Vec<String>,
     /// Those of which neither ran one, and every one was watched.
     pub not_reached: Vec<String>,
     /// Those of which neither was seen to, and some could not be watched.
@@ -851,6 +854,13 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
             )
         ));
     }
+    match report.pieces.iter().filter(|p| p.in_use == "c").count() {
+        0 => {}
+        n => text.push_str(&format!(
+            " In these runs the C stood in for the Rust of {}, which did not build then.",
+            count(n as u64, "piece", "pieces")
+        )),
+    }
     // What makes the report current is the Rust alone.
     text.push_str(
         " The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
@@ -1143,11 +1153,21 @@ fn may_have_run(runs: &WatchedRuns, or_scenario: bool) -> String {
 /// The pieces that no scenario runs, by whether a watched run does.
 fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
     let mut text = String::new();
-    if !runs.reached.is_empty() {
+    for (reached, but) in [
+        (&runs.reached, ""),
+        (
+            &runs.reached_as_c,
+            ", but where those runs were compared the C stood in for its Rust",
+        ),
+    ] {
+        if reached.is_empty() {
+            continue;
+        }
         text.push_str(&format!(
-            "\n\nNo scenario was seen to run a function in the own files of {}, and {}{} did: {}.",
-            pieces(&runs.reached),
-            match runs.reached.len() {
+            "\n\nNo scenario was seen to run a function in the own files of {}, and {}{} \
+             did{but}: {}.",
+            pieces(reached),
+            match reached.len() {
                 1 => "",
                 _ => "for each of them ",
             },
@@ -1155,7 +1175,7 @@ fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
                 1 => "the one watched run".to_string(),
                 n => format!("at least one of the {} watched runs", thousands(n)),
             },
-            folders(&runs.reached)
+            folders(reached)
         ));
     }
     if !runs.not_reached.is_empty() {
@@ -3020,6 +3040,35 @@ mod tests {
              measure ran).",
         );
         r.speed = Speed::NotMeasured;
+        // A piece that was its C in the runs that were compared: no run on
+        // record there checked its Rust, and both paragraphs say so.
+        let mut with_c = report();
+        with_c.pieces = [("u-caller", "c"), ("u-callee", "rust")]
+            .map(|(unit, in_use)| crate::inputs_check::Piece {
+                unit: unit.into(),
+                rust: "blake3:r".into(),
+                in_use: in_use.into(),
+            })
+            .into();
+        r.real_inputs = RealInputs::Current(Box::new(with_c));
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            reached_as_c: vec!["pieces/caller_rs".into()],
+            ..watched_runs()
+        }));
+        tells(
+            &r,
+            &format!(
+                "{numbers}\n\nNo scenario was seen to run a function in the own files of 1 piece, \
+                 and at least one of the 40 watched runs did, but where those runs were compared \
+                 the C stood in for its Rust: `pieces/caller_rs`."
+            ),
+        );
+        says(
+            &r,
+            " In these runs the C stood in for the Rust of 1 piece, which did not build then. The \
+             pieces' Rust is the same as when this check ran;",
+        );
+        r.real_inputs = reach().real_inputs;
         // More than one of each.
         let two = || {
             vec![
