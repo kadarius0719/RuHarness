@@ -1014,13 +1014,22 @@ fn only_test_programs(n: usize) -> &'static str {
 /// The pieces that no scenario runs, where no watched run tells more.
 fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -> String {
     let mut text = String::new();
-    // The map holds what the scenarios ran, and no other run.
-    let files_ran = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
-        || reach.start.real_inputs.is_some();
+    // The map holds what the scenarios ran, and no other run. An older report
+    // compared a piece's Rust too, where only another's changed since.
+    let files_ran = match &reach.real_inputs {
+        RealInputs::Current(r) => r.counts.runs > 0,
+        RealInputs::OutOfDate(old) => old.counts.runs > 0,
+        _ => false,
+    } || reach.start.real_inputs.is_some();
     let also = format!(
-        " (whether one of the judge's three samples{} reaches one is not {})",
+        " (whether one of the judge's three samples{}{} reaches one is not {})",
         if files_ran {
             " or a run on a real input"
+        } else {
+            ""
+        },
+        if speed_ran(&reach.speed) {
+            " or a run of the speed measure"
         } else {
             ""
         },
@@ -1056,6 +1065,18 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
     text
 }
 
+/// The speed measure ran the program with its pieces in Rust, and it is not
+/// known to have been an older one: it compares the results before it takes a
+/// time.
+fn speed_ran(speed: &Speed) -> bool {
+    let Speed::Recorded(record) = speed else {
+        return false;
+    };
+    let pieces = record.pieces.iter().map(|(_, row)| row);
+    (record.rows.iter().chain(pieces))
+        .any(|row| !matches!(row.not_counted, Some(NotCounted::Older(_))))
+}
+
 /// The runs of which what they ran is in no count: for after what is said of
 /// pieces that none of the watched runs reached.
 fn other_runs(reach: &Reach, runs: &WatchedRuns) -> String {
@@ -1069,6 +1090,9 @@ fn other_runs(reach: &Reach, runs: &WatchedRuns) -> String {
     }
     if reach.start.real_inputs.is_some() {
         others.push("the runs on real inputs in the last check of the program's start".into());
+    }
+    if speed_ran(&reach.speed) {
+        others.push("the runs of the speed measure".into());
     }
     let mut others = others.iter();
     let Some(first) = others.next() else {
@@ -2724,6 +2748,16 @@ mod tests {
             &r,
             "checked it (whether one of the judge's three samples reaches one is not recorded): ",
         );
+        // An older report compared this piece's Rust too, where another's
+        // changed since; the speed measure runs the whole program.
+        r.real_inputs = RealInputs::OutOfDate(Box::new(older(9, 0, 0)));
+        r.speed = super::fixture::differed();
+        says(
+            &r,
+            "checked it (whether one of the judge's three samples or a run on a real input or a \
+             run of the speed measure reaches one is not recorded): ",
+        );
+        r.speed = Speed::NotMeasured;
         r.functions = Functions::NotRecorded("the program's C changed since".into());
         says(
             &r,
@@ -2977,6 +3011,15 @@ mod tests {
             );
         }
         r.start.real_inputs = None;
+        // So did the speed measure, which compares before it takes a time.
+        r.speed = super::fixture::differed();
+        r.watched = none(40, &["pieces/caller_rs"]);
+        says(
+            &r,
+            "(what 20 other runs of that check ran is not known, nor what the runs of the speed \
+             measure ran).",
+        );
+        r.speed = Speed::NotMeasured;
         // More than one of each.
         let two = || {
             vec![
@@ -4461,8 +4504,8 @@ Which of the C's functions run on real inputs is not recorded: `harness inputs c
 records it.
 
 1 piece has no function in its own files that any scenario runs. As far as the records tell, only \
-its own test program checked it (whether one of the judge's three samples or a run on a real input reaches one \
-is not recorded): `pieces/a`.
+its own test program checked it (whether one of the judge's three samples or a run on a real input or a run \
+of the speed measure reaches one is not recorded): `pieces/a`.
 
 Of 1 piece no function in its own files was seen to run, and some could not be watched, so whether a scenario runs \
 one is not known: `pieces/b`.
