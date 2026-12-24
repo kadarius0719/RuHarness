@@ -1,0 +1,509 @@
+//! What the runs on real inputs run of the C (docs/SCHEMAS.md
+//! "`<ledger>/features/real-inputs.json`"): once `harness inputs check` has
+//! compared the two programs and written its report, some of the same runs
+//! are made again on the copy of the C that the features map builds, which
+//! notes each function that runs. This is the record of that. It says what
+//! the C ran, compares nothing, and gates nothing: no verdict, no count of
+//! the comparison and no other record's being current looks at it.
+//!
+//! It is a file of its own, in the folder of the features and their map: a
+//! version of the tool that does not know it reads the report as before (a
+//! file it does not know directly inside `migration/` would make it refuse
+//! the whole ledger), and a damaged one takes nothing from the report.
+
+use crate::error::Error;
+use crate::features;
+use crate::inputs_check::{FoundInput, Shape, Skip};
+use crate::ledger::Ledger;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The record's file, in the features folder.
+pub const FILE: &str = "real-inputs.json";
+/// The record's `schema`.
+pub const SCHEMA_NAME: &str = "ruharness-real-inputs-watched";
+/// The record's `schema_version`.
+pub const SCHEMA_VERSION: u64 = 1;
+/// Largest record read.
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Longest [`Record::could_not`], in characters.
+const MAX_WHY: usize = 600;
+
+/// Why what a run ran is not counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotCounted {
+    /// The run could not have been compared either: it did not end by
+    /// itself, or its input could not be read.
+    Skipped(Skip),
+    /// The C did otherwise than the copy that notes what runs.
+    CopyDiffers,
+    /// It left no notes that can be read.
+    NoNotes,
+}
+
+impl NotCounted {
+    /// Every reason, in the order they are told.
+    pub const ALL: [NotCounted; 7] = [
+        NotCounted::Skipped(Skip::CTimedOut),
+        NotCounted::Skipped(Skip::CCrashed),
+        NotCounted::Skipped(Skip::COverflow),
+        NotCounted::Skipped(Skip::CExecFailed),
+        NotCounted::Skipped(Skip::InputUnreadable),
+        NotCounted::CopyDiffers,
+        NotCounted::NoNotes,
+    ];
+
+    /// Its name in the record.
+    pub fn token(self) -> &'static str {
+        match self {
+            NotCounted::Skipped(skip) => skip.token(),
+            NotCounted::CopyDiffers => "copy-differs",
+            NotCounted::NoNotes => "no-notes",
+        }
+    }
+
+    /// In words, for after a colon.
+    pub fn words(self) -> String {
+        match self {
+            NotCounted::Skipped(skip) => skip.words(),
+            NotCounted::CopyDiffers => {
+                "the C program did otherwise than the copy that notes what runs".to_string()
+            }
+            NotCounted::NoNotes => "no notes of what ran could be read".to_string(),
+        }
+    }
+}
+
+/// What a record was made from: while all of it is as it was, the record
+/// holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeFrom {
+    /// The digest of the scan's facts ([`features::facts_digest`]).
+    pub facts: String,
+    /// The C program's ([`features::program_digest_now`]).
+    pub program: String,
+    /// OS and architecture ([`features::platform`]).
+    pub platform: String,
+    /// What put the notes in ([`features::MAP_PROBE`]).
+    pub probe: String,
+    /// The forms of the command that were run, their own counts left out.
+    pub forms: Vec<Shape>,
+    /// The files were the first so many that
+    /// [`crate::inputs_check::gather`] lists.
+    pub at_most: usize,
+    /// The digest of those files, names and bytes ([`files_digest`]).
+    pub files: String,
+}
+
+impl MadeFrom {
+    /// Which of it differs from `now`, in words for after "since then";
+    /// empty when the record holds. `forms_known` is false when today's
+    /// scenarios cannot be read.
+    pub fn changed(&self, now: &MadeFrom, forms_known: bool) -> Vec<&'static str> {
+        let mut why = Vec::new();
+        // The digest of a scan that is behind is never the same as any.
+        if self.program != now.program || now.program == features::STALE_PROGRAM {
+            why.push("the program's C changed");
+        } else if self.facts != now.facts {
+            why.push("the scan of the C changed");
+        }
+        if self.platform != now.platform {
+            why.push("the computer is of another kind");
+        }
+        if self.probe != now.probe {
+            why.push("the tool notes what runs in another way");
+        }
+        if !forms_known {
+            why.push("the file that describes the scenarios cannot be read");
+        } else if !same_forms(&self.forms, &now.forms) {
+            why.push("the forms of the command changed");
+        }
+        if self.files != now.files || self.at_most != now.at_most {
+            why.push("the files it runs on changed");
+        }
+        why
+    }
+}
+
+/// The same runs: which scenario a form comes from does not matter.
+fn same_forms(a: &[Shape], b: &[Shape]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| a.args == b.args && a.stdout == b.stdout && a.env == b.env)
+}
+
+/// `forms` without what their runs came to.
+pub fn plain_forms(forms: &[Shape]) -> Vec<Shape> {
+    forms
+        .iter()
+        .map(|f| Shape {
+            one_result: None,
+            counts: None,
+            ..f.clone()
+        })
+        .collect()
+}
+
+/// The digest of `inputs`: the name each is run under, how it is shown and
+/// its bytes, in order; one that cannot be read has none.
+pub fn files_digest(inputs: &[FoundInput]) -> String {
+    let mut text = String::new();
+    for input in inputs {
+        let bytes = match input.bytes() {
+            Ok(bytes) => crate::hash::bytes_hash(&bytes),
+            Err(_) => "unreadable".to_string(),
+        };
+        text.push_str(&format!("{:?} {:?} {bytes}\n", input.shown, input.run_name));
+    }
+    crate::hash::bytes_hash(text.as_bytes())
+}
+
+/// The runs and files of the comparison that the watched runs were chosen
+/// from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Of {
+    /// Its runs.
+    pub runs: u64,
+    /// Its files, the judge's samples among them.
+    pub files: u64,
+}
+
+/// `<ledger>/features/real-inputs.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// [`SCHEMA_NAME`].
+    pub schema: String,
+    /// [`SCHEMA_VERSION`].
+    pub schema_version: u64,
+    /// When the runs were watched (`YYYY-MM-DDTHH:MM:SSZ`).
+    pub ran_at: String,
+    /// What it was made from.
+    pub made_from: MadeFrom,
+    /// What the watched runs were chosen from.
+    pub of: Of,
+    /// How many files were run, in every form.
+    pub files: u64,
+    /// Why nothing could be watched (the copy did not build, say); every
+    /// count below is then 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub could_not: Option<String>,
+    /// The runs that were watched from start to end.
+    pub watched: u64,
+    /// The rest of them, by [`NotCounted::token`]: what they ran is in no
+    /// count here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_counted: BTreeMap<String, u64>,
+    /// The functions, `[file, canonical id]` as the features map names them,
+    /// that ran in one of the `watched` runs; sorted.
+    pub functions: Vec<(String, String)>,
+    /// Those that could not be watched.
+    pub unwatched: Vec<(String, String)>,
+}
+
+impl Record {
+    /// A record of nothing yet: what it is made from, and of what.
+    pub fn new(made_from: MadeFrom, of: Of, files: u64) -> Record {
+        Record {
+            schema: SCHEMA_NAME.to_string(),
+            schema_version: SCHEMA_VERSION,
+            ran_at: crate::ledger::now_utc(),
+            made_from,
+            of,
+            files,
+            could_not: None,
+            watched: 0,
+            not_counted: BTreeMap::new(),
+            functions: Vec::new(),
+            unwatched: Vec::new(),
+        }
+    }
+
+    /// Nothing could be watched, and `why`: no other count stands.
+    pub fn could_not(mut self, why: &str) -> Record {
+        let words: Vec<&str> = why.split_whitespace().collect();
+        let why = crate::text::safe_line(&words.join(" "));
+        self.could_not = Some(why.chars().take(MAX_WHY).collect());
+        self.watched = 0;
+        self.not_counted.clear();
+        self.functions.clear();
+        self.unwatched.clear();
+        self
+    }
+
+    /// Its bytes on disk: pretty JSON, one newline at the end.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| {
+            Error::Invariant(format!("cannot serialize what the real inputs ran: {e}"))
+        })?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    /// The runs of which what ran is not counted.
+    pub fn not_counted_total(&self) -> u64 {
+        self.not_counted
+            .values()
+            .fold(0, |a, b| a.saturating_add(*b))
+    }
+
+    /// The day it was made (`YYYY-MM-DD`, UTC).
+    pub fn day(&self) -> &str {
+        self.ran_at.get(..10).unwrap_or(&self.ran_at)
+    }
+
+    /// Whether its counts are such as the tool writes.
+    fn adds_up(&self) -> bool {
+        let known = |token: &String| NotCounted::ALL.iter().any(|n| n.token() == token);
+        let nothing = self.watched == 0
+            && self.not_counted.is_empty()
+            && self.functions.is_empty()
+            && self.unwatched.is_empty();
+        let runs = self.files.checked_mul(self.made_from.forms.len() as u64);
+        self.not_counted.keys().all(known)
+            && self.files <= self.of.files
+            && runs.is_some_and(|runs| runs <= self.of.runs)
+            && match self.could_not {
+                Some(_) => nothing,
+                None => {
+                    self.watched.checked_add(self.not_counted_total()) == runs
+                        && (self.watched > 0 || self.functions.is_empty())
+                }
+            }
+    }
+}
+
+/// The record's path for `ledger`.
+pub fn path(ledger: &Ledger) -> PathBuf {
+    features::features_dir(ledger).join(FILE)
+}
+
+/// What reading the record gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loaded {
+    /// There is none.
+    None,
+    /// It is there, and cannot be used.
+    Unreadable,
+    /// It.
+    Record(Box<Record>),
+}
+
+/// The record on disk (bounded, never through a link). One whose counts do
+/// not add up is not one the tool wrote, and cannot be used.
+pub fn load(ledger: &Ledger) -> Loaded {
+    let path = path(ledger);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::None,
+        _ => {}
+    }
+    let record = crate::ledger::read_regular(&path, MAX_BYTES)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+        .filter(|r| r.schema == SCHEMA_NAME && r.schema_version <= SCHEMA_VERSION)
+        .filter(Record::adds_up);
+    match record {
+        Some(record) => Loaded::Record(Box::new(record)),
+        None => Loaded::Unreadable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inputs_check::{shapes, Source};
+
+    /// A folder of the test's own, gone with it.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("mkdir");
+            TempDir(dir)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn made_from() -> MadeFrom {
+        MadeFrom {
+            facts: "f".into(),
+            program: "p".into(),
+            platform: "macos-aarch64".into(),
+            probe: features::MAP_PROBE.into(),
+            forms: shapes(&["-c".to_string()], &[]).0,
+            at_most: 200,
+            files: "i".into(),
+        }
+    }
+
+    fn record() -> Record {
+        Record {
+            watched: 3,
+            not_counted: [("c-timed-out".to_string(), 1)].into(),
+            functions: vec![("a.c".into(), "f".into())],
+            unwatched: vec![("a.c".into(), "g".into())],
+            ..Record::new(made_from(), Of { runs: 9, files: 9 }, 4)
+        }
+    }
+
+    /// A record is held to each thing it was made from, each said by name;
+    /// a scenario renamed changes no run.
+    #[test]
+    fn a_record_holds_while_what_it_was_made_from_is_as_it_was() {
+        let then = made_from();
+        assert_eq!(then.changed(&made_from(), true), [""; 0]);
+        let mut renamed = made_from();
+        renamed.forms[0].from.push("zip/one".into());
+        renamed.forms[0].one_result = Some(false);
+        assert_eq!(then.changed(&renamed, true), [""; 0]);
+        let with = |change: fn(&mut MadeFrom)| {
+            let mut now = made_from();
+            change(&mut now);
+            then.changed(&now, true).join(", ")
+        };
+        assert_eq!(with(|m| m.facts = "x".into()), "the scan of the C changed");
+        assert_eq!(with(|m| m.program = "x".into()), "the program's C changed");
+        assert_eq!(
+            with(|m| m.platform = "x".into()),
+            "the computer is of another kind"
+        );
+        assert_eq!(
+            with(|m| m.probe = "x".into()),
+            "the tool notes what runs in another way"
+        );
+        assert_eq!(
+            with(|m| m.forms[0].args.insert(0, "-v".into())),
+            "the forms of the command changed"
+        );
+        assert_eq!(
+            with(|m| m.forms.clear()),
+            "the forms of the command changed"
+        );
+        assert_eq!(
+            with(|m| m.files = "x".into()),
+            "the files it runs on changed"
+        );
+        assert_eq!(
+            with(|m| {
+                m.program = "x".into();
+                m.files = "x".into();
+            }),
+            "the program's C changed, the files it runs on changed"
+        );
+        assert_eq!(
+            then.changed(&made_from(), false),
+            ["the file that describes the scenarios cannot be read"]
+        );
+        // A scan that is behind the C says nothing of the C, twice over.
+        let mut stale = made_from();
+        stale.program = features::STALE_PROGRAM.into();
+        assert_eq!(stale.changed(&stale, true), ["the program's C changed"]);
+    }
+
+    /// The digest is of names and bytes, in their order.
+    #[test]
+    fn the_files_digest_is_of_their_names_and_their_bytes() {
+        let dir = TempDir::new("watched-files");
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).expect("write");
+            FoundInput {
+                shown: name.to_string(),
+                source: Source::File { path, cap: 100 },
+                run_name: name.to_string(),
+            }
+        };
+        let (a, b) = (file("a", "1"), file("b", "2"));
+        let digest = files_digest(&[a.clone(), b.clone()]);
+        assert_eq!(files_digest(&[a.clone(), b.clone()]), digest);
+        assert_ne!(files_digest(&[b.clone(), a.clone()]), digest);
+        assert_ne!(files_digest(std::slice::from_ref(&a)), digest);
+        file("b", "3");
+        assert_ne!(files_digest(&[a.clone(), b.clone()]), digest);
+        std::fs::remove_file(dir.path().join("b")).expect("the test's own file");
+        assert_ne!(files_digest(&[a, b]), digest);
+    }
+
+    /// None, one that cannot be used, and one that reads back as written.
+    #[test]
+    fn a_record_that_is_not_there_is_not_one_that_cannot_be_read() {
+        let dir = TempDir::new("watched-load");
+        let ledger = Ledger::new(dir.path());
+        assert_eq!(load(&ledger), Loaded::None);
+        let path = path(&ledger);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+        let put = |record: &Record| {
+            std::fs::write(&path, record.to_bytes().expect("bytes")).expect("write");
+            load(&ledger)
+        };
+        assert_eq!(put(&record()), Loaded::Record(Box::new(record())));
+        let could_not = record().could_not("the copy does not build:\nno");
+        assert_eq!(
+            could_not.could_not.as_deref(),
+            Some("the copy does not build: no")
+        );
+        assert!(could_not.functions.is_empty() && could_not.watched == 0);
+        assert_eq!(put(&could_not), Loaded::Record(Box::new(could_not.clone())));
+        // Not what the tool writes: more runs than there were, a reason it
+        // does not know, functions of no run, another record.
+        for wrong in [
+            Record {
+                watched: 4,
+                ..record()
+            },
+            Record {
+                files: 10,
+                ..record()
+            },
+            Record {
+                not_counted: [("tired".to_string(), 1)].into(),
+                ..record()
+            },
+            Record {
+                watched: 0,
+                not_counted: [("c-timed-out".to_string(), 4)].into(),
+                ..record()
+            },
+            Record {
+                functions: vec![("a.c".into(), "f".into())],
+                ..could_not
+            },
+            Record {
+                schema: "ruharness-features-map".into(),
+                ..record()
+            },
+            Record {
+                schema_version: 2,
+                ..record()
+            },
+        ] {
+            assert_eq!(put(&wrong), Loaded::Unreadable, "{wrong:?}");
+        }
+        std::fs::write(&path, "{").expect("write");
+        assert_eq!(load(&ledger), Loaded::Unreadable);
+        std::fs::remove_file(&path).expect("the test's own file");
+        std::fs::create_dir(&path).expect("mkdir");
+        assert_eq!(load(&ledger), Loaded::Unreadable);
+    }
+
+    /// Every reason has a name of its own, and words.
+    #[test]
+    fn every_reason_not_to_count_a_run_has_a_name_and_words() {
+        let names: std::collections::BTreeSet<&str> =
+            NotCounted::ALL.iter().map(|n| n.token()).collect();
+        assert_eq!(names.len(), NotCounted::ALL.len());
+        assert!(NotCounted::ALL.iter().all(|n| !n.words().is_empty()));
+    }
+}

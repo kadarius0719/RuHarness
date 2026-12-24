@@ -60,6 +60,7 @@ pub mod traits;
 pub mod verdict;
 pub mod waiting;
 pub mod walk;
+pub mod watched;
 pub mod worth_knowing;
 pub mod writer_notes;
 
