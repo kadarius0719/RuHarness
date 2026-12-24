@@ -75,11 +75,10 @@ fn every_run_is_identical_and_the_report_is_written() {
     let lines: Vec<&str> = run.stdout.lines().collect();
     // The comparison's line, then which of the C's functions its runs were
     // seen to run.
-    let [.., last, watched] = lines[..] else {
-        panic!("{}", run.stdout)
-    };
+    let at = |words: &str| lines.iter().position(|l| l.contains(words)).expect(words);
+    let watched = lines[lines.len() - 1];
     assert_eq!(
-        last,
+        lines[at("inputs check: 20 runs (4 inputs")],
         // One of zopfli's 11 pieces is in Rust: the program as it stands
         // is compared (2026-12-19).
         "inputs check: 20 runs (4 inputs, 5 ways): the program as it stands (1 of 11 pieces in \
@@ -102,9 +101,11 @@ fn every_run_is_identical_and_the_report_is_written() {
         "the project holds more than one file: {}",
         run.stdout
     );
-    // Its report was on disk before anything was watched.
-    let at = |words: &str| lines.iter().position(|l| l.contains(words)).expect(words);
-    assert!(at("wrote migration/inputs-check.json") < at("copying source_dir"));
+    // Its report was on disk, and what it came to on the screen, before
+    // anything was watched: whatever ends the watching hides none of it.
+    let came_to = at("agree on every one");
+    assert!(at("wrote migration/inputs-check.json") < came_to);
+    assert!(came_to < at("copying source_dir"));
     let ctx = harness_core::TargetContext::load(&root).expect("loads");
     let ledger = harness_core::ledger::Ledger::of(&ctx);
     let report = harness_core::inputs_check::load(&ledger).expect("the report is on disk");
@@ -161,6 +162,80 @@ fn every_run_is_identical_and_the_report_is_written() {
     assert_eq!(check["different"], 0);
     assert_eq!(check["path"], "migration/inputs-check.json");
     assert_eq!(kinds.last(), Some(&"result"));
+}
+
+/// A watching that comes to nothing (the copy of the C does not build, for an
+/// include that leaves the source folder) takes nothing from the comparison:
+/// its report is the one the comparison alone gives, and so is the exit code,
+/// where the two programs agree and where they do not.
+#[test]
+fn a_watching_that_fails_changes_neither_the_report_nor_the_exit_code() {
+    struct Quiet;
+    impl harness_oracle::InputsProgress for Quiet {
+        fn message(&mut self, _: &str) {}
+        fn runs(&mut self, _: u64, _: u64) {}
+    }
+    use common::two;
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("inputs-cli-fails-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = common::Scratch::new(root);
+    let ctx = two::lay_out(&root);
+    two::set_plan(&root, "verified", "pending", "\"u-callee\"");
+    common::write(&root.join("src/outside.h"), "#define EXTRA 1\n");
+    let c = root.join("src/two/callee.c");
+    let text = std::fs::read_to_string(&c).unwrap();
+    common::write(&c, &format!("#include \"../outside.h\"\n{text}"));
+    two::scanned(&root, &[]);
+    let ledger = harness_core::ledger::Ledger::of(&ctx);
+    let wrong = two::CALLEE_RS.replace("wrapping_add(7)", "wrapping_add(8)");
+    for (rust, code, came_to) in [
+        (two::CALLEE_RS, 0, "agree on every one"),
+        (wrong.as_str(), 10, "4 of 4 runs differ"),
+    ] {
+        two::write_crate(&root, "u-callee", "callee_rs", rust);
+        let harness_oracle::InputsCheck::Done(mut alone, _) =
+            harness_oracle::inputs_check(&ctx, 4, &mut Quiet).unwrap()
+        else {
+            panic!("it runs")
+        };
+        let target = root.to_str().unwrap();
+        let run = harness(&["inputs", "check", "--target", target, "--max-inputs", "4"]);
+        assert_eq!(run.code, code, "{}\n{}", run.stdout, run.stderr);
+        let path = harness_core::inputs_check::report_path(&ledger);
+        let written = std::fs::read(&path).unwrap();
+        // When it ran is all that is not the same.
+        let report = harness_core::inputs_check::load(&ledger).unwrap();
+        alone.ran_at = report.ran_at;
+        assert_eq!(
+            String::from_utf8_lossy(&written),
+            String::from_utf8_lossy(&alone.to_bytes().unwrap())
+        );
+        // The comparison's words, and then what became of the watching.
+        let summary = run.stdout.find(came_to).expect(came_to);
+        let failed = run
+            .stdout
+            .find("inputs check: which of the C's functions these runs run could not be watched: ")
+            .expect("said");
+        assert!(summary < run.stdout.find("copying source_dir").expect("said"));
+        assert!(summary < failed, "{}", run.stdout);
+        // Nor does a record that cannot be written change it.
+        let record = harness_core::watched::path(&ledger);
+        std::fs::remove_file(&record).unwrap();
+        std::fs::create_dir(&record).unwrap();
+        common::write(&record.join("in-the-way"), "");
+        let run = harness(&["inputs", "check", "--target", target, "--max-inputs", "4"]);
+        assert_eq!(run.code, code, "{}\n{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout.contains(
+                "inputs check: which of the C's functions these runs run is not recorded: "
+            ),
+            "{}",
+            run.stdout
+        );
+        std::fs::remove_dir_all(&record).unwrap();
+    }
 }
 
 #[test]

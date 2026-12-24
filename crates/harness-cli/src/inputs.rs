@@ -10,6 +10,7 @@ use crate::{
     lock_ledger, out, report, require_sandbox, safe_ledger_dir, TargetArg, EXIT_ORACLE_RED,
 };
 use anyhow::{bail, Result};
+use harness_core::error::Error;
 use harness_core::features::FEATURES_DIR;
 use harness_core::inputs_check::{self as ic, Report};
 use harness_core::ledger::Ledger;
@@ -58,42 +59,65 @@ pub(crate) fn cmd_check(
         linked: report.mixed_link.is_none(),
         path: shown.display().to_string(),
     });
-    let said = watch(&ctx, &ledger, (&report, &ran_on), &mut progress);
+    // All that the comparison came to is said before anything is watched:
+    // that takes about as long again, and may be interrupted.
     out(ic::summary_line(&report));
     if let Some(remark) = ic::one_result_remark(&report) {
         out(format!("inputs check: {remark}"));
     }
-    for line in said? {
+    for line in watch(&ctx, &ledger, (&report, &ran_on), &mut progress)? {
         out(format!("inputs check: {line}"));
     }
     Ok(if report.agrees() { 0 } else { EXIT_ORACLE_RED })
 }
 
 /// Watch which of the C's functions the runs just compared run, write the
-/// record of it,
-/// and what to say of it at the end. The comparison's report is on disk by
-/// now, and whatever this comes to, it stands.
+/// record of it, and what to say of it at the end. The comparison's report is
+/// on disk by now, and whatever this comes to, it stands: the one error is an
+/// interrupt.
 fn watch(
     ctx: &TargetContext,
     ledger: &Ledger,
     (report, ran_on): (&Report, &harness_oracle::RanOn),
     progress: &mut Progress,
 ) -> Result<Vec<String>> {
-    let Some(record) = harness_oracle::watch_real_inputs(ctx, report, ran_on, progress)? else {
-        return Ok(Vec::new());
+    let record = match recorded(harness_oracle::watch_real_inputs(
+        ctx, report, ran_on, progress,
+    ))? {
+        Ok(Some(record)) => record,
+        Ok(None) => return Ok(Vec::new()),
+        Err(line) => return Ok(vec![line]),
     };
     let path = watched::path(ledger);
     let written = safe_ledger_dir(ctx, &[FEATURES_DIR]).and_then(|_| {
-        harness_core::ledger::write_atomic(&path, &record.to_bytes()?)?;
-        Ok(harness_oracle::watched_lines(ctx)?)
+        Ok(harness_core::ledger::write_atomic(
+            &path,
+            &record.to_bytes()?,
+        )?)
     });
-    // A record that cannot be written is said, and is no failure of the
-    // check.
-    Ok(written.unwrap_or_else(|why| {
+    if let Err(why) = written {
+        return Ok(vec![not_recorded(&why)]);
+    }
+    Ok(harness_oracle::watched_lines(ctx).unwrap_or_else(|why| {
         vec![format!(
-            "which of the C's functions these runs run is not recorded: {why}"
+            "which of the C's functions these runs run is recorded, and cannot be told here: {why}"
         )]
     }))
+}
+
+/// What the watching `came_to`: an interrupt ends the command, and any other
+/// error is a line to say, no failure of the check.
+fn recorded<T>(came_to: Result<T, Error>) -> Result<Result<T, String>> {
+    match came_to {
+        Ok(record) => Ok(Ok(record)),
+        Err(Error::Interrupted) => Err(Error::Interrupted.into()),
+        Err(why) => Ok(Err(not_recorded(&why))),
+    }
+}
+
+/// The line that says there is no record, and `why`.
+fn not_recorded(why: &dyn std::fmt::Display) -> String {
+    format!("which of the C's functions these runs run is not recorded: {why}")
 }
 
 /// The lines before the summary: what was left out, the pieces named, the
@@ -249,4 +273,24 @@ struct CheckEvent {
     linked: bool,
     /// The report, under the project root.
     path: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only an interrupt ends the command for what the watching came to.
+    #[test]
+    fn an_error_of_the_watching_is_a_line_and_an_interrupt_is_not() {
+        assert_eq!(recorded(Ok(1)).expect("no end"), Ok(1));
+        assert_eq!(
+            recorded::<()>(Err(Error::Invariant("no facts".into()))).expect("no end"),
+            Err("which of the C's functions these runs run is not recorded: no facts".into())
+        );
+        let ended = recorded::<()>(Err(Error::Interrupted)).expect_err("it ends");
+        assert!(matches!(
+            ended.downcast_ref::<Error>(),
+            Some(Error::Interrupted)
+        ));
+    }
 }

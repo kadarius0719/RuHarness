@@ -6119,8 +6119,8 @@ them. It changes no piece's status and no verdict: its only result is a report.
   since, nothing is watched, and the record says so. Nothing is watched when
   the program as it stands does not link (nothing was run). What cannot be done (the copy does
   not build, the scan is behind the C) is written in the record,
-  `<ledger>/features/real-inputs.json` below, and said on the screen; only an interrupt ends
-  the command.
+  `<ledger>/features/real-inputs.json` below, and said on the screen; no error of it but an interrupt ends
+  the command, and what the comparison came to is on the screen before it begins.
 - **Output**: progress lines (`inputs check: building …`, `inputs check: 1,200 of 17,825
   runs` every ten seconds), the left-out and too-large counts, each kept difference with a
   short excerpt of each side, each piece tried, `inputs check: wrote <ledger>/inputs-check.json`,
@@ -6137,14 +6137,16 @@ them. It changes no piece's status and no verdict: its only result is a report.
   229` (for several ways: `in each way it was run, …, so these runs show 2 behaviours, not
   2,000`; for some of them: `run with -9, every input gave the same output: the program does not
   seem to read its input that way`). The cockpit's Inputs View says the same, and the export's
-  README adds it to the real-inputs row. Last, at most two lines on the watched runs, from their
+  README adds it to the real-inputs row. All of this is said before anything is watched. Last,
+  after the watching's own progress lines, at most two lines on the watched runs, from their
   record and the features map as the export's README reads them, the pieces those in Rust:
   `inputs check: watched 400 of the 17,825 runs: they were seen to run 310 functions of the C, 12 of
   which no scenario ran; the scenarios and these runs together were seen to run 325` (`; 2 more were
   chosen and do not count as watched (2: the C program did not finish in 10 s)`; `(what the scenarios run is not recorded:
   <why>)` without a current map) and `inputs check: 2 pieces in Rust have no function that a
   scenario or one of the 400 watched runs ran: u-a, u-b` (at most five names, then `and N more`);
-  or `inputs check: which of the C's functions these runs run could not be watched: <why>`.
+  or `inputs check: which of the C's functions these runs run could not be watched: <why>`; or
+  `… is not recorded: <why>` when no record could be made or written.
   **Exit** 0 when no run differed; 10 (a red verify's code) when one did
   or the program as it stands does not link; 1 for a refusal or a harness error.
 - **Events** (`--json`): `inputs-progress` `{done, of}` (at the start, every two seconds,

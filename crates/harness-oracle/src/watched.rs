@@ -63,8 +63,9 @@ pub(crate) fn made_from(
 /// made of `target`, run: its forms of the command on the first of its files, at most
 /// [`MAX_REAL_INPUTS`] (the choice the check of the program's start makes),
 /// the judge's samples among them. `None` when the comparison ran nothing:
-/// there is nothing of it to watch. Whatever cannot be done is in the record;
-/// only an interrupt is an error.
+/// there is nothing of it to watch. Whatever cannot be done is in the record.
+/// An error is an interrupt, or that what the record would be held to could
+/// not be worked out: there is no record then.
 pub fn watch(
     target: &TargetContext,
     report: &Report,
