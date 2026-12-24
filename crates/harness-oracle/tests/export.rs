@@ -1024,7 +1024,7 @@ fn the_readme_tells_every_row_of_the_speed_of_single_pieces() {
 
 /// The Rust in use passed its check, and another check, with other C, once saw
 /// it do otherwise from run to run: that is told, and what was seen of other
-/// Rust is not.
+/// Rust is not. A damaged note beside it is named, and hides nothing.
 #[test]
 fn the_readme_tells_what_a_check_saw_vary_of_the_rust_in_use() {
     let tmp = TempDir::new("export-varied");
@@ -1062,6 +1062,20 @@ fn the_readme_tells_what_a_check_saw_vary_of_the_rust_in_use() {
         "{}",
         done.reaches
     );
+    let note = ledger.rust_not_ended_dir("u-main").join("0123.json");
+    write(&note, "{");
+    let damaged = written(run(&target, &to, Some("two")));
+    let readme = std::fs::read_to_string(to.join("README.md")).expect("the README");
+    assert!(
+        readme.contains(
+            "saw this:\n\n- `two`, on 2026-12-20: `2 of 5 runs did not match the C`\n\n\
+             What else an earlier check may have seen is not known: \
+             `migration/units/u-main/rust-not-ended/0123.json` could not be read.\n\n"
+        ),
+        "{readme}"
+    );
+    assert!(readme.contains("that section tells of it"), "{readme}");
+    assert_eq!(damaged.reaches, done.reaches);
 }
 
 /// The start's last check runs a scenario's form on real inputs whether or not

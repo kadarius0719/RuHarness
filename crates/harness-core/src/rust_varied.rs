@@ -188,45 +188,74 @@ pub fn known(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<Option<Finding>,
     Ok((found.into_iter().filter(|f| f.holds_for(of))).min_by_key(|f| !f.certain()))
 }
 
+/// What [`seen_of_crate`] could read, and what it could not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenOfCrate {
+    /// Each finding, and whether it was held against the Rust (a note of runs
+    /// that were only cut off, once, was not).
+    pub found: Vec<(Finding, bool)>,
+    /// The files, or the folder of the notes, that could not be read whole:
+    /// there may be more in them.
+    pub unreadable: Vec<PathBuf>,
+}
+
 /// All that checks saw vary of the Rust of `unit` that stands in the crate
-/// `dir`, whatever it was judged with then, and whether each was held against
-/// it (a note of runs that were only cut off, once, was not). A check that
-/// passed since, with another compiler or another linked piece, does not undo
-/// what was seen: for a reader who is told of it, never for a verdict. An
-/// error names the file that cannot be read.
-pub fn seen_of_crate(
-    ledger: &Ledger,
-    unit: &str,
-    dir: &Path,
-) -> Result<Vec<(Finding, bool)>, Error> {
-    let (_, listed) = read(&ledger.rust_found_to_vary_path(unit))?;
-    let mut all: Vec<(Finding, bool)> = listed.into_iter().map(|f| (f, true)).collect();
+/// `dir`, whatever it was judged with then. A check that passed since, with
+/// another compiler or another linked piece, does not undo what was seen: for
+/// a reader who is told of it, never for a verdict. One file, or one line of
+/// the list, that cannot be read takes away nothing of what the others hold.
+pub fn seen_of_crate(ledger: &Ledger, unit: &str, dir: &Path) -> SeenOfCrate {
+    let mut seen = SeenOfCrate::default();
+    let list = ledger.rust_found_to_vary_path(unit);
+    let missing = |path: &Path| {
+        std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    match crate::ledger::read_regular(&list, MAX_BYTES) {
+        Ok(bytes) => {
+            let lines = bytes.split(|b| *b == b'\n');
+            // What ends the last line is no line of its own.
+            let lines = lines.filter(|line| !line.is_empty());
+            let read: Vec<Option<Finding>> = lines
+                .map(|line| serde_json::from_slice(line).ok())
+                .collect();
+            if read.iter().any(Option::is_none) {
+                seen.unreadable.push(list);
+            }
+            (seen.found).extend(read.into_iter().flatten().map(|f| (f, true)));
+        }
+        Err(_) if missing(&list) => {}
+        Err(_) => seen.unreadable.push(list),
+    }
     let notes = ledger.rust_not_ended_dir(unit);
+    let mut paths = Vec::new();
     match std::fs::read_dir(&notes) {
         Ok(entries) => {
-            let mut paths = Vec::new();
             for entry in entries {
-                paths.push(entry.map_err(|e| Error::io(&notes, e))?.path());
-            }
-            paths.sort();
-            // The notes taken back stand in a folder beside these.
-            for path in paths
-                .iter()
-                .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            {
-                let bytes = crate::ledger::read_regular(path, MAX_BYTES)?;
-                let note = serde_json::from_slice(&bytes)
-                    .map_err(|e| Error::parse(path, e.to_string()))?;
-                all.push((note, false));
+                match entry {
+                    Ok(entry) => paths.push(entry.path()),
+                    Err(_) => {
+                        seen.unreadable.push(notes);
+                        break;
+                    }
+                }
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Error::io(&notes, e)),
+        Err(_) => seen.unreadable.push(notes),
+    }
+    paths.sort();
+    // The notes taken back stand in a folder beside these.
+    for path in (paths.into_iter()).filter(|p| p.extension().is_some_and(|e| e == "json")) {
+        let note = crate::ledger::read_regular(&path, MAX_BYTES).ok();
+        match note.and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+            Some(note) => seen.found.push((note, false)),
+            None => seen.unreadable.push(path),
+        }
     }
     // A crate without the two files is never on the list.
     let files = digest_of_crate(dir).unwrap_or_default();
-    all.retain(|(f, _)| f.files == files);
-    Ok(all)
+    seen.found.retain(|(f, _)| f.files == files);
+    seen
 }
 
 /// Whether all that was ever held against the Rust `of` of `unit` is that runs
@@ -563,7 +592,7 @@ mod tests {
 
     /// What was seen of the Rust that stands there is found again whatever it
     /// was judged with; of other Rust, nothing; and a file that cannot be read
-    /// is named.
+    /// is named, and takes away nothing of what the others hold.
     #[test]
     fn what_was_seen_of_the_rust_in_use_is_found_whatever_it_was_judged_with() {
         let root = std::env::temp_dir().join(format!("rust-seen-{}", std::process::id()));
@@ -586,8 +615,9 @@ mod tests {
             add(&ledger, "u", of, ("differential-driver", detail), None).expect("added");
         };
         let seen = || -> Vec<(String, bool)> {
-            let seen = seen_of_crate(&ledger, "u", &dir).expect("reads");
-            seen.into_iter().map(|(f, c)| (f.inputs, c)).collect()
+            let seen = seen_of_crate(&ledger, "u", &dir);
+            assert_eq!(seen.unreadable, [] as [PathBuf; 0]);
+            seen.found.into_iter().map(|(f, c)| (f.inputs, c)).collect()
         };
         write("// one\n");
         assert_eq!(seen(), []);
@@ -617,12 +647,38 @@ mod tests {
         };
         passed(&ledger, "u", of).expect("passed");
         assert_eq!(seen(), [("old c".to_string(), true)]);
-        let list = ledger.rust_found_to_vary_path("u");
-        std::fs::write(&list, "{").expect("written");
-        let Err(Error::Parse { path, .. }) = seen_of_crate(&ledger, "u", &dir) else {
-            panic!("it cannot be read")
+        // Whatever cannot be read, what can is told, and the path is named.
+        let in_part = || -> (Vec<(String, bool)>, Vec<PathBuf>) {
+            let seen = seen_of_crate(&ledger, "u", &dir);
+            let found = seen.found.into_iter().map(|(f, c)| (f.inputs, c));
+            (found.collect(), seen.unreadable)
         };
-        assert_eq!(path, list);
+        let old = ("old c".to_string(), true);
+        let cut_off = ("new c".to_string(), false);
+        let notes = ledger.rust_not_ended_dir("u");
+        let damaged = notes.join("0000.json");
+        std::fs::write(&damaged, "{").expect("written");
+        assert_eq!(in_part(), (vec![old.clone()], vec![damaged.clone()]));
+        // A note that can be read, after the damaged one.
+        saw("new c", &cut);
+        assert_eq!(
+            in_part(),
+            (vec![old.clone(), cut_off.clone()], vec![damaged.clone()])
+        );
+        // A line of the list, between two that can be read, and all of it.
+        let list = ledger.rust_found_to_vary_path("u");
+        let line = std::fs::read_to_string(&list).expect("the list");
+        std::fs::write(&list, format!("{line}{{\"newer\": 1}}\n{line}")).expect("written");
+        assert_eq!(
+            in_part(),
+            (
+                vec![old.clone(), old, cut_off.clone()],
+                vec![list.clone(), damaged.clone()]
+            )
+        );
+        std::fs::remove_file(&list).expect("the test's own file");
+        std::fs::create_dir(&list).expect("a folder in its place");
+        assert_eq!(in_part(), (vec![cut_off], vec![list, damaged]));
         std::fs::remove_dir_all(&root).expect("the test's own folder");
     }
 

@@ -1403,7 +1403,12 @@ fn varied(varied: &Varied) -> Option<String> {
     }
     if !varied.unreadable.is_empty() {
         text.push_str(&format!(
-            "What an earlier check may have seen is not known: {} could not be read.",
+            "{} an earlier check may have seen is not known: {} could not be read.",
+            if varied.seen.is_empty() {
+                "What"
+            } else {
+                "What else"
+            },
             folders(&varied.unreadable)
         ));
     }
@@ -2708,6 +2713,17 @@ mod tests {
              - `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n\
              - `pieces/caller_rs`, on 2026-12-20: `timed out` (seen once, and a busy computer does \
              that too: it says nothing certain)\n\n",
+        );
+        // Beside a file that cannot be read, what was read is told all the
+        // same.
+        r.varied.unreadable = vec!["migration/units/u/rust-not-ended/1.json".into()];
+        says(
+            &r,
+            "- `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n\
+             - `pieces/caller_rs`, on 2026-12-20: `timed out` (seen once, and a busy computer does \
+             that too: it says nothing certain)\n\n\
+             What else an earlier check may have seen is not known: \
+             `migration/units/u/rust-not-ended/1.json` could not be read.\n\n",
         );
         r.varied.seen.clear();
         r.varied.unreadable = vec!["migration/units/u/rust-found-to-vary.jsonl".into()];

@@ -563,24 +563,16 @@ fn varied(from: &From<'_>) -> Varied {
             continue;
         };
         let dir = from.ledger.unit_dir(&unit.id).join(krate);
-        match harness_core::rust_varied::seen_of_crate(from.ledger, &unit.id, &dir) {
-            Ok(found) => (out.seen).extend(found.into_iter().map(|(finding, certain)| {
-                (
-                    folder.to_string(),
-                    Seen {
-                        on: finding.on,
-                        said: finding.detail,
-                        certain,
-                    },
-                )
-            })),
-            Err(Error::Parse { path, .. } | Error::Io { path, .. }) => {
-                out.unreadable.push(shown(from, &path))
-            }
-            Err(_) => {
-                (out.unreadable).push(shown(from, &from.ledger.rust_found_to_vary_path(&unit.id)))
-            }
+        let seen = harness_core::rust_varied::seen_of_crate(from.ledger, &unit.id, &dir);
+        for (finding, certain) in seen.found {
+            let seen = Seen {
+                on: finding.on,
+                said: finding.detail,
+                certain,
+            };
+            out.seen.push((folder.to_string(), seen));
         }
+        (out.unreadable).extend(seen.unreadable.iter().map(|path| shown(from, path)));
     }
     out
 }
