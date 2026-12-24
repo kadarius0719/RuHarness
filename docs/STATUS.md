@@ -267,9 +267,10 @@ accepted, first on copies and then on the real run.
 - **Five more were only touched** (counted by hand at 39 pieces, with the first ten scenarios). Of
   part 9 of that file, the first ten ways reach the few functions that look up a level's settings.
   Most of the benchmark itself never runs, nor the ready-made decompression dictionary (`-D`). The
-  long-distance matching has its option (`--long`) among the forms since 2026-12-23; how much of
-  it those runs reach was not measured. The tracing piece is called and does nothing in this
-  build.
+  long-distance matching has its option (`--long`) among the forms since 2026-12-23; by the record
+  of 2026-12-24 the watched runs were seen to run 16 functions in its file
+  (`lib/compress/zstd_ldm.c`) and the scenarios 11 (how many it has was not counted). The tracing
+  piece is called and does nothing in this build.
 - **zstd's own tests were never run** against the finished program.
 - **A test program that hangs once in very many runs could count as good.** A run that does not end
   is first only noted, because a busy machine does that too. It is held against the test program
