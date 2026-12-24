@@ -428,15 +428,7 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         .filter(|p| all.contains(*p) && !ran.contains(*p))
         .cloned()
         .collect();
-    // Of a piece that was its C in the comparison no Rust was compared.
-    let was_c = |unit: &Unit| match of.real_inputs {
-        RealInputs::Current(report) => {
-            (report.pieces.iter()).any(|p| p.unit == unit.id && p.in_use == "c")
-        }
-        _ => false,
-    };
-    let (mut reached, mut reached_as_c) = (Vec::new(), Vec::new());
-    let (mut not_reached, mut not_known) = (Vec::new(), Vec::new());
+    let (mut reached, mut not_reached, mut not_known) = (Vec::new(), Vec::new(), Vec::new());
     // Beside a map with a scenario missing, which pieces no scenario runs is
     // not known.
     if mapped.is_none_or(|map| map.incomplete == 0) {
@@ -450,7 +442,6 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
                 _ => match seen(unit, all, &[&ran], &not_seen) {
                     // "No scenario ran it" is the map's to say.
                     InPiece::Ran if mapped.is_none() => continue,
-                    InPiece::Ran if was_c(unit) => &mut reached_as_c,
                     InPiece::Ran => &mut reached,
                     InPiece::NotKnown => &mut not_known,
                     _ => &mut not_reached,
@@ -488,7 +479,6 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
             either: ran.union(&map.ran).count(),
         }),
         reached,
-        reached_as_c,
         not_reached,
         not_known,
     }))
@@ -1122,11 +1112,6 @@ mod tests {
                 .expect("the map");
         };
         let forms = crate::watched::forms_now(&[], &snapshot);
-        let of_another = |change: fn(&mut ic::Report)| {
-            let mut other = report.clone();
-            change(&mut other);
-            RealInputs::Current(Box::new(other))
-        };
         let its = Of {
             ran_at: report.ran_at.clone(),
             runs: 9,
@@ -1189,32 +1174,10 @@ mod tests {
                 either: 2,
             }),
             reached: vec!["pieces/add".into()],
-            reached_as_c: Vec::new(),
             not_reached: vec!["pieces/sub".into()],
             not_known: Vec::new(),
         };
         assert_eq!(current(&facts), expected);
-
-        // A piece whose Rust did not build when those runs were compared was
-        // its C there: that a watched run reached it checked none of its Rust.
-        let with_c = of_another(|r| {
-            r.pieces = [("u-add", "c"), ("u-sub", "rust")]
-                .map(|(unit, in_use)| ic::Piece {
-                    unit: unit.into(),
-                    rust: String::new(),
-                    in_use: in_use.into(),
-                })
-                .into();
-        });
-        let as_c = WatchedRuns {
-            reached: Vec::new(),
-            reached_as_c: vec!["pieces/add".into()],
-            ..expected.clone()
-        };
-        assert_eq!(
-            beside(&with_c, &facts, &snapshot),
-            Watched::Current(Box::new(as_c))
-        );
 
         // Where the two disagree on what could be watched, less is claimed.
         store_map(
@@ -1317,6 +1280,11 @@ mod tests {
         // And only beside the report of its own runs: with none there, one
         // that is out of date, one that cannot be read, one of another run,
         // or one of a program that did not link, no piece is named.
+        let of_another = |change: fn(&mut ic::Report)| {
+            let mut other = report.clone();
+            change(&mut other);
+            RealInputs::Current(Box::new(other))
+        };
         let states = [
             (RealInputs::NotRun, NoLonger::NoReport),
             (
