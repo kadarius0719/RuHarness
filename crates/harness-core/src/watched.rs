@@ -13,7 +13,7 @@
 
 use crate::error::Error;
 use crate::features;
-use crate::inputs_check::{FoundInput, Shape, Skip};
+use crate::inputs_check::{FoundInput, Shape, Skip, RUN_TIMEOUT_SECS};
 use crate::ledger::Ledger;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -33,9 +33,18 @@ const MAX_WHY: usize = 600;
 /// Why what a run ran is not counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotCounted {
-    /// The run could not have been compared either: it did not end by
-    /// itself, or its input could not be read.
+    /// The run could not have been compared either: the C program did not
+    /// end by itself, or its input could not be read.
     Skipped(Skip),
+    /// The C program ended, and the copy that notes what runs did not in the
+    /// time a run is given.
+    CopyTimedOut,
+    /// A signal ended the copy.
+    CopyCrashed,
+    /// The copy printed or left more than is kept.
+    CopyOverflow,
+    /// The copy could not be started.
+    CopyNotStarted,
     /// The C did otherwise than the copy that notes what runs.
     CopyDiffers,
     /// It left no notes that can be read.
@@ -44,12 +53,16 @@ pub enum NotCounted {
 
 impl NotCounted {
     /// Every reason, in the order they are told.
-    pub const ALL: [NotCounted; 7] = [
+    pub const ALL: [NotCounted; 11] = [
         NotCounted::Skipped(Skip::CTimedOut),
         NotCounted::Skipped(Skip::CCrashed),
         NotCounted::Skipped(Skip::COverflow),
         NotCounted::Skipped(Skip::CExecFailed),
         NotCounted::Skipped(Skip::InputUnreadable),
+        NotCounted::CopyTimedOut,
+        NotCounted::CopyCrashed,
+        NotCounted::CopyOverflow,
+        NotCounted::CopyNotStarted,
         NotCounted::CopyDiffers,
         NotCounted::NoNotes,
     ];
@@ -58,6 +71,10 @@ impl NotCounted {
     pub fn token(self) -> &'static str {
         match self {
             NotCounted::Skipped(skip) => skip.token(),
+            NotCounted::CopyTimedOut => "copy-timed-out",
+            NotCounted::CopyCrashed => "copy-crashed",
+            NotCounted::CopyOverflow => "copy-overflow",
+            NotCounted::CopyNotStarted => "copy-exec-failed",
             NotCounted::CopyDiffers => "copy-differs",
             NotCounted::NoNotes => "no-notes",
         }
@@ -65,13 +82,24 @@ impl NotCounted {
 
     /// In words, for after a colon.
     pub fn words(self) -> String {
-        match self {
-            NotCounted::Skipped(skip) => skip.words(),
-            NotCounted::CopyDiffers => {
-                "the C program did otherwise than the copy that notes what runs".to_string()
+        let words = match self {
+            NotCounted::Skipped(skip) => return skip.words(),
+            NotCounted::CopyTimedOut => {
+                return format!(
+                    "the copy that notes what runs did not finish in {RUN_TIMEOUT_SECS} s"
+                )
             }
-            NotCounted::NoNotes => "no notes of what ran could be read".to_string(),
-        }
+            NotCounted::CopyCrashed => "the copy that notes what runs crashed",
+            NotCounted::CopyOverflow => {
+                "the copy that notes what runs printed or left more than is kept"
+            }
+            NotCounted::CopyNotStarted => "the copy that notes what runs could not be started",
+            NotCounted::CopyDiffers => {
+                "the copy that notes what runs did otherwise than the C program"
+            }
+            NotCounted::NoNotes => "no notes of what ran could be read",
+        };
+        words.to_string()
     }
 }
 

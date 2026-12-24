@@ -29,8 +29,9 @@ impl InputsProgress for Said {
 
 /// Reads its file: one that starts with `Rare` goes through `rare_mark`, one
 /// that starts with `Hang` never ends, and no file here starts with the byte
-/// that `never_mark` waits for.
-const MAIN_C: &str = "#include <stdio.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
+/// that `never_mark` waits for. The last four do as they say only in the copy
+/// that notes what runs, which it knows by the folder it is in.
+const MAIN_C: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
 int rare_mark(int n);\n\
 int never_mark(int n);\n\
 int main(int argc, char** argv) {\n\
@@ -43,6 +44,16 @@ int main(int argc, char** argv) {\n\
   if (head[0] == 'R' && head[1] == 'a' && head[2] == 'r') count = rare_mark(count);\n\
   if (head[0] == 1 && head[1] == 1 && head[2] == 1 && head[3] == 1) count = never_mark(count);\n\
   if (head[0] == 'H' && head[1] == 'a' && head[2] == 'n') for (;;) {}\n\
+  if (strstr(argv[0], \"/n/\")) {\n\
+    if (!strncmp(head, \"Slow\", 4)) for (;;) {}\n\
+    if (!strncmp(head, \"Boom\", 4)) abort();\n\
+    if (!strncmp(head, \"Else\", 4)) count++;\n\
+    if (!strncmp(head, \"Gone\", 4)) {\n\
+      char notes[4096];\n\
+      snprintf(notes, sizeof notes, \"%s/.ruharness-notes\", getenv(\"TMPDIR\"));\n\
+      remove(notes);\n\
+    }\n\
+  }\n\
   printf(\"%d %d\\n\", caller_sum(count % 50), callee_mix(count));\n\
   return 0;\n\
 }\n";
@@ -255,6 +266,41 @@ fn a_watched_run_that_does_not_finish_is_not_counted() {
              the scenarios and these runs together ran 4; of 1 more run what ran is not counted \
              (1: the C program did not finish in 10 s)"
         )
+    );
+}
+
+/// Each run of which what ran is not counted is told by what it was: the C's
+/// own end, the copy's, a copy that did otherwise than the C, and notes that
+/// cannot be read. The C is not blamed for what the copy did.
+#[test]
+fn each_run_that_is_not_counted_is_told_by_what_it_was() {
+    let tmp = TempDir::new("watched-why");
+    let root = tmp.path();
+    let target = laid_out(root);
+    for (name, text) in [
+        ("a", "Hang here"),
+        ("b", "Slow copy"),
+        ("c", "Boom copy"),
+        ("d", "Else copy"),
+        ("e", "Gone notes"),
+    ] {
+        write(&root.join(format!("migration/inputs/{name}.txt")), text);
+    }
+    let report = compared(&target, 9);
+    assert_eq!(report.counts.skipped, [("c-timed-out".into(), 1)].into());
+    let record = watched(&target, &report);
+    assert_eq!(record.watched, 4);
+    assert_eq!(
+        record.not_counted,
+        [
+            ("c-timed-out", 1),
+            ("copy-timed-out", 1),
+            ("copy-crashed", 1),
+            ("copy-differs", 1),
+            ("no-notes", 1),
+        ]
+        .map(|(why, n)| (why.to_string(), n))
+        .into()
     );
 }
 

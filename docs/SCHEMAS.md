@@ -6110,9 +6110,10 @@ them. It changes no piece's status and no verdict: its only result is a report.
   each function notes that it ran, is built in `<ledger>/build/.inputs-watched/` and run on the
   first 200 of the check's inputs at most (`harness_core::program::MAX_REAL_INPUTS`, the choice
   the check of the program's start makes: the judge's three samples, the person's files, the
-  project's), in every way, four at a time, 10 seconds a run. A run counts when it ended by
-  itself, the C program did the same on that input (run beside it), and its notes can be read;
-  the others are counted apart. It compares no Rust and changes nothing above: not the report,
+  project's), in every way, four at a time, 10 seconds a run. The C program is run first, and
+  where it cannot be used (as in the comparison) the copy is not run. A run counts when the copy
+  then ended by itself, did as the C program did, and its notes can be read; the others are
+  counted apart, each for its reason. It compares no Rust and changes nothing above: not the report,
   not a count, not the exit code, not what makes any record current. Nothing is watched when
   the program as it stands does not link (nothing was run). What cannot be done (the copy does
   not build, the scan is behind the C) is written in the record,
@@ -6191,7 +6192,7 @@ report. It gates nothing; the export's README and the check's last lines read it
 | `files` | how many files were run, in every form |
 | `could_not` | why nothing could be watched, at most 600 characters; every count is then 0 (absent otherwise) |
 | `watched` | the runs that count |
-| `not_counted` | `{reason: n}`, the rest: `c-timed-out`, `c-crashed`, `c-overflow`, `c-exec-failed`, `input-unreadable`, `copy-differs` (the C program did otherwise than the copy), `no-notes`; absent when none. `watched` and these add up to `files` × `forms`; a record of which they do not is not read |
+| `not_counted` | `{reason: n}`, the rest: `c-timed-out`, `c-crashed`, `c-overflow`, `c-exec-failed`, `input-unreadable` (the C program's own, as in the report); `copy-timed-out`, `copy-crashed`, `copy-overflow`, `copy-exec-failed` (the C program ended, and the copy did not); `copy-differs` (the copy did otherwise than the C program); `no-notes`; absent when none. `watched` and these add up to `files` × `forms`; a record of which they do not is not read |
 | `functions` | `[[file, id]]`, sorted: the functions that ran in one of the `watched` runs, named as the features map names them |
 | `unwatched` | `[[file, id]]` that could not be watched |
 

@@ -5,7 +5,7 @@
 //! then: nothing here changes it, and what cannot be done is written in the
 //! record instead.
 
-use crate::confine::{Collected, Confinement, NotesFile};
+use crate::confine::{Collected, Confinement, Left, NotesFile, ScenarioEnd};
 use crate::exec::Runner;
 use crate::featuremap::{copy_that_notes, decode_notes, Copied, MapProgress};
 use crate::features::place;
@@ -257,9 +257,10 @@ struct One<'a> {
 }
 
 impl One<'_> {
-    /// Run job `i` (form `i / files`, file `i % files`) on the copy and, when
-    /// it ended by itself, on the C program too: notes of a run that did
-    /// otherwise say nothing of what the C runs.
+    /// Run job `i` (form `i / files`, file `i % files`) on the C program and,
+    /// when it ended by itself, on the copy: what the copy alone does is not
+    /// the C's, and notes of a run that did otherwise say nothing of what the
+    /// C runs.
     fn run(&self, i: usize) -> Result<Ran, Error> {
         let form = &self.forms[i / self.inputs.len()];
         let input = &self.inputs[i % self.inputs.len()];
@@ -281,11 +282,22 @@ impl One<'_> {
                 &form.variables(),
             )
         };
-        let noted = run(&self.probed, true)?;
-        if let Some(why) = crate::inputs_check::c_unusable(&noted) {
+        let c = run(&self.plain, false)?;
+        if let Some(why) = crate::inputs_check::c_unusable(&c) {
             return Ok(Err(NotCounted::Skipped(why)));
         }
-        if !run(&self.plain, false)?.same_result(&noted) {
+        let noted = run(&self.probed, true)?;
+        match noted.end {
+            ScenarioEnd::Exited(_) if noted.after == Left::TooMuch => {
+                return Ok(Err(NotCounted::CopyOverflow))
+            }
+            ScenarioEnd::Exited(_) => {}
+            ScenarioEnd::Signaled(_) => return Ok(Err(NotCounted::CopyCrashed)),
+            ScenarioEnd::TimedOut => return Ok(Err(NotCounted::CopyTimedOut)),
+            ScenarioEnd::Overflow => return Ok(Err(NotCounted::CopyOverflow)),
+            ScenarioEnd::ExecFailed => return Ok(Err(NotCounted::CopyNotStarted)),
+        }
+        if !c.same_result(&noted) {
             return Ok(Err(NotCounted::CopyDiffers));
         }
         Ok(match &noted.collected {
