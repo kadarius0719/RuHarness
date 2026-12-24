@@ -34,7 +34,7 @@ What passes with the first should pass with the second, and take about as long.
 
 ## A library: link its tests against the Rust
 
-Build the project's test programs as you always do, but give the linker the files in `as-it-stands/lib/`, in the order printed, in place of the C files of those pieces (keep the C files of pieces still in C, and the libraries the project already links, such as `-lm`). On Linux, put the libraries between `-Wl,--start-group` and `-Wl,--end-group`.
+Build the project's test programs as you always do, but give the linker the files in `as-it-stands/lib/`, in the order printed, in place of the C files of those pieces (keep the C files of pieces still in C, and the libraries the project already links, such as `-lm`). A piece whose Rust did not build as a library is not in that list, and the command says so: keep its C files too. On Linux, put the libraries between `-Wl,--start-group` and `-Wl,--end-group`.
 
 One catch: a test that includes the C file itself (cJSON's tests all do, through `tests/common.h`) tests the C whatever you link it with. Make it include the header (`cJSON.h`) instead. A test that reaches into the C file's private functions cannot test the Rust at all.
 

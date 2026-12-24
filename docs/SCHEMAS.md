@@ -6072,7 +6072,11 @@ them. It changes no piece's status and no verdict: its only result is a report.
   the all-C program, built as the whole-program check builds `whole_c`; `m/<name>`, the
   program as it stands — the program's C files without those of every piece in Rust, and
   those pieces' staticlibs (each crate built as verify builds it; a crate that does not
-  build is linked as its C, said in a line). `<name>` is the program's run name (the
+  build is linked as its C, said in a line). Once the piece holding `main` is accepted, `m/<name>`
+  is the program cargo builds from its crate, and every piece in it is Rust; the libraries are still
+  built, for naming the piece below, and one that does not build is said as that (`<unit>'s Rust did
+  not build as a library of its own this time; its Rust is in the program cargo built`, since
+  2026-12-24; before, that its C was used, which was not so). `<name>` is the program's run name (the
   features' `<build>/f/<name>`). When `m` does not link, that is the result: the report holds
   the linker's words (`mixed_link`, in the whole-program check's plain words), nothing is
   run, exit 10.
@@ -6165,7 +6169,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `schema`, `schema_version` | `ruharness-inputs-check`, `1` (a newer version is not read) |
 | `ran_at` | when it ran, `YYYY-MM-DDTHH:MM:SSZ` |
 | `programs` | `{c, mixed}`: the blake3 of each program's bytes right after its build; `mixed` null when it did not link |
-| `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::inputs_check::pieces_now` gives it, taken after the builds) and what the program linked for it (`rust`, or `c` when its crate did not build); the piece holding `main` is listed once accepted |
+| `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::inputs_check::pieces_now` gives it, taken after the builds) and what the program holds of it (`rust`, or `c` when its crate did not build and its C was linked); the piece holding `main` is listed once accepted, and the program is then the one cargo builds: every piece is `rust`, and `c` stands there only where cargo did not build the program (`mixed_link`). In a report of an older version (this was mended on 2026-12-24), `c` beside a listed `main` and a null `mixed_link` says only that the piece did not build as a library of its own: its Rust was in the program that ran, and the summary counted it as C |
 | `mixed_link` | the linker's words when the program as it stands does not link, else null |
 | `run_timeout_secs` | `10` |
 | `shapes` | `[{args, stdout, env, from, one_result, counts}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `env` the variables its scenario sets (absent when none, 2026-12-21; a scenario with the same arguments and other variables is a way of its own); `from` `whole-program` and/or `feature/scenario`; `one_result` (optional, 2026-12-23, no version bump): `true` when more than one input was run this way, every one of them was compared (none skipped) and every one gave the C program the same exit code, stdout, stderr and files left beyond its input (names and bytes), `false` otherwise; absent when not known (nothing run, or an older report), which is never read as `true`. It takes the place of `one_output` (2026-12-14), which was made from stdout and the exit code alone and so was `true` of a program that writes its answer to a file: a report that holds the old mark still loads, the mark is not read, and nothing is said of it until the check runs again; `counts` (optional, 2026-12-23, no version bump): this way's own runs, `{runs, identical, identical_both_error, skipped, different}`, `skipped` whatever the reason; absent in an older report, whose README then gives the totals only |
@@ -6569,11 +6573,14 @@ these programs are run, not packaged.
 The libraries are listed, and linked by the tool, callers before the pieces they call (the
 plan's execution order, reversed): the order to give a linker. When the program's start is in
 Rust, its program is cargo's, which links the same crates as Rust libraries; the static
-libraries are still written, built as every check builds them.
+libraries are still written, built as every check builds them; a piece whose crate does not build
+as a library of its own has none, is said (`inputs check`'s line, above), and is counted as Rust,
+for its Rust is in that program (since 2026-12-24).
 
 **Still built.** With no piece in Rust (`build: no piece is in Rust yet: the two programs are the
-same C`), with accepted pieces whose crate does not build now (each said, `<unit>'s Rust does
-not build now: its C is used (verify it to see why)`; none at all: `build: no piece's Rust
+same C`), with accepted pieces whose crate does not build now while the start is still C (each
+said, `<unit>'s Rust does not build now: its C is used (verify it to see why)`, and in the event's
+`fell_back`; none at all: `build: no piece's Rust
 builds now: the two programs are the same C (verify the pieces to see why)`), and with pieces
 whose checks were made elsewhere or are behind (said below; never refused, unlike `export`).
 
