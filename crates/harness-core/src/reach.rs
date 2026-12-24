@@ -14,6 +14,7 @@ use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
 use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report, Shape};
 use crate::perf::results::{FailedRun, Row};
 use crate::runtime_view::shell_quote;
+use crate::rust_varied::Weight;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What stands for each input in a form of the command.
@@ -385,9 +386,8 @@ pub struct Seen {
     pub on: String,
     /// What the check said.
     pub said: String,
-    /// It counts against the Rust; `false` for runs that were only cut off,
-    /// once, which a busy computer does too.
-    pub certain: bool,
+    /// Whether it counts against the Rust, and why not.
+    pub weight: Weight,
 }
 
 /// Who wrote a crate's Rust.
@@ -1388,10 +1388,16 @@ fn varied(varied: &Varied) -> Option<String> {
                 code(piece),
                 crate::text::safe_line(&seen.on),
                 code(&seen.said),
-                if seen.certain {
-                    ""
-                } else {
-                    " (seen once, and a busy computer does that too: it says nothing certain)"
+                match seen.weight {
+                    Weight::Counts => String::new(),
+                    Weight::CutOffOnce => {
+                        " (seen once, and a busy computer does that too: it says nothing certain)"
+                            .to_string()
+                    }
+                    Weight::CutOffWithLessTime { then, today } => format!(
+                        " (only cut off, under a shorter limit than today's: a run was given \
+                         {then} s then, and is given {today} s today; it says nothing certain)"
+                    ),
                 }
             ));
         }
@@ -1479,7 +1485,11 @@ pub fn differences(reach: &Reach) -> Vec<Found> {
             });
         }
     }
-    let varied = reach.varied.seen.iter().filter(|(_, s)| s.certain);
+    let varied = reach
+        .varied
+        .seen
+        .iter()
+        .filter(|(_, s)| s.weight == Weight::Counts);
     let pieces: BTreeSet<&String> = varied.map(|(piece, _)| piece).collect();
     if !pieces.is_empty() {
         found.push(Found::Varied {
@@ -2686,13 +2696,13 @@ mod tests {
         ));
     }
 
-    fn seen(said: &str, certain: bool) -> (String, Seen) {
+    fn seen(said: &str, weight: Weight) -> (String, Seen) {
         (
             "pieces/caller_rs".into(),
             Seen {
                 on: "2026-12-20".into(),
                 said: said.into(),
-                certain,
+                weight,
             },
         )
     }
@@ -2704,7 +2714,10 @@ mod tests {
         let title = "**Results that changed from run to run.**";
         assert!(!section("two", &reach()).contains(title));
         let mut r = reach();
-        r.varied.seen = vec![seen("2 of 5 runs", true), seen("timed out", false)];
+        r.varied.seen = vec![
+            seen("2 of 5 runs", Weight::Counts),
+            seen("timed out", Weight::CutOffOnce),
+        ];
         says(
             &r,
             "\n\n**Results that changed from run to run.** This Rust passed the check that counts \
@@ -2724,6 +2737,14 @@ mod tests {
              that too: it says nothing certain)\n\n\
              What else an earlier check may have seen is not known: \
              `migration/units/u/rust-not-ended/1.json` could not be read.\n\n",
+        );
+        let less_time = Weight::CutOffWithLessTime { then: 5, today: 60 };
+        r.varied.seen = vec![seen("timed out", less_time)];
+        says(
+            &r,
+            "- `pieces/caller_rs`, on 2026-12-20: `timed out` (only cut off, under a shorter limit \
+             than today's: a run was given 5 s then, and is given 60 s today; it says nothing \
+             certain)\n\n",
         );
         r.varied.seen.clear();
         r.varied.unreadable = vec!["migration/units/u/rust-found-to-vary.jsonl".into()];
@@ -2765,9 +2786,9 @@ mod tests {
             ..reach()
         };
         let speed = |speed| Reach { speed, ..reach() };
-        let varied = |certain| Reach {
+        let varied = |weight| Reach {
             varied: Varied {
-                seen: vec![seen("2 of 5 runs", certain)],
+                seen: vec![seen("2 of 5 runs", weight)],
                 unreadable: vec!["migration/x".into()],
             },
             ..reach()
@@ -2795,7 +2816,11 @@ mod tests {
             (speed(unusable), None),
             (speed(program(vec![row("big", Came::Figure, None)])), None),
             (speed(pieces(vec![row("big", Came::Figure, None)])), None),
-            (varied(false), None),
+            (varied(Weight::CutOffOnce), None),
+            (
+                varied(Weight::CutOffWithLessTime { then: 5, today: 60 }),
+                None,
+            ),
             (
                 real(current(1)),
                 Some((
@@ -2856,7 +2881,7 @@ mod tests {
                 )),
             ),
             (
-                varied(true),
+                varied(Weight::Counts),
                 Some((
                     "; another check saw the Rust of 1 piece do otherwise on some of its runs. The \
                      README",

@@ -563,12 +563,13 @@ fn varied(from: &From<'_>) -> Varied {
             continue;
         };
         let dir = from.ledger.unit_dir(&unit.id).join(krate);
-        let seen = harness_core::rust_varied::seen_of_crate(from.ledger, &unit.id, &dir);
-        for (finding, certain) in seen.found {
+        let limit = from.target.config.run_limit_secs();
+        let seen = harness_core::rust_varied::seen_of_crate(from.ledger, &unit.id, &dir, limit);
+        for (finding, weight) in seen.found {
             let seen = Seen {
                 on: finding.on,
                 said: finding.detail,
-                certain,
+                weight,
             };
             out.seen.push((folder.to_string(), seen));
         }

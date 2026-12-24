@@ -134,6 +134,19 @@ impl Finding {
         self.certain() || self.seen_twice && self.counts_under(limit_secs)
     }
 
+    /// What it says where runs are given `limit_secs`: [`Finding::holds`],
+    /// with why it does not.
+    fn weight(&self, limit_secs: u64) -> Weight {
+        match self.limit_secs {
+            _ if self.holds(limit_secs) => Weight::Counts,
+            Some(then) if self.seen_twice => Weight::CutOffWithLessTime {
+                then,
+                today: limit_secs,
+            },
+            _ => Weight::CutOffOnce,
+        }
+    }
+
     /// Runs are given no more time than when it was seen.
     fn counts_under(&self, limit_secs: u64) -> bool {
         crate::found_to_vary::counts_under(self.limit_secs, limit_secs)
@@ -188,12 +201,29 @@ pub fn known(ledger: &Ledger, unit: &str, of: Of<'_>) -> Result<Option<Finding>,
     Ok((found.into_iter().filter(|f| f.holds_for(of))).min_by_key(|f| !f.certain()))
 }
 
+/// What a finding says of the Rust it is of, where a run is given so long as
+/// today ([`Finding::limit_secs`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    /// It counts against it.
+    Counts,
+    /// Runs were only cut off, and that was seen once.
+    CutOffOnce,
+    /// Runs were only cut off, and were given less time then: with today's
+    /// the same Rust may end well.
+    CutOffWithLessTime {
+        /// The seconds a run was given then.
+        then: u64,
+        /// Those it is given today.
+        today: u64,
+    },
+}
+
 /// What [`seen_of_crate`] could read, and what it could not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeenOfCrate {
-    /// Each finding, and whether it was held against the Rust (a note of runs
-    /// that were only cut off, once, was not).
-    pub found: Vec<(Finding, bool)>,
+    /// Each finding, and what it says of the Rust today.
+    pub found: Vec<(Finding, Weight)>,
     /// The files, or the folder of the notes, that could not be read whole:
     /// there may be more in them.
     pub unreadable: Vec<PathBuf>,
@@ -204,7 +234,8 @@ pub struct SeenOfCrate {
 /// another compiler or another linked piece, does not undo what was seen: for
 /// a reader who is told of it, never for a verdict. One file, or one line of
 /// the list, that cannot be read takes away nothing of what the others hold.
-pub fn seen_of_crate(ledger: &Ledger, unit: &str, dir: &Path) -> SeenOfCrate {
+/// `limit_secs` is what a run is given today.
+pub fn seen_of_crate(ledger: &Ledger, unit: &str, dir: &Path, limit_secs: u64) -> SeenOfCrate {
     let mut seen = SeenOfCrate::default();
     let list = ledger.rust_found_to_vary_path(unit);
     let missing = |path: &Path| {
@@ -221,7 +252,10 @@ pub fn seen_of_crate(ledger: &Ledger, unit: &str, dir: &Path) -> SeenOfCrate {
             if read.iter().any(Option::is_none) {
                 seen.unreadable.push(list);
             }
-            (seen.found).extend(read.into_iter().flatten().map(|f| (f, true)));
+            for finding in read.into_iter().flatten() {
+                let weight = finding.weight(limit_secs);
+                seen.found.push((finding, weight));
+            }
         }
         Err(_) if missing(&list) => {}
         Err(_) => seen.unreadable.push(list),
@@ -248,7 +282,7 @@ pub fn seen_of_crate(ledger: &Ledger, unit: &str, dir: &Path) -> SeenOfCrate {
     for path in (paths.into_iter()).filter(|p| p.extension().is_some_and(|e| e == "json")) {
         let note = crate::ledger::read_regular(&path, MAX_BYTES).ok();
         match note.and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
-            Some(note) => seen.found.push((note, false)),
+            Some(note) => seen.found.push((note, Weight::CutOffOnce)),
             None => seen.unreadable.push(path),
         }
     }
@@ -614,8 +648,8 @@ mod tests {
             };
             add(&ledger, "u", of, ("differential-driver", detail), None).expect("added");
         };
-        let seen = || -> Vec<(String, bool)> {
-            let seen = seen_of_crate(&ledger, "u", &dir);
+        let seen = || -> Vec<(String, Weight)> {
+            let seen = seen_of_crate(&ledger, "u", &dir, 5);
             assert_eq!(seen.unreadable, [] as [PathBuf; 0]);
             seen.found.into_iter().map(|(f, c)| (f.inputs, c)).collect()
         };
@@ -632,7 +666,10 @@ mod tests {
         saw("new c", &cut);
         assert_eq!(
             seen(),
-            [("old c".to_string(), true), ("new c".to_string(), false)]
+            [
+                ("old c".to_string(), Weight::Counts),
+                ("new c".to_string(), Weight::CutOffOnce)
+            ]
         );
         write("// two\n");
         assert_eq!(seen(), []);
@@ -646,15 +683,15 @@ mod tests {
             limit_secs: 5,
         };
         passed(&ledger, "u", of).expect("passed");
-        assert_eq!(seen(), [("old c".to_string(), true)]);
+        assert_eq!(seen(), [("old c".to_string(), Weight::Counts)]);
         // Whatever cannot be read, what can is told, and the path is named.
-        let in_part = || -> (Vec<(String, bool)>, Vec<PathBuf>) {
-            let seen = seen_of_crate(&ledger, "u", &dir);
+        let in_part = || -> (Vec<(String, Weight)>, Vec<PathBuf>) {
+            let seen = seen_of_crate(&ledger, "u", &dir, 5);
             let found = seen.found.into_iter().map(|(f, c)| (f.inputs, c));
             (found.collect(), seen.unreadable)
         };
-        let old = ("old c".to_string(), true);
-        let cut_off = ("new c".to_string(), false);
+        let old = ("old c".to_string(), Weight::Counts);
+        let cut_off = ("new c".to_string(), Weight::CutOffOnce);
         let notes = ledger.rust_not_ended_dir("u");
         let damaged = notes.join("0000.json");
         std::fs::write(&damaged, "{").expect("written");
@@ -680,6 +717,40 @@ mod tests {
         std::fs::create_dir(&list).expect("a folder in its place");
         assert_eq!(in_part(), (vec![cut_off], vec![list, damaged]));
         std::fs::remove_dir_all(&root).expect("the test's own folder");
+    }
+
+    /// Runs that were cut off twice in a row count while a run is given no more
+    /// time than then: the record holds how long that was. One that ended and
+    /// was wrong counts whatever the limit, and so does one that does not say.
+    #[test]
+    fn runs_cut_off_under_a_shorter_limit_than_todays_count_no_longer() {
+        let finding = |detail: &str, seen_twice, limit_secs| Finding {
+            files: "f".into(),
+            inputs: "i".into(),
+            modules: String::new(),
+            check: "differential-driver".into(),
+            detail: detail.into(),
+            seen_twice,
+            limit_secs,
+            on: "2026-12-20".into(),
+            attempt: None,
+        };
+        let cut = format!(
+            "{RUST_VARIES_LEAD_IN}1 of 2 runs did not match the C.{ONE_RUN_THAT_DID_NOT_MATCH}\
+             candidate run failed: timed out after 5s; none of its output had arrived by then"
+        );
+        let wrong = format!("{RUST_VARIES_LEAD_IN}1 of 20 runs did not match the C");
+        let less_time = Weight::CutOffWithLessTime { then: 5, today: 6 };
+        for (finding, today, weight) in [
+            (finding(&cut, true, Some(5)), 5, Weight::Counts),
+            (finding(&cut, true, Some(5)), 4, Weight::Counts),
+            (finding(&cut, true, Some(5)), 6, less_time),
+            (finding(&cut, true, None), 6, Weight::Counts),
+            (finding(&cut, false, Some(5)), 6, Weight::CutOffOnce),
+            (finding(&wrong, false, None), 600, Weight::Counts),
+        ] {
+            assert_eq!(finding.weight(today), weight, "{finding:?} {today}");
+        }
     }
 
     /// Seen once, it stands for those files on those inputs, and for no
