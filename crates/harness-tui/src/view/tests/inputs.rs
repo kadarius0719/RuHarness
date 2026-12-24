@@ -406,9 +406,15 @@ fn the_dialog_and_its_command() {
         all.contains("and compares everything they print and write."),
         "{screen}"
     );
+    assert!(all.contains("changes no piece."), "{screen}");
+    // As it is before it is drawn: the box breaks this one's lines.
+    let lines = app.inputs_dialog_lines().join(" ");
     assert!(
-        all.contains("real-inputs.json, a list of the C's functions that ran;"),
-        "{screen}"
+        lines.contains(
+            "real-inputs.json, a list of the C's functions seen to run in the runs it watched; \
+             changes no piece."
+        ),
+        "{lines}"
     );
     // Greyed with the way out where it cannot run.
     let mut off = crate::app::tests::app("in-dialog-off");
