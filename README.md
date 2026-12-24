@@ -143,7 +143,7 @@ It is young. zstd is the largest program it has finished whole; the others are s
 <details>
 <summary><b>Where does it run, and what does it touch?</b></summary>
 
-- **Where.** A Mac. On Linux it runs only without its safety box (a locked-down space for running code a model wrote). Windows has not been tried.
+- **Where.** macOS only, for now. On Linux it runs only without its safety box (a locked-down space for running code a model wrote). Windows has not been tried.
 - **What it touches.** One folder, `migration/`, inside the project, plus one small trust file in your Library folder. Your C files are never changed.
 - **Who it is for.** Anyone with a C program they want in Rust without reading every line of the translation. A careful non-programmer can follow the guides.
 

@@ -37,7 +37,7 @@ Rules that are never skipped, whatever the task:
 - Models (the person, 2026-10-07; sharpened 2026-11-11): the main session may run on Fable;
   everything it hands off runs on Opus — Agent subagents with `model: "opus"`, every Workflow
   `agent()` call with `{model: 'opus'}` (the default inherits the main session's model),
-  hand-off answers with `--model claude-opus-5-5`. Ask the person before giving any handed-off
+  hand-off answers with `--model claude-opus-5-6`. Ask the person before giving any handed-off
   work Fable. The division of labour: Fable orchestrates and reviews — it plans, cuts the work
   into small tasks with a complete brief each, hands them to Opus subagents, and reviews what
   comes back (the diff and the gates, not the report) before anything is committed. Fable

@@ -31,8 +31,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
    pieces are reached by no scenario and by none of the 4,800 watched runs; by our reading seven
    serve only `-b` and `--train`, which no scenario can say today. To do: a scenario that
    decompresses what a run before it compressed, stdin, a second file, the program's name, a
-   folder. zstd's own tests with the Rust program as the zstd under test. The person chooses among
-   the 32 scenarios, all of them the session's drafts.
+   folder. zstd's own tests with the Rust program as the zstd under test. The person kept all 32
+   scenarios on 2026-12-24; they are the session's drafts, kept as they are.
 3. **The guide's check on the pushed commit,** also when only documents changed after a gate.
 4. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
    keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
@@ -56,10 +56,10 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 ## Waiting on the person
 
 - **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
-  texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? Say
-  "macOS only, for now" in the README? May the cockpit or the command call a model itself?
-- **Asked 2026-12-21, not answered:** should `CLAUDE.md`'s hand-off line name
-  `claude-opus-5-6`, as the writers report, in place of `claude-opus-5-5`?
+  texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? May the
+  cockpit or the command call a model itself?
+- **Answered 2026-12-24** (`DECISIONS.md`): all 32 zstd scenarios stay; `CLAUDE.md` names
+  `claude-opus-5-6`; the README says "macOS only, for now".
 - **Leftovers, not asked yet, so kept:** the builders' worktrees, four of another session; the
   critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
   `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`.

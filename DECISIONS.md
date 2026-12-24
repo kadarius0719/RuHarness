@@ -151,6 +151,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-23 — **The wider comparison: 32 scenarios and 19,680 runs, nothing differs, and a false sentence of the tool's own** — the comparison the critic asked for, on the finished zstd: whose the scenarios and inputs are, what each number counts, what is still never compared; the tool said of a program that writes a file that it does not read its input; the program is not written out again until that is mended.
 - 2026-12-23 — **The tool says by itself how far its checks reach (gate `q50`)** — a section in every exported README, made from the tool's own records; missing, out of date and unreadable are three things; what four reads before the gate caught; the sentence "behaves like the C wherever it was compared" is gone, and why; one place that knows which differences are on record; what the new README says of zstd (555 of 1,563 functions, 705 runs that did the work); known and not mended.
 - 2026-12-24 — **The tool records what the runs on real inputs reach of the C (gate `q51`)** — `harness inputs check` watches at most 200 files' runs on a copy of the C that notes its functions, after the comparison and apart from it; `features/real-inputs.json`; it counts only beside the report of the same runs, and why; what four reads before the gate caught; zstd: 4,800 of 19,680 runs watched, 765 of 1,563 functions with the scenarios, 3 of the 13 pieces reached and 10 not; an older fault with `in_use`, known and not mended.
+- 2026-12-24 — **Three answers from the person** — all 32 zstd scenarios stay (the session's drafts, kept as they are); `CLAUDE.md`'s hand-off line names `claude-opus-5-6`; the README says "macOS only, for now"; the licence and the leftovers are still open.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9884,3 +9885,22 @@ the order.
 
 **Revisit when** a person reads the paragraph and asks what "watched" means; in a project where the copy
 does not build; at the next change that touches `in_use`.
+
+## 2026-12-24 — Three answers from the person
+
+**Asked** in plain words on 2026-12-24, with the session's recommendation beside each of five open
+decisions. **Answered** the same day, in these words: "keep all 32, change the model name, yes to macOS
+only".
+
+- **The 32 zstd scenarios all stay.** The session wrote every one of them (ten at first, twenty-two more on
+  2026-12-23) and the person kept them as they are. They are still the session's choice of what "the
+  same as the C" means, now with the person's yes; they are not scenarios the person wrote.
+- **`CLAUDE.md`'s hand-off line names `claude-opus-5-6`** in place of `claude-opus-5-5`. Since 2026-12-21
+  every Agent started with `model: "opus"` has reported that id as its own, and a writer's `--model` is
+  the name the writer gives. One word changed in `CLAUDE.md`, nothing else.
+- **The README says "macOS only, for now"**, under "Where does it run, and what does it touch?". Everything
+  on record was run on one Mac; on Linux the tool runs only without its sandbox.
+
+**Still open,** and nothing of it is done before an answer: the two licence texts and the name on the
+copyright line; whether the leftovers on disk may be listed for deleting; whether the cockpit or the
+command may call a model itself.
