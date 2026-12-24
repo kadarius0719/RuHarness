@@ -59,7 +59,9 @@ pub struct BuiltPrograms {
     /// The program as it stands.
     pub as_it_stands: PathBuf,
     /// The static libraries in `as-it-stands/lib/`, in the order to link
-    /// them: `(unit id, file name)`.
+    /// them: `(unit id, file name)`. A piece whose crate did not build as a
+    /// library of its own has none, in the program cargo builds too, where
+    /// it is Rust.
     pub libraries: Vec<(String, String)>,
     /// The pieces in Rust in the program as it stands, in the plan's order
     /// (the program's start included once it is in Rust).
@@ -67,6 +69,7 @@ pub struct BuiltPrograms {
     /// How many pieces the plan holds.
     pub pieces: usize,
     /// Accepted pieces whose Rust does not build now: their C was used.
+    /// None when cargo built the program: every piece in it is Rust.
     pub fell_back: Vec<String>,
     /// The program as it stands was built by cargo from the start's crate.
     pub start_in_rust: bool,

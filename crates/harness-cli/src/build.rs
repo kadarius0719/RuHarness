@@ -183,7 +183,8 @@ struct BuildEvent<'a> {
     pieces: usize,
     /// The pieces in Rust in the program as it stands, in the plan's order.
     in_rust: &'a [String],
-    /// Accepted pieces whose Rust does not build now (their C was used).
+    /// Accepted pieces whose Rust does not build now (their C was used);
+    /// none when the program was built by cargo.
     fell_back: &'a [String],
     /// The program as it stands was built by cargo from the start's crate.
     start_in_rust: bool,

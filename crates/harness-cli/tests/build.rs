@@ -428,3 +428,100 @@ fn with_every_piece_and_the_start_in_rust_the_libraries_link_a_program_of_the_pe
     assert!(status.success());
     assert_eq!(run(&mine, &["-c", sample_s]), c_run);
 }
+
+/// A piece that builds as a part of the program and not as a library of its
+/// own ([`two::break_own_library`]): in the program cargo builds it is Rust,
+/// on the screen, in the count and in the event, and its library is the one
+/// that is not there. While the start is C, its C is in the program, and that
+/// is said.
+#[test]
+fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built() {
+    let tmp = TempDir::new("cli-build-own-library");
+    let root = tmp.path().join("two-project");
+    std::fs::create_dir_all(&root).unwrap();
+    two::lay_out(&root);
+    two::write_piece_crate(&root, "u-callee", "callee_rs", two::CALLEE_RS);
+    two::write_piece_crate(&root, "u-caller", "caller_rs", two::CALLER_RS);
+    two::set_plan_with_main(&root, "verified", "verified", "verified");
+    two::place_main(&root, &two::main_ffi_rs());
+    two::scanned(&root, &[]);
+    two::break_own_library(&root, "u-callee", "callee_rs");
+    let root_s = root.to_str().unwrap();
+    let no_library = "u-callee's Rust did not build as a library of its own this time; its Rust \
+                      is in the program cargo built";
+    let its_c = "u-callee's Rust does not build now: its C is used (verify it to see why)";
+
+    // The check on real inputs, whole, up to what is watched.
+    let (code, stdout, stderr) =
+        harness(&["inputs", "check", "--target", root_s, "--max-inputs", "4"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(
+        lines.contains(&format!("inputs check: {no_library}").as_str()),
+        "{stdout}"
+    );
+    assert!(
+        lines.contains(
+            &"inputs check: 4 runs (4 inputs, 1 way): the Rust program and the C program agree \
+              on every one"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("its C"), "{stdout}");
+    let written = std::fs::read_to_string(root.join("migration/inputs-check.json")).unwrap();
+    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
+    let in_use: Vec<&str> = (written["pieces"].as_array().unwrap().iter())
+        .map(|p| p["in_use"].as_str().unwrap())
+        .collect();
+    assert_eq!(in_use, ["rust", "rust", "rust"]);
+
+    // `build --to`: the lines, then the event.
+    let build = |out: &Path| {
+        let out_s = out.to_str().unwrap();
+        let (code, lines, stderr) = harness(&["build", "--target", root_s, "--to", out_s]);
+        assert_eq!(code, 0, "{lines}\n{stderr}");
+        let (code, stdout, stderr) =
+            harness(&["--json", "build", "--target", root_s, "--to", out_s]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        let event = stdout
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("JSON"))
+            .find(|e| e["k"] == "build")
+            .expect("the build event");
+        (lines, event)
+    };
+    let out = tmp.path().join("start-in-rust");
+    let (stdout, event) = build(&out);
+    assert!(
+        stdout.contains(&format!("build: {no_library}\n")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("build: the program as it stands (all 3 pieces in Rust): "),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("its C"), "{stdout}");
+    assert_eq!(
+        event["in_rust"],
+        serde_json::json!(["u-callee", "u-caller", "u-main"])
+    );
+    assert_eq!(event["fell_back"], serde_json::json!([]));
+    assert_eq!(event["start_in_rust"], true);
+    let only_the_callers = serde_json::json!([{"unit": "u-caller", "file": "libcaller_rs.a"}]);
+    assert_eq!(event["libraries"], only_the_callers);
+
+    // The start still C.
+    two::set_plan_with_main(&root, "verified", "verified", "pending");
+    let out = tmp.path().join("start-in-c");
+    let (stdout, event) = build(&out);
+    assert!(stdout.contains(&format!("build: {its_c}\n")), "{stdout}");
+    assert!(
+        stdout.contains("build: the program as it stands (1 of 3 pieces in Rust): "),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("library of its own"), "{stdout}");
+    assert_eq!(event["in_rust"], serde_json::json!(["u-caller"]));
+    assert_eq!(event["fell_back"], serde_json::json!(["u-callee"]));
+    assert_eq!(event["start_in_rust"], false);
+    assert_eq!(event["libraries"], only_the_callers);
+}
