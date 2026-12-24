@@ -2755,9 +2755,23 @@ mod tests {
         );
     }
 
+    /// The kinds of [`Found`], as the enum above declares them: read from this
+    /// file's own text, so a new one cannot be left out of the cases below.
+    fn kinds_of_found() -> BTreeSet<&'static str> {
+        let (_, body) = include_str!("reach.rs")
+            .split_once("\npub enum Found {\n")
+            .expect("the enum");
+        let (body, _) = body.split_once("\n}\n").expect("its end");
+        (body.lines())
+            .filter_map(|line| line.strip_prefix("    "))
+            .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+            .filter_map(|line| line.split(|c: char| !c.is_alphanumeric()).next())
+            .collect()
+    }
+
     /// The README's last word and the line the export ends with tell of a
     /// difference in exactly the same cases: every record that can hold one,
-    /// with one in it and without.
+    /// with one in it and without, and every kind of difference among them.
     #[test]
     fn the_last_word_and_the_line_tell_of_the_same_differences() {
         let program = |rows| recorded(rows);
@@ -2889,6 +2903,7 @@ mod tests {
                 )),
             ),
         ];
+        let mut kinds = BTreeSet::new();
         for (reach, told) in cases {
             let line = one_line(&reach);
             let word = found_words(&reach);
@@ -2900,7 +2915,12 @@ mod tests {
                 }
                 continue;
             };
-            assert_eq!(differences(&reach).len(), 1, "{line}");
+            let [found] = &differences(&reach)[..] else {
+                panic!("not one difference: {line}")
+            };
+            let kind = format!("{found:?}");
+            let name = kind.split(|c: char| !c.is_alphanumeric()).next();
+            kinds.extend(name.map(str::to_string));
             assert_eq!(
                 word,
                 Some(
@@ -2915,6 +2935,9 @@ mod tests {
             );
             says(&reach, in_the_section);
         }
+        let declared: BTreeSet<String> =
+            (kinds_of_found().into_iter()).map(str::to_string).collect();
+        assert_eq!(kinds, declared, "a kind of difference has no case here");
     }
 
     /// Every outcome a row of the program can have is a figure, a difference
