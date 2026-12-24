@@ -984,7 +984,7 @@ fn functions(reach: &Reach) -> Option<String> {
             text.push_str(&not_by_scenarios(reach, never_run, not_known));
         }
         if let Some(runs) = runs {
-            text.push_str(&by_neither(runs));
+            text.push_str(&by_neither(reach, runs));
         }
         if !no_function.is_empty() {
             text.push_str(&format!(
@@ -1056,16 +1056,26 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
     text
 }
 
-/// What the check's other runs ran is in no count: for after what is said of
+/// The runs of which what they ran is in no count: for after what is said of
 /// pieces that none of the watched runs reached.
-fn other_runs(runs: &WatchedRuns) -> String {
+fn other_runs(reach: &Reach, runs: &WatchedRuns) -> String {
+    let mut others: Vec<String> = Vec::new();
     match runs.of.runs.saturating_sub(runs.watched) {
-        0 => String::new(),
-        n => format!(
-            " (what {} of that check ran is not known)",
+        0 => {}
+        n => others.push(format!(
+            "{} of that check",
             count(n, "other run", "other runs")
-        ),
+        )),
     }
+    if reach.start.real_inputs.is_some() {
+        others.push("the runs on real inputs in the last check of the program's start".into());
+    }
+    let mut others = others.iter();
+    let Some(first) = others.next() else {
+        return String::new();
+    };
+    let more: String = others.map(|o| format!(", nor what {o} ran")).collect();
+    format!(" (what {first} ran is not known{more})")
 }
 
 /// "1 piece".
@@ -1107,7 +1117,7 @@ fn may_have_run(runs: &WatchedRuns, or_scenario: bool) -> String {
 }
 
 /// The pieces that no scenario runs, by whether a watched run does.
-fn by_neither(runs: &WatchedRuns) -> String {
+fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
     let mut text = String::new();
     if !runs.reached.is_empty() {
         text.push_str(&format!(
@@ -1131,7 +1141,7 @@ fn by_neither(runs: &WatchedRuns) -> String {
             pieces(&runs.not_reached),
             folders(&runs.not_reached),
             only_test_programs(runs.not_reached.len()),
-            other_runs(runs)
+            other_runs(reach, runs)
         ));
     }
     if !runs.not_known.is_empty() {
@@ -1155,7 +1165,7 @@ fn by_watched_alone(reach: &Reach, runs: &WatchedRuns) -> String {
             } else {
                 "Whether a scenario runs one is not recorded"
             },
-            other_runs(runs)
+            other_runs(reach, runs)
         ));
     }
     if !runs.not_known.is_empty() {
@@ -1219,7 +1229,7 @@ fn watched(reach: &Reach) -> String {
         }
         Watched::Older(old) => {
             return format!(
-                "Runs on real inputs were last watched on {} UTC, to see which of the C's \
+                "Runs on real inputs were watched on {} UTC, to see which of the C's \
                  functions they run, and {}: that record no longer holds, and nothing \
                  of it is counted here. It held {}; {again} makes it again.",
                 crate::text::safe_line(&old.when),
@@ -1236,8 +1246,7 @@ fn watched(reach: &Reach) -> String {
         }
         Watched::CouldNot(no) => {
             let mut text = format!(
-                "Which of the C's functions run on real inputs is not recorded: when {} last \
-                 tried to \
+                "Which of the C's functions run on real inputs is not recorded: when {} tried to \
                  watch such runs, on {} UTC, it could not: {}.",
                 code(&reach.watch_command),
                 crate::text::safe_line(&no.when),
@@ -2949,6 +2958,25 @@ mod tests {
                  be watched, so one of these may have run it: `pieces/caller_rs`."
             ),
         );
+        // The last check of the program's start ran files too, and what those
+        // runs ran is not known either.
+        let start = "what the runs on real inputs in the last check of the program's start ran";
+        for (watched, other) in [
+            (
+                40,
+                format!("what 20 other runs of that check ran is not known, nor {start}"),
+            ),
+            (60, format!("{start} is not known")),
+        ] {
+            r.start.real_inputs = Some("20 runs (20 inputs, 1 way): agree".into());
+            r.watched = none(watched, &["pieces/caller_rs"]);
+            let text = after_the_scenarios(&r);
+            assert!(
+                text.ends_with(&format!("only its own test program checked it ({other}).")),
+                "{text}"
+            );
+        }
+        r.start.real_inputs = None;
         // More than one of each.
         let two = || {
             vec![
@@ -3119,6 +3147,13 @@ mod tests {
                  other runs of that check ran is not known).{not_known}"
             )
         );
+        r.start.real_inputs = Some("20 runs (20 inputs, 1 way): agree".into());
+        says(
+            &r,
+            "is not recorded (what 20 other runs of that check ran is not known, nor what the runs on \
+             real inputs in the last check of the program's start ran).",
+        );
+        r.start.real_inputs = None;
         r.scenarios = Scenarios::default();
         r.functions = Functions::NotRecorded("no scenario is described".into());
         assert_eq!(
@@ -3181,7 +3216,7 @@ mod tests {
             ),
             (
                 Watched::Older(Box::new(old)),
-                "Runs on real inputs were last watched on 2026-12-22 UTC, to see which of the \
+                "Runs on real inputs were watched on 2026-12-22 UTC, to see which of the \
                  C's functions they run, and since then the program's C, or how it is built, \
                  changed and the files it runs on changed: \
                  that record no longer holds, and nothing of it is counted here. It held 1 \
@@ -3194,7 +3229,7 @@ mod tests {
                 could_not(""),
                 "Which of the C's functions run on real inputs is not recorded: when `harness \
                  inputs \
-                 check` last tried to watch such runs, on 2026-12-22 UTC, it could not: the \
+                 check` tried to watch such runs, on 2026-12-22 UTC, it could not: the \
                  scratch copy does not build: no such file.",
                 "recorded",
             ),
@@ -3202,7 +3237,7 @@ mod tests {
                 could_not("the files it runs on changed"),
                 "Which of the C's functions run on real inputs is not recorded: when `harness \
                  inputs \
-                 check` last tried to watch such runs, on 2026-12-22 UTC, it could not: the \
+                 check` tried to watch such runs, on 2026-12-22 UTC, it could not: the \
                  scratch copy does not build: no such file. Since then the files it runs on \
                  changed.",
                 "recorded",
@@ -3264,7 +3299,7 @@ mod tests {
             says(
                 &r,
                 &format!(
-                    "\n\nRuns on real inputs were last watched on 2026-12-22 UTC, to see which of \
+                    "\n\nRuns on real inputs were watched on 2026-12-22 UTC, to see which of \
                      the C's functions they run, and {said}: that record no longer holds, and \
                      nothing of it is counted here. It held 40 watched runs, which were seen to \
                      run 3 functions; `harness inputs check`, in the project's folder, makes it \
