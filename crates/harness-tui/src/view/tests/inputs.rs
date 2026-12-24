@@ -95,6 +95,92 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     crate::app::tests::app_of_path(&app.config.target)
 }
 
+/// The piece of zopfli that holds `main`.
+const START: &str = "u-zopfli_bin";
+
+/// zopfli with that piece accepted.
+fn start_in_rust(tag: &str) -> App {
+    let app = zopfli(tag);
+    let root = app.config.target.clone();
+    let ledger = harness_core::ledger::Ledger::new(&root);
+    let plan = ledger.plan_path();
+    harness_core::plan::set_oracle_table_if_absent(
+        &plan,
+        START,
+        &harness_core::program::oracle_entries(START, &["src/zopfli/zopfli_bin.c".to_string()]),
+    )
+    .unwrap();
+    harness_core::plan::set_status(&plan, START, harness_core::plan::UnitStatus::Verified).unwrap();
+    let dir = ledger
+        .unit_dir(START)
+        .join(harness_core::program::crate_name(START));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/logic.rs"), "// the program's start\n").unwrap();
+    crate::app::tests::app_of_path(&root)
+}
+
+/// A report of an older version of the tool that named the start, while
+/// another piece had no library of its own: the name may be the wrong one.
+/// The cockpit does not repeat it, says why, and offers the check again, no
+/// piece; and so once that report is out of date.
+#[test]
+fn a_name_that_may_be_wrong_in_an_older_report_is_not_repeated() {
+    let base = start_in_rust("in-old-name");
+    let names_the_start = |r: &mut Report| {
+        differ(r);
+        r.named.as_mut().unwrap().goes_away_with = vec![START.into()];
+    };
+    let other_is_c = |r: &mut Report| {
+        let other = r.pieces.iter_mut().find(|p| p.unit != START).unwrap();
+        other.in_use = "c".into();
+    };
+    let doubt = "An older version of the tool made this check, and the piece it named as behind \
+                 the first difference may be the wrong one. Run the check again.";
+
+    let mut app = with_report(&base, |r| {
+        names_the_start(r);
+        other_is_c(r);
+    });
+    let all = joined(&card(&mut app));
+    assert!(all.contains("3 of 831 runs differ."), "{all}");
+    assert!(all.contains(doubt), "{all}");
+    assert!(!all.contains("goes away"), "{all}");
+    assert!(!all.contains(START), "{all}");
+    assert!(
+        all.contains("Next: Check the whole program on real inputs again"),
+        "{all}"
+    );
+    assert!(!all.contains("A piece's Rust changed"), "{all}");
+    let next = app.advice(&Selection::Inputs).unwrap();
+    assert_eq!(next.action, Some(Action::Act(crate::app::Act::CheckInputs)));
+    app.select(Selection::Inputs);
+    assert!(!app
+        .menu_items()
+        .iter()
+        .any(|i| matches!(i.action, Action::OpenUnit(_))));
+
+    // Out of date too: what it said is told without the name.
+    let mut app = with_report(&base, |r| {
+        names_the_start(r);
+        other_is_c(r);
+        r.pieces[0].rust = "blake3:older".into();
+    });
+    let all = joined(&card(&mut app));
+    assert!(all.contains("which said: 3 of 831 runs differ"), "{all}");
+    assert!(!all.contains("goes away"), "{all}");
+
+    // Every other piece Rust: the start is named as ever.
+    let mut app = with_report(&base, names_the_start);
+    let all = joined(&card(&mut app));
+    assert!(
+        all.contains("The first one goes away when u-zopfli_bin is C again."),
+        "{all}"
+    );
+    assert!(!all.contains("older version"), "{all}");
+    let next = app.advice(&Selection::Inputs).unwrap();
+    assert_eq!(next.action, Some(Action::OpenUnit(START.into())));
+}
+
 /// The program finished (the piece holding `main` accepted): the command's
 /// report lists that piece too — the program as it stands is then the one
 /// cargo builds — and the row reads such a report as up to date. Seen on
@@ -103,24 +189,11 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
 /// program's start out.
 #[test]
 fn a_finished_programs_report_is_up_to_date() {
-    let app = zopfli("inputs-finished");
+    let start = START;
+    let app = start_in_rust("inputs-finished");
     let root = app.config.target.clone();
     let ledger = harness_core::ledger::Ledger::new(&root);
-    let plan = ledger.plan_path();
-    let start = "u-zopfli_bin";
-    harness_core::plan::set_oracle_table_if_absent(
-        &plan,
-        start,
-        &harness_core::program::oracle_entries(start, &["src/zopfli/zopfli_bin.c".to_string()]),
-    )
-    .unwrap();
-    harness_core::plan::set_status(&plan, start, harness_core::plan::UnitStatus::Verified).unwrap();
-    let dir = ledger
-        .unit_dir(start)
-        .join(harness_core::program::crate_name(start));
-    std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("src/logic.rs"), "// the program's start\n").unwrap();
-    let mut app = with_report(&crate::app::tests::app_of_path(&root), |_| {});
+    let mut app = with_report(&app, |_| {});
     let ctx = harness_core::config::TargetContext::open(&root, None).unwrap();
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     let read = crate::inputs::read(&ctx, &ledger, &features);

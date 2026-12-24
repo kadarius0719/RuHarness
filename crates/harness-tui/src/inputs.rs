@@ -52,6 +52,9 @@ pub struct InputsRead {
     /// features describe a way the report's check did not run
     /// ([`more_ways`]); `None` otherwise, and whenever it cannot be told.
     pub more_ways: Option<usize>,
+    /// The piece the report names for its first difference may be the wrong
+    /// one ([`ic::name_may_be_wrong`]): it is not repeated, nor offered.
+    pub name_may_be_wrong: bool,
 }
 
 impl Default for InputsRead {
@@ -63,6 +66,7 @@ impl Default for InputsRead {
             in_rust: 0,
             features_stated: false,
             more_ways: None,
+            name_may_be_wrong: false,
         }
     }
 }
@@ -156,6 +160,9 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) ->
     let features_stated =
         std::fs::symlink_metadata(harness_core::features::features_path(ledger)).is_ok();
     let more_ways = report.as_ref().and_then(|r| more_ways(r, features));
+    let name_may_be_wrong = report
+        .as_ref()
+        .is_some_and(|r| start(ledger).is_some_and(|start| ic::name_may_be_wrong(r, &start)));
     InputsRead {
         report,
         state,
@@ -163,7 +170,18 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) ->
         in_rust,
         features_stated,
         more_ways,
+        name_may_be_wrong,
     }
+}
+
+/// The plan's piece holding the program's start, judged as the program.
+fn start(ledger: &Ledger) -> Option<String> {
+    let plan = harness_core::plan::Plan::load(&ledger.plan_path()).ok()?;
+    let start = plan
+        .units
+        .iter()
+        .find(|u| harness_core::program::is_program_unit(u))?;
+    Some(start.id.clone())
 }
 
 /// How many ways a check would run the program now, when that is more
@@ -406,6 +424,12 @@ fn capitalised(text: &str) -> String {
     }
 }
 
+/// Said in the place of a name that may be wrong
+/// ([`InputsRead::name_may_be_wrong`]).
+const OLDER_NAME: &str =
+    "An older version of the tool made this check, and the piece it named as behind the first \
+     difference may be the wrong one. Run the check again.";
+
 /// How a run of the check ended, from its `inputs-check` event's counts:
 /// `831 runs agree`, `3 of 831 runs differ`, or the link that failed.
 pub fn ending_words(runs: u64, identical: u64, different: u64, linked: bool) -> String {
@@ -517,11 +541,15 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
         }
         Row::RunAgain => {
             if let Some(r) = &read.report {
+                let mut r = r.clone();
+                if read.name_may_be_wrong {
+                    r.named = None;
+                }
                 out.push(line(
                     format!(
                         "A piece's Rust changed since the last check ({}), which said: {}.",
                         cx.when,
-                        summary(r).trim_end_matches('.')
+                        summary(&r).trim_end_matches('.')
                     ),
                     Tone::Attention,
                 ));
@@ -622,7 +650,9 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                         Tone::Label,
                     ));
                 }
-                if let Some(named) = &r.named {
+                if read.name_may_be_wrong {
+                    out.push(line(OLDER_NAME, Tone::Attention));
+                } else if let Some(named) = &r.named {
                     let words = ic::named_words(named);
                     out.push(line(
                         match words.strip_prefix("It ") {

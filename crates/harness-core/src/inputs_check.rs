@@ -899,6 +899,22 @@ pub fn unnamed_words(report: &Report) -> Option<String> {
     ))
 }
 
+/// Whether the piece `report` names for its first difference may be the wrong
+/// one. An older version of the tool (this was mended on 2026-12-24) named
+/// `start`, the plan's piece holding `main`, when the program with its C back
+/// agreed with the C program, though that program held the C of another piece
+/// too: one with no library of its own, which it recorded as `c`. The fault
+/// may be that piece's as well as the start's. So: a program was compared, it
+/// was the one cargo built (`start` is among its pieces), another of its
+/// pieces is recorded as `c`, and `start` is what is named.
+pub fn name_may_be_wrong(report: &Report, start: &str) -> bool {
+    let another_is_c = |p: &Piece| p.unit != start && p.in_use == "c";
+    report.mixed_link.is_none()
+        && report.pieces.iter().any(|p| p.unit == start)
+        && report.pieces.iter().any(another_is_c)
+        && (report.named.as_ref()).is_some_and(|n| n.goes_away_with.iter().any(|u| u == start))
+}
+
 /// The remark said right after the agree line when the C program gave
 /// the same result on every input of a way ([`Shape::one_result`]): the
 /// program does not seem to read its input, so the runs show fewer
@@ -1658,6 +1674,36 @@ mod tests {
         assert!(unnamed_words(&r)
             .unwrap()
             .contains("the Rust of u-1, u-2, u-3, u-4, u-5 and 2 more did"));
+    }
+
+    /// The name an older report gives may be wrong only when all four hold.
+    #[test]
+    fn a_name_may_be_wrong_when_the_start_is_named_and_another_piece_is_c() {
+        let mut old = report(&[("u-a", "1"), ("u-b", "2"), ("u-main", "3")]);
+        old.pieces[0].in_use = "c".into();
+        old.counts.different = 1;
+        old.named = Some(Named {
+            tried: vec![],
+            goes_away_with: vec!["u-main".into()],
+            not_tried: 0,
+        });
+        assert!(name_may_be_wrong(&old, "u-main"));
+        let without = |change: fn(&mut Report)| {
+            let mut r = old.clone();
+            change(&mut r);
+            name_may_be_wrong(&r, "u-main")
+        };
+        // The program did not link.
+        assert!(!without(|r| r.mixed_link = Some("ld: nope".into())));
+        // The start is not among its pieces: it was C in the program.
+        assert!(!without(|r| r.pieces.truncate(2)));
+        // No other piece is C.
+        assert!(!without(|r| r.pieces[0].in_use = "rust".into()));
+        // Another piece is named, or none.
+        assert!(!without(|r| {
+            r.named.as_mut().unwrap().goes_away_with = vec!["u-b".into()]
+        }));
+        assert!(!without(|r| r.named = None));
     }
 
     #[test]

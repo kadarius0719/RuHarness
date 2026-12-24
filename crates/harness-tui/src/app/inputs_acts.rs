@@ -135,6 +135,10 @@ impl App {
                 "no run could be compared — see why below, then check again".into(),
                 check(),
             ),
+            // Its name may be the wrong one: the check again, no piece.
+            Row::Differ if read.name_may_be_wrong => {
+                say(format!("{} again", inputs::CHECK_NEXT), check())
+            }
             Row::Differ => match read
                 .fresh()
                 .and_then(|r| r.named.as_ref())
