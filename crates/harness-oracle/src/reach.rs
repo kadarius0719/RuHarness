@@ -475,6 +475,7 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         watched: record.watched,
         not_counted,
         ran: ran.len(),
+        could_be_watched: all.len() - unwatched.len(),
         unwatched: unwatched.len(),
         unknown: record.functions.len() - ran.len(),
         beside: mapped.map(|map| BesideScenarios {
@@ -1179,6 +1180,7 @@ mod tests {
             watched: 3,
             not_counted: vec![("the C program did not finish in 7 s".into(), 1)],
             ran: 2,
+            could_be_watched: 3,
             unwatched: 0,
             unknown: 0,
             beside: Some(BesideScenarios {
@@ -1248,6 +1250,7 @@ mod tests {
             ..record.clone()
         });
         let unwatched = WatchedRuns {
+            could_be_watched: 2,
             unwatched: 1,
             ..less
         };

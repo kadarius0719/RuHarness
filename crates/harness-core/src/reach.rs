@@ -232,6 +232,8 @@ pub struct WatchedRuns {
     pub not_counted: Vec<(String, u64)>,
     /// The program's functions that a watched run ran.
     pub ran: usize,
+    /// Those that could be watched, the ones that ran among them.
+    pub could_be_watched: usize,
     /// Those that could not be watched, and were not seen to run.
     pub unwatched: usize,
     /// Functions the record names that are not the program's.
@@ -1353,15 +1355,19 @@ fn watched(reach: &Reach) -> String {
             n => format!("The {} that count were", thousands(n)),
         }
     };
-    text.push_str(&format!(
-        " {they} seen to run {}",
-        count(runs.ran as u64, "function", "functions")
-    ));
     match &runs.beside {
+        // The map gives no total then: this record's own lists do.
         None => {
-            text.push('.');
+            let of = thousands(runs.could_be_watched as u64);
+            text.push_str(&format!(
+                " {they} seen to run {} of the {} in the program's C that the tool could watch \
+                 (functions that this build leaves out may be among the {of}: the record does not \
+                 tell).",
+                thousands(runs.ran as u64),
+                count(runs.could_be_watched as u64, "function", "functions")
+            ));
             if !no_scenario(&reach.scenarios) {
-                text.push_str(" Which of these a scenario runs is not recorded.");
+                text.push_str(" Which of those that ran a scenario runs is not recorded.");
             }
             if runs.unwatched > 0 {
                 text.push_str(&format!(
@@ -1371,9 +1377,10 @@ fn watched(reach: &Reach) -> String {
             }
         }
         Some(beside) => {
-            text.push_str(&by_no_scenario(runs.ran, beside));
             text.push_str(&format!(
-                ". The scenarios and these runs together were seen to run {}.",
+                " {they} seen to run {}{}. The scenarios and these runs together were seen to run {}.",
+                count(runs.ran as u64, "function", "functions"),
+                by_no_scenario(runs.ran, beside),
                 count(beside.either as u64, "function", "functions")
             ));
         }
@@ -3216,6 +3223,7 @@ mod tests {
         r.functions = Functions::NotRecorded("no map of it was made".into());
         r.watched = Watched::Current(Box::new(WatchedRuns {
             beside: None,
+            could_be_watched: 1563,
             unwatched: 2,
             not_reached: vec!["pieces/caller_rs".into()],
             not_known: vec!["pieces/callee_rs".into()],
@@ -3224,7 +3232,9 @@ mod tests {
         let runs = "Runs on real inputs were watched too, on a copy of the C that notes each \
                     function that runs. Of the 60 runs that `harness inputs check` made on \
                     2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
-                    three samples among them. They were seen to run 3 functions.";
+                    three samples among them. They were seen to run 3 of the 1,563 functions \
+                    in the program's C that the tool could watch (functions that this build \
+                    leaves out may be among the 1,563: the record does not tell).";
         let not_known = "\n\nNone of the 40 watched runs was seen to run a function in the own \
                          files of 1 piece, and at least one function there could not be watched, \
                          so one of these may have run it: `pieces/callee_rs`.";
@@ -3232,7 +3242,7 @@ mod tests {
             after_the_scenarios(&r),
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no map of it was \
-                 made.\n\n{runs} Which of these a scenario runs is not recorded. 2 functions could \
+                 made.\n\n{runs} Which of those that ran a scenario runs is not recorded. 2 functions could \
                  not be watched. {COMPARES_NOTHING}\n\n\
                  None of the 40 watched runs was seen to run a function in the own files of 1 \
                  piece: `pieces/caller_rs`. Whether a scenario runs one is not recorded (what 20 \
