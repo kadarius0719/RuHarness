@@ -1034,9 +1034,9 @@ fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
     };
     if !runs.reached.is_empty() {
         text.push_str(&format!(
-            "\n\nOf {} own files was seen to run in a scenario, and a watched run on a real \
-             input ran one: {}.",
+            "\n\nOf {} own files was seen to run in a scenario, and {} ran one: {}.",
             of(runs.reached.len()),
+            one_of_them(runs),
             folders(&runs.reached)
         ));
         // The C ran there; the Rust was held to it by the check alone.
@@ -2730,7 +2730,7 @@ mod tests {
             ..watched_runs()
         }));
         let reached = "\n\nOf 1 piece no function in its own files was seen to run in a scenario, \
-                       and a watched run on a real input ran one: `pieces/caller_rs`.";
+                       and one of the 40 watched runs ran one: `pieces/caller_rs`.";
         tells(&r, &format!("{numbers}{reached}"));
         // The C ran there; that the Rust did as it does is the check's to say.
         r.real_inputs = RealInputs::NotRun;
