@@ -1068,54 +1068,74 @@ fn other_runs(runs: &WatchedRuns) -> String {
     }
 }
 
-/// "one of the 20 watched runs".
-fn one_of_them(runs: &WatchedRuns) -> String {
-    match runs.watched {
-        1 => "the one watched run".to_string(),
-        n => format!("one of the {} watched runs", thousands(n)),
-    }
+/// "1 piece".
+fn pieces(names: &[String]) -> String {
+    count(names.len() as u64, "piece", "pieces")
+}
+
+/// "None of the 40 watched runs was seen to run a function in the own files
+/// of", for before "1 piece"; with `or_scenario` that no scenario was either.
+fn none_was_seen(runs: &WatchedRuns, or_scenario: bool) -> String {
+    let n = thousands(runs.watched);
+    let none = match (or_scenario, runs.watched) {
+        (true, 1) => "Neither a scenario nor the one watched run was".to_string(),
+        (true, _) => format!("No scenario and none of the {n} watched runs was"),
+        (false, 1) => "The one watched run was not".to_string(),
+        (false, _) => format!("None of the {n} watched runs was"),
+    };
+    format!("{none} seen to run a function in the own files of")
+}
+
+/// Said of the pieces of which none was seen to run a function and some could
+/// not be watched.
+fn may_have_run(runs: &WatchedRuns, or_scenario: bool) -> String {
+    format!(
+        "\n\n{} {}, and {}at least one function there could not be watched, so {} may have run \
+         it: {}.",
+        none_was_seen(runs, or_scenario),
+        pieces(&runs.not_known),
+        match runs.not_known.len() {
+            1 => "",
+            _ => "for each of them ",
+        },
+        match (or_scenario, runs.watched) {
+            (false, 1) => "that run",
+            _ => "one of these",
+        },
+        folders(&runs.not_known)
+    )
 }
 
 /// The pieces that no scenario runs, by whether a watched run does.
 fn by_neither(runs: &WatchedRuns) -> String {
     let mut text = String::new();
-    let of = |n: usize| {
-        count(
-            n as u64,
-            "piece no function in its",
-            "pieces no function in their",
-        )
-    };
     if !runs.reached.is_empty() {
         text.push_str(&format!(
-            "\n\nOf {} own files was seen to run in a scenario, and {} ran one: {}.",
-            of(runs.reached.len()),
-            one_of_them(runs),
+            "\n\nNo scenario was seen to run a function in the own files of {}, and {}{} did: {}.",
+            pieces(&runs.reached),
+            match runs.reached.len() {
+                1 => "",
+                _ => "for each of them ",
+            },
+            match runs.watched {
+                1 => "the one watched run".to_string(),
+                n => format!("at least one of the {} watched runs", thousands(n)),
+            },
             folders(&runs.reached)
         ));
     }
     if !runs.not_reached.is_empty() {
         text.push_str(&format!(
-            "\n\n{} own files that a scenario or {} ran. {}{}: {}.",
-            count(
-                runs.not_reached.len() as u64,
-                "piece has no function in its",
-                "pieces have no function in their"
-            ),
-            one_of_them(runs),
+            "\n\n{} {}: {}. {}{}.",
+            none_was_seen(runs, true),
+            pieces(&runs.not_reached),
+            folders(&runs.not_reached),
             only_test_programs(runs.not_reached.len()),
-            other_runs(runs),
-            folders(&runs.not_reached)
+            other_runs(runs)
         ));
     }
     if !runs.not_known.is_empty() {
-        text.push_str(&format!(
-            "\n\nOf {} own files was seen to run, in a scenario or in {}, and some could not be \
-             watched, so whether one of these runs it is not known: {}.",
-            of(runs.not_known.len()),
-            one_of_them(runs),
-            folders(&runs.not_known)
-        ));
+        text.push_str(&may_have_run(runs, true));
     }
     text
 }
@@ -1125,35 +1145,21 @@ fn by_neither(runs: &WatchedRuns) -> String {
 fn by_watched_alone(reach: &Reach, runs: &WatchedRuns) -> String {
     let mut text = String::new();
     if !runs.not_reached.is_empty() {
-        let n = runs.not_reached.len();
         text.push_str(&format!(
-            "\n\n{} own files that {} ran. {}{}: {}.",
-            count(
-                n as u64,
-                "piece has no function in its",
-                "pieces have no function in their"
-            ),
-            one_of_them(runs),
+            "\n\n{} {}: {}. {}{}.",
+            none_was_seen(runs, false),
+            pieces(&runs.not_reached),
+            folders(&runs.not_reached),
             if no_scenario(&reach.scenarios) {
-                only_test_programs(n)
+                only_test_programs(runs.not_reached.len())
             } else {
                 "Whether a scenario runs one is not recorded"
             },
-            other_runs(runs),
-            folders(&runs.not_reached)
+            other_runs(runs)
         ));
     }
     if !runs.not_known.is_empty() {
-        text.push_str(&format!(
-            "\n\nOf {} own files was seen to run in {}, and some could not be watched: {}.",
-            count(
-                runs.not_known.len() as u64,
-                "piece no function in its",
-                "pieces no function in their"
-            ),
-            one_of_them(runs),
-            folders(&runs.not_known)
-        ));
+        text.push_str(&may_have_run(runs, false));
     }
     text
 }
@@ -1162,7 +1168,7 @@ fn by_watched_alone(reach: &Reach, runs: &WatchedRuns) -> String {
 /// count.
 fn not_counted_words(runs: &WatchedRuns) -> String {
     let reasons: Vec<String> = (runs.not_counted.iter())
-        .map(|(why, n)| format!("{}: {why}", thousands(*n)))
+        .map(|(why, n)| format!("{} because {why}", thousands(*n)))
         .collect();
     reasons.join("; ")
 }
@@ -1315,7 +1321,7 @@ fn watched(reach: &Reach) -> String {
             text.push_str(&by_no_scenario(runs.ran, beside));
             text.push_str(&format!(
                 ". The scenarios and these runs together were seen to run {}.",
-                thousands(beside.either as u64)
+                count(beside.either as u64, "function", "functions")
             ));
         }
     }
@@ -1331,6 +1337,13 @@ fn watched(reach: &Reach) -> String {
          is told under \"The real inputs\" above and under \"The program's start\" below.",
     );
     text
+}
+
+/// `text` as it stands within a line.
+fn first_letter_small(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_ascii_lowercase());
+    first.into_iter().chain(chars).collect()
 }
 
 /// How many names [`watched_lines`] gives.
@@ -1395,7 +1408,7 @@ pub fn watched_lines(functions: &Functions, watched: &Watched) -> Vec<String> {
         (Some(beside), _) => format!(
             "{}; the scenarios and these runs together were seen to run {}",
             by_no_scenario(runs.ran, beside),
-            thousands(beside.either as u64)
+            count(beside.either as u64, "function", "functions")
         ),
         (None, Functions::NotRecorded(why)) => format!(
             " (what the scenarios run is not recorded: {})",
@@ -1414,18 +1427,11 @@ pub fn watched_lines(functions: &Functions, watched: &Watched) -> Vec<String> {
         if let Some(more) = names.len().checked_sub(NAMES_ON_A_LINE).filter(|n| *n > 0) {
             shown.push(format!("and {} more", thousands(more as u64)));
         }
+        let none = none_was_seen(runs, runs.beside.is_some());
         lines.push(format!(
-            "{} that {}{} ran: {}",
-            count(
-                names.len() as u64,
-                "piece in Rust has no function",
-                "pieces in Rust have no function"
-            ),
-            match runs.beside {
-                Some(_) => "a scenario or ",
-                None => "",
-            },
-            one_of_them(runs),
+            "{} {} in Rust: {}",
+            first_letter_small(&none),
+            pieces(names),
             shown.join(", ")
         ));
     }
@@ -2885,14 +2891,15 @@ mod tests {
                        2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
                        three samples among them. They were seen to run 3 functions, 1 of which \
                        no scenario ran. The scenarios \
-                       and these runs together were seen to run 3. {COMPARES_NOTHING}"
+                       and these runs together were seen to run 3 functions. {COMPARES_NOTHING}"
         );
         r.watched = Watched::Current(Box::new(WatchedRuns {
             reached: vec!["pieces/caller_rs".into()],
             ..watched_runs()
         }));
-        let reached = "\n\nOf 1 piece no function in its own files was seen to run in a scenario, \
-                       and one of the 40 watched runs ran one: `pieces/caller_rs`.";
+        let reached =
+            "\n\nNo scenario was seen to run a function in the own files of 1 piece, and \
+                       at least one of the 40 watched runs did: `pieces/caller_rs`.";
         tells(&r, &format!("{numbers}{reached}"));
         // What was compared is told in the two paragraphs it points at.
         let text = section("two", &r);
@@ -2913,19 +2920,19 @@ mod tests {
         tells(
             &r,
             &format!(
-                "{numbers}\n\n1 piece has no function in its own files that a scenario or one of \
-                 the 40 watched runs ran. As far as the records tell, only its own test program \
-                 checked it (what 20 other runs of that check ran is not known): \
-                 `pieces/caller_rs`."
+                "{numbers}\n\nNo scenario and none of the 40 watched runs was seen to run a \
+                 function in the own files of 1 piece: `pieces/caller_rs`. As far as the records \
+                 tell, only its own test program checked it (what 20 other runs of that check ran \
+                 is not known)."
             ),
         );
         r.watched = none(60, &["pieces/caller_rs", "pieces/callee_rs"]);
         let text = after_the_scenarios(&r);
         assert!(
             text.ends_with(
-                "\n\n2 pieces have no function in their own files that a scenario or one of the \
-                 60 watched runs ran. As far as the records tell, only their own test programs \
-                 checked them: `pieces/caller_rs`, `pieces/callee_rs`."
+                "\n\nNo scenario and none of the 60 watched runs was seen to run a function in \
+                 the own files of 2 pieces: `pieces/caller_rs`, `pieces/callee_rs`. As far as the \
+                 records tell, only their own test programs checked them."
             ),
             "{text}"
         );
@@ -2937,10 +2944,51 @@ mod tests {
         tells(
             &r,
             &format!(
-                "{numbers}\n\nOf 1 piece no function in its own files was seen to run, in a \
-                 scenario or in one of the 40 watched runs, and some could not be watched, so \
-                 whether one of these runs it is not known: `pieces/caller_rs`."
+                "{numbers}\n\nNo scenario and none of the 40 watched runs was seen to run a \
+                 function in the own files of 1 piece, and at least one function there could not \
+                 be watched, so one of these may have run it: `pieces/caller_rs`."
             ),
+        );
+        // More than one of each.
+        let two = || {
+            vec![
+                "pieces/caller_rs".to_string(),
+                "pieces/callee_rs".to_string(),
+            ]
+        };
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            reached: two(),
+            not_known: two(),
+            ..watched_runs()
+        }));
+        tells(
+            &r,
+            &format!(
+                "{numbers}\n\nNo scenario was seen to run a function in the own files of 2 \
+                 pieces, and for each of them at least one of the 40 watched runs did: \
+                 `pieces/caller_rs`, `pieces/callee_rs`.\n\nNo scenario and none of the 40 \
+                 watched runs was seen to run a function in the own files of 2 pieces, and for \
+                 each of them at least one function there could not be watched, so one of these \
+                 may have run it: `pieces/caller_rs`, `pieces/callee_rs`."
+            ),
+        );
+        // One watched run is "it", and not "at least one".
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            watched: 1,
+            reached: vec!["pieces/caller_rs".into()],
+            not_known: vec!["pieces/callee_rs".into()],
+            ..watched_runs()
+        }));
+        let text = after_the_scenarios(&r);
+        assert!(
+            text.ends_with(
+                "\n\nNo scenario was seen to run a function in the own files of 1 piece, and the \
+                 one watched run did: `pieces/caller_rs`.\n\nNeither a scenario nor the one \
+                 watched run was seen to run a function in the own files of 1 piece, and at least \
+                 one function there could not be watched, so one of these may have run it: \
+                 `pieces/callee_rs`."
+            ),
+            "{text}"
         );
     }
 
@@ -2977,15 +3025,15 @@ mod tests {
                 "{SCENARIOS_RAN}Runs on real inputs were watched too, on a copy of the C that \
                  notes each function that runs. Of the 3 runs that `harness inputs check` made \
                  on 2026-12-23 UTC, 3 were chosen for it, on 3 of its 3 files, which are the \
-                 judge's three samples. 1 of them counts as watched, and 2 do not (1: the C \
-                 program did not finish in 10 s; 1: no notes of what ran could be read). The one \
+                 judge's three samples. 1 of them counts as watched, and 2 do not (1 because the C \
+                 program did not finish in 10 s; 1 because no notes of what ran could be read). The one \
                  that counts was seen to run 1 function, which a scenario ran too. The scenarios \
-                 and these runs together were seen to run 2. The \
+                 and these runs together were seen to run 2 functions. The \
                  record names 1 function that the program's C does not have, not counted here. \
                  {COMPARES_NOTHING}\n\n\
-                 1 piece has no function in its own files that a scenario or the one watched run \
-                 ran. As far as the records tell, only its own test program checked it (what 2 \
-                 other runs of that check ran is not known): `pieces/caller_rs`."
+                 Neither a scenario nor the one watched run was seen to run a function in the \
+                 own files of 1 piece: `pieces/caller_rs`. As far as the records tell, only its \
+                 own test program checked it (what 2 other runs of that check ran is not known)."
             )
         );
         // None of them finished: nothing is known of what they run.
@@ -2997,7 +3045,7 @@ mod tests {
         }));
         let not_known = "Which of the C's functions run on real inputs is not known: of the 60 \
         runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen to be watched, \
-        and none counts (40: \
+        and none counts (40 because \
                          the C program did not finish in 10 s).\n\n";
         let by_scenarios = "1 piece has no function in its own files that any scenario runs. As \
                             far as the records tell, only its own test program checked it (whether \
@@ -3033,7 +3081,7 @@ mod tests {
                  runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen for it, \
                  on 20 of its 30 files, the judge's three samples among them. They were seen to \
                  run 3 functions. The scenarios and \
-                 these runs together were seen to run 3. {COMPARES_NOTHING}"
+                 these runs together were seen to run 3 functions. {COMPARES_NOTHING}"
             )),
             "{text}"
         );
@@ -3057,18 +3105,18 @@ mod tests {
                     function that runs. Of the 60 runs that `harness inputs check` made on \
                     2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
                     three samples among them. They were seen to run 3 functions.";
-        let not_known =
-            "\n\nOf 1 piece no function in its own files was seen to run in one of the \
-                         40 watched runs, and some could not be watched: `pieces/callee_rs`.";
+        let not_known = "\n\nNone of the 40 watched runs was seen to run a function in the own \
+                         files of 1 piece, and at least one function there could not be watched, \
+                         so one of these may have run it: `pieces/callee_rs`.";
         assert_eq!(
             after_the_scenarios(&r),
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no map of it was \
                  made.\n\n{runs} Which of these a scenario runs is not recorded. 2 functions could \
                  not be watched. {COMPARES_NOTHING}\n\n\
-                 1 piece has no function in its own files that one of the 40 watched runs ran. \
-                 Whether a scenario runs one is not recorded (what 20 other runs of that check ran \
-                 is not known): `pieces/caller_rs`.{not_known}"
+                 None of the 40 watched runs was seen to run a function in the own files of 1 \
+                 piece: `pieces/caller_rs`. Whether a scenario runs one is not recorded (what 20 \
+                 other runs of that check ran is not known).{not_known}"
             )
         );
         r.scenarios = Scenarios::default();
@@ -3078,9 +3126,9 @@ mod tests {
             format!(
                 "**How much of the C the scenarios run.** Not recorded: no scenario is \
                  described.\n\n{runs} 2 functions could not be watched. {COMPARES_NOTHING}\n\n\
-                 1 piece has no function in its own files that one of the 40 watched runs ran. As \
-                 far as the records tell, only its own test program checked it (what 20 other runs \
-                 of that check ran is not known): `pieces/caller_rs`.{not_known}"
+                 None of the 40 watched runs was seen to run a function in the own files of 1 \
+                 piece: `pieces/caller_rs`. As far as the records tell, only its own test program \
+                 checked it (what 20 other runs of that check ran is not known).{not_known}"
             )
         );
     }
@@ -3249,9 +3297,10 @@ mod tests {
             ),
             [
                 "watched 40 of the 60 runs: they were seen to run 3 functions of the C, 1 of \
-                 which no scenario ran; the scenarios and these runs together were seen to run 3",
-                "1 piece in Rust has no function that a scenario or one of the 40 watched runs \
-                 ran: u-caller",
+                 which no scenario ran; the scenarios and these runs together were seen to run 3 \
+                 functions",
+                "no scenario and none of the 40 watched runs was seen to run a function in the \
+                 own files of 1 piece in Rust: u-caller",
             ]
         );
         assert_eq!(
@@ -3269,9 +3318,9 @@ mod tests {
             [
                 "watched 40 of the 60 runs: they were seen to run 3 functions of the C (what the \
                  scenarios run is not recorded: no scenario is described); 1 more was chosen and \
-                 does not count as watched (1: the C program crashed)",
-                "7 pieces in Rust have no function that one of the 40 watched runs ran: a, b, c, \
-                 d, e, and 2 more",
+                 does not count as watched (1 because the C program crashed)",
+                "none of the 40 watched runs was seen to run a function in the own files of 7 \
+                 pieces in Rust: a, b, c, d, e, and 2 more",
             ]
         );
         assert_eq!(
@@ -3300,8 +3349,8 @@ mod tests {
         assert_eq!(
             lines(&functions, current(one.clone())),
             ["watched 1 of the 60 runs: it was seen to run 1 function of the C, which no scenario \
-              ran; the scenarios and these runs together were seen to run 3; 39 more were chosen \
-              and do not count as watched (39: the C program crashed)"]
+              ran; the scenarios and these runs together were seen to run 3 functions; 39 more were chosen \
+              and do not count as watched (39 because the C program crashed)"]
         );
         assert_eq!(
             lines(
@@ -3314,7 +3363,7 @@ mod tests {
                 })
             ),
             [
-                "of the 60 runs, 39 were chosen to be watched, and none counts (39: the C program \
+                "of the 60 runs, 39 were chosen to be watched, and none counts (39 because the C program \
               crashed)"
             ]
         );

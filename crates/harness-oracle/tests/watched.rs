@@ -214,15 +214,17 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
             "watched 4 of the 4 runs: they were seen to run 4 functions of the C (what the \
              scenarios run is \
              not recorded: no map of it was made (`harness features map` makes one))",
-            "1 piece in Rust has no function that one of the 4 watched runs ran: u-never",
+            "none of the 4 watched runs was seen to run a function in the own files of 1 piece in \
+             Rust: u-never",
         ]
     );
     mapped(&target);
     let now = [
         "watched 4 of the 4 runs: they were seen to run 4 functions of the C, 1 of which no \
          scenario ran; the \
-         scenarios and these runs together were seen to run 4",
-        "1 piece in Rust has no function that a scenario or one of the 4 watched runs ran: u-never",
+         scenarios and these runs together were seen to run 4 functions",
+        "no scenario and none of the 4 watched runs was seen to run a function in the own files of \
+         1 piece in Rust: u-never",
     ];
     assert_eq!(watched_lines(&target).expect("lines"), now);
     // The Rust that was compared in these runs is no longer there: no piece
@@ -305,8 +307,8 @@ fn a_watched_run_that_does_not_finish_is_not_counted() {
         Some(
             "watched 4 of the 5 runs: they were seen to run 4 functions of the C, 1 of which no \
              scenario ran; \
-             the scenarios and these runs together were seen to run 4; 1 more was chosen and \
-             does not count as watched (1: the C program did not finish in 10 s)"
+             the scenarios and these runs together were seen to run 4 functions; 1 more was chosen and \
+             does not count as watched (1 because the C program did not finish in 10 s)"
         )
     );
 }
