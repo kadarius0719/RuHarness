@@ -555,7 +555,8 @@ fn the_readme_says_how_far_the_checks_reach() {
     for said in [
         "**The real inputs.** The check of the whole program on many real inputs was not run.\n",
         "**How much of the C the scenarios run.** Not recorded: no map of it was made (`harness \
-         features map` makes one).\n\nWhich of the C's functions run on real inputs is not recorded: \
+         features map` makes one).\n\nWhich of the C's functions run on real inputs is not \
+         recorded: \
          `harness inputs check`, in the project's folder, records it.\n",
         "No record of that counts for any piece of this program. Written by a person and never \
          measured: `pieces/callee_rs`, `pieces/caller_rs`.\n",
@@ -711,7 +712,9 @@ them: the tool did not call the model.
         "**The real inputs.** There is a record of the check of the whole program on many real \
          inputs, and it could not be read (`migration/inputs-check.json`). Nothing of it is \
          counted here.\n",
-        "at least one of them run.\n\nThere is a record of which of the C's functions ran on real inputs, and it could not be read (`migration/features/real-inputs.json`). Nothing of it is counted \
+        "at least one of them run.\n\nThere is a record of which of the C's functions ran on \
+         real inputs, and it could not be read (`migration/features/real-inputs.json`). Nothing \
+         of it is counted \
          here; `harness inputs check`, in the project's folder, makes it again.\n",
     ] {
         assert!(text.contains(said), "not in it: {said}\n---\n{text}");

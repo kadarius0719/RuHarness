@@ -199,14 +199,16 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     assert_eq!(
         watched_lines(&target).expect("lines"),
         [
-            "watched 4 of the 4 runs: they were seen to run 4 functions of the C (what the scenarios run is \
+            "watched 4 of the 4 runs: they were seen to run 4 functions of the C (what the \
+             scenarios run is \
              not recorded: no map of it was made (`harness features map` makes one))",
             "1 piece in Rust has no function that one of the 4 watched runs ran: u-never",
         ]
     );
     mapped(&target);
     let now = [
-        "watched 4 of the 4 runs: they were seen to run 4 functions of the C, 1 of which no scenario ran; the \
+        "watched 4 of the 4 runs: they were seen to run 4 functions of the C, 1 of which no \
+         scenario ran; the \
          scenarios and these runs together were seen to run 4",
         "1 piece in Rust has no function that a scenario or one of the 4 watched runs ran: u-never",
     ];
@@ -222,7 +224,8 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     two::scanned(root, &[]);
     assert_eq!(
         watched_lines(&target).expect("lines"),
-        ["the record of which of the C's functions these runs run no longer holds: the program's C changed"]
+        ["the record of which of the C's functions these runs run no longer holds: the program's \
+        C changed"]
     );
 
     // The check takes every file there is, fewer than are watched at most:
@@ -237,7 +240,8 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     write(&root.join("migration/inputs/more.txt"), "more");
     assert_eq!(
         watched_lines(&target).expect("lines"),
-        ["the record of which of the C's functions these runs run no longer holds: the files it runs on changed"]
+        ["the record of which of the C's functions these runs run no longer holds: the files it \
+        runs on changed"]
     );
 }
 
@@ -262,8 +266,10 @@ fn a_watched_run_that_does_not_finish_is_not_counted() {
             .first()
             .map(String::as_str),
         Some(
-            "watched 4 of the 5 runs: they were seen to run 4 functions of the C, 1 of which no scenario ran; \
-             the scenarios and these runs together were seen to run 4; 1 more was chosen and does not count as watched (1: the C program did not finish in 10 s)"
+            "watched 4 of the 5 runs: they were seen to run 4 functions of the C, 1 of which no \
+             scenario ran; \
+             the scenarios and these runs together were seen to run 4; 1 more was chosen and \
+             does not count as watched (1: the C program did not finish in 10 s)"
         )
     );
 }

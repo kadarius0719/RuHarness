@@ -1192,7 +1192,8 @@ fn watched(reach: &Reach) -> String {
         }
         Watched::CouldNot(no) => {
             let mut text = format!(
-                "Which of the C's functions run on real inputs is not recorded: when {} last tried to \
+                "Which of the C's functions run on real inputs is not recorded: when {} last \
+                 tried to \
                  watch such runs, on {} UTC, it could not: {}.",
                 code(&reach.watch_command),
                 crate::text::safe_line(&no.when),
@@ -2701,7 +2702,8 @@ mod tests {
         };
         says(
             &r,
-            "4 could not be watched, so whether a scenario runs them is not known.\n\nWhich of the C's functions run on real inputs is not recorded: `harness inputs check`, in the \
+            "4 could not be watched, so whether a scenario runs them is not known.\n\nWhich of \
+             the C's functions run on real inputs is not recorded: `harness inputs check`, in the \
              project's folder, records it.\n\nOf \
              1 piece no function in its own files was seen to run, and some could not be watched, so whether a \
              scenario runs one is not known: `pieces/caller_rs`.\n\n",
@@ -2736,7 +2738,8 @@ mod tests {
         assert!(
             text.contains(
                 " Every piece that has functions in its own files had at least one of them run.\n\n\
-                 Which of the C's functions run on real inputs is not recorded: `harness inputs check`, in \
+                 Which of the C's functions run on real inputs is not recorded: `harness inputs \
+                 check`, in \
                  the project's folder, records it.\n\n\
                  1 piece has no function in its own files that the tool could watch: `pieces/callee_rs`.\n\n"
             ),
@@ -2746,8 +2749,10 @@ mod tests {
         assert!(
             text.contains(
                 "the record does not tell.\n\n\
-                 Which of the C's functions run on real inputs is not recorded: `harness inputs check`, in \
-                 the project's folder, records it.\n\n2 pieces have no function in their own files that the tool could watch: \
+                 Which of the C's functions run on real inputs is not recorded: `harness inputs \
+                 check`, in \
+                 the project's folder, records it.\n\n2 pieces have no function in their own \
+                 files that the tool could watch: \
                  `pieces/caller_rs`, `pieces/callee_rs`.\n\n"
             ),
             "{text}"
@@ -2832,7 +2837,10 @@ mod tests {
         };
         let numbers = format!(
             "Runs on real inputs were watched too, on a copy of the C that notes each \
-                       function that runs. Of the 60 runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's three samples among them. They were seen to run 3 functions, 1 of which no scenario ran. The scenarios \
+                       function that runs. Of the 60 runs that `harness inputs check` made on \
+                       2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
+                       three samples among them. They were seen to run 3 functions, 1 of which \
+                       no scenario ran. The scenarios \
                        and these runs together were seen to run 3. {COMPARES_NOTHING}"
         );
         r.watched = Watched::Current(Box::new(WatchedRuns {
@@ -2929,7 +2937,12 @@ mod tests {
             after_the_scenarios(&r),
             format!(
                 "{SCENARIOS_RAN}Runs on real inputs were watched too, on a copy of the C that \
-                 notes each function that runs. Of the 3 runs that `harness inputs check` made on 2026-12-23 UTC, 3 were chosen for it, on 3 of its 3 files, which are the judge's three samples. 1 of them counts as watched, and 2 do not (1: the C program did not finish in 10 s; 1: no notes of what ran could be read). The one that counts was seen to run 1 function, which a scenario ran too. The scenarios and these runs together were seen to run 2. The \
+                 notes each function that runs. Of the 3 runs that `harness inputs check` made \
+                 on 2026-12-23 UTC, 3 were chosen for it, on 3 of its 3 files, which are the \
+                 judge's three samples. 1 of them counts as watched, and 2 do not (1: the C \
+                 program did not finish in 10 s; 1: no notes of what ran could be read). The one \
+                 that counts was seen to run 1 function, which a scenario ran too. The scenarios \
+                 and these runs together were seen to run 2. The \
                  record names 1 function that the program's C does not have, not counted here. \
                  {COMPARES_NOTHING}\n\n\
                  1 piece has no function in its own files that a scenario or the one watched run \
@@ -2944,7 +2957,9 @@ mod tests {
             not_counted: vec![("the C program did not finish in 10 s".into(), 40)],
             ..watched_runs()
         }));
-        let not_known = "Which of the C's functions run on real inputs is not known: of the 60 runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen to be watched, and none counts (40: \
+        let not_known = "Which of the C's functions run on real inputs is not known: of the 60 \
+        runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen to be watched, \
+        and none counts (40: \
                          the C program did not finish in 10 s).\n\n";
         let by_scenarios = "1 piece has no function in its own files that any scenario runs. As \
                             far as the records tell, only its own test program checked it (whether \
@@ -2976,7 +2991,10 @@ mod tests {
         assert!(
             text.ends_with(&format!(
                 "which pieces no scenario runs is not recorded.\n\nRuns on real inputs were \
-                 watched too, on a copy of the C that notes each function that runs. Of the 60 runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's three samples among them. They were seen to run 3 functions. The scenarios and \
+                 watched too, on a copy of the C that notes each function that runs. Of the 60 \
+                 runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen for it, \
+                 on 20 of its 30 files, the judge's three samples among them. They were seen to \
+                 run 3 functions. The scenarios and \
                  these runs together were seen to run 3. {COMPARES_NOTHING}"
             )),
             "{text}"
@@ -2998,7 +3016,9 @@ mod tests {
             ..watched_runs()
         }));
         let runs = "Runs on real inputs were watched too, on a copy of the C that notes each \
-                    function that runs. Of the 60 runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's three samples among them. They were seen to run 3 functions.";
+                    function that runs. Of the 60 runs that `harness inputs check` made on \
+                    2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
+                    three samples among them. They were seen to run 3 functions.";
         let not_known =
             "\n\nOf 1 piece no function in its own files was seen to run in one of the \
                          40 watched runs, and some could not be watched: `pieces/callee_rs`.";
@@ -3057,33 +3077,42 @@ mod tests {
         for (watched, said, known) in [
             (
                 Watched::NotRecorded,
-                "Which of the C's functions run on real inputs is not recorded: `harness inputs check`, \
+                "Which of the C's functions run on real inputs is not recorded: `harness inputs \
+                 check`, \
                  in the project's folder, records it.",
                 "recorded",
             ),
             (
                 Watched::Unreadable("migration/features/real-inputs.json".into()),
-                "There is a record of which of the C's functions ran on real inputs, and it could not be read (`migration/features/real-inputs.json`). Nothing of it is counted here; \
+                "There is a record of which of the C's functions ran on real inputs, and it \
+                 could not be read (`migration/features/real-inputs.json`). Nothing of it is \
+                 counted here; \
                  `harness inputs check`, in the project's folder, makes it again.",
                 "known",
             ),
             (
                 Watched::Older(Box::new(old)),
-                "Runs on real inputs were last watched on 2026-12-22 UTC, to see which of the C's functions they run, and since then the program's C changed and the files it runs on changed: \
-                 that record no longer holds, and nothing of it is counted here. It held 1 watched run, which was seen to run 12 functions; `harness inputs check`, in the project's folder, \
+                "Runs on real inputs were last watched on 2026-12-22 UTC, to see which of the \
+                 C's functions they run, and since then the program's C changed and the files it \
+                 runs on changed: \
+                 that record no longer holds, and nothing of it is counted here. It held 1 \
+                 watched run, which was seen to run 12 functions; `harness inputs check`, in the \
+                 project's folder, \
                  makes it again.",
                 "known",
             ),
             (
                 could_not(""),
-                "Which of the C's functions run on real inputs is not recorded: when `harness inputs \
+                "Which of the C's functions run on real inputs is not recorded: when `harness \
+                 inputs \
                  check` last tried to watch such runs, on 2026-12-22 UTC, it could not: the \
                  scratch copy does not build: no such file.",
                 "recorded",
             ),
             (
                 could_not("the files it runs on changed"),
-                "Which of the C's functions run on real inputs is not recorded: when `harness inputs \
+                "Which of the C's functions run on real inputs is not recorded: when `harness \
+                 inputs \
                  check` last tried to watch such runs, on 2026-12-22 UTC, it could not: the \
                  scratch copy does not build: no such file. Since then the files it runs on \
                  changed.",
@@ -3113,7 +3142,8 @@ mod tests {
                 })
             ),
             [
-                "watched 40 of the 60 runs: they were seen to run 3 functions of the C, 1 of which no scenario ran; the scenarios and these runs together were seen to run 3",
+                "watched 40 of the 60 runs: they were seen to run 3 functions of the C, 1 of \
+                 which no scenario ran; the scenarios and these runs together were seen to run 3",
                 "1 piece in Rust has no function that a scenario or one of the 40 watched runs \
                  ran: u-caller",
             ]
@@ -3131,7 +3161,9 @@ mod tests {
                 })
             ),
             [
-                "watched 40 of the 60 runs: they were seen to run 3 functions of the C (what the scenarios run is not recorded: no scenario is described); 1 more was chosen and does not count as watched (1: the C program crashed)",
+                "watched 40 of the 60 runs: they were seen to run 3 functions of the C (what the \
+                 scenarios run is not recorded: no scenario is described); 1 more was chosen and \
+                 does not count as watched (1: the C program crashed)",
                 "7 pieces in Rust have no function that one of the 40 watched runs ran: a, b, c, \
                  d, e, and 2 more",
             ]
@@ -3699,7 +3731,8 @@ mod tests {
              for it today. Another check of the same Rust, with the C, the test program, the \
              compilers and the other pieces of that day, saw this:\n\n\
              - `pieces/caller_rs`, on 2026-12-20 UTC: `2 of 5 runs`\n\
-             - `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (seen once, and a busy computer does \
+             - `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (seen once, and a busy \
+             computer does \
              that too: it says nothing certain)\n\n",
         );
         // Beside a file that cannot be read, what was read is told all the
@@ -3708,7 +3741,8 @@ mod tests {
         says(
             &r,
             "- `pieces/caller_rs`, on 2026-12-20 UTC: `2 of 5 runs`\n\
-             - `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (seen once, and a busy computer does \
+             - `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (seen once, and a busy \
+             computer does \
              that too: it says nothing certain)\n\n\
              What else an earlier check may have seen is not known: \
              `migration/units/u/rust-not-ended/1.json` could not be read.\n\n",
@@ -3728,7 +3762,8 @@ mod tests {
         r.varied.seen = vec![seen("timed out", less_time(Some(CutOff::ByTheClock)))];
         says(
             &r,
-            "- `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (only cut off, under a shorter limit \
+            "- `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (only cut off, under a shorter \
+             limit \
              than today's: a run was given 5 s then, and is given 60 s today; it says nothing \
              certain)\n\n",
         );
