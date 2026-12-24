@@ -450,7 +450,12 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
         unwatched: unwatched.len(),
         unknown: record.functions.len() - ran.len(),
         beside: mapped.map(|map| BesideScenarios {
-            by_none: (map.incomplete == 0).then(|| ran.difference(&map.ran).count()),
+            by_none: (map.incomplete == 0).then(|| {
+                ran.iter()
+                    .filter(|p| !map.ran.contains(*p) && !map.unwatched.contains(*p))
+                    .count()
+            }),
+            not_known: ran.intersection(&map.unwatched).count(),
             either: ran.union(&map.ran).count(),
         }),
         reached,
@@ -1105,6 +1110,7 @@ mod tests {
             unknown: 0,
             beside: Some(BesideScenarios {
                 by_none: Some(1),
+                not_known: 0,
                 either: 2,
             }),
             reached: vec!["pieces/add".into()],
@@ -1125,6 +1131,22 @@ mod tests {
             ..expected.clone()
         };
         assert_eq!(current(&facts), less);
+        // What the map could not watch a scenario may well run: a watched run
+        // that ran it does not make it one that no scenario ran.
+        store_map(
+            vec![pair("src/main.c", "main")],
+            vec![pair("src/add.c", "add")],
+            &facts,
+        );
+        let perhaps = WatchedRuns {
+            beside: Some(BesideScenarios {
+                by_none: Some(0),
+                not_known: 1,
+                either: 2,
+            }),
+            ..expected.clone()
+        };
+        assert_eq!(current(&facts), perhaps);
         store_map(vec![pair("src/main.c", "main")], Vec::new(), &facts);
         store(&Record {
             unwatched: vec![pair("src/sub.c", "sub")],
@@ -1170,6 +1192,7 @@ mod tests {
         let in_part = WatchedRuns {
             beside: Some(BesideScenarios {
                 by_none: None,
+                not_known: 0,
                 either: 2,
             }),
             reached: Vec::new(),

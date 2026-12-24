@@ -214,9 +214,12 @@ pub struct WatchedRuns {
 /// The functions of watched runs beside those of the scenarios.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BesideScenarios {
-    /// How many of the watched runs' functions no scenario ran; `None` when
-    /// not every scenario's are recorded.
+    /// How many of the watched runs' functions the map could watch and no
+    /// scenario ran; `None` when not every scenario's are recorded.
     pub by_none: Option<usize>,
+    /// How many of them the map could not watch: whether a scenario runs one
+    /// is not known.
+    pub not_known: usize,
     /// How many were seen to run by either.
     pub either: usize,
 }
@@ -1135,6 +1138,22 @@ fn not_counted_words(runs: &WatchedRuns) -> String {
 /// How many of the `ran` functions no scenario ran, for right after their
 /// number; nothing where that is not recorded.
 fn by_no_scenario(ran: usize, beside: &BesideScenarios) -> String {
+    if let (Some(none), more @ 1..) = (beside.by_none, beside.not_known) {
+        let (none, of) = match none {
+            0 => (String::new(), "of these"),
+            n => (
+                format!(", {} of which no scenario ran", thousands(n as u64)),
+                "more",
+            ),
+        };
+        return format!(
+            "{none} (of {} {of} it is not known whether a scenario runs {}: the features map \
+             could not watch {})",
+            thousands(more as u64),
+            if more == 1 { "it" } else { "them" },
+            if more == 1 { "it" } else { "them" },
+        );
+    }
     match (ran, beside.by_none) {
         (0, _) | (_, None) => String::new(),
         (1, Some(0)) => ", which a scenario ran too".to_string(),
@@ -2718,10 +2737,37 @@ mod tests {
             ran: 3,
             beside: Some(BesideScenarios {
                 by_none: Some(1),
+                not_known: 0,
                 either: 3,
             }),
             ..WatchedRuns::default()
         }
+    }
+
+    /// A function that the map could not watch may be one a scenario runs: it
+    /// is not among those that no scenario ran.
+    #[test]
+    fn what_the_map_could_not_watch_is_not_said_to_be_run_by_no_scenario() {
+        let said = |ran, by_none, not_known| {
+            let beside = BesideScenarios {
+                by_none,
+                not_known,
+                either: 9,
+            };
+            by_no_scenario(ran, &beside)
+        };
+        assert_eq!(said(3, Some(1), 0), ", 1 of which no scenario ran");
+        assert_eq!(
+            said(3, Some(1), 1),
+            ", 1 of which no scenario ran (of 1 more it is not known whether a scenario runs it: \
+             the features map could not watch it)"
+        );
+        assert_eq!(
+            said(3, Some(0), 2),
+            " (of 2 of these it is not known whether a scenario runs them: the features map could \
+             not watch them)"
+        );
+        assert_eq!(said(3, None, 2), "");
     }
 
     /// The scenarios' part of the paragraph as it stands, then what the
@@ -2829,6 +2875,7 @@ mod tests {
             unknown: 1,
             beside: Some(BesideScenarios {
                 by_none: Some(0),
+                not_known: 0,
                 either: 2,
             }),
             not_counted: vec![
@@ -2886,6 +2933,7 @@ mod tests {
         r.watched = Watched::Current(Box::new(WatchedRuns {
             beside: Some(BesideScenarios {
                 by_none: None,
+                not_known: 0,
                 either: 3,
             }),
             ..watched_runs()
