@@ -78,9 +78,12 @@ impl App {
             ),
             "Compares everything they print and write.".into(),
             format!(
-                "Writes: {}/{}; changes no piece.",
-                self.snapshot.ledger_rel(),
-                ic::REPORT_FILE
+                "Writes: {ledger}/{}, and which of the C's functions run to \
+                 {ledger}/{}/{}; changes no piece.",
+                ic::REPORT_FILE,
+                harness_core::features::FEATURES_DIR,
+                harness_core::watched::FILE,
+                ledger = self.snapshot.ledger_rel(),
             ),
         ]
     }

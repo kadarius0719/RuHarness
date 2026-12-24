@@ -72,7 +72,11 @@ fn every_run_is_identical_and_the_report_is_written() {
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     // The features' ways with an input, the whole-program one first, each
     // argument list once: -c, --zlib -c, --deflate -c, -v -c, --i1 -c.
-    let last = run.stdout.lines().last().unwrap_or("");
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    // The comparison's line, then what its runs were seen to run of the C.
+    let [.., last, watched] = lines[..] else {
+        panic!("{}", run.stdout)
+    };
     assert_eq!(
         last,
         // One of zopfli's 11 pieces is in Rust: the program as it stands
@@ -81,6 +85,11 @@ fn every_run_is_identical_and_the_report_is_written() {
          Rust) and the all-C program agree on every one",
         "{}",
         run.stdout
+    );
+    assert!(
+        watched.starts_with("inputs check: watched 20 of the 20 runs: they ran ")
+            && watched.contains(" functions of the C, "),
+        "{watched}"
     );
     assert!(
         run.stdout.contains("inputs check: 20 of 20 runs"),
@@ -92,6 +101,9 @@ fn every_run_is_identical_and_the_report_is_written() {
         "the project holds more than one file: {}",
         run.stdout
     );
+    // Its report was on disk before anything was watched.
+    let at = |words: &str| lines.iter().position(|l| l.contains(words)).expect(words);
+    assert!(at("wrote migration/inputs-check.json") < at("copying source_dir"));
     let ctx = harness_core::TargetContext::load(&root).expect("loads");
     let ledger = harness_core::ledger::Ledger::of(&ctx);
     let report = harness_core::inputs_check::load(&ledger).expect("the report is on disk");
@@ -109,6 +121,10 @@ fn every_run_is_identical_and_the_report_is_written() {
         ),
         harness_core::inputs_check::State::Fresh
     );
+    let harness_core::watched::Loaded::Record(record) = harness_core::watched::load(&ledger) else {
+        panic!("the record is on disk")
+    };
+    assert_eq!((record.watched, record.of.runs, record.files), (20, 20, 4));
     // No piece changed status, no verdict was written.
     let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
     let committed = std::fs::read_to_string(

@@ -795,7 +795,10 @@ enum InputsCmd {
     /// the built-in samples, your own files and every project file up to
     /// 1 MiB (at most 2,000), in every way the program is run, and compare
     /// them (writes inputs-check.json beside the plan; changes no piece and
-    /// no verdict). Your own files go in the inputs/ folder beside the plan:
+    /// no verdict). Then watch which of the C's functions run in some of the
+    /// same runs, on at most 200 of the files (writes
+    /// features/real-inputs.json). Your own files go in the inputs/ folder
+    /// beside the plan:
     /// migration/inputs/, or migration/tools/<name>/inputs/ for one program
     /// of a mapped project; the run says which folder it looked in
     Check {

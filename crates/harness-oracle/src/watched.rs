@@ -1,0 +1,309 @@
+//! What the runs on real inputs run of the C ([`harness_core::watched`]):
+//! after `harness inputs check` has compared the two programs and written
+//! its report, [`watch`] builds the copy of the C that the features map
+//! builds and makes some of the same runs on it. The comparison is over by
+//! then: nothing here changes it, and what cannot be done is written in the
+//! record instead.
+
+use crate::confine::{Collected, Confinement, NotesFile};
+use crate::exec::Runner;
+use crate::featuremap::{copy_that_notes, decode_notes, Copied, MapProgress};
+use crate::features::place;
+use crate::inputs_check::{InputsProgress, INPUTS_CHECK_BUILD_DIR};
+use crate::scrub::Scrubber;
+use harness_core::config::TargetContext;
+use harness_core::error::Error;
+use harness_core::features::{self, FeatureSnapshot, ScenarioRecord};
+use harness_core::inputs_check::{self as ic, FoundInput, Report, Shape, Skip};
+use harness_core::ledger::Ledger;
+use harness_core::program::MAX_REAL_INPUTS;
+use harness_core::watched::{self, MadeFrom, NotCounted, Of, Record};
+use harness_core::Facts;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The watching's build folder under the ledger's `build/`: a dotted name,
+/// so no unit id can be it, and not the features map's own.
+pub const WATCHED_BUILD_DIR: &str = ".inputs-watched";
+
+/// How often progress is said while the runs go.
+const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+
+/// What a record of `target` would be made from today: `forms` of the
+/// command on the first `at_most` inputs. Reads those files.
+pub(crate) fn made_from(
+    target: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    forms: &[Shape],
+    at_most: usize,
+) -> Result<MadeFrom, Error> {
+    let inputs = ic::gather(&target.root, &ledger.dir(), at_most).inputs;
+    Ok(MadeFrom {
+        facts: features::facts_digest(facts)?,
+        program: features::program_digest_now(target, facts),
+        platform: features::platform(),
+        probe: features::MAP_PROBE.to_string(),
+        forms: watched::plain_forms(forms),
+        at_most,
+        files: watched::files_digest(&inputs),
+    })
+}
+
+/// Watch what the runs of `report`, the comparison just made of `target`,
+/// run of the C: its forms of the command on the first of its files, at most
+/// [`MAX_REAL_INPUTS`] (the choice the check of the program's start makes),
+/// the judge's samples among them. `None` when the comparison ran nothing:
+/// there is nothing of it to watch. Whatever cannot be done is in the record;
+/// only an interrupt is an error.
+pub fn watch(
+    target: &TargetContext,
+    report: &Report,
+    progress: &mut dyn InputsProgress,
+) -> Result<Option<Record>, Error> {
+    if report.counts.runs == 0 {
+        return Ok(None);
+    }
+    let scrubber = Scrubber::from_env(&target.root);
+    let files = report.counts.inputs_run.min(MAX_REAL_INPUTS);
+    // Where the check left no file out, one more file is one it would run.
+    let at_most = match report.counts.inputs_left_out {
+        0 => MAX_REAL_INPUTS,
+        _ => files,
+    };
+    let ledger = Ledger::of(target);
+    let of = Of {
+        runs: report.counts.runs,
+        files: report.counts.inputs_run as u64,
+    };
+    // Without the scan there is nothing to name a function by, and nothing
+    // to hold a record to.
+    let facts = match crate::load_facts(target) {
+        Ok(facts) => facts,
+        Err(e) => {
+            let from = MadeFrom {
+                facts: String::new(),
+                program: features::STALE_PROGRAM.to_string(),
+                platform: features::platform(),
+                probe: features::MAP_PROBE.to_string(),
+                forms: watched::plain_forms(&report.shapes),
+                at_most,
+                files: String::new(),
+            };
+            let why = scrubber.apply(&e.to_string());
+            return Ok(Some(Record::new(from, of, files as u64).could_not(&why)));
+        }
+    };
+    // What it is made from, before anything is built: a C file changed
+    // meanwhile makes the record old, never current for what it did not run.
+    let from = made_from(target, &ledger, &facts, &report.shapes, at_most)?;
+    let stale = from.program == features::STALE_PROGRAM;
+    let record = Record::new(from, of, files as u64);
+    if stale {
+        return Ok(Some(record.could_not(
+            "the program's C changed since the scan (a file added, changed or gone): scan the \
+             project first",
+        )));
+    }
+    match runs(target, &ledger, &facts, report, record.clone(), progress) {
+        Ok(record) => Ok(Some(record)),
+        Err(Error::Interrupted) => Err(Error::Interrupted),
+        Err(e) => Ok(Some(record.could_not(&scrubber.apply(&e.to_string())))),
+    }
+}
+
+/// The map's progress lines as the check's, which start small: a line per
+/// step, and of the many a step may say, one every [`PROGRESS_EVERY`].
+struct Said<'a> {
+    /// Where they go.
+    to: &'a mut dyn InputsProgress,
+    /// The step last said (a line up to its `…`), and when.
+    last: (String, Instant),
+}
+
+impl MapProgress for Said<'_> {
+    fn message(&mut self, text: &str) {
+        let step = text.split('…').next().unwrap_or(text);
+        if step == self.last.0 && self.last.1.elapsed() < PROGRESS_EVERY {
+            return;
+        }
+        self.last = (step.to_string(), Instant::now());
+        let mut chars = text.chars();
+        let first = chars.next().map(|c| c.to_ascii_lowercase());
+        self.to
+            .message(&first.into_iter().chain(chars).collect::<String>());
+    }
+
+    fn scenario(&mut self, _: &ScenarioRecord, _: usize, _: usize) {}
+}
+
+/// What one run came to.
+type Ran = Result<Vec<(String, String)>, NotCounted>;
+
+/// Build the copy and make the runs; `record` with what they came to.
+fn runs(
+    target: &TargetContext,
+    ledger: &Ledger,
+    facts: &Facts,
+    report: &Report,
+    mut record: Record,
+    progress: &mut dyn InputsProgress,
+) -> Result<Record, Error> {
+    let mut said = Said {
+        to: progress,
+        last: (String::new(), Instant::now()),
+    };
+    let copied = copy_that_notes(target, facts, WATCHED_BUILD_DIR, false, &mut said)?;
+    let name = features::program_name(&target.config);
+    // The C program the comparison ran, and no other.
+    let compared = ledger
+        .build_dir()
+        .join(INPUTS_CHECK_BUILD_DIR)
+        .join("c")
+        .join(&name);
+    if harness_core::hash::file_hash(&compared)? != report.programs.c {
+        return Err(Error::Invariant(
+            "the C program that was compared is no longer in its build folder".to_string(),
+        ));
+    }
+    // One name, each in a folder of its own: a program that prints its own
+    // path prints the same (the runs are made side by side, so they cannot
+    // take turns at one path, as the map's do).
+    let (plain, probed) = (
+        copied.build.join("c").join(&name),
+        copied.build.join("n").join(&name),
+    );
+    place(&compared, &plain)?;
+    place(&copied.probed, &probed)?;
+    let inputs = ic::gather(&target.root, &ledger.dir(), record.made_from.at_most).inputs;
+    let run_runner = Runner {
+        timeout: Duration::from_secs(ic::RUN_TIMEOUT_SECS),
+        ..copied.runner.clone()
+    };
+    let one = One {
+        confined: Confinement {
+            runner: &run_runner,
+            host: copied.host.as_ref(),
+            target_root: &copied.root,
+        },
+        copied: &copied,
+        plain,
+        probed,
+        forms: &report.shapes,
+        inputs: &inputs,
+    };
+    let jobs = report.shapes.len() * inputs.len();
+    progress.message(&format!(
+        "watching which of the C's functions run, in {} of the {} runs…",
+        ic::thousands(jobs as u64),
+        ic::thousands(report.counts.runs)
+    ));
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut not_counted: BTreeMap<String, u64> = BTreeMap::new();
+    let mut failed: Option<Error> = None;
+    let (mut done, mut said) = (0u64, Instant::now());
+    crate::pool::run(
+        jobs,
+        ic::WORKERS,
+        &|i| one.run(i),
+        &|ran: &Result<Ran, Error>| ran.is_err(),
+        crate::pool::StopAt::Taken,
+        |_, ran| {
+            done += 1;
+            match ran {
+                Ok(Ok(functions)) => {
+                    record.watched += 1;
+                    seen.extend(functions);
+                }
+                Ok(Err(why)) => *not_counted.entry(why.token().to_string()).or_default() += 1,
+                Err(e) if failed.is_none() || matches!(e, Error::Interrupted) => failed = Some(e),
+                Err(_) => {}
+            }
+            if failed.is_none() && said.elapsed() >= PROGRESS_EVERY {
+                progress.message(&format!(
+                    "watched {} of {} runs",
+                    ic::thousands(done),
+                    ic::thousands(jobs as u64)
+                ));
+                said = Instant::now();
+            }
+        },
+    );
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    record.files = inputs.len() as u64;
+    record.not_counted = not_counted;
+    record.functions = seen.into_iter().collect();
+    record.unwatched = copied.unwatched();
+    Ok(record)
+}
+
+/// What every run shares.
+struct One<'a> {
+    /// How the programs run.
+    confined: Confinement<'a>,
+    /// The copy.
+    copied: &'a Copied,
+    /// The C program, where it runs.
+    plain: PathBuf,
+    /// The copy that notes, where it runs.
+    probed: PathBuf,
+    /// The forms of the command.
+    forms: &'a [Shape],
+    /// The files.
+    inputs: &'a [FoundInput],
+}
+
+impl One<'_> {
+    /// Run job `i` (form `i / files`, file `i % files`) on the copy and, when
+    /// it ended by itself, on the C program too: notes of a run that did
+    /// otherwise say nothing of what the C runs.
+    fn run(&self, i: usize) -> Result<Ran, Error> {
+        let form = &self.forms[i / self.inputs.len()];
+        let input = &self.inputs[i % self.inputs.len()];
+        let Ok(bytes) = input.bytes() else {
+            return Ok(Err(NotCounted::Skipped(Skip::InputUnreadable)));
+        };
+        let argv = form.argv(&input.run_name);
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let run = |bin: &Path, read: bool| {
+            self.confined.run_scenario(
+                bin,
+                &args,
+                Some((input.run_name.as_str(), &bytes)),
+                Some(NotesFile {
+                    len: self.copied.index.len() as u64 + 1,
+                    read,
+                }),
+                form.stdout(),
+                &form.variables(),
+            )
+        };
+        let noted = run(&self.probed, true)?;
+        if let Some(why) = crate::inputs_check::c_unusable(&noted) {
+            return Ok(Err(NotCounted::Skipped(why)));
+        }
+        if !run(&self.plain, false)?.same_result(&noted) {
+            return Ok(Err(NotCounted::CopyDiffers));
+        }
+        Ok(match &noted.collected {
+            Some(Collected::Bytes(bytes)) => {
+                decode_notes(bytes, &self.copied.index).map_err(|_| NotCounted::NoNotes)
+            }
+            _ => Err(NotCounted::NoNotes),
+        })
+    }
+}
+
+/// The forms of the command as today's scenarios give them, or `None` when
+/// they cannot be read.
+pub(crate) fn forms_now(flags: &[String], snapshot: &FeatureSnapshot) -> Option<Vec<Shape>> {
+    let scenarios = match snapshot {
+        FeatureSnapshot::Invalid(_) => return None,
+        FeatureSnapshot::None => &[],
+        FeatureSnapshot::Valid { features, .. } => features.scenarios.as_slice(),
+    };
+    Some(ic::shapes(flags, scenarios).0)
+}

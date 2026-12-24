@@ -2,12 +2,18 @@
 //! docs/topics/judge.md "Many real inputs"): the all-C program and the
 //! program as it stands run on many inputs in every way the program is run;
 //! the report is written to the ledger. It changes no piece's status and no
-//! verdict.
+//! verdict. Then some of the same runs are watched on a copy of the C that
+//! notes which functions run, and that record is written apart: the report,
+//! the counts and the exit code are the comparison's alone.
 
-use crate::{lock_ledger, out, report, require_sandbox, TargetArg, EXIT_ORACLE_RED};
+use crate::{
+    lock_ledger, out, report, require_sandbox, safe_ledger_dir, TargetArg, EXIT_ORACLE_RED,
+};
 use anyhow::{bail, Result};
+use harness_core::features::FEATURES_DIR;
 use harness_core::inputs_check::{self as ic, Report};
 use harness_core::ledger::Ledger;
+use harness_core::{watched, TargetContext};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -52,11 +58,41 @@ pub(crate) fn cmd_check(
         linked: report.mixed_link.is_none(),
         path: shown.display().to_string(),
     });
+    let said = watch(&ctx, &ledger, &report, &mut progress);
     out(ic::summary_line(&report));
     if let Some(remark) = ic::one_result_remark(&report) {
         out(format!("inputs check: {remark}"));
     }
+    for line in said? {
+        out(format!("inputs check: {line}"));
+    }
     Ok(if report.agrees() { 0 } else { EXIT_ORACLE_RED })
+}
+
+/// Watch what the runs just compared run of the C, write the record of it,
+/// and what to say of it at the end. The comparison's report is on disk by
+/// now, and whatever this comes to, it stands.
+fn watch(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    report: &Report,
+    progress: &mut Progress,
+) -> Result<Vec<String>> {
+    let Some(record) = harness_oracle::watch_real_inputs(ctx, report, progress)? else {
+        return Ok(Vec::new());
+    };
+    let path = watched::path(ledger);
+    let written = safe_ledger_dir(ctx, &[FEATURES_DIR]).and_then(|_| {
+        harness_core::ledger::write_atomic(&path, &record.to_bytes()?)?;
+        Ok(harness_oracle::watched_lines(ctx)?)
+    });
+    // A record that cannot be written is said, and is no failure of the
+    // check.
+    Ok(written.unwrap_or_else(|why| {
+        vec![format!(
+            "which of the C's functions these runs run is not recorded: {why}"
+        )]
+    }))
 }
 
 /// The lines before the summary: what was left out, the pieces named, the

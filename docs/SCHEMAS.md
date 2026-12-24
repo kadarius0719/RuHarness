@@ -4458,7 +4458,7 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 | `DECISIONS.md` | the target's decision log (a person) |
 | `observer/` | findings, triage, reviews, observations, traces |
 | `units/` | one folder per unit: verdicts, crate, driver, attempts |
-| `features/` | the person's features and their map |
+| `features/` | the person's features, their map, and what the runs on real inputs run of the C (`real-inputs.json`) |
 | `perf/` | workloads and results |
 | `inputs/` | the person's own inputs for `inputs check` (a person; never the harness) |
 | `inputs-check.json` | the last real-inputs check (`inputs check`) |
@@ -6105,10 +6105,23 @@ them. It changes no piece's status and no verdict: its only result is a report.
   order, at most 40, the program as it stands is built again with that piece's C in place
   of its Rust (`s/<name>`) and run on the differing (way, input); `goes-away` when its result
   is the C program's, `stays` when not, `does-not-link`.
+- **Watching** (*since 2026-12-23*), once the report below is written: which of the C's
+  functions some of the same runs run. The copy of the C that `features map` builds, in which
+  each function notes that it ran, is built in `<ledger>/build/.inputs-watched/` and run on the
+  first 200 of the check's inputs at most (`harness_core::program::MAX_REAL_INPUTS`, the choice
+  the check of the program's start makes: the judge's three samples, the person's files, the
+  project's), in every way, four at a time, 10 seconds a run. A run counts when it ended by
+  itself, the C program did the same on that input (run beside it), and its notes can be read;
+  the others are counted apart. It compares no Rust and changes nothing above: not the report,
+  not a count, not the exit code, not what makes any record current. Nothing is watched when
+  the program as it stands does not link (nothing was run). What cannot be done (the copy does
+  not build, the scan is behind the C) is written in the record,
+  `<ledger>/features/real-inputs.json` below, and said on the screen; only an interrupt ends
+  the command.
 - **Output**: progress lines (`inputs check: building …`, `inputs check: 1,200 of 17,825
   runs` every ten seconds), the left-out and too-large counts, each kept difference with a
   short excerpt of each side, each piece tried, `inputs check: wrote <ledger>/inputs-check.json`,
-  and one summary line last: `inputs check: 17,825 runs (713 inputs, 25 ways): the Rust
+  and one summary line: `inputs check: 17,825 runs (713 inputs, 25 ways): the Rust
   program and the C program agree on every one that could be compared (412 ended with an error
   on both sides; 3 skipped: the C program did not finish in 10 s)` (`agree on every one` when none
   was skipped), or `inputs check: 3 of 17,825 runs
@@ -6121,7 +6134,15 @@ them. It changes no piece's status and no verdict: its only result is a report.
   229` (for several ways: `in each way it was run, …, so these runs show 2 behaviours, not
   2,000`; for some of them: `run with -9, every input gave the same output: the program does not
   seem to read its input that way`). The cockpit's Inputs View says the same, and the export's
-  README adds it to the real-inputs row. **Exit** 0 when no run differed; 10 (a red verify's code) when one did
+  README adds it to the real-inputs row. Last, at most two lines on the watched runs, from their
+  record and the features map as the export's README reads them, the pieces those in Rust:
+  `inputs check: watched 400 of the 17,825 runs: they ran 310 functions of the C, 12 of which no
+  scenario ran; the scenarios and these runs together ran 325` (`; of 2 more runs what ran is not
+  counted (2: the C program did not finish in 10 s)`; `(what the scenarios run is not recorded:
+  <why>)` without a current map) and `inputs check: 2 pieces in Rust have no function that a
+  scenario or one of the 400 watched runs ran: u-a, u-b` (at most five names, then `and N more`);
+  or `inputs check: which of the C's functions these runs run could not be watched: <why>`.
+  **Exit** 0 when no run differed; 10 (a red verify's code) when one did
   or the program as it stands does not link; 1 for a refusal or a harness error.
 - **Events** (`--json`): `inputs-progress` `{done, of}` (at the start, every two seconds,
   at the end); `inputs-check` `{runs, identical, identical_both_error, skipped, different,
@@ -6152,13 +6173,41 @@ now with their crate digests (`harness_core::inputs_check::pieces_now`, the piec
 piece's Rust changed, or a piece came into Rust or left it. A change to the C alone does not
 make it out of date (the report records the C program's bytes, not its sources).
 
+## `<ledger>/features/real-inputs.json` (`ruharness-real-inputs-watched` v1, written by `inputs check`)
+
+*Since 2026-12-23.* What the watched runs run of the C (`harness_core::watched`). Written
+atomically, pretty JSON, replaced by each run that watches. A file of its own, not a field of the
+report, and in the folder of the features map: a version of the tool that does not know it reads
+the report as before, while a file it does not know directly inside `migration/` would make it
+refuse the whole ledger ("The ledger's fixed names"); and a damaged one takes nothing from the
+report. It gates nothing; the export's README and the check's last lines read it.
+
+| Field | What |
+|---|---|
+| `schema`, `schema_version` | `ruharness-real-inputs-watched`, `1` |
+| `ran_at` | when it was watched, `YYYY-MM-DDTHH:MM:SSZ` |
+| `made_from` | `{facts, program, platform, probe, forms, at_most, files}`: the first four as in `features/map.json`'s `inputs`; `forms` the ways, as in the report's `shapes`, without their counts; `at_most` how many of the inputs were taken (200, or fewer when the check itself was cut shorter); `files` the blake3 of their names and bytes, in order |
+| `of` | `{runs, files}` of the comparison they were chosen from |
+| `files` | how many files were run, in every form |
+| `could_not` | why nothing could be watched, at most 600 characters; every count is then 0 (absent otherwise) |
+| `watched` | the runs that count |
+| `not_counted` | `{reason: n}`, the rest: `c-timed-out`, `c-crashed`, `c-overflow`, `c-exec-failed`, `input-unreadable`, `copy-differs` (the C program did otherwise than the copy), `no-notes`; absent when none. `watched` and these add up to `files` × `forms`; a record of which they do not is not read |
+| `functions` | `[[file, id]]`, sorted: the functions that ran in one of the `watched` runs, named as the features map names them |
+| `unwatched` | `[[file, id]]` that could not be watched |
+
+**It holds** while what it was made from is as it is today (`MadeFrom::changed` names what is
+not: the program's C, the scan, the kind of computer, the way the tool notes what runs, the forms
+of the command, the files; a scenario renamed changes nothing). The pieces' Rust is no part of it:
+only the C ran. One that no longer holds is told as older, with its date, and counted nowhere.
+
 ## Writer table additions
 
 | File | Writer |
 |---|---|
 | `<ledger>/inputs/**` | a person (or a chat); never the harness |
 | `<ledger>/inputs-check.json` | `inputs check` |
-| `<ledger>/build/.inputs-check/**` (gitignored) | `inputs check` |
+| `<ledger>/features/real-inputs.json` | `inputs check` |
+| `<ledger>/build/.inputs-check/**`, `<ledger>/build/.inputs-watched/**` (gitignored) | `inputs check` |
 | `units/<id>/<crate>/target/**`, `Cargo.lock` | `inputs check` (builds, as verify's) |
 
 ## The program's start: `[unit.oracle] kind = "program-differential"`
@@ -6343,7 +6392,7 @@ are three things, said in three ways; none of them stops the export:
 |---|---|---|
 | The runs of the whole program: the three samples and each scenario compared, as typed (`LEVEL=9 name --best sample_rand.bin`, `(output to a file)`) | the features file and the checks of the start's last verdict: a scenario counts as compared when that verdict holds its passed `feature:<f>/<s>` check, made under today's features file; `A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.` (`that is not listed here` when no form is below); when the start's last check ran real inputs and is not of today's features file, `The last check of the program's start may have run others: it tells how many ways it ran, and not which.` | `No scenario is described for this program.`; one described and not compared is listed apart with why, and with `this form of the command was run on real inputs, told of below` when it was (`… on real inputs when the program's start was last checked` when only that check is known to have run it); a features file that cannot be read is said to be, and why |
 | The real inputs: runs, files (the judge's three samples among them, and said to be), forms, runs that ended with the same error on both sides, what was skipped or left out, that the C or the scenarios may have changed since (only the pieces' Rust makes the report current), and the forms: a table with each one's runs when every form has its `counts` and they add up to the report's, else a list of them without counts, and why | `inputs-check.json` | `… was not run.`; `… is older than the program …` with its date, that it does not count for the program as it stands, and what it held (runs, how many with different results, how many skipped and why; `The program did not link then, so nothing was run`), without the forms; `There is a record of the check … and it could not be read (<file>).` |
-| How much of the C the scenarios run: functions run of those that could be watched, the pieces with none run (what checked them is their test program, as far as the records tell: whether one of the judge's three samples or a run on a real input reaches them is not recorded), and, apart, the pieces with no function in their own files that the tool could watch (a function in a header is not looked for) | `features/map.json`, when current; the functions are the facts', of the program's own files | `Not recorded: <why>.`; no list of pieces while a scenario's record is not `complete` or its probed run differs |
+| How much of the C the scenarios run: functions run of those that could be watched, and beside them what the watched runs on real inputs ran: how many of how many runs, on how many files, how many functions, how many of those no scenario ran, how many were seen to run by either, and the runs of which what ran is not counted, with why. Then the pieces of which no scenario was seen to run a function: those a watched run reaches (with `That the Rust does there as the C does is not on record for the program as it stands.` when no current check compared any run); those that neither reaches, with the number of watched runs, that as far as the records tell only their test programs checked them, and how many other runs of that check were not watched or counted; those with some functions that could not be watched. Where the watched runs tell nothing, the pieces no scenario runs, and that whether one of the judge's three samples or a run on a real input reaches them is not recorded (not known, when a record is there that cannot be read or is older). And, apart, the pieces with no function in their own files that the tool could watch (a function in a header is not looked for) | `features/map.json` and `features/real-inputs.json`, each when current; the functions are the facts', of the program's own files; where the two disagree on what could be watched, a piece is told as not known | the map: `Not recorded: <why>.`, and no list of pieces while a scenario's record is not `complete` or its probed run differs; without a map, the pieces that no watched run reaches, with `Whether a scenario runs one is not recorded` when one is described. The watched runs: `What runs on real inputs run of the C is not recorded: harness inputs check, in the project's folder, records it.`; `There is a record of what runs on real inputs run of the C, and it could not be read (<file>). …`; `Runs on real inputs were last watched on <date> UTC, for what they run of the C, and since then <what changed>: that record no longer holds, and nothing of it is counted here. …` with what it held; `What runs on real inputs run of the C is not recorded, for they could not be watched: <why>.`; `What runs on real inputs run of the C is not known: …` when none of the runs made could be counted |
 | The program's start: no test program; its last check's `real-inputs` line, as stored; but `agree on every one (… skipped …)`, as versions before 2026-12-23 wrote it, reads `agree on every one that could be compared (…)` | the plan, the start's verdict | |
 | The pieces' test programs: the rule applied, caught of counted, tried, places, the three weakest; `Not in these numbers:` the tries made after the rest in single functions (`drawn_on`) and the headers in which no mistake could be planted (`headers_left_out`), when there are any | `units/<id>/driver-validation.json` of each piece whose test program's check counts today | the piece is named: no measure that counts today, or written by a person and never measured |
 | `unsafe` Rust: uses of the keyword in code, by kind of file | the files as written out | |

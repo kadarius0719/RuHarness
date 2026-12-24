@@ -1,0 +1,305 @@
+//! What the runs on real inputs run of the C, end to end: the real-inputs
+//! check on the two-piece fixture with two more pieces, one that only a real
+//! input reaches and one that nothing does, then some of its runs watched on
+//! the copy of the C that notes which functions run, in the sandbox. The
+//! comparison comes out the same whatever the watching comes to.
+
+mod common;
+
+use common::{two, write, TempDir};
+use harness_core::features::{self, FeatureSnapshot};
+use harness_core::inputs_check::Report;
+use harness_core::ledger::Ledger;
+use harness_core::watched::{self, Loaded, Record};
+use harness_core::{Facts, TargetContext};
+use harness_oracle::{inputs_check, watch_real_inputs, watched_lines, InputsCheck, InputsProgress};
+use std::path::Path;
+
+/// The lines of progress.
+#[derive(Default)]
+struct Said(Vec<String>);
+
+impl InputsProgress for Said {
+    fn message(&mut self, text: &str) {
+        self.0.push(text.to_string());
+    }
+
+    fn runs(&mut self, _: u64, _: u64) {}
+}
+
+/// Reads its file: one that starts with `Rare` goes through `rare_mark`, one
+/// that starts with `Hang` never ends, and no file here starts with the byte
+/// that `never_mark` waits for.
+const MAIN_C: &str = "#include <stdio.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
+int rare_mark(int n);\n\
+int never_mark(int n);\n\
+int main(int argc, char** argv) {\n\
+  char head[4] = {0};\n\
+  int count = 0, c;\n\
+  FILE* f = argc > 2 ? fopen(argv[2], \"rb\") : NULL;\n\
+  if (!f) return 2;\n\
+  while ((c = fgetc(f)) != EOF) { if (count < 4) head[count] = (char)c; count++; }\n\
+  fclose(f);\n\
+  if (head[0] == 'R' && head[1] == 'a' && head[2] == 'r') count = rare_mark(count);\n\
+  if (head[0] == 1 && head[1] == 1 && head[2] == 1 && head[3] == 1) count = never_mark(count);\n\
+  if (head[0] == 'H' && head[1] == 'a' && head[2] == 'n') for (;;) {}\n\
+  printf(\"%d %d\\n\", caller_sum(count % 50), callee_mix(count));\n\
+  return 0;\n\
+}\n";
+
+const FEATURES: &str = "schema_version = 1\n\n\
+[[feature]]\nid = \"count\"\nname = \"Count\"\n\n\
+[[scenario]]\nfeature = \"count\"\nid = \"text\"\nargs = [\"-c\", \"{input}\"]\n\
+input = \"sample:text\"\n";
+
+/// The fixture, each piece but the start in Rust, and one file of the
+/// person's that reaches `rare_mark`.
+fn laid_out(root: &Path) -> TargetContext {
+    let target = two::lay_out(root);
+    write(&root.join("src/two/main.c"), MAIN_C);
+    let mut plan = two::plan_toml("verified", "verified", "\"u-callee\"");
+    two::write_crate(root, "u-callee", "callee_rs", two::CALLEE_RS);
+    for (name, sum) in [("rare", "n + 1"), ("never", "n + 2")] {
+        write(
+            &root.join(format!("src/two/{name}.c")),
+            &format!("int {name}_mark(int n) {{ return {sum}; }}\n"),
+        );
+        plan.push_str(&format!(
+            "\n[[unit]]\nid = \"u-{name}\"\nstatus = \"verified\"\nfiles = [\"src/two/{name}.c\"]\n\
+             symbols = [\"{name}_mark\"]\ninterface = [\"int {name}_mark(int n)\"]\n\n\
+             [unit.oracle]\nkind = \"c-abi-differential\"\n\
+             driver = \"migration/units/u-{name}/driver.c\"\nrust_crate = \"{name}_rs\"\n\
+             replaces = [\"src/two/{name}.c\"]\n"
+        ));
+        two::write_crate(
+            root,
+            &format!("u-{name}"),
+            &format!("{name}_rs"),
+            &format!("#[no_mangle]\npub extern \"C\" fn {name}_mark(n: i32) -> i32 {{ {sum} }}\n"),
+        );
+    }
+    write(&root.join("migration/plan.toml"), &plan);
+    two::scanned(
+        root,
+        &[
+            ("src/two/rare.c", "rare_mark", "int rare_mark(int n)"),
+            ("src/two/never.c", "never_mark", "int never_mark(int n)"),
+        ],
+    );
+    write(&root.join("migration/features/features.toml"), FEATURES);
+    write(&root.join("migration/inputs/rare.txt"), "Rare enough");
+    target
+}
+
+/// The comparison, its report as `harness inputs check` stores it.
+fn compared(target: &TargetContext, max: usize) -> Report {
+    let InputsCheck::Done(report) =
+        inputs_check(target, max, &mut Said::default()).expect("the check runs")
+    else {
+        panic!("it runs")
+    };
+    assert!(report.agrees(), "{report:#?}");
+    *report
+}
+
+/// The watching after it, its record stored and read back.
+fn watched(target: &TargetContext, report: &Report) -> Record {
+    let before = report.clone();
+    let record = watch_real_inputs(target, report, &mut Said::default())
+        .expect("no error")
+        .expect("something ran");
+    assert_eq!(*report, before);
+    let path = watched::path(&Ledger::of(target));
+    write(
+        &path,
+        std::str::from_utf8(&record.to_bytes().expect("bytes")).expect("text"),
+    );
+    assert_eq!(
+        watched::load(&Ledger::of(target)),
+        Loaded::Record(Box::new(record.clone()))
+    );
+    record
+}
+
+struct Silent;
+
+impl harness_oracle::MapProgress for Silent {
+    fn message(&mut self, _: &str) {}
+
+    fn scenario(&mut self, _: &features::ScenarioRecord, _: usize, _: usize) {}
+}
+
+/// Make and store the features map.
+fn mapped(target: &TargetContext) {
+    let ledger = Ledger::of(target);
+    let facts = Facts::load(&ledger.facts_path()).expect("facts");
+    let FeatureSnapshot::Valid { features, digest } = FeatureSnapshot::load(target) else {
+        panic!("valid")
+    };
+    let map = harness_oracle::map_features(target, &facts, &features, &digest, &mut Silent)
+        .expect("maps");
+    write(
+        &features::map_path(&ledger),
+        std::str::from_utf8(&map.to_bytes().expect("bytes")).expect("text"),
+    );
+}
+
+#[test]
+fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
+    let tmp = TempDir::new("watched");
+    let root = tmp.path();
+    let target = laid_out(root);
+    // Three samples and the person's file: fewer than the check takes.
+    let report = compared(&target, 4);
+    assert_eq!(report.counts.runs, 4);
+    let mut said = Said::default();
+    let record = watch_real_inputs(&target, &report, &mut said)
+        .expect("no error")
+        .expect("something ran");
+    assert_eq!(
+        said.0.first().map(String::as_str),
+        Some("copying source_dir into a scratch copy that notes each function it runs…")
+    );
+    assert_eq!(
+        said.0.last().map(String::as_str),
+        Some("watching which of the C's functions run, in 4 of the 4 runs…")
+    );
+    assert_eq!((record.watched, record.files), (4, 4));
+    assert_eq!((record.of.runs, record.of.files), (4, 4));
+    assert_eq!(record.made_from.at_most, 4);
+    assert_eq!(record.could_not, None);
+    assert!(record.not_counted.is_empty(), "{record:?}");
+    let pair = |file: &str, name: &str| (format!("src/two/{file}"), name.to_string());
+    assert_eq!(
+        record.functions,
+        [
+            pair("callee.c", "callee_mix"),
+            pair("caller.c", "caller_sum"),
+            pair("main.c", "main"),
+            pair("rare.c", "rare_mark"),
+        ]
+    );
+    assert!(record.unwatched.is_empty(), "{record:?}");
+    // The features map's own folder is not touched.
+    assert!(!root.join("migration/build/.features").exists());
+
+    // No map yet: what the scenarios run is not known, and is said so.
+    watched(&target, &report);
+    assert_eq!(
+        watched_lines(&target).expect("lines"),
+        [
+            "watched 4 of the 4 runs: they ran 4 functions of the C (what the scenarios run is \
+             not recorded: no map of it was made (`harness features map` makes one))",
+            "1 piece in Rust has no function that one of the 4 watched runs ran: u-never",
+        ]
+    );
+    mapped(&target);
+    let now = [
+        "watched 4 of the 4 runs: they ran 4 functions of the C, 1 of which no scenario ran; the \
+         scenarios and these runs together ran 4",
+        "1 piece in Rust has no function that a scenario or one of the 4 watched runs ran: u-never",
+    ];
+    assert_eq!(watched_lines(&target).expect("lines"), now);
+    // The Rust is no part of what the record is of.
+    let rare_rs = root.join("migration/units/u-rare/rare_rs/src/lib.rs");
+    let rust = std::fs::read_to_string(&rare_rs).expect("the Rust");
+    write(&rare_rs, &format!("{rust}// changed\n"));
+    assert_eq!(watched_lines(&target).expect("lines"), now);
+    // The C is.
+    let c = std::fs::read_to_string(root.join("src/two/rare.c")).expect("the C");
+    write(&root.join("src/two/rare.c"), &format!("{c}/* changed */\n"));
+    two::scanned(root, &[]);
+    assert_eq!(
+        watched_lines(&target).expect("lines"),
+        ["the record of what these runs run of the C no longer holds: the program's C changed"]
+    );
+
+    // The check takes every file there is, fewer than are watched at most:
+    // one more file is one it would run.
+    let report = compared(&target, 2000);
+    let all = report.counts.inputs_run as u64;
+    assert_eq!(report.counts.inputs_left_out, 0);
+    assert!(all > 4 && all < 200, "{all}");
+    let record = watched(&target, &report);
+    assert_eq!((record.watched, record.of.files), (all, all));
+    assert_eq!(record.made_from.at_most, 200);
+    write(&root.join("migration/inputs/more.txt"), "more");
+    assert_eq!(
+        watched_lines(&target).expect("lines"),
+        ["the record of what these runs run of the C no longer holds: the files it runs on changed"]
+    );
+}
+
+/// A run that never ends is no watched run, and is said; what the others ran
+/// stands.
+#[test]
+fn a_watched_run_that_does_not_finish_is_not_counted() {
+    let tmp = TempDir::new("watched-hang");
+    let root = tmp.path();
+    let target = laid_out(root);
+    write(&root.join("migration/inputs/a.txt"), "Hang here");
+    let report = compared(&target, 5);
+    assert_eq!(report.counts.skipped_total(), 1);
+    let record = watched(&target, &report);
+    assert_eq!(record.watched, 4);
+    assert_eq!(record.not_counted, [("c-timed-out".to_string(), 1)].into());
+    assert!(record.functions.iter().any(|(_, name)| name == "rare_mark"));
+    mapped(&target);
+    assert_eq!(
+        watched_lines(&target)
+            .expect("lines")
+            .first()
+            .map(String::as_str),
+        Some(
+            "watched 4 of the 5 runs: they ran 4 functions of the C, 1 of which no scenario ran; \
+             the scenarios and these runs together ran 4; of 1 more run what ran is not counted \
+             (1: the C program did not finish in 10 s)"
+        )
+    );
+}
+
+/// A program the copy cannot be made of, an include that leaves `source_dir`,
+/// is compared as before; the record says why nothing was watched. So does
+/// one of a C that is not the scan's.
+#[test]
+fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
+    let tmp = TempDir::new("watched-no-copy");
+    let root = tmp.path();
+    let target = laid_out(root);
+    write(&root.join("src/outside.h"), "#define EXTRA 1\n");
+    let c = std::fs::read_to_string(root.join("src/two/rare.c")).expect("the C");
+    write(
+        &root.join("src/two/rare.c"),
+        &format!("#include \"../outside.h\"\n{c}"),
+    );
+    let report = compared(&target, 4);
+    let record = watched(&target, &report);
+    let why = record.could_not.expect("why");
+    assert_eq!(
+        why,
+        "the program's C changed since the scan (a file added, changed or gone): scan the project \
+         first"
+    );
+    two::scanned(root, &[]);
+    let record = watched(&target, &report);
+    assert_eq!((record.watched, record.functions.len()), (0, 0));
+    let why = record.could_not.expect("why");
+    assert!(
+        why.contains("outside.h") && why.contains("the scratch copy"),
+        "{why}"
+    );
+    let lines = watched_lines(&target).expect("lines");
+    assert_eq!(
+        lines,
+        [format!(
+            "which of the C's functions these runs run could not be watched: {why}"
+        )]
+    );
+    // A program that does not link was not run: nothing of it is watched.
+    let mut nothing = report;
+    nothing.counts = Default::default();
+    assert_eq!(
+        watch_real_inputs(&target, &nothing, &mut Said::default()).expect("no error"),
+        None
+    );
+}

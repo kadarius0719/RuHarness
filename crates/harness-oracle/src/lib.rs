@@ -126,6 +126,7 @@ mod symbols;
 mod testutil;
 mod unit_crate;
 mod validate;
+mod watched;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
@@ -162,6 +163,7 @@ pub use probebuild::{
     last_map_most_file_compiles, last_map_pass_compiles, with_map_bounds, MapBounds,
 };
 pub use program::{ProgramDifferential, REAL_INPUTS_CHECK};
+pub use reach::watched_lines;
 pub use sandbox::sandbox_mode;
 pub use validate::{
     check_in_place_timed, directive_pass, measure_again, test_link, validate_driver,
@@ -169,6 +171,7 @@ pub use validate::{
 };
 #[doc(hidden)]
 pub use validate::{with_trial_seam, TrialSeam};
+pub use watched::{watch as watch_real_inputs, WATCHED_BUILD_DIR};
 
 /// The name of a judge's time outside its checks (reading the plan, asking
 /// the tools their versions, digesting what is tested, building the pieces

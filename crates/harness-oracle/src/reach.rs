@@ -13,10 +13,13 @@ use harness_core::features::{self, FeatureSnapshot, MapInputs, MapState};
 use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
 use harness_core::perf::{self, results, workloads};
+use harness_core::program::MAX_REAL_INPUTS;
 use harness_core::reach::{
-    Caught, Functions, Measure, Measures, NotCounted, OldReport, Reach, RealInputs, Scenarios,
-    Seen, Speed, Start, Strength, UnsafeUses, Varied, Writer,
+    BesideScenarios, Caught, Functions, Measure, Measures, NotCounted, OldReport, OldWatched,
+    Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses, Varied, Watched,
+    WatchedRuns, Writer,
 };
+use harness_core::watched;
 use harness_core::{Error, Facts, Plan, TargetContext, Unit, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -51,6 +54,14 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
     for (name, bytes) in &from.rust {
         unsafe_uses.add(name, &String::from_utf8_lossy(bytes));
     }
+    let (functions, watched) = what_ran(&Ran {
+        target: from.target,
+        ledger: from.ledger,
+        facts: from.facts,
+        snapshot: &snapshot,
+        pieces: &from.pieces,
+        flags: &flags,
+    });
     Ok(Reach {
         scenarios: scenarios(&snapshot, verdict.as_ref()),
         real_inputs: real_inputs(from),
@@ -64,7 +75,12 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
             }),
             forms: start_forms(&flags, &snapshot, verdict.as_ref()),
         },
-        functions: functions(from, &snapshot),
+        functions,
+        watched,
+        watch_command: harness_core::runtime_view::command_in_project(
+            "inputs check",
+            from.target.tool.as_deref(),
+        ),
         test_programs: from
             .pieces
             .iter()
@@ -185,97 +201,279 @@ fn real_inputs(from: &From<'_>) -> RealInputs {
     }
 }
 
-/// How much of the C the scenarios ran, from the features map when it is of
-/// today's program and scenarios. Only the program's own files count: a scan
-/// may know others.
-fn functions(from: &From<'_>, snapshot: &FeatureSnapshot) -> Functions {
-    let not = |why: &str| Functions::NotRecorded(why.to_string());
-    let list = match snapshot {
+/// What the two records of what runs, the features map and the one of the
+/// runs on real inputs, are held to.
+pub(crate) struct Ran<'a> {
+    /// The target.
+    pub target: &'a TargetContext,
+    /// Its ledger.
+    pub ledger: &'a Ledger,
+    /// Its facts, of today's scan.
+    pub facts: &'a Facts,
+    /// Its scenarios.
+    pub snapshot: &'a FeatureSnapshot,
+    /// Every piece but the program's start, and the name it is told by.
+    pub pieces: &'a [(&'a Unit, String)],
+    /// `[oracle.whole_program] args`.
+    pub flags: &'a [String],
+}
+
+/// A function: its file and its canonical id.
+type Pair = (String, String);
+
+/// What the features map tells of the program as it is.
+struct Mapped {
+    /// The functions a scenario ran.
+    ran: BTreeSet<Pair>,
+    /// Those that could not be watched, none of them seen to run.
+    unwatched: BTreeSet<Pair>,
+    /// How many scenarios have no whole record.
+    incomplete: usize,
+}
+
+/// How much of the C the scenarios ran, and the runs on real inputs that were
+/// watched.
+pub(crate) fn what_ran(of: &Ran<'_>) -> (Functions, Watched) {
+    // Only the program's own files count: a scan may know others.
+    let program: BTreeSet<String> = features::program_paths(of.target, of.facts)
+        .into_iter()
+        .collect();
+    let all: BTreeSet<Pair> = (of.facts.symbols.iter())
+        .filter(|s| s.is_function() && program.contains(&s.file))
+        .map(|s| (s.file.clone(), s.name.clone()))
+        .collect();
+    let mapped = mapped(of, &all);
+    let functions = match &mapped {
+        Err(why) => Functions::NotRecorded(why.clone()),
+        Ok(map) => {
+            let (mut never_run, mut not_known, mut no_function) =
+                (Vec::new(), Vec::new(), Vec::new());
+            if map.incomplete == 0 {
+                for (unit, name) in of.pieces {
+                    let list = match seen(unit, &all, &[&map.ran], &[&map.unwatched]) {
+                        InPiece::NoFunction => &mut no_function,
+                        InPiece::Ran => continue,
+                        InPiece::NotKnown => &mut not_known,
+                        InPiece::NoneRan => &mut never_run,
+                    };
+                    list.push(name.clone());
+                }
+            }
+            Functions::Recorded {
+                ran: map.ran.len(),
+                watched: all.len() - map.unwatched.len(),
+                unwatched: map.unwatched.len(),
+                incomplete: map.incomplete,
+                never_run,
+                not_known,
+                no_function,
+            }
+        }
+    };
+    (functions, watched(of, &all, mapped.as_ref().ok()))
+}
+
+/// What is seen of a piece's own functions.
+#[derive(PartialEq, Eq)]
+enum InPiece {
+    /// It has none in its own files.
+    NoFunction,
+    /// One ran.
+    Ran,
+    /// None was seen to, and one could not be watched.
+    NotKnown,
+    /// None did.
+    NoneRan,
+}
+
+/// What is seen of `unit`'s own functions, of `all` the program's, where each
+/// of `ran` holds some that ran and each of `unwatched` some that could not
+/// be watched.
+fn seen(
+    unit: &Unit,
+    all: &BTreeSet<Pair>,
+    ran: &[&BTreeSet<Pair>],
+    unwatched: &[&BTreeSet<Pair>],
+) -> InPiece {
+    let own = || all.iter().filter(|p| unit.files.contains(&p.0));
+    let in_one = |sets: &[&BTreeSet<Pair>]| own().any(|p| sets.iter().any(|set| set.contains(p)));
+    if own().next().is_none() {
+        InPiece::NoFunction
+    } else if in_one(ran) {
+        InPiece::Ran
+    } else if in_one(unwatched) {
+        InPiece::NotKnown
+    } else {
+        InPiece::NoneRan
+    }
+}
+
+/// The features map, when it is of today's program and scenarios; else why it
+/// tells nothing. `all` are the program's functions.
+fn mapped(of: &Ran<'_>, all: &BTreeSet<Pair>) -> Result<Mapped, String> {
+    let list = match of.snapshot {
         FeatureSnapshot::Valid { features, .. } if !features.scenarios.is_empty() => features,
         FeatureSnapshot::Invalid(_) => {
-            return not("the file that describes the scenarios could not be read")
+            return Err("the file that describes the scenarios could not be read".into())
         }
-        _ => return not("no scenario is described"),
+        _ => return Err("no scenario is described".into()),
     };
-    let map = match features::load_map(from.ledger, from.facts) {
+    let map = match features::load_map(of.ledger, of.facts) {
         MapState::None => {
-            return not("no map of it was made (`harness features map` makes one)");
+            return Err("no map of it was made (`harness features map` makes one)".into());
         }
         MapState::Unreadable(why) => {
-            return not(&format!("the map of it could not be read ({why})"));
+            return Err(format!("the map of it could not be read ({why})"));
         }
         MapState::Loaded { map, .. } => map,
     };
-    let Ok(facts) = features::facts_digest(from.facts) else {
-        return not("the scan of the C could not be read");
+    let Ok(facts) = features::facts_digest(of.facts) else {
+        return Err("the scan of the C could not be read".into());
     };
     let why = map.out_of_date(&MapInputs {
         facts,
-        features: snapshot.digest().to_string(),
-        program: features::program_digest_now(from.target, from.facts),
+        features: of.snapshot.digest().to_string(),
+        program: features::program_digest_now(of.target, of.facts),
         platform: features::platform(),
         probe: features::MAP_PROBE.to_string(),
     });
     if !why.is_empty() {
-        return not(&format!(
+        return Err(format!(
             "the map of it is out of date ({}; `harness features map` makes it again)",
             why.join(", ")
         ));
     }
-    type Pair = (String, String);
-    let program: BTreeSet<String> = features::program_paths(from.target, from.facts)
-        .into_iter()
-        .collect();
-    let all: BTreeSet<Pair> = from
-        .facts
-        .symbols
-        .iter()
-        .filter(|s| s.is_function() && program.contains(&s.file))
-        .map(|s| (s.file.clone(), s.name.clone()))
-        .collect();
-    let ran: BTreeSet<&Pair> = map
-        .scenarios
-        .iter()
+    let ran: BTreeSet<Pair> = (map.scenarios.iter())
         .flat_map(|r| &r.functions)
         .filter(|p| all.contains(*p))
+        .cloned()
         .collect();
     // One that ran was watched, whatever else the map says of it.
-    let unwatched: BTreeSet<&Pair> = map
-        .unwatched
-        .iter()
+    let unwatched = (map.unwatched.iter())
         .filter(|p| all.contains(*p) && !ran.contains(*p))
+        .cloned()
         .collect();
     let whole = |s: &&features::Scenario| {
         map.scenarios.iter().any(|r| {
             r.feature == s.feature && r.scenario == s.id && r.noted == "complete" && r.probe_agrees
         })
     };
-    let incomplete = list.scenarios.iter().filter(|s| !whole(s)).count();
-    let (mut never_run, mut not_known, mut no_function) = (Vec::new(), Vec::new(), Vec::new());
-    if incomplete == 0 {
-        for (unit, folder) in &from.pieces {
-            let own = || all.iter().filter(|p| unit.files.contains(&p.0));
-            let list = if own().next().is_none() {
-                &mut no_function
-            } else if own().any(|p| ran.contains(p)) {
-                continue;
-            } else if own().any(|p| unwatched.contains(p)) {
-                &mut not_known
-            } else {
-                &mut never_run
+    Ok(Mapped {
+        ran,
+        unwatched,
+        incomplete: list.scenarios.iter().filter(|s| !whole(s)).count(),
+    })
+}
+
+/// What the record of the watched runs on real inputs tells, `mapped` beside
+/// it when the features map tells of the program as it is.
+fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watched {
+    let record = match watched::load(of.ledger) {
+        watched::Loaded::None => return Watched::NotRecorded,
+        watched::Loaded::Unreadable => {
+            let path = watched::path(of.ledger);
+            let path = path.strip_prefix(&of.target.root).unwrap_or(&path);
+            return Watched::Unreadable(path.display().to_string());
+        }
+        watched::Loaded::Record(record) => record,
+    };
+    let forms = crate::watched::forms_now(of.flags, of.snapshot);
+    let changed = match crate::watched::made_from(
+        of.target,
+        of.ledger,
+        of.facts,
+        forms.as_deref().unwrap_or_default(),
+        record.made_from.at_most.min(MAX_REAL_INPUTS),
+    ) {
+        Ok(now) => record.made_from.changed(&now, forms.is_some()),
+        Err(_) => vec!["the scan of the C cannot be read"],
+    };
+    if !changed.is_empty() {
+        return Watched::Older(Box::new(OldWatched {
+            when: record.day().to_string(),
+            changed: changed.join(" and "),
+            watched: record.watched,
+            functions: record.functions.len(),
+        }));
+    }
+    if let Some(why) = record.could_not {
+        return Watched::CouldNot(why);
+    }
+    let ran: BTreeSet<Pair> = (record.functions.iter())
+        .filter(|p| all.contains(*p))
+        .cloned()
+        .collect();
+    let unwatched: BTreeSet<Pair> = (record.unwatched.iter())
+        .filter(|p| all.contains(*p) && !ran.contains(*p))
+        .cloned()
+        .collect();
+    let (mut reached, mut not_reached, mut not_known) = (Vec::new(), Vec::new(), Vec::new());
+    // Beside a map with a scenario missing, which pieces no scenario runs is
+    // not known.
+    if mapped.is_none_or(|map| map.incomplete == 0) {
+        for (unit, name) in of.pieces {
+            let (by_scenario, not_seen) = match mapped {
+                Some(map) => (vec![&map.ran], vec![&map.unwatched, &unwatched]),
+                None => (Vec::new(), vec![&unwatched]),
             };
-            list.push(folder.clone());
+            let list = match seen(unit, all, &by_scenario, &[]) {
+                InPiece::NoFunction | InPiece::Ran => continue,
+                _ => match seen(unit, all, &[&ran], &not_seen) {
+                    // "No scenario ran it" is the map's to say.
+                    InPiece::Ran if mapped.is_none() => continue,
+                    InPiece::Ran => &mut reached,
+                    InPiece::NotKnown => &mut not_known,
+                    _ => &mut not_reached,
+                },
+            };
+            list.push(name.clone());
         }
     }
-    Functions::Recorded {
+    let not_counted = (watched::NotCounted::ALL.iter())
+        .filter_map(|why| Some((why.words(), *record.not_counted.get(why.token())?)))
+        .collect();
+    Watched::Current(Box::new(WatchedRuns {
+        when: record.day().to_string(),
+        of: record.of,
+        files: record.files,
+        watched: record.watched,
+        not_counted,
         ran: ran.len(),
-        watched: all.len() - unwatched.len(),
         unwatched: unwatched.len(),
-        incomplete,
-        never_run,
+        unknown: record.functions.len() - ran.len(),
+        beside: mapped.map(|map| BesideScenarios {
+            by_none: (map.incomplete == 0).then(|| ran.difference(&map.ran).count()),
+            either: ran.union(&map.ran).count(),
+        }),
+        reached,
+        not_reached,
         not_known,
-        no_function,
-    }
+    }))
+}
+
+/// What `harness inputs check` says at its end of the runs it watched: from
+/// the record it just wrote and the features map, as the README of the
+/// finished program tells them. The pieces are those in Rust.
+pub fn watched_lines(target: &TargetContext) -> Result<Vec<String>, Error> {
+    let ledger = Ledger::of(target);
+    let facts = crate::load_facts(target)?;
+    let plan = Plan::load(&ledger.plan_path())?;
+    let snapshot = FeatureSnapshot::load(target);
+    let flags = whole_program_args(target)?.unwrap_or_default();
+    let pieces: Vec<(&Unit, String)> = (plan.units.iter())
+        .filter(|u| !harness_core::program::is_program_unit(u))
+        .filter(|u| harness_core::deps::accepted_crate(&ledger, u).is_some())
+        .map(|u| (u, u.id.clone()))
+        .collect();
+    let (functions, watched) = what_ran(&Ran {
+        target,
+        ledger: &ledger,
+        facts: &facts,
+        snapshot: &snapshot,
+        pieces: &pieces,
+        flags: &flags,
+    });
+    Ok(harness_core::reach::watched_lines(&functions, &watched))
 }
 
 /// Whether the plan allows `unit` to read the environment and its C does. A
@@ -613,6 +811,7 @@ mod tests {
         DriverValidationInputs, FunctionDrawn, HeaderLeftOut, MutationStats, RuledOutBug,
     };
     use harness_core::verdict::Check;
+    use harness_core::watched::{MadeFrom, Of, Record};
 
     fn unit(more: &str) -> Unit {
         toml::from_str(&format!(
@@ -802,21 +1001,21 @@ mod tests {
             ))
             .expect("unit")
         };
-        let (main, add) = (piece("u-main", "src/main.c"), piece("u-add", "src/add.c"));
+        let add = piece("u-add", "src/add.c");
         let table = piece("u-table", "src/table.c");
-        let plan: Plan = toml::from_str("schema_version = 1\n").expect("plan");
-        let from = From {
-            target: &target,
-            ledger: &ledger,
-            plan: &plan,
-            facts: &facts,
-            main: (&main, "p"),
-            pieces: vec![(&add, "pieces/add".into()), (&table, "pieces/table".into())],
-            unmeasured: BTreeSet::new(),
-            rust: Vec::new(),
+        let pieces = [(&add, "pieces/add".into()), (&table, "pieces/table".into())];
+        let ran = || {
+            what_ran(&Ran {
+                target: &target,
+                ledger: &ledger,
+                facts: &facts,
+                snapshot: &snapshot,
+                pieces: &pieces,
+                flags: &[],
+            })
         };
         assert_eq!(
-            functions(&from, &snapshot),
+            ran().0,
             Functions::Recorded {
                 ran: 2,
                 watched: 2,
@@ -826,6 +1025,188 @@ mod tests {
                 not_known: Vec::new(),
                 no_function: vec!["pieces/table".into()],
             }
+        );
+
+        // The record of the watched runs beside it. No scenario runs `add`
+        // now, and `sub`, of a third piece, is watched too.
+        put("src/sub.c", "int sub(int a) { return a; }\n");
+        put("migration/inputs/one.txt", "1");
+        let mut facts = facts.clone();
+        facts.files.push(file("src/sub.c"));
+        facts.symbols.push(symbol("sub", "src/sub.c", "function"));
+        let sub = piece("u-sub", "src/sub.c");
+        let pieces = [
+            (&add, "pieces/add".into()),
+            (&sub, "pieces/sub".into()),
+            (&table, "pieces/table".into()),
+        ];
+        let store_map = |scenario: Vec<Pair>, unwatched: Vec<Pair>, facts: &Facts| {
+            let mut map = map.clone();
+            map.inputs.facts = features::facts_digest(facts).expect("digest");
+            map.inputs.program = features::program_digest_now(&target, facts);
+            map.scenarios[0].functions = scenario;
+            map.unwatched = unwatched;
+            std::fs::write(features::map_path(&ledger), map.to_bytes().expect("bytes"))
+                .expect("the map");
+        };
+        let forms = crate::watched::forms_now(&[], &snapshot).expect("forms");
+        let record = Record {
+            ran_at: "2026-12-23T10:00:00Z".into(),
+            watched: 3,
+            not_counted: [("c-timed-out".to_string(), 1)].into(),
+            functions: vec![pair("src/add.c", "add"), pair("src/main.c", "main")],
+            ..Record::new(
+                crate::watched::made_from(&target, &ledger, &facts, &forms, 4).expect("made"),
+                Of { runs: 9, files: 9 },
+                4,
+            )
+        };
+        let store = |record: &Record| {
+            std::fs::write(
+                watched::path(&ledger),
+                record.to_bytes().expect("the bytes"),
+            )
+            .expect("the record");
+        };
+        let now = |facts: &Facts, snapshot: &FeatureSnapshot| {
+            let of = Ran {
+                target: &target,
+                ledger: &ledger,
+                facts,
+                snapshot,
+                pieces: &pieces,
+                flags: &[],
+            };
+            what_ran(&of).1
+        };
+        let current = |facts: &Facts| match now(facts, &snapshot) {
+            Watched::Current(runs) => *runs,
+            other => panic!("not current: {other:?}"),
+        };
+        store_map(vec![pair("src/main.c", "main")], Vec::new(), &facts);
+        assert_eq!(now(&facts, &snapshot), Watched::NotRecorded);
+        store(&record);
+        let expected = WatchedRuns {
+            when: "2026-12-23".into(),
+            of: Of { runs: 9, files: 9 },
+            files: 4,
+            watched: 3,
+            not_counted: vec![("the C program did not finish in 10 s".into(), 1)],
+            ran: 2,
+            unwatched: 0,
+            unknown: 0,
+            beside: Some(BesideScenarios {
+                by_none: Some(1),
+                either: 2,
+            }),
+            reached: vec!["pieces/add".into()],
+            not_reached: vec!["pieces/sub".into()],
+            not_known: Vec::new(),
+        };
+        assert_eq!(current(&facts), expected);
+
+        // Where the two disagree on what could be watched, less is claimed.
+        store_map(
+            vec![pair("src/main.c", "main")],
+            vec![pair("src/sub.c", "sub")],
+            &facts,
+        );
+        let less = WatchedRuns {
+            not_reached: Vec::new(),
+            not_known: vec!["pieces/sub".into()],
+            ..expected.clone()
+        };
+        assert_eq!(current(&facts), less);
+        store_map(vec![pair("src/main.c", "main")], Vec::new(), &facts);
+        store(&Record {
+            unwatched: vec![pair("src/sub.c", "sub")],
+            ..record.clone()
+        });
+        let unwatched = WatchedRuns {
+            unwatched: 1,
+            ..less
+        };
+        assert_eq!(current(&facts), unwatched);
+
+        // A function the program does not have is counted as that alone.
+        store(&Record {
+            functions: vec![
+                pair("src/add.c", "add"),
+                pair("src/gone.c", "gone"),
+                pair("src/main.c", "main"),
+            ],
+            ..record.clone()
+        });
+        let unknown = WatchedRuns {
+            unknown: 1,
+            ..expected.clone()
+        };
+        assert_eq!(current(&facts), unknown);
+        store(&record);
+
+        // Without a map the watched runs stand alone; beside one that lacks
+        // a scenario no piece is named.
+        std::fs::remove_file(features::map_path(&ledger)).expect("the test's own file");
+        let alone = WatchedRuns {
+            beside: None,
+            reached: Vec::new(),
+            ..expected.clone()
+        };
+        assert_eq!(current(&facts), alone);
+        let mut part = map.clone();
+        part.inputs.facts = features::facts_digest(&facts).expect("digest");
+        part.inputs.program = features::program_digest_now(&target, &facts);
+        part.scenarios[0].probe_agrees = false;
+        std::fs::write(features::map_path(&ledger), part.to_bytes().expect("bytes"))
+            .expect("the map");
+        let in_part = WatchedRuns {
+            beside: Some(BesideScenarios {
+                by_none: None,
+                either: 2,
+            }),
+            reached: Vec::new(),
+            not_reached: Vec::new(),
+            ..expected
+        };
+        assert_eq!(current(&facts), in_part);
+
+        // It holds while what it was made from is as it was.
+        let changed = |facts: &Facts, snapshot: &FeatureSnapshot| match now(facts, snapshot) {
+            Watched::Older(old) => {
+                assert_eq!(
+                    (old.when.as_str(), old.watched, old.functions),
+                    ("2026-12-23", 3, 2)
+                );
+                old.changed
+            }
+            other => panic!("not older: {other:?}"),
+        };
+        put("migration/inputs/one.txt", "2");
+        assert_eq!(changed(&facts, &snapshot), "the files it runs on changed");
+        put("migration/inputs/one.txt", "1");
+        assert_eq!(
+            changed(&facts, &FeatureSnapshot::Invalid("no".into())),
+            "the file that describes the scenarios cannot be read"
+        );
+        store(&Record {
+            made_from: MadeFrom {
+                program: "another".into(),
+                ..record.made_from.clone()
+            },
+            ..record.clone()
+        });
+        assert_eq!(changed(&facts, &snapshot), "the program's C changed");
+
+        // One of a copy that did not build, and one that cannot be read.
+        store(&record.could_not("the scratch copy does not build"));
+        assert_eq!(
+            now(&facts, &snapshot),
+            Watched::CouldNot("the scratch copy does not build".into())
+        );
+        put("migration/features/real-inputs.json", "{");
+        assert_eq!(
+            now(&facts, &snapshot),
+            Watched::Unreadable("migration/features/real-inputs.json".into())
         );
     }
 

@@ -15,6 +15,7 @@ use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report,
 use crate::perf::results::{FailedRun, Row};
 use crate::runtime_view::shell_quote;
 use crate::rust_varied::Weight;
+use crate::watched::Of;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What stands for each input in a form of the command.
@@ -33,6 +34,10 @@ pub struct Reach {
     pub start: Start,
     /// How much of the C the scenarios ran.
     pub functions: Functions,
+    /// What the watched runs on real inputs ran of it.
+    pub watched: Watched,
+    /// The command that watches them.
+    pub watch_command: String,
     /// Each piece but the start, by its folder, and how strong its test
     /// program was found to be.
     pub test_programs: Vec<(String, Strength)>,
@@ -128,6 +133,80 @@ pub enum Functions {
         /// `incomplete` is not 0.
         no_function: Vec<String>,
     },
+}
+
+/// What the runs on real inputs run of the C, from the record of the watched
+/// ones ([`crate::watched`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Watched {
+    /// There is no record.
+    #[default]
+    NotRecorded,
+    /// There is one, and this file of the project's, which holds it, cannot
+    /// be read.
+    Unreadable(String),
+    /// What it was made from changed since.
+    Older(Box<OldWatched>),
+    /// Nothing could be watched, and why.
+    CouldNot(String),
+    /// It is of the C, the forms of the command and the files as they are.
+    Current(Box<WatchedRuns>),
+}
+
+/// What a record of watched runs held that no longer holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OldWatched {
+    /// Its date.
+    pub when: String,
+    /// What changed since, for after "since then".
+    pub changed: String,
+    /// The runs it counted.
+    pub watched: u64,
+    /// The functions they ran.
+    pub functions: usize,
+}
+
+/// What a record of watched runs holds, of the program as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WatchedRuns {
+    /// Its date.
+    pub when: String,
+    /// The runs and the files of the check they were chosen from.
+    pub of: Of,
+    /// The files that were run.
+    pub files: u64,
+    /// The runs watched from start to end.
+    pub watched: u64,
+    /// The others that were made, by why what they ran is not counted.
+    pub not_counted: Vec<(String, u64)>,
+    /// The program's functions that a watched run ran.
+    pub ran: usize,
+    /// Those that could not be watched, and were not seen to run.
+    pub unwatched: usize,
+    /// Functions the record names that are not the program's.
+    pub unknown: usize,
+    /// What the features map says beside it; `None` when it tells nothing of
+    /// the program as it is.
+    pub beside: Option<BesideScenarios>,
+    /// The pieces of which no scenario was seen to run a function, and a
+    /// watched run was. This list and the next two are empty while the map
+    /// lacks a scenario, and are held to the watched runs alone when it tells
+    /// nothing: then this one is empty.
+    pub reached: Vec<String>,
+    /// Those of which neither ran one, and every one was watched.
+    pub not_reached: Vec<String>,
+    /// Those of which neither was seen to, and some could not be watched.
+    pub not_known: Vec<String>,
+}
+
+/// The functions of watched runs beside those of the scenarios.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BesideScenarios {
+    /// How many of the watched runs' functions no scenario ran; `None` when
+    /// not every scenario's are recorded.
+    pub by_none: Option<usize>,
+    /// How many were seen to run by either.
+    pub either: usize,
 }
 
 /// How strong a piece's test program was found to be: mistakes were planted
@@ -776,79 +855,135 @@ fn by_form(name: &str, report: &Report) -> Option<String> {
     Some(text)
 }
 
-/// How much of the C the scenarios ran.
+/// The watched runs, when there is any whose functions are counted.
+fn counted(watched: &Watched) -> Option<&WatchedRuns> {
+    match watched {
+        Watched::Current(runs) if runs.watched > 0 => Some(runs),
+        _ => None,
+    }
+}
+
+/// No scenario is described: then none runs anything.
+fn no_scenario(scenarios: &Scenarios) -> bool {
+    scenarios.compared.is_empty()
+        && scenarios.not_compared.is_empty()
+        && scenarios.unreadable.is_none()
+}
+
+/// How much of the C the scenarios ran, and the watched runs on real inputs.
 fn functions(reach: &Reach) -> Option<String> {
     const TITLE: &str = "**How much of the C the scenarios run.**";
-    let (ran, watched, unwatched, incomplete, never_run, not_known, no_function) =
-        match &reach.functions {
-            Functions::NotRecorded(why) => {
-                return Some(format!(
-                    "{TITLE} Not recorded: {}.",
-                    crate::text::safe_line(why)
-                ))
+    let runs = counted(&reach.watched);
+    let mut text = match &reach.functions {
+        Functions::NotRecorded(why) => {
+            format!("{TITLE} Not recorded: {}.", crate::text::safe_line(why))
+        }
+        Functions::Recorded {
+            ran,
+            watched,
+            unwatched,
+            incomplete,
+            never_run,
+            not_known,
+            no_function,
+        } => {
+            let mut text = format!(
+                "{TITLE} Together they ran {} of the {} in the program's C that the tool could \
+                 watch. Functions that this build leaves out may be among them: the record does \
+                 not tell.",
+                thousands(*ran as u64),
+                count(*watched as u64, "function", "functions"),
+            );
+            if *unwatched > 0 {
+                text.push_str(&format!(
+                    " {} could not be watched, so whether a scenario runs {} is not known.",
+                    thousands(*unwatched as u64),
+                    if *unwatched == 1 { "it" } else { "them" }
+                ));
             }
-            Functions::Recorded {
-                ran,
-                watched,
-                unwatched,
-                incomplete,
-                never_run,
-                not_known,
-                no_function,
-            } => (
-                ran,
-                watched,
-                unwatched,
-                incomplete,
-                never_run,
-                not_known,
-                no_function,
-            ),
-        };
-    let mut text = format!(
-        "{TITLE} Together they ran {} of the {} in the program's C that the tool could watch. \
-         Functions that this build leaves out may be among them: the record does not \
-         tell.",
-        thousands(*ran as u64),
-        count(*watched as u64, "function", "functions"),
-    );
-    if *unwatched > 0 {
-        text.push_str(&format!(
-            " {} could not be watched, so whether a scenario runs {} is not known.",
-            thousands(*unwatched as u64),
-            if *unwatched == 1 { "it" } else { "them" }
-        ));
+            // Every piece but the start has a line there.
+            let with_functions = reach.test_programs.len() > no_function.len();
+            if *incomplete > 0 {
+                text.push_str(&format!(
+                    " Of {} what ran is not recorded whole, so the first number may be too low, \
+                     and which pieces no scenario runs is not recorded.",
+                    count(*incomplete as u64, "scenario", "scenarios")
+                ));
+            } else if never_run.is_empty() && not_known.is_empty() && with_functions {
+                text.push_str(
+                    " Every piece that has functions in its own files had at least one of them \
+                     run.",
+                );
+            }
+            text
+        }
+    };
+    text.push_str(&format!("\n\n{}", watched(reach)));
+    if let Functions::Recorded {
+        never_run,
+        not_known,
+        no_function,
+        ..
+    } = &reach.functions
+    {
+        if runs.is_none() {
+            text.push_str(&not_by_scenarios(reach, never_run, not_known));
+        }
+        if let Some(runs) = runs {
+            text.push_str(&by_neither(reach, runs));
+        }
+        if !no_function.is_empty() {
+            text.push_str(&format!(
+                "\n\n{} own files that the tool could watch: {}.",
+                count(
+                    no_function.len() as u64,
+                    "piece has no function in its",
+                    "pieces have no function in their"
+                ),
+                folders(no_function)
+            ));
+        }
+    } else if let Some(runs) = runs {
+        text.push_str(&by_watched_alone(reach, runs));
     }
-    if *incomplete > 0 {
-        text.push_str(&format!(
-            " Of {} what ran is not recorded whole, so the first number may be too low, and \
-             which pieces no scenario runs is not recorded.",
-            count(*incomplete as u64, "scenario", "scenarios")
-        ));
-        return Some(text);
+    Some(text)
+}
+
+/// "only its own test program checked it", of `n` pieces.
+fn only_test_programs(n: usize) -> &'static str {
+    match n {
+        1 => "As far as the records tell, only its own test program checked it",
+        _ => "As far as the records tell, only their own test programs checked them",
     }
+}
+
+/// The pieces that no scenario runs, where no watched run tells more.
+fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -> String {
+    let mut text = String::new();
     // The map holds what the scenarios ran, and no other run.
     let files_ran = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
         || reach.start.real_inputs.is_some();
-    let also = if files_ran {
-        " (whether one of the judge's three samples or a run on a real input reaches one is not \
-         recorded)"
-    } else {
-        " (whether one of the judge's three samples reaches one is not recorded)"
-    };
+    let also = format!(
+        " (whether one of the judge's three samples{} reaches one is not {})",
+        if files_ran {
+            " or a run on a real input"
+        } else {
+            ""
+        },
+        match reach.watched {
+            Watched::Older(_) | Watched::Unreadable(_) => "known",
+            _ => "recorded",
+        }
+    );
     if !never_run.is_empty() {
-        let only = match never_run.len() {
-            1 => "its own test program checked it",
-            _ => "their own test programs checked them",
-        };
         text.push_str(&format!(
-            "\n\n{} own files that any scenario runs. As far as the records tell, \
-             only {only}{also}: {}.",
+            "\n\n{} own files that any scenario runs. {}{also}: {}.",
             count(
                 never_run.len() as u64,
                 "piece has no function in its",
                 "pieces have no function in their"
             ),
+            only_test_programs(never_run.len()),
             folders(never_run)
         ));
     }
@@ -864,25 +999,327 @@ fn functions(reach: &Reach) -> Option<String> {
             folders(not_known)
         ));
     }
-    // Every piece but the start has a line there.
-    let with_functions = reach.test_programs.len() > no_function.len();
-    if never_run.is_empty() && not_known.is_empty() && with_functions {
-        text.push_str(
-            " Every piece that has functions in its own files had at least one of them run.",
-        );
+    text
+}
+
+/// What the check's other runs ran is in no count: for after what is said of
+/// pieces that none of the watched runs reached.
+fn other_runs(runs: &WatchedRuns) -> String {
+    match runs.of.runs.saturating_sub(runs.watched) {
+        0 => String::new(),
+        n => format!(
+            " (what {} of that check ran is not known)",
+            count(n, "other run", "other runs")
+        ),
     }
-    if !no_function.is_empty() {
+}
+
+/// "one of the 20 watched runs".
+fn one_of_them(runs: &WatchedRuns) -> String {
+    match runs.watched {
+        1 => "the one watched run".to_string(),
+        n => format!("one of the {} watched runs", thousands(n)),
+    }
+}
+
+/// The pieces that no scenario runs, by whether a watched run does.
+fn by_neither(reach: &Reach, runs: &WatchedRuns) -> String {
+    let mut text = String::new();
+    let of = |n: usize| {
+        count(
+            n as u64,
+            "piece no function in its",
+            "pieces no function in their",
+        )
+    };
+    if !runs.reached.is_empty() {
         text.push_str(&format!(
-            "\n\n{} own files that the tool could watch: {}.",
+            "\n\nOf {} own files was seen to run in a scenario, and a watched run on a real \
+             input ran one: {}.",
+            of(runs.reached.len()),
+            folders(&runs.reached)
+        ));
+        // The C ran there; the Rust was held to it by the check alone.
+        if !matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0) {
+            text.push_str(
+                " That the Rust does there as the C does is not on record for the program as it \
+                 stands.",
+            );
+        }
+    }
+    if !runs.not_reached.is_empty() {
+        text.push_str(&format!(
+            "\n\n{} own files that a scenario or {} ran. {}{}: {}.",
             count(
-                no_function.len() as u64,
+                runs.not_reached.len() as u64,
                 "piece has no function in its",
                 "pieces have no function in their"
             ),
-            folders(no_function)
+            one_of_them(runs),
+            only_test_programs(runs.not_reached.len()),
+            other_runs(runs),
+            folders(&runs.not_reached)
         ));
     }
-    Some(text)
+    if !runs.not_known.is_empty() {
+        text.push_str(&format!(
+            "\n\nOf {} own files was seen to run, in a scenario or in {}, and some could not be \
+             watched, so whether one of these runs it is not known: {}.",
+            of(runs.not_known.len()),
+            one_of_them(runs),
+            folders(&runs.not_known)
+        ));
+    }
+    text
+}
+
+/// The pieces that no watched run reaches, where the features map tells
+/// nothing.
+fn by_watched_alone(reach: &Reach, runs: &WatchedRuns) -> String {
+    let mut text = String::new();
+    if !runs.not_reached.is_empty() {
+        let n = runs.not_reached.len();
+        text.push_str(&format!(
+            "\n\n{} own files that {} ran. {}{}: {}.",
+            count(
+                n as u64,
+                "piece has no function in its",
+                "pieces have no function in their"
+            ),
+            one_of_them(runs),
+            if no_scenario(&reach.scenarios) {
+                only_test_programs(n)
+            } else {
+                "Whether a scenario runs one is not recorded"
+            },
+            other_runs(runs),
+            folders(&runs.not_reached)
+        ));
+    }
+    if !runs.not_known.is_empty() {
+        text.push_str(&format!(
+            "\n\nOf {} own files was seen to run in {}, and some could not be watched: {}.",
+            count(
+                runs.not_known.len() as u64,
+                "piece no function in its",
+                "pieces no function in their"
+            ),
+            one_of_them(runs),
+            folders(&runs.not_known)
+        ));
+    }
+    text
+}
+
+/// The watched runs that were made and are not counted, each reason with its
+/// count.
+fn not_counted_words(runs: &WatchedRuns) -> String {
+    let reasons: Vec<String> = (runs.not_counted.iter())
+        .map(|(why, n)| format!("{}: {why}", thousands(*n)))
+        .collect();
+    reasons.join("; ")
+}
+
+/// How many of the `ran` functions no scenario ran, for right after their
+/// number; nothing where that is not recorded.
+fn by_no_scenario(ran: usize, beside: &BesideScenarios) -> String {
+    match (ran, beside.by_none) {
+        (0, _) | (_, None) => String::new(),
+        (1, Some(0)) => ", which a scenario ran too".to_string(),
+        (_, Some(0)) => ", each of which a scenario ran too".to_string(),
+        (1, Some(_)) => ", which no scenario ran".to_string(),
+        (_, Some(n)) => format!(", {} of which no scenario ran", thousands(n as u64)),
+    }
+}
+
+/// What the runs on real inputs ran of the C: the record of the watched ones.
+fn watched(reach: &Reach) -> String {
+    let again = format!("{}, in the project's folder,", code(&reach.watch_command));
+    let runs = match &reach.watched {
+        Watched::NotRecorded => {
+            return format!(
+                "What runs on real inputs run of the C is not recorded: {again} records it."
+            )
+        }
+        Watched::Unreadable(file) => {
+            return format!(
+                "There is a record of what runs on real inputs run of the C, and it could not be \
+                 read ({}). Nothing of it is counted here; {again} makes it again.",
+                code(file)
+            )
+        }
+        Watched::Older(old) => {
+            return format!(
+                "Runs on real inputs were last watched on {} UTC, for what they run of the C, and \
+                 since then {}: that record no longer holds, and nothing of it is counted here. It \
+                 held {}, which ran {}; {again} makes it again.",
+                crate::text::safe_line(&old.when),
+                old.changed,
+                count(old.watched, "watched run", "watched runs"),
+                count(old.functions as u64, "function", "functions"),
+            )
+        }
+        Watched::CouldNot(why) => {
+            return format!(
+                "What runs on real inputs run of the C is not recorded, for they could not be \
+                 watched: {}.",
+                crate::text::safe_line(why).trim_end_matches('.')
+            )
+        }
+        Watched::Current(runs) => runs,
+    };
+    let check = format!(
+        "that {} made on {} UTC",
+        code(&reach.watch_command),
+        crate::text::safe_line(&runs.when)
+    );
+    let made: u64 = runs.not_counted.iter().map(|(_, n)| n).sum();
+    if runs.watched == 0 {
+        return format!(
+            "What runs on real inputs run of the C is not known: of the {} {check}, {} made again \
+             on a copy that notes each function that runs, and none could be counted ({}).",
+            count(runs.of.runs, "run", "runs"),
+            count(made, "was", "were"),
+            not_counted_words(runs)
+        );
+    }
+    let samples = Sample::ALL.len() as u64;
+    let files = format!(
+        "{} of its {}{}",
+        thousands(runs.files),
+        count(runs.of.files, "file", "files"),
+        match runs.files {
+            n if n > samples => ", the judge's three samples among them",
+            n if n == samples => ", which are the judge's three samples",
+            _ => ", all of them the judge's own samples",
+        }
+    );
+    let mut text = format!(
+        "Runs on real inputs were watched too, on a copy of the C that notes each function that \
+         runs: {} of the {} {check}, on {files}. They ran {}",
+        thousands(runs.watched),
+        count(runs.of.runs, "run", "runs"),
+        count(runs.ran as u64, "function", "functions"),
+    );
+    match &runs.beside {
+        None => {
+            text.push('.');
+            if !no_scenario(&reach.scenarios) {
+                text.push_str(" Which of these a scenario runs is not recorded.");
+            }
+            if runs.unwatched > 0 {
+                text.push_str(&format!(
+                    " {} could not be watched.",
+                    count(runs.unwatched as u64, "function", "functions")
+                ));
+            }
+        }
+        Some(beside) => {
+            text.push_str(&by_no_scenario(runs.ran, beside));
+            text.push_str(&format!(
+                ". The scenarios and these runs together were seen to run {}.",
+                thousands(beside.either as u64)
+            ));
+        }
+    }
+    if made > 0 {
+        text.push_str(&format!(
+            " Of {} what ran is not counted ({}).",
+            count(made, "more run", "more runs"),
+            not_counted_words(runs)
+        ));
+    }
+    if runs.unknown > 0 {
+        text.push_str(&format!(
+            " The record names {} that the program's C does not have, not counted here.",
+            count(runs.unknown as u64, "function", "functions")
+        ));
+    }
+    text.push_str(" Watching tells what the C runs; it compares nothing.");
+    text
+}
+
+/// How many names [`watched_lines`] gives.
+const NAMES_ON_A_LINE: usize = 5;
+
+/// What the check on real inputs says on the screen of the runs it watched:
+/// the README's numbers, for the pieces in Rust so far.
+pub fn watched_lines(functions: &Functions, watched: &Watched) -> Vec<String> {
+    let runs = match watched {
+        Watched::Current(runs) => runs,
+        Watched::CouldNot(why) => {
+            return vec![format!(
+                "which of the C's functions these runs run could not be watched: {}",
+                crate::text::safe_line(why)
+            )]
+        }
+        Watched::Unreadable(file) => {
+            return vec![format!(
+                "the record of what these runs run of the C could not be read ({file})"
+            )]
+        }
+        Watched::Older(old) => {
+            return vec![format!(
+                "the record of what these runs run of the C no longer holds: {}",
+                old.changed
+            )]
+        }
+        Watched::NotRecorded => return Vec::new(),
+    };
+    let made: u64 = runs.not_counted.iter().map(|(_, n)| n).sum();
+    let not_counted = match made {
+        0 => String::new(),
+        n => format!(
+            "; of {} what ran is not counted ({})",
+            count(n, "more run", "more runs"),
+            not_counted_words(runs)
+        ),
+    };
+    let mut first = format!(
+        "watched {} of the {}: they ran {} of the C",
+        thousands(runs.watched),
+        count(runs.of.runs, "run", "runs"),
+        count(runs.ran as u64, "function", "functions")
+    );
+    first.push_str(&match (&runs.beside, functions) {
+        (Some(beside), _) => format!(
+            "{}; the scenarios and these runs together ran {}",
+            by_no_scenario(runs.ran, beside),
+            thousands(beside.either as u64)
+        ),
+        (None, Functions::NotRecorded(why)) => format!(
+            " (what the scenarios run is not recorded: {})",
+            crate::text::safe_line(why)
+        ),
+        (None, _) => String::new(),
+    });
+    first.push_str(&not_counted);
+    let mut lines = vec![first];
+    if runs.watched > 0 && !runs.not_reached.is_empty() {
+        let names = &runs.not_reached;
+        let mut shown: Vec<String> = (names.iter())
+            .take(NAMES_ON_A_LINE)
+            .map(|n| crate::text::safe_line(n))
+            .collect();
+        if let Some(more) = names.len().checked_sub(NAMES_ON_A_LINE).filter(|n| *n > 0) {
+            shown.push(format!("and {} more", thousands(more as u64)));
+        }
+        lines.push(format!(
+            "{} that {}{} ran: {}",
+            count(
+                names.len() as u64,
+                "piece in Rust has no function",
+                "pieces in Rust have no function"
+            ),
+            match runs.beside {
+                Some(_) => "a scenario or ",
+                None => "",
+            },
+            one_of_them(runs),
+            shown.join(", ")
+        ));
+    }
+    lines
 }
 
 /// The forms known to have been run on real inputs when the program's start
@@ -1796,6 +2233,8 @@ pub(crate) mod fixture {
             },
             real_inputs: RealInputs::Current(Box::new(report())),
             start: Start::default(),
+            watched: Watched::NotRecorded,
+            watch_command: "harness inputs check".into(),
             functions: Functions::Recorded {
                 ran: 2,
                 watched: 3,
@@ -2182,7 +2621,9 @@ mod tests {
         };
         says(
             &r,
-            "4 could not be watched, so whether a scenario runs them is not known.\n\nOf \
+            "4 could not be watched, so whether a scenario runs them is not known.\n\nWhat runs \
+             on real inputs run of the C is not recorded: `harness inputs check`, in the \
+             project's folder, records it.\n\nOf \
              1 piece no function in its own files was seen to run, and some could not be watched, so whether a \
              scenario runs one is not known: `pieces/caller_rs`.\n\n",
         );
@@ -2216,6 +2657,8 @@ mod tests {
         assert!(
             text.contains(
                 " Every piece that has functions in its own files had at least one of them run.\n\n\
+                 What runs on real inputs run of the C is not recorded: `harness inputs check`, in \
+                 the project's folder, records it.\n\n\
                  1 piece has no function in its own files that the tool could watch: `pieces/callee_rs`.\n\n"
             ),
             "{text}"
@@ -2223,11 +2666,365 @@ mod tests {
         let text = none(vec!["pieces/caller_rs".into(), "pieces/callee_rs".into()]);
         assert!(
             text.contains(
-                "the record does not tell.\n\n2 pieces have no function in their own files that the tool could watch: \
+                "the record does not tell.\n\n\
+                 What runs on real inputs run of the C is not recorded: `harness inputs check`, in \
+                 the project's folder, records it.\n\n2 pieces have no function in their own files that the tool could watch: \
                  `pieces/caller_rs`, `pieces/callee_rs`.\n\n"
             ),
             "{text}"
         );
+    }
+
+    /// Watched runs that hold: 40 of 60 runs, on 20 files of 30.
+    fn watched_runs() -> WatchedRuns {
+        WatchedRuns {
+            when: "2026-12-23".into(),
+            of: Of {
+                runs: 60,
+                files: 30,
+            },
+            files: 20,
+            watched: 40,
+            ran: 3,
+            beside: Some(BesideScenarios {
+                by_none: Some(1),
+                either: 3,
+            }),
+            ..WatchedRuns::default()
+        }
+    }
+
+    /// The scenarios' part of the paragraph as it stands, then what the
+    /// record of the watched runs adds, in each state it can be in.
+    fn after_the_scenarios(r: &Reach) -> String {
+        let text = section("two", r);
+        let from = text.find("**How much of the C the scenarios run.**");
+        let text = &text[from.expect("there")..];
+        let upto = text.find("**The program's start.**").expect("there");
+        text[..upto].trim_end().to_string()
+    }
+
+    const SCENARIOS_RAN: &str = "**How much of the C the scenarios run.** Together they ran 2 of \
+                                 the 3 functions in the program's C that the tool could watch. \
+                                 Functions that this build leaves out may be among them: the \
+                                 record does not tell. 1 could not be watched, so whether a \
+                                 scenario runs it is not known.\n\n";
+
+    /// A record that holds: which pieces are reached is then told, and the
+    /// sentence that it is not recorded is gone. Only a piece that neither a
+    /// scenario nor a watched run reaches had nothing but its test program.
+    #[test]
+    fn the_watched_runs_on_real_inputs_tell_what_reaches_a_piece() {
+        let mut r = reach();
+        let tells = |r: &Reach, more: &str| {
+            assert_eq!(after_the_scenarios(r), format!("{SCENARIOS_RAN}{more}"));
+        };
+        let numbers = "Runs on real inputs were watched too, on a copy of the C that notes each \
+                       function that runs: 40 of the 60 runs that `harness inputs check` made on \
+                       2026-12-23 UTC, on 20 of its 30 files, the judge's three samples among \
+                       them. They ran 3 functions, 1 of which no scenario ran. The scenarios \
+                       and these runs together were seen to run 3. Watching tells what the C runs; \
+                       it compares nothing.";
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            reached: vec!["pieces/caller_rs".into()],
+            ..watched_runs()
+        }));
+        let reached = "\n\nOf 1 piece no function in its own files was seen to run in a scenario, \
+                       and a watched run on a real input ran one: `pieces/caller_rs`.";
+        tells(&r, &format!("{numbers}{reached}"));
+        // The C ran there; that the Rust did as it does is the check's to say.
+        r.real_inputs = RealInputs::NotRun;
+        tells(
+            &r,
+            &format!(
+                "{numbers}{reached} That the Rust does there as the C does is not on record for \
+                 the program as it stands."
+            ),
+        );
+        r.real_inputs = reach().real_inputs;
+        // Reached by nothing: with the number of runs that were watched, and
+        // of those that were not.
+        let none = |watched: u64, pieces: &[&str]| {
+            Watched::Current(Box::new(WatchedRuns {
+                watched,
+                not_reached: pieces.iter().map(|p| p.to_string()).collect(),
+                ..watched_runs()
+            }))
+        };
+        r.watched = none(40, &["pieces/caller_rs"]);
+        tells(
+            &r,
+            &format!(
+                "{numbers}\n\n1 piece has no function in its own files that a scenario or one of \
+                 the 40 watched runs ran. As far as the records tell, only its own test program \
+                 checked it (what 20 other runs of that check ran is not known): \
+                 `pieces/caller_rs`."
+            ),
+        );
+        r.watched = none(60, &["pieces/caller_rs", "pieces/callee_rs"]);
+        let text = after_the_scenarios(&r);
+        assert!(
+            text.ends_with(
+                "\n\n2 pieces have no function in their own files that a scenario or one of the \
+                 60 watched runs ran. As far as the records tell, only their own test programs \
+                 checked them: `pieces/caller_rs`, `pieces/callee_rs`."
+            ),
+            "{text}"
+        );
+        // One of whose functions some could not be watched.
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            not_known: vec!["pieces/caller_rs".into()],
+            ..watched_runs()
+        }));
+        tells(
+            &r,
+            &format!(
+                "{numbers}\n\nOf 1 piece no function in its own files was seen to run, in a \
+                 scenario or in one of the 40 watched runs, and some could not be watched, so \
+                 whether one of these runs it is not known: `pieces/caller_rs`."
+            ),
+        );
+    }
+
+    /// Runs that did not finish, functions the program does not have, the
+    /// judge's samples alone, and a map with a scenario missing.
+    #[test]
+    fn what_the_watched_runs_leave_out_is_said_with_its_number() {
+        let mut r = reach();
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            files: 3,
+            watched: 1,
+            of: Of { runs: 3, files: 3 },
+            ran: 1,
+            unknown: 1,
+            beside: Some(BesideScenarios {
+                by_none: Some(0),
+                either: 2,
+            }),
+            not_counted: vec![
+                ("the C program did not finish in 10 s".into(), 1),
+                ("no notes of what ran could be read".into(), 1),
+            ],
+            not_reached: vec!["pieces/caller_rs".into()],
+            ..watched_runs()
+        }));
+        assert_eq!(
+            after_the_scenarios(&r),
+            format!(
+                "{SCENARIOS_RAN}Runs on real inputs were watched too, on a copy of the C that \
+                 notes each function that runs: 1 of the 3 runs that `harness inputs check` made \
+                 on 2026-12-23 UTC, on 3 of its 3 files, which are the judge's three samples. They \
+                 ran 1 function, which a scenario ran too. The scenarios and these runs \
+                 together were seen to run 2. Of 2 more runs what ran is not counted (1: the C \
+                 program did not finish in 10 s; 1: no notes of what ran could be read). The \
+                 record names 1 function that the program's C does not have, not counted here. \
+                 Watching tells what the C runs; it compares nothing.\n\n\
+                 1 piece has no function in its own files that a scenario or the one watched run \
+                 ran. As far as the records tell, only its own test program checked it (what 2 \
+                 other runs of that check ran is not known): `pieces/caller_rs`."
+            )
+        );
+        // None of them finished: nothing is known of what they run.
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            watched: 0,
+            ran: 0,
+            not_counted: vec![("the C program did not finish in 10 s".into(), 40)],
+            ..watched_runs()
+        }));
+        let not_known = "What runs on real inputs run of the C is not known: of the 60 runs that \
+                         `harness inputs check` made on 2026-12-23 UTC, 40 were made again on a \
+                         copy that notes each function that runs, and none could be counted (40: \
+                         the C program did not finish in 10 s).\n\n";
+        let by_scenarios = "1 piece has no function in its own files that any scenario runs. As \
+                            far as the records tell, only its own test program checked it (whether \
+                            one of the judge's three samples or a run on a real input reaches one \
+                            is not recorded): `pieces/caller_rs`.";
+        assert_eq!(
+            after_the_scenarios(&r),
+            format!("{SCENARIOS_RAN}{not_known}{by_scenarios}")
+        );
+        // Which pieces no scenario runs is not recorded: none is named.
+        r.functions = Functions::Recorded {
+            ran: 2,
+            watched: 3,
+            unwatched: 0,
+            incomplete: 1,
+            never_run: Vec::new(),
+            not_known: Vec::new(),
+            no_function: Vec::new(),
+        };
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            beside: Some(BesideScenarios {
+                by_none: None,
+                either: 3,
+            }),
+            ..watched_runs()
+        }));
+        let text = after_the_scenarios(&r);
+        assert!(
+            text.ends_with(
+                "which pieces no scenario runs is not recorded.\n\nRuns on real inputs were \
+                 watched too, on a copy of the C that notes each function that runs: 40 of the 60 \
+                 runs that `harness inputs check` made on 2026-12-23 UTC, on 20 of its 30 files, \
+                 the judge's three samples among them. They ran 3 functions. The scenarios and \
+                 these runs together were seen to run 3. Watching tells what the C runs; it \
+                 compares nothing."
+            ),
+            "{text}"
+        );
+    }
+
+    /// Where the features map tells nothing, the watched runs are told by
+    /// themselves, and what a scenario runs stays unknown, unless none is
+    /// described.
+    #[test]
+    fn the_watched_runs_are_told_without_a_map_too() {
+        let mut r = reach();
+        r.functions = Functions::NotRecorded("no map of it was made".into());
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            beside: None,
+            unwatched: 2,
+            not_reached: vec!["pieces/caller_rs".into()],
+            not_known: vec!["pieces/callee_rs".into()],
+            ..watched_runs()
+        }));
+        let runs = "Runs on real inputs were watched too, on a copy of the C that notes each \
+                    function that runs: 40 of the 60 runs that `harness inputs check` made on \
+                    2026-12-23 UTC, on 20 of its 30 files, the judge's three samples among them. \
+                    They ran 3 functions.";
+        let not_known =
+            "\n\nOf 1 piece no function in its own files was seen to run in one of the \
+                         40 watched runs, and some could not be watched: `pieces/callee_rs`.";
+        assert_eq!(
+            after_the_scenarios(&r),
+            format!(
+                "**How much of the C the scenarios run.** Not recorded: no map of it was \
+                 made.\n\n{runs} Which of these a scenario runs is not recorded. 2 functions could \
+                 not be watched. Watching tells what the C runs; it compares nothing.\n\n\
+                 1 piece has no function in its own files that one of the 40 watched runs ran. \
+                 Whether a scenario runs one is not recorded (what 20 other runs of that check ran \
+                 is not known): `pieces/caller_rs`.{not_known}"
+            )
+        );
+        r.scenarios = Scenarios::default();
+        r.functions = Functions::NotRecorded("no scenario is described".into());
+        assert_eq!(
+            after_the_scenarios(&r),
+            format!(
+                "**How much of the C the scenarios run.** Not recorded: no scenario is \
+                 described.\n\n{runs} 2 functions could not be watched. Watching tells what the C \
+                 runs; it compares nothing.\n\n\
+                 1 piece has no function in its own files that one of the 40 watched runs ran. As \
+                 far as the records tell, only its own test program checked it (what 20 other runs \
+                 of that check ran is not known): `pieces/caller_rs`.{not_known}"
+            )
+        );
+    }
+
+    /// No record, one that cannot be read, one that no longer holds and one
+    /// of a copy that did not build are four things, and none of them says
+    /// that a piece is reached, or that it is not.
+    #[test]
+    fn a_record_of_watched_runs_that_tells_nothing_says_why() {
+        let mut r = reach();
+        let pieces = |known: &str| {
+            format!(
+                "\n\n1 piece has no function in its own files that any scenario runs. As far as \
+                 the records tell, only its own test program checked it (whether one of the \
+                 judge's three samples or a run on a real input reaches one is not {known}): \
+                 `pieces/caller_rs`."
+            )
+        };
+        let old = OldWatched {
+            when: "2026-12-22".into(),
+            changed: "the program's C changed and the files it runs on changed".into(),
+            watched: 1,
+            functions: 12,
+        };
+        for (watched, said, known) in [
+            (
+                Watched::NotRecorded,
+                "What runs on real inputs run of the C is not recorded: `harness inputs check`, \
+                 in the project's folder, records it.",
+                "recorded",
+            ),
+            (
+                Watched::Unreadable("migration/features/real-inputs.json".into()),
+                "There is a record of what runs on real inputs run of the C, and it could not be \
+                 read (`migration/features/real-inputs.json`). Nothing of it is counted here; \
+                 `harness inputs check`, in the project's folder, makes it again.",
+                "known",
+            ),
+            (
+                Watched::Older(Box::new(old)),
+                "Runs on real inputs were last watched on 2026-12-22 UTC, for what they run of \
+                 the C, and since then the program's C changed and the files it runs on changed: \
+                 that record no longer holds, and nothing of it is counted here. It held 1 watched \
+                 run, which ran 12 functions; `harness inputs check`, in the project's folder, \
+                 makes it again.",
+                "known",
+            ),
+            (
+                Watched::CouldNot("the scratch copy does not build: no such file.".into()),
+                "What runs on real inputs run of the C is not recorded, for they could not be \
+                 watched: the scratch copy does not build: no such file.",
+                "recorded",
+            ),
+        ] {
+            r.watched = watched;
+            assert_eq!(
+                after_the_scenarios(&r),
+                format!("{SCENARIOS_RAN}{said}{}", pieces(known))
+            );
+        }
+    }
+
+    /// The lines at the end of the check: the README's numbers.
+    #[test]
+    fn the_screen_says_the_same_of_the_watched_runs() {
+        let functions = reach().functions;
+        let lines = |functions: &Functions, watched: Watched| watched_lines(functions, &watched);
+        let current = |runs: WatchedRuns| Watched::Current(Box::new(runs));
+        assert_eq!(
+            lines(
+                &functions,
+                current(WatchedRuns {
+                    not_reached: vec!["u-caller".into()],
+                    ..watched_runs()
+                })
+            ),
+            [
+                "watched 40 of the 60 runs: they ran 3 functions of the C, 1 of which no \
+                 scenario ran; the scenarios and these runs together ran 3",
+                "1 piece in Rust has no function that a scenario or one of the 40 watched runs \
+                 ran: u-caller",
+            ]
+        );
+        assert_eq!(
+            lines(
+                &Functions::NotRecorded("no scenario is described".into()),
+                current(WatchedRuns {
+                    beside: None,
+                    not_counted: vec![("the C program crashed".into(), 1)],
+                    not_reached: ["a", "b", "c", "d", "e", "f", "g"]
+                        .map(String::from)
+                        .to_vec(),
+                    ..watched_runs()
+                })
+            ),
+            [
+                "watched 40 of the 60 runs: they ran 3 functions of the C (what the scenarios run \
+                 is not recorded: no scenario is described); of 1 more run what ran is not counted \
+                 (1: the C program crashed)",
+                "7 pieces in Rust have no function that one of the 40 watched runs ran: a, b, c, \
+                 d, e, and 2 more",
+            ]
+        );
+        assert_eq!(
+            lines(&functions, Watched::CouldNot("it does not build".into())),
+            ["which of the C's functions these runs run could not be watched: it does not build"]
+        );
+        assert_eq!(lines(&functions, Watched::NotRecorded), [""; 0]);
     }
 
     #[test]
@@ -3158,6 +3955,8 @@ mod tests {
                 ),
                 ..Start::default()
             },
+            watched: Watched::NotRecorded,
+            watch_command: "harness inputs check".into(),
             functions: Functions::Recorded {
                 ran: 5,
                 watched: 7,
@@ -3237,6 +4036,9 @@ this check ran; the C or the scenarios may have changed since.
 **How much of the C the scenarios run.** Together they ran 5 of the 7 functions in the program's \
 C that the tool could watch. Functions that this build leaves out may be among them: the record \
 does not tell. 2 could not be watched, so whether a scenario runs them is not known.
+
+What runs on real inputs run of the C is not recorded: `harness inputs check`, in the project's folder, \
+records it.
 
 1 piece has no function in its own files that any scenario runs. As far as the records tell, only \
 its own test program checked it (whether one of the judge's three samples or a run on a real input reaches one \

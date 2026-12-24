@@ -828,7 +828,7 @@ pub(crate) fn run_until(
 }
 
 /// Why the C side of a run cannot be compared, or `None` when it exited.
-fn c_unusable(c: &ScenarioRun) -> Option<Skip> {
+pub(crate) fn c_unusable(c: &ScenarioRun) -> Option<Skip> {
     match c.end {
         ScenarioEnd::Exited(_) if c.after == Left::TooMuch => Some(Skip::COverflow),
         ScenarioEnd::Exited(_) => None,
