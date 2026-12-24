@@ -78,8 +78,8 @@ impl App {
             ),
             "Compares everything they print and write.".into(),
             format!(
-                "Writes: {ledger}/{}, and which of the C's functions run to \
-                 {ledger}/{}/{}; changes no piece.",
+                "Writes: {ledger}/{}, and {ledger}/{}/{}, a list of the C's functions that ran; \
+                 changes no piece.",
                 ic::REPORT_FILE,
                 harness_core::features::FEATURES_DIR,
                 harness_core::watched::FILE,

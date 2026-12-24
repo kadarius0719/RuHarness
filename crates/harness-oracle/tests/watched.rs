@@ -381,7 +381,8 @@ fn files_that_change_while_the_check_runs_are_not_watched() {
 }
 
 /// A program the copy cannot be made of, an include that leaves `source_dir`,
-/// is compared as before; the record says why nothing was watched. So does
+/// is compared as before, and what the comparison came to stays as it is
+/// after the watching; the record says why nothing was watched. So does
 /// one of a C that is not the scan's.
 #[test]
 fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
@@ -425,6 +426,32 @@ fn a_copy_that_does_not_build_leaves_the_comparison_as_it_is() {
         [format!(
             "which of the C's functions these runs run could not be watched: {why}"
         )]
+    );
+    // The comparison's report and its C program are as they were, and it
+    // comes to the same again.
+    let ledger = Ledger::of(&target);
+    assert_eq!(
+        harness_core::inputs_check::load(&ledger).as_ref(),
+        Some(&report.0)
+    );
+    let name = features::program_name(&target.config);
+    let c = ledger
+        .build_dir()
+        .join(harness_oracle::INPUTS_CHECK_BUILD_DIR)
+        .join("c")
+        .join(name);
+    assert_eq!(
+        harness_core::hash::file_hash(&c).expect("the C program"),
+        report.0.programs.c
+    );
+    let again = compared(&target, 4).0;
+    assert_eq!(
+        (again.counts, again.shapes, again.differences),
+        (
+            report.0.counts.clone(),
+            report.0.shapes.clone(),
+            report.0.differences.clone()
+        )
     );
     // A program that does not link was not run: nothing of it is watched.
     let (mut nothing, ran_on) = report;
