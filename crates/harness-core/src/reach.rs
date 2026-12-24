@@ -1272,7 +1272,7 @@ fn speed(speed: &Speed) -> Option<String> {
     }
     let mut text = format!("**Speed.** {}", said.join(" "));
     if of_pieces {
-        text.push_str(" What was measured of single pieces is told next.\n\n");
+        text.push_str(" The next paragraph is on the speed of single pieces.\n\n");
         text.push_str(&speed_of_pieces(record));
     }
     Some(text)
@@ -2603,8 +2603,8 @@ mod tests {
                 pieces: vec![of_piece("caller_rs", row("odd", differs(), None))],
                 ..Measures::default()
             }),
-            "**Speed.** The program as it stands was not measured beside the C. What was measured \
-             of single pieces is told next.\n\n\
+            "**Speed.** The program as it stands was not measured beside the C. The next \
+             paragraph is on the speed of single pieces.\n\n\
              **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
              program in C: that is not the program as it stands. The record holds 1 such measure, \
              of one piece on one workload:\n\n\
@@ -2622,7 +2622,7 @@ mod tests {
             said,
             "**Speed.** The program as it stands was not measured beside the C: on 1 workload, \
              the record holds a row of the C alone. `harness perf show`, in the project's folder, \
-             shows the record. What was measured of single pieces is told next.\n\n\
+             shows the record. The next paragraph is on the speed of single pieces.\n\n\
              **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
              program in C: that is not the program as it stands. The record holds 1 such measure, \
              of one piece on one workload:\n\n\
@@ -2656,7 +2656,7 @@ mod tests {
             }),
             "**Speed.** Measured beside the C on 1 workload, every piece in Rust and the \
              program's start still in C. `harness perf show`, in the project's folder, gives the \
-             figures. What was measured of single pieces is told next.\n\n\
+             figures. The next paragraph is on the speed of single pieces.\n\n\
              **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
              program in C: that is not the program as it stands. The record holds 5 such measures, \
              each of one piece on one workload:\n\n\
@@ -2672,14 +2672,14 @@ mod tests {
              which Rust it was. Of the measures above, a later try came to no measure: for 1, a \
              piece did not build. `harness perf show`, in the project's folder, shows them."
         );
-        // Only a file that cannot be used.
+        // Only a file that cannot be used: nothing measured is promised.
         assert_eq!(
             both_speeds(Measures {
                 pieces_unusable: vec!["migration/perf/units/u-x.json".into()],
                 ..Measures::default()
             }),
-            "**Speed.** The program as it stands was not measured beside the C. What was measured \
-             of single pieces is told next.\n\n\
+            "**Speed.** The program as it stands was not measured beside the C. The next \
+             paragraph is on the speed of single pieces.\n\n\
              **The speed of single pieces.** There is a record of it, and what it says is not \
              known: `migration/perf/units/u-x.json` could not be used."
         );
@@ -2691,8 +2691,8 @@ mod tests {
         })
         .starts_with(
             "**Speed.** There is a record of it, and what it says is not known: \
-             `migration/perf/program.json` could not be used. What was measured of single pieces \
-             is told next.\n\n**The speed of single pieces.** One piece was in Rust each time"
+             `migration/perf/program.json` could not be used. The next paragraph is on the speed \
+             of single pieces.\n\n**The speed of single pieces.** One piece was in Rust each time"
         ));
     }
 

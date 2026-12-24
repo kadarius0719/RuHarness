@@ -924,8 +924,8 @@ fn the_readme_tells_every_row_of_the_speed_of_single_pieces() {
     let (speed, readme, line) = made();
     assert_eq!(
         speed,
-        "**Speed.** The program as it stands was not measured beside the C. What was measured of \
-         single pieces is told next.\n\n\
+        "**Speed.** The program as it stands was not measured beside the C. The next paragraph \
+         is on the speed of single pieces.\n\n\
          **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
          program in C: that is not the program as it stands. The record holds 1 such measure, of \
          one piece on one workload:\n\n\
@@ -961,7 +961,7 @@ fn the_readme_tells_every_row_of_the_speed_of_single_pieces() {
         speed,
         "**Speed.** The program as it stands was not measured beside the C: on 1 workload, the \
          record holds a row of the C alone. `harness perf show`, in the project's folder, shows \
-         the record. What was measured of single pieces is told next.\n\n\
+         the record. The next paragraph is on the speed of single pieces.\n\n\
          **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
          program in C: that is not the program as it stands. The record holds 1 such measure, of \
          one piece on one workload:\n\n\
@@ -996,8 +996,8 @@ fn the_readme_tells_every_row_of_the_speed_of_single_pieces() {
     assert_eq!(
         speed,
         "**Speed.** Measured beside the C on 1 workload, every piece in Rust and the program's \
-         start still in C. `harness perf show`, in the project's folder, gives the figures. What \
-         was measured of single pieces is told next.\n\n\
+         start still in C. `harness perf show`, in the project's folder, gives the figures. The \
+         next paragraph is on the speed of single pieces.\n\n\
          **The speed of single pieces.** One piece was in Rust each time, and the rest of the \
          program in C: that is not the program as it stands. The record holds 5 such measures, \
          each of one piece on one workload:\n\n\
