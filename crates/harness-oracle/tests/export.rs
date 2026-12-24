@@ -555,7 +555,7 @@ fn the_readme_says_how_far_the_checks_reach() {
     for said in [
         "**The real inputs.** The check of the whole program on many real inputs was not run.\n",
         "**How much of the C the scenarios run.** Not recorded: no map of it was made (`harness \
-         features map` makes one).\n\nWhat runs on real inputs run of the C is not recorded: \
+         features map` makes one).\n\nWhich of the C's functions run on real inputs is not recorded: \
          `harness inputs check`, in the project's folder, records it.\n",
         "No record of that counts for any piece of this program. Written by a person and never \
          measured: `pieces/callee_rs`, `pieces/caller_rs`.\n",
@@ -595,7 +595,8 @@ fn the_readme_says_how_far_the_checks_reach() {
         &report.to_bytes().expect("bytes"),
     )
     .expect("written");
-    // And what those runs run of the C, as the check records it after that.
+    // And which of the C's functions those runs run, as the check records
+    // it after that.
     let mut watched = harness_oracle::watch_real_inputs(&target, &report, &ran_on, &mut Quiet)
         .expect("no error")
         .expect("something ran");
@@ -657,12 +658,12 @@ changed since.
 C that the tool could watch. Functions that this build leaves out may be among them: the record \
 does not tell. Every piece that has functions in its own files had at least one of them run.
 
-Runs on real inputs were watched too, on a copy of the C that notes each function that runs: 4 of \
-the 4 runs that `harness inputs check` made on 2026-12-23 UTC, on 4 of its 4 files, the judge's \
-three samples among them. They ran 3 functions, each of which a scenario ran too. The scenarios and \
-these runs together were seen to run 3. Watching tells what the C runs, and compares \
-nothing: what was compared on real inputs is told under \"The real inputs\" above and \
-under \"The program's start\" below.
+Runs on real inputs were watched too, on a copy of the C that notes each function that runs. Of the \
+4 runs that `harness inputs check` made on 2026-12-23 UTC, 4 were chosen for it, on 4 of its 4 \
+files, the judge's three samples among them. They were seen to run 3 functions, each of which a \
+scenario ran too. The scenarios and these runs together were seen to run 3. Watching tells what the \
+C runs, and compares nothing: what was compared on real inputs is told under \"The real inputs\" \
+above and under \"The program's start\" below.
 
 **The program's start.** It has no test program of its own: only runs of the whole program \
 checked it. When it was last checked, the whole program was run on real inputs too, the judge's \
@@ -710,8 +711,7 @@ them: the tool did not call the model.
         "**The real inputs.** There is a record of the check of the whole program on many real \
          inputs, and it could not be read (`migration/inputs-check.json`). Nothing of it is \
          counted here.\n",
-        "at least one of them run.\n\nThere is a record of what runs on real inputs run of the C, \
-         and it could not be read (`migration/features/real-inputs.json`). Nothing of it is counted \
+        "at least one of them run.\n\nThere is a record of which of the C's functions ran on real inputs, and it could not be read (`migration/features/real-inputs.json`). Nothing of it is counted \
          here; `harness inputs check`, in the project's folder, makes it again.\n",
     ] {
         assert!(text.contains(said), "not in it: {said}\n---\n{text}");

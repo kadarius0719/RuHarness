@@ -69,7 +69,8 @@ pub(crate) fn cmd_check(
     Ok(if report.agrees() { 0 } else { EXIT_ORACLE_RED })
 }
 
-/// Watch what the runs just compared run of the C, write the record of it,
+/// Watch which of the C's functions the runs just compared run, write the
+/// record of it,
 /// and what to say of it at the end. The comparison's report is on disk by
 /// now, and whatever this comes to, it stands.
 fn watch(

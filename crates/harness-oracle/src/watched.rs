@@ -1,4 +1,4 @@
-//! What the runs on real inputs run of the C ([`harness_core::watched`]):
+//! Which of the C's functions run on real inputs ([`harness_core::watched`]):
 //! after `harness inputs check` has compared the two programs and written
 //! its report, [`watch`] builds the copy of the C that the features map
 //! builds and makes some of the same runs on it. The comparison is over by
@@ -59,8 +59,8 @@ pub(crate) fn made_from(
     })
 }
 
-/// Watch what the runs of `report`, the comparison just made of `target`,
-/// run of the C: its forms of the command on the first of its files, at most
+/// Watch which of the C's functions the runs of `report`, the comparison just
+/// made of `target`, run: its forms of the command on the first of its files, at most
 /// [`MAX_REAL_INPUTS`] (the choice the check of the program's start makes),
 /// the judge's samples among them. `None` when the comparison ran nothing:
 /// there is nothing of it to watch. Whatever cannot be done is in the record;

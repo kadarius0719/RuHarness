@@ -1,4 +1,4 @@
-//! What the runs on real inputs run of the C (docs/SCHEMAS.md
+//! Which of the C's functions run on real inputs (docs/SCHEMAS.md
 //! "`<ledger>/features/real-inputs.json`"): once `harness inputs check` has
 //! compared the two programs and written its report, some of the same runs
 //! are made again on the copy of the C that the features map builds, which

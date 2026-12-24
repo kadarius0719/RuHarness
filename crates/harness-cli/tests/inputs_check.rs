@@ -73,7 +73,8 @@ fn every_run_is_identical_and_the_report_is_written() {
     // The features' ways with an input, the whole-program one first, each
     // argument list once: -c, --zlib -c, --deflate -c, -v -c, --i1 -c.
     let lines: Vec<&str> = run.stdout.lines().collect();
-    // The comparison's line, then what its runs were seen to run of the C.
+    // The comparison's line, then which of the C's functions its runs were
+    // seen to run.
     let [.., last, watched] = lines[..] else {
         panic!("{}", run.stdout)
     };
@@ -87,7 +88,7 @@ fn every_run_is_identical_and_the_report_is_written() {
         run.stdout
     );
     assert!(
-        watched.starts_with("inputs check: watched 20 of the 20 runs: they ran ")
+        watched.starts_with("inputs check: watched 20 of the 20 runs: they were seen to run ")
             && watched.contains(" functions of the C, "),
         "{watched}"
     );
