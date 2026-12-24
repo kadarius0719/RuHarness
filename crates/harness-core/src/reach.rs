@@ -15,6 +15,7 @@ use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report,
 use crate::perf::results::{FailedRun, Row};
 use crate::runtime_view::shell_quote;
 use crate::rust_varied::Weight;
+use crate::verdict::CutOff;
 use crate::watched::Of;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1831,9 +1832,21 @@ fn varied(varied: &Varied) -> Option<String> {
                         " (seen once, and a busy computer does that too: it says nothing certain)"
                             .to_string()
                     }
-                    Weight::CutOffWithLessTime { then, today } => format!(
+                    Weight::CutOffWithLessTime {
+                        how: Some(CutOff::ByTheClock),
+                        then,
+                        today,
+                    } => format!(
                         " (only cut off, under a shorter limit than today's: a run was given \
                          {then} s then, and is given {today} s today; it says nothing certain)"
+                    ),
+                    Weight::CutOffWithLessTime { how, then, today } => format!(
+                        " ({}, which a busy computer does too; a run was given {then} s then, and \
+                         is given {today} s today, and with more time the tool does not count it)",
+                        match how {
+                            Some(CutOff::NotStarted) => "a run could not be started",
+                            _ => "a run could not be brought to its end",
+                        }
                     ),
                 }
             ));
@@ -3535,8 +3548,19 @@ mod tests {
              What else an earlier check may have seen is not known: \
              `migration/units/u/rust-not-ended/1.json` could not be read.\n\n",
         );
-        let less_time = Weight::CutOffWithLessTime { then: 5, today: 60 };
-        r.varied.seen = vec![seen("timed out", less_time)];
+        let less_time = |how| Weight::CutOffWithLessTime {
+            how,
+            then: 5,
+            today: 60,
+        };
+        r.varied.seen = vec![seen("busy", less_time(Some(CutOff::NotStarted)))];
+        says(
+            &r,
+            "- `pieces/caller_rs`, on 2026-12-20 UTC: `busy` (a run could not be started, which a \
+             busy computer does too; a run was given 5 s then, and is given 60 s today, and with \
+             more time the tool does not count it)\n\n",
+        );
+        r.varied.seen = vec![seen("timed out", less_time(Some(CutOff::ByTheClock)))];
         says(
             &r,
             "- `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (only cut off, under a shorter limit \
@@ -3629,7 +3653,11 @@ mod tests {
             (speed(pieces(vec![row("big", Came::Figure, None)])), None),
             (varied(Weight::CutOffOnce), None),
             (
-                varied(Weight::CutOffWithLessTime { then: 5, today: 60 }),
+                varied(Weight::CutOffWithLessTime {
+                    how: Some(CutOff::ByTheClock),
+                    then: 5,
+                    today: 60,
+                }),
                 None,
             ),
             (

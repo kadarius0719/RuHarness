@@ -22,8 +22,8 @@
 use crate::error::Error;
 use crate::ledger::Ledger;
 use crate::verdict::{
-    says_only_cut_off, says_rust_only_cut_off, says_rust_varies, says_rust_varies_for_certain,
-    Check, Verdict, VerdictInputs,
+    rust_cut_off_how, says_only_cut_off, says_rust_only_cut_off, says_rust_varies,
+    says_rust_varies_for_certain, Check, CutOff, Verdict, VerdictInputs,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -140,6 +140,7 @@ impl Finding {
         match self.limit_secs {
             _ if self.holds(limit_secs) => Weight::Counts,
             Some(then) if self.seen_twice => Weight::CutOffWithLessTime {
+                how: rust_cut_off_how(&self.detail),
                 then,
                 today: limit_secs,
             },
@@ -209,9 +210,11 @@ pub enum Weight {
     Counts,
     /// Runs were only cut off, and that was seen once.
     CutOffOnce,
-    /// Runs were only cut off, and were given less time then: with today's
-    /// the same Rust may end well.
+    /// Runs did not end in time or could not be started, no more, and a run
+    /// was given less time then: with today's the same Rust may end well.
     CutOffWithLessTime {
+        /// Which of the two the check quotes, where its words tell.
+        how: Option<CutOff>,
         /// The seconds a run was given then.
         then: u64,
         /// Those it is given today.
@@ -740,11 +743,48 @@ mod tests {
              candidate run failed: timed out after 5s; none of its output had arrived by then"
         );
         let wrong = format!("{RUST_VARIES_LEAD_IN}1 of 20 runs did not match the C");
-        let less_time = Weight::CutOffWithLessTime { then: 5, today: 6 };
+        // One that could not be started is on the list by the same rule, and
+        // is let go by it too: what it was is told apart.
+        let busy = |end: &str| {
+            format!(
+                "{RUST_VARIES_LEAD_IN}1 of 2 runs did not match the C.{ONE_RUN_THAT_DID_NOT_MATCH}\
+                 candidate run failed: {end}"
+            )
+        };
+        let not_started = busy("spawning `drv`: Resource temporarily unavailable");
+        let not_waited_for = busy("waiting for `drv`: no child");
+        let both = |seen: &str| format!("{}{seen}", crate::verdict::RUST_CUT_OFF_LEAD_IN);
+        let less = |how| Weight::CutOffWithLessTime {
+            how: Some(how),
+            then: 5,
+            today: 6,
+        };
+        let less_time = less(CutOff::ByTheClock);
         for (finding, today, weight) in [
             (finding(&cut, true, Some(5)), 5, Weight::Counts),
             (finding(&cut, true, Some(5)), 4, Weight::Counts),
             (finding(&cut, true, Some(5)), 6, less_time),
+            (
+                finding(&both("timed out after 5s"), true, Some(5)),
+                6,
+                less_time,
+            ),
+            (
+                finding(&not_started, true, Some(5)),
+                6,
+                less(CutOff::NotStarted),
+            ),
+            (
+                finding(&both("spawning `two`: busy"), true, Some(5)),
+                6,
+                less(CutOff::NotStarted),
+            ),
+            (
+                finding(&not_waited_for, true, Some(5)),
+                6,
+                less(CutOff::NotWaitedFor),
+            ),
+            (finding(&not_started, true, Some(5)), 5, Weight::Counts),
             (finding(&cut, true, None), 6, Weight::Counts),
             (finding(&cut, false, Some(5)), 6, Weight::CutOffOnce),
             (finding(&wrong, false, None), 600, Weight::Counts),

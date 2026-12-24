@@ -122,7 +122,7 @@ pub fn says_only_cut_off(detail: &str) -> bool {
     }
     if let Some(of_the_rust) = detail.strip_prefix(RUST_VARIES_LEAD_IN) {
         return (of_the_rust.split_once(ONE_RUN_THAT_DID_NOT_MATCH))
-            .is_some_and(|(_, run)| run_was_cut_off(run));
+            .is_some_and(|(_, run)| how_run_was_cut_off(run).is_some());
     }
     /// How [`says_test_varies`]'s words go on when two runs did not end
     /// alike, and how they say that one ended well.
@@ -159,19 +159,52 @@ pub const RUST_CUT_OFF_LEAD_IN: &str = "candidate run failed: it was cut off bot
 pub const C_CUT_OFF_LEAD_IN: &str = "C-side run failed: it was cut off, which a busy machine \
      does too and which says nothing of the Rust. ";
 
-/// Whether `run`, the words of one run held to one of the C, begin by saying
-/// that either was cut off: against a run of the C that did not end, no other
-/// says anything.
-fn run_was_cut_off(run: &str) -> bool {
+/// How a run came to say nothing of the program ([`says_only_cut_off`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutOff {
+    /// It did not end in the time it was given.
+    ByTheClock,
+    /// It could not be started.
+    NotStarted,
+    /// It was started, and its end could not be waited for.
+    NotWaitedFor,
+}
+
+/// How the run that `detail` quotes was cut off, where runs of the Rust were
+/// only that ([`says_rust_only_cut_off`], [`RUST_CUT_OFF_LEAD_IN`]); `None`
+/// of any other detail, and where its words do not tell.
+pub fn rust_cut_off_how(detail: &str) -> Option<CutOff> {
+    if let Some(seen) = detail.strip_prefix(RUST_CUT_OFF_LEAD_IN) {
+        return end_of_cut_off(seen);
+    }
+    let (_, run) =
+        (detail.strip_prefix(RUST_VARIES_LEAD_IN)?).split_once(ONE_RUN_THAT_DID_NOT_MATCH)?;
+    how_run_was_cut_off(run)
+}
+
+/// How a run was cut off whose end is told as `end`.
+fn end_of_cut_off(end: &str) -> Option<CutOff> {
+    [
+        ("timed out after ", CutOff::ByTheClock),
+        (SPAWNING, CutOff::NotStarted),
+        (WAITING_FOR, CutOff::NotWaitedFor),
+    ]
+    .into_iter()
+    .find_map(|(words, how)| end.starts_with(words).then_some(how))
+}
+
+/// How `run`, the words of one run held to one of the C, begin by saying that
+/// either was cut off: against a run of the C that did not end, no other says
+/// anything.
+fn how_run_was_cut_off(run: &str) -> Option<CutOff> {
     const PLAIN: [&str; 2] = ["C-side run failed: ", "candidate run failed: "];
     const CHECKED: &str = "with the memory checker on, the test program linked with the Rust ";
     if let Some(end) = run.strip_prefix(CHECKED) {
-        return end.starts_with("could not be started, ");
+        return (end.starts_with("could not be started, ")).then_some(CutOff::NotStarted);
     }
-    let end = (PLAIN.iter().find_map(|side| run.strip_prefix(side)))
-        .or_else(|| run.strip_prefix("the run with the memory checker on "));
-    let began = ["timed out after ", SPAWNING, WAITING_FOR];
-    end.is_some_and(|end| began.iter().any(|words| end.starts_with(words)))
+    (PLAIN.iter().find_map(|side| run.strip_prefix(side)))
+        .or_else(|| run.strip_prefix("the run with the memory checker on "))
+        .and_then(end_of_cut_off)
 }
 
 /// Whether a check's `detail` says that the Rust's result varies
