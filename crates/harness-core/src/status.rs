@@ -3154,6 +3154,15 @@ mod tests {
             "the Rust program: written to /p on 2026-12-14 UTC; changed since: u1, u2, u3, u4 \
              and 4 more"
         );
+        // Shorter names fit, and more than five are never named.
+        let eight = ExportState::Changed {
+            units: "abcdefgh".chars().map(String::from).collect(),
+        };
+        assert_eq!(
+            export_line(&short, &eight),
+            "the Rust program: written to /p on 2026-12-14 UTC; changed since: a, b, c, d, e and \
+             3 more"
+        );
         // Fewer names as the path grows, within 100 columns with `status: `.
         let middle = ExportRecord {
             to: "/home/p/x".into(),
@@ -3166,6 +3175,7 @@ mod tests {
         );
         for line in [
             export_line(&short, &many),
+            export_line(&short, &eight),
             export_line(&middle, &many),
             export_line(&record, &ExportState::Written),
             export_line(&short, &ExportState::Gone),
