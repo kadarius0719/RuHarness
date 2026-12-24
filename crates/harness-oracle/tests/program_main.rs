@@ -687,6 +687,83 @@ fn a_difference_from_main_names_main_and_one_from_a_piece_names_the_piece() {
     assert_eq!(named.goes_away_with, ["u-callee"]);
 }
 
+/// The fault is in `u-callee`. With every library built it is named. When its
+/// own library does not build, the program with the start back in C would hold
+/// its C too and agree with the C program: the start would be blamed for it.
+/// So no piece is named, and why is said.
+#[test]
+fn no_piece_is_named_when_a_piece_has_no_library_of_its_own() {
+    use harness_core::inputs_check as ic;
+    let tmp = TempDir::new("main-inputs-unnamed");
+    let root = tmp.path();
+    let target = everything_in_rust(root, "verified", &two::main_ffi_rs());
+    two::write_piece_crate(
+        root,
+        "u-callee",
+        "callee_rs",
+        &two::CALLEE_RS.replace("wrapping_add(7)", "wrapping_add(8)"),
+    );
+    let on_disk = |report: &ic::Report| -> serde_json::Value {
+        serde_json::from_slice(&report.to_bytes().expect("bytes")).expect("JSON")
+    };
+    let trying = "putting each piece's C back in turn, to name the piece behind the first \
+                  difference…";
+
+    // Every library builds.
+    let (report, lines) = said(&target);
+    assert_eq!(report.counts.different, 4);
+    assert!(lines.iter().any(|l| l == trying), "{lines:#?}");
+    assert_eq!(
+        report.named.as_ref().expect("named").goes_away_with,
+        ["u-callee"]
+    );
+    assert!(on_disk(&report).get("no_library").is_none());
+    let line = ic::summary_line(&report);
+    assert!(
+        line.ends_with(" It goes away when u-callee is C again."),
+        "{line}"
+    );
+
+    // The callee's does not.
+    two::break_own_library(root, "u-callee", "callee_rs");
+    let (report, lines) = said(&target);
+    assert_eq!(report.counts.different, 4);
+    assert!(!lines.iter().any(|l| l == trying), "{lines:#?}");
+    assert!(!lines.iter().any(|l| l.contains("as C…")), "{lines:#?}");
+    let written = on_disk(&report);
+    assert_eq!(written["named"], serde_json::Value::Null);
+    assert_eq!(written["no_library"], serde_json::json!(["u-callee"]));
+    let line = ic::summary_line(&report);
+    assert!(
+        line.ends_with(
+            " Which piece is behind the first difference could not be found: u-callee's Rust did \
+             not build as a library of its own, so the trial programs that look for it would hold \
+             u-callee's C. Verify u-callee, or run the check again."
+        ),
+        "{line}"
+    );
+    assert!(!line.contains("u-main"), "{line}");
+    assert!(!line.contains("goes away"), "{line}");
+
+    // The start still C: the callee's C is in the program, and nothing differs.
+    two::set_plan_with_main(root, "verified", "verified", "pending");
+    let (report, _) = said(&target);
+    assert!(report.agrees(), "{report:#?}");
+    // A fault of the caller's is named there as it always was.
+    two::write_piece_crate(
+        root,
+        "u-caller",
+        "caller_rs",
+        &two::CALLER_RS.replace("let mut s: u32 = 0", "let mut s: u32 = 1"),
+    );
+    let (report, _) = said(&target);
+    assert_eq!(
+        report.named.as_ref().expect("named").goes_away_with,
+        ["u-caller"]
+    );
+    assert!(on_disk(&report).get("no_library").is_none());
+}
+
 #[test]
 fn the_status_words_for_the_piece_holding_main() {
     let tmp = TempDir::new("main-status");

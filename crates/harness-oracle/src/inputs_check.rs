@@ -11,7 +11,8 @@
 //! Once the piece holding `main` is accepted, the program as it stands is
 //! the one cargo builds from its crate ([`crate::program`]), and the report
 //! lists that piece too; the piece behind a difference is then looked for
-//! on the program with the C `main` first.
+//! on the program with the C `main` first, and not at all when a piece did
+//! not build as a library of its own ([`Report::no_library`]).
 //!
 //! Which inputs, which ways, the report and its words are harness-core's
 //! ([`harness_core::inputs_check`]); this module builds and runs. It
@@ -456,6 +457,7 @@ fn check_inner(
         },
         differences: Vec::new(),
         named: None,
+        no_library: Vec::new(),
         plan_pieces: ic::plan_pieces(target),
     };
     match mixed {
@@ -498,8 +500,18 @@ fn check_inner(
         return Err(Error::Invariant(crate::C_PROGRAM_CHANGED.to_string()));
     }
 
-    // 5. The piece behind the first difference.
-    if let Some((&first, _)) = kept.first_key_value() {
+    // 5. The piece behind the first difference. In the program cargo built
+    // every piece is Rust, and the programs tried here hold the C of a piece
+    // that has no library: a difference of that piece's would go away with
+    // the C of any other, the start's first. No piece is named then.
+    let no_library: Vec<String> = inputs
+        .iter()
+        .filter(|i| main.is_some() && i.dependency.kind == DependencyKind::C)
+        .map(|i| i.dependency.unit.clone())
+        .collect();
+    if !kept.is_empty() && !no_library.is_empty() {
+        report.no_library = no_library;
+    } else if let Some((&first, _)) = kept.first_key_value() {
         let shape = &report.shapes[first / gathered.inputs.len()];
         let input = &gathered.inputs[first % gathered.inputs.len()];
         progress.message(

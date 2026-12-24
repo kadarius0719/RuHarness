@@ -608,8 +608,16 @@ pub struct Report {
     pub counts: Counts,
     /// The first [`KEPT_DIFFERENCES`] differences, in (way, input) order.
     pub differences: Vec<Difference>,
-    /// The pieces behind the first difference; `None` when nothing differed.
+    /// The pieces behind the first difference; `None` when nothing differed,
+    /// or when it was not looked for ([`Report::no_library`]).
     pub named: Option<Named>,
+    /// Why no piece is named for a difference in the program cargo built:
+    /// the pieces whose Rust did not build as a library of its own, in the
+    /// plan's order. Each program tried to find the piece holds such a
+    /// piece's C, so it could not tell that piece from another. Empty, and
+    /// absent on disk, whenever the piece was looked for or nothing differed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_library: Vec<String>,
     /// How many pieces the plan holds when it ran ([`plan_pieces`]); absent
     /// in a report written before it was recorded (2026-12-19).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -855,6 +863,42 @@ pub fn named_words(named: &Named) -> String {
     words
 }
 
+/// Most pieces [`unnamed_words`] names; the report lists every one.
+const MAX_NO_LIBRARY_NAMED: usize = 5;
+
+/// Why no piece is named for the first difference, and what to do, in words;
+/// `None` when that is not why ([`Report::no_library`]).
+pub fn unnamed_words(report: &Report) -> Option<String> {
+    let (why, whose, them) = match report.no_library.as_slice() {
+        [] => return None,
+        [one] => (
+            format!("{one}'s Rust did not build as a library of its own"),
+            format!("{one}'s"),
+            one.clone(),
+        ),
+        several => {
+            let shown = several.len().min(MAX_NO_LIBRARY_NAMED);
+            let pieces = match several.len() - shown {
+                0 => format!(
+                    "{} and {}",
+                    several[..shown - 1].join(", "),
+                    several[shown - 1]
+                ),
+                more => format!("{} and {more} more", several[..shown].join(", ")),
+            };
+            (
+                format!("the Rust of {pieces} did not build as libraries of their own"),
+                "their".to_string(),
+                "them".to_string(),
+            )
+        }
+    };
+    Some(format!(
+        "Which piece is behind the first difference could not be found: {why}, so the trial \
+         programs that look for it would hold {whose} C. Verify {them}, or run the check again."
+    ))
+}
+
 /// The remark said right after the agree line when the C program gave
 /// the same result on every input of a way ([`Shape::one_result`]): the
 /// program does not seem to read its input, so the runs show fewer
@@ -976,6 +1020,9 @@ pub fn summary_line(report: &Report) -> String {
     if let Some(named) = &report.named {
         line.push(' ');
         line.push_str(&named_words(named));
+    } else if let Some(why) = unnamed_words(report) {
+        line.push(' ');
+        line.push_str(&why);
     }
     line
 }
@@ -1054,6 +1101,7 @@ mod tests {
             },
             differences: Vec::new(),
             named: None,
+            no_library: Vec::new(),
             plan_pieces: None,
         }
     }
@@ -1374,6 +1422,7 @@ mod tests {
             counts: Counts::default(),
             differences: Vec::new(),
             named: None,
+            no_library: Vec::new(),
             plan_pieces: None,
         }
     }
@@ -1584,6 +1633,31 @@ mod tests {
         r.plan_pieces = None;
         let text = String::from_utf8(r.to_bytes().unwrap()).unwrap();
         assert!(!text.contains("plan_pieces"), "{text}");
+    }
+
+    #[test]
+    fn why_no_piece_is_named_names_the_pieces_without_a_library() {
+        let mut r = report(&[("u-a", "1")]);
+        assert_eq!(unnamed_words(&r), None);
+        assert!(!String::from_utf8(r.to_bytes().unwrap())
+            .unwrap()
+            .contains("no_library"));
+        let ids = |n: usize| (1..=n).map(|i| format!("u-{i}")).collect::<Vec<_>>();
+        r.no_library = ids(2);
+        assert_eq!(
+            unnamed_words(&r).unwrap(),
+            "Which piece is behind the first difference could not be found: the Rust of u-1 and \
+             u-2 did not build as libraries of their own, so the trial programs that look for it \
+             would hold their C. Verify them, or run the check again."
+        );
+        r.no_library = ids(5);
+        assert!(unnamed_words(&r)
+            .unwrap()
+            .contains("the Rust of u-1, u-2, u-3, u-4 and u-5 did"));
+        r.no_library = ids(7);
+        assert!(unnamed_words(&r)
+            .unwrap()
+            .contains("the Rust of u-1, u-2, u-3, u-4, u-5 and 2 more did"));
     }
 
     #[test]

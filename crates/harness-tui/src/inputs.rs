@@ -631,6 +631,8 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                         },
                         Tone::Plain,
                     ));
+                } else if let Some(why) = ic::unnamed_words(r) {
+                    out.push(line(why, Tone::Plain));
                 }
             }
         }

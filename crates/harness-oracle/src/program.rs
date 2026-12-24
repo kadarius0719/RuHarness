@@ -694,6 +694,7 @@ fn real_inputs(ctx: &RealInputs<'_>) -> Result<Check, Error> {
         counts,
         differences: kept.into_values().collect(),
         named: None,
+        no_library: Vec::new(),
         plan_pieces: None,
     };
     Ok(Check {
@@ -780,6 +781,7 @@ mod tests {
             },
             differences,
             named: None,
+            no_library: Vec::new(),
             plan_pieces: None,
         }
     }

@@ -86,6 +86,7 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
         },
         differences: Vec::new(),
         named: None,
+        no_library: Vec::new(),
         plan_pieces: None,
     };
     f(&mut r);
@@ -338,6 +339,35 @@ fn the_card_in_each_state() {
         next.action,
         Some(Action::OpenUnit(super::make_faster::U.into()))
     );
+    // Differ, and no piece could be named: why, and what to do; no piece is
+    // offered, on the Next line or in the menu.
+    let mut app = with_report(&zopfli("in-card-unnamed"), |r| {
+        differ(r);
+        r.named = None;
+        r.no_library = vec![super::make_faster::U.into()];
+    });
+    let lines = card(&mut app);
+    let all = joined(&lines);
+    assert!(all.contains("3 of 831 runs differ."), "{all}");
+    assert!(
+        all.contains(
+            "Which piece is behind the first difference could not be found: u001-katajainen's \
+             Rust did not build as a library of its own, so the trial programs that look for it \
+             would hold u001-katajainen's C. Verify u001-katajainen, or run the check again."
+        ),
+        "{all}"
+    );
+    assert!(!all.contains("goes away"), "{all}");
+    assert!(!all.contains("Open u"), "{all}");
+    assert_eq!(app.advice(&Selection::Inputs).unwrap().action, None);
+    app.select(Selection::Inputs);
+    let items = app.menu_items();
+    assert!(!items
+        .iter()
+        .any(|i| matches!(i.action, Action::OpenUnit(_))));
+    assert!(items
+        .iter()
+        .any(|i| i.action == Action::Act(crate::app::Act::CheckInputs) && i.greyed.is_none()));
     // It does not link: the linker's words, bounded.
     let mut app = with_report(&zopfli("in-card-nolink"), |r| {
         r.counts = Counts::default();
