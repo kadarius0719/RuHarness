@@ -1049,7 +1049,7 @@ fn the_readme_tells_what_a_check_saw_vary_of_the_rust_in_use() {
     let readme = std::fs::read_to_string(to.join("README.md")).expect("the README");
     assert!(
         readme.contains(
-            "saw this:\n\n- `two`, on 2026-12-20: `2 of 5 runs did not match the \
+            "saw this:\n\n- `two`, on 2026-12-20 UTC: `2 of 5 runs did not match the \
              C`\n\n"
         ),
         "{readme}"
@@ -1068,7 +1068,7 @@ fn the_readme_tells_what_a_check_saw_vary_of_the_rust_in_use() {
     let readme = std::fs::read_to_string(to.join("README.md")).expect("the README");
     assert!(
         readme.contains(
-            "saw this:\n\n- `two`, on 2026-12-20: `2 of 5 runs did not match the C`\n\n\
+            "saw this:\n\n- `two`, on 2026-12-20 UTC: `2 of 5 runs did not match the C`\n\n\
              What else an earlier check may have seen is not known: \
              `migration/units/u-main/rust-not-ended/0123.json` could not be read.\n\n"
         ),

@@ -6453,9 +6453,9 @@ reads any failure as no record):
 - `Written` — otherwise; none without a record.
 
 **`harness state status`** adds one line after the program line, only when there is a record:
-`status: the Rust program: written to <to> on <date>`, `…; changed since: a, b and N more` (as
+`status: the Rust program: written to <to> on <date> UTC`, `…; changed since: a, b and N more` (as
 many names as keep the line within 100 columns, at most five, always one), or `status: the Rust
-program: was written to <to> on <date>; that folder is no longer there`.
+program: was written to <to> on <date> UTC; that folder is no longer there`.
 
 **The proposals for a first export** (pure, for the cockpit to show and the person to confirm):
 `proposed_folder(root)` — `<the project folder's parent>/<its name>-rust`; `proposed_name(

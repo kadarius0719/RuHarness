@@ -1384,7 +1384,7 @@ fn varied(varied: &Varied) -> Option<String> {
         );
         for (piece, seen) in &varied.seen {
             text.push_str(&format!(
-                "\n- {}, on {}: {}{}",
+                "\n- {}, on {} UTC: {}{}",
                 code(piece),
                 crate::text::safe_line(&seen.on),
                 code(&seen.said),
@@ -2723,8 +2723,8 @@ mod tests {
             "\n\n**Results that changed from run to run.** This Rust passed the check that counts \
              for it today. Another check of the same Rust, with the C, the test program, the \
              compilers and the other pieces of that day, saw this:\n\n\
-             - `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n\
-             - `pieces/caller_rs`, on 2026-12-20: `timed out` (seen once, and a busy computer does \
+             - `pieces/caller_rs`, on 2026-12-20 UTC: `2 of 5 runs`\n\
+             - `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (seen once, and a busy computer does \
              that too: it says nothing certain)\n\n",
         );
         // Beside a file that cannot be read, what was read is told all the
@@ -2732,8 +2732,8 @@ mod tests {
         r.varied.unreadable = vec!["migration/units/u/rust-not-ended/1.json".into()];
         says(
             &r,
-            "- `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n\
-             - `pieces/caller_rs`, on 2026-12-20: `timed out` (seen once, and a busy computer does \
+            "- `pieces/caller_rs`, on 2026-12-20 UTC: `2 of 5 runs`\n\
+             - `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (seen once, and a busy computer does \
              that too: it says nothing certain)\n\n\
              What else an earlier check may have seen is not known: \
              `migration/units/u/rust-not-ended/1.json` could not be read.\n\n",
@@ -2742,7 +2742,7 @@ mod tests {
         r.varied.seen = vec![seen("timed out", less_time)];
         says(
             &r,
-            "- `pieces/caller_rs`, on 2026-12-20: `timed out` (only cut off, under a shorter limit \
+            "- `pieces/caller_rs`, on 2026-12-20 UTC: `timed out` (only cut off, under a shorter limit \
              than today's: a run was given 5 s then, and is given 60 s today; it says nothing \
              certain)\n\n",
         );
@@ -2899,7 +2899,7 @@ mod tests {
                 Some((
                     "; another check saw the Rust of 1 piece do otherwise on some of its runs. The \
                      README",
-                    "- `pieces/caller_rs`, on 2026-12-20: `2 of 5 runs`\n",
+                    "- `pieces/caller_rs`, on 2026-12-20 UTC: `2 of 5 runs`\n",
                 )),
             ),
         ];

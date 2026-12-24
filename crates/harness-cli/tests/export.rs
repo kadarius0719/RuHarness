@@ -226,7 +226,7 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     assert_eq!(
         export_lines(root_s),
         [format!(
-            "status: the Rust program: written to {} on {date}",
+            "status: the Rust program: written to {} on {date} UTC",
             canonical(&first)
         )]
     );
@@ -336,14 +336,14 @@ fn the_command_line_remembers_the_folder_and_the_name() {
     assert_eq!(
         export_lines(root_s),
         [format!(
-            "status: the Rust program: written to {shown} on {date}; changed since: u-callee"
+            "status: the Rust program: written to {shown} on {date} UTC; changed since: u-callee"
         )]
     );
     std::fs::remove_dir_all(&third).unwrap();
     assert_eq!(
         export_lines(root_s),
         [format!(
-            "status: the Rust program: was written to {shown} on {date}; that folder is no \
+            "status: the Rust program: was written to {shown} on {date} UTC; that folder is no \
              longer there"
         )]
     );

@@ -1682,10 +1682,10 @@ const EXPORT_LINE_COLUMNS: usize = 92;
 
 /// The line under the program line when the program was exported
 /// ([`crate::export::ExportRecord`]), in plain words: "the Rust program:
-/// written to <to> on <date>", then "; changed since: a, b and N more"
+/// written to <to> on <date> UTC", then "; changed since: a, b and N more"
 /// when a crate changed — as many names as keep the line within 100
 /// columns, at most [`crate::export::MAX_CHANGED_NAMED`], always one — or
-/// "the Rust program: was written to <to> on <date>; that folder is no
+/// "the Rust program: was written to <to> on <date> UTC; that folder is no
 /// longer there". No line without a record.
 pub fn export_line(
     record: &crate::export::ExportRecord,
@@ -1693,7 +1693,8 @@ pub fn export_line(
 ) -> String {
     use crate::export::{ExportState, MAX_CHANGED_NAMED};
     let to = crate::text::safe_line(&record.to);
-    let date = crate::text::safe_line(record.date());
+    // The record's day is UTC's, which is not always this computer's.
+    let date = format!("{} UTC", crate::text::safe_line(record.date()));
     match state {
         ExportState::Written => format!("the Rust program: written to {to} on {date}"),
         ExportState::Changed { units } => {
@@ -3120,7 +3121,7 @@ mod tests {
         };
         assert_eq!(
             export_line(&record, &ExportState::Written),
-            "the Rust program: written to /home/p/cmark-rust on 2026-12-14"
+            "the Rust program: written to /home/p/cmark-rust on 2026-12-14 UTC"
         );
         let two = ExportState::Changed {
             units: vec!["u-buffer".into(), "u-main".into()],
@@ -3128,30 +3129,30 @@ mod tests {
         // A long path: one name, always, even past the width.
         assert_eq!(
             export_line(&record, &two),
-            "the Rust program: written to /home/p/cmark-rust on 2026-12-14; changed since: \
+            "the Rust program: written to /home/p/cmark-rust on 2026-12-14 UTC; changed since: \
              u-buffer and 1 more"
         );
         assert_eq!(
             export_line(&record, &ExportState::Gone),
-            "the Rust program: was written to /home/p/cmark-rust on 2026-12-14; that folder is \
+            "the Rust program: was written to /home/p/cmark-rust on 2026-12-14 UTC; that folder is \
              no longer there"
         );
-        // A short path: both names; of eight, five at most.
+        // A short path: both names; of eight, as many as fit.
         let short = ExportRecord {
             to: "/p".into(),
             ..record.clone()
         };
         assert_eq!(
             export_line(&short, &two),
-            "the Rust program: written to /p on 2026-12-14; changed since: u-buffer, u-main"
+            "the Rust program: written to /p on 2026-12-14 UTC; changed since: u-buffer, u-main"
         );
         let many = ExportState::Changed {
             units: (1..=8).map(|i| format!("u{i}")).collect(),
         };
         assert_eq!(
             export_line(&short, &many),
-            "the Rust program: written to /p on 2026-12-14; changed since: u1, u2, u3, u4, u5 \
-             and 3 more"
+            "the Rust program: written to /p on 2026-12-14 UTC; changed since: u1, u2, u3, u4 \
+             and 4 more"
         );
         // Fewer names as the path grows, within 100 columns with `status: `.
         let middle = ExportRecord {
@@ -3160,8 +3161,8 @@ mod tests {
         };
         assert_eq!(
             export_line(&middle, &many),
-            "the Rust program: written to /home/p/x on 2026-12-14; changed since: u1, u2, u3 \
-             and 5 more"
+            "the Rust program: written to /home/p/x on 2026-12-14 UTC; changed since: u1, u2 \
+             and 6 more"
         );
         for line in [
             export_line(&short, &many),
@@ -3334,14 +3335,16 @@ mod tests {
         let shown = to.display();
         assert_eq!(
             export_line_now(&ctx).as_deref(),
-            Some(format!("the Rust program: written to {shown} on 2026-12-14").as_str())
+            Some(format!("the Rust program: written to {shown} on 2026-12-14 UTC").as_str())
         );
         std::fs::write(krate.join("src/lib.rs"), "pub fn a() { }\n").expect("w");
         assert_eq!(
             export_line_now(&ctx).as_deref(),
             Some(
-                format!("the Rust program: written to {shown} on 2026-12-14; changed since: u-a")
-                    .as_str()
+                format!(
+                    "the Rust program: written to {shown} on 2026-12-14 UTC; changed since: u-a"
+                )
+                .as_str()
             )
         );
         std::fs::remove_dir_all(&to).expect("rm");
@@ -3349,7 +3352,7 @@ mod tests {
             export_line_now(&ctx).as_deref(),
             Some(
                 format!(
-                    "the Rust program: was written to {shown} on 2026-12-14; that folder is no \
+                    "the Rust program: was written to {shown} on 2026-12-14 UTC; that folder is no \
                      longer there"
                 )
                 .as_str()
