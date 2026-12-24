@@ -1,7 +1,7 @@
 # What has been run, and what never was
 
 The honest count, kept current. Every number here comes from the tool's own records of a run or
-from a dated entry in [DECISIONS.md](../DECISIONS.md). Last updated 2026-12-23.
+from a dated entry in [DECISIONS.md](../DECISIONS.md). Last updated 2026-12-24.
 
 **In one line.** RuHarness has moved three C programs to Rust whole: two small ones (cmark, cJSON)
 and, since the evening of 2026-12-22, a large one (zstd's command-line program, about 45,000
@@ -28,9 +28,10 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
 - *zstd:* see the section below. In short: most of the program's options were never compared with
   the C, and the session chose those that were; its own tests and its speed were never run; no
   test sends it a signal; the Rust holds much `unsafe` outside the pieces' logic, and no person
-  has reviewed it; and at least ten pieces rest on their own test programs alone. An independent
-  critic was asked whether the result is real: it is, and it had been told too strongly in places
-  ([the report](reviews/2026-12-23-critic-is-the-result-real.md)). This page has its numbers.
+  has reviewed it; and ten pieces rest, as far as the records tell, on their own test programs
+  alone. An independent critic was asked whether the result is real: it is, and it had been told
+  too strongly in places ([the report](reviews/2026-12-23-critic-is-the-result-real.md)). This
+  page has its numbers.
 - *cmark:* the last piece (the program's start) is moved only on the working copy. A crate that
   other Rust code can use as a library is not made.
 - *cJSON:* the small program around the library takes no input, so its "real inputs" are one run
@@ -80,22 +81,22 @@ may be set for the builds with the memory checker (told below).
 
 **The finished program.** `harness export` first wrote it at 23:30 on 2026-12-22 to a folder of
 its own: 182 Rust files, 70,651 lines with the helper modules the tool writes itself, and no C
-file. It builds with cargo alone. It was last written out at 17:03 on 2026-12-23, after the wider
-comparison below, with its three samples identical. (The tool dates that export 2026-12-24: its
-dates are UTC, and the status line does not say so.)
+file. It builds with cargo alone. It was last written out at 12:32 on 2026-12-24, after the
+comparison below had been run again by the build of gate `q51`, with its three samples identical.
 
 **What its README says by itself, since 2026-12-23.** A person who gets the program no longer has
 to be told by hand how far the checks reach. The README has a section on it, made from the tool's
 own records: every run of the whole program as a person would type it (35: three samples and 32
 scenarios); the runs on real files, form by form, with how many ended in the same error on both
-sides; how much of the C the scenarios run; that the program's start has no test program; how many
-planted bugs the test programs caught; where `unsafe` stands; that speed was not measured; which
-variables the runs set; and which model wrote the Rust, by the name given with its answers
-(`claude-opus-5-6` for 24 pieces, `claude-opus-5-5` for 22), and that the tool did not call it. It
-names 13 pieces with something worth knowing. It no longer says that the Rust "behaves like the C
-wherever it was compared". It says that it is meant as a faithful translation, that it is not yet
-idiomatic Rust, and that no person has reviewed it. Whether a fresh copy builds by a person's own
-command was not tried after this export; the export's own build passed.
+sides; how much of the C the scenarios run, and since 2026-12-24 some of the runs on real files
+too; that the program's start has no test program; how many planted bugs the test programs caught;
+where `unsafe` stands; that speed was not measured; which variables the runs set; and which model
+wrote the Rust, by the name given with its answers (`claude-opus-5-6` for 24 pieces,
+`claude-opus-5-5` for 22), and that the tool did not call it. It names 13 pieces with something
+worth knowing. It no longer says that the Rust "behaves like the C wherever it was compared". It
+says that it is meant as a faithful translation, that it is not yet idiomatic Rust, and that no
+person has reviewed it. Whether a fresh copy builds by a person's own command was not tried after
+this export; the export's own build passed.
 
 **How much of it is `unsafe`.** The keyword is used 2,130 times in the Rust's code (the critic's
 2,325 counts every mention, among them the lines that forbid it and comments). Each piece has two
@@ -211,9 +212,15 @@ accepted, first on copies and then on the real run.
   file: 4,100 runs. In those five, 3,395 runs ended with the same error on both sides (`-d -c`
   680, `-t` 680, `-l` 677, `-l -v` 677, `-d` 681, of 820 each). The other 705 did the work: 419
   really decompressed or tested a file and 286 listed one. In the first check it was 86.
-- *How much of the C the 32 scenarios run.* 555 of the 1,563 functions the tool could watch, about
-  a third; 72 more could not be watched. The runs on real files are not watched, so what they
-  reach is not on record.
+- *How much of the C these runs run.* The 32 scenarios run 555 of the 1,563 functions the tool
+  could watch, about a third; 72 more could not be watched. Since 2026-12-24 some of the runs on
+  real files are watched too. When `harness inputs check` has compared the two programs and said
+  what came of it, it makes some of the same runs again on a copy of the C in which each function
+  leaves a note when it runs: every form, on the first 200 files at most. Of zstd's 19,680 runs it
+  watched 4,800 (200 files in 24 forms). They were seen to run 756 functions, 210 of which no
+  scenario ran. Together the scenarios and these runs were seen to run 765 functions, about half.
+  Of the other half no record says that a run of the whole program ran them; what the 14,880 other
+  runs ran is not known. Watching tells what the C runs, and compares nothing.
 
 **What it does not prove**
 
@@ -242,22 +249,21 @@ accepted, first on copies and then on the real run.
   start the writer had no way to call the C's "is this a terminal" helper, because the question
   gives none to C's three standard streams, and it wrote the lines of one tracing option from
   memory.
-- **Thirteen pieces have no function in their own files that any scenario runs,** by the tool's
-  own record. Of a fourteenth, one of the dictionary builder's files, none was seen and some could
-  not be watched; the hashing piece stands in a header and could not be watched. As far as the
-  records tell, only their own test programs checked the thirteen; whether a run on a real file
-  reaches one is not on record. By our own reading of the C, nine of them and that fourteenth are
-  reached by no run at all. Eight of these ten serve only the benchmark and the training of
-  dictionaries (the benchmark's two sample makers and its timer loop, the dictionary reader, its
-  sorter, and the dictionary builder's three files): benchmark mode prints timings, so two runs
-  never match, and training needs many files at once, so neither can be a scenario today. The
-  ninth cuts compressed blocks to a size the user asks for, an option no scenario uses. The tenth
-  is part 8 of the main compression file, which compresses data that was already taken apart by
-  someone else's code: the `zstd` program never calls it. The other four of the thirteen are the
-  Huffman decoder, the reading of the entropy tables, the names of the errors, and the choice of
-  where to split a block. The four compressed files the scenarios decompress are zstd's small edge
-  cases. The runs on real files decompress ordinary ones and very likely reach the two decoders,
-  but that is the session's reading: no record says so.
+- **Ten pieces are reached by no scenario and by none of the 4,800 watched runs,** by the tool's
+  own record: no function in their own files was seen to run. As far as the records tell, only
+  their own test programs checked them. Until 2026-12-24 the count was thirteen, by the scenarios
+  alone. The other three are reached by at least one watched run: the Huffman decoder, the reading
+  of the entropy tables, and the choice of where to split a block. Of an eleventh, one of the
+  dictionary builder's files, none was seen and some could not be watched; the hashing piece
+  stands in a header and could not be watched. By our own reading of the C, nine of the ten and
+  that eleventh are reached by no run at all. Eight of these serve only the benchmark and the
+  training of dictionaries (the benchmark's two sample makers and its timer loop, the dictionary
+  reader, its sorter, and the dictionary builder's three files): benchmark mode prints timings, so
+  two runs never match, and training needs many files at once, so neither can be a scenario today.
+  The ninth cuts compressed blocks to a size the user asks for, an option no scenario uses. The
+  tenth is part 8 of the main compression file, which compresses data that was already taken apart
+  by someone else's code: the `zstd` program never calls it. The one left of the ten holds the
+  names of the errors.
 - **Five more were only touched** (counted by hand at 39 pieces, with the first ten scenarios). Of
   part 9 of that file, the first ten ways reach the few functions that look up a level's settings.
   Most of the benchmark itself never runs, nor the ready-made decompression dictionary (`-D`). The
@@ -289,11 +295,21 @@ accepted, first on copies and then on the real run.
 
 **What the README of an exported program can still miss.** The same Rust text, once judged wrong
 under an earlier C or test program and green today, is not told. Nor is Rust that was seen to vary
-by the tool's builds of 2026-12-21 and 22 (the zstd run has no such record). One damaged file
-among the notes on runs that did not end hides a finding already read from the list beside it; the
-README then says that what was seen "is not known". Runs cut off twice in a row count as a
-difference from the C, also when the time limit was shorter then. Speed is measured with the
-program's start still in C.
+by the tool's builds of 2026-12-21 and 22 (the zstd run has no such record). Speed is measured
+with the program's start still in C. Two gaps are closed since 2026-12-24: a damaged file among
+the notes on runs that did not end no longer hides a finding already read, and runs cut off under
+a shorter time limit than today's are told as that and not counted as a difference.
+
+**When the README names a piece as reached by a watched run.** In one state only: when the report
+of the comparison is of the program as it stands and is the report of those very runs. Once a
+piece's Rust changes, or the check is run again without being watched to its end, the record of
+watched runs counts for nothing, and the README says why. Its limits: at most 200 files are
+watched; `harness run` passes over the check when its report is current, so a project checked by
+an older build has no such record until someone runs `harness inputs check`; another compiler does
+not make the record old; and the check takes longer (on zstd 13 minutes 51 seconds, where it had
+been 10 minutes 24). One older fault is known and not mended: when the program's start is in Rust
+and another piece's Rust does not build as a library of its own, `harness inputs check` says that
+its C is used, though the program that ran holds its Rust.
 
 **What it cost, and what it found wrong with the tool.** On the first day the set-up took three
 readings of the project, two tries at accepting it and eight answers to a question the tool

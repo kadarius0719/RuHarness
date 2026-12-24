@@ -150,6 +150,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-23 — **The C's own file name is the same on every computer (gate `q49`)** — `__FILE__` is the path from the project's root in the judge's builds; its value is read from the build; `full_file_paths` as the way on; a test program whose output holds the project's folder is refused; what two refusals before the gate caught; a race in the tests' set-up; two faults of the adoption list a person can meet; what is not proved.
 - 2026-12-23 — **The wider comparison: 32 scenarios and 19,680 runs, nothing differs, and a false sentence of the tool's own** — the comparison the critic asked for, on the finished zstd: whose the scenarios and inputs are, what each number counts, what is still never compared; the tool said of a program that writes a file that it does not read its input; the program is not written out again until that is mended.
 - 2026-12-23 — **The tool says by itself how far its checks reach (gate `q50`)** — a section in every exported README, made from the tool's own records; missing, out of date and unreadable are three things; what four reads before the gate caught; the sentence "behaves like the C wherever it was compared" is gone, and why; one place that knows which differences are on record; what the new README says of zstd (555 of 1,563 functions, 705 runs that did the work); known and not mended.
+- 2026-12-24 — **The tool records what the runs on real inputs reach of the C (gate `q51`)** — `harness inputs check` watches at most 200 files' runs on a copy of the C that notes its functions, after the comparison and apart from it; `features/real-inputs.json`; it counts only beside the report of the same runs, and why; what four reads before the gate caught; zstd: 4,800 of 19,680 runs watched, 765 of 1,563 functions with the scenarios, 3 of the 13 pieces reached and 10 not; an older fault with `in_use`, known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9701,3 +9702,185 @@ detail.
 
 **Revisit when** an exported README is found to say more than a record holds, or a difference is found that
 `differences` does not know.
+
+## 2026-12-24 — The tool records what the runs on real inputs reach of the C (gate `q51`)
+
+**Seen.** Gate `q50`'s README said of zstd that 13 of the 46 pieces are reached by none of the 32 named
+runs, and that whether a run on a real input reaches one "is not recorded". The features map watched the
+scenarios only, so the soberest number of 2026-12-23 had no answer in any record.
+
+**The rule of the round,** written in the first brief. No sentence says more than a record holds. A record
+that is missing, one that is out of date and one that cannot be read are said in three different ways. A
+sentence with "all", "every", "never" or "wherever" about what was compared is written only beside a list of
+every record that could contradict it. And the tool never says that a piece is reached by no real input:
+only by none of the runs it watched, with their number.
+
+**Decided: `harness inputs check` watches some of its own runs, and records which of the C's functions they
+run.** 38 commits by one Opus builder, `20ba39e3` to `46c09d07`, taken onto `main` by fast-forward: 26
+files, 4,521 lines added, 454 removed.
+- *How.* First the two programs are compared as before, `inputs-check.json` is written and the comparison's
+  result line is printed. Then some of the same runs are made again on a copy of the C in which each
+  function leaves a note when it runs (the copy that `harness features map` builds): the same forms of the
+  command, on the first files the comparison ran on, at most 200, the judge's three samples among them, 10
+  seconds a run.
+- *What counts.* A watched run counts only when the plain C ended by itself, the copy ended by itself, the
+  two gave the same result (exit code, both outputs, files left), and the notes could be read. The others
+  are counted by reason, and each reason names what happened, to the C or to the copy.
+- *The record* is a file of its own, `<ledger>/features/real-inputs.json` (`docs/SCHEMAS.md`): what it was
+  made from (the C and how it is built, the scan, the program's name, the kind of computer, the forms, the
+  files); the comparison it belongs to, by its time and its numbers of runs and files; how many runs count,
+  and the rest by reason; the functions seen to run; those that could not be watched; or why nothing could
+  be watched.
+- *The comparison never depends on it.* Its report is on disk and its line on the screen before the first
+  watched run. Whatever the watching comes to is a line, and the exit code is the comparison's; an interrupt
+  ends the command. `inputs-check.json` keeps its form.
+- *What is told.* The exported README's paragraph on how much of the C the scenarios run now also tells how
+  many runs were chosen to be watched, on how many of the files, how many count, how many functions they
+  were seen to run and how many of those no scenario ran; then the pieces no scenario reaches, by whether at
+  least one watched run did. The check prints one or two lines of the same at its end. The cockpit's dialog
+  names the second file.
+
+*With it, six small mends left from gate `q50`,* the first six commits. An unreadable file in a piece's
+`rust-not-ended/` no longer drops a finding already read from `rust-found-to-vary.jsonl`. Runs that were
+only cut off, under a shorter time limit than today's, are told as that and no longer counted as a
+difference (the judge's own rule) (since the first read, one that could not be started is said to be so).
+"Is told next" with nothing after it is reworded. The test over the kinds of difference fails when a kind
+has no case. `docs/SCHEMAS.md` says that `attempts/**/varied.json` is not read. And `harness state status`
+says UTC with the export's date.
+
+**Four reads before the gate, and what each caught.** Two Opus reviewers, read only: the one of gate `q50`,
+and from the second read on a fresh one, who was not told the first one's findings. The session briefed
+both, so as before neither is independent of how the session sees things.
+1. *No* (the first reviewer). The six small mends were sound. In the watching: the C was blamed for what
+   only the copy did; a watching that never happened was told as "last watched … 0 runs, 0 functions"; "1 of
+   the 3 runs … on 3 of its 3 files"; "of which no scenario ran" counted functions the map could not watch;
+   the files were listed anew after the comparison, so that a file added meanwhile made the tool call its
+   own fresh record unreadable; a sentence about the Rust ("not on record") was false when the start's own
+   check had covered it; totals were said as exact; and a line of a test could not fail. The session added
+   two: the comparison's result was printed only after minutes of watching, and an error of the watching
+   could take the place of the comparison's exit code.
+2. *No* (both). The first reviewer named four sentences: "last tried"; "the files changed", when only the
+   scan could not be read; "the program's C changed", when only its build settings had; and a date that was
+   the watching's own, a day off across midnight. The fresh one: a piece named as reached while the report
+   was out of date, missing or unreadable, so that "reached" read as "covered"; "was not run" one paragraph
+   above "of the 60 runs that check made"; "only its own test program checked it" beside the runs of the
+   start's check; the program's name, which the record was not held to; a C program that differs from
+   itself, blamed on the copy; and "one of the 40 watched runs", which reads as exactly one.
+3. *No* (both), for two of three additions the builder had made unasked. One said that a piece's C "stood in
+   for its Rust". The fresh reviewer showed, and the session confirmed in the code, that this is false
+   whenever a README can be written: with the program's start in Rust, the program compared is the one cargo
+   builds from the crates, and `in_use: "c"` says only that a separate build of that piece as a library came
+   to nothing. The other named "the runs of the speed measure" where the measure had started nothing. A test
+   had also lost one of its assertions.
+4. *Yes* (the fresh reviewer): "To fix before main: nothing." The first reviewer had said that the session
+   could check its two last points, and the session read them in the diff.
+
+**Decided: the record of watched runs counts only beside the very report it was made with.** *Why.* The
+builder's first design held it to the C, the scan, the forms and the files, and not to the Rust, "because
+only the C is run". That is true of the record and wrong for the README, where a piece "reached by a watched
+run" reads as a piece the comparison covered. The session first took out a sentence about the Rust that
+could be false, and the fresh reviewer showed that without it the list misled. So the record holds the
+report's `ran_at` and its totals, and is current only when `inputs-check.json` is of the program as it
+stands, ran runs, and has that time and those totals. In the other states it no longer holds, each is told
+in its own words, and nothing of it is counted. Pieces are named as reached in one state only: where the
+report told just above compared those very runs.
+
+**Decided: of the speed measure no more is said than that it "may have run the program too",** and that what
+any run of it ran is not known. *Why.* An "only" needed a caution there, and sorting the measure's outcomes
+had just gone wrong once. This says less, and cannot be false. The unasked sentence about the C was taken
+out, not mended: a sentence that is not written cannot be false.
+
+**What the builder's own list found.** With the first ruling the session asked for a list of the states in
+which a piece can be named, and beside each the records that could contradict it. It found two places: the
+speed measure's runs and an older report, beside "only its own test program checked it"; and "only the
+judge's three samples were run", which now begins "As far as the records here tell".
+
+**The round's clock,** local time, by the main session's account: the builder went out at 17:09 on
+2026-12-23 and reported at 18:17; the first read was back at 18:24, the mends at 19:24, the two second reads
+by 19:33; the computer slept overnight while the builder's tests ran; the second mends were back at 10:42 on
+2026-12-24, the third reads by 10:47, the last mends at 11:33, and the yes right after.
+
+**The gate.** `q51` on `46c09d07`, 11:34:48 to 12:18:10 on 2026-12-24, all eight crates, clean, every line
+read, no test run twice: core 596, llm 490, oracle 838, cli 369, tui 1,012, mcp 102, scan 160, detect 13.
+Pushed at 12:18:23. Before it the staged build had read the real zstd run: one line of its status differed,
+the export's date, which now ends "UTC".
+
+**On the finished zstd, with the gate's build,** by the main session's account of the logs
+(`~/code/ruharness-test-downloads/zstd-logs/`). No model was asked.
+- `harness inputs check`, 12:18:39 to 12:32:30, the comparison first: "19,680 runs (820 inputs, 24 ways):
+  the Rust program and the C program agree on every one (3,395 ended with an error on both sides)".
+- *Then the watching's two lines:* "watched 4,800 of the 19,680 runs: they were seen to run 756 functions of
+  the C, 210 of which no scenario ran; the scenarios and these runs together were seen to run 765
+  functions", and "no scenario and none of the 4,800 watched runs was seen to run a function in the own
+  files of 10 pieces in Rust: u-datagen, u-divsufsort, u-error_private, u-lorem, u-benchfn, and 5 more".
+- *The record:* 200 files in 24 forms, 4,800 runs watched and none not counted, 756 functions, 72 that could
+  not be watched. The 200 files are the first of the list: the judge's three samples, the 139 the session
+  made (135 of them compressed with the zstd 1.5.7 on this Mac), and 58 of the project's own.
+- *Time:* 13 minutes 51 seconds, where the same check without the watching took 10 minutes 24 seconds the
+  day before.
+- `harness export`, done at 12:32:38: written out again, three samples identical, 13 pieces with something
+  worth knowing. Status: 46 of 46.
+- *The new README* differs from the one before only in the paragraph on how much of the C is run. The
+  scenarios' sentence is as it was (555 of the 1,563 functions the tool could watch, 72 not watchable).
+  After it come the watched runs, with "Watching tells what the C runs, and compares nothing".
+- *Reached by no scenario and by at least one watched run, 3 pieces:* `u_entropy_common_fse_decompress_rs`,
+  `u_huf_decompress_rs`, `u_zstd_preSplit_rs`.
+- *Reached by no scenario and by none of the 4,800 watched runs, 10 pieces:* `u_datagen_rs`,
+  `u_divsufsort_rs`, `u_error_private_rs`, `u_lorem_rs`, `u_benchfn_rs`, `u_zstd_compress_superblock_rs`,
+  `u_zstd_compress_8_rs`, `u_zdict_rs`, `u_fastcover_rs`, `u_dibio_rs`. The README goes on: "As far as the
+  records tell, only their own test programs checked them (what 14,880 other runs of that check ran is not
+  known, nor what the runs on real inputs in the last check of the program's start ran)."
+- Of `u_cover_rs` none was seen and at least one function could not be watched, "so one of these may have
+  run it". `u_xxhash_rs` has no function in its own files that the tool could watch.
+
+**The session's reading, said as its own:**
+- The question of 2026-12-23 has its answer in a record. Of the 13 pieces that no named run reaches, 3 are
+  reached by at least one watched run, the Huffman decoder and the reading of the entropy tables among them,
+  which the session had called very likely the day before. Those 4,800 runs are among the 19,680 that were
+  compared and agree. The other ten were reached by none of the 4,800.
+- What the ten and `u_cover_rs` are, by their names: the benchmark and its data makers (`u_benchfn_rs`,
+  `u_datagen_rs`, `u_lorem_rs`); the training of dictionaries (`u_zdict_rs`, `u_fastcover_rs`,
+  `u_divsufsort_rs`, `u_dibio_rs`, and `u_cover_rs`, of which it is not known); the error texts
+  (`u_error_private_rs`); and two parts of the compressor (`u_zstd_compress_superblock_rs`,
+  `u_zstd_compress_8_rs`). `--train` and `-b` cannot be written as a scenario today.
+- Named and watched runs together were seen to run 765 of the 1,563 functions the tool could watch, about
+  half. Of the other half no record says that a run of the whole program ran them; 14,880 runs of the check
+  were not watched.
+
+**Known, and not mended.**
+- *Older than this round, found in it.* When the program is the one cargo builds (its start in Rust) and a
+  piece's separate build as a library fails, the check's progress line says "its C is used", and the result
+  line's "(N of M pieces in Rust)" counts the piece as C, though its Rust is in the program that ran. The
+  readers of `in_use` to look at: `crates/harness-oracle/src/inputs_check.rs` (about line 342),
+  `crates/harness-core/src/inputs_check.rs` (about line 900), `crates/harness-oracle/src/build_to.rs` (about
+  lines 196 and 203). First in the next change here.
+- The judge's older rule lets go of a finding whose runs could not be started, or whose end could not be
+  waited for, once a run is given more time, as it does for runs cut off by the clock. The README now names
+  each for what it was; how it counts was not changed.
+- When the check is ended during the watching without Esc, the cockpit's plan run looks only at the report
+  and goes on to write the program. The report does agree, so nothing false is written; that window was a
+  moment, and is now as long as the watching.
+- `harness run` passes over the check when its report is current, so a project whose report is older than
+  this build gets no record of watched runs until someone runs `harness inputs check`.
+- The compiler is part of neither record, this one or the features map; `docs/SCHEMAS.md` says so.
+- An unreadable `inputs-check.json` or speed record is not mentioned beside "As far as the records here
+  tell, only …"; each one's own paragraph below says it.
+- When the only row on speed is of a program that did not link, the README says that the speed measure "may
+  have run the program too", and further down that the program did not link.
+- No test makes a copy that prints too much or cannot be started. A file that changes while the watched runs
+  go has no test. The interrupt is tested on a small helper only.
+- Not read by either reviewer: the code that puts the notes into the copy (`probebuild.rs`, `probecopy.rs`,
+  `fnprobe.c`), which this round did not change; and the cockpit's key handling for a stop.
+- Dates still without "UTC": the README's "it was made on …" for an older report on real inputs; the
+  cockpit's "written to … on …" lines and its verdict day; a ruling's date in `missed.rs`; the chat's
+  proposal date; the date a speed budget was accepted; the export's refusal "was written to … on".
+- The watching about doubles `harness inputs check` on a small project (zopfli, 255 runs: 12 seconds to the
+  comparison's line, 25 with the watching). It is bounded by 200 files times the forms, each run made twice.
+- Not looked at: whether the exported folder builds by a person's own `cargo build --release` (the export's
+  own build passed); the cockpit's screens with the new record.
+
+**Next:** the older fault with `in_use`, first; then what is left of the zstd comparison. The kickoff has
+the order.
+
+**Revisit when** a person reads the paragraph and asks what "watched" means; in a project where the copy
+does not build; at the next change that touches `in_use`.
