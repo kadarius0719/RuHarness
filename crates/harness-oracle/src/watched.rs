@@ -330,7 +330,13 @@ impl One<'_> {
             ScenarioEnd::ExecFailed => return Ok(Err(NotCounted::CopyNotStarted)),
         }
         if !c.same_result(&noted) {
-            return Ok(Err(NotCounted::CopyDiffers));
+            // The copy's doing only when the C program agrees with itself, as
+            // the comparison holds the Rust.
+            let again = run(&self.plain, false)?;
+            return Ok(Err(match c.same_result(&again) {
+                true => NotCounted::CopyDiffers,
+                false => NotCounted::Skipped(Skip::CUnstable),
+            }));
         }
         Ok(match &noted.collected {
             Some(Collected::Bytes(bytes)) => {

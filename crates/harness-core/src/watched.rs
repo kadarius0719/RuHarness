@@ -34,7 +34,8 @@ const MAX_WHY: usize = 600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotCounted {
     /// The run could not have been compared either: the C program did not
-    /// end by itself, or its input could not be read.
+    /// end by itself, or not twice with the same result, or its input could
+    /// not be read.
     Skipped(Skip),
     /// The C program ended, and the copy that notes what runs did not in the
     /// time a run is given.
@@ -45,7 +46,8 @@ pub enum NotCounted {
     CopyOverflow,
     /// The copy could not be started.
     CopyNotStarted,
-    /// The C did otherwise than the copy that notes what runs.
+    /// The C, the same twice, did otherwise than the copy that notes what
+    /// runs.
     CopyDiffers,
     /// It left no notes that can be read.
     NoNotes,
@@ -53,11 +55,12 @@ pub enum NotCounted {
 
 impl NotCounted {
     /// Every reason, in the order they are told.
-    pub const ALL: [NotCounted; 11] = [
+    pub const ALL: [NotCounted; 12] = [
         NotCounted::Skipped(Skip::CTimedOut),
         NotCounted::Skipped(Skip::CCrashed),
         NotCounted::Skipped(Skip::COverflow),
         NotCounted::Skipped(Skip::CExecFailed),
+        NotCounted::Skipped(Skip::CUnstable),
         NotCounted::Skipped(Skip::InputUnreadable),
         NotCounted::CopyTimedOut,
         NotCounted::CopyCrashed,

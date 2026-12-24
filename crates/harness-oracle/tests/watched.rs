@@ -31,9 +31,10 @@ impl InputsProgress for Said {
 
 /// Reads its file: one that starts with `Rare` goes through `rare_mark`, one
 /// that starts with `Hang` never ends, and no file here starts with the byte
-/// that `never_mark` waits for. The last four do as they say only in the copy
+/// that `never_mark` waits for. One that starts with `Proc` prints the number
+/// of its process, another each time. The last four do as they say only in the copy
 /// that notes what runs, which it knows by the folder it is in.
-const MAIN_C: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
+const MAIN_C: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n#include \"caller.h\"\n#include \"callee.h\"\n\
 int rare_mark(int n);\n\
 int never_mark(int n);\n\
 int main(int argc, char** argv) {\n\
@@ -46,6 +47,7 @@ int main(int argc, char** argv) {\n\
   if (head[0] == 'R' && head[1] == 'a' && head[2] == 'r') count = rare_mark(count);\n\
   if (head[0] == 1 && head[1] == 1 && head[2] == 1 && head[3] == 1) count = never_mark(count);\n\
   if (head[0] == 'H' && head[1] == 'a' && head[2] == 'n') for (;;) {}\n\
+  if (!strncmp(head, \"Proc\", 4)) printf(\"%ld\\n\", (long)getpid());\n\
   if (strstr(argv[0], \"/n/\")) {\n\
     if (!strncmp(head, \"Slow\", 4)) for (;;) {}\n\
     if (!strncmp(head, \"Boom\", 4)) abort();\n\
@@ -275,8 +277,9 @@ fn a_watched_run_that_does_not_finish_is_not_counted() {
 }
 
 /// Each run of which what ran is not counted is told by what it was: the C's
-/// own end, the copy's, a copy that did otherwise than the C, and notes that
-/// cannot be read. The C is not blamed for what the copy did.
+/// own end, a C that does not do the same twice, the copy's end, a copy that did otherwise than the C, and notes that
+/// cannot be read. The C is not blamed for what the copy did, nor the copy for
+/// what the C does.
 #[test]
 fn each_run_that_is_not_counted_is_told_by_what_it_was() {
     let tmp = TempDir::new("watched-why");
@@ -288,17 +291,21 @@ fn each_run_that_is_not_counted_is_told_by_what_it_was() {
         ("c", "Boom copy"),
         ("d", "Else copy"),
         ("e", "Gone notes"),
+        ("f", "Process number"),
     ] {
         write(&root.join(format!("migration/inputs/{name}.txt")), text);
     }
-    let report = compared(&target, 9);
-    assert_eq!(report.0.counts.skipped, [("c-timed-out".into(), 1)].into());
+    let report = compared(&target, 10);
+    let c_did = [("c-timed-out", 1), ("c-unstable", 1)];
+    let c_did = c_did.map(|(why, n)| (why.to_string(), n));
+    assert_eq!(report.0.counts.skipped, c_did.into());
     let record = watched(&target, &report);
     assert_eq!(record.watched, 4);
     assert_eq!(
         record.not_counted,
         [
             ("c-timed-out", 1),
+            ("c-unstable", 1),
             ("copy-timed-out", 1),
             ("copy-crashed", 1),
             ("copy-differs", 1),
