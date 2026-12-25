@@ -1175,10 +1175,10 @@ pub(crate) mod tests {
     /// What a program ordinarily does, one line of [`WORKS`] for each: by hand,
     /// and the same under every confinement a program under test runs in.
     pub(crate) const WORKS_SAID: &str = "\
-ok files\nok folders\nok names\nok copies\nok temporary files\nok locks\nok memory\n\
+ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok temporary files\nok locks\nok memory\n\
 ok the disk's facts\nok threads\nok signals to itself\nok timers\nok pipes and events\n\
 ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
-ok system facts\nok own program\nok limits\nok own priority\nok no terminal\nok devices\n";
+ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n";
 
     /// The program that does it.
     pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
@@ -1194,7 +1194,11 @@ ok system facts\nok own program\nok limits\nok own priority\nok no terminal\nok 
         if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
             return;
         }
-        let tmp = crate::testutil::TempDir::new("run-works");
+        // The runs' folders are not in the project's, as they never are.
+        let (tmp, beside) = (
+            crate::testutil::TempDir::new("run-works"),
+            crate::testutil::TempDir::new("run-works-runs"),
+        );
         let dir = tmp.path().canonicalize().expect("tmp");
         let input = dir.join("input.txt");
         std::fs::write(&input, "input\n").expect("input");
@@ -1226,7 +1230,7 @@ ok system facts\nok own program\nok limits\nok own priority\nok no terminal\nok 
         // How it ended, and what it printed, started in a fresh folder of its own.
         let run = |kind: &str, bin: &Path, args: &[&str]| {
             runs.set(runs.get() + 1);
-            let run_tmp = dir.join(format!("run-{:02}", runs.get()));
+            let run_tmp = beside.path().join(format!("run-{:02}", runs.get()));
             let cwd = run_tmp.join("run");
             std::fs::create_dir_all(&cwd).expect("run dir");
             let spec = RunSpec {

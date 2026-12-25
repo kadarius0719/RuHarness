@@ -38,6 +38,7 @@
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <syslog.h>
 #include <time.h>
 #include <unistd.h>
@@ -86,6 +87,29 @@ static int names(void) {
   if (symlink("first", "soft") || readlink("soft", to, 7) != 5 || realpath("soft", whole) == NULL) return 0;
   return strcmp(strrchr(whole, '/'), "/first") == 0 && unlink("first") == 0 &&
          unlink("second") == 0 && unlink("soft") == 0;
+}
+/* What is not there is told apart from what may not be asked. */
+static int not_there(void) {
+  struct stat s;
+  return access("none", F_OK) == -1 && errno == ENOENT && stat("/etc/ruharness-none", &s) == -1 &&
+         errno == ENOENT && fopen("/usr/share/ruharness-none", "rb") == NULL && errno == ENOENT;
+}
+/* Each folder above its own, up to the first. */
+static int folders_above(void) {
+  char here[4096];
+  struct stat s;
+  if (getcwd(here, sizeof here) == NULL) return 0;
+  for (char *end; (end = strrchr(here, '/')) != here && end != NULL;) {
+    *end = '\0';
+    if (stat(here, &s) || !S_ISDIR(s.st_mode)) return 0;
+  }
+  return stat("..", &s) == 0 && stat("/", &s) == 0;
+}
+static int attributes(void) {
+  char back[8] = {0};
+  return put("marked", "x") && setxattr("marked", "user.works", "yes", 3, 0, 0) == 0 &&
+         getxattr("marked", "user.works", back, 7, 0, 0) == 3 && strcmp(back, "yes") == 0 &&
+         removexattr("marked", "user.works", 0) == 0 && unlink("marked") == 0;
 }
 /* A copy as Rust's `std::fs::copy` makes it. */
 static int copies(void) {
@@ -247,6 +271,12 @@ static int limits(void) {
   if (setrlimit(RLIMIT_NOFILE, &l) || getrlimit(RLIMIT_NOFILE, &l)) return 0;
   return l.rlim_cur == 64 && getrusage(RUSAGE_SELF, &u) == 0;
 }
+/* Its own memory and processor time, as a program that measures itself reads them. */
+static int own_use(void) {
+  struct rusage_info_v4 u;
+  return proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&u) == 0 &&
+         u.ri_phys_footprint > 0;
+}
 static int own_priority(void) {
   int now = getpriority(PRIO_PROCESS, 0);
   return setpriority(PRIO_PROCESS, 0, now + 1) == 0 && getpriority(PRIO_PROCESS, 0) == now + 1;
@@ -268,7 +298,7 @@ static int no_terminal(void) {
 static int devices(void) {
   unsigned char r[8] = {0}, z[4] = {1, 1, 1, 1};
   int f = open("/dev/urandom", O_RDONLY), g = open("/dev/zero", O_RDONLY);
-  return read(f, r, 8) == 8 && read(g, z, 4) == 4 && z[0] == 0 && put("/dev/null", "x") &&
+  return open("/dev/stdin", O_RDONLY) >= 0 && read(f, r, 8) == 8 && read(g, z, 4) == 4 && z[0] == 0 && put("/dev/null", "x") &&
          arc4random() + arc4random() != 0;
 }
 
@@ -300,6 +330,9 @@ static const struct {
 } ALWAYS[] = {{"files", files},
               {"folders", folders},
               {"names", names},
+              {"not there", not_there},
+              {"folders above", folders_above},
+              {"attributes", attributes},
               {"copies", copies},
               {"temporary files", temporary_files},
               {"locks", locks},
@@ -318,6 +351,7 @@ static const struct {
               {"system facts", system_facts},
               {"own program", own_program},
               {"limits", limits},
+              {"own use", own_use},
               {"own priority", own_priority},
               {"no terminal", no_terminal},
               {"devices", devices}},
