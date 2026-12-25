@@ -12,12 +12,15 @@
 //!   than a pipe buffer can never block against a parent that is waiting;
 //! - a **bounded capture**: output past a cap kills the child (a candidate
 //!   that prints forever must not exhaust the harness's memory);
+//! - an **empty stdin**, unless a scenario gives its input there
+//!   ([`ChildStdin`]): then a file, or a pipe fed on a thread of its own that
+//!   never outlives the run ([`Feeder`]);
 //! - optional wrapping in the sandbox ([`crate::sandbox`]).
 
 use crate::sandbox;
 use harness_core::error::Error;
 use harness_core::verdict::{SPAWNING, WAITING_FOR};
-use std::io::Read;
+use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -327,6 +330,86 @@ pub(crate) enum ChildEnd {
 /// A tool's stdout and stderr.
 pub(crate) type Streams = (Vec<u8>, Vec<u8>);
 
+/// What a child reads on its stdin.
+#[derive(Debug, Default)]
+pub(crate) enum ChildStdin {
+    /// Nothing: it is at its end from the start.
+    #[default]
+    Nothing,
+    /// This file, from its start and as the harness opened it.
+    File(std::fs::File),
+    /// These bytes, through a pipe that is closed after the last of them.
+    Pipe(Vec<u8>),
+}
+
+/// The ends of a child that a scenario may choose; by default, as every other
+/// child, it reads nothing and prints to a pipe.
+#[derive(Debug, Default)]
+pub(crate) struct Ends {
+    /// What it reads.
+    pub stdin: ChildStdin,
+    /// Its stdout, when that is a file of the caller's (who reads it back:
+    /// the returned stdout is then empty).
+    pub stdout_file: Option<std::fs::File>,
+}
+
+/// Feeds a child's stdin through a pipe, on a thread of its own: the harness
+/// goes on reading what the child prints and watching the clock, whatever the
+/// child reads and when.
+///
+/// The thread writes the bytes and closes the pipe. A child that stops
+/// reading leaves it waiting on a full pipe, so the harness keeps a reading
+/// end too, unused while the child runs: dropping the feeder, once the child
+/// is gone, reads what is left there and then waits for the thread, which has
+/// nothing more to wait for. That holds whatever else still has the pipe open
+/// (a process the child started and that outlived it).
+struct Feeder {
+    /// The harness's own reading end.
+    rest: PipeReader,
+    /// The thread that writes.
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Feeder {
+    /// Write `bytes` to `to`, and close it, on a new thread; `rest` reads the
+    /// same pipe.
+    fn start(rest: PipeReader, mut to: PipeWriter, bytes: Vec<u8>) -> Feeder {
+        let thread = std::thread::spawn(move || {
+            // No reader left is the program's own end, never a fault here.
+            let _ = to.write_all(&bytes);
+        });
+        Feeder {
+            rest,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Feeder {
+    fn drop(&mut self) {
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            match self.rest.read(&mut chunk) {
+                // The thread closed its end: it wrote everything.
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                // A child may make its stdin non-blocking, and this end is
+                // the same open pipe: empty for now, and the thread is about
+                // to write or to close.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                // It cannot be read: the thread is not waited for.
+                Err(_) => return,
+            }
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// A finished child: how it ended plus everything captured.
 #[derive(Debug)]
 pub(crate) struct ChildOutput {
@@ -603,7 +686,7 @@ impl Runner {
             &shown,
             &self.work,
             false,
-            None,
+            Ends::default(),
             Wait::Tool,
         )?;
         match out.end {
@@ -696,7 +779,7 @@ impl Runner {
             &shown,
             &self.work,
             false,
-            None,
+            Ends::default(),
             Wait::Tool,
         )
     }
@@ -766,7 +849,7 @@ impl Runner {
             &shown,
             cwd,
             false,
-            None,
+            Ends::default(),
             Wait::Built,
         ) {
             Ok(out) => out,
@@ -854,15 +937,22 @@ impl Runner {
         wait: Wait,
     ) -> Result<ChildOutput, Error> {
         self.spawn_in(
-            argv, profile, env_keys, extra_env, shown, &self.cwd, false, None, wait,
+            argv,
+            profile,
+            env_keys,
+            extra_env,
+            shown,
+            &self.cwd,
+            false,
+            Ends::default(),
+            wait,
         )
     }
 
     /// [`Runner::spawn`] with its working directory given, and — for a
     /// scenario run — the child's process group killed as soon as the child
-    /// itself has exited (docs/FEATURES-DESIGN.md §4.1 step 5), and its
-    /// stdout a file of the caller's when `stdout_file` is given (a scenario
-    /// with `stdout = "file"`; the caller reads it back).
+    /// itself has exited (docs/FEATURES-DESIGN.md §4.1 step 5), and the
+    /// `ends` it asks for (`stdout = "file"`, `stdin = "file"` or `"pipe"`).
     #[allow(clippy::too_many_arguments)]
     fn spawn_in(
         &self,
@@ -873,7 +963,7 @@ impl Runner {
         shown: &str,
         cwd: &Path,
         kill_group_on_exit: bool,
-        stdout_file: Option<std::fs::File>,
+        ends: Ends,
         wait: Wait,
     ) -> Result<ChildOutput, Error> {
         let full: Vec<String> = match profile {
@@ -895,7 +985,7 @@ impl Runner {
             self.timeout,
             self.max_output,
             kill_group_on_exit,
-            stdout_file,
+            ends,
             wait,
         )
     }
@@ -904,9 +994,8 @@ impl Runner {
     /// (absolute) with `args`, in `cwd`, with only `PATH` and `extra_env`,
     /// under `profile`; its process group killed once it exits. How it ended
     /// is data, whatever the exit code; the outer `Err` is only
-    /// [`Error::Interrupted`] or a spawn that could not happen at all. With
-    /// `stdout_file`, the child's stdout is that file (the returned stdout is
-    /// then empty: the caller reads the file).
+    /// [`Error::Interrupted`] or a spawn that could not happen at all. `ends`
+    /// says what it reads on its stdin and where its stdout goes.
     pub(crate) fn scenario(
         &self,
         bin: &Path,
@@ -914,7 +1003,7 @@ impl Runner {
         profile: Option<&str>,
         extra_env: &[(&str, &std::ffi::OsStr)],
         cwd: &Path,
-        stdout_file: Option<std::fs::File>,
+        ends: Ends,
     ) -> Result<ChildOutput, Error> {
         let bin_str = bin
             .to_str()
@@ -930,7 +1019,7 @@ impl Runner {
             &shown,
             cwd,
             true,
-            stdout_file,
+            ends,
             Wait::Built,
         )
     }
@@ -1057,8 +1146,8 @@ fn bytes_word(n: usize) -> &'static str {
 }
 
 /// Build a [`Command`] for `argv` with the environment cleared and only
-/// `env_keys` copied from the parent (when set), stdin closed, and the
-/// working directory pinned to `cwd`.
+/// `env_keys` copied from the parent (when set), nothing on its stdin, and
+/// the working directory pinned to `cwd`.
 pub(crate) fn scrubbed_command(
     argv: &[String],
     env_keys: &[&str],
@@ -1131,40 +1220,61 @@ pub(crate) fn run_with_timeout(
         timeout,
         max_output,
         kill_group_on_exit,
-        None,
+        Ends::default(),
         wait,
     )
 }
 
-/// [`run_with_timeout`], the child's stdout `stdout_file` when given (then
-/// only stderr is drained, and the returned stdout is empty).
+/// [`run_with_timeout`] with the child's `ends`: its stdout a file when one is
+/// given (then only stderr is drained, and the returned stdout is empty), its
+/// stdin a file or a pipe that a [`Feeder`] fills while the child runs.
 fn run_with_timeout_to(
     mut cmd: Command,
     shown: &str,
     timeout: Duration,
     max_output: usize,
     kill_group_on_exit: bool,
-    stdout_file: Option<std::fs::File>,
+    ends: Ends,
     wait: Wait,
 ) -> Result<ChildOutput, Error> {
-    match stdout_file {
+    match ends.stdout_file {
         Some(file) => cmd.stdout(Stdio::from(file)),
         None => cmd.stdout(Stdio::piped()),
     };
     cmd.stderr(Stdio::piped());
+    let to_feed = match ends.stdin {
+        // As `scrubbed_command` left it.
+        ChildStdin::Nothing => None,
+        ChildStdin::File(file) => {
+            cmd.stdin(Stdio::from(file));
+            None
+        }
+        ChildStdin::Pipe(bytes) => Some(bytes),
+    };
     // Spawn under the registry lock: a cancellation either happened before
     // (nothing is spawned) or will find this child registered.
-    let (mut child, registered) = {
+    let not_spawned = |e: std::io::Error| Error::Invariant(format!("{SPAWNING}{shown}`: {e}"));
+    let (mut child, registered, feeder) = {
         let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
         if cancelled() {
             return Err(Error::Interrupted);
         }
-        let child = cmd
-            .spawn()
-            .map_err(|e| Error::Invariant(format!("{SPAWNING}{shown}`: {e}")))?;
+        // The pipe is made under the lock too, so that no child started
+        // beside this one can take a writing end of it along: the program
+        // would then never see its end.
+        let pipe = match to_feed {
+            Some(bytes) => {
+                let (rest, to) = std::io::pipe().map_err(not_spawned)?;
+                cmd.stdin(Stdio::from(rest.try_clone().map_err(not_spawned)?));
+                Some((rest, to, bytes))
+            }
+            None => None,
+        };
+        let child = cmd.spawn().map_err(not_spawned)?;
         let id = child.id();
         live.insert((OTHER, id));
-        (child, Registered((OTHER, id)))
+        let feeder = pipe.map(|(rest, to, bytes)| Feeder::start(rest, to, bytes));
+        (child, Registered((OTHER, id)), feeder)
     };
     // The child leads its own group (see `scrubbed_command`), so its pid is
     // also its pgid — the group to kill on timeout/overflow.
@@ -1236,6 +1346,8 @@ fn run_with_timeout_to(
         return Err(Error::Interrupted);
     }
     drop(registered);
+    // The child is gone: what it did not read of its stdin goes with it.
+    drop(feeder);
 
     // The readers hit EOF as soon as every write end of the pipes is closed —
     // immediately, unless an orphaned grandchild inherited them. Bound the

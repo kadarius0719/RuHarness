@@ -30,7 +30,7 @@
 //! the file stays as it was, the plan says why, and the next plan tries
 //! again.
 
-use crate::confine::{Confinement, ScenarioEnd, ScenarioRun};
+use crate::confine::{Confinement, RunInput, ScenarioEnd, ScenarioRun};
 use crate::exec::{ChildEnd, Runner};
 use crate::features::{c_side_problem, place, scenario_check};
 use crate::file_names::FileNames;
@@ -1325,11 +1325,7 @@ impl Work<'_> {
                     continue;
                 }
             };
-            let input = scenario
-                .input
-                .as_ref()
-                .zip(bytes.as_deref())
-                .map(|(i, bytes)| (i.file_name(), bytes));
+            let input = RunInput::of(scenario, bytes.as_deref());
             let run = |bin: &Path| {
                 place(bin, &run_path)?;
                 confined.run_scenario(

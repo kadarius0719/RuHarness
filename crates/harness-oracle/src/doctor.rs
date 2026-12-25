@@ -19,7 +19,7 @@
 //! The result is plain data ([`Finding`]); the words and the exit code are
 //! the command line's.
 
-use crate::exec::{self, ChildEnd, Runner};
+use crate::exec::{self, ChildEnd, Ends, Runner};
 use crate::sandbox::{self, HostDirs, ProfileSpec, RunSpec};
 use harness_core::error::Error;
 use std::path::{Path, PathBuf};
@@ -533,9 +533,14 @@ impl Probe<'_> {
             None => None,
         };
         let env = [("TMPDIR", run_dir.as_os_str())];
-        let out = self
-            .runner
-            .scenario(bin, &[], profile.as_deref(), &env, &run_dir, None)?;
+        let out = self.runner.scenario(
+            bin,
+            &[],
+            profile.as_deref(),
+            &env,
+            &run_dir,
+            Ends::default(),
+        )?;
         Ok(match out.end {
             ChildEnd::Exited(status)
                 if status.success() && out.stdout == format!("{expected}\n").as_bytes() =>

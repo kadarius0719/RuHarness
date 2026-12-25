@@ -18,7 +18,7 @@
 //! ([`harness_core::inputs_check`]); this module builds and runs. It
 //! changes no piece's status and no verdict: the caller writes the report.
 
-use crate::confine::{shown_offset, Confinement, Left, ScenarioEnd, ScenarioRun};
+use crate::confine::{shown_offset, Confinement, Left, RunInput, ScenarioEnd, ScenarioRun};
 use crate::exec::Runner;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
@@ -820,7 +820,11 @@ fn run_on(
     confined.run_scenario(
         bin,
         &args,
-        Some((input.run_name.as_str(), bytes)),
+        Some(RunInput {
+            name: &input.run_name,
+            bytes,
+            stdin: None,
+        }),
         None,
         shape.stdout(),
         &shape.variables(),

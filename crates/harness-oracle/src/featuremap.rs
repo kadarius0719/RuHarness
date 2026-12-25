@@ -4,7 +4,7 @@
 //! plain — and the notes read back into `map.json`'s records. Nothing here
 //! gates anything; the map only says which functions each scenario ran.
 
-use crate::confine::{Collected, Confinement, NotesFile, ScenarioEnd, ScenarioRun};
+use crate::confine::{Collected, Confinement, NotesFile, RunInput, ScenarioEnd, ScenarioRun};
 use crate::exec::Runner;
 use crate::features::place;
 use crate::probebuild::{Build, Cc};
@@ -109,11 +109,7 @@ fn map_inner(
                 continue;
             }
         };
-        let input = scenario
-            .input
-            .as_ref()
-            .zip(bytes.as_deref())
-            .map(|(i, bytes)| (i.file_name(), bytes));
+        let input = RunInput::of(scenario, bytes.as_deref());
         let run = |bin: &Path, read: bool| -> Result<ScenarioRun, Error> {
             place(bin, &run_path)?;
             let notes = NotesFile {

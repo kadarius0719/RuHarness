@@ -319,6 +319,19 @@ pub enum Stdout {
 /// The one value `stdout` may take in a features file.
 pub const STDOUT_FILE: &str = "file";
 
+/// How a scenario's program gets its input on its standard input
+/// (`stdin`). Without the key the input is a file in the run's folder, and
+/// the standard input is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stdin {
+    /// The input's file, opened for reading: a shell's `program < input`.
+    File,
+    /// Through a pipe that is closed after its last byte: `cat input |
+    /// program`.
+    Pipe,
+}
+
 /// Most environment variables of one scenario.
 pub const MAX_ENV: usize = 8;
 /// Longest value of a scenario's environment variable, in bytes.

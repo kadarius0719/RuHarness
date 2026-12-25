@@ -4,7 +4,9 @@
 //! usable; every other scenario is a recorded skip whose reason the C side,
 //! the file or the plan decides, never the candidate.
 
-use crate::confine::{shown_len, shown_offset, Confinement, Left, ScenarioEnd, ScenarioRun};
+use crate::confine::{
+    shown_len, shown_offset, Confinement, Left, RunInput, ScenarioEnd, ScenarioRun,
+};
 use crate::exec::Runner;
 use crate::{
     build_whole_c, build_whole_mixed, irregular_c_file, program_c_files, Prepared, WholePrograms,
@@ -167,11 +169,7 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
                 continue;
             }
         };
-        let input = scenario
-            .input
-            .as_ref()
-            .zip(bytes.as_deref())
-            .map(|(i, bytes)| (i.file_name(), bytes));
+        let input = RunInput::of(scenario, bytes.as_deref());
         let run = |bin: &Path| -> Result<ScenarioRun, Error> {
             place(bin, &run_path)?;
             ctx.confined.run_scenario(

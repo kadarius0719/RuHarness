@@ -5,7 +5,7 @@
 //! then: nothing here changes it, and what cannot be done is written in the
 //! record instead.
 
-use crate::confine::{Collected, Confinement, Left, NotesFile, ScenarioEnd};
+use crate::confine::{Collected, Confinement, Left, NotesFile, RunInput, ScenarioEnd};
 use crate::exec::Runner;
 use crate::featuremap::{copy_that_notes, decode_notes, Copied, MapProgress};
 use crate::features::place;
@@ -306,7 +306,11 @@ impl One<'_> {
             self.confined.run_scenario(
                 bin,
                 &args,
-                Some((input.run_name.as_str(), &bytes)),
+                Some(RunInput {
+                    name: &input.run_name,
+                    bytes: &bytes,
+                    stdin: None,
+                }),
                 Some(NotesFile {
                     len: self.copied.index.len() as u64 + 1,
                     read,

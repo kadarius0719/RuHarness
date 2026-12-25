@@ -16,11 +16,12 @@
 //! drv_c.out` and print it back. Nothing a C-side run writes survives it
 //! either — its temp dir is gone before the candidate side starts.
 
-use crate::exec::{ChildEnd, RunFailure, RunOutput, Runner};
+use crate::exec::{ChildEnd, ChildStdin, Ends, RunFailure, RunOutput, Runner};
 pub(crate) use crate::left::Left;
 use crate::sandbox::{self, HostDirs, RunSpec};
 use harness_core::error::Error;
-pub(crate) use harness_core::features::Stdout;
+use harness_core::features::Scenario;
+pub(crate) use harness_core::features::{Stdin, Stdout};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -260,7 +261,7 @@ pub(crate) struct ScenarioRun {
     pub stderr: Vec<u8>,
     /// What the run left for [`Extras::collect`], when asked.
     pub collected: Option<Collected>,
-    /// The program's folder before the run (the input only).
+    /// The program's folder before the run (the input only, or nothing).
     pub before: Left,
     /// The program's folder after the run, the child gone.
     pub after: Left,
@@ -277,6 +278,46 @@ impl ScenarioRun {
             && self.stderr == other.stderr
             && self.after.same_but_time(&other.after)
     }
+}
+
+/// A scenario run's input, and how its program gets it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RunInput<'a> {
+    /// The file name it has in the program's folder. With `stdin` it is not
+    /// there, and the program does not learn its name.
+    pub name: &'a str,
+    /// Its bytes.
+    pub bytes: &'a [u8],
+    /// How the program gets it on its standard input (the scenario's
+    /// `stdin`); `None` for a file in its folder.
+    pub stdin: Option<Stdin>,
+}
+
+impl<'a> RunInput<'a> {
+    /// `scenario`'s input as its runs give it, `bytes` being what was read of
+    /// it; `None` for a scenario without one.
+    pub(crate) fn of(scenario: &'a Scenario, bytes: Option<&'a [u8]>) -> Option<RunInput<'a>> {
+        Some(RunInput {
+            name: scenario.input.as_ref()?.file_name(),
+            bytes: bytes?,
+            stdin: None,
+        })
+    }
+}
+
+/// The scenario's input file when it is the program's standard input
+/// (`stdin = "file"`): in the run's temp dir, outside the program's folder.
+const STDIN_FILE_NAME: &str = ".ruharness-stdin";
+
+/// Write a scenario's input at `path`, with the time every input has.
+fn write_input(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    std::fs::write(path, bytes).map_err(|e| Error::io(path, e))?;
+    let file = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .map_err(|e| Error::io(path, e))?;
+    file.set_modified(SCENARIO_INPUT_MTIME)
+        .map_err(|e| Error::io(path, e))
 }
 
 /// The scenario's stdout file when it asks for one (`stdout = "file"`): in
@@ -338,7 +379,10 @@ impl Confinement<'_> {
     /// `args` (`{input}` already the bare file name), its cwd a folder
     /// ([`SCENARIO_CWD`]) of a fresh temp dir (its `TMPDIR`) that holds only
     /// the input (`input`: its file name and bytes, written with a fixed
-    /// modification time); under the scenario profile; its
+    /// modification time), or nothing when the input is its standard input
+    /// ([`RunInput::stdin`]: a file outside its folder, opened for reading
+    /// only, or a pipe closed after the last byte; every other run has an
+    /// empty one); under the scenario profile; its
     /// process group killed when it exits. Both streams are rewritten
     /// one-to-one: `$` → `$$`, then the temp dir → `$TMPDIR`, then `bin`'s
     /// directory → `$PROGDIR`.
@@ -354,7 +398,7 @@ impl Confinement<'_> {
         &self,
         bin: &Path,
         args: &[&str],
-        input: Option<(&str, &[u8])>,
+        input: Option<RunInput<'_>>,
         notes: Option<NotesFile>,
         stdout: Stdout,
         variables: &[(&str, &str)],
@@ -365,21 +409,36 @@ impl Confinement<'_> {
         // its folder sees only its input (review M8).
         let cwd = tmp.path().join(SCENARIO_CWD);
         std::fs::create_dir(&cwd).map_err(|e| Error::io(&cwd, e))?;
-        if let Some((name, bytes)) = input {
-            if name.is_empty() || name.contains('/') || name.starts_with('.') {
-                return Err(Error::Invariant(format!(
-                    "internal: a scenario input name {name:?} must be a plain file name"
-                )));
+        let stdin = match input {
+            None => ChildStdin::Nothing,
+            Some(RunInput {
+                name,
+                bytes,
+                stdin: None,
+            }) => {
+                if name.is_empty() || name.contains('/') || name.starts_with('.') {
+                    return Err(Error::Invariant(format!(
+                        "internal: a scenario input name {name:?} must be a plain file name"
+                    )));
+                }
+                write_input(&cwd.join(name), bytes)?;
+                ChildStdin::Nothing
             }
-            let path = cwd.join(name);
-            std::fs::write(&path, bytes).map_err(|e| Error::io(&path, e))?;
-            let file = std::fs::File::options()
-                .write(true)
-                .open(&path)
-                .map_err(|e| Error::io(&path, e))?;
-            file.set_modified(SCENARIO_INPUT_MTIME)
-                .map_err(|e| Error::io(&path, e))?;
-        }
+            Some(RunInput {
+                bytes,
+                stdin: Some(Stdin::File),
+                ..
+            }) => {
+                let path = tmp.path().join(STDIN_FILE_NAME);
+                write_input(&path, bytes)?;
+                ChildStdin::File(std::fs::File::open(&path).map_err(|e| Error::io(&path, e))?)
+            }
+            Some(RunInput {
+                bytes,
+                stdin: Some(Stdin::Pipe),
+                ..
+            }) => ChildStdin::Pipe(bytes.to_vec()),
+        };
         // The features map's notes file, before every run of a scenario —
         // plain and probed alike, so the three runs' temp dirs hold the same
         // entries (docs/FEATURES-PROBE-REDESIGN.md §3.6).
@@ -389,7 +448,8 @@ impl Confinement<'_> {
             file.set_len(notes.len)
                 .map_err(|e| Error::io(&notes_path, e))?;
         }
-        // What the program's folder holds before it runs: the input only.
+        // What the program's folder holds before it runs: the input only, and
+        // nothing when that is its standard input.
         let before = crate::left::look(&cwd);
         // A scenario's stdout as a regular file (`stdout = "file"`): made
         // here, outside the program's folder, and read back through the
@@ -430,26 +490,29 @@ impl Confinement<'_> {
             Some((path, child, ours)) => (Some(path), Some(child), Some(ours)),
             None => (None, None, None),
         };
-        let out =
-            match self
-                .runner
-                .scenario(bin, args, profile.as_deref(), &env, &cwd, child_stdout)
-            {
-                Ok(out) => out,
-                Err(Error::Interrupted) => return Err(Error::Interrupted),
-                // It could not be started at all (unsandboxed: a missing or
-                // non-executable binary): data, like sandbox-exec's refusal.
-                Err(_) => {
-                    return Ok(ScenarioRun {
-                        end: ScenarioEnd::ExecFailed,
-                        stdout: Vec::new(),
-                        stderr: Vec::new(),
-                        collected: None,
-                        after: crate::left::look(&cwd),
-                        before,
-                    })
-                }
-            };
+        let ends = Ends {
+            stdin,
+            stdout_file: child_stdout,
+        };
+        let out = match self
+            .runner
+            .scenario(bin, args, profile.as_deref(), &env, &cwd, ends)
+        {
+            Ok(out) => out,
+            Err(Error::Interrupted) => return Err(Error::Interrupted),
+            // It could not be started at all (unsandboxed: a missing or
+            // non-executable binary): data, like sandbox-exec's refusal.
+            Err(_) => {
+                return Ok(ScenarioRun {
+                    end: ScenarioEnd::ExecFailed,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    collected: None,
+                    after: crate::left::look(&cwd),
+                    before,
+                })
+            }
+        };
         // What it left, once it (and its process group) is gone.
         let after = crate::left::look(&cwd);
         // The file's bytes, as a pipe's would be: at most the output cap.
@@ -1260,6 +1323,15 @@ int main(int argc, char **argv) {
         assert!(!run.same_result(&too_much));
     }
 
+    /// An input the program finds in its folder.
+    fn in_folder<'a>(name: &'a str, bytes: &'a [u8]) -> Option<RunInput<'a>> {
+        Some(RunInput {
+            name,
+            bytes,
+            stdin: None,
+        })
+    }
+
     /// A scenario's run looks at its folder before and after; with
     /// `stdout = "file"` its stdout is a regular file (outside that folder),
     /// read back and rewritten as a pipe's, past the cap too much output.
@@ -1284,7 +1356,7 @@ int main(int argc, char **argv) {
         r.max_output = 4096;
         // Unsandboxed: the shell's own exec is denied under the profile.
         let c = scenario_confinement(&r, None, &root);
-        let input = Some(("in.txt", &b"abc"[..]));
+        let input = in_folder("in.txt", b"abc");
         let piped = c
             .run_scenario(&bin, &["write"], input, None, Stdout::Pipe, &[])
             .expect("runs");
@@ -1329,7 +1401,7 @@ int main(int argc, char **argv) {
         let host = (sandbox::sandbox_mode() == "sandbox-exec")
             .then(|| HostDirs::from_env().expect("host dirs"));
         let c = scenario_confinement(&r, host.as_ref(), &root);
-        let input = Some(("sample_text.txt", &b"twelve bytes"[..]));
+        let input = in_folder("sample_text.txt", b"twelve bytes");
         let first = c
             .run_scenario(
                 &bin,
@@ -1508,5 +1580,260 @@ int main(int argc, char **argv) {
             !marker.exists(),
             "the forked child was killed with the group"
         );
+    }
+
+    /// Reads its stdin in the way its first argument says, and tells what it
+    /// is (`fstat`).
+    const STDIN_PROBE: &str = r#"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static char buf[8 << 20];
+static size_t fill(size_t want) {
+    size_t have = 0;
+    while (have < want) {
+        ssize_t n = read(0, buf + have, want - have);
+        if (n <= 0) break;
+        have += (size_t)n;
+    }
+    return have;
+}
+static void put(const char *p, size_t n) {
+    while (n > 0) {
+        ssize_t w = write(1, p, n);
+        if (w <= 0) exit(9);
+        p += w;
+        n -= (size_t)w;
+    }
+}
+int main(int argc, char **argv) {
+    const char *how = argv[1];
+    if (strcmp(how, "tell") == 0) {
+        struct stat st;
+        if (fstat(0, &st) != 0) return 8;
+        if (S_ISREG(st.st_mode)) {
+            printf("a file of %lld bytes, time %lld\n", (long long)st.st_size,
+                   (long long)st.st_mtime);
+            printf("its end is at %lld\n", (long long)lseek(0, 0, SEEK_END));
+            lseek(0, 0, SEEK_SET);
+        } else {
+            printf("%s\n", S_ISFIFO(st.st_mode) ? "a pipe" : "neither");
+            printf("seek: %s\n", lseek(0, 0, SEEK_END) < 0 ? strerror(errno) : "it can");
+        }
+        errno = 0;
+        ssize_t w = write(0, "x", 1);
+        printf("write: %s\n", w < 0 ? strerror(errno) : "it can");
+        size_t n = fill(sizeof buf);
+        printf("read %zu: %.*s\n", n, (int)n, buf);
+        fflush(stdout);
+        return 0;
+    }
+    if (strcmp(how, "never") == 0) { puts("not read"); return 3; }
+    if (strcmp(how, "half") == 0) {
+        size_t n = fill(4 << 20);
+        close(0);
+        put(buf, n);
+        return 0;
+    }
+    if (strcmp(how, "all-first") == 0) { put(buf, fill(sizeof buf)); return 0; }
+    if (strcmp(how, "as-it-reads") == 0) {
+        for (;;) {
+            ssize_t n = read(0, buf, 65536);
+            if (n < 0) return 7;
+            if (n == 0) return 0;
+            put(buf, (size_t)n);
+        }
+    }
+    if (strcmp(how, "no-wait") == 0) {
+        return fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK) == 0 ? 0 : 6;
+    }
+    if (strcmp(how, "hold") == 0) {
+        /* A child in a session of its own keeps stdin open, unread, until
+           the file argv[2] is gone (or it has waited long enough). */
+        int ready[2];
+        if (pipe(ready) != 0) return 5;
+        if (fork() != 0) {
+            close(ready[1]);
+            return read(ready[0], buf, 1) == 1 ? 0 : 4;
+        }
+        setsid();
+        write(ready[1], "r", 1);
+        close(1);
+        close(2);
+        for (int i = 0; i < 6000 && access(argv[2], F_OK) == 0; i++) usleep(10000);
+        fclose(fopen(argv[3], "w"));
+        return 0;
+    }
+    for (;;) pause();
+}
+"#;
+
+    /// [`STDIN_PROBE`] built in `f/` of a fresh folder.
+    fn stdin_probe(tag: &str) -> (TempDir, PathBuf, PathBuf) {
+        let tmp = TempDir::new(tag);
+        let root = tmp.path().canonicalize().expect("root");
+        let build = root.join("migration/build/u1");
+        std::fs::create_dir_all(build.join("f")).expect("build dir");
+        let (src, bin) = (build.join("probe.c"), build.join("f/reads"));
+        std::fs::write(&src, STDIN_PROBE).expect("probe source");
+        let built = Command::new("cc").arg("-o").arg(&bin).arg(&src).status();
+        assert!(built.expect("cc runs").success(), "probe compiles");
+        (tmp, root, bin)
+    }
+
+    /// `bytes` as the program's standard input.
+    fn on_stdin(bytes: &[u8], stdin: Stdin) -> Option<RunInput<'_>> {
+        Some(RunInput {
+            name: "in.txt",
+            bytes,
+            stdin: Some(stdin),
+        })
+    }
+
+    /// 8 MiB that are not the same from one part to the next.
+    fn eight_mib() -> Vec<u8> {
+        (0..8usize << 20)
+            .map(|i| (i.wrapping_mul(31) >> 7) as u8)
+            .collect()
+    }
+
+    /// The scenario's input is the program's standard input: a file that it
+    /// may measure and seek in and not write to, or a pipe; the bytes are the
+    /// input's, and its folder is empty. Without, there is nothing to read.
+    #[test]
+    fn a_scenario_may_give_its_input_on_standard_input() {
+        let (_tmp, root, bin) = stdin_probe("stdin-kinds");
+        let r = runner(&root);
+        let host = (sandbox::sandbox_mode() == "sandbox-exec")
+            .then(|| HostDirs::from_env().expect("host dirs"));
+        let c = scenario_confinement(&r, host.as_ref(), &root);
+        let run = |input| {
+            c.run_scenario(&bin, &["tell"], input, None, Stdout::Pipe, &[])
+                .expect("runs")
+        };
+        let file = run(on_stdin(b"a line", Stdin::File));
+        assert_eq!(file.end, ScenarioEnd::Exited(0));
+        assert_eq!(
+            text(&file.stdout),
+            "a file of 6 bytes, time 0\nits end is at 6\nwrite: Bad file descriptor\n\
+             read 6: a line\n"
+        );
+        assert_eq!(file.before, Left::empty(), "its folder is empty");
+        assert_eq!(file.after, Left::empty());
+        let pipe = run(on_stdin(b"a line", Stdin::Pipe));
+        assert_eq!(pipe.end, ScenarioEnd::Exited(0));
+        assert_eq!(
+            text(&pipe.stdout),
+            "a pipe\nseek: Illegal seek\nwrite: Bad file descriptor\nread 6: a line\n"
+        );
+        assert_eq!(pipe.before, Left::empty());
+        // An empty input is read as one.
+        let none = text(&run(on_stdin(b"", Stdin::Pipe)).stdout);
+        assert!(none.ends_with("read 0: \n"), "{none}");
+        // Every other run: nothing there, as before the key existed.
+        for input in [None, in_folder("in.txt", b"a line")] {
+            let other = text(&run(input).stdout);
+            assert!(other.starts_with("neither\n"), "{other}");
+            assert!(other.ends_with("read 0: \n"), "{other}");
+        }
+    }
+
+    /// A program reads its pipe as it likes, or not at all: each ends as it
+    /// would from a shell.
+    #[test]
+    fn a_pipe_is_fed_whatever_the_program_reads_of_it() {
+        let (_tmp, root, bin) = stdin_probe("stdin-pipes");
+        let mut r = runner(&root);
+        let bytes = eight_mib();
+        let run = |r: &Runner, how: &str, args: &[&str]| {
+            let args: Vec<&str> = std::iter::once(how).chain(args.iter().copied()).collect();
+            // Unsandboxed: one of them starts a process.
+            scenario_confinement(r, None, &root)
+                .run_scenario(
+                    &bin,
+                    &args,
+                    on_stdin(&bytes, Stdin::Pipe),
+                    None,
+                    Stdout::Pipe,
+                    &[],
+                )
+                .expect("runs")
+        };
+        let never = run(&r, "never", &[]);
+        assert_eq!(never.end, ScenarioEnd::Exited(3));
+        assert_eq!(text(&never.stdout), "not read\n");
+        // Compared as printed, but for a `$` that is written twice.
+        let shown = |b: &[u8]| replace_bytes(b, b"$", b"$$");
+        for (how, len) in [
+            ("half", 4 << 20),
+            ("all-first", 8 << 20),
+            ("as-it-reads", 8 << 20),
+        ] {
+            let ran = run(&r, how, &[]);
+            assert_eq!(ran.end, ScenarioEnd::Exited(0), "{how}");
+            assert!(ran.stdout == shown(&bytes[..len]), "{how}");
+        }
+        // The end the harness keeps is then one that does not wait either.
+        assert_eq!(run(&r, "no-wait", &[]).end, ScenarioEnd::Exited(0));
+        // A process that outlives the program, the pipe still open in it.
+        let (stay, gone) = (root.join("stay"), root.join("gone"));
+        std::fs::write(&stay, "").expect("stay");
+        let held = run(
+            &r,
+            "hold",
+            &[&stay.to_string_lossy(), &gone.to_string_lossy()],
+        );
+        assert_eq!(held.end, ScenarioEnd::Exited(0));
+        assert!(!gone.exists(), "the run did not wait for that process");
+        std::fs::remove_file(&stay).expect("let it go");
+        // One that reads nothing and does not end is stopped in time.
+        r.timeout = Duration::from_secs(1);
+        assert_eq!(run(&r, "for-ever", &[]).end, ScenarioEnd::TimedOut);
+    }
+
+    /// The runs leave no descriptor open, the feeding thread's among them (it
+    /// holds one as long as it lives). Counted in a process of its own: the
+    /// tests beside this one open files too.
+    #[test]
+    fn a_run_leaves_no_descriptor_open() {
+        const ALONE: &str = "RUHARNESS_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "confine::tests::a_run_leaves_no_descriptor_open";
+            let out = Command::new(std::env::current_exe().expect("this test program"))
+                .args(["--exact", name, "--test-threads=1"])
+                .env(ALONE, "1")
+                .output()
+                .expect("starts");
+            assert!(
+                out.status.success() && text(&out.stdout).contains("1 passed"),
+                "{}{}",
+                text(&out.stdout),
+                text(&out.stderr)
+            );
+            return;
+        }
+        let (_tmp, root, bin) = stdin_probe("stdin-left");
+        let r = runner(&root);
+        let c = scenario_confinement(&r, None, &root);
+        let bytes = eight_mib();
+        let open = || std::fs::read_dir("/dev/fd").expect("/dev/fd").count();
+        let run = |how: &str, bin: &Path| {
+            for stdin in [Stdin::File, Stdin::Pipe] {
+                let input = on_stdin(&bytes, stdin);
+                c.run_scenario(bin, &[how], input, None, Stdout::Pipe, &[])
+                    .expect("runs");
+            }
+        };
+        run("never", &bin);
+        let before = open();
+        for how in ["never", "half", "no-wait", "as-it-reads"] {
+            run(how, &bin);
+        }
+        run("never", &root.join("no-such-program"));
+        assert_eq!(open(), before);
     }
 }
