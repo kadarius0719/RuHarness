@@ -38,6 +38,7 @@ pub mod ledger;
 pub mod memory_checker;
 pub mod not_judged;
 pub mod observer;
+pub mod own_tests;
 pub mod perf;
 pub mod plan;
 pub mod plan_run;

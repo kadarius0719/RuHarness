@@ -107,7 +107,7 @@ pub fn file_in(ledger_rel: &str) -> String {
 }
 
 /// A ledger's folder relative to its target root, `/`-separated.
-fn ledger_rel(ledger: &crate::ledger::Ledger) -> String {
+pub(crate) fn ledger_rel(ledger: &crate::ledger::Ledger) -> String {
     ledger
         .dir()
         .strip_prefix(ledger.target_root())
@@ -239,7 +239,7 @@ pub enum ParseError {
     TooNew(Error),
 }
 
-type Spanned<'a> = toml::Spanned<toml::de::DeValue<'a>>;
+pub(crate) type Spanned<'a> = toml::Spanned<toml::de::DeValue<'a>>;
 
 fn at(text: &str, span: std::ops::Range<usize>, message: String) -> ParseError {
     let (line, column) = line_column(text, span.start);
@@ -252,7 +252,7 @@ fn at(text: &str, span: std::ops::Range<usize>, message: String) -> ParseError {
 }
 
 /// 1-based line and column (in characters) of byte `offset` in `text`.
-fn line_column(text: &str, offset: usize) -> (usize, usize) {
+pub(crate) fn line_column(text: &str, offset: usize) -> (usize, usize) {
     let mut end = offset.min(text.len());
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -263,7 +263,7 @@ fn line_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-fn integer(v: &toml::de::DeValue<'_>) -> Option<i64> {
+pub(crate) fn integer(v: &toml::de::DeValue<'_>) -> Option<i64> {
     let i = v.as_integer()?;
     i64::from_str_radix(i.as_str(), i.radix()).ok()
 }

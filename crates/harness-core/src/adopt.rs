@@ -58,6 +58,7 @@ pub const FIXED_NAMES: &[&str] = &[
     "perf",
     "inputs",
     "inputs-check.json",
+    crate::own_tests::DIR,
     "cut",
     crate::export::RECORD_FILE,
     "map",
