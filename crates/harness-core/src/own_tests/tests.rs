@@ -505,7 +505,7 @@ fn a_finding_names_both_logs_both_times_and_the_way_to_the_piece() {
         [
             "A FINDING. Your command passes with the program all in C, in 2.0 s, and does not \
              pass with the program as it stands (1 of 2 pieces in Rust): there it had not ended \
-             after 30 minutes and was stopped",
+             when the run's 30 minutes were up and was stopped",
             "the run printed nothing",
             whole,
             beside,
@@ -525,7 +525,7 @@ fn a_finding_names_both_logs_both_times_and_the_way_to_the_piece() {
         late[0],
         "A FINDING. Your command passes with the program all in C, in 2.0 s, and does not pass \
          with the program as it stands (1 of 2 pieces in Rust): there the line `make helper` had \
-         not ended after 30 minutes and was stopped, so your command was not run"
+         not ended when the run's 30 minutes were up and was stopped, so your command was not run"
     );
     assert_eq!(
         late[5],
@@ -556,7 +556,7 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
     assert_eq!(
         said(&c_only(Outcome::OutOfTime, Ended::OutOfTime), &[]),
         [
-            "OUT OF TIME. With the program all in C your command had not ended after 30 minutes \
+            "OUT OF TIME. With the program all in C your command had not ended when the run's 30 minutes were up \
              and was stopped, with every process it had started. It was not run with the Rust, \
              and nothing is said of it",
             "the run printed nothing",
@@ -582,7 +582,7 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
         (&*late[0], &*late[4]),
         (
             "COULD NOT BE PREPARED. With the program all in C, the line `make helper` had not \
-             ended after 30 minutes and was stopped, so your command was not run, and nothing is \
+             ended when the run's 30 minutes were up and was stopped, so your command was not run, and nothing is \
              said of the Rust",
             "mend that line of `first` in migration/tools/t-main/own-tests/suites.toml, or raise \
              `minutes` for this suite (at most 240), then run this again"
@@ -629,7 +629,7 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
         (&*late[0], &*late[4]),
         (
             "COULD NOT BE PREPARED. With the stand-in, a program that only fails, the line `make \
-             helper` had not ended after 30 minutes and was stopped, so your command was not run, \
+             helper` had not ended when the run's 30 minutes were up and was stopped, so your command was not run, \
              and nothing is said of the Rust",
             "that line ended with 0 with the C, so it seems to wait for the program under test: \
              give it a limit of its own and write it into `run`, before your command and joined \
@@ -643,7 +643,7 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
         ),
         [
             "CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM. With the stand-in, a program that \
-             only fails, your command had not ended after 30 minutes and was stopped; with the \
+             only fails, your command had not ended when the run's 30 minutes were up and was stopped; with the \
              program all in C it took 1.0 s. A command that waits for the program cannot be told \
              from one that ignores it and is slow, so it was not run with the Rust, and nothing \
              is said of it",
@@ -703,7 +703,7 @@ fn each_run_is_told_as_it_starts_and_as_it_ends() {
         (
             Given::AsItStands,
             Ended::OutOfTime,
-            "with the program as it stands (1 of 2 pieces in Rust): had not ended after 1 minute \
+            "with the program as it stands (1 of 2 pieces in Rust): had not ended when the run's 1 minute was up \
              and was stopped, 1.0 s",
         ),
         (
@@ -716,7 +716,7 @@ fn each_run_is_told_as_it_starts_and_as_it_ends() {
             Given::StandIn,
             unprepared_in_time(),
             "with the stand-in, a program that only fails: could not be prepared (the line `make \
-             helper` had not ended after 1 minute, and was stopped), 1.0 s",
+             helper` had not ended when the run's 1 minute was up, and was stopped), 1.0 s",
         ),
         (
             Given::C,

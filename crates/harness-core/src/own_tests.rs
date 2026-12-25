@@ -888,6 +888,16 @@ pub fn time_words(seconds: f64) -> String {
     format!("{} h {:02} min", whole / 3600, whole % 3600 / 60)
 }
 
+/// "the run's 30 minutes were up", "the run's 1 minute was up": the limit is
+/// the whole run's, its `first` lines included.
+fn minutes_up(minutes: u32) -> String {
+    format!(
+        "the run's {} {} up",
+        minutes_words(minutes),
+        if minutes == 1 { "was" } else { "were" }
+    )
+}
+
 /// "30 minutes", "1 minute".
 fn minutes_words(minutes: u32) -> String {
     format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
@@ -922,17 +932,17 @@ pub fn ended_words(suite: &Suite, run: &RunReport, in_rust: usize, pieces: usize
         Ended::Ended { code: 0 } => "passes (your command ended with 0)".to_string(),
         Ended::Ended { code } => format!("does not pass (your command ended with {code})"),
         Ended::OutOfTime => format!(
-            "had not ended after {} and was stopped",
-            minutes_words(suite.minutes)
+            "had not ended when {} and was stopped",
+            minutes_up(suite.minutes)
         ),
         Ended::CouldNotBePrepared { line, code } => format!(
             "could not be prepared (the line `{}` ended with {code})",
             crate::text::safe_line(line)
         ),
         Ended::NotPreparedInTime { line } => format!(
-            "could not be prepared (the line `{}` had not ended after {}, and was stopped)",
+            "could not be prepared (the line `{}` had not ended when {}, and was stopped)",
             crate::text::safe_line(line),
-            minutes_words(suite.minutes)
+            minutes_up(suite.minutes)
         ),
         Ended::CouldNotBeStarted => "could not be started".to_string(),
     };
@@ -1005,18 +1015,18 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
         Outcome::RustDoesNotPass => {
             let how = match report.run(Given::AsItStands).map(|r| &r.ended) {
                 Some(Ended::OutOfTime) => format!(
-                    "there it had not ended after {} and was stopped",
-                    minutes_words(suite.minutes)
+                    "there it had not ended when {} and was stopped",
+                    minutes_up(suite.minutes)
                 ),
                 Some(Ended::CouldNotBePrepared { line, code }) => format!(
                     "there the line `{}` ended with {code}, so your command was not run",
                     crate::text::safe_line(line)
                 ),
                 Some(Ended::NotPreparedInTime { line }) => format!(
-                    "there the line `{}` had not ended after {} and was stopped, so your command \
+                    "there the line `{}` had not ended when {} and was stopped, so your command \
                      was not run",
                     crate::text::safe_line(line),
-                    minutes_words(suite.minutes)
+                    minutes_up(suite.minutes)
                 ),
                 Some(Ended::Ended { code }) => {
                     format!(
@@ -1118,10 +1128,10 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
         Outcome::StandInOutOfTime => {
             lines.push(format!(
                 "CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM. With {STAND_IN}, your command \
-                 had not ended after {} and was stopped; with the program all in C it took {}. A \
+                 had not ended when {} and was stopped; with the program all in C it took {}. A \
                  command that waits for the program cannot be told from one that ignores it and \
                  is slow, so it was not run with the Rust, and nothing is said of it",
-                minutes_words(suite.minutes),
+                minutes_up(suite.minutes),
                 took(Given::C)
             ));
             explain(&mut lines, Given::StandIn);
@@ -1152,8 +1162,8 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
                 match code {
                     Some(code) => format!("ended with {code}"),
                     None => format!(
-                        "had not ended after {} and was stopped",
-                        minutes_words(suite.minutes)
+                        "had not ended when {} and was stopped",
+                        minutes_up(suite.minutes)
                     ),
                 }
             ));
@@ -1181,10 +1191,10 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
         }
         Outcome::OutOfTime => {
             lines.push(format!(
-                "OUT OF TIME. With the program all in C your command had not ended after {} and \
+                "OUT OF TIME. With the program all in C your command had not ended when {} and \
                  was stopped, with every process it had started. It was not run with the Rust, \
                  and nothing is said of it",
-                minutes_words(suite.minutes)
+                minutes_up(suite.minutes)
             ));
             explain(&mut lines, Given::C);
             lines.push(format!(
