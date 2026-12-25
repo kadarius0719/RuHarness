@@ -631,9 +631,9 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
             "COULD NOT BE PREPARED. With the stand-in, a program that only fails, the line `make \
              helper` had not ended after 30 minutes and was stopped, so your command was not run, \
              and nothing is said of the Rust",
-            "that line ended with the C, so it seems to wait for the program under test: give it \
-             a limit of its own in migration/tools/t-main/own-tests/suites.toml, for it must end \
-             with a program that only fails, too"
+            "that line ended with 0 with the C, so it seems to wait for the program under test: \
+             give it a limit of its own and write it into `run`, before your command and joined \
+             to it with `&&`, in migration/tools/t-main/own-tests/suites.toml"
         )
     );
     assert_eq!(

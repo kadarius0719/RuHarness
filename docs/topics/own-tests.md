@@ -26,7 +26,7 @@ Do it early. With no piece in Rust yet it runs the C and the program that only f
 
 ## What it says
 
-First it shows each line it is about to run, as your file has it. Then, for each suite, in turn:
+For each suite it first shows the lines it is about to run, as your file has them. Then, in turn:
 
 1. **With the program all in C.** Your command must end with 0 here, or it cannot judge the Rust: the last 15 lines of its output say why.
 2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must end here too, and *not* with 0. If it ends with 0, it passes with a program that only fails, so a pass would not show that your tests use the program they are given. If it has not ended when the time is up, nobody can say whether it waits for the program or ignores it and is slow. The stand-in shows that your tests use the program they are given somewhere; the tool cannot see how much of them does. Tests that build a program of their own for most of their cases still pass this step if one case uses the given one.
@@ -59,7 +59,7 @@ env = { WORDCOUNT = "{program}" }
 minutes = 60
 ```
 
-- `first`: lines run before the command, to build a helper it needs (at most 8). One that fails ends the run. Each must end with the stand-in too: a line that waits for the program to work needs a limit of its own.
+- `first`: lines run before the command, to build a helper it needs (at most 8). One that fails ends the run. Each must end with 0 with the stand-in too, so a line that uses the program under test belongs in `run`, before your command and joined to it with `&&`.
 - `program`: the file name the program gets, when your tests care. Without it, the name the tool runs it under.
 - `env`: what your tests read from the environment. `{program}` may stand here too. (Inside `"$( … )"` in a line, use such a name, `"$( "$WORDCOUNT" -v )"`, and not `{program}`: a path with a space in it would break apart there.)
 - `minutes`: how long one run may take, its `first` lines included: 1 to 240, and 30 when you do not say.

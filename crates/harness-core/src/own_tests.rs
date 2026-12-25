@@ -1165,9 +1165,9 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
                      in {file}"
                 ),
                 (Given::StandIn, None) => format!(
-                    "that line ended with the C, so it seems to wait for the program under test: \
-                     give it a limit of its own in {file}, for it must end with a program that \
-                     only fails, too"
+                    "that line ended with 0 with the C, so it seems to wait for the program under \
+                     test: give it a limit of its own and write it into `run`, before your command \
+                     and joined to it with `&&`, in {file}"
                 ),
                 (_, Some(_)) => {
                     format!("mend that line of `first` in {file}, then run this again")
