@@ -6231,7 +6231,8 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |
 | `named` | null when nothing differed, or when `no_library` says why no piece was tried; else `{tried: [{unit, outcome}], goes_away_with: [unit], not_tried}` (`outcome` `goes-away`, `stays` or `does-not-link`; `not_tried` the pieces in Rust past 40) |
 | `no_library` | (since 2026-12-24; additive, absent when empty) why a difference has no `named`: the pieces in Rust, in the plan's order, that did not build as a library of their own while cargo built the program. A report of an older version has no such field and may name the piece holding `main` for another piece's fault: that can be so where `named.goes_away_with` is that piece and another of its `pieces` has `in_use` `c`; whether it is so, the report does not say (`harness_core::inputs_check::name_may_be_wrong`). The cockpit then does not repeat that name, says why, and offers the check again |
-| `plan_pieces` | (since 2026-12-19; additive, omitted when absent) how many pieces the plan held when it ran. When fewer of the report's `pieces` are in use as Rust, the summary names what it compared: `inputs check: 20 runs (10 inputs, 1 way): the program as it stands (3 of 30 pieces in Rust) and the all-C program agree on every one`, or `inputs check: 2 of 20 runs differ between the program as it stands (3 of 30 pieces in Rust) and the all-C program.` A finished program, or a report without it, keeps the words above |
+| `plan_pieces` | (since 2026-12-19; additive, omitted when absent) how many pieces the plan held when it ran. When fewer of the report's `pieces` are in use as Rust, the summary names what it compared: `inputs check: 20 runs (10 inputs, 1 way): the program as it stands (3 of 30 pieces in Rust) and the all-C program agree on every one`, or `inputs check: 2 of 20 runs differ between the program as it stands (3 of 30 pieces in Rust) and the all-C program.` The program is called the Rust program, in the words above, only when no piece of it stayed C (`stay_c` below too). A report without `plan_pieces` keeps the words above, unless one of its own `pieces` was in use as `c`: then it says `the program as it stands and the all-C program` |
+| `stay_c` | (since 2026-12-25; additive, omitted when 0) how many more pieces stayed C when it ran, outside `plan_pieces`: the pieces set aside and those no test program can check, less the units that are no piece of the program any more, as `build --to` and `own-tests` count them. The summary, and the cockpit's card, then never say the Rust program: `the program as it stands (30 of 30 pieces in Rust; 1 more stays C) and the all-C program agree on every one`. A report written before 2026-12-25 has no such count, and reads as if none stayed C: where every piece `plan_pieces` counts was in Rust and another stayed C, it is still called the Rust program, until the next `inputs check` writes the report again |
 
 **Out of date.** `harness_core::inputs_check::state(root, report, pieces_now)`: `None` without a
 report; `Fresh` when its `pieces` (unit and `rust`, in order) are exactly the pieces in Rust
@@ -6678,15 +6679,15 @@ test program. When some of those left out are still pieces of the program they a
 `(28 of 30 pieces in Rust; 2 more stay C)`, `(30 of 30 pieces in Rust; 1 more stays C)`; only when
 there are none does the line of a program with every piece in Rust read `(all M pieces in Rust)`. A
 unit that is no piece of the program any more (its file left the program, or other pieces hold its
-C) is in neither number. One case differs until the plan is made again: once the C of a piece with
-no test program changes, `state status` counts that piece at once, and this command still leaves it
-out and names it. (Until 2026-12-25 M was every unit of the plan.) The two re-check lines appear
-only when their count is not zero, counting only pieces in Rust in this build, picked as `verify
---made-elsewhere` and `verify --behind` pick them. A piece in Rust whose test program's own check
-does not count adds `build: <unit>: its test program is out of date: <why>; <what to do>`, and is in
-the event's `attention`; it stops nothing. Progress lines before them are `inputs check`'s (`build:
-building the C program…`, …). With `--json` every line is a `message` event and one `build` event
-comes before the last line (the events table).
+C) is in neither number. Once the C of a piece with no test program changes, the answer that none
+can check it was about other C, and `state status`, this command, `own-tests` and `inputs check` all
+count the piece as any other at once. (Until 2026-12-25 M was every unit of the plan.) The two
+re-check lines appear only when their count is not zero, counting only pieces in Rust in this build,
+picked as `verify --made-elsewhere` and `verify --behind` pick them. A piece in Rust whose test
+program's own check does not count adds `build: <unit>: its test program is out of date: <why>;
+<what to do>`, and is in the event's `attention`; it stops nothing. Progress lines before them are
+`inputs check`'s (`build: building the C program…`, …). With `--json` every line is a `message`
+event and one `build` event comes before the last line (the events table).
 
 ### `<dir>/.ruharness-build` (`ruharness-build` v1, written by `build --to`)
 
