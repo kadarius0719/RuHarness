@@ -605,8 +605,6 @@ const ASKS_C: &str = include_str!("fixtures/own-tests-asks.c");
 /// What a project's own tests ordinarily do, each checked by its result.
 const NEEDS_SH: &str = include_str!("fixtures/own-tests-needs.sh");
 
-/// The confinement refuses everything but the acts these lines need: a macOS
-/// or a change of the profile that takes one of them away is seen here.
 /// The number of pieces is the one `state status` says (zstd, 2026-12-25: one
 /// said 46 of 46 and the other 46 of 47): a unit that is no piece of the
 /// program is not counted. "All" is said only when no piece stays C.
@@ -652,6 +650,8 @@ fn the_pieces_are_counted_as_the_status_counts_them() {
     );
 }
 
+/// The confinement refuses everything but the acts these lines need: a macOS
+/// or a change of the profile that takes one of them away is seen here.
 #[test]
 fn what_a_project_s_tests_ordinarily_need_works_in_a_run() {
     let p = project("own-tests-needs");
