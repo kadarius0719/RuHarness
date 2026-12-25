@@ -375,7 +375,11 @@ impl Feeder {
     /// same pipe.
     fn start(rest: PipeReader, mut to: PipeWriter, bytes: Vec<u8>) -> Feeder {
         let thread = std::thread::spawn(move || {
-            // No reader left is the program's own end, never a fault here.
+            // This ends because the pipe is read to its end, by the program
+            // or by `Drop`: the harness's own reading end is open until then,
+            // whatever the program does with its. Only when `Drop` could not
+            // read that end, and gave it up, can the write fail; the program
+            // is gone by then, and its result does not hang on it.
             let _ = to.write_all(&bytes);
         });
         Feeder {
