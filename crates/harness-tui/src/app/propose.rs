@@ -752,6 +752,7 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:text\"\n\n\
             "workloads.toml, the rules:",
             "^[a-z0-9][a-z0-9-]{0,23}$",
             "sample:text",
+            "- stdin: optional, only with input; \"file\" or \"pipe\"",
             "runs: 5 to 31",
         ] {
             // As read: its lines wrapped.
