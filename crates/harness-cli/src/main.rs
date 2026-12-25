@@ -19,6 +19,7 @@ mod gen_driver;
 mod hand_edit;
 mod inputs;
 mod missed;
+mod own_tests;
 mod perf;
 mod project;
 mod project_accept;
@@ -172,6 +173,9 @@ impl Cmd {
             Cmd::Inputs {
                 cmd: InputsCmd::Check { target, .. },
             } => project(&target.target),
+            Cmd::OwnTests {
+                cmd: OwnTestsCmd::Init { target } | OwnTestsCmd::Run { target, .. },
+            } => project(&target.target),
             Cmd::Export { target, .. } => project(&target.target),
             Cmd::Build { target, .. } => project(&target.target),
             Cmd::Project {
@@ -222,6 +226,9 @@ impl Cmd {
             },
             Cmd::Inputs {
                 cmd: InputsCmd::Check { target, .. },
+            } => target,
+            Cmd::OwnTests {
+                cmd: OwnTestsCmd::Init { target } | OwnTestsCmd::Run { target, .. },
             } => target,
             Cmd::Export { target, .. } => target,
             Cmd::Build { target, .. } => target,
@@ -579,6 +586,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: InputsCmd,
     },
+    /// Run your project's own tests on the C program and on the Rust program
+    ///
+    /// The project's own tests: the command you write in a small file, run
+    /// with the program all in C, with a stand-in that only fails and with
+    /// the program as it stands, each time in a fresh copy of the project
+    /// (docs/topics/own-tests.md)
+    OwnTests {
+        #[command(subcommand)]
+        cmd: OwnTestsCmd,
+    },
     /// Write the finished Rust program into a folder of its own
     ///
     /// Once every piece and the program's start are in Rust: write the
@@ -810,6 +827,33 @@ enum InputsCmd {
         /// A test hook: at most this many inputs
         #[arg(long, hide = true)]
         max_inputs: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum OwnTestsCmd {
+    /// Write a starter own-tests/suites.toml beside the plan (never over one):
+    /// name there the command that runs your project's tests
+    Init {
+        #[command(flatten)]
+        target: TargetArg,
+    },
+    /// Run each test command of own-tests/suites.toml with the program all in
+    /// C, then with a stand-in that only fails (do the tests notice what they
+    /// are given?), then with the program as it stands, your Rust in it. Each
+    /// run is made in a fresh copy of the project, with no network and no
+    /// terminal; it can read nothing else of your home folder and write only
+    /// in its own folders. It changes nothing of the project but
+    /// own-tests/report.json and own-tests/logs/, and it asks no model. Exit
+    /// status: 0 when every suite passes with both programs and not with the
+    /// stand-in, 10 when one passes with the C and not with the Rust, 1 when
+    /// one could not say
+    Run {
+        #[command(flatten)]
+        target: TargetArg,
+        /// Only this suite
+        #[arg(long, value_name = "NAME")]
+        suite: Option<String>,
     },
 }
 
@@ -1238,6 +1282,10 @@ fn run(cmd: Cmd) -> Result<u8> {
                     max_inputs,
                 },
         } => inputs::cmd_check(target, allow_unsandboxed, max_inputs),
+        Cmd::OwnTests { cmd } => match cmd {
+            OwnTestsCmd::Init { target } => own_tests::cmd_init(target),
+            OwnTestsCmd::Run { target, suite } => own_tests::cmd_run(target, suite.as_deref()),
+        },
         Cmd::Export {
             to,
             name,

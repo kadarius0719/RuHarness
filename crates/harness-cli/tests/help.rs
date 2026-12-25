@@ -17,6 +17,7 @@ const ORDER: &[&str] = &[
     "promote",
     "verify",
     "inputs",
+    "own-tests",
     "export",
     "build",
     "state",

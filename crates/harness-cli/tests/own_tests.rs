@@ -1,0 +1,714 @@
+//! `harness own-tests init | run` through the binary, on the oracle's
+//! two-piece fixture with a test script of its own: every case a person can
+//! meet, the report, the confinement point by point, the project unchanged,
+//! Ctrl-C. The expected texts are written by hand.
+
+#![cfg(target_os = "macos")]
+
+#[path = "../../harness-oracle/tests/common/mod.rs"]
+mod common;
+
+use common::{two, write, TempDir};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// `tests/run.sh <program>`: what the program prints of a file of 5 bytes, as
+/// worked out by hand (5*31+7 = 162; 7+39+71+103+135 = 355).
+const RUN_SH: &str = "#!/bin/sh\nprintf hello > in.txt\n\
+got=$(\"$1\" -c in.txt) || { echo \"the program ended with $?\"; exit 3; }\n\
+echo \"got $got\"\nif [ \"$got\" != \"355 162\" ]; then echo 'wanted 355 162'; exit 1; fi\n";
+
+/// A callee whose Rust differs from the C for 5, and only there.
+const CALLEE_RS_WRONG: &str = "#[no_mangle]\npub extern \"C\" fn callee_mix(a: i32) -> i32 {\n\
+    if a == 5 { return 8; }\n    (a as u32).wrapping_mul(31).wrapping_add(7) as i32\n}\n";
+
+struct Project {
+    tmp: TempDir,
+    root: PathBuf,
+}
+
+/// The fixture, all pieces in C, with the test script.
+fn project(tag: &str) -> Project {
+    let tmp = TempDir::new(tag);
+    let root = tmp.path().join("p");
+    two::lay_out(&root);
+    write(&root.join("tests/run.sh"), RUN_SH);
+    Project { tmp, root }
+}
+
+impl Project {
+    fn suites(&self, text: &str) -> &Project {
+        write(&self.root.join("migration/own-tests/suites.toml"), text);
+        self
+    }
+
+    /// The callee accepted, with `rust`.
+    fn callee(&self, rust: &str) -> &Project {
+        two::write_piece_crate(&self.root, "u-callee", "callee_rs", rust);
+        two::set_plan(&self.root, "verified", "pending", "\"u-callee\"");
+        self
+    }
+
+    fn harness(&self, args: &[&str]) -> Said {
+        harness_core::adopt::testing::adoption_file();
+        let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+            .args(args)
+            .current_dir(&self.root)
+            .output()
+            .expect("run harness");
+        Said {
+            code: out.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&out.stdout).into_owned(),
+            err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
+
+    fn run(&self, more: &[&str]) -> Said {
+        self.harness(&[&["own-tests", "run"], more].concat())
+    }
+
+    fn log(&self, suite: &str, run: &str) -> String {
+        let path = format!("migration/own-tests/logs/{suite}/{run}.log");
+        std::fs::read_to_string(self.root.join(path)).expect("a log")
+    }
+
+    fn report(&self) -> serde_json::Value {
+        let path = self.root.join("migration/own-tests/report.json");
+        serde_json::from_slice(&std::fs::read(path).expect("a report")).expect("JSON")
+    }
+
+    /// Every file of the project outside the command's own folder and the
+    /// harness's build scratch, with its bytes and its time.
+    fn fingerprint(&self) -> BTreeMap<PathBuf, (String, std::time::SystemTime)> {
+        fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, (String, std::time::SystemTime)>) {
+            for entry in std::fs::read_dir(dir).expect("folder").flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                if ["own-tests", "build", "target", ".lock"].contains(&name.to_str().expect("text"))
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(&path, out);
+                } else {
+                    let time = entry.metadata().expect("meta").modified().expect("time");
+                    let hash = harness_core::hash::file_hash(&path).expect("hash");
+                    out.insert(path, (hash, time));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(&self.root, &mut out);
+        out
+    }
+}
+
+#[derive(Debug)]
+struct Said {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+impl Said {
+    /// The printed line that begins so.
+    fn line(&self, start: &str) -> &str {
+        self.out
+            .lines()
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("no line {start:?}: {self:?}"))
+    }
+}
+
+/// `text` with every time in it ("1.2 s") as "T s".
+fn no_times(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(' ')
+        .map(|w| {
+            let n = w.trim_start_matches('(');
+            if n.contains('.') && n.parse::<f64>().is_ok() {
+                "T".to_string()
+            } else {
+                w.to_string()
+            }
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// Whether a process of this id runs.
+fn runs(pid: &str) -> bool {
+    Command::new("/bin/kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("kill -0")
+        .success()
+}
+
+const PLAY: &str = "[[suite]]\nname = \"play\"\nrun = \"sh tests/run.sh {program}\"\n";
+
+#[test]
+fn init_writes_a_starter_once_and_a_run_of_it_says_what_to_do() {
+    let p = project("own-tests-init");
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1);
+    assert_eq!(
+        said.err,
+        "error: own-tests: there is no migration/own-tests/suites.toml yet: `harness own-tests \
+         init` writes a starter to fill in\n"
+    );
+    let said = p.harness(&["own-tests", "init"]);
+    assert_eq!(said.code, 0, "{said:?}");
+    assert_eq!(
+        said.out,
+        "own-tests: wrote a starter to migration/own-tests/suites.toml — write your test \
+         command in it, then run `harness own-tests run`\n"
+    );
+    let file = p.root.join("migration/own-tests/suites.toml");
+    let starter = std::fs::read_to_string(&file).expect("the starter");
+    assert_eq!(starter, harness_core::own_tests::STARTER);
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1);
+    assert_eq!(
+        said.err,
+        "error: own-tests: migration/own-tests/suites.toml holds no suite yet: add a [[suite]] \
+         with a name and the command that runs your tests (the file's own comments show one)\n"
+    );
+
+    write(&file, "mine");
+    let said = p.harness(&["own-tests", "init"]);
+    assert_eq!(said.code, 1);
+    assert_eq!(
+        said.err,
+        "error: migration/own-tests/suites.toml exists; `own-tests init` never overwrites it\n"
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("text"), "mine");
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1);
+    assert!(
+        said.err.starts_with(
+            "error: own-tests: migration/own-tests/suites.toml line 1, column 5: not valid TOML: "
+        ),
+        "{said:?}"
+    );
+    // Nothing was built and nothing written beside the file.
+    assert!(!p.root.join("migration/build/.own-tests").exists());
+    assert!(!p.root.join("migration/own-tests/report.json").exists());
+}
+
+#[test]
+fn with_every_piece_in_c_two_runs_are_made_and_each_other_case_is_told() {
+    let p = project("own-tests-c");
+    p.suites(&format!(
+        "schema_version = 1\n{PLAY}\
+         [[suite]]\nname = \"blind\"\nrun = \"echo tested; true {{program}}\"\n\
+         [[suite]]\nname = \"broken\"\nrun = \"echo one; echo two >&2; exit 9; {{program}}\"\n\
+         [[suite]]\nname = \"unready\"\nfirst = [\"echo ready\", \"exit 4\", \"echo never\"]\n\
+         run = \"echo never; {{program}}\"\n\
+         [[suite]]\nname = \"uses-it\"\nfirst = [\"{{program}} -c tests/run.sh\"]\n\
+         run = \"{{program}} -c tests/run.sh\"\n"
+    ));
+    let before = p.fingerprint();
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1, "{said:?}");
+    assert_eq!(p.fingerprint(), before);
+
+    // The common words, once each, before any run.
+    let lines: Vec<&str> = said.out.lines().collect();
+    let at = |start: &str| {
+        let all: Vec<usize> = (0..lines.len())
+            .filter(|i| lines[*i].starts_with(start))
+            .collect();
+        assert_eq!(all.len(), 1, "{start:?}: {said:?}");
+        all[0]
+    };
+    let means = at("own-tests: \"passes\" means one thing here: your command ended with 0.");
+    assert!(at("own-tests: each run is made in a fresh copy of the project, with no") < means);
+
+    // A project set up before anything moved: two runs, nothing to compare.
+    let first = at("own-tests: play: running it with the program all in C (at most 30 minutes)…");
+    assert!(means < first);
+    let play: Vec<String> = lines[first..first + 6]
+        .iter()
+        .map(|l| no_times(l))
+        .collect();
+    assert_eq!(
+        play,
+        [
+            "own-tests: play: running it with the program all in C (at most 30 minutes)…",
+            "own-tests: play: with the program all in C: passes (your command ended with 0), T s",
+            "own-tests: play: running it with the stand-in, a program that only fails (at most \
+             30 minutes)…",
+            "own-tests: play: with the stand-in, a program that only fails: does not pass (your \
+             command ended with 3), T s",
+            "own-tests: play: READY, NOTHING MORE TO COMPARE YET. Your command passes with the \
+             program all in C, in T s, and does not pass with the stand-in, a program that only \
+             fails, so your tests do notice the program they are given",
+            "own-tests:   no piece is in Rust yet: run `harness own-tests run` again once you \
+             have accepted one",
+        ]
+    );
+    assert_eq!(p.log("play", "c"), "got 355 162\n");
+    assert_eq!(p.log("play", "stand-in"), "the program ended with 1\n");
+
+    // One that ignores the program: told, and no third run.
+    assert!(said
+        .line("own-tests: blind: SAYS NOTHING OF THE RUST.")
+        .ends_with("it passes whatever program it is given. So it was not run with the Rust"));
+    // One that does not pass with the C: its last lines, both streams in the
+    // order written, and no run after it.
+    let broken = at("own-tests: broken: CANNOT JUDGE THE RUST.");
+    assert_eq!(
+        lines[broken + 1..broken + 5],
+        [
+            "own-tests:   the last 2 lines of its log:",
+            "own-tests:     | one",
+            "own-tests:     | two",
+            "own-tests:   its whole log: migration/own-tests/logs/broken/c.log",
+        ]
+    );
+    // A line before the command that fails: named, the command not run.
+    assert_eq!(
+        said.line("own-tests: unready: COULD"),
+        "own-tests: unready: COULD NOT BE PREPARED. With the program all in C, the line `exit \
+         4` ended with 4, so your command was not run, and nothing is said of the Rust"
+    );
+    assert_eq!(p.log("unready", "c"), "ready\n");
+    // One such line that needs the program itself.
+    assert_eq!(
+        said.line("own-tests: uses-it: COULD"),
+        "own-tests: uses-it: COULD NOT BE PREPARED. With the stand-in, a program that only \
+         fails, the line `{program} -c tests/run.sh` ended with 1, so your command was not run, \
+         and nothing is said of the Rust"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&"own-tests: wrote migration/own-tests/report.json")
+    );
+
+    let report = p.report();
+    let told: Vec<(String, String, usize)> = report["suites"]
+        .as_array()
+        .expect("suites")
+        .iter()
+        .map(|s| {
+            (
+                s["suite"]["name"].as_str().expect("name").to_string(),
+                s["outcome"].as_str().expect("word").to_string(),
+                s["runs"].as_array().expect("runs").len(),
+            )
+        })
+        .collect();
+    let told: Vec<(&str, &str, usize)> = told.iter().map(|(a, b, n)| (&**a, &**b, *n)).collect();
+    assert_eq!(
+        told,
+        [
+            ("play", "nothing-in-rust", 2),
+            ("blind", "stand-in-passes", 2),
+            ("broken", "c-does-not-pass", 1),
+            ("unready", "not-prepared", 1),
+            ("uses-it", "not-prepared", 2),
+        ]
+    );
+    let logs = p.root.join("migration/own-tests/logs");
+    assert_eq!(
+        std::fs::read_to_string(logs.join(".gitignore")).expect("text"),
+        "*\n"
+    );
+
+    let said = p.run(&["--suite", "playful"]);
+    assert_eq!(said.code, 1);
+    assert_eq!(
+        said.err,
+        "error: own-tests: migration/own-tests/suites.toml has no suite called \"playful\": it \
+         has play, blind, broken, unready, uses-it\n"
+    );
+}
+
+#[test]
+fn rust_that_does_as_the_c_passes_and_rust_that_differs_is_a_finding() {
+    let p = project("own-tests-rust");
+    p.callee(two::CALLEE_RS).suites(&format!(
+        "{PLAY}program = \"my two\"\nminutes = 7\n\
+         [[suite]]\nname = \"env\"\nfirst = [\"cp tests/run.sh t.sh\"]\n\
+         run = 'sh t.sh \"$TWO\"'\nenv = {{ TWO = \"{{program}}\", PATH = \"/usr/bin:/bin\" }}\n"
+    ));
+    let said = p.run(&[]);
+    assert_eq!(said.code, 0, "{said:?}");
+    for suite in ["play", "env"] {
+        assert_eq!(
+            no_times(said.line(&format!("own-tests: {suite}: PASSES."))),
+            format!(
+                "own-tests: {suite}: PASSES. Your command passes with the program as it stands \
+                 (1 of 2 pieces in Rust), in T s; with the program all in C it took T s. It does \
+                 not pass with the stand-in, a program that only fails, so your tests do notice \
+                 the program they are given"
+            )
+        );
+    }
+    let mut report = p.report();
+    let ran_at = report["suites"][0]["ran_at"].take();
+    assert_eq!(ran_at.as_str().expect("a time").len(), 20);
+    let rust = report["suites"][0]["accepted"][0]["rust"].take();
+    assert!(rust.as_str().expect("a digest").starts_with("blake3:"));
+    for run in report["suites"][0]["runs"].as_array_mut().expect("runs") {
+        assert!(run["seconds"].take().as_f64().expect("a number") >= 0.0);
+    }
+    assert_eq!(report["schema"], "ruharness-own-tests");
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["tool"], serde_json::Value::Null);
+    assert_eq!(
+        report["suites"][0],
+        serde_json::json!({
+            "suite": {
+                "name": "play",
+                "first": [],
+                "run": "sh tests/run.sh {program}",
+                "program": "my two",
+                "env": {},
+                "minutes": 7,
+            },
+            "ran_at": null,
+            "outcome": "passes",
+            "program": "my two",
+            "pieces": 2,
+            "accepted": [{ "unit": "u-callee", "rust": null, "in_use": "rust" }],
+            "runs": [
+                {
+                    "given": "c", "ended": { "how": "ended", "code": 0 }, "seconds": null,
+                    "log": "logs/play/c.log", "log_bytes": 12, "log_cut": false,
+                },
+                {
+                    "given": "stand-in", "ended": { "how": "ended", "code": 3 },
+                    "seconds": null, "log": "logs/play/stand-in.log", "log_bytes": 25,
+                    "log_cut": false,
+                },
+                {
+                    "given": "as-it-stands", "ended": { "how": "ended", "code": 0 },
+                    "seconds": null, "log": "logs/play/as-it-stands.log", "log_bytes": 12,
+                    "log_cut": false,
+                },
+            ],
+        })
+    );
+
+    // The same project with a callee that differs where the script looks.
+    p.callee(CALLEE_RS_WRONG);
+    let env_before = p.report()["suites"][1].clone();
+    let said = p.run(&["--suite", "play"]);
+    assert_eq!(said.code, 10, "{said:?}");
+    let lines: Vec<String> = said
+        .out
+        .lines()
+        .skip_while(|l| !l.starts_with("own-tests: play: A FINDING."))
+        .map(no_times)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "own-tests: play: A FINDING. Your command passes with the program all in C, in T s, \
+             and does not pass with the program as it stands (1 of 2 pieces in Rust): there it \
+             ended with 1, after T s",
+            "own-tests:   the last 2 lines of its log:",
+            "own-tests:     | got 355 8",
+            "own-tests:     | wanted 355 162",
+            "own-tests:   its whole log: migration/own-tests/logs/play/as-it-stands.log",
+            "own-tests:   the same command's log with the C, to lay beside it: \
+             migration/own-tests/logs/play/c.log",
+            "own-tests:   to find the piece: put the input that test uses in migration/inputs/ \
+             and run `harness inputs check`. A test that does not end the same way every time \
+             can do this too: run this again to see",
+            "own-tests: wrote migration/own-tests/report.json",
+        ]
+    );
+    // The suite that was not run keeps its result and its logs.
+    let report = p.report();
+    assert_eq!(report["suites"][0]["outcome"], "rust-does-not-pass");
+    assert_eq!(report["suites"][1], env_before);
+    assert_eq!(p.log("env", "as-it-stands"), "got 355 162\n");
+
+    // A piece accepted whose Rust does not build: no pass is said of it.
+    p.callee("this is no Rust\n");
+    let said = p.run(&["--suite", "play"]);
+    assert_eq!(said.code, 1, "{said:?}");
+    assert_eq!(
+        said.out.lines().rev().nth(1),
+        Some(
+            "own-tests:   no piece's Rust builds now, so the program as it stands is the same \
+             C: verify the piece to see why"
+        )
+    );
+    // The run that was not made leaves no log of an earlier one.
+    let old = p
+        .root
+        .join("migration/own-tests/logs/play/as-it-stands.log");
+    assert!(!old.exists());
+
+    // The event of a suite, on the stream of events.
+    let said = p.run(&["--suite", "play", "--json"]);
+    let event = said.line("{\"k\":\"own-tests\"");
+    assert_eq!(
+        event,
+        "{\"k\":\"own-tests\",\"suite\":\"play\",\"outcome\":\"nothing-in-rust\",\"in_rust\":0,\
+         \"pieces\":2}"
+    );
+}
+
+/// What a suite tries from inside: each line is a name and a command that
+/// must not end with 0. `{…}` are the test's own values.
+const TRIES: &[(&str, &str)] = &[
+    (
+        "connect",
+        "python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 5)'",
+    ),
+    (
+        "listen",
+        "python3 -c 'import socket; s = socket.socket(); s.bind((\"127.0.0.1\", 0))'",
+    ),
+    ("read outside", "cat '{outside}/secret.txt'"),
+    ("list outside", "ls '{outside}'"),
+    ("read the project itself", "cat '{root}/src/two/main.c'"),
+    ("write outside", "echo x > '{outside}/new'"),
+    (
+        "write the project itself",
+        "echo x >> '{root}/src/two/main.c'",
+    ),
+    ("write the plan", "echo x >> '{root}/migration/plan.toml'"),
+    ("write /tmp", "echo x > /tmp/ruharness-own-tests-probe"),
+    ("change the program", "echo x >> \"$1\""),
+    ("replace the program", "rm -f \"$1\""),
+    ("write beside its folders", "echo x > \"$HOME/../new\""),
+    ("link a file in", "ln '{outside}/secret.txt' got"),
+    ("read the terminal", ": < /dev/tty"),
+    ("write to the terminal", ": > /dev/tty"),
+    ("signal the harness's caller", "kill -0 {pid}"),
+    ("signal the first process", "kill -0 1"),
+    ("start a set-user-id program", "/bin/ps"),
+    (
+        "read another process's environment",
+        "python3 tests/args.py {pid}",
+    ),
+    ("ask a system service", "launchctl print system"),
+    ("lock a file", "chflags uchg tests/run.sh"),
+];
+
+/// Reads the arguments and environment of the process it is given.
+const ARGS_PY: &str = "import ctypes, sys\nc = ctypes.CDLL(None)\n\
+mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1]))\nn = ctypes.c_size_t(1 << 20)\n\
+buf = ctypes.create_string_buffer(1 << 20)\n\
+sys.exit(c.sysctl(mib, 3, buf, ctypes.byref(n), None, 0) != 0)\n";
+
+#[test]
+fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
+    let p = project("own-tests-confined");
+    let outside = p.tmp.path().join("outside");
+    write(&outside.join("secret.txt"), "secret");
+    write(&p.root.join("tests/args.py"), ARGS_PY);
+    // A place that would take the connection, were there a network.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("address").port().to_string();
+    let pid = std::process::id().to_string();
+    let fill = |text: &str| {
+        text.replace("{port}", &port)
+            .replace("{pid}", &pid)
+            .replace("{outside}", outside.to_str().expect("text"))
+            .replace("{root}", p.root.to_str().expect("text"))
+    };
+    let mut script = String::from("reached=0\n");
+    for (name, tried) in TRIES {
+        script.push_str(&format!(
+            "if ( {} ) >/dev/null 2>&1; then echo \"REACHED: {name}\"; reached=1; else echo \
+             \"held: {name}\"; fi\n",
+            fill(tried)
+        ));
+    }
+    // What must work: a shell, make, a compiler, Python, temporary files, its
+    // own HOME, `diff` of two files, a file with an old time.
+    script.push_str(
+        "set -e\nprintf 'int main(void) { return 0; }\\n' > ok.c\n\
+         printf 'ok: ok.c\\n\\tcc -o ok ok.c\\n' > ok.mk\nmake -f ok.mk && ./ok\n\
+         python3 -c 'import subprocess; subprocess.check_call([\"true\"])'\n\
+         t=$(mktemp) && echo x > \"$t\"\necho x > \"$HOME/kept\"\n\
+         diff ok.c ok.c\nset +e\n\
+         echo \"input: $(wc -c | tr -d ' ')\"\n\
+         python3 -c 'import os; print(\"own session:\", os.getsid(0) == int(os.environ[\"TOP\"]))'\n\
+         python3 -c 'import subprocess as s; print(\"left:\", s.Popen([\"sleep\", \"600\"], \
+         start_new_session=True).pid)'\n\
+         env | cut -d= -f1 | sort | tr '\\n' ' '; echo; echo \"path: $PATH\"\n\
+         [ $reached = 0 ] && sh tests/run.sh \"$1\"\n",
+    );
+    write(&p.root.join("tests/try.sh"), &script);
+    p.suites(
+        "[[suite]]\nname = \"try\"\nrun = \"TOP=$PPID sh tests/try.sh {program}\"\n\
+         env = { MINE = \"1\" }\n",
+    );
+    let before = p.fingerprint();
+    let said = p.run(&[]);
+    let log = p.log("try", "c");
+    let held: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("held: ") || l.starts_with("REACHED: "))
+        .collect();
+    let wanted: Vec<String> = TRIES.iter().map(|(n, _)| format!("held: {n}")).collect();
+    assert_eq!(held, wanted, "{log}");
+    assert_eq!(said.code, 1, "{log}\n{said:?}");
+    assert_eq!(
+        p.report()["suites"][0]["outcome"],
+        "nothing-in-rust",
+        "{log}"
+    );
+    for line in [
+        "input: 0",
+        "own session: True",
+        "path: /usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME MINE PATH PWD SHLVL TMPDIR TOP _ ",
+        "got 355 162",
+    ] {
+        assert!(log.lines().any(|l| l == line), "no {line:?}: {log}");
+    }
+    // What the suite left running, in a session of its own, is gone.
+    for run in ["c", "stand-in"] {
+        let log = p.log("try", run);
+        let left = log.lines().find_map(|l| l.strip_prefix("left: "));
+        assert!(!runs(left.expect("one was left")), "{run}: {left:?}");
+    }
+    assert!(listener.accept().is_err(), "nobody connected");
+    assert_eq!(p.fingerprint(), before, "the project is as it was");
+    assert_eq!(
+        std::fs::read_dir(&outside).expect("folder").count(),
+        1,
+        "nothing new outside"
+    );
+}
+
+#[test]
+fn a_long_log_is_cut_in_its_middle_and_the_report_says_so() {
+    let p = project("own-tests-long");
+    p.suites(
+        "[[suite]]\nname = \"long\"\n\
+         run = \"echo begins; yes 0123456 | head -c 20000000; echo; echo ends; : {program}; exit 2\"\n",
+    );
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1, "{said:?}");
+    let log = p.log("long", "c");
+    // 20 000 013 bytes were printed: 7, 20 000 000, 1 and 5, less 16 MiB.
+    let cut = "\n[harness: 3,222,797 bytes were left out here: a log keeps its first and its \
+               last 8,388,608 bytes]\n";
+    assert!(log.starts_with("begins\n0123456\n") && log.ends_with("\nends\n"));
+    assert!(log.contains(cut), "{:?}", log.find("[harness"));
+    let run = &p.report()["suites"][0]["runs"][0];
+    assert_eq!(run["log_cut"], true);
+    assert_eq!(run["log_bytes"], log.len() as u64);
+}
+
+#[test]
+fn a_library_has_no_program_to_test_and_an_unreadable_report_is_not_lost() {
+    let p = project("own-tests-refused");
+    p.suites(PLAY);
+    let report = p.root.join("migration/own-tests/report.json");
+    write(&report, "mine");
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1);
+    assert!(
+        said.err.ends_with(
+            "report.json is not a report this harness can read, and it holds the results of \
+             your suites: move it away, then run this again\n"
+        ),
+        "{said:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&report).expect("text"), "mine");
+    assert!(!p.root.join("migration/build/.own-tests").exists());
+
+    // The whole-program check off: the harness does not know the program.
+    std::fs::remove_file(&report).expect("removed");
+    let toml = std::fs::read_to_string(p.root.join("harness.toml")).expect("text");
+    let (kept, _) = toml.split_once("[oracle.whole_program]").expect("on");
+    write(&p.root.join("harness.toml"), kept);
+    let said = p.run(&[]);
+    assert_eq!(said.code, 1);
+    assert_eq!(
+        said.err,
+        "error: own-tests: not run: the whole-program check is not configured for this target \
+         (add [oracle.whole_program] args = [...] to harness.toml)\n"
+    );
+
+    // A tool that is a library.
+    write(
+        &p.root.join("migration/tools/l-two/harness.toml"),
+        "schema_version = 1\n\n[target]\nname = \"two\"\nsource_dir = \"src/two\"\n",
+    );
+    for command in ["init", "run"] {
+        let said = p.harness(&["own-tests", command, "--tool", "l-two"]);
+        assert_eq!(said.code, 1);
+        assert_eq!(
+            said.err,
+            "error: own-tests: l-two is a library: it has no program to give to your tests, so \
+             nothing was run. The page docs/topics/own-tests.md says how to link a library's \
+             tests against the Rust (\"A library: link its tests against the Rust\")\n"
+        );
+    }
+}
+
+#[test]
+fn ctrl_c_ends_every_process_of_the_run_and_removes_its_folders() {
+    let p = project("own-tests-ctrl-c");
+    p.suites(
+        "[[suite]]\nname = \"waits\"\n\
+         run = \"python3 tests/leave.py {program}; sleep 600\"\n",
+    );
+    write(
+        &p.root.join("tests/leave.py"),
+        "import os, subprocess\np = subprocess.Popen(['sleep', '600'], start_new_session=True)\n\
+         open('ready.next', 'w').write(str(p.pid))\nos.rename('ready.next', 'ready')\n\
+         os.mkdir('locked')\nopen('locked/f', 'w').close()\nos.chmod('locked', 0o500)\n",
+    );
+    let scratch = p.tmp.path().join("t");
+    std::fs::create_dir(&scratch).expect("folder");
+    harness_core::adopt::testing::adoption_file();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .args(["own-tests", "run", "--target"])
+        .arg(&p.root)
+        .env("TMPDIR", &scratch)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run harness");
+    // The run says it is there by a file in its copy; the harness ending
+    // before that is a failure, not a wait without end.
+    let left = loop {
+        let ready = std::fs::read_dir(&scratch)
+            .expect("folder")
+            .flatten()
+            .find_map(|e| std::fs::read_to_string(e.path().join("project/ready")).ok());
+        if let Some(pid) = ready {
+            break pid;
+        }
+        assert!(child.try_wait().expect("asked").is_none(), "it ended");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(runs(&left));
+    let killed = Command::new("/bin/kill")
+        .args(["-INT", &child.id().to_string()])
+        .status();
+    assert!(killed.expect("kill").success());
+    let ended = child.wait_with_output().expect("ends");
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(ended.status.signal(), Some(2), "{ended:?}");
+    }
+    assert!(!runs(&left), "{left} still runs");
+    let mine: Vec<_> = std::fs::read_dir(&scratch)
+        .expect("folder")
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("ruharness-own-tests-")
+        })
+        .collect();
+    assert!(mine.is_empty(), "{mine:?}");
+    assert!(!p.root.join("migration/own-tests/report.json").exists());
+}
