@@ -539,3 +539,67 @@ fn a_file_beside_the_inputs_makes_a_way_and_makes_it_old() {
     );
     assert!(!words.contains("Rust changed"), "{words}");
 }
+
+/// A way whose file is missing is listed apart from those that were run, and
+/// counted as none of them.
+#[test]
+fn a_way_whose_file_is_missing_is_not_shown_as_run() {
+    let base = app_of("targets/zopfli", "inputs-file-gone");
+    let root = base.config.target.clone();
+    let ledger = harness_core::ledger::Ledger::new(&root);
+    let state = |ids: &[&str]| {
+        let mut text = String::from(
+            "schema_version = 1\n[[feature]]\nid = \"gzip\"\nname = \"Compress to gzip\"\n",
+        );
+        for id in ids {
+            text.push_str(&format!(
+                "[[scenario]]\nfeature = \"gzip\"\nid = \"{id}\"\nargs = [\"-c\", \"{{input}}\"]\n\
+                 input = \"sample:text\"\nfiles = [\"tests/{id}.dict\"]\n"
+            ));
+        }
+        std::fs::write(harness_core::features::features_path(&ledger), text).unwrap();
+        crate::app::tests::app_of_path(&root)
+    };
+    let skipped = |r: &mut harness_core::inputs_check::Report| {
+        r.counts.runs = 1662;
+        r.counts.identical = 831;
+        r.counts.skipped.insert("file-unusable".into(), 831);
+    };
+    // The one way that was run is all there was.
+    let mut app = with_report(&state(&["gone"]), skipped);
+    assert_eq!(
+        app.snapshot.inputs.one_way(),
+        Some(crate::inputs::OneWay::AsSetUp)
+    );
+    let words = joined(&view_lines(&view_at_80(&mut app)));
+    for said in [
+        "1,662 runs (831 inputs, 2 ways, 1 of them not run).",
+        "But the program was run one way only, with -c.",
+        "831 skipped: a file to stand beside the input could not be used.",
+    ] {
+        assert!(words.contains(said), "{said}\n{words}");
+    }
+    // Two were run, and one more is listed for what it is.
+    let mut app = with_report(&state(&["gone"]), |r| {
+        skipped(r);
+        r.shapes.push(Shape {
+            args: vec!["-c".into(), "-v".into(), "{input}".into()],
+            files: Vec::new(),
+            ..r.shapes[0].clone()
+        });
+    });
+    let words = joined(&view_lines(&view_at_80(&mut app)));
+    assert!(
+        words.contains(
+            "Ways it was run: -c -c -v Not run, for a file beside the input that could not be \
+             used: -c (with tests/gone.dict in its folder)"
+        ),
+        "{words}"
+    );
+    // The features describe a way more: what was run is counted the same.
+    let app = state(&["gone", "more"]);
+    assert_eq!(
+        app.snapshot.inputs.more_ways_words().as_deref(),
+        Some("checked 2 ways; your features now describe 3 ways")
+    );
+}

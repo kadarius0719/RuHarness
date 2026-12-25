@@ -188,10 +188,12 @@ fn start(ledger: &Ledger) -> Option<String> {
 /// than `report`'s check ran: the ways built as the check builds them
 /// ([`ic::shapes`]) from the report's own whole-program way (its first,
 /// which every report records) and today's `features`. `Some` only when a
-/// way today is one the report did not run ([`ic::Shape::same_way`]);
-/// `None` when every way was run, when the features cannot be used (a
-/// file with an error says its own words on the Features row), or when the
-/// report does not say its whole-program way — never "behind" on a guess.
+/// way today is one the report does not list ([`ic::Shape::same_way`]);
+/// `None` when it lists every one (one that a missing file kept from being
+/// run, too: the check again could not run it either), when the features
+/// cannot be used (a file with an error says its own words on the Features
+/// row), or when the report does not say its whole-program way — never
+/// "behind" on a guess.
 pub fn more_ways(report: &Report, features: &FeatureSnapshot) -> Option<usize> {
     let FeatureSnapshot::Valid { features, .. } = features else {
         return None;
@@ -205,8 +207,10 @@ pub fn more_ways(report: &Report, features: &FeatureSnapshot) -> Option<usize> {
         return None;
     }
     let (now, left_out) = ic::shapes(whole_program, &features.scenarios);
-    let ran = |s: &ic::Shape| report.shapes.iter().any(|r| r.same_way(s));
-    now.iter().any(|s| !ran(s)).then_some(now.len() + left_out)
+    let listed = |s: &ic::Shape| report.shapes.iter().any(|r| r.same_way(s));
+    now.iter()
+        .any(|s| !listed(s))
+        .then_some(now.len() + left_out)
 }
 
 /// `one way`, `3 ways`.
@@ -281,7 +285,7 @@ impl InputsRead {
             return None;
         }
         let r = self.fresh()?;
-        let [way] = r.shapes.as_slice() else {
+        let [way] = ic::ways_run(r)[..] else {
             return None;
         };
         if r.shapes_left_out > 0 {
@@ -358,7 +362,7 @@ impl InputsRead {
     /// and what the features describe now, when they describe more.
     pub fn more_ways_words(&self) -> Option<String> {
         let now = self.more_ways?;
-        let ran = self.fresh()?.shapes.len();
+        let ran = ic::ways_run(self.fresh()?).len();
         Some(format!(
             "checked {}; your features now describe {}",
             ways_words(ran),
@@ -378,12 +382,13 @@ pub fn runs_words(report: &Report) -> String {
     let inputs = c.inputs_run as u64;
     let ways = report.shapes.len() as u64;
     format!(
-        "{} ({} input{}, {} way{})",
+        "{} ({} input{}, {} way{}{})",
         runs_count(c.runs),
         ic::thousands(inputs),
         if inputs == 1 { "" } else { "s" },
         ic::thousands(ways),
-        if ways == 1 { "" } else { "s" }
+        if ways == 1 { "" } else { "s" },
+        ic::not_run_words(report)
     )
 }
 
@@ -579,7 +584,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                         "But your features now describe {}, and that check ran the program {}: \
                          check the real inputs again to run every file each way.",
                         ways_words(now),
-                        ways_words(r.shapes.len())
+                        ways_words(ic::ways_run(r).len())
                     ),
                     Tone::Attention,
                 ));
@@ -699,7 +704,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
 /// (as `Ways it was run:` words it), and, without features, why and what
 /// to do (the Next line's Space goes to the Features row's own step).
 fn one_way_lines(r: &Report, why: OneWay) -> Vec<CardLine> {
-    let way = r.shapes.first().map(|s| s.words()).unwrap_or_default();
+    let way = (ic::ways_run(r).first().map(|s| s.words())).unwrap_or_default();
     let mut out = vec![
         line(
             if r.counts.skipped_total() > 0 {
@@ -813,17 +818,31 @@ fn notes(r: &Report) -> Vec<CardLine> {
     out
 }
 
-/// `Ways it was run:` and each way's words, at most [`SHOWN_WAYS`].
+/// `Ways it was run:` and each way's words, at most [`SHOWN_WAYS`]; then,
+/// likewise, those a missing file kept from being run.
 fn ways(r: &Report) -> Vec<CardLine> {
-    let mut out = vec![line("Ways it was run:", Tone::Plain)];
-    for s in r.shapes.iter().take(SHOWN_WAYS) {
-        out.push(line(format!("  {}", s.words()), Tone::Label));
-    }
-    if r.shapes.len() > SHOWN_WAYS {
-        out.push(line(
-            format!("  and {} more", r.shapes.len() - SHOWN_WAYS),
-            Tone::Label,
-        ));
+    let (run, not_run): (Vec<_>, Vec<_>) = r.shapes.iter().partition(|s| s.was_run());
+    let mut out = Vec::new();
+    for (title, ways) in [
+        ("Ways it was run:", run),
+        (
+            "Not run, for a file beside the input that could not be used:",
+            not_run,
+        ),
+    ] {
+        if ways.is_empty() {
+            continue;
+        }
+        out.push(line(title, Tone::Plain));
+        for s in ways.iter().take(SHOWN_WAYS) {
+            out.push(line(format!("  {}", s.words()), Tone::Label));
+        }
+        if ways.len() > SHOWN_WAYS {
+            out.push(line(
+                format!("  and {} more", ways.len() - SHOWN_WAYS),
+                Tone::Label,
+            ));
+        }
     }
     out
 }

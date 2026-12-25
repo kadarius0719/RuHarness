@@ -12,7 +12,9 @@
 use crate::attempts::Asked;
 use crate::beside::{self, Beside};
 use crate::features::{typed, Sample, Scenario, Stdout, INPUT_ARG};
-use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report, Shape};
+use crate::inputs_check::{
+    files_words, not_run_words, skipped_words, thousands, ways_run, Counts, Report, Shape,
+};
 use crate::perf::results::{FailedRun, Row};
 use crate::rust_varied::Weight;
 use crate::verdict::CutOff;
@@ -610,11 +612,11 @@ fn form_line(name: &str, shape: &Shape) -> String {
 }
 
 /// The forms of the command that the check on many real inputs ran, when the
-/// README counts its runs.
-fn forms(real: &RealInputs) -> &[Shape] {
+/// README counts its runs; not those it lists and could not run.
+fn forms(real: &RealInputs) -> Vec<&Shape> {
     match real {
-        RealInputs::Current(r) if r.mixed_link.is_none() && r.counts.runs > 0 => &r.shapes,
-        _ => &[],
+        RealInputs::Current(r) if r.mixed_link.is_none() && r.counts.runs > 0 => ways_run(r),
+        _ => Vec::new(),
     }
 }
 
@@ -711,30 +713,30 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
         text.push_str("Described, and not compared with the C:\n\n");
         for (s, why) in &scenarios.not_compared {
             let its_way = Shape::of(s);
-            let its_form = |f: &&Shape| f.same_way(&its_way) && f.counts.is_none_or(|c| c.runs > 0);
-            let at_the_start = || start_forms(&reach.start).iter().any(|f| its_form(&f));
+            let its_form = |f: &Shape| f.same_way(&its_way) && f.counts.is_none_or(|c| c.runs > 0);
+            let at_the_start = || start_forms(&reach.start).iter().any(its_form);
             text.push_str(&format!(
                 "- {}: {}{}\n",
                 scenario_line(name, s),
                 crate::text::safe_line(why),
-                match forms.iter().find(its_form) {
-                    Some(_) => "; this form of the command was run on real inputs, told of below",
-                    None if at_the_start() => {
-                        "; this form of the command was run on real inputs when the program's \
-                         start was last checked"
-                    }
-                    None => "",
+                if forms.iter().any(|f| its_form(f)) {
+                    "; this form of the command was run on real inputs, told of below"
+                } else if at_the_start() {
+                    "; this form of the command was run on real inputs when the program's start \
+                     was last checked"
+                } else {
+                    ""
                 }
             ));
         }
         text.push('\n');
     }
-    text.push_str(match forms {
-        [] => {
+    text.push_str(match forms.is_empty() {
+        true => {
             "A way of calling the program that is not listed here was not compared in any run \
                counted here"
         }
-        _ => {
+        false => {
             "A way of calling the program that is neither listed here nor among the forms below \
               was not compared in any run counted here"
         }
@@ -816,9 +818,10 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     let c = &report.counts;
     let forms = count(report.shapes.len() as u64, "form", "forms");
     let mut text = format!(
-        "{TITLE} {}: {}, in {forms} of the command.",
+        "{TITLE} {}: {}, in {forms} of the command{}.",
         count(c.runs, "run", "runs"),
         files_words(c),
+        not_run_words(report),
     );
     if c.different > 0 {
         text.push_str(&format!(
@@ -887,7 +890,11 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
             });
             text.push_str(&format!(" The forms (`{FILE}` is each file in turn):\n"));
             for shape in &report.shapes {
-                text.push_str(&format!("\n- {}", form_line(name, shape)));
+                let run = match shape.was_run() {
+                    true => "",
+                    false => ": not run, a file to stand beside the input could not be used",
+                };
+                text.push_str(&format!("\n- {}{run}", form_line(name, shape)));
             }
         }
     }
@@ -920,7 +927,10 @@ fn by_form(name: &str, report: &Report) -> Option<String> {
             "\n| {} | {} | {} | {} |",
             // A bar would end the table's cell.
             form_line(name, shape).replace('|', "\\|"),
-            thousands(w.runs),
+            match shape.was_run() {
+                true => thousands(w.runs),
+                false => format!("not run ({} skipped)", thousands(w.runs)),
+            },
             thousands(w.identical),
             thousands(w.identical_both_error)
         ));
@@ -2305,11 +2315,12 @@ pub fn one_line(reach: &Reach) -> String {
         RealInputs::Current(r) => {
             let c = &r.counts;
             let mut said = format!(
-                "on real inputs {} ({}, in {} of the command), {} ending with the same error on \
+                "on real inputs {} ({}, in {} of the command{}), {} ending with the same error on \
                  both sides",
                 count(c.runs, "run", "runs"),
                 files_words(c),
                 count(r.shapes.len() as u64, "form", "forms"),
+                not_run_words(r),
                 thousands(c.identical_both_error)
             );
             for f in &found {
@@ -2686,7 +2697,8 @@ mod tests {
              sample `sample_text.txt` in its folder): its file d/x.dict is not here\n",
         );
         let mut counted = report();
-        counted.shapes[1].files = one.files.clone();
+        let read = Beside::of(one.files[0].file.clone(), &Ok(b"d".to_vec()));
+        counted.shapes[1].files = vec![read];
         r.real_inputs = RealInputs::Current(Box::new(counted));
         says(
             &r,
@@ -2720,6 +2732,56 @@ mod tests {
             NoLonger::ReportOfOtherFiles.words(|_| String::new()),
             "a file that stood beside the inputs of the check on many real inputs changed since \
              its report"
+        );
+    }
+
+    /// A form with a file that could not be used is listed, for its skipped
+    /// runs, and is nowhere said to have been run.
+    #[test]
+    fn a_form_whose_file_is_missing_is_not_said_to_have_been_run() {
+        use crate::inputs_check::WayCounts;
+        let gone = Scenario {
+            files: vec![Beside::new(crate::features::Input::File("d/x.dict".into()))],
+            ..to_a_file()
+        };
+        let mut r = reach();
+        r.scenarios.compared.pop();
+        r.scenarios.not_compared = vec![(gone.clone(), "its file d/x.dict is not here".into())];
+        r.reads_environment = vec!["pieces/a".into()];
+        let mut real = report();
+        real.shapes[1].files = gone.files.clone();
+        real.shapes[1].counts = Some(WayCounts {
+            runs: 6,
+            skipped: 6,
+            ..WayCounts::default()
+        });
+        let c = &mut real.counts;
+        (c.identical, c.identical_both_error) = (6, 0);
+        c.skipped = [("file-unusable".to_string(), 6)].into();
+        r.real_inputs = RealInputs::Current(Box::new(real.clone()));
+        says(
+            &r,
+            "(output to a file; with `d/x.dict` in its folder): its file d/x.dict is not here\n\n",
+        );
+        says(&r, "The runs listed here, the scenarios that were not compared left aside, set no variable");
+        says(
+            &r,
+            "in 2 forms of the command, 1 of them not run. 6 skipped: a file to stand beside the \
+             input could not be used.",
+        );
+        says(
+            &r,
+            "\n| `LEVEL=9 two --best FILE` (output to a file; with `d/x.dict` in its folder) | not \
+             run (6 skipped) | 0 | 0 |",
+        );
+        assert!(one_line(&r).contains("in 2 forms of the command, 1 of them not run), 0 ending"));
+        // Counts that do not add up: the forms are listed without them.
+        real.counts.identical = 5;
+        r.real_inputs = RealInputs::Current(Box::new(real));
+        says(
+            &r,
+            "`d/x.dict` in its folder): not run, a file to stand beside the input could not be \
+             used\n",
         );
     }
 

@@ -478,9 +478,10 @@ fn check_inner(
     report.counts.runs = jobs as u64;
     progress.message(&ic::own_words(&root, &base.ledger, gathered.own));
     progress.message(&format!(
-        "running {} in {} ({} runs, {} at a time)…",
+        "running {} in {}{} ({} runs, {} at a time)…",
         plural(gathered.inputs.len(), "input", "inputs"),
         plural(report.shapes.len(), "way", "ways"),
+        ic::not_run_words(&report),
         ic::thousands(jobs as u64),
         ic::WORKERS
     ));

@@ -347,6 +347,12 @@ impl Shape {
         }
     }
 
+    /// Whether a check that lists it ran it: a way with a file that could not
+    /// be used, which so has no digest, is listed for its skipped runs alone.
+    pub fn was_run(&self) -> bool {
+        self.files.iter().all(|f| f.hash.is_some())
+    }
+
     /// Whether both are the same way of running the program: all that a run
     /// is given but its input, the bytes of the files beside it included.
     /// Where they come from and what their runs came to is no part of it.
@@ -993,6 +999,20 @@ pub fn name_may_be_wrong(report: &Report, start: &str) -> bool {
         && (report.named.as_ref()).is_some_and(|n| n.goes_away_with.iter().any(|u| u == start))
 }
 
+/// The ways of `report` that were run ([`Shape::was_run`]).
+pub fn ways_run(report: &Report) -> Vec<&Shape> {
+    report.shapes.iter().filter(|s| s.was_run()).collect()
+}
+
+/// What follows a count of every way of `report`: `, 1 of them not run`, or
+/// nothing when each was run.
+pub fn not_run_words(report: &Report) -> String {
+    match report.shapes.len() - ways_run(report).len() {
+        0 => String::new(),
+        n => format!(", {} of them not run", thousands(n as u64)),
+    }
+}
+
 /// The remark said right after the agree line when the C program gave
 /// the same result on every input of a way ([`Shape::one_result`]): the
 /// program does not seem to read its input, so the runs show fewer
@@ -1060,10 +1080,11 @@ pub fn summary_line(report: &Report) -> String {
     }
     let c = &report.counts;
     let runs = format!(
-        "{} ({}, {})",
+        "{} ({}, {}{})",
         count(c.runs, "run", "runs"),
         count(c.inputs_run as u64, "input", "inputs"),
-        count(report.shapes.len() as u64, "way", "ways")
+        count(report.shapes.len() as u64, "way", "ways"),
+        not_run_words(report)
     );
     if c.different == 0 {
         let mut notes: Vec<String> = Vec::new();
@@ -1988,6 +2009,24 @@ mod tests {
         assert!(!held.same_way(&ways[2]), "other bytes");
         assert!(held.same_but_bytes(&ways[2]));
         assert!(!ways[1].same_but_bytes(&ways[2]), "other names");
+    }
+
+    /// A way with a file that could not be used is counted as one that was
+    /// not run.
+    #[test]
+    fn a_way_without_its_file_is_not_counted_as_run() {
+        let mut r = agreeing(2, &[None, None]);
+        r.counts.runs = 4;
+        r.counts.skipped.insert("file-unusable".into(), 2);
+        r.shapes[1].files = beside(&["sample:rand"]);
+        assert_eq!((ways_run(&r).len(), not_run_words(&r)), (2, String::new()));
+        r.shapes[1].files.extend(beside(&["a/x.dict"]));
+        assert_eq!(ways_run(&r), [&r.shapes[0]]);
+        let line = summary_line(&r);
+        assert!(
+            line.starts_with("inputs check: 4 runs (2 inputs, 2 ways, 1 of them not run): "),
+            "{line}"
+        );
     }
 
     /// An input that has the name of a file beside it gets another, `f` in

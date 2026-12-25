@@ -355,9 +355,10 @@ pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInp
     let c = &report.counts;
     let runs = plural(c.runs, "run", "runs");
     let of = format!(
-        "{}, in {}",
+        "{}, in {}{}",
         crate::inputs_check::files_words(c),
-        plural(report.shapes.len() as u64, "form", "forms")
+        plural(report.shapes.len() as u64, "form", "forms"),
+        crate::inputs_check::not_run_words(report)
     );
     let not_compared = match c.skipped_total() {
         0 => String::new(),
@@ -1627,6 +1628,19 @@ This is a translation of the original program, and its licence terms apply. The 
             row(&many),
             agrees(
                 "5,784 runs: 723 files, 3 of them the judge's own samples, in 8 forms, all agree"
+            )
+        );
+        // One form, for want of its file, was not run at all.
+        let mut gone = many.clone();
+        let missing = crate::features::Input::File("d/x.dict".into());
+        gone.shapes[7].files = vec![crate::beside::Beside::new(missing)];
+        (gone.counts.identical, gone.counts.different) = (5061, 0);
+        gone.counts.skipped.insert("file-unusable".into(), 723);
+        assert_eq!(
+            row(&gone),
+            agrees(
+                "5,784 runs: 723 files, 3 of them the judge's own samples, in 8 forms, 1 of them \
+                 not run, 5,061 agree, 723 could not be compared"
             )
         );
         // Some were not compared: never "all".
