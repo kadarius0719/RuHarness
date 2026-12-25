@@ -6722,12 +6722,12 @@ program under test; nothing can be written but that copy and a temporary folder 
 exception: files named `/tmp/diff.XXXXXXXX`, for macOS's `diff` needs one when it is given another
 command's output); no terminal and no control of another process, so nothing can ask the person for
 anything; every process the command started is gone when the run ends. It says "passes" of the
-program as it stands only when, in the same call, the test command ended with 0 with the C, ended
-by itself and not with 0 with the stand-in, and ended with 0 with the program as it stands. It
-asks no model, and it changes nothing of the project outside the tool's own folder (`migration/`).
-There it writes the results, the logs and build files (`<ledger>/build/.own-tests/`, and the
-pieces' own `target/` and `Cargo.lock`, as every build of them): no verdict, no record of a piece,
-no report of another command.
+program as it stands only when, in the same call, the test command ended with 0 with the C, ended by
+itself and not with 0 with the stand-in, and ended with 0 with the program as it stands. It asks no
+model, and it changes nothing of the project outside the tool's own folder (`migration/`). There it
+writes the results, the logs and build files (`<ledger>/build/.own-tests/`, the C program kept for
+the next check in `<ledger>/build/.c-program/`, and the pieces' own `target/` and `Cargo.lock`, as
+every build of them): no verdict, no record of a piece, no report of another command.
 
 `init` writes a starter (`harness_core::own_tests::STARTER`), all of it comments, and refuses when
 the file exists. `run` holds the ledger's writer lock to its end. It prints a suite's `first` lines,
@@ -6797,14 +6797,41 @@ asks for control of the program that failed, and macOS may then ask for a passwo
 Standard input is empty. The same for all three.
 
 **The confinement** (`harness_oracle`'s `render_own_tests_profile`, a macOS `sandbox-exec` profile):
-reads of `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home,
-cargo and rustup folders, `TMPDIR` and the project itself are denied but for the run's folder (and
-the names of the folders above it), and so is starting a program from there; writes everywhere but
-`project/`, `home/`, `tmp/`, a few device nodes and the one exception below; the network whole, this
-computer's own addresses and Unix sockets included; terminals and pseudo-terminals; set-user-id
-programs (`sudo`, `ps`); signals to any process outside the run; of such a process its arguments,
-its environment, its program's path and whatever else macOS counts as `process-info*` (the system's
-plain list of processes stays readable: numbers, names, owners); control of ANY other process, one
+everything macOS can refuse is refused, and an act is allowed only because something a project's
+tests ordinarily do fails without it. (Seven names of its list macOS 27 takes in no such rule, among
+them `mach-message-send` and `iokit-external-method`; six of them cannot be asked about either.)
+What tests ordinarily do is a list of commands and small programs
+(`crates/harness-cli/tests/fixtures/own-tests-needs.sh`: shell tools, `make`, `cc`, `c++`, a library
+loaded at run time, threads, processes, signals, locks, sanitizers, Python with its
+`multiprocessing`), which a test runs inside the confinement. The list of acts was made on macOS
+27.0.1. On another macOS a run may need an act more: then the test command does not pass with the C,
+and its log says "Operation not permitted". A macOS that does not know one of the acts by name
+starts nothing in the profile: the command then says that this macOS may not know one of its rules,
+and runs nothing. Where there is no `sandbox-exec` the command refuses, and no option runs it
+unconfined.
+
+Allowed are:
+
+| Allowed | Where, or of what | Fails without it |
+|---|---|---|
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself; of those only the run's folder, and the names of the folders above it | the shell; `perl`, `cc`, Python |
+| start a program, a script by its first line, a copy of oneself (`process-exec*`, `process-exec-interpreter`, `process-fork`) | as reading | the shell; a script |
+| write: make, fill, date and remove a file, set its mode, its owner and its extended attributes (`file-write*`) | `project/`, `home/`, `tmp/`, a few device nodes, and the one exception below | `mkdir`, `cmp`, `rm`, `chmod`, `utimes`, `tar` |
+| a second name, a clone (`file-link`, `file-clone`) | within the run's folder, see below | `ln`, `cp -c` |
+| lock a file, ask about its disk (`file-lock`, `fs-info`) | any it may open | `flock`; `cp`, `tar` |
+| named semaphores (`ipc-posix-sem-*`) | any, by name | Python's `multiprocessing` |
+| signals, a priority (`signal`, `system-sched`) | the run's own processes | `kill`; `nice` |
+| ask about a process and its signature (`process-info-pidinfo`, `process-info-codesignature`) | the run's own processes | `mktemp`, `cc`; `perl` |
+| the same of oneself (`process-codesigning`) | | `perl` |
+| read the system's settings (`sysctl-read`) | all but other programs' arguments | `xargs`, `sort`, `cc` |
+| system calls (`syscall-unix`, `syscall-mach`, `syscall-mig`, `system-fcntl`, `system-mac-syscall`) | all but the numbers named below | every program; `cc` |
+
+Refused is all else, and these by rules of their own, which hold whatever is allowed later. The
+network whole, this computer's own addresses and Unix sockets by name included (a pair of connected
+sockets inside a program works). Terminals and pseudo-terminals. Set-user-id programs (`sudo`,
+`ps`). Of a process outside the run: signals, a change of its priority, its arguments, its
+environment, its program's path and whatever else macOS counts as `process-info*` (the system's
+plain list of processes stays readable: numbers, names, owners). Control of ANY other process, one
 of the same run included, in every kind (its task port to control, read, inspect or name it, its
 special and exception ports), and the system's own process inspectors by their exact paths
 (`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`, `/usr/sbin/dtrace`): a debugger or
@@ -6812,22 +6839,26 @@ special and exception ports), and the system's own process inspectors by their e
 the sandbox, may ask for the person's password. The same is refused at the door as well: stopping
 another process and letting it go on (`system-suspend-resume`), and by number the system calls and
 traps that ask for control of one (`ptrace`, `pid_suspend`, `task_for_pid` and their kin); these
-lines are never tried, only pinned by a test and, where the system can answer, asked about. Refused
-too: every system service (applications, the clipboard, the keychain, jobs, Apple events); old-style
-(System V) shared memory, semaphores and message queues whole, making a new one included (a program
-sees each such call fail with `EPERM`, "Operation not permitted", and goes on); device drivers;
-mounting; file flags and access rules (ACLs). The rest of the system is readable and startable, so
-`sh`, `make`, `cc` and `python3` work. A macOS that does not know one of the profile's rules by name
-starts nothing in it: the command then says that this macOS may not know one of them, and runs
-nothing. **Second names**: a hard link may be made only of a file in `project/`, `home/` or `tmp/`,
-and only there, so no file outside, nor the program under test, gets a second name under which it
-could be changed (macOS refuses by itself, too, a link whose new name would allow what the old one
-does not); a clone (`clonefile`, `cp -c`) may be made of any file the run may read. **The one
-exception**: macOS's `diff`, given another command's output (`cmd | diff - file`), makes its
-temporary file in `/tmp`, whatever `TMPDIR` says. So a run may read and write files named
+lines are never tried, only pinned by a test and, where the system can answer, asked about. Every
+system service (applications, the clipboard, the keychain, jobs, Apple events, the lookup of a
+user's name). Shared memory by name, and old-style (System V) shared memory, semaphores and message
+queues whole, making a new one included (a program sees each such call fail with `EPERM`, "Operation
+not permitted", and goes on). Device drivers; mounting; memory that is written and then run as
+machine code (`MAP_JIT`); searching the disk's own list of names (`searchfs`); taking a terminal or
+a file from the programs that use it (`revoke`); file flags and access rules (ACLs); reading
+extended attributes. A test asks the system about each refused act by name, of a process in the
+profile, and wants "no" to every one; none is tried for it. (An act that is allowed within the run
+alone is answered "no" as well when it is asked about without saying of what, so for those the
+profile's pinned text is what holds.)
+
+**Second names**: a hard link may be made only of a file in `project/`, `home/` or `tmp/`, and only
+there, so no file outside, nor the program under test, gets a second name under which it could be
+changed (macOS refuses by itself, too, a link whose new name would allow what the old one does not);
+a clone (`clonefile`, `cp -c`) may be made only of a file in the run's folder. **The one exception**
+to where a run may write: macOS's `diff`, given another command's output (`cmd | diff - file`),
+makes its temporary file in `/tmp`, whatever `TMPDIR` says. So a run may read and write files named
 `/tmp/diff.` and eight letters or digits, nothing else of `/tmp`, whose own metadata (that it is
-there, its size and times, not its list) `diff` reads first. Where there is no `sandbox-exec` the
-command refuses, and no option runs it unconfined.
+there, its size and times, not its list) `diff` reads first.
 
 **The end of a run.** A small helper of the harness (`testrun.c`, built on first use into the
 harness's own cache beside perf's launcher, where no tool and no run may write) starts the
@@ -6847,19 +6878,23 @@ when it fails. Of the same process it asks the system whether it may take contro
 `system-suspend-resume` (a name this macOS does not know is passed over, the first one never).
 Unless every answer is no, nothing is run. That is only ever asked, never tried. (The answer would
 not show a rule that allows it within the run alone; the profile's own text, pinned by a test, is
-what rules that out.) A process that could not be killed ends the command with an error; when the
-helper itself ended before its record and a second try could not tell that all are gone, the error
-says that processes the tests started may still run and that restarting the computer ends them. The
-limit counts the time the computer was awake. Of the helper's earlier versions in the cache the
-newest is kept, and any that a run holds; the others are removed.
+what rules that out.) The killing is done when eight lists of the processes in a row, each asked
+about from the newest on, hold none of the run: a program written to escape the clean-up, by a chain
+of processes that each start the next and end, could in theory still be missed, and stays confined.
+A process that could not be killed ends the command with an error; when the helper itself ended
+before its record and a second try could not tell that all are gone, the error says that processes
+the tests started may still run and that restarting the computer ends them. The limit counts the
+time the computer was awake. Of the helper's earlier versions in the cache the newest is kept, and
+any that a run holds; the others are removed.
 
 **What a run could still do**: fill the disk through its own folders; use the processor, the memory
 and the process slots until its limit; read the system's files and whatever is readable outside the
-folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log;
-read, change, remove or leave behind named (POSIX) shared memory and semaphores, those of the same
-user's other programs too (`ipc-posix*` stays open, for Python's `multiprocessing` needs it); and
-read, change, remove or leave behind files named `/tmp/diff.` and eight letters or digits, another
-program's too. The tool does not remove those, because it cannot tell them from another program's.
+folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log; use,
+remove or leave behind named semaphores, those of the same user's other programs too (Python's
+`multiprocessing` needs them); and read, change, remove or leave behind files named `/tmp/diff.` and
+eight letters or digits, another program's too. The tool does not remove those, because it cannot
+tell them from another program's. So the runs are not wholly apart: such a file or such a semaphore
+made in one run is still there in the next.
 
 ## `<ledger>/own-tests/report.json` (`ruharness-own-tests` v1, written by `own-tests run`)
 

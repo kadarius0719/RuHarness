@@ -45,7 +45,7 @@ For each suite it first shows what it is about to run, as your file has it: the 
 
 "Passes" means one thing: in this one call your command ended with 0 with the C, ended by itself and not with 0 with the stand-in, and ended with 0 with the program as it stands. The tool does not read what your tests print and does not count test cases. What your tests never look at, a pass does not show.
 
-The command ends with 0 when every suite passes, with 10 when there is a finding, and with 1 when a suite could not say. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `migration/build/.own-tests/` for a project with one program, in `migration/tools/t-src-main/build/.own-tests/` for a tool, and in each Rust piece's `target/` and `Cargo.lock`).
+The command ends with 0 when every suite it ran passes, with 10 when there is a finding, and with 1 when a suite could not say. With `--suite` it runs one, and the others are not looked at: a finding they had is still in the report. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `.own-tests/` and `.c-program/`, both in `migration/build/` for a project with one program and in `migration/tools/t-src-main/build/` for a tool, and in each Rust piece's `target/` and `Cargo.lock`).
 
 ## More in a suite
 
@@ -68,20 +68,24 @@ At most 8 suites. `--suite all` runs one of them and keeps the other results.
 
 ## What a run can and cannot do
 
-Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; a run can write only in the copy, in `$HOME` and `$TMPDIR`, which are empty folders of its own, and in files named `/tmp/diff.XXXXXXXX` (macOS's `diff` needs one); no program of it can take control of another one or look into it. When a run ends, every process it started is stopped. There is no switch to run it otherwise.
+Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: it may do what tests ordinarily need (start programs, compile, use files, threads and processes of its own), and macOS refuses it everything else. So: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; a run can write only in the copy, in `$HOME` and `$TMPDIR`, which are empty folders of its own, and in files named `/tmp/diff.XXXXXXXX` (macOS's `diff` needs one); no program of it can take control of another one or look into it. When a run ends, every process it started is stopped. There is no switch to run it otherwise.
 
-Some tests need more than that, and then they do not pass with the C here either:
+A test that needs more does not pass with the C here either, and its log usually says "Operation not permitted". Such tests are:
 
 - a test that writes to `/tmp` by name: use `$TMPDIR`;
 - a tool installed in your home folder; one elsewhere, such as Homebrew's, is found once `env` sets `PATH` (`env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin" }`);
 - a server on a local port, a download, `sudo`, `ps`;
 - a memory checker or a debugger that looks into another process (`leaks`, `lldb`, `sample`): refused, because macOS would ask for your password. For the same reason `ASAN_OPTIONS` and `UBSAN_OPTIONS` are set to `symbolize=0`: a sanitizer still reports, with addresses in place of names. If you set them in `env`, keep `symbolize=0` in them. A program that catches its own crashes through macOS's exception ports (a few language runtimes do) may not start either;
-- a program that uses old-style (System V) shared memory, semaphores or message queues;
+- a program that shares memory with another by name (`shm_open`, Python's `shared_memory`), or uses old-style (System V) shared memory, semaphores or message queues. A mapped file works, and so do named semaphores;
+- a program that writes machine code into memory and runs it, as some language runtimes do;
+- a program that opens an application, or uses the clipboard or the keychain;
+- a test that needs your user's name: `whoami` and `id -un` print your user's number (such as `501`) and end with 0, and Python's `getpass.getuser()` fails unless `env` sets `USER`;
+- a test that locks a file (`chflags`), sets an access rule on one (`chmod +a`) or reads a file's extended attributes (`xattr`, `ditto`). Python's `shutil.copy2` and `copytree` set the lock flags of the copy and fail too; `shutil.copy` works;
 - a program that needs a pretend terminal, such as `expect` or `script`;
 - a `git` command about your project: the copy has no `.git`;
 - a link in your project that points outside it: in a run it leads nowhere, unless it gives the full path of a system file.
 
-What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. It can see which programs are running on your computer, by name, but not what they were started with. It can also read, change and remove the named shared memory and semaphores of other programs you are running, and leave some of its own behind (Python's `multiprocessing` needs them, so they stay open). For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
+What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. It can see which programs are running on your computer, by name, but not what they were started with. It can also use and remove the named semaphores of other programs you are running, and leave some of its own behind (Python's `multiprocessing` needs them, so they stay open). For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's. And if a program your tests start crashes, macOS itself may write a crash report into your Library folder, as it does for any program.
 
 It works on macOS only.
 
