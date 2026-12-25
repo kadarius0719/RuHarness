@@ -6,7 +6,7 @@ By the end of this page you will know what a feature and its scenarios are, what
 
 The judge compares each translated piece with its C on its own. But what a person notices is the whole program: "compress this file", "show the version", "say the file is missing". Your **features** are those things, in your own words, and RuHarness checks them too.
 
-A feature is made of one or more **scenarios**: one run of the whole program with fixed arguments and, if you like, one of three sample files as input (`sample:text`, a page of English; `sample:rand`, 16 KiB of random bytes; `sample:empty`). The program runs in an empty folder of its own with nothing typed into it, so an argument is a **flag** (option starting with `-`) or a plain word, never a path; `{input}` stands for the sample's name. You write them in `migration/features/features.toml`, in the project's record folder (on a mapped project, each tool has its own: `migration/tools/<id>/features/features.toml`, such as `migration/tools/t-lzg/features/features.toml`; its map and proposal sit beside it the same way):
+A feature is made of one or more **scenarios**: one run of the whole program with fixed arguments and, if you like, one of three sample files as input (`sample:text`, a page of English; `sample:rand`, 16 KiB of random bytes; `sample:empty`). The program runs in an empty folder of its own with nothing typed into it (a scenario can give it its input there instead: see below), so an argument is a **flag** (option starting with `-`) or a plain word, never a path; `{input}` stands for the sample's name. You write them in `migration/features/features.toml`, in the project's record folder (on a mapped project, each tool has its own: `migration/tools/<id>/features/features.toml`, such as `migration/tools/t-lzg/features/features.toml`; its map and proposal sit beside it the same way):
 
 ```toml
 [[feature]]
@@ -22,6 +22,32 @@ args = ["-V"]
 The file starts with `schema_version = 1`. Limits: up to 8 arguments, 16 features, 8 scenarios per feature, 48 scenarios in all. Save it through the harness, which checks it first and refuses a copy cut short: `harness features save --expect none --bytes "$(wc -c < ~/lzg-practice/features.toml | tr -d ' ')" --target targets/lzg < ~/lzg-practice/features.toml` (the cockpit opens your editor on it instead). `--expect none` says that there is no such file yet; when there is one, the refusal gives its fingerprint and you put that in place of `none`.
 
 From then on every verify runs each scenario on the all-C program and on the program with that unit's Rust inside, and compares what a person would see: exit code (closing status number), stdout (normal printed output) and stderr (messages and errors). The files the run leaves in its folder are compared too: their names, kinds, permissions and bytes, and a file's modification time when the C program sets it the same way on both of its runs (a time of "now" is not compared). A pass then ends with how many, such as `; 2 files identical`; a difference names the file by its place in the list, never by its name: `file 1 of 2 differs: contents (sizes 100 vs 0)`. At most 64 entries and 256 MiB are compared; a C run that leaves more is skipped. These are the `feature:<feature>/<scenario>` lines. A scenario the C itself cannot run the same way twice is skipped and named; it never stops your work.
+
+## Input on standard input
+
+A program may also read what it is given on standard input, as `pack < notes.txt` and `cat notes.txt | pack` do. Without a word about it a scenario's standard input is empty. Add `stdin = "file"` to give the scenario's input there as `<` does:
+
+```toml
+[[scenario]]
+feature = "compress"
+id = "from-a-file"
+args = ["-c"]
+input = "sample:text"
+stdin = "file"
+```
+
+or `stdin = "pipe"` to give it as `cat … |` does:
+
+```toml
+[[scenario]]
+feature = "compress"
+id = "from-a-pipe"
+args = ["-c"]
+input = "sample:text"
+stdin = "pipe"
+```
+
+The two are worth a scenario each when the program looks at which one it has: it can ask a file how long it is and jump about in it, and a pipe can only be read in order. The C program and the Rust one get the same. The input is then not in the program's folder and has no name there, so `{input}` may not be among the arguments. The file can only be read, never written. The check on real inputs then gives the program each of your files that way too. Any other value is refused, and so is `stdin` without an `input`.
 
 ## Stdout as a file
 
