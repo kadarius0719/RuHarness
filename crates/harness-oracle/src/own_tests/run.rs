@@ -561,6 +561,56 @@ mod tests {
         assert!(ours_before.is_some(), "the run's own was left");
     }
 
+    /// Told to stop before its command has begun: the command, not yet in a
+    /// group nor in the confinement, is ended all the same. No luck is needed:
+    /// the harness's end of the socket is closed from the start, so the helper
+    /// is told at its first look, and in this build of it the command begins
+    /// two seconds late, long after the sweep found nothing.
+    #[test]
+    fn a_run_told_to_stop_as_it_starts_does_not_run_on() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-stop");
+        let late = tmp.path().join("testrun");
+        let built = Command::new("/usr/bin/cc")
+            .args(["-DTESTRUN_LATE_MS=2000", "-o"])
+            .arg(&late)
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/own_tests/testrun.c"
+            ))
+            .status();
+        assert!(built.expect("cc").success());
+        let (folder, beside) = (tmp.path().join("r1"), tmp.path().join("beside"));
+        for dir in [super::super::PROGRAM_DIR, "project", "home", "tmp"] {
+            std::fs::create_dir_all(folder.join(dir)).expect("folders");
+        }
+        std::fs::create_dir(&beside).expect("folder");
+        let host = HostDirs::from_env().expect("HOME is set");
+        let profile = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: &tmp.path().join("outside"),
+            run: &folder,
+        })
+        .expect("renders");
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        drop(ours);
+        let ended = Command::new(&late)
+            .arg("run")
+            .arg(&profile)
+            .args(Marks::of(&folder, &beside).args())
+            .arg("120000")
+            .arg(folder.join("project"))
+            .args(["/bin/sh", "-c", "echo ran > ran"])
+            .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
+            .stdout(Stdio::null())
+            .status()
+            .expect("starts");
+        assert_eq!(ended.code(), Some(0), "the proof held, and a run was begun");
+        assert!(!folder.join("project/ran").exists(), "the command ran on");
+    }
+
     /// Before every run the system is asked whether a process of the run may
     /// take control of another, in every kind, and nothing is run unless the
     /// answer is no. ASKED only: trying it could put macOS's password dialog on

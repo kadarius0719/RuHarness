@@ -73,6 +73,8 @@ extern const int SANDBOX_CHECK_NO_REPORT;
 /* How long the killing may take before testrun says that some are left. */
 #define SWEEP_MS 10000
 #define CANARY_MS 10000
+/* How many lists in a row must hold nothing of the run (sweep). */
+#define EMPTY_LISTS 8
 
 static volatile sig_atomic_t asked_to_stop = 0;
 
@@ -110,9 +112,9 @@ static int fail(const char *what) {
 }
 
 /* What a process may ask of another to take control of it, to look into it, or
- * to stop it and let it go on, as sandbox_check names it. The first is there on every macOS with a sandbox;
- * a name this one does not know is answered with -1 and EINVAL, and what it
- * does not know it cannot be asked for. */
+ * to stop it and let it go on, as sandbox_check names it. The first is there
+ * on every macOS with a sandbox; a name this one does not know is answered
+ * with -1 and EINVAL, and what it does not know it cannot be asked for. */
 static const char *const CONTROL[] = {
     "mach-priv-task-port",          "mach-task-name",
     "mach-task-inspect",            "mach-task-read",
@@ -146,6 +148,11 @@ static int of_the_run(pid_t pid, const struct marks *m) {
          sandbox_check(pid, "file-read-data", type, m->beside) == 1;
 }
 
+static int higher_first(const void *a, const void *b) {
+  pid_t x = *(const pid_t *)a, y = *(const pid_t *)b;
+  return (y > x) - (y < x);
+}
+
 /* Kill every process of the run the system lists now; how many there were,
  * or -1 when the list cannot be had. Every process of the run is the
  * person's: the profile lets it start nothing that becomes another user. */
@@ -159,7 +166,11 @@ static int kill_pass(const struct marks *m) {
   int found = bytes <= 0 ? -1 : 0;
   /* A list that fills its room may be cut: count it as one that has more. */
   if (bytes > 0 && (size_t)bytes >= room) found = 1;
-  for (int i = 0; bytes > 0 && i < bytes / (int)sizeof(pid_t); i++) {
+  int count = bytes > 0 ? bytes / (int)sizeof(pid_t) : 0;
+  /* The newest first: of processes that each start the next and end, the
+   * highest number is the one still there. */
+  qsort(pids, (size_t)count, sizeof *pids, higher_first);
+  for (int i = 0; i < count; i++) {
     if (of_the_run(pids[i], m)) {
       kill(pids[i], SIGKILL);
       found++;
@@ -176,16 +187,18 @@ static int beside_is_there(const struct marks *m) {
                        FILTER_PATH | SANDBOX_CHECK_NO_REPORT, m->beside) == 0;
 }
 
-/* Kill the run's processes until two lists in a row hold none. One listed
- * before it is killed may have started another meanwhile; and one that started
- * another and ended by itself before it was asked about is not counted, while
- * the list is too old to hold the other. How many were left. */
+/* Kill the run's processes until EMPTY_LISTS lists in a row hold none. One
+ * listed before it is killed may have started another meanwhile; and one that
+ * started another and ended by itself before it was asked about is not
+ * counted, while the list is too old to hold the other. A chain written to
+ * escape that way could in theory still be missed; it stays confined. How many
+ * were left. */
 static int sweep(const struct marks *m) {
   int64_t until = now_ms() + SWEEP_MS;
   for (int none = 0;;) {
     int found = kill_pass(m);
     none = found == 0 ? none + 1 : 0;
-    if (none == 2) return 0;
+    if (none == EMPTY_LISTS) return 0;
     if (found != 0 && now_ms() >= until) return found < 0 ? 1 : found;
     nap(2);
   }
@@ -293,7 +306,12 @@ static int run(int argc, char **argv) {
   int64_t began = now_ms();
   pid_t child = fork();
   if (child < 0) return fail("fork");
-  if (child == 0) start(profile, cwd, argv + 6, argc - 6, 1, status[1]);
+  if (child == 0) {
+#ifdef TESTRUN_LATE_MS
+    nap(TESTRUN_LATE_MS); /* one test's build: a command slow to begin */
+#endif
+    start(profile, cwd, argv + 6, argc - 6, 1, status[1]);
+  }
   close(status[1]);
 
   const char *how = NULL;
@@ -314,6 +332,10 @@ static int run(int argc, char **argv) {
   }
   int64_t took = now_ms() - began;
   kill(-child, SIGKILL);
+  /* By its own number too: told to stop at once, it may have no group yet, and
+   * no confinement either, so that neither line beside this one finds it. It
+   * was not waited for: the number is still its own. */
+  kill(child, SIGKILL);
   int left = sweep(m);
   int ended = 0;
   waitpid(child, &ended, 0);
