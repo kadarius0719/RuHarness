@@ -160,8 +160,9 @@ impl MapStatus {
 pub struct ScenarioView {
     /// Its id.
     pub id: String,
-    /// The arguments as the program sees them (`{input}` = the file name).
-    pub argv: Vec<String>,
+    /// Its run, as the person's file has it ([`features::Scenario::command`]
+    /// shows it).
+    pub run: features::Scenario,
     /// Its input, in words: `the sample: …` or `the file <path>`.
     pub input: Option<String>,
     /// Why its input file cannot be used, in words (§14.1), when the map
@@ -644,7 +645,7 @@ pub fn build(
             .scenarios_of(&f.id)
             .map(|s| ScenarioView {
                 id: s.id.clone(),
-                argv: s.shown(),
+                run: s.clone(),
                 input: s.input.as_ref().map(|i| match i {
                     features::Input::Sample(_) => format!("the sample: {}", i.words()),
                     features::Input::File(_) => i.words(),

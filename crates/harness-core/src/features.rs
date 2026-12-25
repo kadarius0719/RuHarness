@@ -296,6 +296,11 @@ pub struct Scenario {
     pub args: Vec<String>,
     /// The input, when it has one.
     pub input: Option<Input>,
+    /// How the program gets the input on its standard input, when the file
+    /// says so (`stdin`); no argument is `{input}` then. `None`, the key
+    /// absent: the input is a file in the run's folder, and the standard
+    /// input is empty.
+    pub stdin: Option<Stdin>,
     /// What the program's stdout is: a pipe (absent from the file), or a
     /// regular file when the file says `stdout = "file"`.
     pub stdout: Stdout,
@@ -330,6 +335,39 @@ pub enum Stdin {
     /// Through a pipe that is closed after its last byte: `cat input |
     /// program`.
     Pipe,
+}
+
+impl Stdin {
+    /// As written in `features.toml`.
+    pub fn written(self) -> &'static str {
+        match self {
+            Stdin::File => "file",
+            Stdin::Pipe => "pipe",
+        }
+    }
+
+    /// The value `written` stands for.
+    fn from_written(written: &str) -> Option<Stdin> {
+        [Stdin::File, Stdin::Pipe]
+            .into_iter()
+            .find(|s| s.written() == written)
+    }
+
+    /// In words, for beside a run's arguments.
+    pub fn words(self) -> &'static str {
+        match self {
+            Stdin::File => "standard input from a file",
+            Stdin::Pipe => "standard input from a pipe",
+        }
+    }
+
+    /// `command` as a person types it to give it `file` this way.
+    pub fn command(self, command: &str, file: &str) -> String {
+        match self {
+            Stdin::File => format!("{command} < {file}"),
+            Stdin::Pipe => format!("cat {file} | {command}"),
+        }
+    }
 }
 
 /// Most environment variables of one scenario.
@@ -418,9 +456,24 @@ impl Scenario {
             .collect()
     }
 
-    /// The run as a person reads it: its variables as a shell writes them
-    /// before a command (`LEVEL=3`), then its arguments ([`Scenario::argv`]).
-    pub fn shown(&self) -> Vec<String> {
+    /// The run of `program` as a person reads it: its name, the variables
+    /// and arguments ([`Scenario::shown`]), and where its input comes from
+    /// when that is its standard input.
+    pub fn command(&self, program: &str) -> String {
+        let words: Vec<String> = std::iter::once(program.to_string())
+            .chain(self.shown())
+            .collect();
+        let command = words.join(" ");
+        match (self.stdin, &self.input) {
+            (Some(stdin), Some(input)) => stdin.command(&command, input.file_name()),
+            _ => command,
+        }
+    }
+
+    /// Its variables as a shell writes them before a command (`LEVEL=3`),
+    /// then its arguments ([`Scenario::argv`]). Not the whole run: a person
+    /// is shown [`Scenario::command`].
+    fn shown(&self) -> Vec<String> {
         self.env
             .iter()
             .map(|(name, value)| format!("{name}={value}"))
@@ -770,11 +823,11 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
         for key in t.keys() {
             if !matches!(
                 key.as_str(),
-                "feature" | "id" | "args" | "input" | "stdout" | "env"
+                "feature" | "id" | "args" | "input" | "stdin" | "stdout" | "env"
             ) {
                 return Err(rule(format!(
                     "{what}: unknown key {key:?} (a scenario has feature, id, args, input, \
-                     stdout and env)"
+                     stdin, stdout and env)"
                 )));
             }
         }
@@ -849,12 +902,28 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
                 )));
             }
         }
+        let stdin = parse_stdin(t, &what)?;
         let uses = args.iter().filter(|a| a.as_str() == INPUT_ARG).count();
         match (&input, uses) {
+            (None, _) if stdin.is_some() => {
+                return Err(rule(format!(
+                    "{what}: `stdin` gives the program the scenario's input, and it has none — \
+                     add one (input = \"sample:text\", …), or leave `stdin` out"
+                )))
+            }
+            (Some(_), 1..) if stdin.is_some() => {
+                return Err(rule(format!(
+                    "{what}: with `stdin` the input is not a file in the run's folder, so \
+                     \"{INPUT_ARG}\" stands for no name — take \"{INPUT_ARG}\" out of args, or leave \
+                     `stdin` out"
+                )))
+            }
+            (Some(_), 0) if stdin.is_some() => {}
             (Some(_), 1) | (None, 0) => {}
             (Some(_), 0) => {
                 return Err(rule(format!(
-                    "{what}: it has an input, so one argument must be \"{INPUT_ARG}\""
+                    "{what}: it has an input, so one argument must be \"{INPUT_ARG}\" (or add \
+                     stdin = \"file\" to give it on standard input)"
                 )))
             }
             (Some(_), _) => {
@@ -883,11 +952,27 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
             id: id.to_string(),
             args,
             input,
+            stdin,
             stdout,
             env: parse_env(t, &what)?,
         });
     }
     Ok(out)
+}
+
+/// A scenario's `stdin`; `what` names the scenario in a refusal.
+fn parse_stdin(t: &toml::Table, what: &str) -> Result<Option<Stdin>, Error> {
+    let Some(value) = t.get("stdin") else {
+        return Ok(None);
+    };
+    match value.as_str().and_then(Stdin::from_written) {
+        Some(stdin) => Ok(Some(stdin)),
+        None => Err(rule(format!(
+            "{what}: stdin {value} is not allowed — write stdin = \"file\" to give the input as \
+             `program < file` does, stdin = \"pipe\" to give it as `cat file | program` does, or \
+             leave it out for an empty standard input"
+        ))),
+    }
 }
 
 /// Whether the repo-relative `path` is a file directly in the repo-relative
@@ -925,8 +1010,8 @@ pub fn program_name(config: &TargetConfig) -> String {
 /// The `features` digest (§2.4): what the scenarios run — for each feature
 /// by id, each scenario by id, its args and its input's name and bytes —
 /// plus the program's file name as it runs and `[oracle] timeout_secs` as
-/// written. A scenario's `stdout = "file"` and its `env` are in it only when
-/// written. Names are not in it; neither is the order of the file, nor a
+/// written. A scenario's `stdin`, its `stdout = "file"` and its `env` are in it
+/// only when written. Names are not in it; neither is the order of the file, nor a
 /// file input's path (§14.1). A file input's bytes are the ones
 /// [`Features::read_inputs`] read: call it first.
 pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
@@ -958,6 +1043,9 @@ pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
                     });
                     // Only when present: a file without the key keeps the
                     // digest it had before the key existed.
+                    if let Some(stdin) = s.stdin {
+                        one["stdin"] = serde_json::json!(stdin.written());
+                    }
                     if s.stdout == Stdout::File {
                         one["stdout"] = serde_json::json!(STDOUT_FILE);
                     }
@@ -2833,8 +2921,9 @@ args = ["-h"]
             assert!(words.contains("stdout = \"file\" for a file"), "{words}");
             assert!(words.contains("leave it out for a pipe"), "{words}");
         }
-        assert!(refused(&with_scenario("stdin = \"x\""))
-            .contains("a scenario has feature, id, args, input, stdout and env"));
+        assert!(refused(&with_scenario("stdin = \"x\"")).contains("stdin \"x\" is not allowed"));
+        assert!(refused(&with_scenario("stdinn = \"x\""))
+            .contains("a scenario has feature, id, args, input, stdin, stdout and env"));
     }
 
     /// A map made before files were compared has no `files_left`: it loads
@@ -4425,5 +4514,106 @@ args = ["-h"]
             assert_eq!(since.unrecorded, ["src/a.c"], "{inside}");
         }
         let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// A features file without `stdin` keeps the digest that the records made
+    /// of it hold: zopfli's map and its last verdict, as they are in this
+    /// repository.
+    #[test]
+    fn a_file_without_the_stdin_key_keeps_the_digest_on_record() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli");
+        let config = TargetConfig::load(&root).expect("the target");
+        let mut features = load(&crate::ledger::Ledger::new(&root), "migration")
+            .expect("reads")
+            .expect("a features file");
+        features.read_inputs(&root);
+        let digest = features_digest(&features, &config);
+        for record in [
+            "migration/features/map.json",
+            "migration/units/u001-katajainen/oracle-last-green.json",
+        ] {
+            let text = std::fs::read_to_string(root.join(record)).expect("a record");
+            let record: serde_json::Value = serde_json::from_str(&text).expect("json");
+            assert_eq!(record["inputs"]["features"], digest.as_str());
+        }
+    }
+
+    /// `stdin` (2026-12-24): the input on the program's standard input, a
+    /// file or a pipe. It needs an input and leaves it no name; absent, the
+    /// digest is what it was (the pin above, made before the key); each value
+    /// is in the digest.
+    #[test]
+    fn a_scenario_may_give_its_input_on_standard_input() {
+        let good = p(GOOD).expect("valid");
+        assert!(good.scenarios.iter().all(|s| s.stdin.is_none()));
+        let with =
+            |extra: &str| p(&with_scenario(&format!("args = [\"-c\"]\n{extra}"))).expect("valid");
+        let file = with("input = \"sample:text\"\nstdin = \"file\"");
+        let pipe = with("input = \"sample:text\"\nstdin = \"pipe\"");
+        let last = |f: &Features| f.scenarios.last().expect("the added one").clone();
+        assert_eq!(last(&file).stdin, Some(Stdin::File));
+        assert_eq!(last(&pipe).stdin, Some(Stdin::Pipe));
+        assert_eq!(last(&pipe).argv(), ["-c"]);
+        assert_eq!(last(&file).command("gzip"), "gzip -c < sample_text.txt");
+        assert_eq!(last(&pipe).command("gzip"), "cat sample_text.txt | gzip -c");
+        assert_eq!(good.scenarios[0].command("gzip"), "gzip -c sample_text.txt");
+        // The three ways to give one input are three digests.
+        let mut digests: Vec<String> = [&file, &pipe, &with("")]
+            .map(|f| features_digest(f, &config()))
+            .into();
+        digests.push(features_digest(
+            &p(&with_scenario(
+                "args = [\"-c\", \"{input}\"]\ninput = \"sample:text\"",
+            ))
+            .expect("valid"),
+            &config(),
+        ));
+        digests.sort();
+        digests.dedup();
+        assert_eq!(digests.len(), 4);
+
+        let scenario = "invalid plan: migration/features/features.toml: scenario \"x\" of feature \
+                        \"gzip\"";
+        for bad in ["\"x\"", "\"File\"", "\"\"", "true", "[\"file\"]"] {
+            assert_eq!(
+                refused(&with_scenario(&format!(
+                    "input = \"sample:text\"\nstdin = {bad}"
+                ))),
+                format!(
+                    "{scenario}: stdin {bad} is not allowed — write stdin = \"file\" to give the \
+                     input as `program < file` does, stdin = \"pipe\" to give it as `cat file | \
+                     program` does, or leave it out for an empty standard input"
+                )
+            );
+        }
+        for args in ["", "args = [\"{input}\"]\n"] {
+            assert_eq!(
+                refused(&with_scenario(&format!("{args}stdin = \"file\""))),
+                format!(
+                    "{scenario}: `stdin` gives the program the scenario's input, and it has none \
+                     — add one (input = \"sample:text\", …), or leave `stdin` out"
+                )
+            );
+        }
+        for args in ["\"{input}\"", "\"{input}\", \"{input}\""] {
+            assert_eq!(
+                refused(&with_scenario(&format!(
+                    "args = [{args}]\ninput = \"sample:text\"\nstdin = \"pipe\""
+                ))),
+                format!(
+                    "{scenario}: with `stdin` the input is not a file in the run's folder, so \
+                     \"{{input}}\" stands for no name — take \"{{input}}\" out of args, or leave \
+                     `stdin` out"
+                )
+            );
+        }
+        // An input given in no way: both ways out.
+        assert_eq!(
+            refused(&with_scenario("input = \"sample:text\"")),
+            format!(
+                "{scenario}: it has an input, so one argument must be \"{{input}}\" (or add \
+                 stdin = \"file\" to give it on standard input)"
+            )
+        );
     }
 }

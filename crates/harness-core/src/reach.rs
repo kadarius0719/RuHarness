@@ -10,7 +10,7 @@
 //! [`Reach`].
 
 use crate::attempts::Asked;
-use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
+use crate::features::{Sample, Scenario, Stdin, Stdout, INPUT_ARG};
 use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report, Shape};
 use crate::perf::results::{FailedRun, Row};
 use crate::runtime_view::shell_quote;
@@ -583,6 +583,15 @@ fn command<'a>(
         .join(" ")
 }
 
+/// `command` with `file` on its standard input, as `stdin` says; as it is
+/// without.
+fn given(command: String, stdin: Option<Stdin>, file: &str) -> String {
+    match stdin {
+        Some(stdin) => stdin.command(&command, file),
+        None => command,
+    }
+}
+
 /// Said beside a run whose output goes to a file.
 const TO_A_FILE: &str = " (output to a file)";
 
@@ -592,7 +601,9 @@ fn scenario_line(name: &str, s: &Scenario) -> String {
         Stdout::File => TO_A_FILE,
         Stdout::Pipe => "",
     };
-    format!("{}{to}", code(&command(name, &s.env, s.argv())))
+    let file = s.input.as_ref().map_or("", |i| i.file_name());
+    let run = given(command(name, &s.env, s.argv()), s.stdin, &shell_quote(file));
+    format!("{}{to}", code(&run))
 }
 
 /// A form of the command, [`FILE`] where the input's name goes.
@@ -605,7 +616,8 @@ fn form_line(name: &str, shape: &Shape) -> String {
         Stdout::File => TO_A_FILE,
         Stdout::Pipe => "",
     };
-    format!("{}{to}", code(&command(name, &shape.env, args)))
+    let run = given(command(name, &shape.env, args), shape.stdin, FILE);
+    format!("{}{to}", code(&run))
 }
 
 /// The forms of the command that the check on many real inputs ran, when the
@@ -709,12 +721,8 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
     if !scenarios.not_compared.is_empty() {
         text.push_str("Described, and not compared with the C:\n\n");
         for (s, why) in &scenarios.not_compared {
-            let its_form = |f: &&Shape| {
-                f.args == s.args
-                    && f.stdout() == s.stdout
-                    && f.env == s.env
-                    && f.counts.is_none_or(|c| c.runs > 0)
-            };
+            let its_way = Shape::of(s);
+            let its_form = |f: &&Shape| f.same_way(&its_way) && f.counts.is_none_or(|c| c.runs > 0);
             let at_the_start = || start_forms(&reach.start).iter().any(|f| its_form(&f));
             text.push_str(&format!(
                 "- {}: {}{}\n",
@@ -2332,6 +2340,7 @@ pub(crate) mod fixture {
             id: id.into(),
             args: args.iter().map(|a| (*a).to_string()).collect(),
             input: sample.map(Input::Sample),
+            stdin: None,
             stdout: Stdout::Pipe,
             env: Default::default(),
         }
@@ -2588,6 +2597,54 @@ mod tests {
             &r,
             "The file that describes the scenarios could not be read (line 3 is wrong), so none \
              is counted. As far as the records here tell, only the judge's three samples",
+        );
+    }
+
+    /// A run whose input is its standard input is written as a person types
+    /// it, and its form is another than the same arguments' with a file.
+    #[test]
+    fn an_input_on_standard_input_is_written_as_a_shell_takes_it() {
+        let mut r = reach();
+        let on = |stdin| Scenario {
+            stdin: Some(stdin),
+            args: vec!["--best".into()],
+            ..to_a_file()
+        };
+        let (file, pipe) = (on(Stdin::File), on(Stdin::Pipe));
+        let mut with_forms = report();
+        with_forms.shapes =
+            crate::inputs_check::shapes(&["-c".to_string()], &[file.clone(), pipe.clone()]).0;
+        r.scenarios.compared = vec![file];
+        r.scenarios.not_compared = vec![(pipe, "the C program gives two results".into())];
+        r.real_inputs = RealInputs::Current(Box::new(with_forms.clone()));
+        says(
+            &r,
+            "- `LEVEL=9 two --best < sample_rand.bin` (output to a file)\n\n\
+             Described, and not compared with the C:\n\n\
+             - `cat sample_rand.bin | LEVEL=9 two --best` (output to a file): the C program gives \
+             two results; this form of the command was run on real inputs, told of below\n",
+        );
+        says(
+            &r,
+            "- `two -c FILE`\n\
+             - `LEVEL=9 two --best < FILE` (output to a file)\n\
+             - `cat FILE | LEVEL=9 two --best` (output to a file)\n",
+        );
+        // Run as a file alone, the piped one was not run there.
+        let mut one = with_forms.clone();
+        one.shapes.pop();
+        r.real_inputs = RealInputs::Current(Box::new(one));
+        says(&r, "the C program gives two results\n\nA way");
+        // In the table a bar would end the cell.
+        let mut counted = report();
+        counted.shapes[1] = Shape {
+            counts: counted.shapes[1].counts,
+            ..with_forms.shapes[2].clone()
+        };
+        r.real_inputs = RealInputs::Current(Box::new(counted));
+        says(
+            &r,
+            "\n| `cat FILE \\| LEVEL=9 two --best` (output to a file) | 6 | 6 | 4 |",
         );
     }
 

@@ -30,7 +30,7 @@
 //! the file stays as it was, the plan says why, and the next plan tries
 //! again.
 
-use crate::confine::{Confinement, RunInput, ScenarioEnd, ScenarioRun};
+use crate::confine::{Confinement, RunInput, ScenarioEnd, ScenarioRun, Stdin};
 use crate::exec::{ChildEnd, Runner};
 use crate::features::{c_side_problem, place, scenario_check};
 use crate::file_names::FileNames;
@@ -1416,11 +1416,7 @@ impl Work<'_> {
                 },
             )?;
             if let Some(d) = different {
-                let on = format!(
-                    "on {} ({})",
-                    harness_core::text::safe_line(&d.input),
-                    harness_core::text::safe_line(&d.args.join(" "))
-                );
+                let on = on_file(&d, shapes.get(d.shape).and_then(|s| s.stdin));
                 if ended_as(&d, &ScenarioEnd::TimedOut) {
                     return Ok(Err(not_finished(&on)));
                 }
@@ -1537,6 +1533,23 @@ struct Quiet;
 impl InputsProgress for Quiet {
     fn message(&mut self, _: &str) {}
     fn runs(&mut self, _: u64, _: u64) {}
+}
+
+/// The run that differed, by its file and arguments, and by `stdin` where the
+/// file was the program's standard input and so none of them.
+fn on_file(d: &ic::Difference, stdin: Option<Stdin>) -> String {
+    let mut run = d.args.join(" ");
+    if let Some(stdin) = stdin {
+        if !run.is_empty() {
+            run.push_str(", ");
+        }
+        run.push_str(stdin.words());
+    }
+    format!(
+        "on {} ({})",
+        harness_core::text::safe_line(&d.input),
+        harness_core::text::safe_line(&run)
+    )
 }
 
 /// The program built from the parts did not finish a run the original did:
@@ -1923,6 +1936,28 @@ mod tests {
         assert_eq!(
             fault.of_parts("part 1 does not compile"),
             Stop::Refused("part 1 does not compile: a.c:1: error: no".into())
+        );
+    }
+
+    /// A run on one of the input files is named by how the file was given.
+    #[test]
+    fn a_run_that_differs_says_how_its_file_was_given() {
+        let mut d = ic::Difference {
+            shape: 1,
+            args: vec!["-c".into(), "{input}".into()],
+            input: "test/a.txt".into(),
+            parts: Vec::new(),
+        };
+        assert_eq!(on_file(&d, None), "on test/a.txt (-c {input})");
+        d.args.pop();
+        assert_eq!(
+            on_file(&d, Some(Stdin::Pipe)),
+            "on test/a.txt (-c, standard input from a pipe)"
+        );
+        d.args.pop();
+        assert_eq!(
+            on_file(&d, Some(Stdin::File)),
+            "on test/a.txt (standard input from a file)"
         );
     }
 }

@@ -102,17 +102,19 @@ pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, Str
                 .iter()
                 .enumerate()
                 .map(|(i, s)| {
-                    (
-                        safe_line(&format!("{}/{}", s.feature, s.id)),
-                        what_it_does(
-                            comments.get(i),
-                            &s.env
-                                .iter()
-                                .map(|(name, value)| format!("{name}={value}"))
-                                .collect::<Vec<_>>(),
-                            &s.args,
-                        ),
-                    )
+                    let mut what = what_it_does(
+                        comments.get(i),
+                        &s.env
+                            .iter()
+                            .map(|(name, value)| format!("{name}={value}"))
+                            .collect::<Vec<_>>(),
+                        &s.args,
+                    );
+                    // As the variables: it always shows.
+                    if let Some(stdin) = s.stdin {
+                        what.push_str(&format!(" ({})", stdin.words()));
+                    }
+                    (safe_line(&format!("{}/{}", s.feature, s.id)), what)
                 })
                 .collect();
             Ok(Preview {
@@ -826,6 +828,28 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:text\"\n\n\
                 "LEVEL=4 -d",
                 "Only a comment",
                 "LEVEL=5 · no arguments",
+            ]
+        );
+    }
+
+    /// So does how its input is given, where that is on standard input.
+    #[test]
+    fn a_proposed_scenarios_standard_input_always_shows() {
+        let text = "schema_version = 1\n\n[[feature]]\nid = \"sum\"\nname = \"Sums\"\n\n\
+                    # Adds the numbers it is given\n[[scenario]]\nfeature = \"sum\"\nid = \"a\"\n\
+                    args = [\"-c\"]\ninput = \"sample:text\"\nstdin = \"file\"\n\n\
+                    [[scenario]]\nfeature = \"sum\"\nid = \"b\"\nargs = [\"-c\"]\n\
+                    input = \"sample:text\"\nstdin = \"pipe\"\nenv = { LEVEL = \"4\" }\n\n\
+                    [[scenario]]\nfeature = \"sum\"\nid = \"c\"\n\
+                    input = \"sample:text\"\nstdin = \"pipe\"\n";
+        let shown = preview(DraftKind::Features, text, "p".into()).expect("parses");
+        let rows: Vec<&str> = shown.rows.iter().map(|(_, what)| what.as_str()).collect();
+        assert_eq!(
+            rows,
+            [
+                "Adds the numbers it is given (standard input from a file)",
+                "LEVEL=4 -c (standard input from a pipe)",
+                "no arguments (standard input from a pipe)",
             ]
         );
     }

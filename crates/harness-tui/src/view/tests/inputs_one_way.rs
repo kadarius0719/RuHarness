@@ -55,6 +55,7 @@ fn two_ways(tag: &str) -> App {
         r.shapes.push(Shape {
             args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
             stdout: "pipe".into(),
+            stdin: None,
             from: vec!["compress/zlib".into()],
             env: Default::default(),
             one_result: None,
@@ -449,4 +450,43 @@ fn features_stated_after_a_one_way_check_ask_for_the_check_again() {
     let app = with_report(&app, |_| {});
     assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::Agree);
     assert_eq!(app.snapshot.inputs.more_ways, None);
+}
+
+/// A way that gives the file on standard input is a way of its own: the list
+/// of ways names each, and features that change only that ask for the check
+/// again.
+#[test]
+fn a_way_on_standard_input_is_a_way_of_its_own() {
+    let state = |app: &App, stdins: &[&str]| {
+        let mut text = String::from(
+            "schema_version = 1\n[[feature]]\nid = \"gzip\"\nname = \"Compress to gzip\"\n",
+        );
+        for stdin in stdins {
+            text.push_str(&format!(
+                "[[scenario]]\nfeature = \"gzip\"\nid = \"{stdin}\"\nargs = [\"-c\"]\n\
+                 input = \"sample:text\"\nstdin = \"{stdin}\"\n"
+            ));
+        }
+        let ledger = harness_core::ledger::Ledger::new(&app.config.target);
+        std::fs::write(harness_core::features::features_path(&ledger), text).unwrap();
+        crate::app::tests::app_of_path(&app.config.target)
+    };
+    let app = state(&app_of("targets/zopfli", "inputs-stdin"), &["file", "pipe"]);
+    let mut app = with_report(&app, |_| {});
+    assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::Agree);
+    let screen = view_at_80(&mut app);
+    show("ways on standard input", &screen);
+    let words = joined(&view_lines(&screen));
+    assert!(
+        words.contains(
+            "Ways it was run: -c -c (standard input from a file) -c (standard input from a pipe)"
+        ),
+        "{screen}"
+    );
+    // Run with the file alone; the features then say a pipe instead.
+    let app = with_report(&state(&app, &["file"]), |_| {});
+    assert_eq!(app.snapshot.inputs.more_ways, None);
+    let app = state(&app, &["pipe"]);
+    assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::MoreWays);
+    assert_eq!(app.snapshot.inputs.more_ways, Some(2));
 }

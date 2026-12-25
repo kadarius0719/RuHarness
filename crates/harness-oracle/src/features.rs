@@ -724,6 +724,7 @@ mod tests {
             input: Some(harness_core::features::Input::Sample(
                 harness_core::features::Sample::Text,
             )),
+            stdin: None,
             stdout: harness_core::features::Stdout::Pipe,
             env: Default::default(),
         }

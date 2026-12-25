@@ -188,7 +188,7 @@ fn start(ledger: &Ledger) -> Option<String> {
 /// than `report`'s check ran: the ways built as the check builds them
 /// ([`ic::shapes`]) from the report's own whole-program way (its first,
 /// which every report records) and today's `features`. `Some` only when a
-/// way today is one the report did not run (same arguments, same output);
+/// way today is one the report did not run ([`ic::Shape::same_way`]);
 /// `None` when every way was run, when the features cannot be used (a
 /// file with an error says its own words on the Features row), or when the
 /// report does not say its whole-program way — never "behind" on a guess.
@@ -205,12 +205,7 @@ pub fn more_ways(report: &Report, features: &FeatureSnapshot) -> Option<usize> {
         return None;
     }
     let (now, left_out) = ic::shapes(whole_program, &features.scenarios);
-    let ran = |s: &ic::Shape| {
-        report
-            .shapes
-            .iter()
-            .any(|r| r.args == s.args && r.stdout == s.stdout && r.env == s.env)
-    };
+    let ran = |s: &ic::Shape| report.shapes.iter().any(|r| r.same_way(s));
     now.iter().any(|s| !ran(s)).then_some(now.len() + left_out)
 }
 

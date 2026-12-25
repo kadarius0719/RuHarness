@@ -2666,10 +2666,9 @@ fn feature_command(app: &App, name: &str) -> Option<String> {
     let f = app.features.feature(fid)?;
     let s = f.scenarios.iter().find(|s| s.id == sid)?;
     Some(format!(
-        "{}: {} {}",
+        "{}: {}",
         display::line(&f.name),
-        app.snapshot.program_name,
-        s.argv.join(" ")
+        s.run.command(&app.snapshot.program_name)
     ))
 }
 
@@ -4440,9 +4439,7 @@ fn feature_view(
     lines.push(Line::from(Span::styled("Scenarios", bold())));
     let program = app.snapshot.program_name.clone();
     for s in &f.scenarios {
-        let mut argv = vec![program.clone()];
-        argv.extend(s.argv.iter().cloned());
-        let mut text = format!("  {} · {}", s.id, argv.join(" "));
+        let mut text = format!("  {} · {}", s.id, s.run.command(&program));
         if let Some(input) = &s.input {
             text.push_str(&format!(" ({input})"));
         }

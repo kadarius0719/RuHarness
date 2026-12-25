@@ -686,3 +686,46 @@ fn a_scenario_that_cannot_run_leaves_what_the_others_ran() {
         Some("Which features run it: not known — map the features.")
     );
 }
+
+/// Scenarios that give one input three ways: each is shown as a person types
+/// it, in the feature's View and over a judge's check, none as another.
+#[test]
+fn an_input_on_standard_input_is_shown_as_it_is_typed() {
+    let on = |id: &str, stdin: &str| {
+        format!(
+            "[[scenario]]\nfeature = \"gzip\"\nid = \"{id}\"\nargs = [\"-c\"]\n\
+             input = \"sample:text\"\nstdin = \"{stdin}\"\n"
+        )
+    };
+    let text = format!(
+        "{FEATURES_TOML}{}{}",
+        on("filed", "file"),
+        on("piped", "pipe")
+    );
+    let mut app = zopfli_with_features("feat-stdin", &text);
+    let command = |id: &str| feature_command(&app, &format!("feature:gzip/{id}"));
+    assert_eq!(
+        ["text", "filed", "piped"].map(|id| command(id).expect("a scenario")),
+        [
+            "Compress to gzip: zopfli -c sample_text.txt",
+            "Compress to gzip: zopfli -c < sample_text.txt",
+            "Compress to gzip: cat sample_text.txt | zopfli -c",
+        ]
+    );
+    app.select(Selection::Feature("gzip".into()));
+    app.focus = Focus::View;
+    let screen = super::text(&render(&mut app, 80, 40));
+    let words = screen
+        .lines()
+        .filter_map(|l| l.split("││").nth(1))
+        .map(|l| l.trim_end_matches('│').trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for line in [
+        "text · zopfli -c sample_text.txt (the sample: about 30 000 bytes",
+        "filed · zopfli -c < sample_text.txt (the sample: about 30 000 bytes",
+        "piped · cat sample_text.txt | zopfli -c (the sample: about 30 000 bytes",
+    ] {
+        assert!(words.contains(line), "{line}\n{screen}");
+    }
+}

@@ -170,8 +170,7 @@ impl MadeFrom {
 /// The same runs: which scenario a form comes from does not matter, nor in
 /// what order they stand (each stands once, [`crate::inputs_check::shapes`]).
 fn same_forms(a: &[Shape], b: &[Shape]) -> bool {
-    let same = |a: &Shape, b: &Shape| a.args == b.args && a.stdout == b.stdout && a.env == b.env;
-    a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| same(a, b)))
+    a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| a.same_way(b)))
 }
 
 /// `forms` without what their runs came to.
@@ -614,5 +613,92 @@ mod tests {
             NotCounted::CopyTimedOut.words(3),
             "the copy that notes what runs did not finish in 3 s"
         );
+    }
+
+    /// A record of runs without `stdin` holds, byte for byte, what it held
+    /// before the key existed: written out here by hand.
+    #[test]
+    fn a_record_without_the_stdin_key_is_written_as_it_was() {
+        let mut record = record();
+        record.ran_at = "2026-12-23T11:00:00Z".into();
+        record.made_from.probe = "p1".into();
+        let text = r#"{
+  "schema": "ruharness-real-inputs-watched",
+  "schema_version": 1,
+  "ran_at": "2026-12-23T11:00:00Z",
+  "made_from": {
+    "facts": "f",
+    "program": "p",
+    "name": "gzip",
+    "platform": "macos-aarch64",
+    "probe": "p1",
+    "forms": [
+      {
+        "args": [
+          "-c",
+          "{input}"
+        ],
+        "stdout": "pipe",
+        "from": [
+          "whole-program"
+        ]
+      }
+    ],
+    "at_most": 200,
+    "files": "i"
+  },
+  "of": {
+    "ran_at": "2026-12-23T10:00:00Z",
+    "runs": 9,
+    "files": 9
+  },
+  "run_timeout_secs": 10,
+  "files": 4,
+  "watched": 3,
+  "not_counted": {
+    "c-timed-out": 1
+  },
+  "functions": [
+    [
+      "a.c",
+      "f"
+    ]
+  ],
+  "unwatched": [
+    [
+      "a.c",
+      "g"
+    ]
+  ]
+}
+"#;
+        assert_eq!(
+            String::from_utf8(record.to_bytes().expect("bytes")).expect("text"),
+            text
+        );
+    }
+
+    /// Runs that gave the input as a file say nothing of ones that pipe it.
+    #[test]
+    fn a_record_of_other_standard_input_is_of_other_forms() {
+        let with = |stdin| {
+            let mut from = made_from();
+            from.forms[0].stdin = stdin;
+            from
+        };
+        let ways = [
+            None,
+            Some(features::Stdin::File),
+            Some(features::Stdin::Pipe),
+        ];
+        for (i, then) in ways.iter().enumerate() {
+            for (j, now) in ways.iter().enumerate() {
+                let changed = with(*then).changed(&with(*now), true);
+                match i == j {
+                    true => assert_eq!(changed, [""; 0]),
+                    false => assert_eq!(changed, ["the forms of the command changed"]),
+                }
+            }
+        }
     }
 }

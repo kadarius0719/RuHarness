@@ -820,11 +820,7 @@ fn run_on(
     confined.run_scenario(
         bin,
         &args,
-        Some(RunInput {
-            name: &input.run_name,
-            bytes,
-            stdin: None,
-        }),
+        Some(RunInput::in_form(shape, input, bytes)),
         None,
         shape.stdout(),
         &shape.variables(),

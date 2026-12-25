@@ -22,6 +22,7 @@ use crate::sandbox::{self, HostDirs, RunSpec};
 use harness_core::error::Error;
 use harness_core::features::Scenario;
 pub(crate) use harness_core::features::{Stdin, Stdout};
+use harness_core::inputs_check::{FoundInput, Shape};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -300,8 +301,18 @@ impl<'a> RunInput<'a> {
         Some(RunInput {
             name: scenario.input.as_ref()?.file_name(),
             bytes: bytes?,
-            stdin: None,
+            stdin: scenario.stdin,
         })
+    }
+
+    /// `input`, whose bytes are `bytes`, as the runs of the command's form
+    /// `form` give it.
+    pub(crate) fn in_form(form: &Shape, input: &'a FoundInput, bytes: &'a [u8]) -> RunInput<'a> {
+        RunInput {
+            name: &input.run_name,
+            bytes,
+            stdin: form.stdin,
+        }
     }
 }
 

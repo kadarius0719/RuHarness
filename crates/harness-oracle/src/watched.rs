@@ -306,11 +306,7 @@ impl One<'_> {
             self.confined.run_scenario(
                 bin,
                 &args,
-                Some(RunInput {
-                    name: &input.run_name,
-                    bytes: &bytes,
-                    stdin: None,
-                }),
+                Some(RunInput::in_form(form, input, &bytes)),
                 Some(NotesFile {
                     len: self.copied.index.len() as u64 + 1,
                     read,

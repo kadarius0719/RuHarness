@@ -766,6 +766,7 @@ mod tests {
             shapes: vec![ic::Shape {
                 args: vec!["-c".into(), "{input}".into()],
                 stdout: "pipe".into(),
+                stdin: None,
                 from: vec![ic::WHOLE_PROGRAM_FROM.into()],
                 env: Default::default(),
                 one_result: None,

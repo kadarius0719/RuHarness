@@ -9,7 +9,7 @@
 //! ([`summary_line`]). The builds and the runs are the oracle's.
 
 use crate::error::Error;
-use crate::features::{Sample, Scenario, Stdout, INPUT_ARG};
+use crate::features::{Sample, Scenario, Stdin, Stdout, INPUT_ARG};
 use crate::ledger::Ledger;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -263,7 +263,8 @@ pub fn run_name(base: &std::ffi::OsStr) -> String {
 }
 
 /// One way the program is run: its arguments, [`INPUT_ARG`] standing for
-/// the input's file name.
+/// the input's file name (nowhere among them when the input is the program's
+/// standard input: [`Shape::stdin`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shape {
     /// The arguments, with `{input}`.
@@ -271,6 +272,11 @@ pub struct Shape {
     /// What its stdout is: `pipe`, or `file` (a scenario's `stdout =
     /// "file"`).
     pub stdout: String,
+    /// How the program gets each input on its standard input, `file` or
+    /// `pipe` (a scenario's `stdin`); omitted when the input is a file in the
+    /// run's folder, as it is without the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdin: Option<Stdin>,
     /// The environment variables a scenario sets for it
     /// ([`crate::features::Scenario::env`]); omitted when it sets none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -315,6 +321,33 @@ pub struct WayCounts {
 }
 
 impl Shape {
+    /// The way `scenario` runs the program, whatever its input.
+    pub fn of(scenario: &Scenario) -> Shape {
+        Shape {
+            args: scenario.args.clone(),
+            stdout: match scenario.stdout {
+                Stdout::Pipe => "pipe",
+                Stdout::File => crate::features::STDOUT_FILE,
+            }
+            .to_string(),
+            stdin: scenario.stdin,
+            env: scenario.env.clone(),
+            from: vec![format!("{}/{}", scenario.feature, scenario.id)],
+            one_result: None,
+            counts: None,
+        }
+    }
+
+    /// Whether both are the same way of running the program: all that a run
+    /// is given but its input. Where they come from and what their runs came
+    /// to is no part of it.
+    pub fn same_way(&self, other: &Shape) -> bool {
+        self.args == other.args
+            && self.stdout == other.stdout
+            && self.stdin == other.stdin
+            && self.env == other.env
+    }
+
     /// The arguments for an input copied in as `run_name`.
     pub fn argv(&self, run_name: &str) -> Vec<String> {
         self.args
@@ -348,7 +381,8 @@ impl Shape {
 
     /// The arguments as a person reads them: the variables it sets, as a
     /// shell writes them (`LEVEL=3`), and the flags without `{input}`, or
-    /// `no flags`.
+    /// `no flags`; then how the input is given, when that is on standard
+    /// input ([`Stdin::words`]).
     pub fn words(&self) -> String {
         let flags: Vec<String> = self
             .env
@@ -356,19 +390,23 @@ impl Shape {
             .map(|(name, value)| format!("{name}={value}"))
             .chain(self.args.iter().filter(|a| *a != INPUT_ARG).cloned())
             .collect();
-        if flags.is_empty() {
+        let flags = if flags.is_empty() {
             "no flags".to_string()
         } else {
             flags.join(" ")
+        };
+        match self.stdin {
+            Some(stdin) => format!("{flags} ({})", stdin.words()),
+            None => flags,
         }
     }
 }
 
 /// The ways the program is run, at most [`MAX_SHAPES`], and how many were
 /// left out past that: the whole-program flags followed by `{input}`
-/// first, then every scenario whose `args` hold `{input}`, in file order;
-/// the same arguments, stdout and variables are one shape (each scenario named in its
-/// `from`).
+/// first, then every scenario with an input (`{input}` in its `args`, or its
+/// `stdin`), in file order; those that run the program the same way
+/// ([`Shape::same_way`]) are one shape (each scenario named in its `from`).
 pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, usize) {
     let mut out: Vec<Shape> = Vec::new();
     let mut left_out = 0;
@@ -379,6 +417,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             .chain(std::iter::once(INPUT_ARG.to_string()))
             .collect(),
         stdout: "pipe".to_string(),
+        stdin: None,
         env: BTreeMap::new(),
         from: vec![WHOLE_PROGRAM_FROM.to_string()],
         one_result: None,
@@ -387,32 +426,18 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
     out.push(first);
     for s in scenarios
         .iter()
-        .filter(|s| s.args.iter().any(|a| a == INPUT_ARG))
+        .filter(|s| s.stdin.is_some() || s.args.iter().any(|a| a == INPUT_ARG))
     {
-        let stdout = match s.stdout {
-            Stdout::Pipe => "pipe",
-            Stdout::File => crate::features::STDOUT_FILE,
-        };
-        let from = format!("{}/{}", s.feature, s.id);
-        if let Some(same) = out
-            .iter_mut()
-            .find(|shape| shape.args == s.args && shape.stdout == stdout && shape.env == s.env)
-        {
-            same.from.push(from);
+        let way = Shape::of(s);
+        if let Some(same) = out.iter_mut().find(|shape| shape.same_way(&way)) {
+            same.from.extend(way.from);
             continue;
         }
         if out.len() >= MAX_SHAPES {
             left_out += 1;
             continue;
         }
-        out.push(Shape {
-            args: s.args.clone(),
-            stdout: stdout.to_string(),
-            env: s.env.clone(),
-            from: vec![from],
-            one_result: None,
-            counts: None,
-        });
+        out.push(way);
     }
     (out, left_out)
 }
@@ -1101,6 +1126,7 @@ mod tests {
                         vec![format!("-{i}"), INPUT_ARG.into()]
                     },
                     stdout: "pipe".into(),
+                    stdin: None,
                     from: vec![],
                     env: Default::default(),
                     one_result: *o,
@@ -1337,6 +1363,7 @@ mod tests {
             id: id.into(),
             args: args.iter().map(|s| (*s).to_string()).collect(),
             input: None,
+            stdin: None,
             stdout,
             env: BTreeMap::new(),
         }
@@ -1535,6 +1562,7 @@ mod tests {
             .map(|i| Shape {
                 args: vec![format!("-{i}"), "{input}".into()],
                 stdout: "pipe".into(),
+                stdin: None,
                 from: vec![],
                 env: Default::default(),
                 one_result: None,
@@ -1608,6 +1636,7 @@ mod tests {
         r.shapes = vec![Shape {
             args: vec!["{input}".into()],
             stdout: "pipe".into(),
+            stdin: None,
             from: vec![],
             env: Default::default(),
             one_result: None,
@@ -1720,5 +1749,178 @@ mod tests {
         );
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(thousands(999), "999");
+    }
+
+    /// A report made of a features file without `stdin` holds, byte for byte,
+    /// what it held before the key existed: written out here by hand.
+    #[test]
+    fn a_report_without_the_stdin_key_is_written_as_it_was() {
+        let features = crate::features::parse(
+            "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"text\"\nargs = [\"-c\", \"{input}\"]\n\
+             input = \"sample:text\"\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"help\"\nargs = [\"-h\"]\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"nine\"\nargs = [\"-c\", \"{input}\"]\n\
+             input = \"sample:rand\"\nstdout = \"file\"\nenv = { LEVEL = \"9\" }\n",
+            Path::new("features.toml"),
+            "migration",
+        )
+        .expect("a features file");
+        let (ways, left_out) = shapes(&["-c".to_string()], &features.scenarios);
+        let mut report = agreeing(2, &[None, None]);
+        report.shapes = ways;
+        report.shapes_left_out = left_out;
+        report.shapes[1].one_result = Some(false);
+        report.shapes[1].counts = Some(WayCounts {
+            runs: 2,
+            identical: 1,
+            different: 1,
+            ..WayCounts::default()
+        });
+        let text = r#"{
+  "schema": "ruharness-inputs-check",
+  "schema_version": 1,
+  "ran_at": "2026-12-14T00:00:00Z",
+  "programs": {
+    "c": "blake3:c",
+    "mixed": "blake3:m"
+  },
+  "pieces": [],
+  "mixed_link": null,
+  "run_timeout_secs": 10,
+  "shapes": [
+    {
+      "args": [
+        "-c",
+        "{input}"
+      ],
+      "stdout": "pipe",
+      "from": [
+        "whole-program",
+        "f/text"
+      ]
+    },
+    {
+      "args": [
+        "-c",
+        "{input}"
+      ],
+      "stdout": "file",
+      "env": {
+        "LEVEL": "9"
+      },
+      "from": [
+        "f/nine"
+      ],
+      "one_result": false,
+      "counts": {
+        "runs": 2,
+        "identical": 1,
+        "identical_both_error": 0,
+        "skipped": 0,
+        "different": 1
+      }
+    }
+  ],
+  "shapes_left_out": 0,
+  "counts": {
+    "inputs_found": 2,
+    "inputs_run": 2,
+    "inputs_left_out": 0,
+    "inputs_too_large": 0,
+    "inputs_count_stopped": false,
+    "runs": 4,
+    "identical": 4,
+    "identical_both_error": 0,
+    "skipped": {},
+    "different": 0
+  },
+  "differences": [],
+  "named": null
+}
+"#;
+        assert_eq!(
+            String::from_utf8(report.to_bytes().expect("bytes")).expect("text"),
+            text
+        );
+        assert_eq!(serde_json::from_str::<Report>(text).expect("reads"), report);
+    }
+
+    /// Forms that differ only in how the input is given are forms of their
+    /// own, and no two of them are shown alike.
+    #[test]
+    fn an_input_on_standard_input_makes_a_way_of_its_own() {
+        let on = |id: &str, stdin: Stdin| Scenario {
+            stdin: Some(stdin),
+            ..scenario("cat", id, &["-c"], Stdout::Pipe)
+        };
+        let scenarios = [
+            on("file", Stdin::File),
+            on("pipe", Stdin::Pipe),
+            on("again", Stdin::Pipe),
+            // It has no input.
+            scenario("help", "c", &["-c"], Stdout::Pipe),
+        ];
+        let (ways, left_out) = shapes(&["-c".to_string()], &scenarios);
+        assert_eq!(left_out, 0);
+        let from: Vec<&[String]> = ways.iter().map(|w| w.from.as_slice()).collect();
+        assert_eq!(
+            from,
+            [
+                &["whole-program".to_string()][..],
+                &["cat/file".to_string()],
+                &["cat/pipe".to_string(), "cat/again".to_string()],
+            ]
+        );
+        assert_eq!(
+            ways.iter().map(Shape::words).collect::<Vec<_>>(),
+            [
+                "-c",
+                "-c (standard input from a file)",
+                "-c (standard input from a pipe)"
+            ]
+        );
+        assert_eq!(ways[2].argv("spec.txt"), ["-c"]);
+        assert!(!ways[1].same_way(&ways[2]));
+        let bare = Shape {
+            args: Vec::new(),
+            ..ways[2].clone()
+        };
+        assert_eq!(bare.words(), "no flags (standard input from a pipe)");
+        // As a report holds it.
+        let json = serde_json::to_string(&ways[1]).expect("json");
+        assert_eq!(
+            json,
+            r#"{"args":["-c"],"stdout":"pipe","stdin":"file","from":["cat/file"]}"#
+        );
+        assert_eq!(serde_json::from_str::<Shape>(&json).expect("read"), ways[1]);
+        // The sentences that name a way.
+        let mut report = agreeing(5, &[Some(false), Some(false), Some(true)]);
+        report.shapes[2] = Shape {
+            one_result: Some(true),
+            ..ways[2].clone()
+        };
+        assert_eq!(
+            one_result_remark(&report).as_deref(),
+            Some(
+                "run with -c (standard input from a pipe), every input gave the same output: the \
+                 program does not seem to read its input that way"
+            )
+        );
+        let differs = Difference {
+            shape: 2,
+            args: vec!["-c".into()],
+            input: "test/spec.txt".into(),
+            parts: vec![Part {
+                what: "stdout".into(),
+                offset: Some(3),
+                c: "a".into(),
+                rust: "b".into(),
+            }],
+        };
+        assert_eq!(
+            difference_words(&report, &differs),
+            "-c (standard input from a pipe) on test/spec.txt (stdout differs at byte 3)"
+        );
     }
 }
