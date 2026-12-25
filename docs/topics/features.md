@@ -49,6 +49,8 @@ stdin = "pipe"
 
 The two are worth a scenario each when the program looks at which one it has: it can ask a file how long it is and jump about in it, and a pipe can only be read in order. The C program and the Rust one get the same. The input is then not in the program's folder and has no name there, so `{input}` may not be among the arguments. The file can only be read, never written. The check on real inputs then gives the program each of your files that way too. Any other value is refused, and so is `stdin` without an `input`.
 
+Through a pipe a program gets its input in parts, and how large each part is depends on timing, as it does behind `cat … |` in a shell. A program that takes a short part for the end of its input, or shows the sizes, can answer differently from one run to the next. The C program is run twice to catch that, and such a scenario is skipped and named. Now and then both C runs can agree by chance and the Rust run differ: a difference on a piped scenario that is gone when you verify again, or that the same scenario with `stdin = "file"` does not show, may be of this kind.
+
 ## Stdout as a file
 
 The program's stdout is a pipe by default. A program that seeks on its output, or writes otherwise when it is a file, needs a real file to show that. Add `stdout = "file"` to the scenario:

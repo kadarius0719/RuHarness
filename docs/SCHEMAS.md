@@ -6105,10 +6105,11 @@ them. It changes no piece's status and no verdict: its only result is a report.
   counted as too large. Each input is read when its run comes, bounded and never through a
   link; one that cannot be read then is a skip. It is copied into each run's folder under
   its own file name (a name starting with `.` or `-`, or holding a control character or `/`,
-  is made plain: `f` in front, other characters `_`).
+  is made plain: `f` in front, other characters `_`); in a way with `stdin` it is the program's
+  standard input instead, and the folder holds nothing.
 - **The runs**: for every (way, input), in that order, the C program once and the program
-  as it stands once, through the scenario runner (a fresh folder holding only the input, the
-  scenario sandbox profile, both streams rewritten, the files left looked at), 10 seconds a
+  as it stands once, through the scenario runner (a fresh folder holding only the input,
+  or nothing in a way with `stdin`, the scenario sandbox profile, both streams rewritten, the files left looked at), 10 seconds a
   run (a constant, not `[oracle] timeout_secs`), four at a time; the results are kept in
   (way, input) order whatever the scheduling. **Identical**: the same result as a scenario
   is judged (how it ended, stdout, stderr, the files it left, times aside); counted apart
