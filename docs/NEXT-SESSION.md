@@ -9,48 +9,47 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, written out again (`q51`); its README says by itself how far the checks reach.
+- **zstd, 46 of 46**, written out again (`q52`); its README says by itself how far the checks reach.
   32 scenarios; 19,680 runs, which are 820 files in 24 forms, 705 of them really decompressing,
   testing or listing; nothing differs. Say with it: the session wrote the scenarios and inputs; the
   scenarios and the 4,800 watched runs were seen to run 765 of 1,563 functions, and none in the
   files of ten pieces; most options never compared; `unsafe` used 2,130 times in code; no signal, no
   speed, no review by a person. The critic's review: `docs/reviews/2026-12-23-…`.
-- **The trial runs the `q51` build.** Never an older one: its records would not be read.
+- **The trial runs the `q52` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Gate `q51` (`46c09d07`), clean: core 596, llm 490, oracle 838, cli 369, tui 1,012, mcp 102, scan
-  160, detect 13. Then `inputs check`, `export` and `state status` were run again on zstd.
+- Gate `q52` (`6a4fe1e7`), clean: core 598, llm 490, oracle 840, cli 370, tui 1,013, mcp 102, scan
+  160, detect 13. Then `inputs check`, `export` and `state status` were run again on zstd: as
+  before.
 
 ## Next, in order
 
-1. **A piece in Rust called C** (`DECISIONS.md`, gate `q51`, "Known"): the program is the one
-   cargo builds and a piece's separate library does not build: `inputs check` says "its C is used"
-   and counts it as C in "(N of M pieces in Rust)". Readers of `in_use`: `inputs_check.rs` in
-   harness-oracle (about line 342) and harness-core (900), `build_to.rs` (196, 203).
-2. **What is left of the zstd comparison** (same file, "The wider comparison" and gate `q51`). Ten
-   pieces are reached by no scenario and by none of the 4,800 watched runs; by our reading seven
-   serve only `-b` and `--train`, which no scenario can say today. To do: a scenario that
-   decompresses what a run before it compressed, stdin, a second file, the program's name, a
-   folder. zstd's own tests with the Rust program as the zstd under test. The person kept all 32
-   scenarios on 2026-12-24; they are the session's drafts, kept as they are.
-3. **The guide's check on the pushed commit,** also when only documents changed after a gate.
-4. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
+1. **What is left of the zstd comparison** (`DECISIONS.md`, "The wider comparison" and gate `q51`).
+   Being built (round `q53`): a scenario may give its input on standard input (`stdin = "file"` or
+   `"pipe"`), and the limit of scenarios goes from 32 to 48. Ten pieces are reached by no scenario
+   and by none of the 4,800 watched runs; by our reading seven serve only `-b` and `--train`, which
+   no scenario can say today. To do after it: a scenario that decompresses what a run before it
+   compressed, a second file, the program's name, a folder. zstd's own tests with the Rust program
+   as the zstd under test. The person kept all 32 scenarios on 2026-12-24; they are the session's
+   drafts, kept as they are.
+2. **The guide's check on the pushed commit,** also when only documents changed after a gate.
+3. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
    keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
    once on a NEW project: the second is told `--adopt`, which would delete build folders.
-5. **Left of `__FILE__`:** which of two flags gcc takes; files a test program leaves are not looked
+4. **Left of `__FILE__`:** which of two flags gcc takes; files a test program leaves are not looked
    into.
-6. **Still open from zstd's writers:** C's three standard streams as values; `malloc` through a
+5. **Still open from zstd's writers:** C's three standard streams as values; `malloc` through a
    helper that zeroes; "logic may not release C memory" where C frees inside the creating call.
    Untested: `run`'s closing re-read; a kept answer beside an old-style request in `migrate`; Linux.
-7. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
-8. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
-9. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.
-10. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
-11. **Scale.** NOT measured since the map compiles files side by side: the 3,000-file probe
+6. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
+7. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
+8. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.
+9. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
+10. **Scale.** NOT measured since the map compiles files side by side: the 3,000-file probe
     (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
-12. **Structure**, left: `view/tests/` that remove folders by hand; typed messages for three lines
+11. **Structure**, left: `view/tests/` that remove folders by hand; typed messages for three lines
     the cockpit matches; advice chosen by an error's words (`view.rs`); a "to check" start cell.
-13. **Smaller:** `u-pool`'s locks never dropped; the cockpit's actions for missed bugs;
+12. **Smaller:** `u-pool`'s locks never dropped; the cockpit's actions for missed bugs;
     `u-benchzstd`'s answer refused when judged again; "made elsewhere" by what THIS computer made.
 
 ## Waiting on the person
@@ -62,7 +61,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   `claude-opus-5-6`; the README says "macOS only, for now".
 - **Leftovers, not asked yet, so kept:** the builders' worktrees, four of another session; the
   critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
-  `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`.
+  `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; about 2,700
+  `harness-tui-in-…` folders of earlier test runs in the system's temporary folder (not measured).
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
   (`adopted.toml`, the path ending `…cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **Also not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub

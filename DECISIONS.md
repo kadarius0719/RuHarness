@@ -152,6 +152,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-23 — **The tool says by itself how far its checks reach (gate `q50`)** — a section in every exported README, made from the tool's own records; missing, out of date and unreadable are three things; what four reads before the gate caught; the sentence "behaves like the C wherever it was compared" is gone, and why; one place that knows which differences are on record; what the new README says of zstd (555 of 1,563 functions, 705 runs that did the work); known and not mended.
 - 2026-12-24 — **The tool records what the runs on real inputs reach of the C (gate `q51`)** — `harness inputs check` watches at most 200 files' runs on a copy of the C that notes its functions, after the comparison and apart from it; `features/real-inputs.json`; it counts only beside the report of the same runs, and why; what four reads before the gate caught; zstd: 4,800 of 19,680 runs watched, 765 of 1,563 functions with the scenarios, 3 of the 13 pieces reached and 10 not; an older fault with `in_use`, known and not mended.
 - 2026-12-24 — **Three answers from the person** — all 32 zstd scenarios stay (the session's drafts, kept as they are); `CLAUDE.md`'s hand-off line names `claude-opus-5-6`; the README says "macOS only, for now"; the licence and the leftovers are still open.
+- 2026-12-24 — **A piece in the program cargo built is never called C (gate `q52`)** — what `harness inputs check` and `build --to` say of a piece is what is in the program that ran; a library that did not build is said as that; a second fault from the same root (the program's start blamed for another piece's fault), so no piece is named when the search cannot tell; `no_library` in the report; an older report's name that may be wrong is not repeated; zstd as before; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -9904,3 +9905,173 @@ only".
 **Still open,** and nothing of it is done before an answer: the two licence texts and the name on the
 copyright line; whether the leftovers on disk may be listed for deleting; whether the cockpit or the
 command may call a model itself.
+
+## 2026-12-24 — A piece in the program cargo built is never called C (gate `q52`)
+
+**Seen.** The fresh reviewer of gate `q51` found it, and it was left there as known and not mended. Once the
+piece holding `main` is accepted, the program the check compares is the one cargo builds from that piece's
+crate, and every piece in it is Rust. The check still built each other piece apart as a library. When one of
+those builds came to nothing, it said "its C is used", counted the piece as C in "(N of M pieces in Rust)"
+and wrote `"in_use": "c"` in `inputs-check.json`, though that C was in no program that ran.
+
+**The rule of the round,** in the first brief: what the check says is in the program is what is in the
+program that ran. When the program compared is the one cargo builds, every piece in it is Rust, and no line
+on the screen, no count and no record says C of any of them. That a piece's separate build as a library came
+to nothing is said as that, and as nothing more. The brief's first order: before changing anything, list the
+readers of `pieces[].in_use`, and say why the libraries are built at all for a program cargo builds.
+
+**What the list found.** Read again in the code as it is now:
+- *These say or count it:* the progress line of `harness inputs check` and of `harness build --to` (one
+  place, `build_two`); the count in the result line; the report's field; `build --to`'s own count, and
+  `fell_back` in its event. The cockpit shows the result line's words.
+- *These do not read it:* whether a report is current; `harness run`; the exported README; the export;
+  `harness demo`; the chat's tools.
+- *Why the libraries are still built there:* the search for the piece behind a difference links trial
+  programs with the start in C; `build --to` hands the library files over; and the report's list of pieces
+  is taken from them.
+
+**A second fault from the same root,** older than this round. The builder found it while making that list.
+To find the piece behind a difference, the check first tries the program with the start back in C. When a
+piece has no library, that trial program holds that piece's C too. So when the fault was that piece's, the
+difference went away, and the check said "It goes away when <the start> is C again": the start was blamed,
+and the cockpit offered to open it. The builder showed it with a test: the Rust of `u-callee` wrong and its
+library not building, the start named, `u-callee` never tried.
+
+**Decided: what is said of a piece is what is in the program that ran; and when the search for the piece
+behind a difference cannot tell, it names nobody.** *Why the second.* A wrong name sends a person to the
+wrong piece. The search does not try to be clever for the pieces it could still have told apart. Eight
+commits by one Opus builder, `0b0124df` to `6a4fe1e7` on `main`: 15 files, 643 lines added and 49 removed,
+tests among them.
+- *The program cargo built.* Every piece is recorded, counted and shown as Rust, in `harness inputs check`
+  and in `harness build --to` (its `fell_back` is empty there). A library that did not build is one progress
+  line: "u-callee's Rust did not build as a library of its own this time; its Rust is in the program cargo
+  built". It does not say "verify it to see why": after a time-out that happens once, verifying may show
+  nothing.
+- *While the start is still C,* nothing changes. The tool links the program itself, the piece's C is what it
+  links, and "its C is used (verify it to see why)" and the count are true.
+- *When cargo's build of the program fails,* no program was made. The session first ruled that nothing
+  changes there. The reviewer showed that "its C is used" then speaks of a program that does not exist, and
+  the session took its ruling back: the line is now "u-callee's Rust does not build now (verify it to see
+  why)". The report there is as it was; it says that the program did not link.
+- *A difference in a program cargo built, when a piece has no library.* No piece is named, no trial program
+  is built, and the check says why and what to do: "Which piece is behind the first difference could not be
+  found: u-callee's Rust did not build as a library of its own, so the trial programs that look for it would
+  hold u-callee's C. Verify u-callee, or run the check again." Of several pieces it says "the Rust of u-1
+  and u-2 did not build as libraries of their own … would hold their C. Verify them, or run the check
+  again."; at most five are named, then "and 2 more".
+- *The report.* `named` is null there, and a new field, `no_library`, lists the pieces. It is written only
+  in that state, so no other report's form changes, and the schema's version is the same. A build of the
+  tool from before this round still reads such a report: it sees no named piece.
+- *The cockpit* shows that sentence in the place of "The first one goes away when … is C again". Its Next
+  line is "Read the differences below; the piece behind them needs a change" and opens nothing, and the menu
+  has no "Open piece …".
+- *A report already on disk* can still hold the wrong name, and still counts as current while no piece's
+  Rust changes. `harness_core::inputs_check::name_may_be_wrong` tells it (the table below). Then the cockpit
+  does not repeat the name: "An older version of the tool made this check, and the piece it named as behind
+  the first difference may be the wrong one. Run the check again." Its Next line is "Check the whole program
+  on real inputs again", which starts the check, and no piece is offered. The quote of an out-of-date report
+  ("… which said: …") leaves the name out by the same function. The command prints only the report it has
+  just made, and `harness run` makes the check again when a report holds a difference.
+- `docs/SCHEMAS.md` and three topic pages (`judge.md`, `own-tests.md`, `cockpit-reference.md`) say what the
+  code does. In `own-tests.md`: a piece with no library is not in `build --to`'s list, so its C files are
+  kept.
+
+*When an older report's name is held to be possibly wrong,* as the function and its test have it. It is when
+a program was compared, the start is among the report's pieces, another piece is recorded `c`, and the start
+is what is named:
+
+| The report | Its name may be wrong |
+|---|---|
+| All four hold | yes |
+| The program did not link (`mixed_link` holds words) | no |
+| The start is not among its pieces: it was C in the program | no |
+| No other piece is recorded `c` | no |
+| Another piece is named, not the start | no |
+| No piece is named | no |
+
+**Three reads before the gate, by one Opus reviewer,** read only: the fresh one of gate `q51`, who had found
+the first fault. The session briefed it, so as before it is not independent of how the session sees things.
+1. *Not asked for a yes.* The builder's first report came with the second fault, and the session ruled on it
+   before any read: no piece is named.
+2. *No,* for one sentence. The rest held: what the new code writes keeps the rule; what is compared,
+   counted, recorded or current does not change for any other program; an older build reads a report with
+   the new field; the readers of `named` cope with null; and the tests can fail on what they claim. The
+   unreadable `Cargo.lock` is a true stand-in, since cargo reads the lock file of the crate it is run on and
+   not a dependency's; and that cargo's program really held the piece's Rust is proved by the test in which
+   the fault is only in that piece and all 4 runs differ. The one sentence: the cockpit still said "The
+   first one goes away when u-main is C again" from a report an older build had written. As something that
+   may follow, it named the line "its C is used" where cargo's build failed, on which the session then ruled
+   against its own first ruling.
+3. *Yes:* "To fix before main: nothing."
+
+**Tests.** The builder saw each of these fail before its mend. In harness-oracle:
+`a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built` and
+`no_piece_is_named_when_a_piece_has_no_library_of_its_own`. In harness-cli, one of the same name as the
+first: `inputs check` with the start in Rust, and `build --to` with the start in Rust and in C. In
+harness-core: `a_name_may_be_wrong_when_the_start_is_named_and_another_piece_is_c`. In harness-tui:
+`a_name_that_may_be_wrong_in_an_older_report_is_not_repeated`, and a new state in `the_card_in_each_state`.
+One was written with its mend and not seen failing: the wording for several pieces
+(`why_no_piece_is_named_names_the_pieces_without_a_library`). None sleeps: a piece's library is made to fail
+with an unreadable `Cargo.lock`. One expected text changed, the builder's own from earlier in the round (the
+line where cargo's build failed).
+
+**The round's clock,** local time on 2026-12-24, by the main session's account and the commits' own times:
+the builder went out at 12:58; its first three commits are of 13:03, and its first report, with the second
+fault, came at about 13:40; the mend's commits are of 13:45 and its report came at about 14:28; the
+reviewer's no was back by 14:31; the last commits are of 14:33 and their report came at about 15:16; the
+reviewer's yes was back by 15:18.
+
+**The gate.** `q52` on `6a4fe1e7`, 15:18:40 to 16:02:10 on 2026-12-24, all eight crates, clean, every line
+read, no test run twice: core 598, llm 490, oracle 840, cli 370, tui 1,013, mcp 102, scan 160, detect 13.
+Pushed at 16:02:21. That commit is the one of the person's three answers plus the builder's eight, and its
+code is equal to the code the reviewer cleared. Before the gate the staged build had read the real zstd run
+with no line of its status different.
+
+**On the finished zstd, with the gate's build,** 16:02:33 to 16:16:32, by the main session's account of the
+logs (`~/code/ruharness-test-downloads/zstd-logs/`). No model was asked. Every library of zstd's pieces
+builds, so the round should change nothing there, and that is what was looked for.
+- `harness inputs check`: "19,680 runs (820 inputs, 24 ways): the Rust program and the C program agree on
+  every one (3,395 ended with an error on both sides)". The two lines on the watched runs are word for word
+  those of gate `q51` (4,800 runs watched, 756 functions, 765 with the scenarios, ten pieces). No line says
+  "library of its own", "its C is used" or "does not build now". It took 13 minutes 50 seconds.
+- *The report* against the one kept from before, field by field: only `ran_at` differs. All 46 pieces are
+  `rust`, no piece is named, and there is no `no_library`. In the record of watched runs only `ran_at` and
+  `of` differ, which are the new report's.
+- `harness export`: written out again, three samples identical, 13 pieces with something worth knowing.
+  Status: 46 of 46; one line differs, the export's date. The new README differs from the one before in two
+  lines, both the date (2026-12-25, in UTC).
+
+**Known, and not mended.**
+- When a library is missing, the piece behind a difference is not looked for at all, also where the search
+  could still have told some pieces apart.
+- The quote of an out-of-date report can still give an older report's count, "(2 of 3 pieces in Rust)". It
+  is worded as what that check said.
+- An out-of-date report whose plan now has another start, or whose plan cannot be read, can still be quoted
+  with the old name.
+- A report from before this round with `"in_use": "c"` in a program cargo built is not rewritten. It can be
+  told apart (the start is among its pieces and `mixed_link` is null), and `docs/SCHEMAS.md` says what `c`
+  means there.
+- With the start in C and no accepted piece's Rust building, `harness inputs check` says "its C is used" for
+  each piece and refuses right after ("no piece's Rust builds now, so the two programs would be the same");
+  only the all-C program was built. It is older than this round and not false, but the words used where
+  cargo fails would fit better.
+- `perf::launcher::tests::stale_launchers_go_but_never_one_in_use` failed once in the builder's first full
+  run ("removed once free"), and passed alone and in a repeat of the oracle's unit tests. It had failed once
+  in a gate before (`q34`), and `docs/IDEAS.md` has it as one that flakes. This round does not touch that
+  code. Its message is not about time, so it stays an open fault and is not called a timing matter.
+- The builder found about 2,700 folders named `harness-tui-in-…` in the system's temporary folder, nearly
+  all from earlier test runs. A test that fails keeps its folder; whether tests that pass leave some too was
+  not looked into. Not measured and not touched: they are on the list of leftovers for the person.
+- Not looked at: a real project in which a library does not build (the tests make it happen by force); the
+  cockpit's screens with the new sentences, by a person or as a picture.
+
+**Afterwards.** The builder's build folder (8.6 GB) was deleted with `devtools/clean-builder-builds.sh`,
+listed first, under the person's standing yes. Its worktree and branch remain.
+
+**Next,** already briefed as round `q53` and being built: a scenario may give its input on the program's
+standard input, and the limit of scenarios goes from 32 to 48, since the 32 of zstd, which the person kept,
+fill it.
+
+**Revisit when** a real project has a piece that builds inside the program and not as a library of its own;
+when a person meets "could not be found" and does not know what to do next; at the next change to the search
+for the piece behind a difference.

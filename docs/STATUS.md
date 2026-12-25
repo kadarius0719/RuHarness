@@ -81,8 +81,9 @@ may be set for the builds with the memory checker (told below).
 
 **The finished program.** `harness export` first wrote it at 23:30 on 2026-12-22 to a folder of
 its own: 182 Rust files, 70,651 lines with the helper modules the tool writes itself, and no C
-file. It builds with cargo alone. It was last written out at 12:32 on 2026-12-24, after the
-comparison below had been run again by the build of gate `q51`, with its three samples identical.
+file. It builds with cargo alone. It was last written out in the afternoon of 2026-12-24, after
+the comparison below had been run again by the build of gate `q52`, with its three samples
+identical.
 
 **What its README says by itself, since 2026-12-23.** A person who gets the program no longer has
 to be told by hand how far the checks reach. The README has a section on it, made from the tool's
@@ -308,9 +309,17 @@ watched runs counts for nothing, and the README says why. Its limits: at most 20
 watched; `harness run` passes over the check when its report is current, so a project checked by
 an older build has no such record until someone runs `harness inputs check`; another compiler does
 not make the record old; and the check takes longer (on zstd 13 minutes 51 seconds, where it had
-been 10 minutes 24). One older fault is known and not mended: when the program's start is in Rust
-and another piece's Rust does not build as a library of its own, `harness inputs check` says that
-its C is used, though the program that ran holds its Rust.
+been 10 minutes 24).
+
+**When a piece's Rust builds in the program and not as a library of its own.** Until gate `q52`
+(2026-12-24), once the program's start was in Rust, `harness inputs check` said of such a piece
+that its C is used, though the program that ran held its Rust. Now it is counted and recorded as
+Rust, and the check says only that the library did not build. If the two programs then differ, no
+piece is named as the one behind it: the trial programs that look for it would hold that piece's
+C, and the program's start had been blamed that way for another piece's fault. The check says so,
+and what to do. The cockpit does not repeat a name that an older report may have got wrong. No
+real project has shown this state: the tests make it happen by force, and on zstd every library
+builds.
 
 **What it cost, and what it found wrong with the tool.** On the first day the set-up took three
 readings of the project, two tries at accepting it and eight answers to a question the tool
