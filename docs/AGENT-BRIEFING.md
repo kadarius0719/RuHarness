@@ -24,7 +24,7 @@ also a `harness` command.
    first thing only a person can decide.
 5. **`main` last**: the piece that holds the program's start.
 6. **The program works**: the person's features (`harness features`), many real inputs
-   (`harness inputs check`), the project's own tests on the Rust (`harness build`), and speed
+   (`harness inputs check`), the project's own tests on the Rust (`harness own-tests`), and speed
    against the C (`harness perf`), with a budget and "make it faster" when the Rust is slower.
 7. **`harness export`**: the program written out as a cargo workspace of its own.
 
