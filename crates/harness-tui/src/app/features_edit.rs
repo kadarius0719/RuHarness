@@ -944,10 +944,19 @@ impl App {
         new.read_inputs(&self.config.target);
         let config = self.config.target_config().ok();
         let new_digest = config.as_ref().map(|c| features::features_digest(&new, c));
-        let old_digest = match &self.snapshot.features {
-            features::FeatureSnapshot::Valid { digest, .. } => Some(digest.clone()),
-            _ => None,
+        let (old_digest, old) = match &self.snapshot.features {
+            features::FeatureSnapshot::Valid { digest, features } => {
+                (Some(digest.clone()), features.scenarios.as_slice())
+            }
+            _ => (None, &[][..]),
         };
+        // The digest does not say where a file lies, and a way of the check on
+        // real inputs does: the ways are compared as that check would. The
+        // whole program's own flags are the same on both sides.
+        let ways = |scenarios| harness_core::inputs_check::shapes(&[], scenarios).0;
+        let old_ways = ways(old);
+        let another_way =
+            || (ways(&new.scenarios).iter()).any(|w| !old_ways.iter().any(|o| o.same_way(w)));
         let n = new.scenarios.len();
         let f = new.features.len();
         let mut body = vec![format!(
@@ -955,7 +964,13 @@ impl App {
             if n == 1 { "" } else { "s" },
             if f == 1 { "" } else { "s" }
         )];
-        if new_digest.is_some() && new_digest == old_digest {
+        if new_digest.is_some() && new_digest == old_digest && another_way() {
+            body.push(
+                "Your scenarios run as before: no check of a piece is affected. A file beside an \
+                 input lies elsewhere now, so the check on real inputs will be asked for again."
+                    .into(),
+            );
+        } else if new_digest.is_some() && new_digest == old_digest {
             body.push("Only names changed: no check result is affected.".into());
         } else if n > 0 {
             body.push(
@@ -1141,11 +1156,19 @@ mod tests {
     /// name for a feature affects no check, another file does.
     #[test]
     fn the_save_dialog_reads_the_files_the_scenarios_name() {
-        for (key, tag) in [("input", "feat-save-input"), ("files", "feat-save-files")] {
+        for (key, tag) in [
+            ("input", "feat-save-input"),
+            ("files", "feat-save-files"),
+            ("both", "feat-save-both"),
+        ] {
             let text = |name: &str, file: &str| {
                 let gives = match key {
                     "input" => format!("args = [\"{{input}}\"]\ninput = \"{file}\""),
-                    _ => format!("args = [\"x.dict\"]\nfiles = [\"{file}\"]"),
+                    "files" => format!("args = [\"x.dict\"]\nfiles = [\"{file}\"]"),
+                    _ => format!(
+                        "args = [\"-D\", \"x.dict\", \"{{input}}\"]\n\
+                         input = \"sample:text\"\nfiles = [\"{file}\"]"
+                    ),
                 };
                 format!(
                     "schema_version = 1\n[[feature]]\nid = \"zip\"\nname = \"{name}\"\n\
@@ -1179,6 +1202,16 @@ mod tests {
             assert_eq!(said(&text("Zip", gone), &text("Pack", gone)), NAMES);
             assert_eq!(said(&text("Zip", gone), &text("Zip", here)), AGAIN);
             assert_eq!(said(&text("Zip", here), &text("Zip", gone)), AGAIN);
+            // The same bytes in another folder. A way of the check on real
+            // inputs says where a file beside its input lies, never where a
+            // scenario's input does; a scenario without an input makes none.
+            const MOVED: &str = "Your scenarios run as before: no check of a piece is affected. A \
+                                 file beside an input lies elsewhere now, so the check on real \
+                                 inputs will be asked for again.";
+            std::fs::create_dir_all(root.join("c")).unwrap();
+            std::fs::write(root.join("c/x.dict"), "one").unwrap();
+            let moved = if key == "both" { MOVED } else { NAMES };
+            assert_eq!(said(&text("Zip", here), &text("Zip", "c/x.dict")), moved);
         }
     }
 
