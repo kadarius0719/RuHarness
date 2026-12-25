@@ -230,6 +230,45 @@ fn runs_that_could_not_be_compared_are_not_said_to_agree() {
     );
 }
 
+/// When no run could be compared the card blames the C program only where
+/// that is why each was skipped; the line after it gives the reasons.
+#[test]
+fn no_run_compared_blames_the_c_program_only_for_its_own_skips() {
+    let base = super::space::finished("inputs-none-compared");
+    let words = |skips: &[(&str, u64)]| {
+        let mut app = with_report(&base, |r| {
+            r.counts.identical = 0;
+            r.counts.identical_both_error = 0;
+            r.counts.skipped = skips.iter().map(|(why, n)| (why.to_string(), *n)).collect();
+        });
+        assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::NoneCompared);
+        app.select(Selection::Inputs);
+        app.focus = Focus::View;
+        joined(&card(&mut app))
+    };
+    let blamed = "No run could be compared: the C program gave no steady answer on any of them.";
+    let all = words(&[("c-crashed", 800), ("c-timed-out", 31)]);
+    assert!(all.contains(blamed), "{all}");
+    for (skips, reasons) in [
+        (
+            &[("input-unreadable", 831)][..],
+            "831 skipped: the input could not be read.",
+        ),
+        (
+            &[("c-crashed", 800), ("file-unusable", 31)],
+            "31 a file to stand beside the input could not be used.",
+        ),
+    ] {
+        let all = words(skips);
+        assert!(
+            all.contains("No run could be compared. 831 skipped: "),
+            "{all}"
+        );
+        assert!(all.contains(reasons), "{all}");
+        assert!(!all.contains("steady"), "{all}");
+    }
+}
+
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
 fn differ(r: &mut Report) {
     r.counts.identical = 828;

@@ -622,9 +622,17 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                         out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
                     }
                 } else {
+                    // The C's own reasons, by their tokens; a file that could
+                    // not be used or read is none of them. The notes say why.
+                    let of_the_c =
+                        (r.counts.skipped.iter()).all(|(why, n)| *n == 0 || why.starts_with("c-"));
                     out.push(line(
-                        "No run could be compared: the C program gave no steady answer on any \
-                         of them.",
+                        if of_the_c && r.counts.skipped_total() > 0 {
+                            "No run could be compared: the C program gave no steady answer on any \
+                             of them."
+                        } else {
+                            "No run could be compared."
+                        },
                         Tone::Attention,
                     ));
                 }
