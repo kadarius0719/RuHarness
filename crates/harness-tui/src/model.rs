@@ -1042,6 +1042,20 @@ impl Snapshot {
         self.units.iter().filter(|u| u.is_piece()).count()
     }
 
+    /// The pieces of the program as it stands, counted as `harness state
+    /// status` counts them ([`harness_core::status::program_line`]).
+    pub fn counted(&self) -> harness_core::build_to::Pieces {
+        let counts = |u: &&UnitView| {
+            harness_core::status::counts_as_piece(&u.unit, u.report.no_test_possible)
+        };
+        let of = self.units.iter().filter(counts).count();
+        harness_core::build_to::Pieces {
+            in_rust: self.inputs.in_rust,
+            of,
+            stay_c: self.piece_count().saturating_sub(of),
+        }
+    }
+
     /// The units' indices in the plan's execution order (leaves first), the
     /// plan's own order when it cannot be computed.
     pub fn execution_order(&self) -> Vec<usize> {

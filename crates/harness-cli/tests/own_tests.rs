@@ -607,6 +607,51 @@ const NEEDS_SH: &str = include_str!("fixtures/own-tests-needs.sh");
 
 /// The confinement refuses everything but the acts these lines need: a macOS
 /// or a change of the profile that takes one of them away is seen here.
+/// The number of pieces is the one `state status` says (zstd, 2026-12-25: one
+/// said 46 of 46 and the other 46 of 47): a unit that is no piece of the
+/// program is not counted. "All" is said only when no piece stays C.
+#[test]
+fn the_pieces_are_counted_as_the_status_counts_them() {
+    let p = project("own-tests-count");
+    p.callee(two::CALLEE_RS).suites(PLAY);
+    two::write_piece_crate(&p.root, "u-caller", "caller_rs", two::CALLER_RS);
+    let status = "status: the program as it stands:";
+    let event = "{\"k\":\"own-tests\"";
+    for (file, words, more) in [
+        ("tests/gone.c", "(all 2 pieces in Rust)", None),
+        (
+            "src/two/main.c",
+            "(2 of 2 pieces in Rust; 1 more stays C)",
+            Some(1),
+        ),
+    ] {
+        two::set_plan(&p.root, "verified", "verified", "\"u-callee\"");
+        two::add_set_aside(&p.root, "u-aside", file);
+        let said = p.harness(&["state", "status"]);
+        assert_eq!(said.line(status), format!("{status} 2 of 2 pieces in Rust"));
+        let said = p.run(&[]);
+        assert_eq!(said.code, 0, "{said:?}");
+        let stands = format!("with the program as it stands {words}");
+        for start in [
+            format!("own-tests: play: running it {stands} (at most 30 minutes)"),
+            format!("own-tests: play: {stands}: passes (your command ended with 0), "),
+            format!("own-tests: play: PASSES. Your command passes {stands}, in "),
+        ] {
+            said.line(&start);
+        }
+        let suite = &p.report()["suites"][0];
+        assert_eq!(suite["pieces"], 2);
+        assert_eq!(suite.get("stay_c").and_then(|n| n.as_u64()), more);
+    }
+    // The event names them too.
+    let said = p.run(&["--json"]);
+    assert_eq!(
+        said.line(event),
+        "{\"k\":\"own-tests\",\"suite\":\"play\",\"outcome\":\"passes\",\"in_rust\":2,\
+         \"pieces\":2,\"stay_c\":1}"
+    );
+}
+
 #[test]
 fn what_a_project_s_tests_ordinarily_need_works_in_a_run() {
     let p = project("own-tests-needs");

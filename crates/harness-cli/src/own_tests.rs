@@ -71,12 +71,8 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
         }
         let ran = tests.run_suite(suite, None, &mut |told| {
             let words = match told {
-                OwnTestsTold::Starting(given) => {
-                    ot::starting_words(suite, given, tests.in_rust(), tests.pieces())
-                }
-                OwnTestsTold::Ended(run) => {
-                    ot::ended_words(suite, run, tests.in_rust(), tests.pieces())
-                }
+                OwnTestsTold::Starting(given) => ot::starting_words(suite, given, tests.pieces()),
+                OwnTestsTold::Ended(run) => ot::ended_words(suite, run, tests.pieces()),
                 OwnTestsTold::Note(words) => words,
             };
             out(format!("own-tests: {}: {words}", suite.name));
@@ -96,8 +92,9 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
             k: "own-tests",
             suite: &suite.name,
             outcome,
-            in_rust: tests.in_rust(),
-            pieces: tests.pieces(),
+            in_rust: tests.pieces().in_rust,
+            pieces: tests.pieces().of,
+            stay_c: tests.pieces().stay_c,
         });
         outcomes.push(outcome);
     }
@@ -189,8 +186,11 @@ struct SuiteEvent<'a> {
     outcome: Outcome,
     /// How many pieces the program as it stands held in Rust.
     in_rust: usize,
-    /// How many pieces the plan holds.
+    /// How many pieces the program has, as `state status` counts them.
     pieces: usize,
+    /// How many more stay C, outside that count; left out when none.
+    #[serde(skip_serializing_if = "crate::project::is_zero")]
+    stay_c: usize,
 }
 
 #[cfg(test)]

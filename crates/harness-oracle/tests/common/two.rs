@@ -288,6 +288,18 @@ pub fn set_plan_with_main(
     );
 }
 
+/// Add a unit set aside (`blocked`) that holds `file` to the plan as it is: no
+/// piece of the program when the facts do not hold the file, a piece that
+/// stays C when they do.
+pub fn add_set_aside(root: &Path, id: &str, file: &str) {
+    let path = root.join("migration/plan.toml");
+    let plan = std::fs::read_to_string(&path).expect("the plan");
+    write(
+        &path,
+        &format!("{plan}\n[[unit]]\nid = \"{id}\"\nstatus = \"blocked\"\nfiles = [\"{file}\"]\n"),
+    );
+}
+
 /// A piece's crate as the harness lays one out (`staticlib` and `rlib`,
 /// so the program crate can depend on it by path), `src/lib.rs` holding
 /// `lib_rs`; returns its folder.

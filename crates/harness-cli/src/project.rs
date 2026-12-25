@@ -582,7 +582,8 @@ struct AmbiguousEvent<'a> {
     used: Option<&'a str>,
 }
 
-fn is_zero(n: &usize) -> bool {
+/// Whether a count is left out of an event.
+pub(crate) fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 

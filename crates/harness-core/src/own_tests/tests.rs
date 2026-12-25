@@ -422,6 +422,14 @@ fn piece(unit: &str, in_use: &str) -> Piece {
     }
 }
 
+fn counted(in_rust: usize, of: usize, stay_c: usize) -> Pieces {
+    Pieces {
+        in_rust,
+        of,
+        stay_c,
+    }
+}
+
 /// A suite's report of `runs`, one of two pieces in Rust.
 fn suite_report(outcome: Outcome, runs: Vec<RunReport>) -> SuiteReport {
     SuiteReport {
@@ -430,6 +438,7 @@ fn suite_report(outcome: Outcome, runs: Vec<RunReport>) -> SuiteReport {
         outcome,
         program: "tool".into(),
         pieces: 2,
+        stay_c: 0,
         accepted: vec![piece("u-a", "rust")],
         runs,
     }
@@ -676,16 +685,45 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
     );
 }
 
+/// The sentences made again from a report count as it does, and its bytes name
+/// the pieces that stayed C outside the count only when there were some.
+#[test]
+fn a_report_says_the_pieces_that_stay_c_outside_its_count() {
+    let runs = vec![
+        run(Given::C, ended(0), 1.0),
+        run(Given::StandIn, ended(1), 1.0),
+        run(Given::AsItStands, ended(0), 1.0),
+    ];
+    let mut suite = suite_report(Outcome::Passes, runs);
+    suite.accepted.push(piece("u-b", "rust"));
+    for (stay_c, words) in [
+        (0, "(all 2 pieces in Rust)"),
+        (1, "(2 of 2 pieces in Rust; 1 more stays C)"),
+        (2, "(2 of 2 pieces in Rust; 2 more stay C)"),
+    ] {
+        suite.stay_c = stay_c;
+        let first = format!("PASSES. Your command passes with the program as it stands {words}, ");
+        assert!(said(&suite, &[])[0].starts_with(&first), "{stay_c}");
+        let mut report = Report::new(None);
+        report.put(suite.clone());
+        let bytes = report.to_bytes().expect("bytes");
+        let text = String::from_utf8(bytes).expect("text");
+        assert_eq!(text.contains("\"stay_c\""), stay_c > 0, "{text}");
+        let again: Report = serde_json::from_str(&text).expect("reads");
+        assert_eq!(again, report);
+    }
+}
+
 #[test]
 fn each_run_is_told_as_it_starts_and_as_it_ends() {
     let mut suite = parse(&one("")).expect("reads").remove(0);
     assert_eq!(
-        starting_words(&suite, Given::C, 1, 2),
+        starting_words(&suite, Given::C, counted(1, 2, 0)),
         "running it with the program all in C (at most 30 minutes)…"
     );
     suite.minutes = 1;
     assert_eq!(
-        starting_words(&suite, Given::AsItStands, 2, 2),
+        starting_words(&suite, Given::AsItStands, counted(2, 2, 0)),
         "running it with the program as it stands (all 2 pieces in Rust) (at most 1 minute)…"
     );
     for (given, how, words) in [
@@ -724,7 +762,7 @@ fn each_run_is_told_as_it_starts_and_as_it_ends() {
             "with the program all in C: could not be started, 1.0 s",
         ),
     ] {
-        assert_eq!(ended_words(&suite, &run(given, how, 1.0), 1, 2), words);
+        assert_eq!(ended_words(&suite, &run(given, how, 1.0), counted(1, 2, 0)), words);
     }
     for (seconds, words) in [
         (0.04, "0.0 s"),

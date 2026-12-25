@@ -6531,9 +6531,9 @@ impl App {
         }
         // One line, `verb — key` (2026-10-20): why one stays C is the
         // Units row's hint and card, not this line.
-        let stay = states
-            .iter()
-            .filter(|(_, s)| !in_rust(s) && **s != UnitState::Blocked)
+        // One set aside stays C too, while it is a piece of the program.
+        let stay = (self.snapshot.units.iter().zip(&self.files.units))
+            .filter(|(u, i)| u.is_piece() && !in_rust(&i.state))
             .count();
         // Every other piece in Rust, the program's start waiting only for
         // its judge: the way to set it up is on its card.

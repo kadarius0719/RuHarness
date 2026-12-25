@@ -211,6 +211,23 @@ fn the_dialog_and_its_command() {
     plain_words(&screen);
 }
 
+/// A piece no test program can check and one set aside stay C outside the
+/// count, as `state status` counts: the dialog names them.
+#[test]
+fn the_dialog_counts_the_pieces_as_the_status_does() {
+    let mut app = zopfli("bp-dialog-count");
+    let m = app.snapshot.units.len();
+    app.snapshot.units[m - 1].report.no_test_possible = true;
+    app.snapshot.units[m - 2].unit.status = harness_core::plan::UnitStatus::Blocked;
+    menu_on_item(&mut app, Selection::Inputs);
+    code(&mut app, KeyCode::Enter);
+    let all = words(&text(&render(&mut app, 80, 30)));
+    assert!(
+        all.contains("(1 of 9 pieces in Rust; 2 more stay C), each built into"),
+        "{all}"
+    );
+}
+
 /// A folder holding an earlier build: its files replaced, said.
 #[test]
 fn the_dialog_over_an_earlier_build() {

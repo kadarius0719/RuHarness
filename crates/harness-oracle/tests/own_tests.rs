@@ -100,7 +100,7 @@ fn a_stand_in_run_that_had_not_ended_is_never_a_step_towards_a_pass() {
     let OwnTestsOpened::Ready(tests) = OwnTests::open(&target, &mut Quiet).expect("opens") else {
         panic!("refused");
     };
-    assert_eq!(tests.in_rust(), 1, "a pass would speak of Rust");
+    assert_eq!(tests.pieces().in_rust, 1, "a pass would speak of Rust");
     for (suite, outcome, how) in [
         (
             &suites[0],

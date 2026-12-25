@@ -75,7 +75,7 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
     out(format!("build: the C program: {c}"));
     out(format!(
         "build: {}: {as_it_stands}",
-        bt::as_it_stands_words(built.in_rust.len(), built.pieces)
+        bt::as_it_stands_words(built.pieces)
     ));
     if built.in_rust.is_empty() {
         out(format!(
@@ -127,7 +127,8 @@ pub(crate) fn cmd_build(target: TargetArg, to: &Path, allow_unsandboxed: bool) -
         name: &built.name,
         c: &c,
         as_it_stands: &as_it_stands,
-        pieces: built.pieces,
+        pieces: built.pieces.of,
+        stay_c: built.pieces.stay_c,
         in_rust: &built.in_rust,
         fell_back: &built.fell_back,
         start_in_rust: built.start_in_rust,
@@ -179,8 +180,11 @@ struct BuildEvent<'a> {
     c: &'a str,
     /// The program as it stands, absolute.
     as_it_stands: &'a str,
-    /// How many pieces the plan holds.
+    /// How many pieces the program has, as `state status` counts them.
     pieces: usize,
+    /// How many more stay C, outside that count; left out when none.
+    #[serde(skip_serializing_if = "crate::project::is_zero")]
+    stay_c: usize,
     /// The pieces in Rust in the program as it stands, in the plan's order.
     in_rust: &'a [String],
     /// Accepted pieces whose Rust does not build now (their C was used);

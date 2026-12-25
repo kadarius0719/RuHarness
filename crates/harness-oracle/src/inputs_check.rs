@@ -26,6 +26,7 @@ use crate::{
     deps, extra_link_args, first_diff, irregular_c_file, link_program, program_c_files_in,
     sandbox_mode, whole_program_args, Base, REQUIRED_TOOLS,
 };
+use harness_core::build_to::Pieces;
 use harness_core::config::TargetContext;
 use harness_core::deps::DependencyKind;
 use harness_core::error::Error;
@@ -188,6 +189,20 @@ impl Two {
                     .map(|i| (i.dependency.unit.clone(), lib))
             })
             .collect()
+    }
+
+    /// The pieces of the program as it stands, those in Rust in it and how
+    /// many it has as `harness state status` counts them. Without a plan
+    /// there are none ([`build_two`] then took none).
+    pub(crate) fn counted(&self, ledger: &harness_core::ledger::Ledger) -> Pieces {
+        let in_rust = self.pieces.iter().filter(|p| p.in_use == "rust").count();
+        harness_core::Plan::load(&ledger.plan_path())
+            .map(|plan| Pieces {
+                in_rust,
+                of: harness_core::status::counted_pieces(ledger, &plan),
+                stay_c: harness_core::status::more_stay_c(ledger, &plan),
+            })
+            .unwrap_or_default()
     }
 }
 

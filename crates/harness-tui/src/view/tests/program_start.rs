@@ -591,6 +591,14 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
     }
     let gone = app.snapshot.units.len() - 2;
     assert_eq!(app.files.units[gone].state, UnitState::Blocked);
+    // Counted as `state status` counts them.
+    let in_rust = app.snapshot.inputs.in_rust;
+    let counted = |stay_c| harness_core::build_to::Pieces {
+        in_rust,
+        of: pieces,
+        stay_c,
+    };
+    assert_eq!(app.snapshot.counted(), counted(0));
     assert!(app.builds_with_cargo_alone());
     assert_eq!(app.program_missing(), None);
     let model = app.start_model(std::time::Instant::now());
@@ -616,6 +624,13 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
         ))
     );
     assert_eq!(app.snapshot.piece_count(), pieces + 1);
+    assert_eq!(app.snapshot.counted(), counted(1));
+    // Nor is every piece said to be in Rust.
+    app.snapshot.inputs.whole_program_on = false;
+    assert_eq!(
+        app.next_step().expect("a Next step").text,
+        "Done as far as this version goes — 1 piece stays C"
+    );
     // And no command can move it: its card says what a person can do.
     let u = &mut app.snapshot.units[gone];
     u.report.stands_still = Some("gone.c stays in the program, but …".into());

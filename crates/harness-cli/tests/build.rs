@@ -525,3 +525,56 @@ fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built()
     assert_eq!(event["start_in_rust"], false);
     assert_eq!(event["libraries"], only_the_callers);
 }
+
+/// The number of pieces is the one `state status` says: a unit that is no
+/// piece of the program is not counted. "All" is said only when no piece of
+/// the program stays C.
+#[test]
+fn the_pieces_are_counted_as_the_status_counts_them() {
+    let tmp = TempDir::new("cli-build-count");
+    let root = tmp.path().join("two-project");
+    two::lay_out(&root);
+    two::write_piece_crate(&root, "u-callee", "callee_rs", two::CALLEE_RS);
+    two::write_piece_crate(&root, "u-caller", "caller_rs", two::CALLER_RS);
+    let target = root.to_str().unwrap();
+    for (name, asides, words, more) in [
+        ("gone", vec!["tests/gone.c"], "all 2 pieces in Rust", None),
+        (
+            "one",
+            vec!["tests/gone.c", "src/two/main.c"],
+            "2 of 2 pieces in Rust; 1 more stays C",
+            Some(1),
+        ),
+    ] {
+        two::set_plan(&root, "verified", "verified", "\"u-callee\"");
+        for (i, file) in asides.iter().enumerate() {
+            two::add_set_aside(&root, &format!("u-aside-{i}"), file);
+        }
+        let (_, stdout, stderr) = harness(&["state", "status", "--target", target]);
+        assert!(
+            stdout.contains("status: the program as it stands: 2 of 2 pieces in Rust\n"),
+            "{stdout}\n{stderr}"
+        );
+        let out = tmp.path().join(name);
+        let (code, stdout, stderr) = harness(&[
+            "--json",
+            "build",
+            "--target",
+            target,
+            "--to",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        assert!(
+            stdout.contains(&format!("build: the program as it stands ({words}): ")),
+            "{stdout}"
+        );
+        let event: serde_json::Value = stdout
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("one JSON object a line"))
+            .find(|e: &serde_json::Value| e["k"] == "build")
+            .expect("the build event");
+        assert_eq!(event["pieces"], 2);
+        assert_eq!(event.get("stay_c").and_then(|n| n.as_u64()), more);
+    }
+}

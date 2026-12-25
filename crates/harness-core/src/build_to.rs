@@ -135,14 +135,38 @@ pub fn files(program: &str, names: &[String]) -> Vec<String> {
     files
 }
 
-/// "the program as it stands (18 of 19 pieces in Rust)": `in_rust` pieces
-/// of `of` (the plan's), the program's start counted once it is in Rust.
-pub fn as_it_stands_words(in_rust: usize, of: usize) -> String {
-    if of > 1 && in_rust == of {
-        return format!("the program as it stands (all {of} pieces in Rust)");
-    }
+/// The pieces of the program as it stands, counted as `harness state status`
+/// counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pieces {
+    /// Those in Rust in it, the program's start counted once it is.
+    pub in_rust: usize,
+    /// How many there are ([`crate::status::counted_pieces`]).
+    pub of: usize,
+    /// How many more stay C, outside that count
+    /// ([`crate::status::more_stay_c`]).
+    pub stay_c: usize,
+}
+
+/// "the program as it stands (18 of 19 pieces in Rust)", "(all 19 pieces in
+/// Rust)", and while pieces outside the count stay C, never "all": "(19 of 19
+/// pieces in Rust; 1 more stays C)".
+pub fn as_it_stands_words(pieces: Pieces) -> String {
+    let Pieces {
+        in_rust,
+        of,
+        stay_c,
+    } = pieces;
+    let more = match stay_c {
+        0 if of > 1 && in_rust == of => {
+            return format!("the program as it stands (all {of} pieces in Rust)")
+        }
+        0 => String::new(),
+        1 => "; 1 more stays C".into(),
+        n => format!("; {n} more stay C"),
+    };
     format!(
-        "the program as it stands ({in_rust} of {of} piece{} in Rust)",
+        "the program as it stands ({in_rust} of {of} piece{} in Rust{more})",
         if of == 1 { "" } else { "s" }
     )
 }
@@ -251,18 +275,27 @@ mod tests {
 
     #[test]
     fn the_words_count_the_pieces_and_name_the_one_command() {
-        assert_eq!(
-            as_it_stands_words(18, 19),
-            "the program as it stands (18 of 19 pieces in Rust)"
-        );
-        assert_eq!(
-            as_it_stands_words(3, 3),
-            "the program as it stands (all 3 pieces in Rust)"
-        );
-        assert_eq!(
-            as_it_stands_words(0, 1),
-            "the program as it stands (0 of 1 piece in Rust)"
-        );
+        for (in_rust, of, stay_c, words) in [
+            (18, 19, 0, "18 of 19 pieces in Rust"),
+            (3, 3, 0, "all 3 pieces in Rust"),
+            (0, 1, 0, "0 of 1 piece in Rust"),
+            (1, 1, 0, "1 of 1 piece in Rust"),
+            // A piece outside the count stays C: never "all".
+            (28, 30, 1, "28 of 30 pieces in Rust; 1 more stays C"),
+            (28, 30, 2, "28 of 30 pieces in Rust; 2 more stay C"),
+            (30, 30, 1, "30 of 30 pieces in Rust; 1 more stays C"),
+            (30, 30, 2, "30 of 30 pieces in Rust; 2 more stay C"),
+            (1, 1, 1, "1 of 1 piece in Rust; 1 more stays C"),
+        ] {
+            assert_eq!(
+                as_it_stands_words(Pieces {
+                    in_rust,
+                    of,
+                    stay_c
+                }),
+                format!("the program as it stands ({words})")
+            );
+        }
         assert!(recheck_lines(0, 0, None).is_empty());
         assert_eq!(
             recheck_lines(18, 1, Some("t-src-main")),

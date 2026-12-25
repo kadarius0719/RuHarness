@@ -21,6 +21,7 @@ pub(crate) use run::wait_for_live_runs;
 use crate::inputs_check::{build_two, InputsProgress, Two, TwoBuilt};
 use crate::sandbox::{render_own_tests_profile, sandbox_mode, HostDirs, OwnTestsSpec};
 use crate::scrub::Scrubber;
+use harness_core::build_to::Pieces;
 use harness_core::config::TargetContext;
 use harness_core::error::Error;
 use harness_core::own_tests::{
@@ -56,7 +57,7 @@ pub enum OwnTestsOpened {
 /// The programs, built, and the helper that makes the runs.
 pub struct OwnTests {
     two: Two,
-    pieces: usize,
+    pieces: Pieces,
     root: PathBuf,
     host: HostDirs,
     helper: run::Helper,
@@ -130,9 +131,7 @@ impl OwnTests {
             ));
         }
         let ledger = harness_core::ledger::Ledger::of_under(target, root.clone());
-        let pieces = harness_core::Plan::load(&ledger.plan_path())
-            .map(|p| p.units.len())
-            .unwrap_or(two.pieces.len());
+        let pieces = two.counted(&ledger);
         let helper = run::helper(&host)?;
         Ok(OwnTestsOpened::Ready(Box::new(OwnTests {
             two,
@@ -144,14 +143,9 @@ impl OwnTests {
         })))
     }
 
-    /// How many pieces the program as it stands holds in Rust.
-    pub fn in_rust(&self) -> usize {
-        let rust = |p: &&harness_core::inputs_check::Piece| p.in_use == "rust";
-        self.two.pieces.iter().filter(rust).count()
-    }
-
-    /// How many pieces the plan holds.
-    pub fn pieces(&self) -> usize {
+    /// The pieces of the program as it stands, counted as `harness state
+    /// status` counts them.
+    pub fn pieces(&self) -> Pieces {
         self.pieces
     }
 
@@ -177,7 +171,7 @@ impl OwnTests {
         let limit = limit.unwrap_or(Duration::from_secs(u64::from(suite.minutes) * 60));
         let ran_at = harness_core::ledger::now_utc();
         let program = suite.program.clone().unwrap_or(self.two.name.clone());
-        let any_rust = self.in_rust() > 0;
+        let any_rust = self.pieces.in_rust > 0;
         // One folder for all three, emptied between them: each run has the
         // same paths as the others, so their logs can be laid side by side.
         let scratch = Scratch::new()?;
@@ -226,7 +220,8 @@ impl OwnTests {
                 ran_at,
                 outcome,
                 program,
-                pieces: self.pieces,
+                pieces: self.pieces.of,
+                stay_c: self.pieces.stay_c,
                 accepted: self.two.pieces.clone(),
                 runs,
             },

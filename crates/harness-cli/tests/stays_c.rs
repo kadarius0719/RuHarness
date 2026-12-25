@@ -204,6 +204,18 @@ fn a_piece_no_test_program_can_check_stays_c_and_says_so() {
     );
     // Zopfli's plan has 11 pieces, none blocked: u-lz77 is not counted.
     assert!(program.contains(" of 10 pieces in Rust"), "{program}");
+    // The programs built for the person's own tests count the same, and name
+    // the one that is left out.
+    let programs = common::Scratch::new(t.with_extension("programs"));
+    let to = programs.to_str().unwrap();
+    let r = harness(&["build", "--target", target, "--to", to]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout
+            .contains("build: the program as it stands (1 of 10 pieces in Rust; 1 more stays C): "),
+        "{}",
+        r.stdout
+    );
     let r = harness(&[
         "migrate",
         "u-lz77",

@@ -1592,8 +1592,8 @@ pub fn needs_recheck(ledger: &Ledger, unit: &Unit, report: &UnitReport) -> bool 
 
 /// Whether [`program_line`] counts `unit` among the program's pieces: not a
 /// blocked one, nor one that stays C for lack of a test program
-/// (`no_test`).
-fn counts_as_piece(unit: &Unit, no_test: bool) -> bool {
+/// (`no_test`). The cockpit counts with this same rule.
+pub fn counts_as_piece(unit: &Unit, no_test: bool) -> bool {
     unit.status != UnitStatus::Blocked && !no_test
 }
 
@@ -1607,6 +1607,17 @@ pub fn counted_pieces(ledger: &Ledger, plan: &Plan) -> usize {
         .iter()
         .filter(|u| counts_as_piece(u, no_test_possible_lookup(ledger, &lookup, u)))
         .count()
+}
+
+/// How many pieces of the program stay C beside those [`counted_pieces`]
+/// counts: the blocked ones and those that stay C for lack of a test program,
+/// less the units that are no piece of the program any more
+/// ([`crate::program::no_pieces`]). 0 is what [`program_line`] asks before it
+/// says the program builds with cargo alone; whoever says "all" of the counted
+/// pieces asks the same.
+pub fn more_stay_c(ledger: &Ledger, plan: &Plan) -> usize {
+    let accounted = counted_pieces(ledger, plan) + crate::program::no_pieces(ledger, plan).len();
+    plan.units.len().saturating_sub(accounted)
 }
 
 /// The line under the units (the live proof's third gap): how much of the
@@ -2327,10 +2338,14 @@ mod tests {
         .store(&ledger.facts_path())
         .expect("facts");
         assert!(program_line(&ledger, &aside("gone.c"), &[]).ends_with(BUILDS_WITH_CARGO_WORDS));
+        assert_eq!(counted_pieces(&ledger, &aside("gone.c")), 2);
+        assert_eq!(more_stay_c(&ledger, &aside("gone.c")), 0);
         assert_eq!(
             program_line(&ledger, &aside("here.c"), &[]),
             "the program as it stands: 2 of 2 pieces in Rust"
         );
+        assert_eq!(counted_pieces(&ledger, &aside("here.c")), 2);
+        assert_eq!(more_stay_c(&ledger, &aside("here.c")), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

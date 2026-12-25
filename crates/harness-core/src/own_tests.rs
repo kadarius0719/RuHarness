@@ -24,6 +24,7 @@
 //! report ([`Report`]) and every sentence said of them. The builds and the
 //! runs are the oracle's (`harness_oracle::own_tests`).
 
+use crate::build_to::Pieces;
 use crate::error::Error;
 use crate::inputs_check::Piece;
 use crate::ledger::Ledger;
@@ -735,8 +736,13 @@ pub struct SuiteReport {
     pub outcome: Outcome,
     /// The file name the program under test had.
     pub program: String,
-    /// How many pieces the plan held.
+    /// How many pieces the program had, as `harness state status` counts them
+    /// ([`Pieces::of`]).
     pub pieces: usize,
+    /// How many more stayed C, outside that count ([`Pieces::stay_c`]);
+    /// absent when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stay_c: usize,
     /// The pieces accepted in Rust, each with its Rust's digest and what the
     /// program as it stands held of it, as `inputs-check.json` says them.
     pub accepted: Vec<Piece>,
@@ -744,10 +750,19 @@ pub struct SuiteReport {
     pub runs: Vec<RunReport>,
 }
 
+/// Whether a count is left out of the report.
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 impl SuiteReport {
-    /// How many pieces the program as it stands held in Rust.
-    pub fn in_rust(&self) -> usize {
-        self.accepted.iter().filter(|p| p.in_use == "rust").count()
+    /// The pieces of the program as it stood, counted.
+    pub fn counted(&self) -> Pieces {
+        Pieces {
+            in_rust: self.accepted.iter().filter(|p| p.in_use == "rust").count(),
+            of: self.pieces,
+            stay_c: self.stay_c,
+        }
     }
 
     /// The run given `given`, when it was made.
@@ -866,13 +881,13 @@ pub const WHAT_A_RUN_HAS_NOT: &str = "each run is made in a fresh copy of the pr
 /// The stand-in, as the sentences name it.
 const STAND_IN: &str = "the stand-in, a program that only fails";
 
-/// `given`, as a sentence names it; `in_rust` of `pieces` pieces are Rust in
-/// the program as it stands.
-pub fn given_words(given: Given, in_rust: usize, pieces: usize) -> String {
+/// `given`, as a sentence names it; `pieces` are those of the program as it
+/// stands.
+pub fn given_words(given: Given, pieces: Pieces) -> String {
     match given {
         Given::C => "the program all in C".into(),
         Given::StandIn => STAND_IN.into(),
-        Given::AsItStands => crate::build_to::as_it_stands_words(in_rust, pieces),
+        Given::AsItStands => crate::build_to::as_it_stands_words(pieces),
     }
 }
 
@@ -928,16 +943,16 @@ pub fn what_it_runs(suite: &Suite) -> Vec<String> {
 }
 
 /// Said before a run is made.
-pub fn starting_words(suite: &Suite, given: Given, in_rust: usize, pieces: usize) -> String {
+pub fn starting_words(suite: &Suite, given: Given, pieces: Pieces) -> String {
     format!(
         "running it with {} (at most {})…",
-        given_words(given, in_rust, pieces),
+        given_words(given, pieces),
         minutes_words(suite.minutes)
     )
 }
 
 /// Said when a run ended.
-pub fn ended_words(suite: &Suite, run: &RunReport, in_rust: usize, pieces: usize) -> String {
+pub fn ended_words(suite: &Suite, run: &RunReport, pieces: Pieces) -> String {
     let how = match &run.ended {
         Ended::Ended { code: 0 } => "passes (your command ended with 0)".to_string(),
         Ended::Ended { code } => format!("does not pass (your command ended with {code})"),
@@ -958,7 +973,7 @@ pub fn ended_words(suite: &Suite, run: &RunReport, in_rust: usize, pieces: usize
     };
     format!(
         "with {}: {how}, {}",
-        given_words(run.given, in_rust, pieces),
+        given_words(run.given, pieces),
         time_words(run.seconds)
     )
 }
@@ -997,7 +1012,7 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
             .run(given)
             .map_or_else(String::new, |r| time_words(r.seconds))
     };
-    let stands = given_words(Given::AsItStands, report.in_rust(), report.pieces);
+    let stands = given_words(Given::AsItStands, report.counted());
     let mut lines = Vec::new();
     let explain = |lines: &mut Vec<String>, given: Given| {
         if last.is_empty() {
@@ -1167,7 +1182,7 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
             lines.push(format!(
                 "COULD NOT BE PREPARED. With {}, the line `{}` {}, so your command was not run, \
                  and nothing is said of the Rust",
-                given_words(given, 0, 0),
+                given_words(given, report.counted()),
                 crate::text::safe_line(line),
                 match code {
                     Some(code) => format!("ended with {code}"),
@@ -1217,7 +1232,7 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
             lines.push(format!(
                 "COULD NOT BE STARTED. With {} the confinement did not start your command, so \
                  nothing is said of the Rust",
-                given_words(given, report.in_rust(), report.pieces)
+                given_words(given, report.counted())
             ));
             explain(&mut lines, given);
         }

@@ -45,10 +45,10 @@ pub fn proposed_folder(root: &Path) -> Option<PathBuf> {
     Some(parent.join(folder))
 }
 
-/// The dialog's first line: what is built, with `in_rust` of `of` pieces
-/// in Rust.
-pub fn what_line(in_rust: usize, of: usize) -> String {
-    let stands = bt::as_it_stands_words(in_rust, of);
+/// The dialog's first line: what is built, `pieces` those of the program as
+/// it stands.
+pub fn what_line(pieces: bt::Pieces) -> String {
+    let stands = bt::as_it_stands_words(pieces);
     format!(
         "The program all in C and {stands}, each built into a folder of yours, with every Rust \
          piece as a library. Nothing is run; nothing in your project changes."
@@ -136,10 +136,18 @@ mod tests {
 
     #[test]
     fn the_first_line_counts_the_pieces_in_rust() {
-        assert!(what_line(1, 11).starts_with(
+        let line = |in_rust, of, stay_c| {
+            what_line(bt::Pieces {
+                in_rust,
+                of,
+                stay_c,
+            })
+        };
+        assert!(line(1, 11, 0).starts_with(
             "The program all in C and the program as it stands (1 of 11 pieces in Rust), each"
         ));
-        assert!(what_line(11, 11).contains("(all 11 pieces in Rust)"));
+        assert!(line(11, 11, 0).contains("(all 11 pieces in Rust)"));
+        assert!(line(10, 10, 1).contains("(10 of 10 pieces in Rust; 1 more stays C)"));
     }
 
     /// The command's own name never reaches the screen; a command to type

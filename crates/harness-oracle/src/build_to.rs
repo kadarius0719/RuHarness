@@ -66,8 +66,9 @@ pub struct BuiltPrograms {
     /// The pieces in Rust in the program as it stands, in the plan's order
     /// (the program's start included once it is in Rust).
     pub in_rust: Vec<String>,
-    /// How many pieces the plan holds.
-    pub pieces: usize,
+    /// The pieces of the program as it stands, counted as `harness state
+    /// status` counts them.
+    pub pieces: bt::Pieces,
     /// Accepted pieces whose Rust does not build now: their C was used.
     /// None when cargo built the program: every piece in it is Rust.
     pub fell_back: Vec<String>,
@@ -178,11 +179,8 @@ fn build_inner(
     std::fs::write(&marker_path, marker.to_bytes()?).map_err(|e| Error::io(&marker_path, e))?;
 
     let dir = dest.dir.canonicalize().unwrap_or(dest.dir);
-    let pieces = harness_core::Plan::load(
-        &harness_core::ledger::Ledger::of_under(target, root.clone()).plan_path(),
-    )
-    .map(|p| p.units.len())
-    .unwrap_or(two.pieces.len());
+    let ledger = harness_core::ledger::Ledger::of_under(target, root.clone());
+    let pieces = two.counted(&ledger);
     Ok(BuildToOutcome::Written(Box::new(BuiltPrograms {
         c: dir.join(bt::C_DIR).join(&two.name),
         as_it_stands: dir.join(bt::AS_IT_STANDS_DIR).join(&two.name),
