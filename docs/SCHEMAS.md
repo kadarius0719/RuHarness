@@ -6730,10 +6730,11 @@ pieces' own `target/` and `Cargo.lock`, as every build of them): no verdict, no 
 no report of another command.
 
 `init` writes a starter (`harness_core::own_tests::STARTER`), all of it comments, and refuses
-when the file exists. `run` holds the ledger's writer lock to its end. Before a suite's first run
-it prints the suite's `first` lines and its `run` line as written, so that a file which came with
-somebody else's project is seen before it runs. Nothing else reads the
-report yet: not `state status`, not `export`, not the cockpit.
+when the file exists. `run` holds the ledger's writer lock to its end. It prints a suite's `first`
+lines and its `run` line as written before the suite's first run starts, so the person sees what
+is running (the file may have come with somebody else's project) and can stop it with Ctrl-C; it
+asks nothing. Nothing else reads the report yet: not `state status`, not `export`, not the
+cockpit.
 
 ## `<ledger>/own-tests/suites.toml` (written by the person)
 
@@ -6808,9 +6809,10 @@ inspect or name it, its special and exception ports), and the system's own proce
 their exact paths (`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`,
 `/usr/sbin/dtrace`): a debugger or `leaks --atExit` takes control of a process it started itself,
 and macOS, which decides that outside the sandbox, may ask for the person's password; every system
-service (applications, the clipboard, the keychain, jobs, Apple events); using or removing System V
-shared memory, semaphores and queues; device drivers; mounting; file flags and access rules
-(ACLs). The rest of the system is readable and startable, so `sh`, `make`, `cc` and `python3`
+service (applications, the clipboard, the keychain, jobs, Apple events); old-style (System V)
+shared memory, semaphores and message queues whole, making a new one included (a program sees each
+such call fail with `EPERM`, "Operation not permitted", and goes on); device drivers; mounting;
+file flags and access rules (ACLs). The rest of the system is readable and startable, so `sh`, `make`, `cc` and `python3`
 work. A macOS that does not know one of the profile's rules by name starts nothing in it: the
 command then says that this macOS may not know one of them, and runs nothing. **The one
 exception**:
@@ -6849,9 +6851,9 @@ memory and the process slots until its limit; read the system's files and whatev
 outside the folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into
 its log; read, change, remove or leave behind named (POSIX) shared memory and semaphores, those of
 the same user's other programs too (`ipc-posix*` stays open, for Python's `multiprocessing` needs
-it); make new System V pieces, which it can neither use nor remove; and read, change, remove or leave behind files named
-`/tmp/diff.` and eight letters or digits, another program's too. The tool does not remove those,
-because it cannot tell them from another program's.
+it); and read, change, remove or leave behind files named `/tmp/diff.` and eight letters or digits,
+another program's too. The tool does not remove those, because it cannot tell them from another
+program's.
 
 ## `<ledger>/own-tests/report.json` (`ruharness-own-tests` v1, written by `own-tests run`)
 

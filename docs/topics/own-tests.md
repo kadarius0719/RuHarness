@@ -39,13 +39,13 @@ For each suite it first shows the lines it is about to run, as your file has the
 | `READY, NOTHING MORE TO COMPARE YET` | It passes with the C and not with the stand-in, and no piece is in Rust. |
 | `CANNOT JUDGE THE RUST` | It does not pass with the C here. |
 | `SAYS NOTHING OF THE RUST` | It passes with the stand-in. |
-| `CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM` | It passes with the C, and had not ended with the stand-in after `minutes`. Give the test that waits a limit of its own, or leave it out of this command. |
-| `COULD NOT BE PREPARED` | With the C or the stand-in, a line of `first` failed, or had not ended after `minutes`, so your command was not run. |
-| `OUT OF TIME` | With the C, your command had not ended after `minutes`. |
+| `CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM` | It passes with the C, and had not ended with the stand-in when the run's `minutes` were up. Give the test that waits a limit of its own, or leave it out of this command. |
+| `COULD NOT BE PREPARED` | With the C or the stand-in, a line of `first` failed, or had not ended when the run's `minutes` were up, so your command was not run. |
+| `OUT OF TIME` | With the C, your command had not ended when the run's `minutes` were up. |
 
 "Passes" means one thing: in this one call your command ended with 0 with the C, ended by itself and not with 0 with the stand-in, and ended with 0 with the program as it stands. The tool does not read what your tests print and does not count test cases. What your tests never look at, a pass does not show.
 
-The command ends with 0 when every suite passes, with 10 when there is a finding, and with 1 when a suite could not say. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `migration/build/` or your program's own `build/`, and each Rust piece's `target/` and `Cargo.lock`).
+The command ends with 0 when every suite passes, with 10 when there is a finding, and with 1 when a suite could not say. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `migration/build/.own-tests/` for a project with one program, in `migration/tools/t-src-main/build/.own-tests/` for a tool, and in each Rust piece's `target/` and `Cargo.lock`).
 
 ## More in a suite
 
@@ -75,8 +75,8 @@ Some tests need more than that, and then they do not pass with the C here either
 - a test that writes to `/tmp` by name: use `$TMPDIR`;
 - a tool installed in your home folder; one elsewhere, such as Homebrew's, is found once `env` sets `PATH` (`env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin" }`);
 - a server on a local port, a download, `sudo`, `ps`;
-- a memory checker or a debugger that looks into another process (`leaks`, `lldb`, `sample`): refused, because macOS would ask for your password. For the same reason `ASAN_OPTIONS` and `UBSAN_OPTIONS` are set to `symbolize=0`: a sanitizer still reports, with addresses in place of names. If you set them in `env`, keep `symbolize=0` in them;
-- a program that uses old-style (System V) shared memory.
+- a memory checker or a debugger that looks into another process (`leaks`, `lldb`, `sample`): refused, because macOS would ask for your password. For the same reason `ASAN_OPTIONS` and `UBSAN_OPTIONS` are set to `symbolize=0`: a sanitizer still reports, with addresses in place of names. If you set them in `env`, keep `symbolize=0` in them. A program that catches its own crashes through macOS's exception ports (a few language runtimes do) may not start either;
+- a program that uses old-style (System V) shared memory, semaphores or message queues.
 
 What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. It can also read, change and remove the named shared memory and semaphores of other programs you are running, and leave some of its own behind (Python's `multiprocessing` needs them, so they stay open). For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
 
