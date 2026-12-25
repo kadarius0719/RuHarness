@@ -1806,6 +1806,29 @@ int main(int argc, char **argv) {
         assert_eq!(run(&r, "for-ever", &[]).end, ScenarioEnd::TimedOut);
     }
 
+    /// A program stopped for printing too much leaves most of its pipe
+    /// unread: the run ends as that, and returns.
+    #[test]
+    fn a_piped_run_that_prints_too_much_is_stopped() {
+        let (_tmp, root, bin) = stdin_probe("stdin-too-much");
+        let mut r = runner(&root);
+        r.max_output = 4096;
+        let bytes = eight_mib();
+        let started = std::time::Instant::now();
+        let ran = scenario_confinement(&r, None, &root)
+            .run_scenario(
+                &bin,
+                &["as-it-reads"],
+                on_stdin(&bytes, Stdin::Pipe),
+                None,
+                Stdout::Pipe,
+                &[],
+            )
+            .expect("runs");
+        assert_eq!(ran.end, ScenarioEnd::Overflow);
+        assert!(started.elapsed() < r.timeout, "stopped at once");
+    }
+
     /// The runs leave no descriptor open, the feeding thread's among them (it
     /// holds one as long as it lives). Counted in a process of its own: the
     /// tests beside this one open files too.
