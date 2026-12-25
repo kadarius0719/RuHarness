@@ -566,8 +566,9 @@ The record of every cut file, beside the parts. Absent until a file is cut or re
   or takes from, another. `defines`, `variables`, `needs`: what its object says.
 - `runs` counts comparisons that gave the same result, and `both_error` those of them where
   both programs ended with an error. `scenarios_left` and `inputs_left`: not run, for time;
-  `scenarios_unreadable`, `inputs_unreadable` and `inputs_too_large`: not run because
-  of the file; `ways_left`: the ways to run the program past those the check takes; `skipped`:
+  `scenarios_unreadable`, `scenarios_without_a_file` (one of the scenario's `files` cannot be
+  read; since 2026-12-24, absent when 0), `inputs_unreadable` and `inputs_too_large`: not run
+  because of the file; `ways_left`: the ways to run the program past those the check takes; `skipped`:
   runs the original itself does not repeat, crashes on or does not finish.
 
 ## Verdicts (committed evidence: units/<id>/oracle-latest.json, oracle-last-green.json)
@@ -3938,7 +3939,7 @@ verdicts, attempt records, `state status`, harness-mcp's reports, the events.
 ## `migration/features/features.toml` (`ruharness-features` v1, hand-written)
 
 `schema_version = 1`; `[[feature]]` (`id`, `name`) and `[[scenario]]` (`feature`, `id`, `args`,
-`input`, `stdin`, `stdout`, `env`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
+`input`, `files`, `stdin`, `stdout`, `env`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
 display-only (never in a check name, verdict, event or prompt); args 0–12 (8 before 2026-12-24), each `{input}`, a flag
 `^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$` or a word `^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$`, 1–64
 bytes, never `/` or `..`; input one of `sample:text`, `sample:rand`, `sample:empty` (the
@@ -3951,11 +3952,21 @@ leads is checked when it is read, once per `verify` / `features map` / read of t
 through a link, at most 8 MiB): a file that cannot be used is the scenario's `input-unusable`,
 never the file's error. The run copies it into its own folder under its basename with the
 samples' fixed modification time; `{input}` is that basename; `{input}` exactly once iff an
-input without `stdin`; `stdin` optional, `"file"` or `"pipe"`, only with an input: the program's
+input without `stdin`; `files` optional, a list of 1 to 8 strings, each written as an `input` is and
+held to all its rules, read when and as it is (docs/topics/features.md; `harness_core::beside`):
+every run of the scenario, by the C, the Rust and the copy that notes what runs, starts with
+exactly those files and the input in its folder, each under the name an input of that writing
+has and with the same fixed modification time; allowed with an input, without one and with
+`stdin`; `args` name one by its plain name, and need not; refused: no entry, a ninth, one that is not a
+string, two with one name in the folder, one with the input's name (with `stdin` too), names
+compared with capital and small letters the same, as a Mac's folder does; a file that cannot be
+used is the scenario's `file-unusable`; what no run touched of them is not told as left (below);
+added 2026-12-24 without a `schema_version` bump: absent, the file and its `features` digest are
+what they were, and an older harness refuses the key as unknown; `stdin` optional, `"file"` or `"pipe"`, only with an input: the program's
 standard input holds the input's bytes and nothing else, as a regular file opened for reading
 only (in the run's temp dir, outside its folder, `.ruharness-stdin`, with the samples' fixed
-modification time) or as a pipe closed after the last byte; the run's folder is then empty and
-`{input}` in `args` is refused, as is `stdin` without an `input` and any other value; absent, the
+modification time) or as a pipe closed after the last byte; the run's folder then holds only the
+scenario's `files` (nothing without any) and `{input}` in `args` is refused, as is `stdin` without an `input` and any other value; absent, the
 standard input is empty, as it is for a scenario without an input (added 2026-12-24 without a
 `schema_version` bump: absent, the file and its `features` digest are what they were, and an
 older harness refuses the key as unknown); `stdout` optional, absent (a pipe) or exactly
@@ -4014,10 +4025,11 @@ date ("made by an older harness"). `unwatched_reasons` (docs/FEATURES-PROBE-REDE
 compile | elimination | link | file-limit | not-checked`, `detail` ≤ 160 bytes with no control
 character (a compiler's message may quote the target's source: display-only, never in prompts,
 events or harness-mcp), each pair in `unwatched`. `end` ∈ `exit N | signal N | timed out | too
-much output | could not start | not run` — `not run` only for a scenario whose input file cannot
-be used (§14.1): then `noted` is `unavailable`, `reason` is `input-unusable: <token>` (`missing |
-link | outside | into-git | not-a-file | too-large | under-migration | permission-denied |
-unreadable`), the streams 0 and empty, `stable` and `probe_agrees` true, no functions, and
+much output | could not start | not run` — `not run` only for a scenario that names a file that
+cannot be used (§14.1): then `noted` is `unavailable`, `reason` is `input-unusable: <token>`
+(`missing | link | outside | into-git | not-a-file | too-large | under-migration |
+permission-denied | unreadable`), or, for one of its `files`, `file-unusable: <token>: <the file as
+it is written>` (since 2026-12-24), the streams 0 and empty, `stable` and `probe_agrees` true, no functions, and
 nothing else is accepted; `noted` ∈ `complete | unavailable` (`reason`: `none written |
 unreadable | the probe's setup did not run`); `stdout_bytes`/`stderr_bytes` count the first run's streams with paths as `$TMPDIR`/`$PROGDIR`
 and no `$$` escape (for a program that prints no path, its own bytes);
@@ -4029,8 +4041,9 @@ today's. Read strictly (hostile, committed); pairs today's facts do not know are
 `VerdictInputs.features` (the digest the feature step ran under, or `invalid`),
 `.program` (the program digest), `.features_skipped` (`<feature>/<scenario>: <reason>`, reason ∈
 `c-side-unstable | c-side-crashed | c-side-timed-out | c-side-overflow | c-side-exec-failed |
-c-side-build-failed | not-in-program | input-unusable`; `input-unusable`: the scenario's input file
-cannot be used — marked as the `c-side-*` reasons are, the other scenarios still run) — all omitted when empty, filled only by a run that
+c-side-build-failed | not-in-program | input-unusable | file-unusable`; `input-unusable`: the scenario's input file
+cannot be used, `file-unusable`: one of its `files` cannot (since 2026-12-24; an older harness
+passes over the entry) — marked as the `c-side-*` reasons are, the other scenarios still run) — all omitted when empty, filled only by a run that
 reached the feature step. `AttemptRecord.features`, `.program` — omitted when empty; a replay
 judges with the recorded features when it can (none or `invalid` → none), else explains a
 divergence first ("the features changed since it was recorded" / "other C changed since").
@@ -4047,7 +4060,11 @@ vs 2)` / `files left differ (other names)` / `file 2 of 3 differs: contents (siz
 `permissions (640 vs 644)`, `kind`, `modification time` (an entry's place in the C side's sorted
 list; at most three, then `and N more`) / `candidate run failed: left more files than the cap`,
 joined with the streams' parts by `; `. A pass reads as before when the C run left its folder as
-it found it, times included; otherwise it ends `; N files identical` (`1 file identical`).
+it found it, times included; otherwise it ends `; N files identical` (`1 file identical`). These
+counts and places are of every entry of the folder, the input too, touched or not. For a
+scenario with `files` they are of what a run made or changed: an entry that was there before and
+that every run compared left as it was, its time included, is not in them (one the C and the
+Rust both took away is not, either; one that only one of them took away is).
 
 `UnitReport.features` / the `unit` event's `features` / harness-mcp's unit report `features`:
 `"current"` or reasons from `not-yet | changed | invalid | program | skipped` — a marker beside
@@ -4057,7 +4074,8 @@ the verdict, **never** part of `stale`, `fresh_green` or the contradiction rule.
 
 `features` = blake3 over each feature's scenarios by id (args, the input's name and bytes — a
 file input's basename and bytes, never its path; one that cannot be used hashed as absent; and
-`stdin` and `stdout: "file"` each only for a scenario that has it) + the
+`files` (each one's name in the folder and its bytes, or that it is absent, in the order of the
+names, whatever the list's), `stdin` and `stdout: "file"` each only for a scenario that has it) + the
 program's run
 name + `[oracle] timeout_secs` (names excluded). `program` = blake3 over the top-level `.c` of
 `source_dir` (canonical when a contained symlink), their facts include closure and every `.h`
@@ -6091,9 +6109,12 @@ them. It changes no piece's status and no verdict: its only result is a report.
   run, exit 10.
 - **The ways** (`shapes`, at most 49; 33 before 2026-12-24): the whole-program flags followed by `{input}`, then
   every scenario of the features file with an input (`{input}` in its `args`, or a `stdin`), with
-  its own `args`, `stdin`, `stdout` and `env`, in file order; those alike in all four are one way
-  (each scenario named in its `from`). A way with `stdin` gives each input on the program's
-  standard input as a scenario does, and is shown with it: `-c (standard input from a pipe)`. An absent or unusable features file gives none
+  its own `args`, `stdin`, `files`, `stdout` and `env`, in file order; those alike in all five are one way
+  (each scenario named in its `from`; files are alike by their names in the folder and their
+  bytes, wherever they lie in the project). A way with `stdin` gives each input on the program's
+  standard input as a scenario does, and is shown with it: `-c (standard input from a pipe)`. One
+  with `files` puts the same files beside every input: `-c (with a/x.dict in its folder)`,
+  `-c (standard input from a pipe; with a/x.dict and the sample sample_rand.bin in its folder)`. An absent or unusable features file gives none
   of the scenarios'.
 - **The inputs**, in this order, at most 2,000: the three built-in samples (`sample:text`,
   `sample:rand`, `sample:empty`); every regular file under `<ledger>/inputs/` (a folder the
@@ -6105,17 +6126,20 @@ them. It changes no piece's status and no verdict: its only result is a report.
   counted as too large. Each input is read when its run comes, bounded and never through a
   link; one that cannot be read then is a skip. It is copied into each run's folder under
   its own file name (a name starting with `.` or `-`, or holding a control character or `/`,
-  is made plain: `f` in front, other characters `_`); in a way with `stdin` it is the program's
-  standard input instead, and the folder holds nothing.
+  is made plain: `f` in front, other characters `_`); in a way with `files` a name that one of
+  them has (capital and small letters the same) gets `f` in front too, until none has it, in the
+  arguments as in the folder; in a way with `stdin` it is the program's
+  standard input instead, and the folder holds the way's `files` alone.
 - **The runs**: for every (way, input), in that order, the C program once and the program
   as it stands once, through the scenario runner (a fresh folder holding only the input,
-  or nothing in a way with `stdin`, the scenario sandbox profile, both streams rewritten, the files left looked at), 10 seconds a
+  or not even that in a way with `stdin`, and the way's `files`, the scenario sandbox profile, both streams rewritten, the files left looked at), 10 seconds a
   run (a constant, not `[oracle] timeout_secs`), four at a time; the results are kept in
   (way, input) order whatever the scheduling. **Identical**: the same result as a scenario
   is judged (how it ended, stdout, stderr, the files it left, times aside); counted apart
   when both ended with a non-zero exit. **Skipped**, never a difference: the C run did not
   exit (`c-timed-out`, `c-crashed`, `c-overflow` — more output or files than the cap —
-  `c-exec-failed`), the input could not be read (`input-unreadable`), or, on a difference,
+  `c-exec-failed`), the input could not be read (`input-unreadable`), one of the way's `files`
+  cannot be used (`file-unusable`, every run of that way; since 2026-12-24), or, on a difference,
   a second C run differs from the first (`c-unstable`). **Different**: anything else.
 - **Naming the piece**, for the first difference only: for each piece in Rust, in the plan's
   order, at most 40, the program as it stands is built again with that piece's C in place
@@ -6192,7 +6216,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `pieces` | `[{unit, rust, in_use}]`, the pieces in Rust in the plan's order: the crate digest (as `harness_core::inputs_check::pieces_now` gives it, taken after the builds) and what the program holds of it (`rust`, or `c` when its crate did not build and its C was linked); the piece holding `main` is listed once accepted, and the program is then the one cargo builds: every piece is `rust`, and `c` stands there only where cargo did not build the program (`mixed_link`). In a report of an older version (this was mended on 2026-12-24), `c` beside a listed `main` and a null `mixed_link` says only that the piece did not build as a library of its own: its Rust was in the program that ran, and the summary counted it as C |
 | `mixed_link` | the linker's words when the program as it stands does not link, else null |
 | `run_timeout_secs` | `10` |
-| `shapes` | `[{args, stdout, stdin, env, from, one_result, counts}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `stdin` `file` or `pipe` where the input was given on the program's standard input (`args` then has no `{input}`; absent otherwise, 2026-12-24, no version bump: an older harness reads the report and shows the way without it); `env` the variables its scenario sets (absent when none, 2026-12-21; a scenario with the same arguments and other variables is a way of its own); `from` `whole-program` and/or `feature/scenario`; `one_result` (optional, 2026-12-23, no version bump): `true` when more than one input was run this way, every one of them was compared (none skipped) and every one gave the C program the same exit code, stdout, stderr and files left beyond its input (names and bytes), `false` otherwise; absent when not known (nothing run, or an older report), which is never read as `true`. It takes the place of `one_output` (2026-12-14), which was made from stdout and the exit code alone and so was `true` of a program that writes its answer to a file: a report that holds the old mark still loads, the mark is not read, and nothing is said of it until the check runs again; `counts` (optional, 2026-12-23, no version bump): this way's own runs, `{runs, identical, identical_both_error, skipped, different}`, `skipped` whatever the reason; absent in an older report, whose README then gives the totals only |
+| `shapes` | `[{args, stdout, stdin, files, env, from, one_result, counts}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `stdin` `file` or `pipe` where the input was given on the program's standard input (`args` then has no `{input}`; absent otherwise, 2026-12-24, no version bump: an older harness reads the report and shows the way without it); `files` `[{file, hash}]`, those put beside each input, in the order of their names in the folder: `file` as the features file writes it, `hash` the blake3 of the bytes the runs were given, absent when it could not be used and nothing was run (absent when there are none, 2026-12-24, no version bump: an older harness reads the report and shows the way without them); `env` the variables its scenario sets (absent when none, 2026-12-21; a scenario with the same arguments and other variables is a way of its own); `from` `whole-program` and/or `feature/scenario`; `one_result` (optional, 2026-12-23, no version bump): `true` when more than one input was run this way, every one of them was compared (none skipped) and every one gave the C program the same exit code, stdout, stderr and files left beyond its input (names and bytes), `false` otherwise; absent when not known (nothing run, or an older report), which is never read as `true`. It takes the place of `one_output` (2026-12-14), which was made from stdout and the exit code alone and so was `true` of a program that writes its answer to a file: a report that holds the old mark still loads, the mark is not read, and nothing is said of it until the check runs again; `counts` (optional, 2026-12-23, no version bump): this way's own runs, `{runs, identical, identical_both_error, skipped, different}`, `skipped` whatever the reason; absent in an older report, whose README then gives the totals only |
 | `shapes_left_out` | ways from the features past 49 (33 before 2026-12-24) |
 | `counts` | `inputs_found` (not too large, samples included), `inputs_run`, `inputs_left_out`, `inputs_too_large`, `inputs_count_stopped` (a walk stopped counting at 100,000 files: the counts are lower bounds), `runs` (ways × inputs run), `identical`, `identical_both_error`, `skipped` (`{reason: n}`, the tokens above), `different` |
 | `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |
@@ -6200,10 +6224,13 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `no_library` | (since 2026-12-24; additive, absent when empty) why a difference has no `named`: the pieces in Rust, in the plan's order, that did not build as a library of their own while cargo built the program. A report of an older version has no such field and may name the piece holding `main` for another piece's fault: that can be so where `named.goes_away_with` is that piece and another of its `pieces` has `in_use` `c`; whether it is so, the report does not say (`harness_core::inputs_check::name_may_be_wrong`). The cockpit then does not repeat that name, says why, and offers the check again |
 | `plan_pieces` | (since 2026-12-19; additive, omitted when absent) how many pieces the plan held when it ran. When fewer of the report's `pieces` are in use as Rust, the summary names what it compared: `inputs check: 20 runs (10 inputs, 1 way): the program as it stands (3 of 30 pieces in Rust) and the all-C program agree on every one`, or `inputs check: 2 of 20 runs differ between the program as it stands (3 of 30 pieces in Rust) and the all-C program.` A finished program, or a report without it, keeps the words above |
 
-**Out of date.** `harness_core::inputs_check::state(report, pieces_now)`: `None` without a
+**Out of date.** `harness_core::inputs_check::state(root, report, pieces_now)`: `None` without a
 report; `Fresh` when its `pieces` (unit and `rust`, in order) are exactly the pieces in Rust
 now with their crate digests (`harness_core::inputs_check::pieces_now`, the piece holding `main` included); `OutOfDate` when a
-piece's Rust changed, or a piece came into Rust or left it. A change to the C alone does not
+piece's Rust changed, or a piece came into Rust or left it; `OtherFiles` when the pieces are the
+same and a file in the `files` of one of its `shapes`, read again where it lies in the project,
+has not the `hash` it had there (gone counts too). A report without `files` is held to the pieces
+alone. A change to the C alone does not
 make it out of date (the report records the C program's bytes, not its sources).
 
 ## `<ledger>/features/real-inputs.json` (`ruharness-real-inputs-watched` v1, written by `inputs check`)
@@ -6225,19 +6252,20 @@ report. It gates nothing; the export's README and the check's last lines read it
 | `files` | how many files the watched runs were chosen on, in every form: those of `watched` and `not_counted` together |
 | `could_not` | why nothing could be watched, at most 600 characters; every count is then 0 (absent otherwise) |
 | `watched` | the runs that count |
-| `not_counted` | `{reason: n}`, the rest: `c-timed-out`, `c-crashed`, `c-overflow`, `c-exec-failed`, `c-unstable`, `input-unreadable` (the C program's own, as in the report); `copy-timed-out`, `copy-crashed`, `copy-overflow`, `copy-exec-failed` (the C program ended, and the copy did not); `copy-differs` (the copy did otherwise than the C program); `no-notes`; absent when none. `watched` and these add up to `files` × `forms`; a record of which they do not is not read |
+| `not_counted` | `{reason: n}`, the rest: `c-timed-out`, `c-crashed`, `c-overflow`, `c-exec-failed`, `c-unstable`, `input-unreadable`, `file-unusable` (as in the report); `copy-timed-out`, `copy-crashed`, `copy-overflow`, `copy-exec-failed` (the C program ended, and the copy did not); `copy-differs` (the copy did otherwise than the C program); `no-notes`; absent when none. `watched` and these add up to `files` × `forms`; a record of which they do not is not read |
 | `functions` | `[[file, id]]`, sorted: the functions that ran in one of the `watched` runs, named as the features map names them |
 | `unwatched` | `[[file, id]]` that could not be watched |
 
 **It holds** while what it was made from is as it is today (`MadeFrom::changed` names what is
 not: the program's C, or how it is built, the scan, the program's name, the kind of computer, the way
-the tool notes what runs, the forms of the command, the files; a scenario renamed, or put in another place, changes nothing), **and
+the tool notes what runs, the forms of the command, a file beside the input in one of them
+(`a file that stands beside the input changed`, when nothing else of the forms did), the files; a scenario renamed, or put in another place, changes nothing), **and
 only beside the report it was made with**: `inputs-check.json` is there, can be read, is not out of
 date (above), holds runs, and has the three of `of` as its `ran_at` and its counts of runs and of
 files run. So a piece is told as reached by a
 watched run only where a report that counts compared those very runs. One that no longer holds is told as
 older, with its date and why (`NoLonger`: what changed since; no report is here; the report is
-older than the program; it could not be read; it is of another run of the check, and no record of
+older than the program, or than a file it put beside the inputs; it could not be read; it is of another run of the check, and no record of
 watched runs of that one is here), and counted nowhere. One with `could_not` is told as a try that
 came to nothing, with its date, why, and what of `made_from` changed since, whatever became of the
 report. The compiler is no part of what this record or the features map is held to: another one
@@ -6433,8 +6461,8 @@ are three things, said in three ways; none of them stops the export:
 
 | Paragraph | Record | When it is missing, does not hold or cannot be read |
 |---|---|---|
-| The runs of the whole program: the three samples and each scenario compared, as typed (`LEVEL=9 name --best sample_rand.bin`, `(output to a file)`; `name -c < sample_text.txt` and `cat sample_text.txt \| name -c` where the scenario has a `stdin`) | the features file and the checks of the start's last verdict: a scenario counts as compared when that verdict holds its passed `feature:<f>/<s>` check, made under today's features file; `A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.` (`that is not listed here` when no form is below); when the start's last check ran real inputs and is not of today's features file, `The last check of the program's start may have run others: it tells how many ways it ran, and not which.` | `No scenario is described for this program.`, and that as far as the records here tell only the three samples were run (beside the runs on real inputs, when there are any; and with a row of the program in the record of the speed, whatever it came to and however old, that the speed measure may have run the program too); one described and not compared is listed apart with why, and with `this form of the command was run on real inputs, told of below` when it was (`… on real inputs when the program's start was last checked` when only that check is known to have run it); a features file that cannot be read is said to be, and why |
-| The real inputs: runs, files (the judge's three samples among them, and said to be), forms, runs that ended with the same error on both sides, what was skipped or left out, that the C or the scenarios may have changed since (only the pieces' Rust makes the report current), and the forms: a table with each one's runs when every form has its `counts` and they add up to the report's, else a list of them without counts, and why | `inputs-check.json` | `No report of the check of the whole program on many real inputs is here.`; `… is older than the program …` with its date, that it does not count for the program as it stands, and what it held (runs, how many with different results, how many skipped and why; `The program did not link then, so nothing was run`), without the forms; `There is a record of the check … and it could not be read (<file>).` |
+| The runs of the whole program: the three samples and each scenario compared, as typed (`LEVEL=9 name --best sample_rand.bin`, `(output to a file)`; `name -c < sample_text.txt` and `cat sample_text.txt \| name -c` where the scenario has a `stdin`; its `files` after the line, never in it: ``(output to a file; with `d/x.dict` in its folder)``) | the features file and the checks of the start's last verdict: a scenario counts as compared when that verdict holds its passed `feature:<f>/<s>` check, made under today's features file; `A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.` (`that is not listed here` when no form is below); when the start's last check ran real inputs and is not of today's features file, `The last check of the program's start may have run others: it tells how many ways it ran, and not which.` | `No scenario is described for this program.`, and that as far as the records here tell only the three samples were run (beside the runs on real inputs, when there are any; and with a row of the program in the record of the speed, whatever it came to and however old, that the speed measure may have run the program too); one described and not compared is listed apart with why, and with `this form of the command was run on real inputs, told of below` when it was (`… on real inputs when the program's start was last checked` when only that check is known to have run it); a features file that cannot be read is said to be, and why |
+| The real inputs: runs, files (the judge's three samples among them, and said to be), forms, runs that ended with the same error on both sides, what was skipped or left out, that the C or the scenarios may have changed since (only the pieces' Rust makes the report current, and the files it put beside the inputs, which it then says), and the forms: a table with each one's runs when every form has its `counts` and they add up to the report's, else a list of them without counts, and why | `inputs-check.json` | `No report of the check of the whole program on many real inputs is here.`; `… is older than the program …` (or `… is older than a file it put beside the inputs …`) with its date, that it does not count for the program as it stands, and what it held (runs, how many with different results, how many skipped and why; `The program did not link then, so nothing was run`), without the forms; `There is a record of the check … and it could not be read (<file>).` |
 | How much of the C the scenarios run: functions run of those that could be watched, and beside them what the watched runs on real inputs ran: how many of that check's runs were chosen to be watched, on how many files, how many of them count and why the others do not, how many functions those that count were seen to run (without a current map, of how many in the program's C that could be watched), how many of those the features map could watch and no scenario ran, of how many it is not known because the map could not watch them, and how many were seen to run by either; that this compares nothing, and which two paragraphs tell what was compared. Then the pieces of which no scenario was seen to run a function: those a watched run reaches; those that neither reaches, with the number of watched runs, that as far as the records tell only their test programs checked them, and of which other runs it is not known what they ran (those of that check that were not watched or counted, those on real inputs in the last check of the program's start, any of a speed measure, when a row of one is on record, the program's or a piece's); those with some functions that could not be watched. Where the watched runs tell nothing, the pieces no scenario runs, and that whether one of the judge's three samples, or a run on a real input or any of the speed measure where one is on record, reaches them is not recorded (not known, when a record is there that cannot be read or is older). And, apart, the pieces with no function in their own files that the tool could watch (a function in a header is not looked for) | `features/map.json` and `features/real-inputs.json`, each when current (the second only beside the report of its own runs, as the paragraph above reads it); the functions are the facts', of the program's own files; where the two disagree on what could be watched, a piece is told as not known | the map: `Not recorded: <why>.`, and no list of pieces while a scenario's record is not `complete` or its probed run differs; without a map, the pieces that no watched run reaches, with `Whether a scenario runs one is not recorded` when one is described. The watched runs: `Which of the C's functions run on real inputs is not recorded: harness inputs check, in the project's folder, records it.`; `There is a record of which of the C's functions ran on real inputs, and it could not be read (<file>). …`; `Runs on real inputs were watched on <date> UTC, to see which of the C's functions they run, and since then <what changed>: that record no longer holds, and nothing of it is counted here. …` with what it held (in place of `since then <what changed>`, when nothing did: `no report of the check on many real inputs is here`, `the report of the check on many real inputs is older than the program`, `… could not be read`, or `the report here of the check on many real inputs is of another run of it, and no record of watched runs of that one is here`); `Which of the C's functions run on real inputs is not recorded: when harness inputs check tried to watch such runs, on <date> UTC, it could not: <why>.`, then `Since then <what changed>.` when something did; `Which of the C's functions run on real inputs is not known: …` when none of the runs that were chosen counts |
 | The program's start: no test program; its last check's `real-inputs` line, as stored; but `agree on every one (… skipped …)`, as versions before 2026-12-23 wrote it, reads `agree on every one that could be compared (…)` | the plan, the start's verdict | |
 | The pieces' test programs: the rule applied, caught of counted, tried, places, the three weakest; `Not in these numbers:` the tries made after the rest in single functions (`drawn_on`) and the headers in which no mistake could be planted (`headers_left_out`), when there are any | `units/<id>/driver-validation.json` of each piece whose test program's check counts today | the piece is named: no measure that counts today, or written by a person and never measured |

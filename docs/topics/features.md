@@ -6,7 +6,7 @@ By the end of this page you will know what a feature and its scenarios are, what
 
 The judge compares each translated piece with its C on its own. But what a person notices is the whole program: "compress this file", "show the version", "say the file is missing". Your **features** are those things, in your own words, and RuHarness checks them too.
 
-A feature is made of one or more **scenarios**: one run of the whole program with fixed arguments and, if you like, one of three sample files as input (`sample:text`, a page of English; `sample:rand`, 16 KiB of random bytes; `sample:empty`). The program runs in an empty folder of its own with nothing typed into it (a scenario can give it its input there instead: see below), so an argument is a **flag** (option starting with `-`) or a plain word, never a path; `{input}` stands for the sample's name. You write them in `migration/features/features.toml`, in the project's record folder (on a mapped project, each tool has its own: `migration/tools/<id>/features/features.toml`, such as `migration/tools/t-lzg/features/features.toml`; its map and proposal sit beside it the same way):
+A feature is made of one or more **scenarios**: one run of the whole program with fixed arguments and, if you like, one of three sample files as input (`sample:text`, a page of English; `sample:rand`, 16 KiB of random bytes; `sample:empty`). The program runs in an empty folder of its own, with only its input in it and the files you ask for (see "More files beside the input"), and with nothing typed into it (a scenario can give it its input there instead: see below), so an argument is a **flag** (option starting with `-`) or a plain word, never a path; `{input}` stands for the sample's name. You write them in `migration/features/features.toml`, in the project's record folder (on a mapped project, each tool has its own: `migration/tools/<id>/features/features.toml`, such as `migration/tools/t-lzg/features/features.toml`; its map and proposal sit beside it the same way):
 
 ```toml
 [[feature]]
@@ -84,6 +84,25 @@ The C program and the Rust one both get it, for this scenario only; the check on
 ## A real file as the input
 
 A decoder needs data it can decode, and the samples are only text, random bytes and nothing. So a scenario's `input` can also name a small file in your project, by its path from the project's top: `input = "tests/small.lzg"`. The run copies it into the program's own empty folder under its own name, so `{input}` is `small.lzg` and a program that looks at the extension sees it. The rules are the workloads file's: a real file (not a link), at most 8 MiB, not under `migration/` or `.git`, no part of its path starting with `.` or `-`, and a plain name (letters, digits, `_`, `.`, `-`). Commit the file with the project, or a fresh clone cannot run the scenario. The file's name and bytes are part of what your features are, so editing it makes every verdict that ran the scenario "not checked since you changed them", as editing the scenario does. If the file is missing (or is a link, a folder, too big), the scenario cannot run and says why — `its input tests/small.lzg is not here — put the file back or change the scenario` — and every other scenario still runs.
+
+## More files beside the input
+
+Some runs need a second file: a dictionary to compress with, an older version to compare against, five files to learn from. `files` puts up to 8 more files in the folder the program runs in, each written as an `input` is, a sample or a small file of your project:
+
+```toml
+[[scenario]]
+feature = "compress"
+id = "with-a-dictionary"
+args = ["-D", "small.dict", "-c", "{input}"]
+input = "sample:text"
+files = ["tests/dict/small.dict"]
+```
+
+The arguments name such a file by its plain name, `small.dict`, for that is its name in the folder. It works without an `input` too (`args = ["--train", "a.txt", "b.txt"]` with both in `files`), and together with `stdin`: the input is then on standard input and the files are in the folder. Every run of the scenario, on the C and on the Rust, starts with exactly those files, the same names and bytes; one that the program changes or removes is compared like any file it leaves, and one it does not touch is not counted. The check on real inputs gives every one of your files the same ones beside it (a file of yours that has the name of one of them gets an `f` in front of its own for that run).
+
+The rules for each file are those of a file as the input, and each needs a name of its own in the folder: two of one name are refused, and so is one with the input's name (`A.txt` and `a.txt` count as one, as they do in a Mac's folder). The bytes are part of what your features are, so editing such a file asks for the checks again, those of your scenarios and the one on real inputs. When one is missing, that scenario alone is not run and says which: `its file tests/dict/small.dict is not here — put the file back or change the scenario`.
+
+Where a run is shown, its files stand after it: `pack -D small.dict -c sample_text.txt (with tests/dict/small.dict in its folder)`. To try it yourself, type the line in a folder that holds them.
 
 ## The feature map
 
