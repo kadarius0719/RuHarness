@@ -5276,7 +5276,7 @@ git status --short
 
 ### For the curious (optional)
 
-**How scenarios run.** Each scenario runs in an empty folder of its own, with nothing typed into the program (stdin is empty); the exit code, stdout, stderr and the files the run leaves in its folder (names, bytes, permissions) are compared. The scenarios here print to stdout, where a difference is shown as a byte offset. The C side runs twice, to make sure its own output, and the files it leaves, are stable.
+**How scenarios run.** Each scenario runs in an empty folder of its own, with nothing typed into the program (stdin is empty, unless the scenario gives its input there: `stdin` in the table below); the exit code, stdout, stderr and the files the run leaves in its folder (names, bytes, permissions) are compared. The scenarios here print to stdout, where a difference is shown as a byte offset. The C side runs twice, to make sure its own output, and the files it leaves, are stable.
 
 **The rules of the features file**, for when you write your own:
 
@@ -5285,9 +5285,10 @@ git status --short
 | `[[feature]]` | `id` uses lowercase letters, digits and `-`. `name` is only for display. |
 | `[[scenario]]` | `feature` names one of the features. `id` is unique within that feature. |
 | `args` | Up to 8 entries. Each is an option (`-9`, `-V`) or a plain word (`nosuchfile`), **never a path** (no `/`). |
-| `{input}` and `input` | `{input}` stands for the input file's name, and appears exactly once when `input` is set. `input` is `sample:text` (the 30014-byte sentence about a quick brown fox), `sample:rand` (16 KiB, that is 16384 bytes, of random bytes), `sample:empty`, or a small file in the project by its path from the project's top (`tests/small.lzg`: a real file, at most 8 MiB, not under `migration/`, with a plain name). The program then gets a copy under the file's own name (`small.lzg`); commit the file, or a fresh clone cannot run the scenario. A file that is missing makes its scenario say `its input tests/small.lzg is not here — put the file back or change the scenario`, and the other scenarios still run. |
+| `{input}` and `input` | `{input}` stands for the input file's name, and appears exactly once when `input` is set (never with `stdin`, below). `input` is `sample:text` (the 30014-byte sentence about a quick brown fox), `sample:rand` (16 KiB, that is 16384 bytes, of random bytes), `sample:empty`, or a small file in the project by its path from the project's top (`tests/small.lzg`: a real file, at most 8 MiB, not under `migration/`, with a plain name). The program then gets a copy under the file's own name (`small.lzg`); commit the file, or a fresh clone cannot run the scenario. A file that is missing makes its scenario say `its input tests/small.lzg is not here — put the file back or change the scenario`, and the other scenarios still run. |
+| `stdin` | Optional, only with `input`. `stdin = "file"` gives the program the input on its standard input as `program < file` does; `stdin = "pipe"` gives it as `cat file \| program` does. The input is then not in the program's folder, so `{input}` may not be among the arguments. The C program and the Rust one get the same. |
 | `stdout` | Optional. `stdout = "file"` gives the program a regular file as its stdout instead of a pipe, for a program that seeks on stdout or writes otherwise to a file. |
-| Limits | At most 16 features, 8 scenarios per feature, and 32 scenarios in total. |
+| Limits | At most 16 features, 8 scenarios per feature, and 48 scenarios in total. |
 
 **How the notes are compiled.** The harness compiles the noting copy one `.c` file at a time ("round 1"); if the compiler rejects a note in one function, only that function's note is taken out, and the feature map records why. Before that, it checks that the noting copy is the same program as yours apart from its notes.
 

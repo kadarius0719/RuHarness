@@ -699,7 +699,7 @@ The reasons in words (the marker, the messages, the feature View, F2's next step
 Every scenario runs for every unit — also a scenario whose map says it never runs the unit:
 the map is advisory, and a verdict must not depend on it. The cockpit uses the map to say
 which checks exercise the unit (§8.4). There is no time budget: each run has the oracle's
-per-run timeout, so a verify's feature step takes at most 32 scenarios (16 before 2026-11-29) × 3 runs × the timeout,
+per-run timeout, so a verify's feature step takes at most 48 scenarios (16 before 2026-11-29, 32 before 2026-12-24) × 3 runs × the timeout,
 and only the C side's runs are the person's to shorten (§13).
 
 ### 6.2 The detail
@@ -1138,8 +1138,14 @@ from the mixed side), and the DECISIONS handoff.
   name; a pass that left files ends `; N files identical`, one that left none reads as before.
   A scenario may also ask for `stdout = "file"` (a regular file outside its folder instead of a
   pipe: lz4 seeks on stdout, which a pipe hides because both sides fail alike), and the map
-  records `files_left` so a scenario that writes files no longer "compares little". Still open:
-  stdin; the environment; more than one input; several commands in one scenario (write, then
+  records `files_left` so a scenario that writes files no longer "compares little".
+  *Built 2026-12-21:* a scenario's `env` sets environment variables for its runs.
+  *Built 2026-12-24 (zstd reads its input on stdin, and no scenario could say so):*
+  `stdin = "file"` or `"pipe"` gives the scenario's input on the program's standard input, the
+  same for the C, the Rust and the copy that notes what runs; without the key the standard
+  input is empty as before, and the key is in the `features` digest only when written
+  (`docs/SCHEMAS.md`, `DECISIONS.md`). Still open:
+  more than one input; several commands in one scenario (write, then
   read back); the disk-block layout of sparse files (only sizes and bytes are compared); no
   cap on what a run may write while it runs (only the look afterwards is bounded).
 - **Folding `[oracle.whole_program]` into features** (its flags + the three samples are
@@ -1155,7 +1161,7 @@ from the mixed side), and the DECISIONS handoff.
 - **Per-scenario coverage digests**, so adding a scenario leaves the others' verdicts current;
   with it, a "Re-check every unit with Rust" act: revisit when re-checking after an edit is the
   obstacle people hit.
-- **The limits** (16 features, 32 scenarios — 16 until lz4 needed more, 2026-11-29 — 8 args):
+- **The limits** (16 features, 48 scenarios — 16 until lz4 needed more, 2026-11-29; 32 until zstd did, 2026-12-24 — 8 args):
   revisit when a real target hits one.
 - **Line-level maps**: revisit when two features' function maps are equal but they behave
   differently.
