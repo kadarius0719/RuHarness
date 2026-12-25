@@ -9,29 +9,26 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, written out again (`q52`); its README says by itself how far the checks reach.
-  32 scenarios; 19,680 runs, which are 820 files in 24 forms, 705 of them really decompressing,
-  testing or listing; nothing differs. Say with it: the session wrote the scenarios and inputs; the
-  scenarios and the 4,800 watched runs were seen to run 765 of 1,563 functions, and none in the
-  files of ten pieces; most options never compared; `unsafe` used 2,130 times in code; no signal, no
-  speed, no review by a person. The critic's review: `docs/reviews/2026-12-23-…`.
-- **The trial runs the `q52` build.** Never an older one: its records would not be read.
+- **zstd, 46 of 46**, written out again (`q53`); its README says by itself how far the checks reach.
+  44 scenarios, twelve of them on standard input; 27,880 runs, which are 820 files in 34 forms,
+  7,078 of them ending in the same error on both sides; nothing differs. Say with it: the session
+  wrote the scenarios and inputs; the scenarios and the 6,800 watched runs were seen to run 771 of
+  1,563 functions, and none in the files of nine pieces; most options never compared; `unsafe` used
+  2,130 times in code; no signal, no speed, no review by a person. The critic's review:
+  `docs/reviews/2026-12-23-…`.
+- **The trial runs the `q53` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Gate `q52` (`6a4fe1e7`), clean: core 598, llm 490, oracle 840, cli 370, tui 1,013, mcp 102, scan
-  160, detect 13. Then `inputs check`, `export` and `state status` were run again on zstd: as
-  before.
+- Gate `q53` (`165a52e3`), clean: core 606, llm 490, oracle 848, cli 370, tui 1,016, mcp 102, scan
+  160, detect 13. Then zstd again: the map, all 46 pieces re-checked, `inputs check`, `export`.
 
 ## Next, in order
 
-1. **What is left of the zstd comparison** (`DECISIONS.md`, "The wider comparison" and gate `q51`).
-   Being built (round `q53`): a scenario may give its input on standard input (`stdin = "file"` or
-   `"pipe"`), and the limit of scenarios goes from 32 to 48. Ten pieces are reached by no scenario
-   and by none of the 4,800 watched runs; by our reading seven serve only `-b` and `--train`, which
-   no scenario can say today. To do after it: a scenario that decompresses what a run before it
-   compressed, a second file, the program's name, a folder. zstd's own tests with the Rust program
-   as the zstd under test. The person kept all 32 scenarios on 2026-12-24; they are the session's
-   drafts, kept as they are.
+1. **What is left of the zstd comparison** (`DECISIONS.md`, "The wider comparison" and gate `q53`,
+   which built standard input). Nine pieces are reached by no scenario and by none of the 6,800
+   watched runs; by our reading seven serve only `-b` and `--train`, which no scenario can say
+   today. To do: a scenario that decompresses what a run before it compressed, a second file, the
+   program's name, a folder. zstd's own tests with the Rust program as the zstd under test.
 2. **The guide's check on the pushed commit,** also when only documents changed after a gate.
 3. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
    keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
@@ -57,12 +54,15 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
   texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? May the
   cockpit or the command call a model itself?
-- **Answered 2026-12-24** (`DECISIONS.md`): all 32 zstd scenarios stay; `CLAUDE.md` names
-  `claude-opus-5-6`; the README says "macOS only, for now".
-- **Leftovers, not asked yet, so kept:** the builders' worktrees, four of another session; the
-  critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
-  `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; about 2,700
-  `harness-tui-in-…` folders of earlier test runs in the system's temporary folder (not measured).
+- **Answered 2026-12-24** (`DECISIONS.md`): the first 32 zstd scenarios stay, the session's drafts,
+  kept as they are; `CLAUDE.md` names `claude-opus-5-6`; the README says "macOS only, for now".
+- **To keep or drop, not asked yet:** the twelve scenarios on standard input of 2026-12-24
+  (`from-stdin`, `stdin-unpack`), the session's drafts as the 32 were.
+- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest
+  `q53-stdin`), four of another session; the critic's `/tmp/x` and notes (`critic/` in the session's
+  scratch folder); downloads: `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to
+  `-q22/`; about 2,700 `harness-tui-in-…` folders of earlier test runs in the system's temporary
+  folder (not measured).
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
   (`adopted.toml`, the path ending `…cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **Also not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub

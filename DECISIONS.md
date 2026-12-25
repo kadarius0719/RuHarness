@@ -153,6 +153,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-24 — **The tool records what the runs on real inputs reach of the C (gate `q51`)** — `harness inputs check` watches at most 200 files' runs on a copy of the C that notes its functions, after the comparison and apart from it; `features/real-inputs.json`; it counts only beside the report of the same runs, and why; what four reads before the gate caught; zstd: 4,800 of 19,680 runs watched, 765 of 1,563 functions with the scenarios, 3 of the 13 pieces reached and 10 not; an older fault with `in_use`, known and not mended.
 - 2026-12-24 — **Three answers from the person** — all 32 zstd scenarios stay (the session's drafts, kept as they are); `CLAUDE.md`'s hand-off line names `claude-opus-5-6`; the README says "macOS only, for now"; the licence and the leftovers are still open.
 - 2026-12-24 — **A piece in the program cargo built is never called C (gate `q52`)** — what `harness inputs check` and `build --to` say of a piece is what is in the program that ran; a library that did not build is said as that; a second fault from the same root (the program's start blamed for another piece's fault), so no piece is named when the search cannot tell; `no_library` in the report; an older report's name that may be wrong is not repeated; zstd as before; known and not mended.
+- 2026-12-24 — **A scenario may give its input on standard input (gate `q53`)** — `stdin = "file"` or `"pipe"`, the same bytes for the C and the Rust; nothing older changes a byte; 48 scenarios, 32 before; a run is shown as a person types it, its variables first; zstd: twelve new scenarios of the session's (44), 27,880 runs in 34 forms agree, 771 of 1,563 functions seen, nine pieces reached by neither; chance on a pipe, known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -10075,3 +10076,198 @@ fill it.
 **Revisit when** a real project has a piece that builds inside the program and not as a library of its own;
 when a person meets "could not be found" and does not know what to do next; at the next change to the search
 for the piece behind a difference.
+
+## 2026-12-24 — A scenario may give its input on standard input (gate `q53`)
+
+**Seen.** The critic of 2026-12-23 found the zstd comparison too narrow, and the list of what a scenario
+could not say began with standard input: every run of a scenario had an empty one, and a `stdin` key was
+refused as unknown. zstd reads its input there when it is given no file. And zstd's 32 scenarios filled the
+limit of 32.
+
+**The rule of the round,** in the first brief. A scenario may say that its input is the program's standard
+input, as a file or through a pipe. What the program then reads there is the input's bytes and nothing else,
+the same for each program that runs that scenario (the C, the Rust, the copy that notes what runs). A run
+without the key keeps an empty standard input as before, and no features file, digest, verdict, report or
+record that exists changes a byte or goes out of date because the key exists. The brief's first order:
+before changing anything, list the places that run a scenario or a way made from one, and those that read or
+show one.
+
+**What the lists found.** Read again in the code as it is now:
+- *One function runs them,* `Confinement::run_scenario` (`crates/harness-oracle/src/confine.rs`), with five
+  callers outside tests: the judge of a piece; `harness features map`; the check of a C file cut into parts,
+  which the brief had not named; the runs of `harness inputs check`, which also serve the search for the
+  piece behind a difference and the check of the program's start; and the watched runs after that check.
+- *Not scenarios:* `doctor`'s own test program, the speed measure's workloads, and the pieces' test
+  programs.
+- *These read or show one:* the loader; the features digest; the ways in a report and in the record of
+  watched runs; the comparisons that ask whether two ways are the same; the lines that show a run, in the
+  exported README, in `inputs check`, in a cut's refusal and in the cockpit; and two texts given to a model,
+  the chat's brief and the propose tool's description.
+
+**Decided: a scenario with an `input` may say `stdin = "file"` or `stdin = "pipe"`.** Ten commits by one
+Opus builder and three small ones by the session, `bd562467` to `165a52e3`: 27 files, 1,759 lines added and
+242 removed, tests and documents among them (under `crates`, 22 files, 1,687 added and 216 removed).
+- *"file":* the program can measure the input and jump about in it, as with `program < file`, and cannot
+  write to it. The file lies outside the folder the program runs in, with the fixed time an input has, and
+  is opened for reading only. The run's folder is then empty.
+- *"pipe":* the program gets the bytes as from `cat file | program`. A thread of its own writes them and
+  closes the pipe after the last one, while the harness goes on reading what the program prints and watching
+  the clock. The harness keeps a reading end too: once the program is gone it reads the rest away, so the
+  thread ends whatever the program read, also when a process the program started still holds the pipe. The
+  pipe is made under the same lock as the start of the program, so that no program started beside it takes a
+  writing end along: the first would then never see the end of its input. No new crate.
+- *Refused, each with the way out:* another value ("stdin "x" is not allowed — write stdin = "file" to give
+  the input as `program < file` does, stdin = "pipe" to give it as `cat file | program` does, or leave it
+  out for an empty standard input"); the key without an input; and the key together with `{input}` among the
+  arguments, since the input then has no name in the folder. An input with neither `{input}` nor `stdin` is
+  refused as before, and the refusal now names both ways out.
+- *What existed stays as it was.* The key is in the features digest, in a report's ways and in the record of
+  watched runs only when it is written, and no schema version changed. Three tests hold it: zopfli's
+  features file gives the digest that its committed map and verdict hold, and a report and a record of
+  watched runs without the key are written as they were.
+- *Two ways that differ only in the key are two ways.* One function, `Shape::same_way`, now answers that for
+  the making of the ways, for whether the record of watched runs is current, for the cockpit's "more ways"
+  and for the README.
+- *Shown.* A way reads `-c (standard input from a file)` or `-c (standard input from a pipe)`. A run reads
+  as a person types it, in the cockpit and in the exported README: `gzip -c < sample_text.txt` and `cat
+  sample_text.txt | gzip -c`.
+- *The limits.* A features file may hold 48 scenarios, 32 before. The limit of ways in the check on real
+  inputs is now worked out from it (one more, so 49, 33 before), so a full features file leaves no way out.
+- *The documents.* `docs/SCHEMAS.md`, `docs/topics/features.md` (a new section, "Input on standard input")
+  and `docs/topics/judge.md`; the testing guide and the features design were brought in line by the session.
+
+**An older fault mended on the way.** The cockpit showed a scenario's variables after the program's name
+(`gzip LEVEL=9 -c`), which typed in a shell hands `LEVEL=9` to the program as an argument. The reviewer saw
+it, because the new lines read as something to paste. *Decided:* the variables stand before the name
+wherever a run is shown, each word quoted where a shell needs it, and the cockpit and the README make the
+line with one function (`harness_core::features::typed`). Nothing stored is made from that line.
+
+**Two reads before the gate, by one fresh Opus reviewer,** read only. The session briefed it with the rule
+and eight questions, and not with the builder's conclusions; it chose the questions, so as before the
+reviewer is not independent of how the session sees things.
+1. *Yes for the gate, with one thing to mend first:* the chat's brief contradicted itself, since its rule on
+   arguments still said that `{input}` appears exactly once whenever an input is set. It found no fault in
+   how programs are run, compared or recorded, and made its own lists: the five callers above, and the
+   places that start a program without the lock. One of those, `/bin/kill` at the end of a run, can run
+   beside a scenario's run on another thread; it ends within milliseconds, and the worst it can do is delay
+   a program's end of input by that long. Not blocking, and mended all the same: the order of the variables;
+   a comment that was not so; a missing test, of a piped run stopped for printing too much; and sentences in
+   the documents that were true only without the key.
+2. *Yes:* "To fix before main: nothing." It read the five mending commits and the session's sentence in the
+   chat's brief, and confirmed that no line of the exported README changes by the new order, that the
+   cockpit's lines change only for a variable and for an argument that holds `#`, now quoted, and that
+   nothing stored is made from the line.
+
+**Tests.** New in harness-core: `a_file_without_the_stdin_key_keeps_the_digest_on_record`,
+`a_scenario_may_give_its_input_on_standard_input`, `a_run_is_shown_as_it_is_typed`,
+`a_report_without_the_stdin_key_is_written_as_it_was`, `an_input_on_standard_input_makes_a_way_of_its_own`,
+`an_input_on_standard_input_is_written_as_a_shell_takes_it`,
+`a_record_without_the_stdin_key_is_written_as_it_was` and
+`a_record_of_other_standard_input_is_of_other_forms`. In harness-oracle:
+`a_scenario_may_give_its_input_on_standard_input`, `a_pipe_is_fed_whatever_the_program_reads_of_it`,
+`a_piped_run_that_prints_too_much_is_stopped`, `a_run_leaves_no_descriptor_open`,
+`a_run_that_differs_says_how_its_file_was_given`, and from end to end in `tests/stdin.rs`
+`the_judge_gives_both_programs_the_scenarios_standard_input` (a Rust that reads standard input as the C does
+is green; one that takes it to be empty fails exactly the two scenarios that give something there),
+`the_features_map_notes_what_runs_on_that_standard_input` and `real_inputs_are_given_on_standard_input_too`.
+In harness-tui: `an_input_on_standard_input_is_shown_as_it_is_typed`,
+`a_proposed_scenarios_standard_input_always_shows` and `a_way_on_standard_input_is_a_way_of_its_own`.
+
+The builder reported seeing tests fail by breaking the code on purpose, in 16 ways in the first part and
+three in the second; with the pipe not emptied the test hung and was stopped after 60 seconds. Not seen
+failing: the tests of the limits 48 and 49, of a cut's words, of the brief's new line, and the cockpit's
+test of the list of ways. Expected texts changed: the loader's `stdin = "x"`, now a refused value (the list
+of keys is tested with a misspelt one); the two limits; and the scenario's line with variables.
+
+**The round's clock,** local time on 2026-12-24, by the main session's account and the commits' own times:
+the builder went out at about 16:17; its first commit is of 16:23, its documents' commit of 16:39, and its
+report came at about 17:22, after its full test run; the reviewer's first read was back at about 17:29; the
+mends' commits are of 17:30 to 17:33 and their report came at about 17:48; the second read was back by
+17:51.
+
+**The gate.** `q53` on `165a52e3`, 17:51:17 to 18:34:57 on 2026-12-24, all eight crates, clean, every line
+read, no test run twice: core 606, llm 490, oracle 848, cli 370, tui 1,016, mcp 102, scan 160, detect 13.
+Pushed at 18:35. Before it the staged build had read the real zstd run with no line of its status different:
+nothing there went out of date because the key exists.
+
+**On the finished zstd, with the gate's build,** by the main session's account of the logs
+(`~/code/ruharness-test-downloads/zstd-logs/`). No model was asked.
+- *Twelve new scenarios,* saved at 18:35 through the tool's own command. The features file now holds 44 in
+  11 features. The session wrote the twelve, the file says so, and the person decides which stay. Six
+  compress what comes on standard input: `-c` with the text sample as a file, and the same through a pipe;
+  no arguments, through a pipe, with the output to a file; `-o out.zst`, as a file; `--stream-size=30014
+  -c`, through a pipe; and `-c` on the empty sample, through a pipe. Six decompress it: `-d -c` on
+  `block-128k.zst` as a file, and the same through a pipe; `-t` and `-l` on it through a pipe; and, through
+  a pipe, `-d -c` and `-d -c -f` on the text sample, which is not compressed.
+- *The features map* ran the 44 on the C. Of the twelve, ten end with exit 0 and two with exit 1 (`-l`, and
+  `-d -c` on what is not compressed): wrong uses, as meant.
+- *The re-check of the pieces,* 18:36:35 to 19:01:28: "46 pieces re-checked on the program as it stands —
+  all green". In it the program's start ran 6,800 runs (200 files in 34 forms), 919 ending with the same
+  error on both sides, and the two programs agree on every one (4,800, 24 and 810 before).
+- *`harness inputs check`,* 19:01:28 to 19:20:38: "27,880 runs (820 inputs, 34 ways): the Rust program and
+  the C program agree on every one (7,078 ended with an error on both sides)". The 24 forms from before have
+  the same counts as before (19,680 runs, 3,395 of them the same error). The ten new forms have 820 runs
+  each, 8,200 in all. Twelve scenarios make ten forms because two share a form with another.
+
+| The new form, on standard input | Runs | Same error on both sides |
+|---|---|---|
+| `-c`, as a file | 820 | 0 |
+| `-c`, through a pipe | 820 | 0 |
+| no arguments, through a pipe, output to a file | 820 | 0 |
+| `-o out.zst`, as a file | 820 | 0 |
+| `--stream-size=30014 -c`, through a pipe | 820 | 807 |
+| `-d -c`, as a file | 820 | 680 |
+| `-d -c`, through a pipe | 820 | 680 |
+| `-t`, through a pipe | 820 | 680 |
+| `-l`, through a pipe | 820 | 820 |
+| `-d -c -f`, through a pipe | 820 | 16 |
+
+- So 3,683 of the 8,200 new runs ended with the same error on both sides, and 4,517 without an error. Of
+  `-l` the tool says that "every input gave the same output: the program does not seem to read its input
+  that way". That zstd refuses to list from standard input is the session's reading.
+- *Watched after it:* 6,800 of the 27,880 runs, the first 200 files in the 34 forms. They were seen to run
+  762 functions of the C, 163 of which no scenario ran. The 44 scenarios alone run 608 (the 32 ran 555).
+  Together 771 of the 1,563 the tool could watch (765 before). The other 21,080 runs were compared and not
+  watched.
+- *The pieces.* The twelve new scenarios reach none of the 13 pieces that no scenario reached before. Four
+  of the 13 are now reached by a watched run: `u_error_private_rs` newly, beside
+  `u_entropy_common_fse_decompress_rs`, `u_huf_decompress_rs` and `u_zstd_preSplit_rs`. Nine are reached by
+  neither: `u_datagen_rs`, `u_divsufsort_rs`, `u_lorem_rs`, `u_benchfn_rs`, `u_zstd_compress_superblock_rs`,
+  `u_zstd_compress_8_rs`, `u_zdict_rs`, `u_fastcover_rs`, `u_dibio_rs`. Of `u_cover_rs` it is not known,
+  because a function there cannot be watched.
+- *`harness export`,* done at 19:20:45: written out again, three samples identical. Its README lists the
+  twelve runs as a person types them, and the ten forms in its table. Status: no line different from before
+  the round, and the 46 pieces are current again.
+
+**What this shows, and what it does not.** Shown: zstd's Rust and its C give the same result when the input
+comes on standard input, as a file and through a pipe, compressing and decompressing, in the twelve
+scenarios and on 820 files in ten forms. Not shown: anything typed, or a stream without an end (each run
+gets one file's bytes); a run stopped in the middle; another computer than this one Mac; and compressed
+files other than those made by zstd 1.5.7 or lying in the project. Still never compared with the C:
+dictionaries (`-D`), `--patch-from`, the names `zstdcat` and `unzstd`, folders (`-r`), `--filelist`,
+`--train`, the benchmark (`-b`), zstd's own tests, signals, and speed. Nine pieces still rest on their own
+test programs alone, as far as the records tell.
+
+**Known, and not mended.**
+- *A pipe brings chance with it.* How many bytes one read gives depends on timing. A program that shows
+  that, or takes a short read for the end, can answer differently from run to run. Usually the second run of
+  the C shows it and the scenario is skipped; by bad luck both can agree and the Rust differ. The same sign
+  can also be a real fault, a Rust that takes the first part for the whole input. `docs/topics/features.md`
+  says both.
+- A way's words and the preview of a chat's proposal show a variable's value without quotes (`WORDS=two
+  words`). Neither is a line to paste, and the first is stored in a verdict's detail, so it was left alone.
+- A cut's refusal names no variables: two ways that differ only in a variable read alike there (older than
+  the round).
+- Not tested: a piped run stopped by an interrupt; that the pipe is made under the lock (moving it out would
+  pass every test); and, from end to end, the key in the check of the program's start and in a cut's
+  comparison, which share tested code. If the thread that feeds the pipe ever failed to end, the test of the
+  pipe would hang, not fail: a stuck test there means that thread.
+- More scenarios can mean more time: the largest possible `inputs check` goes from 66,000 to 98,000 runs.
+- An older build of the tool refuses a features file with the key (an unknown key, the right failure), and
+  reads a report with such a way without showing how the input was given.
+- Still not to be said in a scenario: a round trip (decompress what a run before it compressed), a second
+  file, the program's name, a folder.
+
+**Revisit when** a real program gives different results from run to run on a pipe; a person needs an input
+on standard input that is not one file's bytes (typed lines, a stream without an end); the limit of 48 is
+reached.
