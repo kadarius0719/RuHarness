@@ -570,15 +570,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                     format!("Last check: {} — {}.", cx.when, runs_words(r)),
                     Tone::Plain,
                 ));
-                out.push(line(
-                    if r.counts.skipped_total() > 0 {
-                        "The Rust program and the C program agreed on every run that could be \
-                         compared."
-                    } else {
-                        "The Rust program and the C program agreed on every run."
-                    },
-                    Tone::Plain,
-                ));
+                out.push(line(all_agree(r, "agreed", "run"), Tone::Plain));
                 out.push(line(
                     format!(
                         "But your features now describe {}, and that check ran the program {}: \
@@ -607,15 +599,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                     return out;
                 }
                 if read.row() == Row::Agree {
-                    out.push(line(
-                        if r.counts.skipped_total() > 0 {
-                            "The Rust program and the C program agree on every one that could be \
-                             compared."
-                        } else {
-                            "The Rust program and the C program agree on every one."
-                        },
-                        Tone::Good,
-                    ));
+                    out.push(line(all_agree(r, "agree", "one"), Tone::Good));
                     // A program that gave one output whatever its input:
                     // said plainly, in no state colour.
                     if let Some(remark) = ic::one_result_remark(r) {
@@ -707,6 +691,22 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
     out
 }
 
+/// "The Rust program and the C program agree on every one that could be
+/// compared.": the two programs as the report's own line names them
+/// ([`ic::compared_words`]), so one with a piece in C is never said to be the
+/// Rust program. `verb` "agree" or "agreed", `each` what every run is called;
+/// one that was skipped says nothing of the two.
+fn all_agree(r: &Report, verb: &str, each: &str) -> String {
+    let compared = match r.counts.skipped_total() {
+        0 => "",
+        _ => " that could be compared",
+    };
+    format!(
+        "{} {verb} on every {each}{compared}.",
+        capitalised(&ic::compared_words(r))
+    )
+}
+
 /// The card's first lines after `Last check:` when every run agreed but
 /// the program was run one way only: that every file agreed, the one way
 /// (as `Ways it was run:` words it), and, without features, why and what
@@ -714,14 +714,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
 fn one_way_lines(r: &Report, why: OneWay) -> Vec<CardLine> {
     let way = (ic::ways_run(r).first().map(|s| s.words())).unwrap_or_default();
     let mut out = vec![
-        line(
-            if r.counts.skipped_total() > 0 {
-                "The Rust program and the C program agree on every file that could be compared."
-            } else {
-                "The Rust program and the C program agree on every file."
-            },
-            Tone::Good,
-        ),
+        line(all_agree(r, "agree", "file"), Tone::Good),
         line(
             format!("But the program was run one way only, with {way}."),
             match why {

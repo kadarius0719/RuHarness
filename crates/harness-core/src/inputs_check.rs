@@ -9,6 +9,7 @@
 //! ([`summary_line`]). The builds and the runs are the oracle's.
 
 use crate::beside::{self, Beside};
+use crate::build_to::{as_it_stands_words, Pieces};
 use crate::error::Error;
 use crate::features::{Sample, Scenario, Stdin, Stdout, INPUT_ARG};
 use crate::ledger::Ledger;
@@ -695,6 +696,16 @@ pub struct Report {
     /// in a report written before it was recorded (2026-12-19).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_pieces: Option<usize>,
+    /// How many more stayed C, outside that count ([`PlanPieces::stay_c`]);
+    /// absent when none, and in a report written before it was recorded
+    /// (2026-12-25).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stay_c: usize,
+}
+
+/// Whether a count is left out of the report.
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Report {
@@ -763,15 +774,32 @@ pub fn pieces_now(ctx: &crate::config::TargetContext) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The pieces the plan holds, counted ([`plan_pieces`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanPieces {
+    /// How many there are ([`crate::status::counted_pieces`]).
+    pub of: usize,
+    /// How many more stay C, outside that count
+    /// ([`crate::status::more_stay_c`]).
+    pub stay_c: usize,
+}
+
 /// How many pieces the plan holds, counted as `harness state status` counts
 /// them in "the program as it stands: N of M pieces in Rust"
 /// ([`crate::status::counted_pieces`]: not the blocked ones, nor those that
 /// stay C for lack of a test program), so the two lines say the same
-/// number; `None` when the plan cannot be read.
-pub fn plan_pieces(ctx: &crate::config::TargetContext) -> Option<usize> {
+/// number, and how many of those left out are still pieces of the program;
+/// `None` when the plan cannot be read. `harness build --to` and `harness
+/// own-tests` count with this too.
+pub fn plan_pieces(ctx: &crate::config::TargetContext) -> Option<PlanPieces> {
     let ledger = Ledger::of(ctx);
     let plan = crate::Plan::load(&ledger.plan_path()).ok()?;
-    Some(crate::status::counted_pieces(&ledger, &plan))
+    let facts = crate::Facts::load(&ledger.facts_path()).ok();
+    let facts = facts.as_ref();
+    Some(PlanPieces {
+        of: crate::status::counted_pieces(ctx, &ledger, &plan, facts),
+        stay_c: crate::status::more_stay_c(ctx, &ledger, &plan, facts),
+    })
 }
 
 /// The report's state against the pieces in Rust now (`pieces_now`:
@@ -1055,19 +1083,35 @@ pub fn one_result_remark(report: &Report) -> Option<String> {
     ))
 }
 
-/// The program compared, in words, when not every piece of the plan is in
-/// Rust: "the program as it stands (N of M pieces in Rust)". `None` for a
-/// finished program, or a report that does not say how many pieces the
-/// plan holds.
+/// The program compared, in words, when a piece of it stayed C: "the program
+/// as it stands (N of M pieces in Rust)", those outside the count named beside
+/// it ("(30 of 30 pieces in Rust; 1 more stays C)"), as [`as_it_stands_words`]
+/// has it. `None` for a finished program. A report that does not say how many
+/// pieces the plan holds counts none; `None` too, unless one of its own pieces
+/// was C.
 fn partly_rust(report: &Report) -> Option<String> {
-    let total = report.plan_pieces?;
-    let rust = report.pieces.iter().filter(|p| p.in_use == "rust").count();
-    (rust < total).then(|| {
-        format!(
-            "the program as it stands ({rust} of {} in Rust)",
-            count(total as u64, "piece", "pieces")
-        )
+    let in_rust = report.pieces.iter().filter(|p| p.in_use == "rust").count();
+    let Some(of) = report.plan_pieces else {
+        return (in_rust < report.pieces.len()).then(|| "the program as it stands".to_string());
+    };
+    (in_rust < of || report.stay_c > 0).then(|| {
+        as_it_stands_words(Pieces {
+            in_rust,
+            of,
+            stay_c: report.stay_c,
+        })
     })
+}
+
+/// The two programs a report compared, in words: "the Rust program and the C
+/// program" only when no piece of the program stayed C, else "the program as
+/// it stands (30 of 30 pieces in Rust; 1 more stays C) and the all-C program".
+/// Every sentence that names the two is made with this.
+pub fn compared_words(report: &Report) -> String {
+    match partly_rust(report) {
+        Some(partly) => format!("{partly} and the all-C program"),
+        None => "the Rust program and the C program".to_string(),
+    }
 }
 
 /// The one summary line, last of the command's output.
@@ -1110,10 +1154,7 @@ pub fn summary_line(report: &Report) -> String {
         } else {
             format!(
                 "{} agree on every one{}",
-                match partly_rust(report) {
-                    Some(partly) => format!("{partly} and the all-C program"),
-                    None => "the Rust program and the C program".to_string(),
-                },
+                compared_words(report),
                 // One that was skipped says nothing of the two.
                 match c.skipped_total() {
                     0 => "",
@@ -1222,6 +1263,7 @@ mod tests {
             named: None,
             no_library: Vec::new(),
             plan_pieces: None,
+            stay_c: 0,
         }
     }
 
@@ -1548,6 +1590,7 @@ mod tests {
             named: None,
             no_library: Vec::new(),
             plan_pieces: None,
+            stay_c: 0,
         }
     }
 
@@ -1746,6 +1789,29 @@ mod tests {
         assert_eq!(summary_line(&r), finished);
         r.plan_pieces = Some(2);
         assert_eq!(summary_line(&r), finished);
+        // Every counted piece in Rust, and one outside the count that stays
+        // C: no Rust program either.
+        r.stay_c = 1;
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 20 runs (10 inputs, 1 way): the program as it stands (2 of 2 pieces \
+             in Rust; 1 more stays C) and the all-C program agree on every one"
+        );
+        r.counts.different = 2;
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 2 of 20 runs differ between the program as it stands (2 of 2 pieces \
+             in Rust; 1 more stays C) and the all-C program."
+        );
+        r.counts.different = 0;
+        let text = String::from_utf8(r.to_bytes().unwrap()).unwrap();
+        assert!(
+            text.contains("\"plan_pieces\": 2,\n  \"stay_c\": 1\n"),
+            "{text}"
+        );
+        r.stay_c = 0;
+        let text = String::from_utf8(r.to_bytes().unwrap()).unwrap();
+        assert!(!text.contains("stay_c"), "{text}");
         r.plan_pieces = Some(30);
         assert_eq!(
             summary_line(&r),
@@ -1777,6 +1843,14 @@ mod tests {
         r.plan_pieces = None;
         let text = String::from_utf8(r.to_bytes().unwrap()).unwrap();
         assert!(!text.contains("plan_pieces"), "{text}");
+        // Such a report counts no pieces, yet one of its own was C.
+        r.counts.different = 0;
+        assert!(
+            summary_line(&r)
+                .ends_with(": the program as it stands and the all-C program agree on every one"),
+            "{}",
+            summary_line(&r)
+        );
     }
 
     #[test]

@@ -347,7 +347,8 @@ impl App {
 
     /// The finish line once the program is written and nothing is newer
     /// ([`App::finished_program_words`]); else [`TOOL_DONE`], then `; 2 stay
-    /// in C (i on each says why)` when pieces stay in C, `; 831 real-input
+    /// in C (i on each says why)` when pieces stay in C (counted as the
+    /// finished line counts them, [`App::pieces_that_stay_c`]), `; 831 real-input
     /// runs agree with the C` when the real-inputs check is up to date and
     /// agreed, and `; written to ~/cmark-rust` when the program's folder is
     /// up to date.
@@ -355,7 +356,7 @@ impl App {
         if let Some(words) = self.finished_program_words() {
             return words;
         }
-        let done = match crate::explain::piece_counts(self).2 {
+        let done = match self.pieces_that_stay_c() {
             0 => TOOL_DONE.to_string(),
             1 => format!("{TOOL_DONE}; 1 stays in C (i on it says why)"),
             n => format!("{TOOL_DONE}; {n} stay in C (i on each says why)"),

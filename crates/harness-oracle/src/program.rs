@@ -696,6 +696,7 @@ fn real_inputs(ctx: &RealInputs<'_>) -> Result<Check, Error> {
         named: None,
         no_library: Vec::new(),
         plan_pieces: None,
+        stay_c: 0,
     };
     Ok(Check {
         name: REAL_INPUTS_CHECK.into(),
@@ -785,6 +786,7 @@ mod tests {
             named: None,
             no_library: Vec::new(),
             plan_pieces: None,
+            stay_c: 0,
         }
     }
 

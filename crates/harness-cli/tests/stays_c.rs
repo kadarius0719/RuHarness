@@ -265,6 +265,78 @@ fn a_piece_no_test_program_can_check_stays_c_and_says_so() {
     assert!(!r.stderr.contains("stays in C"), "{}", r.stderr);
 }
 
+/// Every count of the program's pieces is the status' own, also once the C of
+/// the piece no test program can check changes: the answer was about other C,
+/// so the piece counts as any other, in the status' line, in `build --to` and
+/// in what `inputs check` records, and none waits for the plan to be made
+/// again. Before that `inputs check` names the piece that stays C, and never
+/// calls the program the Rust program.
+#[test]
+fn every_count_of_the_pieces_follows_the_c_on_disk() {
+    let t = zopfli_where_lz77_cannot_be_tested("counts", &lz77_source());
+    let target = t.to_str().unwrap();
+    let programs = common::Scratch::new(t.with_extension("programs"));
+    let to = programs.to_str().unwrap();
+    // The three, one after another: `state status`' line, `build --to`'s and
+    // the last of `inputs check`, with the two counts of its report.
+    let said = || {
+        let line = |args: &[&str], start: &str| {
+            let r = harness(args);
+            assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+            (r.stdout.lines())
+                .find(|l| l.starts_with(start))
+                .unwrap_or_else(|| panic!("{}", r.stdout))
+                .to_string()
+        };
+        let status = line(
+            &["state", "status", "--target", target],
+            "status: the program as it stands:",
+        );
+        let build = line(
+            &["build", "--target", target, "--to", to],
+            "build: the program as it stands (",
+        );
+        let check = line(
+            &["inputs", "check", "--target", target, "--max-inputs", "4"],
+            "inputs check: 20 runs",
+        );
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(t.join("migration/inputs-check.json")).unwrap())
+                .unwrap();
+        let counts = (report["plan_pieces"].clone(), report["stay_c"].clone());
+        (status, build, check, counts)
+    };
+    let (status, build, check, counts) = said();
+    assert!(status.contains(": 1 of 10 pieces in Rust"), "{status}");
+    let one_left_out = "the program as it stands (1 of 10 pieces in Rust; 1 more stays C)";
+    assert!(build.contains(one_left_out), "{build}");
+    assert_eq!(
+        check,
+        format!(
+            "inputs check: 20 runs (4 inputs, 5 ways): {one_left_out} and the all-C program agree \
+             on every one"
+        )
+    );
+    assert_eq!(counts, (10.into(), 1.into()));
+
+    let c = t.join("src/zopfli/lz77.c");
+    let mut text = std::fs::read_to_string(&c).unwrap();
+    text.push('\n');
+    std::fs::write(&c, text).unwrap();
+    let (status, build, check, counts) = said();
+    assert!(status.contains(": 1 of 11 pieces in Rust"), "{status}");
+    let every_one = "the program as it stands (1 of 11 pieces in Rust)";
+    assert!(build.contains(every_one), "{build}");
+    assert_eq!(
+        check,
+        format!(
+            "inputs check: 20 runs (4 inputs, 5 ways): {every_one} and the all-C program agree on \
+             every one"
+        )
+    );
+    assert_eq!(counts, (11.into(), serde_json::Value::Null));
+}
+
 /// One turn of a recorded try, as JSON.
 fn turn(kind: &str, result: &str, key: &str) -> String {
     format!(

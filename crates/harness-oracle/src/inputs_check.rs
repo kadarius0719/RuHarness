@@ -191,18 +191,22 @@ impl Two {
             .collect()
     }
 
-    /// The pieces of the program as it stands, those in Rust in it and how
-    /// many it has as `harness state status` counts them. Without a plan
-    /// there are none ([`build_two`] then took none).
-    pub(crate) fn counted(&self, ledger: &harness_core::ledger::Ledger) -> Pieces {
-        let in_rust = self.pieces.iter().filter(|p| p.in_use == "rust").count();
-        harness_core::Plan::load(&ledger.plan_path())
-            .map(|plan| Pieces {
-                in_rust,
-                of: harness_core::status::counted_pieces(ledger, &plan),
-                stay_c: harness_core::status::more_stay_c(ledger, &plan),
-            })
-            .unwrap_or_default()
+    /// The pieces of the program as it stands, for the words that say how much
+    /// of it is Rust. Nothing that decides asks this: it asks [`Two::pieces`].
+    pub(crate) fn counted(&self, target: &TargetContext) -> Pieces {
+        counted(&self.pieces, ic::plan_pieces(target))
+    }
+}
+
+/// `pieces` counted: those in Rust as they say it, whether or not the plan can
+/// be read; how many the program has, and how many more stay C, as `harness
+/// state status` counts them (`plan`). Without a plan that can be read, the
+/// program has as many as `pieces`.
+fn counted(pieces: &[Piece], plan: Option<ic::PlanPieces>) -> Pieces {
+    Pieces {
+        in_rust: pieces.iter().filter(|p| p.in_use == "rust").count(),
+        of: plan.map_or(pieces.len(), |p| p.of),
+        stay_c: plan.map_or(0, |p| p.stay_c),
     }
 }
 
@@ -452,6 +456,7 @@ fn check_inner(
         _ => &[],
     };
     let (shapes, shapes_left_out) = ic::shapes(&wp_args, scenarios);
+    let plan = ic::plan_pieces(target);
     let mut report = Report {
         schema: ic::SCHEMA_NAME.to_string(),
         schema_version: ic::SCHEMA_VERSION,
@@ -476,7 +481,8 @@ fn check_inner(
         differences: Vec::new(),
         named: None,
         no_library: Vec::new(),
-        plan_pieces: ic::plan_pieces(target),
+        plan_pieces: plan.map(|p| p.of),
+        stay_c: plan.map_or(0, |p| p.stay_c),
     };
     match mixed {
         Ok(()) => report.programs.mixed = Some(harness_core::hash::file_hash(&m_bin)?),
@@ -1116,6 +1122,30 @@ mod tests {
             after: Left::Entries(Vec::new()),
             beside: Vec::new(),
         }
+    }
+
+    /// How many are in Rust is what the pieces say, never what a second
+    /// reading of the plan gives: no plan takes nothing from it.
+    #[test]
+    fn the_pieces_in_rust_are_counted_without_the_plan() {
+        let piece = |unit: &str, in_use: &str| Piece {
+            unit: unit.into(),
+            rust: "blake3:1".into(),
+            in_use: in_use.into(),
+        };
+        let pieces = [
+            piece("u-a", "rust"),
+            piece("u-b", "c"),
+            piece("u-c", "rust"),
+        ];
+        let said = |in_rust, of, stay_c| Pieces {
+            in_rust,
+            of,
+            stay_c,
+        };
+        assert_eq!(counted(&pieces, None), said(2, 3, 0));
+        let plan = ic::PlanPieces { of: 30, stay_c: 1 };
+        assert_eq!(counted(&pieces, Some(plan)), said(2, 30, 1));
     }
 
     #[test]

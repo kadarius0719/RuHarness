@@ -1958,7 +1958,7 @@ fn inputs(app: &App) -> Explained {
             "The whole program, as C and with your Rust pieces in it, run on many real files and \
              compared; {state}."
         ),
-        format!("The C program against your Rust program on real files: {state}."),
+        format!("Your program as C and with your Rust in it, on real files: {state}."),
     ]);
     let card = vec![
         "Real inputs: the program is built twice, all C and with every accepted piece's Rust in \

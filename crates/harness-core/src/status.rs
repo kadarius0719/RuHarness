@@ -583,6 +583,40 @@ fn no_test_possible_lookup(ledger: &Ledger, lookup: &crate::deps::Lookup<'_>, un
     )
 }
 
+/// The hash of the files `unit`'s compile reads (a file list's resolver
+/// closure, the 2026-10-08 triage, decision 11) as they are on disk: what
+/// `verify` hashed, and what the plan recorded as the unit's `source_hash`.
+fn source_on_disk(
+    ctx: &TargetContext,
+    facts: &crate::Facts,
+    lookup: &crate::deps::Lookup<'_>,
+    unit: &Unit,
+) -> String {
+    let closure = lookup.unit_closure(ctx, facts, &unit.files);
+    lookup
+        .file_set_hash_on_disk(&ctx.root, &closure)
+        .unwrap_or_else(|_| "blake3:unreadable".into())
+}
+
+/// The piece stays C for lack of a test program, as `state status` means it
+/// ([`UnitReport::no_test_possible`]): the model answered so
+/// ([`no_test_possible_in`]), and of today's C. With the C on disk changed
+/// since planning, the piece is out of date first, and counts as any other.
+/// Whoever counts the pieces asks this too ([`counted_pieces`]), so no count
+/// can differ from the status' own. The C on disk is read only for a unit so
+/// answered. Without `facts` which files to read is not known: the answer
+/// then stands as if the C had not changed.
+fn stays_c_for_no_test(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    facts: Option<&crate::Facts>,
+    lookup: &crate::deps::Lookup<'_>,
+    unit: &Unit,
+) -> bool {
+    no_test_possible_lookup(ledger, lookup, unit)
+        && facts.is_none_or(|facts| source_on_disk(ctx, facts, lookup, unit) == unit.source_hash)
+}
+
 /// [`no_test_possible_in`] for a caller that holds no plan: the plan file
 /// is read only when it matters — the newest try was blocked and the unit
 /// depends on or needs another piece (else its test links nothing else).
@@ -1244,12 +1278,7 @@ fn compute(
     unit: &Unit,
     features: Option<&crate::features::FeaturesNow>,
 ) -> Result<UnitReport, Error> {
-    // The files the unit's compile reads (a file list's resolver closure,
-    // the 2026-10-08 triage, decision 11): what `verify` hashed.
-    let closure = lookup.unit_closure(ctx, facts, &unit.files);
-    let source_now = lookup
-        .file_set_hash_on_disk(&ctx.root, &closure)
-        .unwrap_or_else(|_| "blake3:unreadable".into());
+    let source_now = source_on_disk(ctx, facts, lookup, unit);
     let source_fresh = source_now == unit.source_hash;
 
     let mut coverage = None;
@@ -1530,9 +1559,7 @@ fn compute(
         no_piece,
         stands_still: still.map(|s| s.words()),
         way_on,
-        // Of today's C only: with the C changed since planning, the piece
-        // is out of date first.
-        no_test_possible: source_fresh && no_test_possible_lookup(ledger, lookup, unit),
+        no_test_possible: stays_c_for_no_test(ctx, ledger, Some(facts), lookup, unit),
         test_program_before_streams: test_program_before_streams(ledger, facts, unit),
         test_program_before_signals: test_program_before_signals(ledger, facts, unit),
         test_program_leaning,
@@ -1598,14 +1625,21 @@ pub fn counts_as_piece(unit: &Unit, no_test: bool) -> bool {
 }
 
 /// How many pieces [`program_line`] counts under `plan` (its "of M"), worked
-/// out from the ledger alone: what `harness inputs check` records beside
+/// out without the units' reports: what `harness inputs check` records beside
 /// its runs, so its line and the status line name the same number (zstd,
-/// 2026-12-19: one said 30 and the other 31, a blocked piece apart).
-pub fn counted_pieces(ledger: &Ledger, plan: &Plan) -> usize {
+/// 2026-12-19: one said 30 and the other 31, a blocked piece apart). `facts`:
+/// the target's, `None` when they cannot be read (a piece no test program can
+/// check is then left out even if its C changed since).
+pub fn counted_pieces(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    plan: &Plan,
+    facts: Option<&crate::Facts>,
+) -> usize {
     let lookup = crate::deps::Lookup::new(plan);
     plan.units
         .iter()
-        .filter(|u| counts_as_piece(u, no_test_possible_lookup(ledger, &lookup, u)))
+        .filter(|u| counts_as_piece(u, stays_c_for_no_test(ctx, ledger, facts, &lookup, u)))
         .count()
 }
 
@@ -1615,8 +1649,14 @@ pub fn counted_pieces(ledger: &Ledger, plan: &Plan) -> usize {
 /// ([`crate::program::no_pieces`]). 0 is what [`program_line`] asks before it
 /// says the program builds with cargo alone; whoever says "all" of the counted
 /// pieces asks the same.
-pub fn more_stay_c(ledger: &Ledger, plan: &Plan) -> usize {
-    let accounted = counted_pieces(ledger, plan) + crate::program::no_pieces(ledger, plan).len();
+pub fn more_stay_c(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    plan: &Plan,
+    facts: Option<&crate::Facts>,
+) -> usize {
+    let accounted =
+        counted_pieces(ctx, ledger, plan, facts) + crate::program::no_pieces(ledger, plan).len();
     plan.units.len().saturating_sub(accounted)
 }
 
@@ -2338,14 +2378,20 @@ mod tests {
         .store(&ledger.facts_path())
         .expect("facts");
         assert!(program_line(&ledger, &aside("gone.c"), &[]).ends_with(BUILDS_WITH_CARGO_WORDS));
-        assert_eq!(counted_pieces(&ledger, &aside("gone.c")), 2);
-        assert_eq!(more_stay_c(&ledger, &aside("gone.c")), 0);
+        let ctx = target(
+            &root,
+            "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \".\"",
+        );
+        let facts = crate::Facts::load(&ledger.facts_path()).expect("facts");
+        let facts = Some(&facts);
+        assert_eq!(counted_pieces(&ctx, &ledger, &aside("gone.c"), facts), 2);
+        assert_eq!(more_stay_c(&ctx, &ledger, &aside("gone.c"), facts), 0);
         assert_eq!(
             program_line(&ledger, &aside("here.c"), &[]),
             "the program as it stands: 2 of 2 pieces in Rust"
         );
-        assert_eq!(counted_pieces(&ledger, &aside("here.c")), 2);
-        assert_eq!(more_stay_c(&ledger, &aside("here.c")), 1);
+        assert_eq!(counted_pieces(&ctx, &ledger, &aside("here.c"), facts), 2);
+        assert_eq!(more_stay_c(&ctx, &ledger, &aside("here.c"), facts), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2376,7 +2422,11 @@ mod tests {
         );
         // What the real-inputs check records beside its runs is the same
         // number: the blocked piece is not one of the program's pieces.
-        assert_eq!(counted_pieces(&ledger, &plan), 3);
+        let ctx = target(
+            &root,
+            "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \".\"",
+        );
+        assert_eq!(counted_pieces(&ctx, &ledger, &plan, None), 3);
         assert_eq!(plan.units.len(), 4);
         let _ = std::fs::remove_dir_all(&root);
     }

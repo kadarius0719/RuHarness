@@ -130,8 +130,7 @@ impl OwnTests {
                 scrubber.apply(words)
             ));
         }
-        let ledger = harness_core::ledger::Ledger::of_under(target, root.clone());
-        let pieces = two.counted(&ledger);
+        let pieces = two.counted(target);
         let helper = run::helper(&host)?;
         Ok(OwnTestsOpened::Ready(Box::new(OwnTests {
             two,
@@ -171,7 +170,9 @@ impl OwnTests {
         let limit = limit.unwrap_or(Duration::from_secs(u64::from(suite.minutes) * 60));
         let ran_at = harness_core::ledger::now_utc();
         let program = suite.program.clone().unwrap_or(self.two.name.clone());
-        let any_rust = self.pieces.in_rust > 0;
+        // What decides is asked of the program itself, not of the count made
+        // for the words ([`OwnTests::pieces`]).
+        let any_rust = self.two.pieces.iter().any(|p| p.in_use == "rust");
         // One folder for all three, emptied between them: each run has the
         // same paths as the others, so their logs can be laid side by side.
         let scratch = Scratch::new()?;

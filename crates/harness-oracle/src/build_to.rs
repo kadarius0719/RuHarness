@@ -179,8 +179,7 @@ fn build_inner(
     std::fs::write(&marker_path, marker.to_bytes()?).map_err(|e| Error::io(&marker_path, e))?;
 
     let dir = dest.dir.canonicalize().unwrap_or(dest.dir);
-    let ledger = harness_core::ledger::Ledger::of_under(target, root.clone());
-    let pieces = two.counted(&ledger);
+    let pieces = two.counted(target);
     Ok(BuildToOutcome::Written(Box::new(BuiltPrograms {
         c: dir.join(bt::C_DIR).join(&two.name),
         as_it_stands: dir.join(bt::AS_IT_STANDS_DIR).join(&two.name),

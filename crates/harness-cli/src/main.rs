@@ -577,7 +577,7 @@ enum Cmd {
         #[arg(long)]
         allow_unsandboxed: bool,
     },
-    /// Run the C program and the Rust program on many real inputs and compare
+    /// Run the C program and the program as it stands on many real inputs and compare
     ///
     /// Many real inputs: the C program and the program with its Rust pieces
     /// run on the project's own files in every way it is run, and compared

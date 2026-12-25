@@ -88,6 +88,7 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
         named: None,
         no_library: Vec::new(),
         plan_pieces: None,
+        stay_c: 0,
     };
     f(&mut r);
     let path = ic::report_path(&harness_core::ledger::Ledger::new(&app.config.target));
@@ -668,6 +669,64 @@ fn the_tool_rows_next_step_in_three_states() {
     let all = joined(&card_of_project(&mut app)).replace(" │", "");
     assert!(
         all.contains("831 real-input runs agree with the C"),
+        "{all}"
+    );
+}
+
+/// The card calls the program the Rust program only when no piece of it
+/// stayed C: else it says how much of it was Rust, in the words of the check's
+/// own line, whatever the card has to say of the runs.
+#[test]
+fn a_program_with_a_piece_in_c_is_not_called_the_rust_program() {
+    let with_one_in_c = |r: &mut Report| {
+        r.plan_pieces = Some(r.pieces.len());
+        r.stay_c = 1;
+    };
+    let named = "piece in Rust; 1 more stays C) and the all-C program";
+    let said =
+        |app: &App, change: &dyn Fn(&mut Report)| joined(&card(&mut with_report(app, change)));
+    // Run every way, run one way, and with more ways to run since.
+    let every_way = zopfli("in-card-stays-c");
+    let one_way = zopfli_one_way("in-card-stays-c-one");
+    let more = |r: &mut Report| r.shapes.truncate(1);
+    for (app, change, words) in [
+        (&every_way, None, "agree on every one."),
+        (&one_way, None, "agree on every file."),
+        (&every_way, Some(&more), "agreed on every run."),
+    ] {
+        let finished = said(app, &|r| {
+            change.inspect(|change| change(r));
+        });
+        assert!(
+            finished.contains(&format!("The Rust program and the C program {words}")),
+            "{finished}"
+        );
+        for skipped in [0, 3] {
+            let all = said(app, &|r| {
+                change.inspect(|change| change(r));
+                with_one_in_c(r);
+                if skipped > 0 {
+                    r.counts.identical -= skipped;
+                    r.counts.skipped.insert("c-timed-out".into(), skipped);
+                }
+            });
+            assert!(!all.contains("Rust program"), "{all}");
+            assert!(all.contains("The program as it stands (1 of 1 "), "{all}");
+            let words = match skipped {
+                0 => words.to_string(),
+                _ => words.replace('.', " that could be compared."),
+            };
+            assert!(all.contains(&format!("{named} {words}")), "{all}");
+        }
+    }
+    // Out of date: what it said then.
+    let all = said(&every_way, &|r| {
+        with_one_in_c(r);
+        r.pieces[0].rust = "blake3:older".into();
+    });
+    assert!(all.contains("which said: "), "{all}");
+    assert!(
+        all.contains(&format!("{named} agree on every one")),
         "{all}"
     );
 }

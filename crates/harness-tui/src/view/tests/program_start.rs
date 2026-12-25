@@ -599,6 +599,7 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
         stay_c,
     };
     assert_eq!(app.snapshot.counted(), counted(0));
+    assert!(!app.tool_done().contains("in C"), "{}", app.tool_done());
     assert!(app.builds_with_cargo_alone());
     assert_eq!(app.program_missing(), None);
     let model = app.start_model(std::time::Instant::now());
@@ -625,11 +626,17 @@ fn a_unit_whose_file_left_the_project_is_no_piece() {
     );
     assert_eq!(app.snapshot.piece_count(), pieces + 1);
     assert_eq!(app.snapshot.counted(), counted(1));
-    // Nor is every piece said to be in Rust.
+    // Nor is every piece said to be in Rust, by the finished line or by a
+    // row with nothing to do: both count the one set aside.
     app.snapshot.inputs.whole_program_on = false;
     assert_eq!(
         app.next_step().expect("a Next step").text,
         "Done as far as this version goes — 1 piece stays C"
+    );
+    assert_eq!(
+        app.tool_done(),
+        "Nothing to do — every piece that can move is in Rust and checked; 1 stays in C (i on \
+         it says why)"
     );
     // And no command can move it: its card says what a person can do.
     let u = &mut app.snapshot.units[gone];

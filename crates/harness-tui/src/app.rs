@@ -446,7 +446,7 @@ impl Act {
                 "Asks a model for a try that changes what the judge cannot see, memory aside."
             }
             Act::CheckInputs => {
-                "Compares the C and your Rust program on many real files; changes no piece."
+                "Compares the program in C and as it stands on real files; changes no piece."
             }
             Act::WriteProgram => {
                 "Writes the finished program to a folder of its own, once it matches the C."
@@ -6531,10 +6531,7 @@ impl App {
         }
         // One line, `verb — key` (2026-10-20): why one stays C is the
         // Units row's hint and card, not this line.
-        // One set aside stays C too, while it is a piece of the program.
-        let stay = (self.snapshot.units.iter().zip(&self.files.units))
-            .filter(|(u, i)| u.is_piece() && !in_rust(&i.state))
-            .count();
+        let stay = self.pieces_that_stay_c();
         // Every other piece in Rust, the program's start waiting only for
         // its judge: the way to set it up is on its card.
         if let Some((u, _)) = self
@@ -6603,6 +6600,19 @@ impl App {
             ),
             None,
         )
+    }
+
+    /// How many pieces of the program stay C: those that cannot move, and one
+    /// set aside too, while it is a piece of the program. Once every piece
+    /// that can move is in Rust, these are all that are not: what every line
+    /// of a tool with nothing left counts ([`App::finished_words`],
+    /// [`App::tool_done`]).
+    pub(crate) fn pieces_that_stay_c(&self) -> usize {
+        (self.snapshot.units.iter().zip(&self.files.units))
+            .filter(|(u, info)| {
+                u.is_piece() && (info.state.stays_c() || info.state == UnitState::Blocked)
+            })
+            .count()
     }
 
     /// The finished tool's words with `stay` pieces staying C: the
