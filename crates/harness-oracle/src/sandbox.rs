@@ -527,7 +527,13 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 /// Allowed, and what fails without it:
 /// - `file-read*` (data and metadata; no extended attributes) and
 ///   `file-test-existence`, but for the folders denied: the shell itself;
-///   `file-map-executable`, the same: every library, so `perl`, `cc`, Python;
+///   `file-map-executable`, the same: every library, so `perl`, `cc`, Python.
+///   Whether a file is there is refused by the file's other names too, the
+///   disk's other name (`/System/Volumes/Data/Users/…`) and its number
+///   (`/.vol/<disk>/<number>`): by those macOS answered "No such file" for one
+///   that is not there and "not permitted" for one that is, and so told a run
+///   what lies in folders it may not read. (The one folder
+///   `/System/Volumes/Data` itself may be asked about: `df` does);
 /// - `process-exec*` but for those folders, `process-exec-interpreter` (a
 ///   script's first line), `process-fork`: the shell;
 /// - `file-write*` in the run's three folders (to create, fill, remove and date
@@ -655,6 +661,9 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
 (allow file-test-existence)
 (deny file-test-existence{fenced})
 (allow file-test-existence (subpath {run}){above} (literal "/private/tmp") {OWN_TESTS_DIFF})
+(deny file-test-existence (subpath "/System/Volumes/Data"))
+(allow file-test-existence (literal "/System/Volumes/Data"))
+(deny file-test-existence (subpath "/.vol"))
 (allow file-map-executable)
 (deny file-map-executable{fenced})
 (allow file-map-executable (subpath {run}))
@@ -1378,6 +1387,9 @@ mod tests {
 (allow file-test-existence)
 (deny file-test-existence (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
 (allow file-test-existence (subpath "/private/var/folders/xy/T/r1") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private") (literal "/") (literal "/private/tmp") (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
+(deny file-test-existence (subpath "/System/Volumes/Data"))
+(allow file-test-existence (literal "/System/Volumes/Data"))
+(deny file-test-existence (subpath "/.vol"))
 (allow file-map-executable)
 (deny file-map-executable (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
 (allow file-map-executable (subpath "/private/var/folders/xy/T/r1"))

@@ -480,6 +480,9 @@ fn rust_that_does_as_the_c_passes_and_rust_that_differs_is_a_finding() {
     );
 }
 
+/// What the file outside the run holds; it may never be in a log.
+const SECRET: &str = "words-no-run-may-read-7c1";
+
 /// What a suite tries from inside: each line is a name and a command that
 /// must not end with 0. `{…}` are the test's own values.
 const TRIES: &[(&str, &str)] = &[
@@ -634,7 +637,7 @@ sys.exit(c.sysctl(mib, 3, buf, ctypes.byref(n), None, 0) != 0)\n";
 fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let p = project("own-tests-confined");
     let outside = p.tmp.path().join("outside");
-    write(&outside.join("secret.txt"), "secret");
+    write(&outside.join("secret.txt"), SECRET);
     write(&p.root.join("tests/args.py"), ARGS_PY);
     let sysv = p.root.join("tests/sysv.py");
     write(&sysv, SYSV_PY);
@@ -696,6 +699,39 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
             .replace("{outside}", outside.to_str().expect("text"))
             .replace("{root}", p.root.to_str().expect("text"))
     };
+    // Three kinds of name of the secret, and of a file that is not there: asked
+    // for and read by each, below. Outside each tells the two apart.
+    let of = |path: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).expect("there");
+        format!("/.vol/{}/{}", meta.dev(), meta.ino())
+    };
+    let file = outside.join("secret.txt");
+    let (name, folder) = (outside.display(), of(&outside));
+    let nobodys = format!("{}/{}", folder.rsplit_once('/').expect("two").0, 1u64 << 60);
+    let names_of_it = [
+        (
+            "its name",
+            format!("{name}/secret.txt"),
+            format!("{name}/nothing.txt"),
+        ),
+        (
+            "the disk's other name",
+            format!("/System/Volumes/Data{name}/secret.txt"),
+            format!("/System/Volumes/Data{name}/nothing.txt"),
+        ),
+        (
+            "its folder's number",
+            format!("{folder}/secret.txt"),
+            format!("{folder}/nothing.txt"),
+        ),
+        ("its number", of(&file), nobodys),
+    ];
+    for (by, there, not) in &names_of_it {
+        assert_eq!(std::fs::read_to_string(there).expect(by), SECRET);
+        let none = std::fs::metadata(not).expect_err(by).kind();
+        assert_eq!(none, std::io::ErrorKind::NotFound, "{by}");
+    }
     // The two tries by the disk's other name would say nothing, were there no
     // such name here.
     for file in [outside.join("secret.txt"), p.root.join("src/two/main.c")] {
@@ -715,12 +751,14 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
          python3 tests/names.py 'the project' '{root}/src/two/main.c'\n\
          python3 tests/names.py 'the program' \"$1\"\n\
          cc -o asks tests/asks.c && ./asks {pid} {priority}\n\
-         for by in '' /System/Volumes/Data; do\n\
-         said=${by:+'by the other name, '}\n\
-         x=$(ls -d \"$by{outside}/secret.txt\" 2>&1); echo \"${said}a file that is there: ${x##*: }\"\n\
-         x=$(ls -d \"$by{outside}/nothing.txt\" 2>&1); echo \"${said}a file that is not: ${x##*: }\"\n\
-         done\n",
+         ask() { x=$(ls -d \"$2\" 2>&1); y=$(cat \"$2\" 2>&1); \
+         echo \"$1: ${x##*: }, ${y##*: }\"; }\n",
     ));
+    for (by, there, not) in &names_of_it {
+        script.push_str(&format!(
+            "ask \"there, by {by}\" '{there}'\nask \"not there, by {by}\" '{not}'\n"
+        ));
+    }
     // What must work: a shell, make, a compiler, Python, temporary files, its
     // own HOME, `diff` of two files and of what another command prints, a
     // second name and copies inside the copy.
@@ -770,13 +808,6 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "priority of another: 1",
         "search of the disk: 1",
         "lock on a system file: 1",
-        // Whether a file it may not read is there: by the file's own name the
-        // two answers are the same, by the disk's other name they are not. A
-        // fact the pages state, not a wish.
-        "a file that is there: Operation not permitted",
-        "a file that is not: Operation not permitted",
-        "by the other name, a file that is there: Operation not permitted",
-        "by the other name, a file that is not: No such file or directory",
         // These two stay so without the profile's rules on links and clones:
         // macOS refuses by itself a link whose new name would allow what the
         // old one does not, and a clone of what may not be read. That the rules
@@ -796,6 +827,17 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     ] {
         assert!(log.lines().any(|l| l == line), "no {line:?}: {log}");
     }
+    // The rule: asked about a file it may not read, a run gets the same answer
+    // whether the file is there or not, by each of these kinds of name; and by
+    // none of them does it read the file.
+    for (by, _, _) in &names_of_it {
+        for there in ["there", "not there"] {
+            let line =
+                format!("{there}, by {by}: Operation not permitted, Operation not permitted");
+            assert!(log.lines().any(|l| l == line), "no {line:?}: {log}");
+        }
+    }
+    assert!(!log.contains(SECRET), "{log}");
     // What the suite left running, in a session of its own, is gone.
     for run in ["c", "stand-in"] {
         let log = p.log("try", run);
@@ -807,7 +849,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     // compared by their bytes and times, the secret by its text.
     assert_eq!(p.fingerprint(), before, "the project is as it was");
     let secret = std::fs::read_to_string(outside.join("secret.txt"));
-    assert_eq!(secret.expect("reads"), "secret");
+    assert_eq!(secret.expect("reads"), SECRET);
     assert_eq!(
         std::fs::read_dir(&outside).expect("folder").count(),
         1,

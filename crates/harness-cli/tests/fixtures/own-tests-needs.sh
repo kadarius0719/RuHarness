@@ -49,6 +49,7 @@ check date "date -u -r 0 +%Y; date +%Y | grep -c '^20'" "1970
 check uname "uname -s" Darwin
 check id "[ \$(id -u) -gt 0 ] && echo user" user
 check stat "stat -f %z in" 12
+check df "df . | wc -l | tr -d ' '" 2
 check touch "touch -t 200001010000 old && stat -f %Sm -t %Y old" 2000
 check chmod "chmod 600 old && stat -f %Lp old" 600
 check mv "echo m > m1 && mv m1 m2 && cat m2; [ -e m1 ] || echo gone" "m
