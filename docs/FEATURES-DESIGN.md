@@ -166,7 +166,7 @@ args = ["-h"]
   cockpit (display-filtered). Help advises short names (about 14 characters show in full in
   the tree at 80 columns).
 - `feature` (a scenario's): the id of a `[[feature]]` in the file.
-- `args`: 0–8 entries (absent = none), each one of:
+- `args`: 0–12 entries (8 until 2026-12-24; absent = none), each one of:
   - `{input}` — the input's file name (§4.1); exactly once when `input` is set, never
     otherwise;
   - a flag: `^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$` (`-c`, `--i5`, `--level=3`);
@@ -175,7 +175,8 @@ args = ["-h"]
   - 1–64 bytes, never containing `/` or `..`.
   An argument cannot be an absolute path or reach a parent directory. A word or an `=` value
   can still name a file **relative to the run's directory** — the run's own fresh temp dir
-  (§4.1), holding only the input: a name there either is the input or does not exist, and a
+  (§4.1), holding only the input and, since 2026-12-24, the scenario's `files`: a name there
+  either is one of those or does not exist, and a
   file the program writes there is discarded. (That makes "a file that does not exist" an
   easy scenario to write.) The safety of the grammar rests on that directory and on the
   sandbox, not on the syntax.
@@ -1144,8 +1145,16 @@ from the mixed side), and the DECISIONS handoff.
   `stdin = "file"` or `"pipe"` gives the scenario's input on the program's standard input, the
   same for the C, the Rust and the copy that notes what runs; without the key the standard
   input is empty as before, and the key is in the `features` digest only when written
-  (`docs/SCHEMAS.md`, `DECISIONS.md`). Still open:
-  more than one input; several commands in one scenario (write, then
+  (`docs/SCHEMAS.md`, `DECISIONS.md`).
+  *Built 2026-12-24 (zstd's dictionary options need a second file in the folder):*
+  `files = ["tests/small.dict"]` puts up to 8 more files beside the input, each written as an
+  `input` is, the same for the C, the Rust and the copy that notes what runs; a file that stood
+  there before a run counts as left by it only if the run changed it; without the key the
+  folder holds the input alone as before, and the key is in the `features` digest (each file
+  by its name in the folder and its bytes) only when written. The report of the check on many
+  real inputs holds each such file's digest and is no longer current once one changes
+  (`docs/SCHEMAS.md`, `docs/topics/features.md`). Still open:
+  several commands in one scenario (write, then
   read back); the disk-block layout of sparse files (only sizes and bytes are compared); no
   cap on what a run may write while it runs (only the look afterwards is bounded).
 - **Folding `[oracle.whole_program]` into features** (its flags + the three samples are
@@ -1161,7 +1170,7 @@ from the mixed side), and the DECISIONS handoff.
 - **Per-scenario coverage digests**, so adding a scenario leaves the others' verdicts current;
   with it, a "Re-check every unit with Rust" act: revisit when re-checking after an edit is the
   obstacle people hit.
-- **The limits** (16 features, 48 scenarios — 16 until lz4 needed more, 2026-11-29; 32 until zstd did, 2026-12-24 — 8 args):
+- **The limits** (16 features, 48 scenarios — 16 until lz4 needed more, 2026-11-29; 32 until zstd did, 2026-12-24 — 12 args, 8 until 2026-12-24):
   revisit when a real target hits one.
 - **Line-level maps**: revisit when two features' function maps are equal but they behave
   differently.
