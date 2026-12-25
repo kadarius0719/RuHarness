@@ -26,10 +26,10 @@ Do it early. With no piece in Rust yet it runs the C and the program that only f
 
 ## What it says
 
-For each suite, in turn:
+First it shows each line it is about to run, as your file has it. Then, for each suite, in turn:
 
 1. **With the program all in C.** Your command must end with 0 here, or it cannot judge the Rust: the last 15 lines of its output say why.
-2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must *not* end with 0 here. If it does, it passes whatever program it is given, and a pass would say nothing of your Rust. The stand-in shows that your tests use the program they are given somewhere; the tool cannot see how much of them does. Tests that build a program of their own for most of their cases still pass this step if one case uses the given one.
+2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must end here too, and *not* with 0. If it ends with 0, it passes with a program that only fails, so a pass would not show that your tests use the program they are given. If it has not ended when the time is up, nobody can say whether it waits for the program or ignores it and is slow. The stand-in shows that your tests use the program they are given somewhere; the tool cannot see how much of them does. Tests that build a program of their own for most of their cases still pass this step if one case uses the given one.
 3. **With the program as it stands**, the pieces you accepted in Rust and the rest in C.
 
 | It says | It means |
@@ -39,12 +39,13 @@ For each suite, in turn:
 | `READY, NOTHING MORE TO COMPARE YET` | It passes with the C and not with the stand-in, and no piece is in Rust. |
 | `CANNOT JUDGE THE RUST` | It does not pass with the C here. |
 | `SAYS NOTHING OF THE RUST` | It passes with the stand-in. |
-| `COULD NOT BE PREPARED` | A line of `first` failed, so your command was not run. |
-| `OUT OF TIME` | The run with the C had not ended after `minutes`. |
+| `CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM` | It passes with the C, and had not ended with the stand-in after `minutes`. Give the test that waits a limit of its own, or leave it out of this command. |
+| `COULD NOT BE PREPARED` | With the C or the stand-in, a line of `first` failed, or had not ended after `minutes`, so your command was not run. |
+| `OUT OF TIME` | With the C, your command had not ended after `minutes`. |
 
-"Passes" means one thing: your command ended with 0. The tool does not read what your tests print and does not count test cases. What your tests never look at, a pass does not show.
+"Passes" means one thing: in this one call your command ended with 0 with the C, ended by itself and not with 0 with the stand-in, and ended with 0 with the program as it stands. The tool does not read what your tests print and does not count test cases. What your tests never look at, a pass does not show.
 
-The command ends with 0 when every suite passes, with 10 when there is a finding, and with 1 when a suite could not say. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file.
+The command ends with 0 when every suite passes, with 10 when there is a finding, and with 1 when a suite could not say. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `migration/build/` or your program's own `build/`, and each Rust piece's `target/` and `Cargo.lock`).
 
 ## More in a suite
 
@@ -58,24 +59,26 @@ env = { WORDCOUNT = "{program}" }
 minutes = 60
 ```
 
-- `first`: lines run before the command, to build a helper it needs (at most 8). One that fails ends the run.
+- `first`: lines run before the command, to build a helper it needs (at most 8). One that fails ends the run. Each must end with the stand-in too: a line that waits for the program to work needs a limit of its own.
 - `program`: the file name the program gets, when your tests care. Without it, the name the tool runs it under.
-- `env`: what your tests read from the environment. `{program}` may stand here too.
+- `env`: what your tests read from the environment. `{program}` may stand here too. (Inside `"$( … )"` in a line, use such a name, `"$( "$WORDCOUNT" -v )"`, and not `{program}`: a path with a space in it would break apart there.)
 - `minutes`: how long one run may take, its `first` lines included: 1 to 240, and 30 when you do not say.
 
 At most 8 suites. `--suite all` runs one of them and keeps the other results.
 
 ## What a run can and cannot do
 
-Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; nothing can be written but the copy, `$HOME` and `$TMPDIR`, which are empty folders of its own (macOS's `diff` may also make its one temporary file in `/tmp`, as it does when it is given what another command prints). When a run ends, every process it started is stopped. There is no switch to run it otherwise.
+Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; a run can write only in the copy, in `$HOME` and `$TMPDIR`, which are empty folders of its own, and in files named `/tmp/diff.XXXXXXXX` (macOS's `diff` needs one); no program of it can take control of another one or look into it. When a run ends, every process it started is stopped. There is no switch to run it otherwise.
 
 Some tests need more than that, and then they do not pass with the C here either:
 
 - a test that writes to `/tmp` by name: use `$TMPDIR`;
 - a tool installed in your home folder; one elsewhere, such as Homebrew's, is found once `env` sets `PATH` (`env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin" }`);
-- a server on a local port, a download, `sudo`, `ps`.
+- a server on a local port, a download, `sudo`, `ps`;
+- a memory checker or a debugger that looks into another process (`leaks`, `lldb`, `sample`): refused, because macOS would ask for your password. For the same reason `ASAN_OPTIONS` and `UBSAN_OPTIONS` are set to `symbolize=0`: a sanitizer still reports, with addresses in place of names. If you set them in `env`, keep `symbolize=0` in them;
+- a program that uses old-style (System V) shared memory.
 
-What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
+What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. It can also read, change and remove the named shared memory and semaphores of other programs you are running, and leave some of its own behind (Python's `multiprocessing` needs them, so they stay open). For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
 
 It works on macOS only.
 

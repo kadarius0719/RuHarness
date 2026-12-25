@@ -6719,17 +6719,20 @@ the program all in C, then with a stand-in that does nothing but fail, then with
 stands (the pieces accepted in Rust, the rest C), each time in a fresh copy of the project and
 inside the confinement: no network; nothing of the person's home can be read but that copy and the
 program under test; nothing can be written but that copy and a temporary folder of its own (one
-exception: the one temporary file macOS's own `diff` makes in `/tmp` when it is given another
-command's output); no terminal, so nothing can ask the person for anything; every process the
-command started is gone when the run ends. It says "passes" of the program as it stands only when,
-in the same call, the same command ended with 0 with the C and did not end with 0 with the
-stand-in. It asks no model, and it changes nothing of the project but its own folder (and its
-scratch folder `<ledger>/build/.own-tests/`, with the pieces' own `target/` and `Cargo.lock`, as
-every build of them): no source file, no verdict, no record of a piece, no report of another
-command.
+exception: files named `/tmp/diff.XXXXXXXX`, for macOS's `diff` needs one when it is given another
+command's output); no terminal and no control of another process, so nothing can ask the person for
+anything; every process the command started is gone when the run ends. It says "passes" of the
+program as it stands only when, in the same call, the test command ended with 0 with the C, ended
+by itself and not with 0 with the stand-in, and ended with 0 with the program as it stands. It
+asks no model, and it changes nothing of the project outside the tool's own folder (`migration/`).
+There it writes the results, the logs and build files (`<ledger>/build/.own-tests/`, and the
+pieces' own `target/` and `Cargo.lock`, as every build of them): no verdict, no record of a piece,
+no report of another command.
 
 `init` writes a starter (`harness_core::own_tests::STARTER`), all of it comments, and refuses
-when the file exists. `run` holds the ledger's writer lock to its end. Nothing else reads the
+when the file exists. `run` holds the ledger's writer lock to its end. Before a suite's first run
+it prints the suite's `first` lines and its `run` line as written, so that a file which came with
+somebody else's project is seen before it runs. Nothing else reads the
 report yet: not `state status`, not `export`, not the cockpit.
 
 ## `<ledger>/own-tests/suites.toml` (written by the person)
@@ -6759,9 +6762,11 @@ minutes = 30
 At most 8 suites and 64 KiB; a link in place of the file is refused; an unknown key is refused.
 `{program}` in `run`, `first` and the values of `env` is the program's path. In a line it is
 quoted for the shell as it stands there (bare, in double quotes, in single quotes), so a path with
-a space stays one word; in `env` it is the path as it is. A suite in which it stands nowhere is
-refused. Every refusal names the line, the column, the suite and what to write instead; nothing is
-built before the whole file reads.
+a space stays one word. One place is not covered: a command written inside double quotes
+(`"$( {program} -v )"`, or between backticks), where the shell begins its quoting anew; there an
+`env` name is right (`"$( "$TOOL" -v )"`). In `env` it is the path as it is. A suite in which it
+stands nowhere is refused. Every refusal names the line, the column, the suite and what to write
+instead; nothing is built before the whole file reads.
 
 ## The runs
 
@@ -6776,24 +6781,39 @@ links as links, never followed; a socket, a named pipe or a device is left out a
 the three have the same paths, and removed at the end, by Ctrl-C too. Two copies that differ (the
 project was changed meanwhile) end the command: nothing can be compared. The lines run in
 `project/`, one after another in shells of their own, standard output and standard error in one
-pipe. A `first` line that does not end with 0 ends the run. Then the next run is made only when
-it is worth it: the stand-in when the C passed, the program as it stands when the stand-in did not
-and at least one piece's Rust is in it.
+pipe. A `first` line that does not end with 0 ends the run. The limit is one for the whole run,
+and the time is charged to the line it ran out in: when that is a `first` line, the test command
+was not started, and the record says so. Then the next run is made only when it is worth it: the
+stand-in when the command ended with 0 with the C; the program as it stands when the command ended
+by itself and not with 0 with the stand-in, and at least one piece's Rust is in it. A command that
+had not ended with the stand-in cannot be told from one that ignores the program and is slow, so
+it is no step to a pass.
 
-**The environment** is `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` (`home/`) and `TMPDIR`
-(`tmp/`), the suite's `env` on top (what the shell itself sets beside: `PWD`, `SHLVL`, `_`).
+**The environment** is `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` (`home/`), `TMPDIR` (`tmp/`),
+and `ASAN_OPTIONS=symbolize=0` and `UBSAN_OPTIONS=symbolize=0` (a sanitizer's symbolizer, `atos`,
+asks for control of the program that failed, and macOS may then ask for a password), the suite's
+`env` on top (what the shell itself sets beside: `PWD`, `SHLVL`, `_`).
 Standard input is empty. The same for all three.
 
 **The confinement** (`harness_oracle`'s `render_own_tests_profile`, a macOS `sandbox-exec`
 profile): reads of `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`,
 `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself are
-denied but for the run's folder (and the names of the folders above it); writes everywhere but
-`project/`, `home/`, `tmp/`, a few device nodes and the one exception below; the network whole,
-this computer's own addresses and Unix sockets included; terminals and pseudo-terminals;
-set-user-id programs (`sudo`, `ps`); signals to, and information about, any process outside the
-run; other processes' arguments and environment; every system service (applications, the
-clipboard, the keychain, jobs, Apple events); device drivers; file flags. The rest of the system
-is readable and startable, so `sh`, `make`, `cc` and `python3` work. **The one exception**:
+denied but for the run's folder (and the names of the folders above it), and so is starting a
+program from there; writes everywhere but `project/`, `home/`, `tmp/`, a few device nodes and the
+one exception below; the network whole, this computer's own addresses and Unix sockets included;
+terminals and pseudo-terminals; set-user-id programs (`sudo`, `ps`); signals to, and information
+about, any process outside the run; other processes' arguments and environment; control of ANY
+other process, one of the same run included, in every kind (its task port to control, read,
+inspect or name it, its special and exception ports), and the system's own process inspectors by
+their exact paths (`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`,
+`/usr/sbin/dtrace`): a debugger or `leaks --atExit` takes control of a process it started itself,
+and macOS, which decides that outside the sandbox, may ask for the person's password; every system
+service (applications, the clipboard, the keychain, jobs, Apple events); using or removing System V
+shared memory, semaphores and queues; device drivers; mounting; file flags and access rules
+(ACLs). The rest of the system is readable and startable, so `sh`, `make`, `cc` and `python3`
+work. A macOS that does not know one of the profile's rules by name starts nothing in it: the
+command then says that this macOS may not know one of them, and runs nothing. **The one
+exception**:
 macOS's `diff`, given another command's output (`cmd | diff - file`), makes its temporary file in
 `/tmp`, whatever `TMPDIR` says. So a run may read and write files named `/tmp/diff.` and eight
 letters or digits, nothing else of `/tmp`, whose own metadata (that it is there, its size and
@@ -6812,14 +6832,24 @@ and may not read an empty folder the harness makes beside it
 other rules could answer the first two the same way; only this run's rules allow its random folder
 and refuse the neighbour. The neighbour must be there: of a path that is not, the system answers
 "may not" for every program. Before each run it proves that on a process of its own, and refuses
-to go on when it fails. A process that could not be killed ends the command with an error. The
+to go on when it fails. Of the same process it asks the system whether it may take control of
+another one: `mach-priv-task-port`, `mach-task-name`, `mach-task-inspect`, `mach-task-read`,
+`mach-task-special-port-get`, `mach-task-special-port-set` and `mach-task-exception-port-set`
+(a name this macOS does not know is passed over, the first one never). Unless every answer is no,
+nothing is run. That is only ever asked, never tried. (The answer would not show a rule that allows
+it within the run alone; the profile's own text, pinned by a test, is what rules that out.) A
+process that could not be killed ends the command with an error; when the helper itself ended
+before its record and a second try could not tell that all are gone, the error says that processes
+the tests started may still run and that restarting the computer ends them. The
 limit counts the time the computer was awake. Of the helper's earlier versions in the cache the
 newest is kept, and any that a run holds; the others are removed.
 
 **What a run could still do**: fill the disk through its own folders; use the processor, the
 memory and the process slots until its limit; read the system's files and whatever is readable
 outside the folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into
-its log; leave named shared memory behind; and read, change, remove or leave behind files named
+its log; read, change, remove or leave behind named (POSIX) shared memory and semaphores, those of
+the same user's other programs too (`ipc-posix*` stays open, for Python's `multiprocessing` needs
+it); make new System V pieces, which it can neither use nor remove; and read, change, remove or leave behind files named
 `/tmp/diff.` and eight letters or digits, another program's too. The tool does not remove those,
 because it cannot tell them from another program's.
 
@@ -6871,17 +6901,18 @@ because it cannot tell them from another program's.
 | `pieces` | how many pieces the plan held |
 | `accepted` | the pieces accepted in Rust: the unit, its Rust's digest, and `in_use` (`rust`, or `c` when its crate did not build and its C was used), as `inputs-check.json`'s `pieces` |
 | `runs` | the runs made, in order: `given` (`c`, `stand-in`, `as-it-stands`), `ended`, `seconds` (to a tenth; the `first` lines included, the copying not), `log` (relative to `own-tests/`), `log_bytes` (on disk), `log_cut` |
-| `ended` | `{"how": "ended", "code"}` (the command's exit code, as the shell gives it: 128 and the signal's number for one a signal ended), `{"how": "out-of-time"}`, `{"how": "could-not-be-prepared", "line", "code"}`, `{"how": "could-not-be-started"}` |
+| `ended` | `{"how": "ended", "code"}` (the command's exit code, as the shell gives it: 128 and the signal's number for one a signal ended), `{"how": "out-of-time"}`, `{"how": "could-not-be-prepared", "line", "code"}` (a `first` line failed), `{"how": "not-prepared-in-time", "line"}` (the time was up while that `first` line ran), `{"how": "could-not-be-started"}` |
 
 | `outcome` | When |
 |---|---|
-| `passes` | 0 with the C, not 0 with the stand-in, 0 as the program stands |
+| `passes` | 0 with the C, ended by itself and not with 0 with the stand-in, 0 as the program stands |
 | `rust-does-not-pass` | 0 with the C, not 0 with the stand-in, and not 0 as it stands, or out of time or not prepared there |
 | `nothing-in-rust` | 0 with the C, not 0 with the stand-in; no accepted piece's Rust in the program |
 | `c-does-not-pass` | not 0 with the C |
 | `stand-in-passes` | 0 with the C and with the stand-in |
-| `not-prepared` | a `first` line failed with the C or with the stand-in |
-| `out-of-time` | the C did not end in time (the stand-in that does not end in time did not end with 0, and counts so) |
+| `stand-in-out-of-time` | 0 with the C, and not ended with the stand-in when the time was up |
+| `not-prepared` | with the C or with the stand-in, a `first` line failed or had not ended when the time was up |
+| `out-of-time` | the test command had not ended with the C when the time was up |
 | `not-started` | the confinement did not start a run |
 
 **Exit code**: 10 when a suite is `rust-does-not-pass`; else 0 when every suite run is `passes`;
