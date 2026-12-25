@@ -37,9 +37,16 @@
  * session of its own must be found that way and killed, and testrun itself
  * must not be: if the system ever answers otherwise, nothing is run.
  *
+ * Of the same `sleep` the system is asked whether it may take control of
+ * another process, in every kind (CONTROL): once a sandbox lets that through,
+ * macOS decides, and may ask the person for their password. The answer must be
+ * no. It is only ever ASKED, never tried. (The answer does not show a rule that
+ * allows it within the run alone; the profile's pinned text guards that.)
+ *
  *   testrun sweep <inside> <outside> <beside>
  *
- * kills what is left of a run whose testrun was itself killed.
+ * kills what is left of a run whose testrun was itself killed; it ends with 0
+ * only when nothing of the run is left.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -102,6 +109,29 @@ static int fail(const char *what) {
   return 1;
 }
 
+/* What a process may ask of another to take control of it, or to look into it,
+ * as sandbox_check names it. The first is there on every macOS with a sandbox;
+ * a name this one does not know is answered with -1 and EINVAL, and what it
+ * does not know it cannot be asked for. */
+static const char *const CONTROL[] = {
+    "mach-priv-task-port",          "mach-task-name",
+    "mach-task-inspect",            "mach-task-read",
+    "mach-task-special-port-get",   "mach-task-special-port-set",
+    "mach-task-exception-port-set", NULL};
+
+/* Whether `pid` may ask for control of any other process: a question to the
+ * system, never the thing itself. */
+static int may_take_control(pid_t pid) {
+  for (int i = 0; CONTROL[i] != NULL; i++) {
+    errno = 0;
+    int answer = sandbox_check(pid, CONTROL[i], SANDBOX_CHECK_NO_REPORT);
+    if (answer == 1) continue;
+    if (i > 0 && answer == -1 && errno == EINVAL) continue;
+    return 1;
+  }
+  return 0;
+}
+
 /* The three paths asked about (above). */
 struct marks {
   const char *inside, *outside, *beside;
@@ -137,6 +167,13 @@ static int kill_pass(const struct marks *m) {
   }
   free(pids);
   return found;
+}
+
+/* Whether testrun itself may read the empty folder beside the run's: if not, it
+ * is not there, and the third question would tell nothing. */
+static int beside_is_there(const struct marks *m) {
+  return sandbox_check(getpid(), "file-read-data",
+                       FILTER_PATH | SANDBOX_CHECK_NO_REPORT, m->beside) == 0;
 }
 
 /* Kill the run's processes until a list holds none: one listed before it is
@@ -189,8 +226,7 @@ static void start(const char *profile, const char *cwd, char *const *argv,
 static const char *canary(const char *profile, const struct marks *m,
                           const char *cwd) {
   char *argv[] = {"/bin/sleep", "600", NULL};
-  if (sandbox_check(getpid(), "file-read-data",
-                    FILTER_PATH | SANDBOX_CHECK_NO_REPORT, m->beside) != 0)
+  if (!beside_is_there(m))
     return "the empty folder beside the run's cannot be read";
   if (of_the_run(getppid(), m))
     return "the harness itself would be taken for the run";
@@ -206,7 +242,10 @@ static const char *canary(const char *profile, const struct marks *m,
       nap(2);
     }
   }
-  if (gone) return "the confinement did not start a program";
+  if (gone)
+    return "the confinement did not start a program (this macOS may not know "
+           "one of its rules)";
+  int control = found && may_take_control(pid);
   if (found) sweep(m);
   /* Dead by the sweep, or by its own pid when it was not found. */
   until = now_ms() + SWEEP_MS;
@@ -219,6 +258,9 @@ static const char *canary(const char *profile, const struct marks *m,
     waitpid(pid, NULL, 0);
     return "a process of the run was not found, or not killed";
   }
+  if (control)
+    return "a program of your tests could ask for control of another one, and "
+           "macOS might then ask you for your password";
   return NULL;
 }
 
@@ -227,7 +269,7 @@ static int run(int argc, char **argv) {
   const struct marks marks = {argv[1], argv[2], argv[3]}, *m = &marks;
   long long limit = strtoll(argv[4], NULL, 10);
   const char *cwd = argv[5];
-  char line[128];
+  char line[512];
   int status[2];
 
   signal(SIGPIPE, SIG_IGN);
@@ -293,7 +335,7 @@ int main(int argc, char **argv) {
   if (argc >= 9 && strcmp(argv[1], "run") == 0) return run(argc - 2, argv + 2);
   if (argc == 5 && strcmp(argv[1], "sweep") == 0) {
     const struct marks marks = {argv[2], argv[3], argv[4]};
-    return sweep(&marks) == 0 ? 0 : 1;
+    return beside_is_there(&marks) && sweep(&marks) == 0 ? 0 : 1;
   }
   fprintf(stderr, "testrun: started by the harness only\n");
   return 2;

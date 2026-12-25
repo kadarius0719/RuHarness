@@ -514,14 +514,36 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 /// the computer is closed:
 /// - no terminal and no pseudo-terminal, so nothing can ask the person;
 /// - no set-user-id program (`sudo`, `ps`, `at`): it would run as another
-///   user, whom the sandbox could not hold to a signal rule;
-/// - no signal to, no task port of and nothing read about a process outside
-///   the run's own sandbox; no other process's arguments and environment;
-/// - no system service at all: the compiler, `make` and Python need none, and
-///   without them no application, clipboard, keychain, notification, job or
-///   Apple event is in reach;
-/// - no device driver, and no file flag that would keep the harness from
-///   removing the copy.
+///   user, whom the sandbox could not hold to a signal rule; and none from the
+///   folders it may not read;
+/// - no control of ANY other process, one of the same run included, in any
+///   kind (its task port to control, read, inspect or name it; its special
+///   and exception ports). A debugger, `leaks --atExit` or a sanitizer's
+///   `atos` asks for that of a process it started itself; let through here,
+///   macOS decides, outside the sandbox, and may put its password dialog on
+///   the person's screen. So `mach*` is denied whole, which also covers what a
+///   later macOS adds, and the three kinds it does not cover are named (asked
+///   of macOS 27 with `sandbox_check`: `mach*` alone left them open). A
+///   narrower rule must never come back for a process of the same run: the
+///   helper's question before each run does not see such an exception, only
+///   this profile's pinned text does. NEVER test this lock by trying it;
+/// - the system's own process inspectors are not started either, by their
+///   exact paths: a project may have a test program called `sample`;
+/// - no signal to and nothing read about a process outside the run's own
+///   sandbox; no other process's arguments and environment;
+/// - no system service at all (`mach*` again): the compiler, `make` and Python
+///   need none, and without them no application, clipboard, keychain,
+///   notification, job or Apple event is in reach;
+/// - no use and no removal of old-style (System V) shared memory, semaphores
+///   and queues: `ipcrm` in a test could remove a database's. (Making a new
+///   piece macOS lets through all the same, and the run cannot remove it.)
+///   The other kind (`ipc-posix*`) stays open, for Python's
+///   `multiprocessing` needs it: a run can reach other programs' by name;
+/// - no device driver, no mounting, and no file flag and no access rule that
+///   would keep the harness from removing the copy.
+///
+/// A macOS that does not know one of these names starts nothing in this
+/// profile: the helper then says so and no run is made.
 ///
 /// Allowed beside its own folders, each because a tool needs it: metadata on
 /// the folders above the run's (`getcwd`, `make`), the device nodes a shell
@@ -561,7 +583,14 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
         out.push_str(&format!(" (literal {})", sbpl_string(anc)?));
     }
     out.push_str(&format!(
-        ")\n(allow file-read* (subpath {run}))\n(deny file-write* (subpath \"/\"))\n(allow \
+        ")\n(allow file-read* (subpath {run}))\n(deny process-exec*"
+    ));
+    // Nor started from there: a program may be started without being read.
+    for dir in &denied {
+        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+    }
+    out.push_str(&format!(
+        ")\n(allow process-exec* (subpath {run}))\n(deny file-write* (subpath \"/\"))\n(allow \
          file-write*"
     ));
     for dir in OWN_TESTS_WRITTEN {
@@ -575,19 +604,20 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
 pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (allow file-read-metadata (literal "/private/tmp"))
 (allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
-(deny file-write-flags)
+(deny file-write-flags file-write-acl file-mount file-unmount)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
 (deny pseudo-tty)
 (deny process-exec* (file-mode #o4000) (file-mode #o2000))
+(deny process-exec* (literal "/usr/bin/leaks") (literal "/usr/bin/sample") (literal "/usr/bin/heap") (literal "/usr/bin/vmmap") (literal "/usr/bin/atos") (literal "/usr/bin/lldb") (literal "/usr/sbin/dtrace"))
 (deny signal)
 (allow signal (target same-sandbox))
-(deny mach-priv-task-port)
-(allow mach-priv-task-port (target same-sandbox))
+(deny mach*)
+(deny mach-task-special-port-get mach-task-special-port-set mach-task-exception-port-set)
 (deny process-info*)
 (allow process-info* (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny ipc-sysv*)
 (deny iokit-open*)
-(deny mach-lookup)
 (deny lsopen appleevent-send job-creation)
 "##;
 
@@ -1206,23 +1236,26 @@ mod tests {
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
 (allow file-read-metadata (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private") (literal "/"))
 (allow file-read* (subpath "/private/var/folders/xy/T/r1"))
+(deny process-exec* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
+(allow process-exec* (subpath "/private/var/folders/xy/T/r1"))
 (deny file-write* (subpath "/"))
 (allow file-write* (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (allow file-read-metadata (literal "/private/tmp"))
 (allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
-(deny file-write-flags)
+(deny file-write-flags file-write-acl file-mount file-unmount)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
 (deny pseudo-tty)
 (deny process-exec* (file-mode #o4000) (file-mode #o2000))
+(deny process-exec* (literal "/usr/bin/leaks") (literal "/usr/bin/sample") (literal "/usr/bin/heap") (literal "/usr/bin/vmmap") (literal "/usr/bin/atos") (literal "/usr/bin/lldb") (literal "/usr/sbin/dtrace"))
 (deny signal)
 (allow signal (target same-sandbox))
-(deny mach-priv-task-port)
-(allow mach-priv-task-port (target same-sandbox))
+(deny mach*)
+(deny mach-task-special-port-get mach-task-special-port-set mach-task-exception-port-set)
 (deny process-info*)
 (allow process-info* (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny ipc-sysv*)
 (deny iokit-open*)
-(deny mach-lookup)
 (deny lsopen appleevent-send job-creation)
 "##
         );
