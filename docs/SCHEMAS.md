@@ -3550,8 +3550,8 @@ bump the version. Every value is the ledger's own, verbatim.
 | `awaiting` | `attempt` (null for triage), `path`, `resume` (the exact re-run command), `request_key` (the pending request's trace key, when the path names one) |
 | `inputs-progress` | `done`, `of` — runs of `inputs check` finished so far |
 | `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
-| `build` | `dir`, `name`, `c`, `as_it_stands`, `pieces`, `in_rust`, `fell_back`, `start_in_rust`, `libraries [{unit, file}]`, `made_elsewhere`, `behind`, `attention [{unit, words}]` (2026-12-21; empty when none), `files`, `replaced` — once `harness build --to` wrote its folder (added 2026-12-15; "`harness build --to`") |
-| `own-tests` | `suite`, `outcome` (the report's word), `in_rust`, `pieces` — `harness own-tests run`, one per suite, once its result is written (added 2026-12-25; "`<ledger>/own-tests/`") |
+| `build` | `dir`, `name`, `c`, `as_it_stands`, `pieces` (how many the program has, counted as `state status` counts them), `stay_c` (since 2026-12-25; how many more pieces stay C, outside that count; absent when none), `in_rust`, `fell_back`, `start_in_rust`, `libraries [{unit, file}]`, `made_elsewhere`, `behind`, `attention [{unit, words}]` (2026-12-21; empty when none), `files`, `replaced` — once `harness build --to` wrote its folder (added 2026-12-15; "`harness build --to`") |
+| `own-tests` | `suite`, `outcome` (the report's word), `in_rust`, `pieces`, `stay_c` (these two as in the report; `stay_c` absent when 0) — `harness own-tests run`, one per suite, once its result is written (added 2026-12-25; "`<ledger>/own-tests/`") |
 | `doctor-check` | `name`, `state` (`ok` / `MISSING` / `note`), `required`, `words` — one per check of `harness doctor`, in order (added 2026-12-14) |
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
@@ -6671,14 +6671,20 @@ build: 1 piece in Rust is not yet checked on the program as it stands: `harness 
 build: to see whether your project's own tests pass on the Rust, run them with each of the two programs and compare: what passes with the first should pass with the second, and about as fast
 ```
 
-Paths are absolute. `N of M pieces` counts the pieces in Rust in the program as it stands (the
-start once it is) of the plan's pieces; all of them reads `(all M pieces in Rust)`. The two
-re-check lines appear only when their count is not zero, counting only pieces in Rust in this
-build, picked as `verify --made-elsewhere` and `verify --behind` pick them. A piece in Rust whose
-test program's own check does not count adds `build: <unit>: its test program is out of date:
-<why>; <what to do>`, and is in the event's `attention`; it stops nothing. Progress lines
-before them are `inputs check`'s (`build: building the C program…`, …). With `--json` every
-line is a `message` event and one `build` event comes before the last line (the events table).
+Paths are absolute. In `N of M pieces`, N counts the pieces in Rust in the program as it stands (the
+start once it is), and M is the number `harness state status` says of the same program
+(`harness_core::status::counted_pieces`): not the blocked units, nor those that stay C for lack of a
+test program. When some of those left out are still pieces of the program they are named beside it,
+`(28 of 30 pieces in Rust; 2 more stay C)`, `(30 of 30 pieces in Rust; 1 more stays C)`; only when
+there are none does the line of a program with every piece in Rust read `(all M pieces in Rust)`. A
+unit that is no piece of the program any more (its file left the program, or other pieces hold its
+C) is in neither number. (Until 2026-12-25 M was every unit of the plan.) The two re-check lines
+appear only when their count is not zero, counting only pieces in Rust in this build, picked as
+`verify --made-elsewhere` and `verify --behind` pick them. A piece in Rust whose test program's own
+check does not count adds `build: <unit>: its test program is out of date: <why>; <what to do>`, and
+is in the event's `attention`; it stops nothing. Progress lines before them are `inputs check`'s
+(`build: building the C program…`, …). With `--json` every line is a `message` event and one `build`
+event comes before the last line (the events table).
 
 ### `<dir>/.ruharness-build` (`ruharness-build` v1, written by `build --to`)
 
@@ -6954,7 +6960,8 @@ made in one run is still there in the next.
 | `ran_at` | when its first run began, UTC |
 | `outcome` | one of the words below |
 | `program` | the file name the program under test had |
-| `pieces` | how many pieces the plan held |
+| `pieces` | how many pieces the program had, counted as `harness state status` counts them (`harness_core::status::counted_pieces`): not the blocked units, nor those that stay C for lack of a test program |
+| `stay_c` | how many more pieces of the program stayed C, outside the count of `pieces`: the blocked units and those with no test program that can check them, less the units that are no piece of the program any more. Absent when 0. While there are some, the sentences never say "all": `(30 of 30 pieces in Rust; 1 more stays C)` |
 | `accepted` | the pieces accepted in Rust: the unit, its Rust's digest, and `in_use` (`rust`, or `c` when its crate did not build and its C was used), as `inputs-check.json`'s `pieces` |
 | `runs` | the runs made, in order: `given` (`c`, `stand-in`, `as-it-stands`), `ended`, `seconds` (to a tenth; the `first` lines included, the copying not), `log` (relative to `own-tests/`), `log_bytes` (on disk), `log_cut` |
 | `ended` | `{"how": "ended", "code"}` (the command's exit code, as the shell gives it: 128 and the signal's number for one a signal ended), `{"how": "out-of-time"}`, `{"how": "could-not-be-prepared", "line", "code"}` (a `first` line failed), `{"how": "not-prepared-in-time", "line"}` (the time was up while that `first` line ran), `{"how": "could-not-be-started"}` |
