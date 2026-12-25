@@ -26,7 +26,7 @@ Do it early. With no piece in Rust yet it runs the C and the program that only f
 
 ## What it says
 
-For each suite it first shows the lines it is about to run, as your file has them. Then, in turn:
+For each suite it first shows what it is about to run, as your file has it: the lines, the program's name and the environment. Then, in turn:
 
 1. **With the program all in C.** Your command must end with 0 here, or it cannot judge the Rust: the last 15 lines of its output say why.
 2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must end here too, and *not* with 0. If it ends with 0, it passes with a program that only fails, so a pass would not show that your tests use the program they are given. If it has not ended when the time is up, nobody can say whether it waits for the program or ignores it and is slow. The stand-in shows that your tests use the program they are given somewhere; the tool cannot see how much of them does. Tests that build a program of their own for most of their cases still pass this step if one case uses the given one.
@@ -76,9 +76,12 @@ Some tests need more than that, and then they do not pass with the C here either
 - a tool installed in your home folder; one elsewhere, such as Homebrew's, is found once `env` sets `PATH` (`env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin" }`);
 - a server on a local port, a download, `sudo`, `ps`;
 - a memory checker or a debugger that looks into another process (`leaks`, `lldb`, `sample`): refused, because macOS would ask for your password. For the same reason `ASAN_OPTIONS` and `UBSAN_OPTIONS` are set to `symbolize=0`: a sanitizer still reports, with addresses in place of names. If you set them in `env`, keep `symbolize=0` in them. A program that catches its own crashes through macOS's exception ports (a few language runtimes do) may not start either;
-- a program that uses old-style (System V) shared memory, semaphores or message queues.
+- a program that uses old-style (System V) shared memory, semaphores or message queues;
+- a program that needs a pretend terminal, such as `expect` or `script`;
+- a `git` command about your project: the copy has no `.git`;
+- a link in your project that points outside it: in a run it leads nowhere, unless it gives the full path of a system file.
 
-What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. It can also read, change and remove the named shared memory and semaphores of other programs you are running, and leave some of its own behind (Python's `multiprocessing` needs them, so they stay open). For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
+What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. It can see which programs are running on your computer, by name, but not what they were started with. It can also read, change and remove the named shared memory and semaphores of other programs you are running, and leave some of its own behind (Python's `multiprocessing` needs them, so they stay open). For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
 
 It works on macOS only.
 

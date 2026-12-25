@@ -6729,12 +6729,12 @@ There it writes the results, the logs and build files (`<ledger>/build/.own-test
 pieces' own `target/` and `Cargo.lock`, as every build of them): no verdict, no record of a piece,
 no report of another command.
 
-`init` writes a starter (`harness_core::own_tests::STARTER`), all of it comments, and refuses
-when the file exists. `run` holds the ledger's writer lock to its end. It prints a suite's `first`
-lines and its `run` line as written before the suite's first run starts, so the person sees what
-is running (the file may have come with somebody else's project) and can stop it with Ctrl-C; it
-asks nothing. Nothing else reads the report yet: not `state status`, not `export`, not the
-cockpit.
+`init` writes a starter (`harness_core::own_tests::STARTER`), all of it comments, and refuses when
+the file exists. `run` holds the ledger's writer lock to its end. It prints a suite's `first` lines,
+its `run` line, its `program` and its `env` as written before the suite's first run starts, so the
+person sees what is running (the file may have come with somebody else's project) and can stop it
+with Ctrl-C; it asks nothing. Nothing else reads the report yet: not `state status`, not `export`,
+not the cockpit.
 
 ## `<ledger>/own-tests/suites.toml` (written by the person)
 
@@ -6796,64 +6796,70 @@ asks for control of the program that failed, and macOS may then ask for a passwo
 `env` on top (what the shell itself sets beside: `PWD`, `SHLVL`, `_`).
 Standard input is empty. The same for all three.
 
-**The confinement** (`harness_oracle`'s `render_own_tests_profile`, a macOS `sandbox-exec`
-profile): reads of `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`,
-`/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself are
-denied but for the run's folder (and the names of the folders above it), and so is starting a
-program from there; writes everywhere but `project/`, `home/`, `tmp/`, a few device nodes and the
-one exception below; the network whole, this computer's own addresses and Unix sockets included;
-terminals and pseudo-terminals; set-user-id programs (`sudo`, `ps`); signals to, and information
-about, any process outside the run; other processes' arguments and environment; control of ANY
-other process, one of the same run included, in every kind (its task port to control, read,
-inspect or name it, its special and exception ports), and the system's own process inspectors by
-their exact paths (`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`,
-`/usr/sbin/dtrace`): a debugger or `leaks --atExit` takes control of a process it started itself,
-and macOS, which decides that outside the sandbox, may ask for the person's password; every system
-service (applications, the clipboard, the keychain, jobs, Apple events); old-style (System V)
-shared memory, semaphores and message queues whole, making a new one included (a program sees each
-such call fail with `EPERM`, "Operation not permitted", and goes on); device drivers; mounting;
-file flags and access rules (ACLs). The rest of the system is readable and startable, so `sh`, `make`, `cc` and `python3`
-work. A macOS that does not know one of the profile's rules by name starts nothing in it: the
-command then says that this macOS may not know one of them, and runs nothing. **The one
-exception**:
-macOS's `diff`, given another command's output (`cmd | diff - file`), makes its temporary file in
-`/tmp`, whatever `TMPDIR` says. So a run may read and write files named `/tmp/diff.` and eight
-letters or digits, nothing else of `/tmp`, whose own metadata (that it is there, its size and
-times, not its list) `diff` reads first. Where there is no `sandbox-exec` the command refuses, and
-no option runs it unconfined.
+**The confinement** (`harness_oracle`'s `render_own_tests_profile`, a macOS `sandbox-exec` profile):
+reads of `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home,
+cargo and rustup folders, `TMPDIR` and the project itself are denied but for the run's folder (and
+the names of the folders above it), and so is starting a program from there; writes everywhere but
+`project/`, `home/`, `tmp/`, a few device nodes and the one exception below; the network whole, this
+computer's own addresses and Unix sockets included; terminals and pseudo-terminals; set-user-id
+programs (`sudo`, `ps`); signals to any process outside the run; of such a process its arguments,
+its environment, its program's path and whatever else macOS counts as `process-info*` (the system's
+plain list of processes stays readable: numbers, names, owners); control of ANY other process, one
+of the same run included, in every kind (its task port to control, read, inspect or name it, its
+special and exception ports), and the system's own process inspectors by their exact paths
+(`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`, `/usr/sbin/dtrace`): a debugger or
+`leaks --atExit` takes control of a process it started itself, and macOS, which decides that outside
+the sandbox, may ask for the person's password. The same is refused at the door as well: stopping
+another process and letting it go on (`system-suspend-resume`), and by number the system calls and
+traps that ask for control of one (`ptrace`, `pid_suspend`, `task_for_pid` and their kin); these
+lines are never tried, only pinned by a test and, where the system can answer, asked about. Refused
+too: every system service (applications, the clipboard, the keychain, jobs, Apple events); old-style
+(System V) shared memory, semaphores and message queues whole, making a new one included (a program
+sees each such call fail with `EPERM`, "Operation not permitted", and goes on); device drivers;
+mounting; file flags and access rules (ACLs). The rest of the system is readable and startable, so
+`sh`, `make`, `cc` and `python3` work. A macOS that does not know one of the profile's rules by name
+starts nothing in it: the command then says that this macOS may not know one of them, and runs
+nothing. **Second names**: a hard link may be made only of a file in `project/`, `home/` or `tmp/`,
+and only there, so no file outside, nor the program under test, gets a second name under which it
+could be changed (macOS refuses by itself, too, a link whose new name would allow what the old one
+does not); a clone (`clonefile`, `cp -c`) may be made of any file the run may read. **The one
+exception**: macOS's `diff`, given another command's output (`cmd | diff - file`), makes its
+temporary file in `/tmp`, whatever `TMPDIR` says. So a run may read and write files named
+`/tmp/diff.` and eight letters or digits, nothing else of `/tmp`, whose own metadata (that it is
+there, its size and times, not its list) `diff` reads first. Where there is no `sandbox-exec` the
+command refuses, and no option runs it unconfined.
 
 **The end of a run.** A small helper of the harness (`testrun.c`, built on first use into the
 harness's own cache beside perf's launcher, where no tool and no run may write) starts the
 confinement in a session of its own, waits for its end, the limit or the harness's own end, then
 kills the run's processes, those that left its group and its session too: it knows them by the
-sandbox they are in, which none can leave, and which it finds by three questions to the system
-about each process id (`sandbox_check`; nothing is attached to). A process is the run's only when
-it may read the run's own folder of the program, may not read the folder the run's folder lies in,
-and may not read an empty folder the harness makes beside it
-(`$TMPDIR/ruharness-own-tests-beside-<random>/`, removed with the run's). A program shut in by
-other rules could answer the first two the same way; only this run's rules allow its random folder
-and refuse the neighbour. The neighbour must be there: of a path that is not, the system answers
-"may not" for every program. Before each run it proves that on a process of its own, and refuses
-to go on when it fails. Of the same process it asks the system whether it may take control of
-another one: `mach-priv-task-port`, `mach-task-name`, `mach-task-inspect`, `mach-task-read`,
-`mach-task-special-port-get`, `mach-task-special-port-set` and `mach-task-exception-port-set`
-(a name this macOS does not know is passed over, the first one never). Unless every answer is no,
-nothing is run. That is only ever asked, never tried. (The answer would not show a rule that allows
-it within the run alone; the profile's own text, pinned by a test, is what rules that out.) A
-process that could not be killed ends the command with an error; when the helper itself ended
-before its record and a second try could not tell that all are gone, the error says that processes
-the tests started may still run and that restarting the computer ends them. The
+sandbox they are in, which none can leave, and which it finds by three questions to the system about
+each process id (`sandbox_check`; nothing is attached to). A process is the run's only when it may
+read the run's own folder of the program, may not read the folder the run's folder lies in, and may
+not read an empty folder the harness makes beside it
+(`$TMPDIR/ruharness-own-tests-beside-<random>/`, removed with the run's). A program shut in by other
+rules could answer the first two the same way; only this run's rules allow its random folder and
+refuse the neighbour. The neighbour must be there: of a path that is not, the system answers "may
+not" for every program. Before each run it proves that on a process of its own, and refuses to go on
+when it fails. Of the same process it asks the system whether it may take control of another one:
+`mach-priv-task-port`, `mach-task-name`, `mach-task-inspect`, `mach-task-read`,
+`mach-task-special-port-get`, `mach-task-special-port-set`, `mach-task-exception-port-set` and
+`system-suspend-resume` (a name this macOS does not know is passed over, the first one never).
+Unless every answer is no, nothing is run. That is only ever asked, never tried. (The answer would
+not show a rule that allows it within the run alone; the profile's own text, pinned by a test, is
+what rules that out.) A process that could not be killed ends the command with an error; when the
+helper itself ended before its record and a second try could not tell that all are gone, the error
+says that processes the tests started may still run and that restarting the computer ends them. The
 limit counts the time the computer was awake. Of the helper's earlier versions in the cache the
 newest is kept, and any that a run holds; the others are removed.
 
-**What a run could still do**: fill the disk through its own folders; use the processor, the
-memory and the process slots until its limit; read the system's files and whatever is readable
-outside the folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into
-its log; read, change, remove or leave behind named (POSIX) shared memory and semaphores, those of
-the same user's other programs too (`ipc-posix*` stays open, for Python's `multiprocessing` needs
-it); and read, change, remove or leave behind files named `/tmp/diff.` and eight letters or digits,
-another program's too. The tool does not remove those, because it cannot tell them from another
-program's.
+**What a run could still do**: fill the disk through its own folders; use the processor, the memory
+and the process slots until its limit; read the system's files and whatever is readable outside the
+folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log;
+read, change, remove or leave behind named (POSIX) shared memory and semaphores, those of the same
+user's other programs too (`ipc-posix*` stays open, for Python's `multiprocessing` needs it); and
+read, change, remove or leave behind files named `/tmp/diff.` and eight letters or digits, another
+program's too. The tool does not remove those, because it cannot tell them from another program's.
 
 ## `<ledger>/own-tests/report.json` (`ruharness-own-tests` v1, written by `own-tests run`)
 
