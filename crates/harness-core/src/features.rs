@@ -1054,23 +1054,34 @@ fn parse_files(t: &toml::Table, input: Option<&Input>, what: &str) -> Result<Vec
         };
         let file = parse_input(written, &key, what)?;
         let name = file.file_name();
-        // The folder holds one file of a name.
-        let taken = |other: &Input, which: &str| {
+        // The folder holds one file of a name; an input on standard input is
+        // not in it, and has a name of its own all the same.
+        let taken = |other: &Input, which: &str, on_stdin: bool| {
             Err(rule(format!(
-                "{what}: {key} {written:?} would have the same name in the program's folder as \
-                 {which} {:?}{} — rename one of the files, or take this one out of `files`",
+                "{what}: {key} {written:?} {} {which} {:?}{}{} — rename one of the files, or take \
+                 this one out of `files`",
+                match on_stdin {
+                    true => "has the same name as",
+                    false => "would have the same name in the program's folder as",
+                },
                 other.written(),
                 match other.file_name() == name {
                     true => "",
                     false => " (capital and small letters count as the same)",
+                },
+                match on_stdin {
+                    true =>
+                        ": the input is given on standard input, and still each file a scenario \
+                         names needs a name of its own",
+                    false => "",
                 }
             )))
         };
         if let Some(input) = input.filter(|i| beside::one_name(i.file_name(), name)) {
-            return taken(input, "the input");
+            return taken(input, "the input", t.contains_key("stdin"));
         }
         if let Some(i) = files.iter().position(|f| beside::one_name(f.name(), name)) {
-            return taken(&files[i].file, &format!("files[{i}]"));
+            return taken(&files[i].file, &format!("files[{i}]"), false);
         }
         files.push(Beside::new(file));
     }
@@ -4867,12 +4878,35 @@ args = ["-h"]
             let words = refused(&with_files(files));
             assert!(words.ends_with(&format!("{what}{says}")), "{files}: {words}");
         }
-        // On standard input the input has no name in the folder; its own is
-        // refused beside it all the same.
+        // On standard input the input is not in the folder; its name is
+        // refused beside it all the same, in words that are true of it.
+        for (file, says) in [
+            ("sample:text", "\"sample:text\""),
+            (
+                "a/Sample_text.txt",
+                "\"sample:text\" (capital and small letters count as the same)",
+            ),
+        ] {
+            let words = refused(&with_scenario(&format!(
+                "input = \"sample:text\"\nstdin = \"file\"\nfiles = [\"{file}\"]"
+            )));
+            assert!(
+                words.ends_with(&format!(
+                    "{what}files[0] \"{file}\" has the same name as the input {says}: the input is \
+                     given on standard input, and still each file a scenario names needs a name of \
+                     its own — rename one of the files, or take this one out of `files`"
+                )),
+                "{words}"
+            );
+        }
+        // Two of the files are in the folder, however the input is given.
         let words = refused(&with_scenario(
-            "input = \"sample:text\"\nstdin = \"file\"\nfiles = [\"sample:text\"]",
+            "input = \"sample:text\"\nstdin = \"file\"\nfiles = [\"a/x\", \"b/x\"]",
         ));
-        assert!(words.contains("the same name"), "{words}");
+        assert!(
+            words.contains("\"b/x\" would have the same name in the program's folder as files[0]"),
+            "{words}"
+        );
     }
 
     /// The digest holds the names and the bytes, whatever the order they are
