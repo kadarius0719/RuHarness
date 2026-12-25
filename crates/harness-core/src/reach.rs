@@ -10,10 +10,9 @@
 //! [`Reach`].
 
 use crate::attempts::Asked;
-use crate::features::{Sample, Scenario, Stdin, Stdout, INPUT_ARG};
+use crate::features::{typed, Sample, Scenario, Stdout, INPUT_ARG};
 use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report, Shape};
 use crate::perf::results::{FailedRun, Row};
-use crate::runtime_view::shell_quote;
 use crate::rust_varied::Weight;
 use crate::verdict::CutOff;
 use crate::watched::Of;
@@ -568,30 +567,6 @@ fn folders<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
     names.join(", ")
 }
 
-/// A run as a person types it: the variables it sets, the program's name,
-/// its arguments, each a shell word.
-fn command<'a>(
-    name: &str,
-    env: impl IntoIterator<Item = (&'a String, &'a String)>,
-    args: impl IntoIterator<Item = String>,
-) -> String {
-    env.into_iter()
-        .map(|(var, value)| format!("{var}={}", shell_quote(value)))
-        .chain(std::iter::once(name.to_string()))
-        .chain(args.into_iter().map(|a| shell_quote(&a)))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// `command` with `file` on its standard input, as `stdin` says; as it is
-/// without.
-fn given(command: String, stdin: Option<Stdin>, file: &str) -> String {
-    match stdin {
-        Some(stdin) => stdin.command(&command, file),
-        None => command,
-    }
-}
-
 /// Said beside a run whose output goes to a file.
 const TO_A_FILE: &str = " (output to a file)";
 
@@ -601,9 +576,7 @@ fn scenario_line(name: &str, s: &Scenario) -> String {
         Stdout::File => TO_A_FILE,
         Stdout::Pipe => "",
     };
-    let file = s.input.as_ref().map_or("", |i| i.file_name());
-    let run = given(command(name, &s.env, s.argv()), s.stdin, &shell_quote(file));
-    format!("{}{to}", code(&run))
+    format!("{}{to}", code(&s.command(name)))
 }
 
 /// A form of the command, [`FILE`] where the input's name goes.
@@ -616,7 +589,11 @@ fn form_line(name: &str, shape: &Shape) -> String {
         Stdout::File => TO_A_FILE,
         Stdout::Pipe => "",
     };
-    let run = given(command(name, &shape.env, args), shape.stdin, FILE);
+    let command = typed(name, &shape.env, args);
+    let run = match shape.stdin {
+        Some(stdin) => stdin.command(&command, FILE),
+        None => command,
+    };
     format!("{}{to}", code(&run))
 }
 
@@ -667,7 +644,7 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
             let args = args.chain(std::iter::once(s.file_name().to_string()));
             format!(
                 "- {}, {}\n",
-                code(&command(name, std::iter::empty(), args)),
+                code(&typed(name, std::iter::empty(), args)),
                 s.words()
             )
         })
@@ -2466,6 +2443,7 @@ pub(crate) mod fixture {
 mod tests {
     use super::fixture::{reach, report, scenario, to_a_file};
     use super::*;
+    use crate::features::Stdin;
 
     /// A record of the speed with one row, of the program.
     fn one_row(came: Came, not_counted: Option<NotCounted>) -> Speed {

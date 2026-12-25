@@ -698,7 +698,7 @@ fn an_input_on_standard_input_is_shown_as_it_is_typed() {
         )
     };
     let text = format!(
-        "{FEATURES_TOML}{}{}",
+        "{FEATURES_TOML}{}{}env = {{ LEVEL = \"9\" }}\n",
         on("filed", "file"),
         on("piped", "pipe")
     );
@@ -709,7 +709,7 @@ fn an_input_on_standard_input_is_shown_as_it_is_typed() {
         [
             "Compress to gzip: zopfli -c sample_text.txt",
             "Compress to gzip: zopfli -c < sample_text.txt",
-            "Compress to gzip: cat sample_text.txt | zopfli -c",
+            "Compress to gzip: cat sample_text.txt | LEVEL=9 zopfli -c",
         ]
     );
     app.select(Selection::Feature("gzip".into()));
@@ -724,7 +724,7 @@ fn an_input_on_standard_input_is_shown_as_it_is_typed() {
     for line in [
         "text · zopfli -c sample_text.txt (the sample: about 30 000 bytes",
         "filed · zopfli -c < sample_text.txt (the sample: about 30 000 bytes",
-        "piped · cat sample_text.txt | zopfli -c (the sample: about 30 000 bytes",
+        "piped · cat sample_text.txt | LEVEL=9 zopfli -c (the sample: about 30 000 bytes",
     ] {
         assert!(words.contains(line), "{line}\n{screen}");
     }

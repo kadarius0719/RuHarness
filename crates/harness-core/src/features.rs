@@ -13,6 +13,7 @@
 use crate::config::TargetConfig;
 use crate::error::Error;
 use crate::hash;
+use crate::runtime_view::shell_quote;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -370,6 +371,21 @@ impl Stdin {
     }
 }
 
+/// A run of the program `name` as a person types it: the variables it sets
+/// (`LEVEL=3`), the program's name, its arguments, each a shell word.
+pub(crate) fn typed<'a>(
+    name: &str,
+    env: impl IntoIterator<Item = (&'a String, &'a String)>,
+    args: impl IntoIterator<Item = String>,
+) -> String {
+    env.into_iter()
+        .map(|(var, value)| format!("{var}={}", shell_quote(value)))
+        .chain(std::iter::once(name.to_string()))
+        .chain(args.into_iter().map(|a| shell_quote(&a)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Most environment variables of one scenario.
 pub const MAX_ENV: usize = 8;
 /// Longest value of a scenario's environment variable, in bytes.
@@ -456,29 +472,14 @@ impl Scenario {
             .collect()
     }
 
-    /// The run of `program` as a person reads it: its name, the variables
-    /// and arguments ([`Scenario::shown`]), and where its input comes from
-    /// when that is its standard input.
+    /// The run of `program` as a person types it ([`typed`]), its input on
+    /// its standard input when the scenario gives it there.
     pub fn command(&self, program: &str) -> String {
-        let words: Vec<String> = std::iter::once(program.to_string())
-            .chain(self.shown())
-            .collect();
-        let command = words.join(" ");
+        let command = typed(program, &self.env, self.argv());
         match (self.stdin, &self.input) {
-            (Some(stdin), Some(input)) => stdin.command(&command, input.file_name()),
+            (Some(stdin), Some(input)) => stdin.command(&command, &shell_quote(input.file_name())),
             _ => command,
         }
-    }
-
-    /// Its variables as a shell writes them before a command (`LEVEL=3`),
-    /// then its arguments ([`Scenario::argv`]). Not the whole run: a person
-    /// is shown [`Scenario::command`].
-    fn shown(&self) -> Vec<String> {
-        self.env
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .chain(self.argv())
-            .collect()
     }
 
     /// Its check's name: `feature:<feature>/<scenario>` (ids only).
@@ -2839,7 +2840,7 @@ args = ["-h"]
         .expect("env");
         let s = with.scenarios.last().expect("the added one");
         assert_eq!(s.variables(), [("LEVEL", "3"), ("_EMPTY", "")]);
-        assert_eq!(s.shown(), ["LEVEL=3", "_EMPTY=", "-c"]);
+        assert_eq!(s.command("gzip"), "LEVEL=3 _EMPTY='' gzip -c");
         let config: TargetConfig =
             toml::from_str("schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n")
                 .expect("config");
@@ -4536,6 +4537,34 @@ args = ["-h"]
             let record: serde_json::Value = serde_json::from_str(&text).expect("json");
             assert_eq!(record["inputs"]["features"], digest.as_str());
         }
+    }
+
+    /// A run is shown as a shell takes it: its variables before the program's
+    /// name, whichever way it gets its input, and each a word of its own.
+    #[test]
+    fn a_run_is_shown_as_it_is_typed() {
+        let shown = |rest: &str| {
+            let text = with_scenario(&format!("input = \"sample:text\"\n{rest}"));
+            let f = p(&text).expect("valid");
+            f.scenarios.last().expect("the added one").command("gzip")
+        };
+        let nine = "env = { LEVEL = \"9\" }";
+        assert_eq!(
+            shown(&format!("args = [\"-c\", \"{{input}}\"]\n{nine}")),
+            "LEVEL=9 gzip -c sample_text.txt"
+        );
+        assert_eq!(
+            shown(&format!("args = [\"-c\"]\nstdin = \"file\"\n{nine}")),
+            "LEVEL=9 gzip -c < sample_text.txt"
+        );
+        assert_eq!(
+            shown(&format!("args = [\"-c\"]\nstdin = \"pipe\"\n{nine}")),
+            "cat sample_text.txt | LEVEL=9 gzip -c"
+        );
+        assert_eq!(
+            shown("args = [\"-c\"]\nstdin = \"pipe\"\nenv = { WORDS = \"two words\" }"),
+            "cat sample_text.txt | WORDS='two words' gzip -c"
+        );
     }
 
     /// `stdin` (2026-12-24): the input on the program's standard input, a
