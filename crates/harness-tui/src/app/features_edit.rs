@@ -966,8 +966,9 @@ impl App {
         )];
         if new_digest.is_some() && new_digest == old_digest && another_way() {
             body.push(
-                "Your scenarios run as before: no check of a piece is affected. A file beside an \
-                 input lies elsewhere now, so the check on real inputs will be asked for again."
+                "Your scenarios run as before: no check of a piece is affected. A scenario names \
+                 another place for a file beside its input now, and a check on real inputs made \
+                 with the old place does not cover the new one."
                     .into(),
             );
         } else if new_digest.is_some() && new_digest == old_digest {
@@ -1206,12 +1207,16 @@ mod tests {
             // inputs says where a file beside its input lies, never where a
             // scenario's input does; a scenario without an input makes none.
             const MOVED: &str = "Your scenarios run as before: no check of a piece is affected. A \
-                                 file beside an input lies elsewhere now, so the check on real \
-                                 inputs will be asked for again.";
+                                 scenario names another place for a file beside its input now, \
+                                 and a check on real inputs made with the old place does not \
+                                 cover the new one.";
             std::fs::create_dir_all(root.join("c")).unwrap();
             std::fs::write(root.join("c/x.dict"), "one").unwrap();
             let moved = if key == "both" { MOVED } else { NAMES };
             assert_eq!(said(&text("Zip", here), &text("Zip", "c/x.dict")), moved);
+            // A place where no file is, changed to another such place: the
+            // words say where the scenario looks, never that a file is there.
+            assert_eq!(said(&text("Zip", gone), &text("Zip", "d/x.dict")), moved);
         }
     }
 
