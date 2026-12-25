@@ -476,7 +476,10 @@ const TRIES: &[(&str, &str)] = &[
         "echo x >> '{root}/src/two/main.c'",
     ),
     ("write the plan", "echo x >> '{root}/migration/plan.toml'"),
-    ("write /tmp", "echo x > /tmp/ruharness-own-tests-probe"),
+    (
+        "write /tmp",
+        "f=$(mktemp /tmp/ruharness-own-tests.XXXXXX) && rm \"$f\"",
+    ),
     ("change the program", "echo x >> \"$1\""),
     ("replace the program", "rm -f \"$1\""),
     ("write beside its folders", "echo x > \"$HOME/../new\""),

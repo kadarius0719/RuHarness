@@ -1,8 +1,86 @@
 # Run your project's own tests on the Rust
 
-Your project's own tests can see what the judge cannot. Run them once with the C program and once with the program as it stands, and compare.
+Your project's own tests can see what the judge cannot. The tool runs them for you: once with the program all in C, once with a program that only fails, and once with the program as it stands, your Rust in it.
 
-## Get the two programs
+## The short way
+
+```bash
+harness own-tests init --tool t-src-main
+```
+
+It writes a starter, `migration/tools/t-src-main/own-tests/suites.toml` (never over one that is there; `migration/own-tests/suites.toml` for a project with one program). Write in it the command you type to run your tests:
+
+```toml
+[[suite]]
+name = "cli"
+run = "sh tests/run.sh {program}"
+```
+
+`{program}` stands for the path of the program under test: write it where your tests take that path. Then:
+
+```bash
+harness own-tests run --tool t-src-main
+```
+
+Do it early. With no piece in Rust yet it runs the C and the program that only fails, and says that your tests are ready.
+
+## What it says
+
+For each suite, in turn:
+
+1. **With the program all in C.** Your command must end with 0 here, or it cannot judge the Rust: the last 15 lines of its output say why.
+2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must *not* end with 0 here. If it does, it passes whatever program it is given, and a pass would say nothing of your Rust.
+3. **With the program as it stands**, the pieces you accepted in Rust and the rest in C.
+
+| It says | It means |
+|---|---|
+| `PASSES` | Your command passes with both programs and not with the stand-in. It names how many pieces were in Rust, and the time of each run. |
+| `A FINDING` | It passes with the C and not with the Rust. The last lines, both logs and both times are there. |
+| `READY, NOTHING MORE TO COMPARE YET` | It passes with the C and not with the stand-in, and no piece is in Rust. |
+| `CANNOT JUDGE THE RUST` | It does not pass with the C here. |
+| `SAYS NOTHING OF THE RUST` | It passes with the stand-in. |
+| `COULD NOT BE PREPARED` | A line of `first` failed, so your command was not run. |
+| `OUT OF TIME` | The run with the C had not ended after `minutes`. |
+
+"Passes" means one thing: your command ended with 0. The tool does not read what your tests print and does not count test cases. What your tests never look at, a pass does not show.
+
+The command ends with 0 when every suite passes, with 10 when there is a finding, and with 1 when a suite could not say. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file.
+
+## More in a suite
+
+```toml
+[[suite]]
+name = "all"
+first = ["make -C tests helper"]
+run = "python3 tests/all.py"
+program = "wordcount"
+env = { WORDCOUNT = "{program}" }
+minutes = 60
+```
+
+- `first`: lines run before the command, to build a helper it needs (at most 8). One that fails ends the run.
+- `program`: the file name the program gets, when your tests care. Without it, the name the tool runs it under.
+- `env`: what your tests read from the environment. `{program}` may stand here too.
+- `minutes`: how long one run may take, its `first` lines included: 1 to 240, and 30 when you do not say.
+
+At most 8 suites. `--suite all` runs one of them and keeps the other results.
+
+## What a run can and cannot do
+
+Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; nothing can be written but the copy, `$HOME` and `$TMPDIR`, which are empty folders of its own. When a run ends, every process it started is stopped. There is no switch to run it otherwise.
+
+Some tests need more than that, and then they do not pass with the C here either:
+
+- a test that writes to `/tmp` by name: use `$TMPDIR`;
+- `diff` given what another command prints (`mytool | diff expected -`): macOS's `diff` keeps that in `/tmp`. Write it to a file first (`mytool > got; diff expected got`);
+- a tool installed in your home folder; one elsewhere, such as Homebrew's, is found once `env` sets `PATH` (`env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin" }`);
+- a server on a local port, a download, `sudo`, `ps`.
+
+It works on macOS only.
+
+## The two programs, to run yourself
+
+For tests that cannot run shut in, and for a library, get both programs in a folder:
 
 ```bash
 harness build --tool t-src-main --to ~/cmark-programs
@@ -18,9 +96,7 @@ In the cockpit it is **Build both programs for your own tests**, on the Inputs r
 
 `main` is the program's name as the tool runs it (here the name of cmark's `src/main.c`). `harness build` only compiles and links: it runs nothing. The folder must be outside your project, and new, empty, or written by `harness build` before (a second run replaces only what the first wrote).
 
-## A program: run its tests twice
-
-Give your test command each program in turn. For cmark:
+Then give your test command each program in turn. For cmark:
 
 ```bash
 python3 test/spec_tests.py --spec test/spec.txt --program ~/cmark-programs/c/main
@@ -33,6 +109,8 @@ python3 test/spec_tests.py --spec test/spec.txt --program ~/cmark-programs/as-it
 What passes with the first should pass with the second, and take about as long.
 
 ## A library: link its tests against the Rust
+
+`harness own-tests` needs a program to hand to your tests, so for a library it refuses. If the project also has a program that uses the library, `harness build` on that program gives you the Rust pieces to link.
 
 Build the project's test programs as you always do, but give the linker the files in `as-it-stands/lib/`, in the order printed, in place of the C files of those pieces (keep the C files of pieces still in C, and the libraries the project already links, such as `-lm`). A piece whose Rust did not build as a library is not in that list, and the command says so: keep its C files too. On Linux, put the libraries between `-Wl,--start-group` and `-Wl,--end-group`.
 
@@ -57,6 +135,6 @@ harness perf run --tool t-src-main
 harness migrate u-scanners --steer-speed --tool t-src-main
 ```
 
-**A different result, or a crash.** Put the input in the tool's `inputs/` folder (here `migration/tools/t-src-main/inputs/`) and run `harness inputs check --tool t-src-main`: it names the piece behind a difference. Then `harness verify <piece>`. If the culprit is a try you have not accepted (a revision, say), do not accept it: the piece keeps the Rust or the C it has.
+**A different result, or a crash.** The finding names the log of each run: lay the two side by side to see the first line that differs. Put the input in the tool's `inputs/` folder (here `migration/tools/t-src-main/inputs/`) and run `harness inputs check --tool t-src-main`: it names the piece behind a difference. Then `harness verify <piece>`. If the culprit is a try you have not accepted (a revision, say), do not accept it: the piece keeps the Rust or the C it has.
 
-The tool does not run your project's tests for you yet: you run them, with the two programs this command hands you.
+The tool runs your project's tests for you when they test a program (`harness own-tests run`); a library's tests you link and run yourself, with the files `harness build` hands you.

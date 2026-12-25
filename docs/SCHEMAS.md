@@ -721,6 +721,12 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
 - `harness inputs check [--target DIR]` — the all-C program and the program as it stands on
   many inputs, in every way it is run; writes `<ledger>/inputs-check.json`, changes no status
   or verdict; exit 10 when a run differs. See "Many real inputs" below.
+- `harness own-tests init | run [--suite NAME] [--target DIR]` — the project's own test
+  commands, as the person wrote them in `<ledger>/own-tests/suites.toml`, run with the all-C
+  program, with a stand-in that only fails and with the program as it stands, each time in a
+  fresh copy of the project and confined; writes `<ledger>/own-tests/report.json` and
+  `logs/`, changes no status or verdict; exit 10 when a suite passes with the C and not as the
+  program stands. See "`<ledger>/own-tests/`" below.
 - `harness build --to DIR [--target DIR]` — the all-C program and the program as it stands,
   built as `inputs check` builds them, and each Rust piece's static library, written into a
   folder outside the project; compiles and links only, changes no status or verdict. See
@@ -3545,6 +3551,7 @@ bump the version. Every value is the ledger's own, verbatim.
 | `inputs-progress` | `done`, `of` — runs of `inputs check` finished so far |
 | `inputs-check` | `runs`, `identical`, `identical_both_error`, `skipped`, `different`, `linked`, `path` — once `inputs check` wrote its report |
 | `build` | `dir`, `name`, `c`, `as_it_stands`, `pieces`, `in_rust`, `fell_back`, `start_in_rust`, `libraries [{unit, file}]`, `made_elsewhere`, `behind`, `attention [{unit, words}]` (2026-12-21; empty when none), `files`, `replaced` — once `harness build --to` wrote its folder (added 2026-12-15; "`harness build --to`") |
+| `own-tests` | `suite`, `outcome` (the report's word), `in_rust`, `pieces` — `harness own-tests run`, one per suite, once its result is written (added 2026-12-25; "`<ledger>/own-tests/`") |
 | `doctor-check` | `name`, `state` (`ok` / `MISSING` / `note`), `required`, `words` — one per check of `harness doctor`, in order (added 2026-12-14) |
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
@@ -4488,6 +4495,7 @@ project with it renamed". Finder's `.DS_Store` is ignored wherever it appears.
 | `perf/` | workloads and results |
 | `inputs/` | the person's own inputs for `inputs check` (a person; never the harness) |
 | `inputs-check.json` | the last real-inputs check (`inputs check`) |
+| `own-tests/` | the project's own test commands (`suites.toml`: a person; `own-tests init` writes a starter, never over one), their last results (`report.json`) and the runs' output (`logs/`, which ignores itself in git) (`own-tests run`) |
 | `export.json` | where the program was last exported (`export`) |
 | `map/` | the project map (`project map`) |
 | `tools/` | mapped tools' ledgers (`project accept`) |
@@ -6698,6 +6706,176 @@ the listed files. Nothing in the ledger records the folder.
 |---|---|
 | `<ledger>/build/.build-to/**` | `build --to` (scratch) |
 | `<dir>/**` listed in the marker, `<dir>/.ruharness-build` | `build --to` |
+
+# `<ledger>/own-tests/`: the project's own tests, run by the tool (2026-12-25; additive)
+
+```
+harness own-tests init [--target …] [--tool …] [--json] [--adopt]
+harness own-tests run [--suite <name>] [--target …] [--tool …] [--json] [--adopt]
+```
+
+**The rule.** The tool runs the test command the person wrote, and nothing it made up: first with
+the program all in C, then with a stand-in that does nothing but fail, then with the program as
+it stands (the pieces accepted in Rust, the rest C), each time in a fresh copy of the project and
+inside the confinement: no network; nothing of the person's home can be read but that copy and
+the program under test; nothing can be written but that copy and a temporary folder of its own;
+no terminal, so nothing can ask the person for anything; every process the command started is
+gone when the run ends. It says "passes" of the program as it stands only when, in the same call,
+the same command ended with 0 with the C and did not end with 0 with the stand-in. It asks no
+model, and it changes nothing of the project but its own folder (and its scratch folder
+`<ledger>/build/.own-tests/`, with the pieces' own `target/` and `Cargo.lock`, as every build of
+them): no source file, no verdict, no record of a piece, no report of another command.
+
+`init` writes a starter (`harness_core::own_tests::STARTER`), all of it comments, and refuses
+when the file exists. `run` holds the ledger's writer lock to its end. Nothing else reads the
+report yet: not `state status`, not `export`, not the cockpit.
+
+## `<ledger>/own-tests/suites.toml` (written by the person)
+
+```toml
+schema_version = 1
+
+[[suite]]
+name = "play"
+first = ["make -C tests helper"]
+run = "sh tests/play.sh"
+program = "wordcount"
+env = { WORDCOUNT = "{program}" }
+minutes = 30
+```
+
+| Key | What |
+|---|---|
+| `schema_version` | 1; may be left out. A higher one is refused: use a newer harness |
+| `name` | required: 1 to 32 letters, digits, `-` and `_`, beginning with a letter or a digit; no two alike, whatever the case (it names the logs' folder) |
+| `run` | required: the test command, one line for `/bin/sh -c`, at most 4096 bytes |
+| `first` | at most 8 lines for `/bin/sh -c`, run before it, in order |
+| `program` | the file name the program under test gets: letters, digits, spaces and `. _ + -`, at most 64; without it, the name the tool runs it under (`program_name`) |
+| `env` | at most 32 names set on top of the run's environment; `HOME` and `TMPDIR` are refused |
+| `minutes` | how long one run may take, its `first` lines included: 1 to 240, 30 when not said |
+
+At most 8 suites and 64 KiB; a link in place of the file is refused; an unknown key is refused.
+`{program}` in `run`, `first` and the values of `env` is the program's path. In a line it is
+quoted for the shell as it stands there (bare, in double quotes, in single quotes), so a path with
+a space stays one word; in `env` it is the path as it is. A suite in which it stands nowhere is
+refused. Every refusal names the line, the column, the suite and what to write instead; nothing is
+built before the whole file reads.
+
+## The runs
+
+**The programs** are built by the code `inputs check` and `build --to` build theirs with
+("`harness build --to`"), in `<ledger>/build/.own-tests/`. **The stand-in** is a two-line shell
+script: it prints nothing and ends with 1.
+
+**One run.** `$TMPDIR/ruharness-own-tests-<random>/` (0700) holds `project/` (a copy of the
+project but for `migration/` and `.git` at its top: files with their permissions and times,
+links as links, never followed; a socket, a named pipe or a device is left out and said),
+`program/<name>`, and empty `home/` and `tmp/`. It is emptied and laid out again for each run, so
+the three have the same paths, and removed at the end, by Ctrl-C too. Two copies that differ (the
+project was changed meanwhile) end the command: nothing can be compared. The lines run in
+`project/`, one after another in shells of their own, standard output and standard error in one
+pipe. A `first` line that does not end with 0 ends the run. Then the next run is made only when
+it is worth it: the stand-in when the C passed, the program as it stands when the stand-in did not
+and at least one piece's Rust is in it.
+
+**The environment** is `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` (`home/`) and `TMPDIR`
+(`tmp/`), the suite's `env` on top (what the shell itself sets beside: `PWD`, `SHLVL`, `_`).
+Standard input is empty. The same for all three.
+
+**The confinement** (`harness_oracle`'s `render_own_tests_profile`, a macOS `sandbox-exec`
+profile): reads of `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`,
+`/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself are
+denied but for the run's folder (and the names of the folders above it); writes everywhere but
+`project/`, `home/`, `tmp/` and a few device nodes; the network whole, this computer's own
+addresses and Unix sockets included; terminals and pseudo-terminals; set-user-id programs (`sudo`,
+`ps`); signals to, and information about, any process outside the run; other processes' arguments
+and environment; every system service (applications, the clipboard, the keychain, jobs, Apple
+events); device drivers; file flags. The rest of the system is readable and startable, so `sh`,
+`make`, `cc` and `python3` work. Where there is no `sandbox-exec` the command refuses, and no
+option runs it unconfined.
+
+**The end of a run.** A small helper of the harness (`testrun.c`, built on first use into the
+harness's own cache beside perf's launcher, where no tool and no run may write) starts the
+confinement in a session of its own, waits for its end, the limit or the harness's own end, then
+kills the run's processes, those that left its group and its session too: it knows them by the
+sandbox they are in, which none can leave (`sandbox_check`, asked by process id). Before each run
+it proves that on a process of its own, and refuses to go on when it fails. A process that could
+not be killed ends the command with an error. The limit counts the time the computer was awake.
+
+## `<ledger>/own-tests/report.json` (`ruharness-own-tests` v1, written by `own-tests run`)
+
+```json
+{
+  "schema": "ruharness-own-tests",
+  "schema_version": 1,
+  "tool": "t-wordcount",
+  "suites": [
+    {
+      "suite": {
+        "name": "play",
+        "first": [],
+        "run": "sh tests/play.sh {program}",
+        "program": null,
+        "env": {},
+        "minutes": 30
+      },
+      "ran_at": "2026-12-25T10:00:00Z",
+      "outcome": "rust-does-not-pass",
+      "program": "wordcount",
+      "pieces": 2,
+      "accepted": [ { "unit": "u-count", "rust": "blake3:…", "in_use": "rust" } ],
+      "runs": [
+        {
+          "given": "c",
+          "ended": { "how": "ended", "code": 0 },
+          "seconds": 1.5,
+          "log": "logs/play/c.log",
+          "log_bytes": 412,
+          "log_cut": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Field | What |
+|---|---|
+| `tool` | the mapped tool, `null` for a project's own `harness.toml` |
+| `suites` | each suite that ran, its last run; a later `run` replaces those it runs and keeps the others |
+| `suite` | the suite as written, what was left out filled in (`program` stays `null`) |
+| `ran_at` | when its first run began, UTC |
+| `outcome` | one of the words below |
+| `program` | the file name the program under test had |
+| `pieces` | how many pieces the plan held |
+| `accepted` | the pieces accepted in Rust: the unit, its Rust's digest, and `in_use` (`rust`, or `c` when its crate did not build and its C was used), as `inputs-check.json`'s `pieces` |
+| `runs` | the runs made, in order: `given` (`c`, `stand-in`, `as-it-stands`), `ended`, `seconds` (to a tenth; the `first` lines included, the copying not), `log` (relative to `own-tests/`), `log_bytes` (on disk), `log_cut` |
+| `ended` | `{"how": "ended", "code"}` (the command's exit code, as the shell gives it: 128 and the signal's number for one a signal ended), `{"how": "out-of-time"}`, `{"how": "could-not-be-prepared", "line", "code"}`, `{"how": "could-not-be-started"}` |
+
+| `outcome` | When |
+|---|---|
+| `passes` | 0 with the C, not 0 with the stand-in, 0 as the program stands |
+| `rust-does-not-pass` | 0 with the C, not 0 with the stand-in, and not 0 as it stands, or out of time or not prepared there |
+| `nothing-in-rust` | 0 with the C, not 0 with the stand-in; no accepted piece's Rust in the program |
+| `c-does-not-pass` | not 0 with the C |
+| `stand-in-passes` | 0 with the C and with the stand-in |
+| `not-prepared` | a `first` line failed with the C or with the stand-in |
+| `out-of-time` | the C did not end in time (the stand-in that does not end in time did not end with 0, and counts so) |
+| `not-started` | the confinement did not start a run |
+
+**Exit code**: 10 when a suite is `rust-does-not-pass`; else 0 when every suite run is `passes`;
+else 1 (a refusal too). A report this harness cannot read is refused before anything runs, never
+written over. `logs/<suite>/c.log`, `stand-in.log` and `as-it-stands.log` hold each run's output; one over
+16 MiB keeps its first and its last 8 MiB with a line between them that says how much was left
+out. A run not made this time leaves no log of an earlier one. `logs/.gitignore` keeps them out of git.
+
+### Writer table additions
+
+| File | Writer |
+|---|---|
+| `<ledger>/own-tests/suites.toml` | a person; `own-tests init` (the starter, once) |
+| `<ledger>/own-tests/report.json`, `<ledger>/own-tests/logs/**` | `own-tests run` |
+| `<ledger>/build/.own-tests/**`, `$TMPDIR/ruharness-own-tests-*/**` | `own-tests run` (scratch) |
 
 # A check-up of this computer: `harness doctor` (2026-12-14; additive)
 
