@@ -23,8 +23,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Next, in order
 
-1. **Round `q56`:** the five older confinements get the locks the own-tests one has (second names, clones,
-   no control of a process). Mind cargo's hard links in its build folder. A review before the gate.
+1. **Round `q56`** (with a builder since 2026-12-25): the five older confinements asked, never tried, what
+   they allow; those that run a program under test refuse by default, as own-tests. Review before the gate.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Own-tests report** read by `state status`, the export's README, the cockpit ("Run my project's own tests").
 4. **The own-tests fence,** widened one act at a time where a real project needs it.

@@ -138,7 +138,8 @@ here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` 
 
 - A provider called directly with the chat off; licence texts; "macOS only": Waiting on the person.
 - A resumed hand-off judging an earlier turn again: open item 13.
-- The project's own tests on the Rust, the finish line a library needs: open item 6.
+- The project's own tests on the Rust: built for a program (`harness own-tests`, 2026-12-25); a library's
+  own tests by the tool are left (`docs/STATUS.md`, "never done").
 - The map and C++ tests, and a "0 passed" run: open item 8.
 - The build trial not kept, greyed items, the check-up's MISSING lines, one install: item 9.
 - The status line after Scan and Refresh; `plan` naming a blocked piece: open item 10.
