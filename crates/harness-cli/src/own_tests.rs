@@ -3,7 +3,8 @@
 //! program all in C, with a stand-in that only fails and with the program as
 //! it stands, each time in a fresh copy of the project and inside the
 //! confinement. There is no switch to run it unconfined, no model is asked,
-//! and nothing of the project changes but the command's own folder.
+//! and nothing of the project changes outside the tool's own folder; there the
+//! command writes the results, the logs and build files.
 
 use crate::{lock_ledger, out, report, safe_ledger_dir, TargetArg, EXIT_ORACLE_RED};
 use anyhow::{bail, Context, Result};
@@ -65,6 +66,9 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
     out(format!("own-tests: {}", ot::WHAT_PASSES_MEANS));
     let mut outcomes = Vec::new();
     for suite in &suites {
+        for line in ot::what_it_runs(suite) {
+            out(format!("own-tests: {}: {line}", suite.name));
+        }
         let ran = tests.run_suite(suite, None, &mut |told| {
             let words = match told {
                 OwnTestsTold::Starting(given) => {
@@ -204,6 +208,7 @@ mod tests {
             (vec![Passes, NothingInRust], 1),
             (vec![CDoesNotPass], 1),
             (vec![StandInPasses], 1),
+            (vec![StandInOutOfTime], 1),
             (vec![NotPrepared], 1),
             (vec![OutOfTime], 1),
             (vec![NotStarted], 1),

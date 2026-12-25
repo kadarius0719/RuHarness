@@ -202,40 +202,59 @@ impl Launcher {
     }
 }
 
+/// Whose program the cache folder is to hold, as each refusal names it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Keeper {
+    /// What is kept: "perf's launcher".
+    pub program: &'static str,
+    /// What needs the folder: "perf cannot keep its launcher there".
+    pub cannot_keep: &'static str,
+    /// The folder: "perf's launcher folder".
+    pub folder: &'static str,
+    /// The lock in it: "perf's lock".
+    pub lock: &'static str,
+}
+
+/// The launcher that times runs.
+pub(crate) const PERF: Keeper = Keeper {
+    program: "perf's launcher",
+    cannot_keep: "perf cannot keep its launcher there",
+    folder: "perf's launcher folder",
+    lock: "perf's lock",
+};
+
 /// Why the cache folder cannot be used: a build tool may write it.
-fn refuse_cache(root: &Path, host: &HostDirs) -> Option<String> {
+fn refuse_cache(root: &Path, host: &HostDirs, keeper: &Keeper) -> Option<String> {
     let temp_roots = [Path::new("/private/tmp"), Path::new("/private/var/folders")];
     if temp_roots.iter().any(|t| root.starts_with(t)) {
-        return Some(
-            "your home folder is inside a temporary folder, which every build tool may write — \
-             perf cannot keep its launcher there"
-                .into(),
-        );
+        return Some(format!(
+            "your home folder is inside a temporary folder, which every build tool may write — {}",
+            keeper.cannot_keep
+        ));
     }
     if host.tmpdir.as_deref().is_some_and(|t| root.starts_with(t)) {
-        return Some(
-            "your TMPDIR holds perf's launcher folder, which every build tool may write — set \
-             TMPDIR elsewhere"
-                .into(),
-        );
+        return Some(format!(
+            "your TMPDIR holds {}, which every build tool may write — set TMPDIR elsewhere",
+            keeper.folder
+        ));
     }
     if host
         .cargo_home
         .as_deref()
         .is_some_and(|c| root.starts_with(c))
     {
-        return Some(
-            "your CARGO_HOME holds perf's launcher folder, which every crate build may write — \
-             set CARGO_HOME elsewhere"
-                .into(),
-        );
+        return Some(format!(
+            "your CARGO_HOME holds {}, which every crate build may write — set CARGO_HOME \
+             elsewhere",
+            keeper.folder
+        ));
     }
     None
 }
 
 /// A private folder (0700), made when missing; a link or a folder owned by
 /// someone else is refused.
-pub(crate) fn private_dir(path: &Path, owner: u32) -> Result<(), Error> {
+pub(crate) fn private_dir(path: &Path, owner: u32, keeper: &Keeper) -> Result<(), Error> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::DirBuilder::new()
@@ -249,19 +268,20 @@ pub(crate) fn private_dir(path: &Path, owner: u32) -> Result<(), Error> {
                     }
                 })
                 .map_err(|e| Error::io(path, e))?;
-            private_dir_check(path, owner)
+            private_dir_check(path, owner, keeper)
         }
         Err(e) => Err(Error::io(path, e)),
-        Ok(_) => private_dir_check(path, owner),
+        Ok(_) => private_dir_check(path, owner, keeper),
     }
 }
 
-fn private_dir_check(path: &Path, owner: u32) -> Result<(), Error> {
+fn private_dir_check(path: &Path, owner: u32, keeper: &Keeper) -> Result<(), Error> {
     let m = std::fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
     if m.file_type().is_symlink() || !m.is_dir() || m.uid() != owner || m.mode() & 0o077 != 0 {
         return Err(Error::Invariant(format!(
-            "{}: perf's launcher folder must be a private folder of yours (no link)",
-            path.display()
+            "{}: {} must be a private folder of yours (no link)",
+            path.display(),
+            keeper.folder
         )));
     }
     Ok(())
@@ -270,7 +290,7 @@ fn private_dir_check(path: &Path, owner: u32) -> Result<(), Error> {
 /// Lock `path` (made when missing), shared or exclusive; after the lock the
 /// locked file must still be the one at `path`, a regular file (build note
 /// 4) — a link or a swapped file is retried, never held.
-pub(crate) fn lock_file(path: &Path, exclusive: bool) -> Result<File, Error> {
+pub(crate) fn lock_file(path: &Path, exclusive: bool, keeper: &Keeper) -> Result<File, Error> {
     for _ in 0..100 {
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -292,16 +312,18 @@ pub(crate) fn lock_file(path: &Path, exclusive: bool) -> Result<File, Error> {
             }
             Ok(now) if now.file_type().is_symlink() => {
                 return Err(Error::Invariant(format!(
-                    "{}: perf's lock is a link — remove it",
-                    path.display()
+                    "{}: {} is a link — remove it",
+                    path.display(),
+                    keeper.lock
                 )))
             }
             _ => continue,
         }
     }
     Err(Error::Invariant(format!(
-        "{}: could not hold perf's lock",
-        path.display()
+        "{}: could not hold {}",
+        path.display(),
+        keeper.lock
     )))
 }
 
@@ -338,30 +360,30 @@ pub(crate) fn launcher(host: &HostDirs, progress: &mut dyn FnMut(&str)) -> Resul
             "perf runs on macOS only for now — the Linux launcher is not built yet".into(),
         ));
     }
-    let (canonical, owner) = cache_root(host)?;
+    let (canonical, owner) = cache_root(host, &PERF)?;
     launcher_in(&canonical, owner, progress)
 }
 
 /// The cache root, resolved, private and made when missing, and who owns it:
 /// where a program the harness builds for itself and runs outside the
 /// sandbox may lie, since no profile lets a tool or a run write there.
-pub(crate) fn cache_root(host: &HostDirs) -> Result<(PathBuf, u32), Error> {
+pub(crate) fn cache_root(host: &HostDirs, keeper: &Keeper) -> Result<(PathBuf, u32), Error> {
     let owner = std::fs::metadata(&host.home)
         .map_err(|e| Error::io(&host.home, e))?
         .uid();
     let root = host.perf_cache.clone();
-    if let Some(words) = refuse_cache(&root, host) {
+    if let Some(words) = refuse_cache(&root, host, keeper) {
         return Err(Error::Invariant(words));
     }
     let caches = root
         .parent()
         .and_then(Path::parent)
-        .ok_or_else(|| Error::Invariant("perf's launcher folder has no parent".into()))?;
+        .ok_or_else(|| Error::Invariant(format!("{} has no parent", keeper.folder)))?;
     std::fs::create_dir_all(caches).map_err(|e| Error::io(caches, e))?;
-    private_dir(root.parent().unwrap_or(&root), owner)?;
-    private_dir(&root, owner)?;
+    private_dir(root.parent().unwrap_or(&root), owner, keeper)?;
+    private_dir(&root, owner, keeper)?;
     let canonical = root.canonicalize().map_err(|e| Error::io(&root, e))?;
-    if let Some(words) = refuse_cache(&canonical, host) {
+    if let Some(words) = refuse_cache(&canonical, host, keeper) {
         return Err(Error::Invariant(words));
     }
     Ok((canonical, owner))
@@ -378,7 +400,7 @@ pub(crate) fn launcher_in(
     if let Some(note) = &compiler.note {
         progress(note);
     }
-    let exclusive = lock_file(&canonical.join(".lock"), true)?;
+    let exclusive = lock_file(&canonical.join(".lock"), true, &PERF)?;
     let dir = canonical.join(version_name(&compiler));
     let current = load_built(&dir);
     let (perfrun, perfgo) = match current {
@@ -401,7 +423,7 @@ pub(crate) fn launcher_in(
             build(&dir, &compiler, owner)?
         }
     };
-    let shared = lock_file(&dir.join(".lock"), false)?;
+    let shared = lock_file(&dir.join(".lock"), false, &PERF)?;
     remove_stale(canonical, &dir, LAUNCHERS);
     drop(exclusive);
     let launcher = Launcher {
@@ -454,7 +476,7 @@ pub(crate) fn cache_state(host: &HostDirs, find: fn() -> Result<Compiler, Error>
         Err(e) => return CannotUse(Error::io(&host.home, e).to_string()),
     };
     let root = &host.perf_cache;
-    if let Some(words) = refuse_cache(root, host) {
+    if let Some(words) = refuse_cache(root, host, &PERF) {
         return CannotUse(words);
     }
     // Missing, the run makes it — then still needs its compiler.
@@ -467,7 +489,7 @@ pub(crate) fn cache_state(host: &HostDirs, find: fn() -> Result<Compiler, Error>
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
             Err(e) => return CannotUse(Error::io(dir, e).to_string()),
             Ok(_) => {
-                if let Err(e) = private_dir_check(dir, owner) {
+                if let Err(e) = private_dir_check(dir, owner, &PERF) {
                     return CannotUse(e.to_string());
                 }
             }
@@ -477,7 +499,7 @@ pub(crate) fn cache_state(host: &HostDirs, find: fn() -> Result<Compiler, Error>
         Ok(c) => c,
         Err(e) => return CannotUse(Error::io(root, e).to_string()),
     };
-    if let Some(words) = refuse_cache(&canonical, host) {
+    if let Some(words) = refuse_cache(&canonical, host, &PERF) {
         return CannotUse(words);
     }
     let compiler = match find() {
@@ -500,7 +522,7 @@ pub(crate) fn cache_state(host: &HostDirs, find: fn() -> Result<Compiler, Error>
             None => WillBuild,
         };
     }
-    match lock_file(&dir.join(".lock"), false) {
+    match lock_file(&dir.join(".lock"), false, &PERF) {
         Ok(shared) => match load_built(&dir) {
             Some((perfrun, perfgo)) => CacheState::Current(Launcher {
                 perfrun,
@@ -603,7 +625,7 @@ mod cache_state_tests {
             perf_cache: home.0.join("Caches/ruharness/perf"),
             work: home.0.join("Caches/ruharness/work"),
         };
-        if let Some(refused) = refuse_cache(&host.perf_cache, &host) {
+        if let Some(refused) = refuse_cache(&host.perf_cache, &host, &PERF) {
             assert_eq!(words(cache_state(&host, compiler)), refused);
             eprintln!(
                 "skipped: the test binary lies in a temporary folder ({}), which perf \
@@ -807,7 +829,7 @@ mod cache_state_tests {
             return;
         };
         host.tmpdir = Some(host.home.clone());
-        let tmpdir_words = refuse_cache(&host.perf_cache, &host).unwrap();
+        let tmpdir_words = refuse_cache(&host.perf_cache, &host, &PERF).unwrap();
         assert!(tmpdir_words.contains("TMPDIR"), "{tmpdir_words}");
         assert_eq!(words(cache_state(&host, no_compiler)), tmpdir_words);
         assert_eq!(words(cache_state(&host, compiler)), tmpdir_words);
@@ -853,25 +875,25 @@ fn load_built(dir: &Path) -> Option<(Hashed, Hashed)> {
 /// `TMPDIR` a fresh 0700 folder inside it.
 fn build(dir: &Path, compiler: &Compiler, owner: u32) -> Result<(Hashed, Hashed), Error> {
     let sources = [("perfrun", PERFRUN_C), ("perfgo", PERFGO_C)];
-    let [perfrun, perfgo] = compile(dir, compiler, owner, sources, "perf's launcher")?;
+    let [perfrun, perfgo] = compile(dir, compiler, owner, sources, &PERF)?;
     let hashes = format!("perfrun {}\nperfgo {}\n", perfrun.digest, perfgo.digest);
     harness_core::ledger::write_atomic(&dir.join(HASHES_FILE), hashes.as_bytes())?;
     Ok((perfrun, perfgo))
 }
 
 /// Compile each of `sources` (a name, its C) to `dir`/<name>, `dir` a private
-/// folder made when missing; `whose` names them in the refusal of one that
+/// folder made when missing; `keeper` names them in the refusal of one that
 /// does not compile.
 pub(crate) fn compile<const N: usize>(
     dir: &Path,
     compiler: &Compiler,
     owner: u32,
     sources: [(&str, &str); N],
-    whose: &str,
+    keeper: &Keeper,
 ) -> Result<[Hashed; N], Error> {
-    private_dir(dir, owner)?;
+    private_dir(dir, owner, keeper)?;
     let tmp = dir.join("tmp");
-    private_dir(&tmp, owner)?;
+    private_dir(&tmp, owner, keeper)?;
     let mut out = Vec::new();
     for (name, source) in sources {
         let src = tmp.join(format!("{name}.c"));
@@ -909,7 +931,8 @@ pub(crate) fn compile<const N: usize>(
                 .take(5)
                 .collect();
             return Err(Error::Invariant(format!(
-                "{whose} does not build: {}",
+                "{} does not build: {}",
+                keeper.program,
                 first.join(" / ")
             )));
         }
@@ -917,7 +940,7 @@ pub(crate) fn compile<const N: usize>(
     }
     let _ = std::fs::remove_dir_all(&tmp);
     out.try_into()
-        .map_err(|_| Error::Invariant(format!("{whose} was not built whole")))
+        .map_err(|_| Error::Invariant(format!("{} was not built whole", keeper.program)))
 }
 
 /// Remove stale version folders under the cache root, those whose names begin
@@ -1654,7 +1677,7 @@ mod tests {
         let tmp = crate::testutil::TempDir::new(tag);
         let root = tmp.path().join("cache");
         let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
-        private_dir(&root, owner).expect("root");
+        private_dir(&root, owner, &PERF).expect("root");
         let canonical = root.canonicalize().expect("canonical");
         let mut said = Vec::new();
         let l = launcher_in(&canonical, owner, &mut |w: &str| said.push(w.to_string()))
@@ -3222,21 +3245,21 @@ mod tests {
         let mut host = HostDirs::from_env().expect("host");
         let default_tmpdir = host.tmpdir.clone();
         host.perf_cache = PathBuf::from("/private/var/folders/xy/T/ruharness/perf");
-        assert!(refuse_cache(&host.perf_cache, &host)
+        assert!(refuse_cache(&host.perf_cache, &host, &PERF)
             .expect("refused")
             .contains("temporary folder"));
         // A TMPDIR under the home folder holding the cache.
         host.tmpdir = Some(host.home.clone());
         host.perf_cache = host.home.join("Library/Caches/ruharness/perf");
-        assert!(refuse_cache(&host.perf_cache, &host)
+        assert!(refuse_cache(&host.perf_cache, &host, &PERF)
             .expect("refused")
             .contains("TMPDIR"));
         // The default TMPDIR under /var/folders is accepted.
         host.tmpdir = default_tmpdir;
         host.cargo_home = None;
-        assert_eq!(refuse_cache(&host.perf_cache, &host), None);
+        assert_eq!(refuse_cache(&host.perf_cache, &host, &PERF), None);
         host.cargo_home = Some(host.home.join("Library"));
-        assert!(refuse_cache(&host.perf_cache, &host)
+        assert!(refuse_cache(&host.perf_cache, &host, &PERF)
             .expect("refused")
             .contains("CARGO_HOME"));
     }
@@ -3379,7 +3402,7 @@ mod tests {
         std::fs::write(&elsewhere, "").expect("file");
         let lock = tmp.path().join(".lock");
         std::os::unix::fs::symlink(&elsewhere, &lock).expect("link");
-        let err = lock_file(&lock, true).expect_err("refused");
+        let err = lock_file(&lock, true, &PERF).expect_err("refused");
         assert!(err.to_string().contains("perf's lock is a link"), "{err}");
     }
 

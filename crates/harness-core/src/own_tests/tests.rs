@@ -322,53 +322,85 @@ fn unprepared() -> Ended {
     }
 }
 
+fn unprepared_in_time() -> Ended {
+    Ended::NotPreparedInTime {
+        line: "make helper".into(),
+    }
+}
+
+/// What every combination of endings in the three places comes to, by hand. A
+/// row is the ending with the C and the one with the stand-in; its six letters
+/// are for the ending as the program stands, in the order of `endings`.
 #[test]
 fn the_runs_come_to_a_pass_only_when_all_three_carry_it() {
-    use Outcome::*;
-    // (the C, the stand-in, as it stands) → with Rust in it, without any.
-    let next = None;
-    for (runs, with_rust, without) in [
-        (vec![], next, next),
-        (vec![ended(0)], next, next),
-        (vec![ended(3)], Some(CDoesNotPass), Some(CDoesNotPass)),
-        (vec![Ended::OutOfTime], Some(OutOfTime), Some(OutOfTime)),
-        (vec![unprepared()], Some(NotPrepared), Some(NotPrepared)),
-        (
-            vec![Ended::CouldNotBeStarted],
-            Some(NotStarted),
-            Some(NotStarted),
-        ),
-        (vec![ended(0), ended(1)], next, Some(NothingInRust)),
-        (vec![ended(0), Ended::OutOfTime], next, Some(NothingInRust)),
-        (
-            vec![ended(0), ended(0)],
-            Some(StandInPasses),
-            Some(StandInPasses),
-        ),
-        (
-            vec![ended(0), unprepared()],
-            Some(NotPrepared),
-            Some(NotPrepared),
-        ),
-        (
-            vec![ended(0), Ended::CouldNotBeStarted],
-            Some(NotStarted),
-            Some(NotStarted),
-        ),
-    ] {
-        let runs: Vec<&Ended> = runs.iter().collect();
-        assert_eq!(judge(&runs, true), with_rust, "{runs:?}");
-        assert_eq!(judge(&runs, false), without, "{runs:?}");
+    // 0; not 0; out of time; a `first` line failed; one out of time; not
+    // started.
+    let endings = [
+        ended(0),
+        ended(3),
+        Ended::OutOfTime,
+        unprepared(),
+        unprepared_in_time(),
+        Ended::CouldNotBeStarted,
+    ];
+    let table: [[&str; 6]; 6] = [
+        // With the C: 0. Then with the stand-in, in the same order.
+        ["BBBBBB", "PRRRRX", "WWWWWW", "NNNNNN", "NNNNNN", "XXXXXX"],
+        // Not 0.
+        ["CCCCCC", "CCCCCC", "CCCCCC", "CCCCCC", "CCCCCC", "CCCCCC"],
+        // Out of time.
+        ["TTTTTT", "TTTTTT", "TTTTTT", "TTTTTT", "TTTTTT", "TTTTTT"],
+        // A `first` line failed.
+        ["NNNNNN", "NNNNNN", "NNNNNN", "NNNNNN", "NNNNNN", "NNNNNN"],
+        // A `first` line out of time.
+        ["NNNNNN", "NNNNNN", "NNNNNN", "NNNNNN", "NNNNNN", "NNNNNN"],
+        // Not started.
+        ["XXXXXX", "XXXXXX", "XXXXXX", "XXXXXX", "XXXXXX", "XXXXXX"],
+    ];
+    let named = |letter: char| match letter {
+        'P' => Outcome::Passes,
+        'R' => Outcome::RustDoesNotPass,
+        'C' => Outcome::CDoesNotPass,
+        'B' => Outcome::StandInPasses,
+        'W' => Outcome::StandInOutOfTime,
+        'N' => Outcome::NotPrepared,
+        'T' => Outcome::OutOfTime,
+        _ => Outcome::NotStarted,
+    };
+    let mut passes = Vec::new();
+    for (c, rows) in endings.iter().zip(table) {
+        for (stand_in, row) in endings.iter().zip(rows) {
+            for (last, letter) in endings.iter().zip(row.chars()) {
+                let outcome = judge(&[c, stand_in, last], true);
+                assert_eq!(
+                    outcome,
+                    Some(named(letter)),
+                    "{c:?}, {stand_in:?}, {last:?}"
+                );
+                if outcome == Some(Outcome::Passes) {
+                    passes.push((c.clone(), stand_in.clone(), last.clone()));
+                }
+                // With no Rust in the program, the third run says nothing.
+                let without = match named(letter) {
+                    Outcome::Passes | Outcome::RustDoesNotPass => Outcome::NothingInRust,
+                    Outcome::NotStarted if *c == ended(0) && *stand_in == ended(3) => {
+                        Outcome::NothingInRust
+                    }
+                    other => other,
+                };
+                assert_eq!(judge(&[c, stand_in, last], false), Some(without));
+            }
+            // Before the third run: it is made only when the first two are
+            // worth it, and only with Rust in the program.
+            let so_far = [c, stand_in];
+            let worth_it = *c == ended(0) && *stand_in == ended(3);
+            assert_eq!(judge(&so_far, true).is_none(), worth_it, "{so_far:?}");
+            assert!(judge(&so_far, false).is_some(), "{so_far:?}");
+        }
+        assert_eq!(judge(&[c], true).is_none(), *c == ended(0), "{c:?}");
     }
-    for (last, outcome) in [
-        (ended(0), Passes),
-        (ended(1), RustDoesNotPass),
-        (Ended::OutOfTime, RustDoesNotPass),
-        (unprepared(), RustDoesNotPass),
-        (Ended::CouldNotBeStarted, NotStarted),
-    ] {
-        assert_eq!(judge(&[&ended(0), &ended(1), &last], true), Some(outcome));
-    }
+    assert_eq!(judge(&[], true), None);
+    assert_eq!(passes, [(ended(0), ended(3), ended(0))]);
 }
 
 fn run(given: Given, ended: Ended, seconds: f64) -> RunReport {
@@ -488,6 +520,18 @@ fn a_finding_names_both_logs_both_times_and_the_way_to_the_piece() {
          with the program as it stands (1 of 2 pieces in Rust): there the line `make helper` \
          ended with 2, so your command was not run"
     );
+    let late = said(&with(unprepared_in_time()), &["x"]);
+    assert_eq!(
+        late[0],
+        "A FINDING. Your command passes with the program all in C, in 2.0 s, and does not pass \
+         with the program as it stands (1 of 2 pieces in Rust): there the line `make helper` had \
+         not ended after 30 minutes and was stopped, so your command was not run"
+    );
+    assert_eq!(
+        late[5],
+        "if it may only need longer, raise `minutes` for this suite in \
+         migration/tools/t-main/own-tests/suites.toml (at most 240)"
+    );
 }
 
 #[test]
@@ -533,6 +577,17 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
              this again",
         ]
     );
+    let late = said(&c_only(Outcome::NotPrepared, unprepared_in_time()), &["x"]);
+    assert_eq!(
+        (&*late[0], &*late[4]),
+        (
+            "COULD NOT BE PREPARED. With the program all in C, the line `make helper` had not \
+             ended after 30 minutes and was stopped, so your command was not run, and nothing is \
+             said of the Rust",
+            "mend that line of `first` in migration/tools/t-main/own-tests/suites.toml, or raise \
+             `minutes` for this suite (at most 240), then run this again"
+        )
+    );
     assert_eq!(
         said(&c_only(Outcome::NotStarted, Ended::CouldNotBeStarted), &[])[0],
         "COULD NOT BE STARTED. With the program all in C the confinement did not start your \
@@ -548,8 +603,8 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
         said(&two(Outcome::StandInPasses, ended(0)), &[]),
         [
             "SAYS NOTHING OF THE RUST. Your command passes with the stand-in, a program that \
-             only fails, as with the C: it passes whatever program it is given. So it was not \
-             run with the Rust",
+             only fails, as with the C, so a pass would not show that your tests use the program \
+             they are given. It was not run with the Rust",
             "what to check: does {program} stand where your test command takes the program's \
              path, in migration/tools/t-main/own-tests/suites.toml? The tests may build and run \
              a program of their own instead",
@@ -568,6 +623,38 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
         "that line ended with 0 with the C, so it seems to use the program under test: write it \
          into `run`, before your command and joined to it with `&&`, in \
          migration/tools/t-main/own-tests/suites.toml"
+    );
+    let late = said(&two(Outcome::NotPrepared, unprepared_in_time()), &["x"]);
+    assert_eq!(
+        (&*late[0], &*late[4]),
+        (
+            "COULD NOT BE PREPARED. With the stand-in, a program that only fails, the line `make \
+             helper` had not ended after 30 minutes and was stopped, so your command was not run, \
+             and nothing is said of the Rust",
+            "that line ended with the C, so it seems to wait for the program under test: give it \
+             a limit of its own in migration/tools/t-main/own-tests/suites.toml, for it must end \
+             with a program that only fails, too"
+        )
+    );
+    assert_eq!(
+        said(
+            &two(Outcome::StandInOutOfTime, Ended::OutOfTime),
+            &["waiting"]
+        ),
+        [
+            "CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM. With the stand-in, a program that \
+             only fails, your command had not ended after 30 minutes and was stopped; with the \
+             program all in C it took 1.0 s. A command that waits for the program cannot be told \
+             from one that ignores it and is slow, so it was not run with the Rust, and nothing \
+             is said of it",
+            "the last line of its log:",
+            "  | waiting",
+            "its whole log: migration/tools/t-main/own-tests/logs/play/stand-in.log",
+            "what to do: a test that waits without end for a program that fails needs a limit of \
+             its own, or is left out of this command. If the command only needs longer, raise \
+             `minutes` for this suite in migration/tools/t-main/own-tests/suites.toml (at most \
+             240)",
+        ]
     );
     let mut none = two(Outcome::NothingInRust, ended(1));
     none.accepted.clear();
@@ -624,6 +711,12 @@ fn each_run_is_told_as_it_starts_and_as_it_ends() {
             unprepared(),
             "with the program all in C: could not be prepared (the line `make helper` ended with \
              2), 1.0 s",
+        ),
+        (
+            Given::StandIn,
+            unprepared_in_time(),
+            "with the stand-in, a program that only fails: could not be prepared (the line `make \
+             helper` had not ended after 1 minute, and was stopped), 1.0 s",
         ),
         (
             Given::C,
@@ -748,12 +841,33 @@ fn the_report_is_written_field_by_field_and_keeps_the_other_suites() {
         (Outcome::NothingInRust, "nothing-in-rust"),
         (Outcome::CDoesNotPass, "c-does-not-pass"),
         (Outcome::StandInPasses, "stand-in-passes"),
+        (Outcome::StandInOutOfTime, "stand-in-out-of-time"),
         (Outcome::NotPrepared, "not-prepared"),
         (Outcome::OutOfTime, "out-of-time"),
         (Outcome::NotStarted, "not-started"),
     ] {
         assert_eq!(serde_json::to_value(outcome).expect("json"), word);
     }
+    assert_eq!(
+        serde_json::to_value(unprepared_in_time()).expect("json"),
+        serde_json::json!({ "how": "not-prepared-in-time", "line": "make helper" })
+    );
+}
+
+#[test]
+fn what_is_about_to_run_is_shown_as_the_file_has_it_and_safe_to_show() {
+    let text = "[[suite]]\nname = \"play\"\nfirst = [\"make helper\", \"echo a\\tb\"]\n\
+                run = \"sh t.sh {program} \u{202e}x\"\n";
+    let suite = parse(text).expect("reads").remove(0);
+    assert_eq!(
+        what_it_runs(&suite),
+        [
+            "this is what it runs:",
+            "  first: make helper",
+            "  first: echo a?b",
+            "  run: sh t.sh {program} ?x",
+        ]
+    );
 }
 
 #[test]

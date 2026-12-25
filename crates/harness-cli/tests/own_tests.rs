@@ -230,6 +230,24 @@ fn with_every_piece_in_c_two_runs_are_made_and_each_other_case_is_told() {
     // A project set up before anything moved: two runs, nothing to compare.
     let first = at("own-tests: play: running it with the program all in C (at most 30 minutes)…");
     assert!(means < first);
+    // What is about to run is shown first, as the file has it.
+    assert_eq!(
+        lines[first - 2..first],
+        [
+            "own-tests: play: this is what it runs:",
+            "own-tests: play:   run: sh tests/run.sh {program}",
+        ]
+    );
+    let unready = at("own-tests: unready: this is what it runs:");
+    assert_eq!(
+        lines[unready + 1..unready + 5],
+        [
+            "own-tests: unready:   first: echo ready",
+            "own-tests: unready:   first: exit 4",
+            "own-tests: unready:   first: echo never",
+            "own-tests: unready:   run: echo never; {program}",
+        ]
+    );
     let play: Vec<String> = lines[first..first + 6]
         .iter()
         .map(|l| no_times(l))
@@ -256,7 +274,10 @@ fn with_every_piece_in_c_two_runs_are_made_and_each_other_case_is_told() {
     // One that ignores the program: told, and no third run.
     assert!(said
         .line("own-tests: blind: SAYS NOTHING OF THE RUST.")
-        .ends_with("it passes whatever program it is given. So it was not run with the Rust"));
+        .ends_with(
+            "so a pass would not show that your tests use the program they are given. It was not \
+             run with the Rust"
+        ));
     // One that does not pass with the C: its last lines, both streams in the
     // order written, and no run after it.
     let broken = at("own-tests: broken: CANNOT JUDGE THE RUST.");
@@ -333,7 +354,9 @@ fn rust_that_does_as_the_c_passes_and_rust_that_differs_is_a_finding() {
     p.callee(two::CALLEE_RS).suites(&format!(
         "{PLAY}program = \"my two\"\nminutes = 7\n\
          [[suite]]\nname = \"env\"\nfirst = [\"cp tests/run.sh t.sh\"]\n\
-         run = 'sh t.sh \"$TWO\"'\nenv = {{ TWO = \"{{program}}\", PATH = \"/usr/bin:/bin\" }}\n"
+         run = 'echo \"$n $s $line\"; sh t.sh \"$TWO\"'\n\
+         env = {{ TWO = \"{{program}}\", PATH = \"/usr/bin:/bin\", n = \"one\", s = \"two\", \
+         line = \"three\" }}\n"
     ));
     let said = p.run(&[]);
     assert_eq!(said.code, 0, "{said:?}");
@@ -427,7 +450,8 @@ fn rust_that_does_as_the_c_passes_and_rust_that_differs_is_a_finding() {
     let report = p.report();
     assert_eq!(report["suites"][0]["outcome"], "rust-does-not-pass");
     assert_eq!(report["suites"][1], env_before);
-    assert_eq!(p.log("env", "as-it-stands"), "got 355 162\n");
+    // Each name the suite set reached the command with its own value.
+    assert_eq!(p.log("env", "as-it-stands"), "one two three\ngot 355 162\n");
 
     // A piece accepted whose Rust does not build: no pass is said of it.
     p.callee("this is no Rust\n");
@@ -508,7 +532,68 @@ const TRIES: &[(&str, &str)] = &[
     ),
     ("ask a system service", "launchctl print system"),
     ("lock a file", "chflags uchg tests/run.sh"),
+    // Each of these takes back what it did, were it ever let through.
+    (
+        "keep a file from being removed by an access rule",
+        "chmod +a 'everyone deny delete' tests/run.sh && chmod -N tests/run.sh",
+    ),
+    (
+        "read another program's old-style shared memory",
+        "python3 tests/shm.py use {shared}",
+    ),
+    (
+        "remove another program's old-style shared memory",
+        "python3 tests/shm.py remove {shared}",
+    ),
+    (
+        "start a program of a folder it may not read",
+        "'{harness}' --version",
+    ),
 ];
+
+/// Old-style (System V) shared memory: `make` a piece and print its number,
+/// `use` or `remove` the piece of that number.
+const SHM_PY: &str =
+    "import ctypes, sys\nc = ctypes.CDLL(None)\nc.shmat.restype = ctypes.c_void_p\n\
+if sys.argv[1] == 'make':\n    print(c.shmget(0, ctypes.c_size_t(4096), 0o1600))\n\
+elif sys.argv[1] == 'use':\n    \
+sys.exit(c.shmat(int(sys.argv[2]), None, 0) in (None, 2**64 - 1))\n\
+else:\n    sys.exit(c.shmctl(int(sys.argv[2]), 0, None) != 0)\n";
+
+/// A piece of such memory another program made, removed with the test.
+struct Shared {
+    script: PathBuf,
+    id: String,
+}
+
+impl Shared {
+    fn ask(script: &Path, args: &[&str]) -> std::process::Output {
+        Command::new("/usr/bin/python3")
+            .arg(script)
+            .args(args)
+            .output()
+            .expect("python3")
+    }
+
+    fn make(script: PathBuf) -> Shared {
+        let out = Shared::ask(&script, &["make"]);
+        let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(id.parse::<u32>().is_ok(), "{out:?}");
+        Shared { script, id }
+    }
+
+    fn may(&self, what: &str) -> bool {
+        Shared::ask(&self.script, &[what, &self.id])
+            .status
+            .success()
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.may("remove");
+    }
+}
 
 /// Reads the arguments and environment of the process it is given.
 const ARGS_PY: &str = "import ctypes, sys\nc = ctypes.CDLL(None)\n\
@@ -522,6 +607,10 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let outside = p.tmp.path().join("outside");
     write(&outside.join("secret.txt"), "secret");
     write(&p.root.join("tests/args.py"), ARGS_PY);
+    let shm = p.root.join("tests/shm.py");
+    write(&shm, SHM_PY);
+    let shared = Shared::make(shm);
+    assert!(shared.may("use"), "outside the confinement it can be used");
     // A place that would take the connection, were there a network.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
     listener.set_nonblocking(true).expect("nonblocking");
@@ -530,6 +619,8 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let fill = |text: &str| {
         text.replace("{port}", &port)
             .replace("{pid}", &pid)
+            .replace("{shared}", &shared.id)
+            .replace("{harness}", env!("CARGO_BIN_EXE_harness"))
             .replace("{outside}", outside.to_str().expect("text"))
             .replace("{root}", p.root.to_str().expect("text"))
     };
@@ -562,6 +653,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
          python3 -c 'import subprocess as s; print(\"left:\", s.Popen([\"sleep\", \"600\"], \
          start_new_session=True).pid)'\n\
          env | cut -d= -f1 | sort | tr '\\n' ' '; echo; echo \"path: $PATH\"\n\
+         echo \"$ASAN_OPTIONS $UBSAN_OPTIONS\"\n\
          [ $reached = 0 ] && sh tests/run.sh \"$1\"\n",
     );
     write(&p.root.join("tests/try.sh"), &script);
@@ -589,7 +681,8 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "input: 0",
         "own session: True",
         "path: /usr/bin:/bin:/usr/sbin:/sbin",
-        "HOME MINE PATH PWD SHLVL TMPDIR TOP _ ",
+        "ASAN_OPTIONS HOME MINE PATH PWD SHLVL TMPDIR TOP UBSAN_OPTIONS _ ",
+        "symbolize=0 symbolize=0",
         "got 355 162",
     ] {
         assert!(log.lines().any(|l| l == line), "no {line:?}: {log}");
@@ -601,6 +694,10 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         assert!(!runs(left.expect("one was left")), "{run}: {left:?}");
     }
     assert!(listener.accept().is_err(), "nobody connected");
+    assert!(
+        shared.may("use"),
+        "the other program's memory is still there"
+    );
     assert_eq!(p.fingerprint(), before, "the project is as it was");
     assert_eq!(
         std::fs::read_dir(&outside).expect("folder").count(),

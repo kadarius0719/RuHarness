@@ -7,14 +7,17 @@
 //! in Rust, the rest C), each time in a fresh copy of the project and inside
 //! the confinement: no network; nothing of the person's home can be read but
 //! that copy and the program under test; nothing can be written but that copy
-//! and a temporary folder of its own (one exception: the one temporary file
-//! macOS's own `diff` makes in `/tmp` when it is given another command's
-//! output); no terminal, so nothing can ask the person for anything; every
-//! process the command started is gone when the run ends. It says "pass" of the program as it stands only when, in the
-//! same call, the same command ended with 0 with the C and did not end with 0
-//! with the stand-in. It asks no model, and it changes nothing of the project
-//! but its own folder: no source file, no verdict, no record of a piece, no
-//! report of another command.
+//! and a temporary folder of its own (one exception: files named
+//! `/tmp/diff.XXXXXXXX`, for macOS's `diff` needs one when it is given another
+//! command's output); no terminal and no control of another process, so
+//! nothing can ask the person for anything; every process the command started
+//! is gone when the run ends. It says "passes" of the program as it stands
+//! only when, in the same call, the test command ended with 0 with the C,
+//! ended by itself and not with 0 with the stand-in, and ended with 0 with the
+//! program as it stands. It asks no model, and it changes nothing of the
+//! project outside the tool's own folder (`migration/`); there it writes the
+//! results, the logs and build files, as `harness inputs check` does: no
+//! verdict, no record of a piece, no report of another command.
 //!
 //! This module holds what needs no build and no run: the person's file and
 //! its strict reader ([`parse`]), what the runs come to ([`judge`]), the
@@ -511,7 +514,10 @@ fn parse_suite(
 
 /// `line` with every [`PROGRAM`] replaced by `path`, quoted for the shell as
 /// it stands there: bare, inside double quotes or inside single quotes. So a
-/// path with a space in it stays one word, however the person wrote it.
+/// path with a space in it stays one word, but for one place: a command
+/// written inside double quotes (`"$( {program} -v )"`, or between backticks),
+/// where the shell begins its quoting anew and this reader does not. There the
+/// program is best named by an `env` value of the suite: `"$( "$TOOL" -v )"`.
 pub fn line_with(line: &str, path: &str) -> String {
     #[derive(PartialEq)]
     enum Quote {
@@ -601,7 +607,7 @@ pub enum Ended {
         /// Its exit code.
         code: i32,
     },
-    /// It had not ended when the time was up, and was stopped.
+    /// The test command had not ended when the time was up, and was stopped.
     OutOfTime,
     /// A `first` line did not end with 0, so the test command was not run.
     CouldNotBePrepared {
@@ -609,6 +615,12 @@ pub enum Ended {
         line: String,
         /// Its exit code.
         code: i32,
+    },
+    /// The time was up while a `first` line ran, so the test command was not
+    /// started.
+    NotPreparedInTime {
+        /// The line, as the person wrote it.
+        line: String,
     },
     /// The confinement did not start it.
     CouldNotBeStarted,
@@ -652,9 +664,14 @@ pub enum Outcome {
     NothingInRust,
     /// Does not pass with the C.
     CDoesNotPass,
-    /// Passes with the stand-in: it passes whatever it is given.
+    /// Passes with the stand-in too: a pass would not show that the tests use
+    /// the program they are given.
     StandInPasses,
-    /// Could not be prepared with the C or with the stand-in.
+    /// Had not ended with the stand-in when the time was up: whether the tests
+    /// notice what they are given is not known.
+    StandInOutOfTime,
+    /// Could not be prepared with the C or with the stand-in: a `first` line
+    /// failed, or had not ended when the time was up.
     NotPrepared,
     /// Ran out of time with the C.
     OutOfTime,
@@ -665,22 +682,31 @@ pub enum Outcome {
 /// What `ended` (the runs made so far, in the order of [`RUNS`]) come to, or
 /// `None` when the next run is to be made. `any_rust`: the program as it
 /// stands holds the Rust of at least one piece.
+///
+/// [`Outcome::Passes`] comes of one combination alone: the test command ended
+/// with 0 with the C, ended by itself and not with 0 with the stand-in, and
+/// ended with 0 with the program as it stands.
 pub fn judge(ended: &[&Ended], any_rust: bool) -> Option<Outcome> {
     let (c, stand_in, as_it_stands) = (ended.first(), ended.get(1), ended.get(2));
     match c? {
         Ended::Ended { code: 0 } => {}
         Ended::Ended { .. } => return Some(Outcome::CDoesNotPass),
         Ended::OutOfTime => return Some(Outcome::OutOfTime),
-        Ended::CouldNotBePrepared { .. } => return Some(Outcome::NotPrepared),
+        Ended::CouldNotBePrepared { .. } | Ended::NotPreparedInTime { .. } => {
+            return Some(Outcome::NotPrepared)
+        }
         Ended::CouldNotBeStarted => return Some(Outcome::NotStarted),
     }
     match stand_in? {
         Ended::Ended { code: 0 } => return Some(Outcome::StandInPasses),
-        // One that never ends with a program that only fails did not end
-        // with 0 either: the tests do notice what they are given.
-        Ended::Ended { .. } | Ended::OutOfTime => {}
+        Ended::Ended { .. } => {}
+        // One that waits for the program cannot be told from one that ignores
+        // it and is slow.
+        Ended::OutOfTime => return Some(Outcome::StandInOutOfTime),
         // The command itself was not run: whether it notices is not known.
-        Ended::CouldNotBePrepared { .. } => return Some(Outcome::NotPrepared),
+        Ended::CouldNotBePrepared { .. } | Ended::NotPreparedInTime { .. } => {
+            return Some(Outcome::NotPrepared)
+        }
         Ended::CouldNotBeStarted => return Some(Outcome::NotStarted),
     }
     if !any_rust {
@@ -689,7 +715,10 @@ pub fn judge(ended: &[&Ended], any_rust: bool) -> Option<Outcome> {
     Some(match as_it_stands? {
         Ended::Ended { code: 0 } => Outcome::Passes,
         Ended::CouldNotBeStarted => Outcome::NotStarted,
-        _ => Outcome::RustDoesNotPass,
+        Ended::Ended { .. }
+        | Ended::OutOfTime
+        | Ended::CouldNotBePrepared { .. }
+        | Ended::NotPreparedInTime { .. } => Outcome::RustDoesNotPass,
     })
 }
 
@@ -830,9 +859,9 @@ pub const WHAT_PASSES_MEANS: &str = "\"passes\" means one thing here: your comma
 /// Said once in a call: what a run has not.
 pub const WHAT_A_RUN_HAS_NOT: &str = "each run is made in a fresh copy of the project, with no \
                                       network and no terminal; it can read nothing else of your \
-                                      home folder, and write only in the copy, $HOME and $TMPDIR \
-                                      (macOS's `diff` may also make its one temporary file in \
-                                      /tmp)";
+                                      home folder, and write only in the copy, $HOME and $TMPDIR, \
+                                      and in files named /tmp/diff.XXXXXXXX (macOS's `diff` needs \
+                                      one)";
 
 /// The stand-in, as the sentences name it.
 const STAND_IN: &str = "the stand-in, a program that only fails";
@@ -864,6 +893,20 @@ fn minutes_words(minutes: u32) -> String {
     format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
 }
 
+/// Said before a suite's first run: what is about to run, as the person's file
+/// (which may have come with somebody else's project) has it.
+pub fn what_it_runs(suite: &Suite) -> Vec<String> {
+    let mut lines = vec!["this is what it runs:".to_string()];
+    lines.extend(
+        suite
+            .first
+            .iter()
+            .map(|line| format!("  first: {}", crate::text::safe_line(line))),
+    );
+    lines.push(format!("  run: {}", crate::text::safe_line(&suite.run)));
+    lines
+}
+
 /// Said before a run is made.
 pub fn starting_words(suite: &Suite, given: Given, in_rust: usize, pieces: usize) -> String {
     format!(
@@ -885,6 +928,11 @@ pub fn ended_words(suite: &Suite, run: &RunReport, in_rust: usize, pieces: usize
         Ended::CouldNotBePrepared { line, code } => format!(
             "could not be prepared (the line `{}` ended with {code})",
             crate::text::safe_line(line)
+        ),
+        Ended::NotPreparedInTime { line } => format!(
+            "could not be prepared (the line `{}` had not ended after {}, and was stopped)",
+            crate::text::safe_line(line),
+            minutes_words(suite.minutes)
         ),
         Ended::CouldNotBeStarted => "could not be started".to_string(),
     };
@@ -964,6 +1012,12 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
                     "there the line `{}` ended with {code}, so your command was not run",
                     crate::text::safe_line(line)
                 ),
+                Some(Ended::NotPreparedInTime { line }) => format!(
+                    "there the line `{}` had not ended after {} and was stopped, so your command \
+                     was not run",
+                    crate::text::safe_line(line),
+                    minutes_words(suite.minutes)
+                ),
                 Some(Ended::Ended { code }) => {
                     format!(
                         "there it ended with {code}, after {}",
@@ -984,7 +1038,7 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
             ));
             if matches!(
                 report.run(Given::AsItStands).map(|r| &r.ended),
-                Some(Ended::OutOfTime)
+                Some(Ended::OutOfTime | Ended::NotPreparedInTime { .. })
             ) {
                 lines.push(format!(
                     "if it may only need longer, raise `minutes` for this suite in {file} (at \
@@ -1048,8 +1102,9 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
         }
         Outcome::StandInPasses => {
             lines.push(format!(
-                "SAYS NOTHING OF THE RUST. Your command passes with {STAND_IN}, as with the C: \
-                 it passes whatever program it is given. So it was not run with the Rust"
+                "SAYS NOTHING OF THE RUST. Your command passes with {STAND_IN}, as with the C, \
+                 so a pass would not show that your tests use the program they are given. It was \
+                 not run with the Rust"
             ));
             lines.push(format!(
                 "what to check: does {PROGRAM} stand where your test command takes the program's \
@@ -1060,32 +1115,68 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
                 log(Given::StandIn)
             ));
         }
+        Outcome::StandInOutOfTime => {
+            lines.push(format!(
+                "CANNOT SAY WHETHER YOUR TESTS NOTICE THE PROGRAM. With {STAND_IN}, your command \
+                 had not ended after {} and was stopped; with the program all in C it took {}. A \
+                 command that waits for the program cannot be told from one that ignores it and \
+                 is slow, so it was not run with the Rust, and nothing is said of it",
+                minutes_words(suite.minutes),
+                took(Given::C)
+            ));
+            explain(&mut lines, Given::StandIn);
+            lines.push(format!(
+                "what to do: a test that waits without end for a program that fails needs a \
+                 limit of its own, or is left out of this command. If the command only needs \
+                 longer, raise `minutes` for this suite in {file} (at most {})",
+                MINUTES.1
+            ));
+        }
         Outcome::NotPrepared => {
             let (given, line, code) = report
                 .runs
                 .iter()
                 .find_map(|r| match &r.ended {
                     Ended::CouldNotBePrepared { line, code } => {
-                        Some((r.given, line.as_str(), *code))
+                        Some((r.given, line.as_str(), Some(*code)))
                     }
+                    Ended::NotPreparedInTime { line } => Some((r.given, line.as_str(), None)),
                     _ => None,
                 })
-                .unwrap_or((Given::C, "", 0));
+                .unwrap_or((Given::C, "", None));
             lines.push(format!(
-                "COULD NOT BE PREPARED. With {}, the line `{}` ended with {code}, so your \
-                 command was not run, and nothing is said of the Rust",
+                "COULD NOT BE PREPARED. With {}, the line `{}` {}, so your command was not run, \
+                 and nothing is said of the Rust",
                 given_words(given, 0, 0),
-                crate::text::safe_line(line)
+                crate::text::safe_line(line),
+                match code {
+                    Some(code) => format!("ended with {code}"),
+                    None => format!(
+                        "had not ended after {} and was stopped",
+                        minutes_words(suite.minutes)
+                    ),
+                }
             ));
             explain(&mut lines, given);
-            lines.push(if given == Given::StandIn {
-                format!(
+            lines.push(match (given, code) {
+                (Given::StandIn, Some(_)) => format!(
                     "that line ended with 0 with the C, so it seems to use the program under \
                      test: write it into `run`, before your command and joined to it with `&&`, \
                      in {file}"
-                )
-            } else {
-                format!("mend that line of `first` in {file}, then run this again")
+                ),
+                (Given::StandIn, None) => format!(
+                    "that line ended with the C, so it seems to wait for the program under test: \
+                     give it a limit of its own in {file}, for it must end with a program that \
+                     only fails, too"
+                ),
+                (_, Some(_)) => {
+                    format!("mend that line of `first` in {file}, then run this again")
+                }
+                (_, None) => format!(
+                    "mend that line of `first` in {file}, or raise `minutes` for this suite (at \
+                     most {}), then run this again",
+                    MINUTES.1
+                ),
             });
         }
         Outcome::OutOfTime => {
@@ -1172,8 +1263,8 @@ pub const STARTER: &str = r#"schema_version = 1
 # program under test: write it where your tests take that path.
 #
 # Each run is made in a fresh copy of the project, with no network and no terminal. It can read
-# nothing else of your home folder, and it can write only in that copy, in $HOME and in $TMPDIR
-# (macOS's `diff` may also make its one temporary file in /tmp).
+# nothing else of your home folder, and it can write only in that copy, in $HOME and $TMPDIR, and
+# in files named /tmp/diff.XXXXXXXX (macOS's `diff` needs one).
 #
 # [[suite]]
 # name = "cli"                          # a plain name

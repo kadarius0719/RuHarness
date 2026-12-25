@@ -4,7 +4,7 @@
 use super::log::{Log, MAX_LOG_BYTES};
 use crate::exec;
 use crate::perf::build::Hashed;
-use crate::perf::launcher::{cache_root, compile, find_compiler, lock_file, remove_stale};
+use crate::perf::launcher::{cache_root, compile, find_compiler, lock_file, remove_stale, Keeper};
 use crate::sandbox::HostDirs;
 use harness_core::error::Error;
 use std::collections::BTreeMap;
@@ -24,7 +24,18 @@ const TESTRUN_C: &str = include_str!("testrun.c");
 const HELPER_DIR: &str = "own-tests-runner-";
 const HASHES_FILE: &str = "hashes";
 /// The helper, as a sentence names it.
-const WHOSE: &str = "the small helper that runs your tests";
+const HELPER: Keeper = Keeper {
+    program: "the small helper that runs your tests",
+    cannot_keep: "the small helper that runs your tests cannot be kept there",
+    folder: "the folder of the small helper that runs your tests",
+    lock: "the lock of the small helper that runs your tests",
+};
+
+/// Said when neither the helper nor a second try could tell that all of a
+/// run's processes are gone.
+const LEFT_BEHIND: &str = "running your tests: the helper ended before it said how the run ended, \
+                           and processes your tests started may still run: nothing is known of \
+                           the run, and restarting the computer ends them";
 
 /// How long after the limit the helper may take to kill what is left and
 /// say so, before the harness takes over.
@@ -34,14 +45,18 @@ const HELPER_MARGIN: Duration = Duration::from_secs(60);
 /// own, in order, the test command last; how each ended is said on descriptor
 /// 3, which the lines themselves do not get. `$0` is how many lines come
 /// before the test command: one of them that does not end with 0 ends it all.
+///
+/// The lines get the run's whole environment through this shell, so a name of
+/// its own would hide the person's: each is longer than a name a suite's `env`
+/// may set ([`harness_core::own_tests::MAX_NAME_BYTES`]).
 const DRIVER: &str = r#"printf 'begin\n' >&3
-n=0
-for line do
-  /bin/sh -c "$line" 3>&-
-  s=$?
-  printf 'line %s %s\n' "$n" "$s" >&3
-  if [ "$n" -lt "$0" ] && [ "$s" -ne 0 ]; then exit 0; fi
-  n=$((n+1))
+ruharness_own_tests_number_of_this_line=0
+for ruharness_own_tests_text_of_this_line do
+  /bin/sh -c "$ruharness_own_tests_text_of_this_line" 3>&-
+  ruharness_own_tests_code_of_this_line=$?
+  printf 'line %s %s\n' "$ruharness_own_tests_number_of_this_line" "$ruharness_own_tests_code_of_this_line" >&3
+  if [ "$ruharness_own_tests_number_of_this_line" -lt "$0" ] && [ "$ruharness_own_tests_code_of_this_line" -ne 0 ]; then exit 0; fi
+  ruharness_own_tests_number_of_this_line=$((ruharness_own_tests_number_of_this_line+1))
 done
 "#;
 
@@ -57,9 +72,16 @@ pub(crate) struct Helper {
 /// the harness's own source by a compiler only the system may change, and
 /// kept where no tool and no run may write ([`cache_root`]).
 pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
-    let (root, owner) = cache_root(host)
-        .map_err(|e| Error::Invariant(format!("{WHOSE} cannot be kept in its folder: {e}")))?;
-    helper_in(&root, owner)
+    cache_root(host, &HELPER)
+        .and_then(|(root, owner)| helper_in(&root, owner))
+        .map_err(|e| match e {
+            Error::Interrupted => e,
+            e => Error::Invariant(format!(
+                "no test was run, for {} cannot be made ready: {e}. Put that right, then run this \
+                 again",
+                HELPER.program
+            )),
+        })
 }
 
 /// [`helper`] in the resolved, private cache root `root`. Its earlier
@@ -79,7 +101,7 @@ fn helper_in(root: &Path, owner: u32) -> Result<Helper, Error> {
     let digest = harness_core::hash::bytes_hash(&framed);
     let hex = digest.trim_start_matches(harness_core::hash::HASH_PREFIX);
     let dir = root.join(format!("{HELPER_DIR}{}", &hex[..16]));
-    let exclusive = lock_file(&root.join(".lock"), true)?;
+    let exclusive = lock_file(&root.join(".lock"), true, &HELPER)?;
     let built = std::fs::read_to_string(dir.join(HASHES_FILE))
         .ok()
         .and_then(|text| {
@@ -95,12 +117,12 @@ fn helper_in(root: &Path, owner: u32) -> Result<Helper, Error> {
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
             }
-            let [testrun] = compile(&dir, &compiler, owner, [("testrun", TESTRUN_C)], WHOSE)?;
+            let [testrun] = compile(&dir, &compiler, owner, [("testrun", TESTRUN_C)], &HELPER)?;
             harness_core::ledger::write_atomic(&dir.join(HASHES_FILE), testrun.digest.as_bytes())?;
             testrun
         }
     };
-    let shared = lock_file(&dir.join(".lock"), false)?;
+    let shared = lock_file(&dir.join(".lock"), false, &HELPER)?;
     remove_stale(root, &dir, HELPER_DIR);
     drop(exclusive);
     Ok(Helper {
@@ -202,8 +224,11 @@ pub(crate) enum End {
     Command(i32),
     /// Line `at` of `first` did not end with 0.
     First { at: usize, code: i32 },
-    /// The time was up.
+    /// The time was up while the test command ran.
     Limit,
+    /// The time was up while line `at` of `first` ran: the test command was
+    /// not started.
+    FirstLimit { at: usize },
     /// The confinement did not start the shell.
     NotStarted,
 }
@@ -235,7 +260,14 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
     let internal = |what: &str, e: std::io::Error| {
         Error::Invariant(format!("running your tests: {what}: {e}"))
     };
-    spec.helper.testrun.check()?;
+    if spec.helper.testrun.check().is_err() {
+        return Err(Error::Invariant(format!(
+            "running your tests: {} changed after it was built ({}): run this again, and it is \
+             built anew",
+            HELPER.program,
+            spec.helper.testrun.path.display()
+        )));
+    }
     let (ours, theirs) = UnixStream::pair().map_err(|e| internal("a socket pair", e))?;
     let limit_ms = u64::try_from(spec.limit.as_millis()).unwrap_or(u64::MAX / 4);
     let marks = Marks::of(spec.folder, spec.beside);
@@ -290,22 +322,27 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
         });
     }
     let record = record(ours, spec.limit.saturating_add(HELPER_MARGIN));
+    let mut swept = true;
     if record.is_none() {
         // The helper ended, or is stuck, without its record: end it, and what
         // it would have ended.
         exec::kill_process_group(child.id());
         let _ = child.wait();
-        let _ = Command::new(&spec.helper.testrun.path)
+        swept = Command::new(&spec.helper.testrun.path)
             .arg("sweep")
             .args(marks.args())
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success());
     }
     let _ = child.wait();
     drop(live);
+    if !swept {
+        return Err(Error::Invariant(LEFT_BEHIND.into()));
+    }
     let record = record.ok_or_else(|| {
         Error::Invariant(
             "running your tests: the helper ended before it said how the run ended, so nothing \
@@ -401,25 +438,31 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
              run, and restarting the computer ends them"
         ));
     }
-    let end = match (ended.as_str(), codes.as_slice()) {
-        ("limit", _) => End::Limit,
-        ("by-itself", _) if !begun => End::NotStarted,
-        ("by-itself", codes) if codes.len() > first => End::Command(codes[first]),
-        ("by-itself", codes) => match codes.iter().position(|code| *code != 0) {
-            Some(at) => End::First {
-                at,
-                code: codes[at],
-            },
-            // The shell itself was ended (a test may kill its parents): the
-            // line it was running did not end with 0.
-            None if shell != 0 && codes.len() == first => End::Command(shell),
-            None if shell != 0 => End::First {
-                at: codes.len(),
-                code: shell,
-            },
-            None => return Err(broken()),
-        },
+    let by_itself = match ended.as_str() {
+        "by-itself" => true,
+        "limit" => false,
         _ => return Err("the run was stopped from outside: run this again".to_string()),
+    };
+    // The lines that ended are said as they ended, also when the time was up
+    // just after; the time is charged to the line that was running.
+    let failed = codes.iter().take(first).position(|code| *code != 0);
+    let end = match (codes.get(first), failed) {
+        _ if !begun => End::NotStarted,
+        (Some(code), _) => End::Command(*code),
+        (None, Some(at)) => End::First {
+            at,
+            code: codes[at],
+        },
+        (None, None) if !by_itself && codes.len() == first => End::Limit,
+        (None, None) if !by_itself => End::FirstLimit { at: codes.len() },
+        // The shell itself was ended (a test may kill its parents): the line
+        // it was running did not end with 0.
+        (None, None) if shell != 0 && codes.len() == first => End::Command(shell),
+        (None, None) if shell != 0 => End::First {
+            at: codes.len(),
+            code: shell,
+        },
+        (None, None) => return Err(broken()),
     };
     Ok((end, Duration::from_millis(ms.max(0) as u64)))
 }
@@ -436,7 +479,7 @@ mod tests {
     fn test_helper(tmp: &TempDir) -> (Helper, PathBuf) {
         let root = tmp.path().join("cache");
         let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
-        private_dir(&root, owner).expect("private root");
+        private_dir(&root, owner, &HELPER).expect("private root");
         (helper_in(&root, owner).expect("the helper"), root)
     }
 
@@ -518,6 +561,166 @@ mod tests {
         assert!(ours_before.is_some(), "the run's own was left");
     }
 
+    /// Before every run the system is asked whether a process of the run may
+    /// take control of another, in every kind, and nothing is run unless the
+    /// answer is no. ASKED only: trying it could put macOS's password dialog on
+    /// the person's screen.
+    #[test]
+    fn nothing_runs_when_one_process_could_take_control_of_another() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-control");
+        let (helper, _) = test_helper(&tmp);
+        let (folder, beside) = (tmp.path().join("r1"), tmp.path().join("beside"));
+        std::fs::create_dir_all(folder.join(super::super::PROGRAM_DIR)).expect("folders");
+        std::fs::create_dir(&beside).expect("folder");
+        let host = HostDirs::from_env().expect("HOME is set");
+        let whole = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: &tmp.path().join("project"),
+            run: &folder,
+        })
+        .expect("renders");
+        let made = |profile: &str| {
+            run(&RunSpec {
+                helper: &helper,
+                profile,
+                folder: &folder,
+                beside: &beside,
+                cwd: &folder,
+                env: &BTreeMap::new(),
+                first: &[],
+                run: "echo ran",
+                limit: Duration::from_secs(60),
+            })
+            .map(|ran| (ran.end, String::from_utf8_lossy(&ran.log).into_owned()))
+            .map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            made(&whole),
+            Ok((End::Command(0), "ran\n".to_string())),
+            "the whole profile is proved"
+        );
+        for rule in [
+            "(deny mach*)\n",
+            "(deny mach-task-special-port-get mach-task-special-port-set \
+             mach-task-exception-port-set)\n",
+        ] {
+            assert_eq!(whole.matches(rule).count(), 1, "{rule}");
+            assert_eq!(
+                made(&whole.replace(rule, "")),
+                Err(
+                    "running your tests: the helper could not make the confinement: a program of \
+                     your tests could ask for control of another one, and macOS might then ask \
+                     you for your password"
+                        .to_string()
+                ),
+                "{rule}"
+            );
+        }
+        // A macOS that does not know a rule's name starts nothing in it.
+        assert_eq!(
+            made(&format!("{whole}(deny no-such-operation)\n")),
+            Err(
+                "running your tests: the helper could not make the confinement: the confinement \
+                 did not start a program (this macOS may not know one of its rules)"
+                    .to_string()
+            )
+        );
+        // With nothing beside the run to ask about, no sweep says it is done.
+        for (beside, done) in [(beside.clone(), true), (tmp.path().join("no"), false)] {
+            let swept = Command::new(&helper.testrun.path)
+                .arg("sweep")
+                .args(Marks::of(&folder, &beside).args())
+                .stdin(Stdio::null())
+                .status()
+                .expect("starts");
+            assert_eq!(swept.success(), done, "{}", beside.display());
+        }
+        // A helper that is not the one that was built is not started.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&helper.testrun.path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, b"x"))
+            .expect("changed");
+        assert_eq!(
+            made(&whole),
+            Err(format!(
+                "running your tests: the small helper that runs your tests changed after it was \
+                 built ({}): run this again, and it is built anew",
+                helper.testrun.path.display()
+            ))
+        );
+    }
+
+    /// The cache is perf's too, but no refusal of this command speaks of perf.
+    #[test]
+    fn a_helper_that_cannot_be_kept_is_named_with_what_to_do() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-words");
+        let mut host = HostDirs::from_env().expect("HOME is set");
+        host.home = tmp.path().join("home");
+        std::fs::create_dir(&host.home).expect("folder");
+        host.perf_cache = host.home.join("Library/Caches/ruharness/perf");
+        assert_eq!(
+            helper(&host).expect_err("refused").to_string(),
+            "no test was run, for the small helper that runs your tests cannot be made ready: \
+             your home folder is inside a temporary folder, which every build tool may write — \
+             the small helper that runs your tests cannot be kept there. Put that right, then \
+             run this again"
+        );
+        let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&host.home, &link).expect("link");
+        for words in [
+            private_dir(&link, owner, &HELPER)
+                .expect_err("a link")
+                .to_string(),
+            lock_file(&link, true, &HELPER)
+                .expect_err("a folder")
+                .to_string(),
+        ] {
+            assert!(!words.contains("perf"), "{words}");
+        }
+        assert_eq!(
+            private_dir(&link, owner, &HELPER)
+                .expect_err("a link")
+                .to_string(),
+            format!(
+                "{}: the folder of the small helper that runs your tests must be a private \
+                 folder of yours (no link)",
+                link.display()
+            )
+        );
+    }
+
+    /// No name of the shell text is one a suite's `env` may set.
+    #[test]
+    fn the_shell_text_has_no_name_a_person_may_use() {
+        let mut names = 0;
+        for word in DRIVER.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if word.starts_with("ruharness") {
+                assert!(
+                    word.len() > harness_core::own_tests::MAX_NAME_BYTES,
+                    "{word}"
+                );
+                names += 1;
+            }
+        }
+        // Three names, in ten places: every `$` and every assignment is one of them, `$0`,
+        // `$?` or `$((`.
+        assert_eq!(names, 10, "{DRIVER}");
+        let dollars = DRIVER.matches('$').count();
+        let known = DRIVER.matches("$ruharness").count()
+            + DRIVER.matches("$0").count()
+            + DRIVER.matches("$?").count()
+            + DRIVER.matches("$((").count();
+        assert_eq!(dollars, known, "{DRIVER}");
+    }
+
     /// An earlier helper goes once a newer one stands, but never one a run
     /// holds, and the newest other stays, as perf's launchers do.
     #[test]
@@ -528,7 +731,7 @@ mod tests {
         let tmp = TempDir::new("own-tests-stale");
         let root = tmp.path().join("cache");
         let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
-        private_dir(&root, owner).expect("private root");
+        private_dir(&root, owner, &HELPER).expect("private root");
         let others = [
             "own-tests-runner-aaaa",
             "own-tests-runner-bbbb",
@@ -593,8 +796,18 @@ mod tests {
             ("begin\nline 0 0\n", "by-itself", 137, End::Command(137)),
             ("begin\n", "by-itself", 137, End::First { at: 0, code: 137 }),
             ("", "by-itself", 71, End::NotStarted),
+            // The time is charged to the line it ran out in.
             ("begin\nline 0 0\n", "limit", 137, End::Limit),
-            ("", "limit", 137, End::Limit),
+            ("begin\n", "limit", 137, End::FirstLimit { at: 0 }),
+            ("", "limit", 137, End::NotStarted),
+            // A line that had ended by then is said as it ended.
+            ("begin\nline 0 0\nline 1 7\n", "limit", 137, End::Command(7)),
+            (
+                "begin\nline 0 2\n",
+                "limit",
+                137,
+                End::First { at: 0, code: 2 },
+            ),
         ] {
             let text = format!("{said}{}", tail(how, shell, 0));
             assert_eq!(parse_record(&text, 1), Ok((end, took)), "{text}");

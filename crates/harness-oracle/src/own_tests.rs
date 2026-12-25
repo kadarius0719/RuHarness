@@ -4,7 +4,8 @@
 //! made up; the program all in C, then a stand-in that only fails, then the
 //! program as it stands; each run in a fresh copy of the project, inside the
 //! confinement, every process gone at its end; no model is asked, and nothing
-//! of the project changes but the command's own folder.
+//! of the project changes outside the tool's own folder, where the builds write
+//! their files (the results and the logs are the command's to write).
 //!
 //! The two programs are built by [`crate::inputs_check::build_two`], the code
 //! `harness build --to` and `harness inputs check` build theirs with. The
@@ -250,9 +251,16 @@ impl OwnTests {
             run: scratch,
         })?;
         // Only what is set here reaches the person's lines: `PATH`, a `HOME`
-        // and a `TMPDIR` of the run's own, then the suite's `env` on top
-        // (which may set `PATH`, and not the two folders).
+        // and a `TMPDIR` of the run's own, and the word to the sanitizers to
+        // start no symbolizer (`atos` asks for control of the program that
+        // failed, for which macOS may ask the person's password); then the
+        // suite's `env` on top (which may not set the two folders).
         let mut env = BTreeMap::from([("PATH".to_string(), RUN_PATH.to_string())]);
+        env.extend(
+            crate::sanitizer_words::ENV
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string())),
+        );
         env.extend(
             suite
                 .env
@@ -281,6 +289,9 @@ impl OwnTests {
         let ended = match ran.end {
             run::End::Command(code) => Ended::Ended { code },
             run::End::Limit => Ended::OutOfTime,
+            run::End::FirstLimit { at } => Ended::NotPreparedInTime {
+                line: suite.first[at].clone(),
+            },
             run::End::First { at, code } => Ended::CouldNotBePrepared {
                 line: suite.first[at].clone(),
                 code,
