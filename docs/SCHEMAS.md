@@ -6775,20 +6775,20 @@ instead; nothing is built before the whole file reads.
 ("`harness build --to`"), in `<ledger>/build/.own-tests/`. **The stand-in** is a two-line shell
 script: it prints nothing and ends with 1.
 
-**One run.** `$TMPDIR/ruharness-own-tests-<random>/` (0700) holds `project/` (a copy of the
-project but for `migration/` and `.git` at its top: files with their permissions and times,
-links as links, never followed; a socket, a named pipe or a device is left out and said),
-`program/<name>`, and empty `home/` and `tmp/`. It is emptied and laid out again for each run, so
-the three have the same paths, and removed at the end, by Ctrl-C too. Two copies that differ (the
-project was changed meanwhile) end the command: nothing can be compared. The lines run in
-`project/`, one after another in shells of their own, standard output and standard error in one
-pipe. A `first` line that does not end with 0 ends the run. The limit is one for the whole run,
-and the time is charged to the line it ran out in: when that is a `first` line, the test command
-was not started, and the record says so. Then the next run is made only when it is worth it: the
-stand-in when the command ended with 0 with the C; the program as it stands when the command ended
-by itself and not with 0 with the stand-in, and at least one piece's Rust is in it. A command that
-had not ended with the stand-in cannot be told from one that ignores the program and is slow, so
-it is no step to a pass.
+**One run.** `$TMPDIR/ruharness-own-tests-<random>/` (0700) holds `project/` (a copy of the project
+but for `migration/` and `.git` at its top: files with their permissions and times, links as links,
+never followed; a socket, a named pipe or a device is left out and said; a file locked in the
+project (Finder's "Locked", `chflags uchg`) is copied without its lock), `program/<name>`, and empty
+`home/` and `tmp/`. It is emptied and laid out again for each run, so the three have the same paths,
+and removed at the end, by Ctrl-C too. Two copies that differ (the project was changed meanwhile)
+end the command: nothing can be compared. The lines run in `project/`, one after another in shells
+of their own, standard output and standard error in one pipe. A `first` line that does not end with
+0 ends the run. The limit is one for the whole run, and the time is charged to the line it ran out
+in: when that is a `first` line, the test command was not started, and the record says so. Then the
+next run is made only when it is worth it: the stand-in when the command ended with 0 with the C;
+the program as it stands when the command ended by itself and not with 0 with the stand-in, and at
+least one piece's Rust is in it. A command that had not ended with the stand-in cannot be told from
+one that ignores the program and is slow, so it is no step to a pass.
 
 **The environment** is `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` (`home/`), `TMPDIR` (`tmp/`),
 and `ASAN_OPTIONS=symbolize=0` and `UBSAN_OPTIONS=symbolize=0` (a sanitizer's symbolizer, `atos`,
@@ -6798,16 +6798,23 @@ Standard input is empty. The same for all three.
 
 **The confinement** (`harness_oracle`'s `render_own_tests_profile`, a macOS `sandbox-exec` profile):
 everything macOS can refuse is refused, and an act is allowed only because something a project's
-tests ordinarily do fails without it. (Seven names of its list macOS 27 takes in no such rule, among
-them `mach-message-send` and `iokit-external-method`; six of them cannot be asked about either.)
+tests ordinarily do fails without it. "Everything" is the list
+`crates/harness-oracle/src/own_tests/macos-27.0.1-acts.txt`, the 210 names macOS 27.0.1's own
+sandbox library knows. A test holds each of them against the profile: it is named in a rule, or it
+belongs to one of the three allowed groups (`file-read*`, `file-write*`, `process-exec*`), or it is
+itself the name of a group whose acts are all ruled on, or it is one of the seven macOS takes in no
+such rule (`mach-message-send` and `iokit-external-method` among them; six of the seven cannot be
+asked about either). And the names that are allowed anywhere are exactly those the test writes out.
 What tests ordinarily do is a list of commands and small programs
 (`crates/harness-cli/tests/fixtures/own-tests-needs.sh`: shell tools, `make`, `cc`, `c++`, a library
 loaded at run time, threads, processes, signals, locks, sanitizers, Python with its
 `multiprocessing`), which a test runs inside the confinement. The list of acts was made on macOS
 27.0.1. On another macOS a run may need an act more: then the test command does not pass with the C,
-and its log says "Operation not permitted". A macOS that does not know one of the acts by name
-starts nothing in the profile: the command then says that this macOS may not know one of its rules,
-and runs nothing. Where there is no `sandbox-exec` the command refuses, and no option runs it
+and its log says "Operation not permitted". And a later macOS may know an act this list does not.
+Nothing here refuses such an act by name, `(deny default)` alone left some fifty open on macOS
+27.0.1, and the tool does not notice. A macOS that does not know one of the acts by name starts
+nothing in the profile: the command then says that this macOS may not know one of its rules, and
+runs nothing. Where there is no `sandbox-exec` the command refuses, and no option runs it
 unconfined.
 
 Allowed are:
@@ -6818,7 +6825,8 @@ Allowed are:
 | start a program, a script by its first line, a copy of oneself (`process-exec*`, `process-exec-interpreter`, `process-fork`) | as reading | the shell; a script |
 | write: make, fill, date and remove a file, set its mode, its owner and its extended attributes (`file-write*`) | `project/`, `home/`, `tmp/`, a few device nodes, and the one exception below | `mkdir`, `cmp`, `rm`, `chmod`, `utimes`, `tar` |
 | a second name, a clone (`file-link`, `file-clone`) | within the run's folder, see below | `ln`, `cp -c` |
-| lock a file, ask about its disk (`file-lock`, `fs-info`) | any it may open | `flock`; `cp`, `tar` |
+| lock a file (`file-lock`) | within the run's folder | `flock` |
+| ask about a disk: its size, its free room, its kind (`fs-info`, what `statfs` tells) | any disk, by the path of something on it that the run may ask about | `cp`, `tar` |
 | named semaphores (`ipc-posix-sem-*`) | any, by name | Python's `multiprocessing` |
 | signals, a priority (`signal`, `system-sched`) | the run's own processes | `kill`; `nice` |
 | ask about a process and its signature (`process-info-pidinfo`, `process-info-codesignature`) | the run's own processes | `mktemp`, `cc`; `perl` |
@@ -6831,8 +6839,9 @@ network whole, this computer's own addresses and Unix sockets by name included (
 sockets inside a program works). Terminals and pseudo-terminals. Set-user-id programs (`sudo`,
 `ps`). Of a process outside the run: signals, a change of its priority, its arguments, its
 environment, its program's path and whatever else macOS counts as `process-info*` (the system's
-plain list of processes stays readable: numbers, names, owners). Control of ANY other process, one
-of the same run included, in every kind (its task port to control, read, inspect or name it, its
+plain list of processes stays readable: numbers, names, owners). A process's own use of the
+computer, when it asks through `proc_pid_rusage` (`getrusage` works). Control of ANY other process,
+one of the same run included, in every kind (its task port to control, read, inspect or name it, its
 special and exception ports), and the system's own process inspectors by their exact paths
 (`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`, `/usr/sbin/dtrace`): a debugger or
 `leaks --atExit` takes control of a process it started itself, and macOS, which decides that outside
@@ -6889,8 +6898,12 @@ any that a run holds; the others are removed.
 
 **What a run could still do**: fill the disk through its own folders; use the processor, the memory
 and the process slots until its limit; read the system's files and whatever is readable outside the
-folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log; use,
-remove or leave behind named semaphores, those of the same user's other programs too (Python's
+folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log; find
+out whether a file or folder whose full name it guesses is there, in the home folder too, because by
+the disk's other name (`/System/Volumes/Data/Users/…`) macOS answers "No such file or directory" for
+one that is not there and "Operation not permitted" for one that is (by its ordinary name the answer
+is the same for both; it cannot read it, and it cannot list what a folder holds); use, remove or
+leave behind named semaphores, those of the same user's other programs too (Python's
 `multiprocessing` needs them); and read, change, remove or leave behind files named `/tmp/diff.` and
 eight letters or digits, another program's too. The tool does not remove those, because it cannot
 tell them from another program's. So the runs are not wholly apart: such a file or such a semaphore
