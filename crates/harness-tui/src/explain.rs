@@ -1972,8 +1972,8 @@ fn inputs(app: &App) -> Explained {
         ),
         "Compared: everything each prints, how it ends and the files it leaves.".into(),
         "A skip: a run on which the C program itself gives no steady answer (it crashes, does \
-         not finish, prints too much, or differs between two runs) is left out, never counted \
-         as agreeing."
+         not finish, prints too much, or differs between two runs), or whose input or a file \
+         beside it could not be read, is left out, never counted as agreeing."
             .into(),
         "What it does not prove: it compares with the C, so it shows where your Rust differs \
          from the C, never whether the C itself is right; and it runs only the ways your \
