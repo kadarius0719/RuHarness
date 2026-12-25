@@ -1,0 +1,274 @@
+/*
+ * testrun: one run of a project's own tests (docs/SCHEMAS.md
+ * "`<ledger>/own-tests/`"), started by the harness, outside the sandbox.
+ *
+ *   testrun run <profile> <inside> <outside> <limit ms> <cwd> <argv...>
+ *
+ * It starts `/usr/bin/sandbox-exec -p <profile> <argv...>` in a session of
+ * its own (so there is no terminal to open), with an empty standard input,
+ * standard output and standard error on testrun's own standard output, and a
+ * pipe on descriptor 3 to which the command line's own shell says how each
+ * line ended. When that shell ends, the limit passes, the harness closes
+ * testrun's standard input (a socket) or a signal asks, every process of the
+ * run is killed, also one that left its group and its session, and a record is
+ * written to the socket.
+ *
+ * How a process of the run is told from any other: it is in the run's own
+ * sandbox, which every process a sandboxed one starts is in for good. The
+ * system answers what a process's sandbox lets it do (`sandbox_check`: a
+ * question to the kernel by process id, nothing is attached to and nothing is
+ * read of the process): of the run is what may read <inside>, a path that only
+ * this run's profile allows, and may not read <outside>, the folder above.
+ * Before the command is started, a `sleep` in the same profile and in a
+ * session of its own must be found that way and killed, and testrun itself
+ * must not be: if the system ever answers otherwise, nothing is run.
+ *
+ *   testrun sweep <inside> <outside>
+ *
+ * kills what is left of a run whose testrun was itself killed.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <libproc.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+/* libsystem_sandbox; no header declares them. */
+extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
+extern const int SANDBOX_CHECK_NO_REPORT;
+#define FILTER_PATH 1
+
+#define SOCKET 0
+#define STATUS_FD 3
+#define STATUS_MAX 1024
+/* How long the killing may take before testrun says that some are left. */
+#define SWEEP_MS 10000
+#define CANARY_MS 10000
+
+static volatile sig_atomic_t asked_to_stop = 0;
+
+static void on_signal(int sig) {
+  (void)sig;
+  asked_to_stop = 1;
+}
+
+/* Time the computer was awake: a run is not charged for a night's sleep. */
+static int64_t now_ms(void) {
+  return (int64_t)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000u);
+}
+
+static void nap(int ms) {
+  struct timespec t = {ms / 1000, (long)(ms % 1000) * 1000000L};
+  nanosleep(&t, NULL);
+}
+
+static void say(const char *text) {
+  size_t left = strlen(text);
+  while (left > 0) {
+    ssize_t n = write(SOCKET, text, left);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return;
+    text += n;
+    left -= (size_t)n;
+  }
+}
+
+static int fail(const char *what) {
+  char line[256];
+  snprintf(line, sizeof line, "error %s: %s\nend\n", what, strerror(errno));
+  say(line);
+  return 1;
+}
+
+/* Whether `pid` is a process of the run. */
+static int of_the_run(pid_t pid, const char *inside, const char *outside) {
+  int type = FILTER_PATH | SANDBOX_CHECK_NO_REPORT;
+  if (pid <= 1 || pid == getpid()) return 0;
+  return sandbox_check(pid, "file-read-data", type, inside) == 0 &&
+         sandbox_check(pid, "file-read-data", type, outside) == 1;
+}
+
+/* Kill every process of the run the system lists now; how many there were,
+ * or -1 when the list cannot be had. Every process of the run is the
+ * person's: the profile lets it start nothing that becomes another user. */
+static int kill_pass(const char *inside, const char *outside) {
+  int bytes = proc_listpids(PROC_UID_ONLY, (uint32_t)getuid(), NULL, 0);
+  if (bytes <= 0) return -1;
+  size_t room = (size_t)bytes + 1024 * sizeof(pid_t);
+  pid_t *pids = malloc(room);
+  if (pids == NULL) return -1;
+  bytes = proc_listpids(PROC_UID_ONLY, (uint32_t)getuid(), pids, (int)room);
+  int found = bytes <= 0 ? -1 : 0;
+  /* A list that fills its room may be cut: count it as one that has more. */
+  if (bytes > 0 && (size_t)bytes >= room) found = 1;
+  for (int i = 0; bytes > 0 && i < bytes / (int)sizeof(pid_t); i++) {
+    if (of_the_run(pids[i], inside, outside)) {
+      kill(pids[i], SIGKILL);
+      found++;
+    }
+  }
+  free(pids);
+  return found;
+}
+
+/* Kill the run's processes until a list holds none: one listed before it is
+ * killed may have started another meanwhile. How many were left. */
+static int sweep(const char *inside, const char *outside) {
+  int64_t until = now_ms() + SWEEP_MS;
+  for (;;) {
+    int found = kill_pass(inside, outside);
+    if (found == 0) return 0;
+    if (now_ms() >= until) return found < 0 ? 1 : found;
+    nap(2);
+  }
+}
+
+/* The child's side: a session of its own, no terminal, then the sandbox. */
+static void start(const char *profile, const char *cwd, char *const *argv,
+                  int argc, int out, int status) {
+  static char *const env[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL};
+  struct rlimit no_core = {0, 0};
+  sigset_t none;
+  char **args = calloc((size_t)argc + 4, sizeof *args);
+  int null = open("/dev/null", O_RDWR);
+  if (args == NULL || null < 0 || setsid() < 0 || chdir(cwd) != 0) _exit(126);
+  for (int sig = 1; sig < NSIG; sig++) signal(sig, SIG_DFL);
+  sigemptyset(&none);
+  sigprocmask(SIG_SETMASK, &none, NULL);
+  setrlimit(RLIMIT_CORE, &no_core);
+  umask(022);
+  if (out < 0) out = null;
+  /* Out of the way of 0 to 3 first, so that no dup2 closes what the next
+   * one needs. */
+  int hold_null = fcntl(null, F_DUPFD, 10);
+  int hold_out = fcntl(out, F_DUPFD, 10);
+  int hold_status = status < 0 ? -1 : fcntl(status, F_DUPFD, 10);
+  if (hold_null < 0 || hold_out < 0 || dup2(hold_null, 0) < 0 ||
+      dup2(hold_out, 1) < 0 || dup2(hold_out, 2) < 0)
+    _exit(126);
+  if (status >= 0 && dup2(hold_status, STATUS_FD) < 0) _exit(126);
+  for (int fd = status < 0 ? 3 : 4; fd < 256; fd++) close(fd);
+  args[0] = "sandbox-exec";
+  args[1] = "-p";
+  args[2] = (char *)profile;
+  for (int i = 0; i < argc; i++) args[3 + i] = argv[i];
+  execve("/usr/bin/sandbox-exec", args, env);
+  _exit(127);
+}
+
+/* Prove that a process of the run is found and killed, whatever session it is
+ * in, before anything is run that may leave one. */
+static const char *canary(const char *profile, const char *inside,
+                          const char *outside, const char *cwd) {
+  char *argv[] = {"/bin/sleep", "600", NULL};
+  if (of_the_run(getppid(), inside, outside))
+    return "the harness itself would be taken for the run";
+  pid_t pid = fork();
+  if (pid < 0) return "fork failed";
+  if (pid == 0) start(profile, cwd, argv, 2, -1, -1);
+  int64_t until = now_ms() + CANARY_MS;
+  int found = 0, gone = 0;
+  while (!found && !gone && now_ms() < until && !asked_to_stop) {
+    found = of_the_run(pid, inside, outside);
+    if (!found) {
+      gone = waitpid(pid, NULL, WNOHANG) == pid;
+      nap(2);
+    }
+  }
+  if (gone) return "the confinement did not start a program";
+  if (found) sweep(inside, outside);
+  /* Dead by the sweep, or by its own pid when it was not found. */
+  until = now_ms() + SWEEP_MS;
+  while (!gone && now_ms() < until) {
+    gone = waitpid(pid, NULL, WNOHANG) == pid;
+    if (!gone) nap(2);
+  }
+  if (!found || !gone) {
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    return "a process of the run was not found, or not killed";
+  }
+  return NULL;
+}
+
+static int run(int argc, char **argv) {
+  const char *profile = argv[0], *inside = argv[1], *outside = argv[2];
+  long long limit = strtoll(argv[3], NULL, 10);
+  const char *cwd = argv[4];
+  char line[128];
+  int status[2];
+
+  signal(SIGPIPE, SIG_IGN);
+  signal(SIGTERM, on_signal);
+  signal(SIGINT, on_signal);
+  signal(SIGHUP, on_signal);
+  const char *why = canary(profile, inside, outside, cwd);
+  if (why != NULL) {
+    snprintf(line, sizeof line, "error %s\nend\n", why);
+    say(line);
+    return 1;
+  }
+  if (pipe(status) != 0) return fail("pipe");
+  fcntl(status[0], F_SETFL, O_NONBLOCK);
+
+  int64_t began = now_ms();
+  pid_t child = fork();
+  if (child < 0) return fail("fork");
+  if (child == 0) start(profile, cwd, argv + 5, argc - 5, 1, status[1]);
+  close(status[1]);
+
+  const char *how = NULL;
+  while (how == NULL) {
+    siginfo_t info;
+    struct pollfd socket = {SOCKET, POLLIN, 0};
+    memset(&info, 0, sizeof info);
+    /* WNOWAIT: the pid stays the child's, so its group is still the run's
+     * when it is killed below. */
+    if (waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT) == 0 &&
+        info.si_pid == child) {
+      how = "by-itself";
+    } else if (now_ms() - began >= limit) {
+      how = "limit";
+    } else if (asked_to_stop || (poll(&socket, 1, 15) > 0 && socket.revents)) {
+      how = "stopped";
+    }
+  }
+  int64_t took = now_ms() - began;
+  kill(-child, SIGKILL);
+  int left = sweep(inside, outside);
+  int ended = 0;
+  waitpid(child, &ended, 0);
+
+  /* Every writer is gone: what the pipe holds is all there is. */
+  char said[STATUS_MAX + 1];
+  size_t n = 0;
+  for (;;) {
+    ssize_t got = read(status[0], said + n, STATUS_MAX - n);
+    if (got < 0 && errno == EINTR) continue;
+    if (got <= 0) break;
+    n += (size_t)got;
+  }
+  said[n] = '\0';
+  say(said);
+  snprintf(line, sizeof line, "shell %d\nended %s\nms %lld\nleft %d\nend\n",
+           WIFSIGNALED(ended) ? 128 + WTERMSIG(ended) : WEXITSTATUS(ended), how,
+           (long long)took, left);
+  say(line);
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc >= 8 && strcmp(argv[1], "run") == 0) return run(argc - 2, argv + 2);
+  if (argc == 4 && strcmp(argv[1], "sweep") == 0)
+    return sweep(argv[2], argv[3]) == 0 ? 0 : 1;
+  fprintf(stderr, "testrun: started by the harness only\n");
+  return 2;
+}

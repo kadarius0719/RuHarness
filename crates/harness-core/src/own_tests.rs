@@ -1142,13 +1142,15 @@ pub fn explained_by(outcome: Outcome, runs: &[RunReport]) -> Option<Given> {
     }
 }
 
-/// Said of a tool that is a library: nothing is built and nothing run.
-pub fn library_refusal(tool: &str) -> String {
-    format!(
+/// Said of a tool that is a library (`l-…`): nothing is built and nothing
+/// run. `None` for a program.
+pub fn library_refusal(tool: Option<&str>) -> Option<String> {
+    let tool = tool.filter(|t| t.starts_with("l-"))?;
+    Some(format!(
         "{tool} is a library: it has no program to give to your tests, so nothing was run. The \
          page docs/topics/own-tests.md says how to link a library's tests against the Rust (\"A \
          library: link its tests against the Rust\")"
-    )
+    ))
 }
 
 /// Where there is no confinement: nothing is run, and no switch changes it.

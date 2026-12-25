@@ -235,7 +235,7 @@ fn refuse_cache(root: &Path, host: &HostDirs) -> Option<String> {
 
 /// A private folder (0700), made when missing; a link or a folder owned by
 /// someone else is refused.
-fn private_dir(path: &Path, owner: u32) -> Result<(), Error> {
+pub(crate) fn private_dir(path: &Path, owner: u32) -> Result<(), Error> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::DirBuilder::new()
@@ -270,7 +270,7 @@ fn private_dir_check(path: &Path, owner: u32) -> Result<(), Error> {
 /// Lock `path` (made when missing), shared or exclusive; after the lock the
 /// locked file must still be the one at `path`, a regular file (build note
 /// 4) — a link or a swapped file is retried, never held.
-fn lock_file(path: &Path, exclusive: bool) -> Result<File, Error> {
+pub(crate) fn lock_file(path: &Path, exclusive: bool) -> Result<File, Error> {
     for _ in 0..100 {
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -336,6 +336,14 @@ pub(crate) fn launcher(host: &HostDirs, progress: &mut dyn FnMut(&str)) -> Resul
             "perf runs on macOS only for now — the Linux launcher is not built yet".into(),
         ));
     }
+    let (canonical, owner) = cache_root(host)?;
+    launcher_in(&canonical, owner, progress)
+}
+
+/// The cache root, resolved, private and made when missing, and who owns it:
+/// where a program the harness builds for itself and runs outside the
+/// sandbox may lie, since no profile lets a tool or a run write there.
+pub(crate) fn cache_root(host: &HostDirs) -> Result<(PathBuf, u32), Error> {
     let owner = std::fs::metadata(&host.home)
         .map_err(|e| Error::io(&host.home, e))?
         .uid();
@@ -354,7 +362,7 @@ pub(crate) fn launcher(host: &HostDirs, progress: &mut dyn FnMut(&str)) -> Resul
     if let Some(words) = refuse_cache(&canonical, host) {
         return Err(Error::Invariant(words));
     }
-    launcher_in(&canonical, owner, progress)
+    Ok((canonical, owner))
 }
 
 /// [`launcher`] in the resolved, private cache root `canonical` (the
@@ -842,11 +850,28 @@ fn load_built(dir: &Path) -> Option<(Hashed, Hashed)> {
 /// Build both binaries into `dir` (0700) with a cleared environment and
 /// `TMPDIR` a fresh 0700 folder inside it.
 fn build(dir: &Path, compiler: &Compiler, owner: u32) -> Result<(Hashed, Hashed), Error> {
+    let sources = [("perfrun", PERFRUN_C), ("perfgo", PERFGO_C)];
+    let [perfrun, perfgo] = compile(dir, compiler, owner, sources, "perf's launcher")?;
+    let hashes = format!("perfrun {}\nperfgo {}\n", perfrun.digest, perfgo.digest);
+    harness_core::ledger::write_atomic(&dir.join(HASHES_FILE), hashes.as_bytes())?;
+    Ok((perfrun, perfgo))
+}
+
+/// Compile each of `sources` (a name, its C) to `dir`/<name>, `dir` a private
+/// folder made when missing; `whose` names them in the refusal of one that
+/// does not compile.
+pub(crate) fn compile<const N: usize>(
+    dir: &Path,
+    compiler: &Compiler,
+    owner: u32,
+    sources: [(&str, &str); N],
+    whose: &str,
+) -> Result<[Hashed; N], Error> {
     private_dir(dir, owner)?;
     let tmp = dir.join("tmp");
     private_dir(&tmp, owner)?;
     let mut out = Vec::new();
-    for (name, source) in [("perfrun", PERFRUN_C), ("perfgo", PERFGO_C)] {
+    for (name, source) in sources {
         let src = tmp.join(format!("{name}.c"));
         std::fs::write(&src, source).map_err(|e| Error::io(&src, e))?;
         let bin = dir.join(name);
@@ -882,16 +907,15 @@ fn build(dir: &Path, compiler: &Compiler, owner: u32) -> Result<(Hashed, Hashed)
                 .take(5)
                 .collect();
             return Err(Error::Invariant(format!(
-                "perf's launcher does not build: {}",
+                "{whose} does not build: {}",
                 first.join(" / ")
             )));
         }
         out.push(Hashed::new(&bin)?);
     }
     let _ = std::fs::remove_dir_all(&tmp);
-    let hashes = format!("perfrun {}\nperfgo {}\n", out[0].digest, out[1].digest);
-    harness_core::ledger::write_atomic(&dir.join(HASHES_FILE), hashes.as_bytes())?;
-    Ok((out[0].clone(), out[1].clone()))
+    out.try_into()
+        .map_err(|_| Error::Invariant(format!("{whose} was not built whole")))
 }
 
 /// Remove stale version folders under the cache root, keeping the current

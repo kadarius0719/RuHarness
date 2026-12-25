@@ -823,7 +823,7 @@ static LIVE_DIRS: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
 pub fn remove_live_scratch_dirs() -> usize {
     let live = LIVE_DIRS.lock().unwrap_or_else(|e| e.into_inner());
     for dir in live.iter() {
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::own_tests::copy::remove(dir);
     }
     let n = live.len();
     std::mem::forget(live);
@@ -859,7 +859,7 @@ pub(crate) fn is_live_dir(dir: &Path) -> bool {
 /// the registry stays locked for good (see [`remove_live_scratch_dirs`]):
 /// nothing to forget.
 pub(crate) fn drop_live_dir(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::own_tests::copy::remove(dir);
     if crate::exec::cancelled() {
         return;
     }
@@ -869,46 +869,52 @@ pub(crate) fn drop_live_dir(dir: &Path) {
         .remove(dir);
 }
 
-impl MapOut {
-    fn create() -> Result<MapOut, Error> {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let base_raw = std::env::temp_dir();
-        let base = base_raw
-            .canonicalize()
-            .map_err(|e| Error::io(&base_raw, e))?;
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        make_live_dir(|| {
-            for _ in 0..1000 {
-                let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let tag = harness_core::hash::bytes_hash(
-                    format!("{}-{nanos}-{n}", std::process::id()).as_bytes(),
-                );
-                let hex = tag
-                    .strip_prefix(harness_core::hash::HASH_PREFIX)
-                    .unwrap_or(&tag);
-                let dir = base.join(format!("ruharness-map-{}", &hex[..16]));
-                // Only the person can read it: it holds the whole preprocessed
-                // program and its binaries (review: a shared /tmp).
-                let made = {
-                    let mut builder = std::fs::DirBuilder::new();
-                    #[cfg(unix)]
-                    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-                    builder.create(&dir)
-                };
-                match made {
-                    Ok(()) => return Ok(dir),
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                    Err(e) => return Err(Error::io(&dir, e)),
-                }
+/// Make a new folder `$TMPDIR/<prefix><random>` that only the person can
+/// enter (review: a shared /tmp), registered for the signal's cleanup; `what`
+/// names its use in the error.
+pub(crate) fn fresh_live_dir(prefix: &str, what: &str) -> Result<PathBuf, Error> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let base_raw = std::env::temp_dir();
+    let base = base_raw
+        .canonicalize()
+        .map_err(|e| Error::io(&base_raw, e))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    make_live_dir(|| {
+        for _ in 0..1000 {
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let tag = harness_core::hash::bytes_hash(
+                format!("{}-{nanos}-{n}", std::process::id()).as_bytes(),
+            );
+            let hex = tag
+                .strip_prefix(harness_core::hash::HASH_PREFIX)
+                .unwrap_or(&tag);
+            let dir = base.join(format!("{prefix}{}", &hex[..16]));
+            let made = {
+                let mut builder = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(&dir)
+            };
+            match made {
+                Ok(()) => return Ok(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(Error::io(&dir, e)),
             }
-            Err(Error::Invariant(format!(
-                "could not create a fresh folder for the features map under {}",
-                base.display()
-            )))
-        })
-        .map(MapOut)
+        }
+        Err(Error::Invariant(format!(
+            "could not create a fresh folder for {what} under {}",
+            base.display()
+        )))
+    })
+}
+
+impl MapOut {
+    /// Only the person can read it: it holds the whole preprocessed program
+    /// and its binaries.
+    fn create() -> Result<MapOut, Error> {
+        fresh_live_dir("ruharness-map-", "the features map").map(MapOut)
     }
 
     fn path(&self) -> &Path {

@@ -105,6 +105,7 @@ mod objsyms;
 mod other_pieces;
 mod out_folder;
 mod own_headers;
+mod own_tests;
 mod perf;
 mod pool;
 mod probebuild;
@@ -148,6 +149,7 @@ pub use inputs_check::{
     inputs_check, InputsCheck, InputsProgress, RanOn, INPUTS_CHECK_BUILD_DIR, NO_PIECE_IN_RUST,
 };
 pub use layouts::layouts;
+pub use own_tests::{OwnTests, OwnTestsOpened, OwnTestsRan, OwnTestsTold, OWN_TESTS_BUILD_DIR};
 pub use perf::load::{cores_now, load_now, perf_busy_now_words};
 pub use perf::measure::C_ONLY_ALONE as PERF_C_ONLY_ALONE;
 pub use perf::measure::{

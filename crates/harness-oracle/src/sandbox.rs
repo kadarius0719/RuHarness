@@ -486,6 +486,101 @@ pub(crate) fn render_scenario_profile(spec: &RunSpec<'_>) -> Result<String, Erro
 pub(crate) const SCENARIO_PROFILE_TAIL: &str =
     "(deny signal)\n(allow signal (target self))\n(deny process-fork)\n";
 
+/// What one run of a project's own tests may touch
+/// (docs/SCHEMAS.md "`<ledger>/own-tests/`").
+#[derive(Debug, Clone)]
+pub(crate) struct OwnTestsSpec<'a> {
+    /// Host directories (the home directory is denied).
+    pub host: &'a HostDirs,
+    /// Canonical target root: the project itself is not the run's to read,
+    /// wherever it lives; the run has a copy.
+    pub target_root: &'a Path,
+    /// Canonical scratch folder of the run: [`OWN_TESTS_WRITTEN`] may be
+    /// written, the rest of it only read (the program under test).
+    pub run: &'a Path,
+}
+
+/// The folders of an own-tests run it may write: its copy of the project,
+/// its `HOME` and its `TMPDIR`.
+pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
+
+/// Render the profile of a run of a project's own tests. The nearest one is
+/// the map's ([`render_map_profile`]): the same folders denied, one folder
+/// written. What differs: a test command starts any program of the system
+/// (`sh`, `make`, `cc`, `python3`) and those write in the run's own folders
+/// only, `/private/var/folders` (every program's temporary files) is denied
+/// too, and what the run could ask of the rest of the computer is closed:
+/// - no terminal and no pseudo-terminal, so nothing can ask the person;
+/// - no set-user-id program (`sudo`, `ps`, `at`): it would run as another
+///   user, whom the sandbox could not hold to a signal rule;
+/// - no signal to, no task port of and nothing read about a process outside
+///   the run's own sandbox; no other process's arguments and environment;
+/// - no system service at all: the compiler, `make` and Python need none, and
+///   without them no application, clipboard, keychain, notification, job or
+///   Apple event is in reach;
+/// - no device driver, and no file flag that would keep the harness from
+///   removing the copy.
+///
+/// Allowed beside its own folders, each because a tool needs it: metadata on
+/// the folders above the run's (`getcwd`, `make`), and the device nodes a
+/// shell redirects to.
+pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String, Error> {
+    let run = sbpl_string(spec.run)?;
+    let mut denied: Vec<&Path> = MAP_DENIED_READS.iter().map(Path::new).collect();
+    denied.push(Path::new("/private/var/folders"));
+    let homes = [
+        Some(&spec.host.home),
+        spec.host.cargo_home.as_ref(),
+        spec.host.rustup_home.as_ref(),
+        spec.host.tmpdir.as_ref(),
+    ];
+    for dir in homes
+        .into_iter()
+        .flatten()
+        .map(PathBuf::as_path)
+        .chain([spec.target_root])
+    {
+        if !denied.iter().any(|d| dir.starts_with(d)) {
+            denied.push(dir);
+        }
+    }
+    let mut out = String::from("(version 1)\n(allow default)\n(deny network*)\n(deny file-read*");
+    for dir in &denied {
+        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+    }
+    out.push_str(")\n(allow file-read-metadata");
+    for anc in spec.run.ancestors().skip(1) {
+        out.push_str(&format!(" (literal {})", sbpl_string(anc)?));
+    }
+    out.push_str(&format!(
+        ")\n(allow file-read* (subpath {run}))\n(deny file-write* (subpath \"/\"))\n(allow \
+         file-write*"
+    ));
+    for dir in OWN_TESTS_WRITTEN {
+        out.push_str(&format!(" (subpath {})", sbpl_string(&spec.run.join(dir))?));
+    }
+    out.push_str(OWN_TESTS_PROFILE_TAIL);
+    Ok(out)
+}
+
+/// What [`render_own_tests_profile`] ends with, the same for every run.
+pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(deny file-write-flags)
+(deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
+(deny pseudo-tty)
+(deny process-exec* (file-mode #o4000) (file-mode #o2000))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port)
+(allow mach-priv-task-port (target same-sandbox))
+(deny process-info*)
+(allow process-info* (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny iokit-open*)
+(deny mach-lookup)
+(deny lsopen appleevent-send job-creation)
+"##;
+
 /// Quote a path as an SBPL string literal. Paths must be absolute UTF-8 and
 /// free of `"`, `\` and control characters — such a path is refused outright
 /// (never escaped), so profile text cannot be injected through a directory
@@ -1080,6 +1175,65 @@ mod tests {
             ])
             .expect_err("the project is not writable");
         assert!(!root.join("w").exists());
+    }
+
+    /// The own-tests profile whole, written by hand: what a run of the
+    /// person's test command may touch.
+    #[test]
+    fn own_tests_profile_is_pinned() {
+        let host = host();
+        let text = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: Path::new("/opt/p"),
+            run: Path::new("/private/var/folders/xy/T/r1"),
+        })
+        .expect("renders");
+        assert_eq!(
+            text,
+            r##"(version 1)
+(allow default)
+(deny network*)
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
+(allow file-read-metadata (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private") (literal "/"))
+(allow file-read* (subpath "/private/var/folders/xy/T/r1"))
+(deny file-write* (subpath "/"))
+(allow file-write* (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(deny file-write-flags)
+(deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
+(deny pseudo-tty)
+(deny process-exec* (file-mode #o4000) (file-mode #o2000))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port)
+(allow mach-priv-task-port (target same-sandbox))
+(deny process-info*)
+(allow process-info* (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny iokit-open*)
+(deny mach-lookup)
+(deny lsopen appleevent-send job-creation)
+"##
+        );
+        // A home, a cargo home, a temporary folder elsewhere are denied too.
+        let elsewhere = HostDirs {
+            home: PathBuf::from("/srv/u"),
+            cargo_home: Some(PathBuf::from("/opt/cargo")),
+            tmpdir: Some(PathBuf::from("/opt/t")),
+            ..host
+        };
+        let text = render_own_tests_profile(&OwnTestsSpec {
+            host: &elsewhere,
+            target_root: Path::new("/srv/u/p"),
+            run: Path::new("/opt/t/r1"),
+        })
+        .expect("renders");
+        assert!(
+            text.contains(
+                "(subpath \"/private/var/folders\") (subpath \"/srv/u\") (subpath \
+                 \"/opt/cargo\") (subpath \"/opt/t\"))\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

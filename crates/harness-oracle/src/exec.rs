@@ -260,6 +260,10 @@ pub(crate) const OTHER: u8 = 1;
 /// process instead of starting a child that would outlive it.
 pub fn kill_live_process_groups() -> usize {
     CANCELLED.store(true, Ordering::SeqCst);
+    // A run of a project's own tests ends itself, every process it started
+    // with it, now that the harness is cancelled: its helper is no group to
+    // kill here, or what left its group would be left behind.
+    crate::own_tests::wait_for_live_runs();
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(unix)]
     for (_, pgid) in live.iter() {
