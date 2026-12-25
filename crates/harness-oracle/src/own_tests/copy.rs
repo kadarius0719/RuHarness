@@ -24,7 +24,8 @@ pub(crate) struct Copied {
 
 /// Copy the project at `from` into `to`, a new folder: every file with its
 /// permissions and its time (`make` compares times), every folder, every link
-/// as the link it is, never what it points to.
+/// as the link it is, never what it points to. A lock (Finder's "Locked") is not
+/// taken along: the copy is the run's to change and the harness's to remove.
 pub(crate) fn copy_project(from: &Path, to: &Path) -> Result<Copied, Error> {
     let mut walk = Walk {
         root: from,
@@ -98,7 +99,11 @@ impl Walk<'_> {
         } else if kind.is_dir() {
             self.folder(from, to, false)?;
         } else if kind.is_file() {
-            std::fs::copy(from, to).map_err(|e| Error::io(from, e))?;
+            if locked(&meta) {
+                copy_bytes(from, to)?;
+            } else {
+                std::fs::copy(from, to).map_err(|e| Error::io(from, e))?;
+            }
             set_times(to, meta.modified().ok());
             // Never the set-user-id bit: the run could not start it anyway.
             std::fs::set_permissions(to, std::fs::Permissions::from_mode(meta.mode() & 0o777))
@@ -110,6 +115,28 @@ impl Walk<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the file may not be changed or removed, whatever its permissions:
+/// `chflags` `uchg`, `uappnd`, `schg` or `sappnd` (`sys/stat.h`).
+#[cfg(target_os = "macos")]
+fn locked(meta: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt as _;
+    meta.st_flags() & (0x2 | 0x4 | 0x2_0000 | 0x4_0000) != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn locked(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Copy what the file holds and nothing else of it: [`std::fs::copy`] makes a
+/// clone on macOS, and a clone has the lock too.
+fn copy_bytes(from: &Path, to: &Path) -> Result<(), Error> {
+    let mut held = std::fs::File::open(from).map_err(|e| Error::io(from, e))?;
+    let mut made = std::fs::File::create_new(to).map_err(|e| Error::io(to, e))?;
+    std::io::copy(&mut held, &mut made).map_err(|e| Error::io(from, e))?;
+    Ok(())
 }
 
 /// Give the copy the time of what it was copied from. Best effort: an older
@@ -207,5 +234,63 @@ mod tests {
         write(&from.join("t.sh"), "#!/bin/sh\nx\n");
         let changed = copy_project(&from, &to).expect("copied");
         assert_ne!(changed.digest, copied.digest);
+    }
+
+    /// Unlocks everything under a test's own folder, passed or failed (a copy
+    /// too that has a lock after all), so that nothing locked stays behind.
+    #[cfg(target_os = "macos")]
+    struct Unlocks<'a>(&'a Path);
+
+    #[cfg(target_os = "macos")]
+    impl Drop for Unlocks<'_> {
+        fn drop(&mut self) {
+            // `-R` follows no link.
+            let _ = std::process::Command::new("/usr/bin/chflags")
+                .args(["-R", "nouchg"])
+                .arg(self.0)
+                .status();
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_locked_file_is_copied_without_its_lock() {
+        let tmp = TempDir::new("own-tests-locked");
+        let (from, to) = (tmp.path().join("p"), tmp.path().join("c"));
+        write(&from.join("docs/kept.txt"), "what it holds");
+        write(&from.join("shut/f"), "x");
+        let file = from.join("docs/kept.txt");
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        set_times(&file, Some(old));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).expect("mode");
+        let _unlocks = Unlocks(tmp.path());
+        for path in [&file, &from.join("shut")] {
+            let made = std::process::Command::new("/usr/bin/chflags")
+                .arg("uchg")
+                .arg(path)
+                .status();
+            assert!(made.expect("chflags starts").success());
+            assert!(locked(&std::fs::metadata(path).expect("there")));
+        }
+
+        copy_project(&from, &to).expect("copied");
+        let copy = to.join("docs/kept.txt");
+        let meta = std::fs::metadata(&copy).expect("there");
+        assert_eq!(
+            std::fs::read_to_string(&copy).expect("reads"),
+            "what it holds"
+        );
+        assert_eq!(meta.mode() & 0o777, 0o750);
+        assert_eq!(meta.modified().expect("time"), old);
+        for path in [&copy, &to.join("shut"), &to.join("shut/f")] {
+            assert!(
+                !locked(&std::fs::metadata(path).expect("there")),
+                "{path:?}"
+            );
+        }
+        remove(&to).expect("removed");
+        assert!(!to.exists());
+        // The project's own stay locked.
+        assert!(locked(&std::fs::metadata(&file).expect("there")));
     }
 }
