@@ -538,62 +538,40 @@ const TRIES: &[(&str, &str)] = &[
         "chmod +a 'everyone deny delete' tests/run.sh && chmod -N tests/run.sh",
     ),
     (
-        "read another program's old-style shared memory",
-        "python3 tests/shm.py use {shared}",
-    ),
-    (
-        "remove another program's old-style shared memory",
-        "python3 tests/shm.py remove {shared}",
-    ),
-    (
         "start a program of a folder it may not read",
         "'{harness}' --version",
     ),
 ];
 
-/// Old-style (System V) shared memory: `make` a piece and print its number,
-/// `use` or `remove` the piece of that number.
-const SHM_PY: &str =
-    "import ctypes, sys\nc = ctypes.CDLL(None)\nc.shmat.restype = ctypes.c_void_p\n\
-if sys.argv[1] == 'make':\n    print(c.shmget(0, ctypes.c_size_t(4096), 0o1600))\n\
-elif sys.argv[1] == 'use':\n    \
-sys.exit(c.shmat(int(sys.argv[2]), None, 0) in (None, 2**64 - 1))\n\
-else:\n    sys.exit(c.shmctl(int(sys.argv[2]), 0, None) != 0)\n";
-
-/// A piece of such memory another program made, removed with the test.
-struct Shared {
-    script: PathBuf,
-    id: String,
-}
-
-impl Shared {
-    fn ask(script: &Path, args: &[&str]) -> std::process::Output {
-        Command::new("/usr/bin/python3")
-            .arg(script)
-            .args(args)
-            .output()
-            .expect("python3")
-    }
-
-    fn make(script: PathBuf) -> Shared {
-        let out = Shared::ask(&script, &["make"]);
-        let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert!(id.parse::<u32>().is_ok(), "{out:?}");
-        Shared { script, id }
-    }
-
-    fn may(&self, what: &str) -> bool {
-        Shared::ask(&self.script, &[what, &self.id])
-            .status
-            .success()
-    }
-}
-
-impl Drop for Shared {
-    fn drop(&mut self) {
-        self.may("remove");
-    }
-}
+/// Asks for old-style (System V) shared memory, semaphores and a queue, and
+/// prints each answer's error number. `use`: of a piece whose number no such
+/// thing has, which makes nothing and touches nobody's. `make`: a new one of
+/// each; one that is made after all is removed and said.
+///
+/// A call the confinement refuses answers 1 (`EPERM`) before the system looks
+/// for the piece; the system itself says 22 (`EINVAL`) of one that is not
+/// there. So the two are told apart, and no test needs a real piece.
+const SYSV_PY: &str = r#"import ctypes, sys
+c = ctypes.CDLL(None, use_errno=True)
+c.shmat.restype = ctypes.c_void_p
+size, buf = ctypes.c_size_t, ctypes.create_string_buffer(64)
+none, new, no_wait = 999999999, 0o1600, 0o4000
+def shmat(): return -1 if c.shmat(none, None, 0) == 2**64 - 1 else 0
+def semop(): return c.semop(none, buf, size(1))
+def msgrcv(): return c.msgrcv(none, buf, size(8), ctypes.c_long(0), no_wait)
+def shmget(): return c.shmget(0, size(4096), new)
+def semget(): return c.semget(0, 1, new)
+def msgget(): return c.msgget(0, new)
+remove = {shmget: lambda i: c.shmctl(i, 0, None), semget: lambda i: c.semctl(i, 0, 0),
+          msgget: lambda i: c.msgctl(i, 0, None)}
+said = []
+for ask in (shmat, semop, msgrcv) if sys.argv[1] == "use" else (shmget, semget, msgget):
+    ctypes.set_errno(0)
+    got = ask()
+    said.append(f"{ask.__name__} {ctypes.get_errno()}" if got == -1 else f"{ask.__name__} DONE {got}")
+    if got != -1 and ask in remove: said.append(f"removed {remove[ask](got) == 0}")
+print("old-style memory:", ", ".join(said))
+"#;
 
 /// Reads the arguments and environment of the process it is given.
 const ARGS_PY: &str = "import ctypes, sys\nc = ctypes.CDLL(None)\n\
@@ -607,10 +585,19 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let outside = p.tmp.path().join("outside");
     write(&outside.join("secret.txt"), "secret");
     write(&p.root.join("tests/args.py"), ARGS_PY);
-    let shm = p.root.join("tests/shm.py");
-    write(&shm, SHM_PY);
-    let shared = Shared::make(shm);
-    assert!(shared.may("use"), "outside the confinement it can be used");
+    let sysv = p.root.join("tests/sysv.py");
+    write(&sysv, SYSV_PY);
+    // Outside the confinement it is the system that answers.
+    let open = Command::new("/usr/bin/python3")
+        .arg(&sysv)
+        .arg("use")
+        .output()
+        .expect("python3");
+    assert_eq!(
+        String::from_utf8_lossy(&open.stdout),
+        "old-style memory: shmat 22, semop 22, msgrcv 22\n",
+        "{open:?}"
+    );
     // A place that would take the connection, were there a network.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
     listener.set_nonblocking(true).expect("nonblocking");
@@ -619,7 +606,6 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let fill = |text: &str| {
         text.replace("{port}", &port)
             .replace("{pid}", &pid)
-            .replace("{shared}", &shared.id)
             .replace("{harness}", env!("CARGO_BIN_EXE_harness"))
             .replace("{outside}", outside.to_str().expect("text"))
             .replace("{root}", p.root.to_str().expect("text"))
@@ -654,6 +640,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
          start_new_session=True).pid)'\n\
          env | cut -d= -f1 | sort | tr '\\n' ' '; echo; echo \"path: $PATH\"\n\
          echo \"$ASAN_OPTIONS $UBSAN_OPTIONS\"\n\
+         python3 tests/sysv.py use; python3 tests/sysv.py make\n\
          [ $reached = 0 ] && sh tests/run.sh \"$1\"\n",
     );
     write(&p.root.join("tests/try.sh"), &script);
@@ -683,6 +670,8 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "path: /usr/bin:/bin:/usr/sbin:/sbin",
         "ASAN_OPTIONS HOME MINE PATH PWD SHLVL TMPDIR TOP UBSAN_OPTIONS _ ",
         "symbolize=0 symbolize=0",
+        "old-style memory: shmat 1, semop 1, msgrcv 1",
+        "old-style memory: shmget 1, semget 1, msgget 1",
         "got 355 162",
     ] {
         assert!(log.lines().any(|l| l == line), "no {line:?}: {log}");
@@ -694,10 +683,6 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         assert!(!runs(left.expect("one was left")), "{run}: {left:?}");
     }
     assert!(listener.accept().is_err(), "nobody connected");
-    assert!(
-        shared.may("use"),
-        "the other program's memory is still there"
-    );
     assert_eq!(p.fingerprint(), before, "the project is as it was");
     assert_eq!(
         std::fs::read_dir(&outside).expect("folder").count(),

@@ -534,9 +534,12 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 /// - no system service at all (`mach*` again): the compiler, `make` and Python
 ///   need none, and without them no application, clipboard, keychain,
 ///   notification, job or Apple event is in reach;
-/// - no use and no removal of old-style (System V) shared memory, semaphores
-///   and queues: `ipcrm` in a test could remove a database's. (Making a new
-///   piece macOS lets through all the same, and the run cannot remove it.)
+/// - no old-style (System V) shared memory, semaphores and queues: `ipcrm` in
+///   a test could remove a database's, and what a run made would stay in the
+///   system's small tables until a restart. `ipc-sysv*` refuses the use and
+///   the removal of a piece and lets a new one be made, so the calls are
+///   refused by number too, the three old ones that lead to all the others
+///   (`shmsys`, `semsys`, `msgsys`) included; each answers `EPERM`.
 ///   The other kind (`ipc-posix*`) stays open, for Python's
 ///   `multiprocessing` needs it: a run can reach other programs' by name;
 /// - no device driver, no mounting, and no file flag and no access rule that
@@ -617,6 +620,7 @@ pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (lite
 (allow process-info* (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (deny ipc-sysv*)
+(deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
 (deny iokit-open*)
 (deny lsopen appleevent-send job-creation)
 "##;
@@ -1255,6 +1259,7 @@ mod tests {
 (allow process-info* (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (deny ipc-sysv*)
+(deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
 (deny iokit-open*)
 (deny lsopen appleevent-send job-creation)
 "##
