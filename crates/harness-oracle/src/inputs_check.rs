@@ -1217,6 +1217,30 @@ mod tests {
         )
     }
 
+    /// Of files beside the input, a difference tells of those a run made or
+    /// changed; of an input alone it counts the input too, as it always has.
+    #[test]
+    fn a_difference_does_not_count_the_files_no_run_touched() {
+        let left = |out: &str, beside: &[&str]| {
+            let mut c = exited(0, b"");
+            let there = [("in", "in"), ("x", "x")];
+            c.before = holding(&there);
+            c.after = holding(&[there[0], there[1], ("z", out)]);
+            c.beside = beside.iter().map(|s| (*s).to_string()).collect();
+            c
+        };
+        let words = |beside: &[&str]| {
+            let parts = parts(&left("1", beside), &left("2", beside));
+            assert_eq!((parts.len(), parts[0].what.as_str()), (1, "files"));
+            parts[0].c.clone()
+        };
+        assert_eq!(
+            words(&["x"]),
+            "file 1 of 1 differs: contents (sizes 1 vs 1)"
+        );
+        assert_eq!(words(&[]), "file 3 of 3 differs: contents (sizes 1 vs 1)");
+    }
+
     /// Two C runs gave the same only when all four agree: the exit code,
     /// stdout, stderr and the files left beyond the input itself.
     #[test]

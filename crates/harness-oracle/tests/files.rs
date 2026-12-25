@@ -83,7 +83,8 @@ input = \"data/five.txt\"\nfiles = [\"sample:rand\", \"data/small.dict\"]\n\n\
 [[scenario]]\nfeature = \"dict\"\nid = \"piped\"\nargs = [\"-d\"]\n\
 input = \"data/five.txt\"\nstdin = \"pipe\"\nfiles = [\"data/small.dict\"]\n\n\
 [[scenario]]\nfeature = \"dict\"\nid = \"alone\"\nargs = [\"-d\"]\nfiles = [\"data/small.dict\"]\n\n\
-[[scenario]]\nfeature = \"dict\"\nid = \"wrote\"\nargs = [\"-w\"]\nfiles = [\"data/small.dict\"]\n\n\
+[[scenario]]\nfeature = \"dict\"\nid = \"wrote\"\nargs = [\"-w\"]\n\
+files = [\"data/small.dict\", \"sample:empty\"]\n\n\
 [[scenario]]\nfeature = \"dict\"\nid = \"without\"\nargs = [\"-d\", \"{input}\"]\n\
 input = \"data/five.txt\"\n";
 
