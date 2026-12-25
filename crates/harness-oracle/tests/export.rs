@@ -661,7 +661,7 @@ C that the tool could watch. Functions that this build leaves out may be among t
 does not tell. Every piece that has functions in its own files had at least one of them run.
 
 Runs on real inputs were watched too, on a copy of the C that notes each function that runs. Of the \
-4 runs that `harness inputs check` made on 2026-12-23 UTC, 4 were chosen for it, on 4 of its 4 \
+4 runs that `harness inputs check` counted on 2026-12-23 UTC, 4 were chosen for it, on 4 of its 4 \
 files, the judge's three samples among them. They were seen to run 3 functions, each of which a \
 scenario ran too. The scenarios and these runs together were seen to run 3 functions. Watching tells what the \
 C runs, and compares nothing: what was compared on real inputs is told under \"The real inputs\" \

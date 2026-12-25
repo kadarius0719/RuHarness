@@ -1107,7 +1107,7 @@ fn other_runs(reach: &Reach, runs: &WatchedRuns) -> String {
     match runs.of.runs.saturating_sub(runs.watched) {
         0 => {}
         n => others.push(format!(
-            "{} of that check",
+            "{} counted by that check",
             count(n, "other run", "other runs")
         )),
     }
@@ -1229,7 +1229,7 @@ fn by_watched_alone(reach: &Reach, runs: &WatchedRuns) -> String {
     text
 }
 
-/// The watched runs that were made and are not counted, each reason with its
+/// The runs chosen to be watched that do not count, each reason with its
 /// count.
 fn not_counted_words(runs: &WatchedRuns) -> String {
     let reasons: Vec<String> = (runs.not_counted.iter())
@@ -1315,7 +1315,9 @@ fn watched(reach: &Reach) -> String {
         Watched::Current(runs) => runs,
     };
     let check = format!(
-        "that {} made on {} UTC",
+        // Counted, not made: a form whose file is missing has its runs in the
+        // number too, all of them skipped.
+        "that {} counted on {} UTC",
         code(&reach.watch_command),
         crate::text::safe_line(&runs.when)
     );
@@ -3224,7 +3226,7 @@ mod tests {
         };
         let numbers = format!(
             "Runs on real inputs were watched too, on a copy of the C that notes each \
-                       function that runs. Of the 60 runs that `harness inputs check` made on \
+                       function that runs. Of the 60 runs that `harness inputs check` counted on \
                        2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
                        three samples among them. They were seen to run 3 functions, 1 of which \
                        no scenario ran. The scenarios \
@@ -3259,7 +3261,7 @@ mod tests {
             &format!(
                 "{numbers}\n\nNo scenario and none of the 40 watched runs was seen to run a \
                  function in the own files of 1 piece: `pieces/caller_rs`. As far as the records \
-                 tell, only its own test program checked it (what 20 other runs of that check ran \
+                 tell, only its own test program checked it (what 20 other runs counted by that check ran \
                  is not known)."
             ),
         );
@@ -3292,7 +3294,7 @@ mod tests {
         for (watched, other) in [
             (
                 40,
-                format!("what 20 other runs of that check ran is not known, nor {start}"),
+                format!("what 20 other runs counted by that check ran is not known, nor {start}"),
             ),
             (60, format!("{start} is not known")),
         ] {
@@ -3311,7 +3313,7 @@ mod tests {
             r.watched = none(40, &["pieces/caller_rs"]);
             says(
                 &r,
-                "checked it (what 20 other runs of that check ran is not known, nor what any run \
+                "checked it (what 20 other runs counted by that check ran is not known, nor what any run \
                  of the speed measure ran).",
             );
             r.watched = none(60, &["pieces/caller_rs"]);
@@ -3399,7 +3401,7 @@ mod tests {
             after_the_scenarios(&r),
             format!(
                 "{SCENARIOS_RAN}Runs on real inputs were watched too, on a copy of the C that \
-                 notes each function that runs. Of the 3 runs that `harness inputs check` made \
+                 notes each function that runs. Of the 3 runs that `harness inputs check` counted \
                  on 2026-12-23 UTC, 3 were chosen for it, on 3 of its 3 files, which are the \
                  judge's three samples. 1 of them counts as watched, and 2 do not (1 because the C \
                  program did not finish in 10 s; 1 because no notes of what ran could be read). \
@@ -3410,7 +3412,7 @@ mod tests {
                  {COMPARES_NOTHING}\n\n\
                  Neither a scenario nor the one watched run was seen to run a function in the \
                  own files of 1 piece: `pieces/caller_rs`. As far as the records tell, only its \
-                 own test program checked it (what 2 other runs of that check ran is not known)."
+                 own test program checked it (what 2 other runs counted by that check ran is not known)."
             )
         );
         // None of them finished: nothing is known of what they run.
@@ -3421,7 +3423,7 @@ mod tests {
             ..watched_runs()
         }));
         let not_known = "Which of the C's functions run on real inputs is not known: of the 60 \
-        runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen to be watched, \
+        runs that `harness inputs check` counted on 2026-12-23 UTC, 40 were chosen to be watched, \
         and none counts (40 because \
                          the C program did not finish in 10 s).\n\n";
         let by_scenarios = "1 piece has no function in its own files that any scenario runs. As \
@@ -3455,12 +3457,72 @@ mod tests {
             text.ends_with(&format!(
                 "which pieces no scenario runs is not recorded.\n\nRuns on real inputs were \
                  watched too, on a copy of the C that notes each function that runs. Of the 60 \
-                 runs that `harness inputs check` made on 2026-12-23 UTC, 40 were chosen for it, \
+                 runs that `harness inputs check` counted on 2026-12-23 UTC, 40 were chosen for it, \
                  on 20 of its 30 files, the judge's three samples among them. They were seen to \
                  run 3 functions. The scenarios and \
                  these runs together were seen to run 3 functions. {COMPARES_NOTHING}"
             )),
             "{text}"
+        );
+    }
+
+    /// A form whose file is missing was not run on any input: its runs are
+    /// counted by the check, and nothing says that they were made.
+    #[test]
+    fn runs_a_missing_file_kept_from_being_made_are_not_said_to_be_made() {
+        use crate::inputs_check::{Skip, WayCounts};
+        let mut real = report();
+        let file = crate::features::Input::File("d/x.dict".into());
+        real.shapes[1].files = vec![Beside::new(file)];
+        real.shapes[1].counts = Some(WayCounts {
+            runs: 6,
+            skipped: 6,
+            ..WayCounts::default()
+        });
+        (real.counts.identical, real.counts.identical_both_error) = (6, 0);
+        let why = Skip::FileUnusable;
+        real.counts.skipped = [(why.token().to_string(), 6)].into();
+        let mut r = reach();
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            of: Of {
+                ran_at: real.ran_at.clone(),
+                runs: real.counts.runs,
+                files: 6,
+            },
+            files: 6,
+            watched: 6,
+            not_counted: vec![(why.words().to_string(), 6)],
+            not_reached: vec!["pieces/caller_rs".into()],
+            ..watched_runs()
+        }));
+        r.real_inputs = RealInputs::Current(Box::new(real));
+        says(
+            &r,
+            "Of the 12 runs that `harness inputs check` counted on 2026-12-23 UTC, 12 were chosen \
+             for it, on 6 of its 6 files, the judge's three samples among them. 6 of them count as \
+             watched, and 6 do not (6 because a file to stand beside the input could not be used).",
+        );
+        says(
+            &r,
+            "(what 6 other runs counted by that check ran is not known)",
+        );
+        let text = section("two", &r);
+        assert!(
+            !text.contains("runs that `harness inputs check` made"),
+            "{text}"
+        );
+        // Nor when none of them counts.
+        r.watched = Watched::Current(Box::new(WatchedRuns {
+            watched: 0,
+            ran: 0,
+            not_counted: vec![(why.words().to_string(), 12)],
+            ..watched_runs()
+        }));
+        says(
+            &r,
+            "is not known: of the 60 runs that `harness inputs check` counted on 2026-12-23 UTC, \
+             12 were chosen to be watched, and none counts (12 because a file to stand beside the \
+             input could not be used).",
         );
     }
 
@@ -3480,7 +3542,7 @@ mod tests {
             ..watched_runs()
         }));
         let runs = "Runs on real inputs were watched too, on a copy of the C that notes each \
-                    function that runs. Of the 60 runs that `harness inputs check` made on \
+                    function that runs. Of the 60 runs that `harness inputs check` counted on \
                     2026-12-23 UTC, 40 were chosen for it, on 20 of its 30 files, the judge's \
                     three samples among them. They were seen to run 3 of the 1,563 functions \
                     in the program's C that the tool could watch (functions that this build \
@@ -3497,13 +3559,13 @@ mod tests {
                  not be watched. {COMPARES_NOTHING}\n\n\
                  None of the 40 watched runs was seen to run a function in the own files of 1 \
                  piece: `pieces/caller_rs`. Whether a scenario runs one is not recorded (what 20 \
-                 other runs of that check ran is not known).{not_known}"
+                 other runs counted by that check ran is not known).{not_known}"
             )
         );
         r.start.real_inputs = Some("20 runs (20 inputs, 1 way): agree".into());
         says(
             &r,
-            "is not recorded (what 20 other runs of that check ran is not known, nor what the \
+            "is not recorded (what 20 other runs counted by that check ran is not known, nor what the \
              runs on \
              real inputs in the last check of the program's start ran).",
         );
@@ -3517,7 +3579,7 @@ mod tests {
                  described.\n\n{runs} 2 functions could not be watched. {COMPARES_NOTHING}\n\n\
                  None of the 40 watched runs was seen to run a function in the own files of 1 \
                  piece: `pieces/caller_rs`. As far as the records tell, only its own test program \
-                 checked it (what 20 other runs of that check ran is not known).{not_known}"
+                 checked it (what 20 other runs counted by that check ran is not known).{not_known}"
             )
         );
     }
