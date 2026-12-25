@@ -523,8 +523,7 @@ fn what_cannot_judge_the_rust_says_so_and_what_to_do() {
             "what to check: does the command pass when you type it in the top folder of the \
              project? Then it may need what a run here has not: the network, a terminal, a file \
              of your home folder, or a place to write outside the copy, such as /tmp (tests that \
-             write to $TMPDIR instead work, and `diff` given what another command prints writes \
-             to /tmp)",
+             write to $TMPDIR instead work)",
             "a helper the tests need can be built by a line of `first` in \
              migration/tools/t-main/own-tests/suites.toml",
         ]

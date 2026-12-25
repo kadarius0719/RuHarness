@@ -843,7 +843,8 @@ enum OwnTestsCmd {
     /// are given?), then with the program as it stands, your Rust in it. Each
     /// run is made in a fresh copy of the project, with no network and no
     /// terminal; it can read nothing else of your home folder and write only
-    /// in its own folders. It changes nothing of the project but
+    /// in its own folders (macOS's `diff` may also make its one temporary file
+    /// in /tmp). It changes nothing of the project but
     /// own-tests/report.json and own-tests/logs/, and it asks no model. Exit
     /// status: 0 when every suite passes with both programs and not with the
     /// stand-in, 10 when one passes with the C and not with the Rust, 1 when

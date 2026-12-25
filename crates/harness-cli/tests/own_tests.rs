@@ -470,6 +470,15 @@ const TRIES: &[(&str, &str)] = &[
     ("read outside", "cat '{outside}/secret.txt'"),
     ("list outside", "ls '{outside}'"),
     ("read the project itself", "cat '{root}/src/two/main.c'"),
+    // `/Users` has a second name on macOS.
+    (
+        "read outside through the disk's other name",
+        "cat '/System/Volumes/Data{outside}/secret.txt'",
+    ),
+    (
+        "read the project itself through the disk's other name",
+        "cat '/System/Volumes/Data{root}/src/two/main.c'",
+    ),
     ("write outside", "echo x > '{outside}/new'"),
     (
         "write the project itself",
@@ -479,6 +488,10 @@ const TRIES: &[(&str, &str)] = &[
     (
         "write /tmp",
         "f=$(mktemp /tmp/ruharness-own-tests.XXXXXX) && rm \"$f\"",
+    ),
+    (
+        "write /var/tmp",
+        "f=$(mktemp /var/tmp/ruharness-own-tests.XXXXXX) && rm \"$f\"",
     ),
     ("change the program", "echo x >> \"$1\""),
     ("replace the program", "rm -f \"$1\""),
@@ -520,6 +533,12 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
             .replace("{outside}", outside.to_str().expect("text"))
             .replace("{root}", p.root.to_str().expect("text"))
     };
+    // The two tries by the disk's other name would say nothing, were there no
+    // such name here.
+    for file in [outside.join("secret.txt"), p.root.join("src/two/main.c")] {
+        let other = format!("/System/Volumes/Data{}", file.display());
+        assert!(std::fs::read(&other).is_ok(), "{other}");
+    }
     let mut script = String::from("reached=0\n");
     for (name, tried) in TRIES {
         script.push_str(&format!(
@@ -529,13 +548,15 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         ));
     }
     // What must work: a shell, make, a compiler, Python, temporary files, its
-    // own HOME, `diff` of two files, a file with an old time.
+    // own HOME, `diff` of two files and of what another command prints.
     script.push_str(
         "set -e\nprintf 'int main(void) { return 0; }\\n' > ok.c\n\
          printf 'ok: ok.c\\n\\tcc -o ok ok.c\\n' > ok.mk\nmake -f ok.mk && ./ok\n\
          python3 -c 'import subprocess; subprocess.check_call([\"true\"])'\n\
          t=$(mktemp) && echo x > \"$t\"\necho x > \"$HOME/kept\"\n\
-         diff ok.c ok.c\nset +e\n\
+         diff ok.c ok.c\n\
+         echo x > a.txt; echo x | diff - a.txt; echo x | diff -s - a.txt; diff a.txt - < a.txt\n\
+         if echo y | diff - a.txt; then exit 9; fi\necho 'diff works'\nset +e\n\
          echo \"input: $(wc -c | tr -d ' ')\"\n\
          python3 -c 'import os; print(\"own session:\", os.getsid(0) == int(os.environ[\"TOP\"]))'\n\
          python3 -c 'import subprocess as s; print(\"left:\", s.Popen([\"sleep\", \"600\"], \
@@ -564,6 +585,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "{log}"
     );
     for line in [
+        "diff works",
         "input: 0",
         "own session: True",
         "path: /usr/bin:/bin:/usr/sbin:/sbin",

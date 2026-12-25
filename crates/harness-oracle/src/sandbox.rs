@@ -501,15 +501,17 @@ pub(crate) struct OwnTestsSpec<'a> {
 }
 
 /// The folders of an own-tests run it may write: its copy of the project,
-/// its `HOME` and its `TMPDIR`.
+/// its `HOME` and its `TMPDIR`. The one file it may write elsewhere is in
+/// [`OWN_TESTS_PROFILE_TAIL`].
 pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 
 /// Render the profile of a run of a project's own tests. The nearest one is
 /// the map's ([`render_map_profile`]): the same folders denied, one folder
 /// written. What differs: a test command starts any program of the system
 /// (`sh`, `make`, `cc`, `python3`) and those write in the run's own folders
-/// only, `/private/var/folders` (every program's temporary files) is denied
-/// too, and what the run could ask of the rest of the computer is closed:
+/// only (one exception, below), `/private/var/folders` (every program's
+/// temporary files) is denied too, and what the run could ask of the rest of
+/// the computer is closed:
 /// - no terminal and no pseudo-terminal, so nothing can ask the person;
 /// - no set-user-id program (`sudo`, `ps`, `at`): it would run as another
 ///   user, whom the sandbox could not hold to a signal rule;
@@ -522,8 +524,14 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   removing the copy.
 ///
 /// Allowed beside its own folders, each because a tool needs it: metadata on
-/// the folders above the run's (`getcwd`, `make`), and the device nodes a
-/// shell redirects to.
+/// the folders above the run's (`getcwd`, `make`), the device nodes a shell
+/// redirects to, and the ONE exception to where a run may write: the
+/// temporary file macOS's own `diff` makes in `/tmp`, whatever `TMPDIR` says,
+/// when it is given another command's output (`cmd | diff - file`). It is
+/// `/tmp/diff.XXXXXXXX`, eight letters and digits, removed as soon as it is
+/// open; the class is written eight times because the sandbox's patterns
+/// know no `{8}`, and `diff` first asks for the metadata of `/tmp` itself
+/// (not its list, which stays closed).
 pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String, Error> {
     let run = sbpl_string(spec.run)?;
     let mut denied: Vec<&Path> = MAP_DENIED_READS.iter().map(Path::new).collect();
@@ -565,6 +573,8 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
 
 /// What [`render_own_tests_profile`] ends with, the same for every run.
 pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(allow file-read-metadata (literal "/private/tmp"))
+(allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
 (deny file-write-flags)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
 (deny pseudo-tty)
@@ -1198,6 +1208,8 @@ mod tests {
 (allow file-read* (subpath "/private/var/folders/xy/T/r1"))
 (deny file-write* (subpath "/"))
 (allow file-write* (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(allow file-read-metadata (literal "/private/tmp"))
+(allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
 (deny file-write-flags)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
 (deny pseudo-tty)

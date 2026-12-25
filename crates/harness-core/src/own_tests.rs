@@ -7,9 +7,10 @@
 //! in Rust, the rest C), each time in a fresh copy of the project and inside
 //! the confinement: no network; nothing of the person's home can be read but
 //! that copy and the program under test; nothing can be written but that copy
-//! and a temporary folder of its own; no terminal, so nothing can ask the
-//! person for anything; every process the command started is gone when the
-//! run ends. It says "pass" of the program as it stands only when, in the
+//! and a temporary folder of its own (one exception: the one temporary file
+//! macOS's own `diff` makes in `/tmp` when it is given another command's
+//! output); no terminal, so nothing can ask the person for anything; every
+//! process the command started is gone when the run ends. It says "pass" of the program as it stands only when, in the
 //! same call, the same command ended with 0 with the C and did not end with 0
 //! with the stand-in. It asks no model, and it changes nothing of the project
 //! but its own folder: no source file, no verdict, no record of a piece, no
@@ -829,7 +830,9 @@ pub const WHAT_PASSES_MEANS: &str = "\"passes\" means one thing here: your comma
 /// Said once in a call: what a run has not.
 pub const WHAT_A_RUN_HAS_NOT: &str = "each run is made in a fresh copy of the project, with no \
                                       network and no terminal; it can read nothing else of your \
-                                      home folder, and write only in the copy, $HOME and $TMPDIR";
+                                      home folder, and write only in the copy, $HOME and $TMPDIR \
+                                      (macOS's `diff` may also make its one temporary file in \
+                                      /tmp)";
 
 /// The stand-in, as the sentences name it.
 const STAND_IN: &str = "the stand-in, a program that only fails";
@@ -1036,8 +1039,7 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
                 "what to check: does the command pass when you type it in the top folder of the \
                  project? Then it may need what a run here has not: the network, a terminal, a \
                  file of your home folder, or a place to write outside the copy, such as /tmp \
-                 (tests that write to $TMPDIR instead work, and `diff` given what another \
-                 command prints writes to /tmp)"
+                 (tests that write to $TMPDIR instead work)"
                     .into(),
             );
             lines.push(format!(
@@ -1170,7 +1172,8 @@ pub const STARTER: &str = r#"schema_version = 1
 # program under test: write it where your tests take that path.
 #
 # Each run is made in a fresh copy of the project, with no network and no terminal. It can read
-# nothing else of your home folder, and it can write only in that copy, in $HOME and in $TMPDIR.
+# nothing else of your home folder, and it can write only in that copy, in $HOME and in $TMPDIR
+# (macOS's `diff` may also make its one temporary file in /tmp).
 #
 # [[suite]]
 # name = "cli"                          # a plain name
