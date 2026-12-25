@@ -6718,8 +6718,9 @@ harness own-tests run [--suite <name>] [--target …] [--tool …] [--json] [--a
 the program all in C, then with a stand-in that does nothing but fail, then with the program as
 it stands (the pieces accepted in Rust, the rest C), each time in a fresh copy of the project and
 inside the confinement: no network; nothing of the person's home can be read but that copy and
-the program under test; nothing can be written but that copy and a temporary folder of its own;
-no terminal, so nothing can ask the person for anything; every process the command started is
+the program under test; nothing can be written but that copy and a temporary folder of its own
+(one exception: the one temporary file macOS's own `diff` makes in `/tmp` when it is given another
+command's output); no terminal, so nothing can ask the person for anything; every process the command started is
 gone when the run ends. It says "passes" of the program as it stands only when, in the same call,
 the same command ended with 0 with the C and did not end with 0 with the stand-in. It asks no
 model, and it changes nothing of the project but its own folder (and its scratch folder
@@ -6786,21 +6787,38 @@ Standard input is empty. The same for all three.
 profile): reads of `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`,
 `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself are
 denied but for the run's folder (and the names of the folders above it); writes everywhere but
-`project/`, `home/`, `tmp/` and a few device nodes; the network whole, this computer's own
+`project/`, `home/`, `tmp/`, a few device nodes and the one exception below; the network whole, this computer's own
 addresses and Unix sockets included; terminals and pseudo-terminals; set-user-id programs (`sudo`,
 `ps`); signals to, and information about, any process outside the run; other processes' arguments
 and environment; every system service (applications, the clipboard, the keychain, jobs, Apple
 events); device drivers; file flags. The rest of the system is readable and startable, so `sh`,
-`make`, `cc` and `python3` work. Where there is no `sandbox-exec` the command refuses, and no
+`make`, `cc` and `python3` work. **The one exception**: macOS's `diff`, given another command's
+output (`cmd | diff - file`), makes its temporary file in `/tmp`, whatever `TMPDIR` says. So a run
+may read and write files named `/tmp/diff.` and eight letters or digits, nothing else of `/tmp`,
+whose own metadata (that it is there, its size and times, not its list) `diff` reads first. Where there is no `sandbox-exec` the command refuses, and no
 option runs it unconfined.
 
 **The end of a run.** A small helper of the harness (`testrun.c`, built on first use into the
 harness's own cache beside perf's launcher, where no tool and no run may write) starts the
 confinement in a session of its own, waits for its end, the limit or the harness's own end, then
 kills the run's processes, those that left its group and its session too: it knows them by the
-sandbox they are in, which none can leave (`sandbox_check`, asked by process id). Before each run
+sandbox they are in, which none can leave, and which it finds by three questions to the system about
+each process id (`sandbox_check`; nothing is attached to). A process is the run's only when it may
+read the run's own folder of the program, may not read the folder the run's folder lies in, and may
+not read an empty folder the harness makes beside it (`$TMPDIR/ruharness-own-tests-beside-<random>/`,
+removed with the run's). A program shut in by other rules could answer the first two the same way;
+only this run's rules allow its random folder and refuse the neighbour. The neighbour must be there:
+of a path that is not, the system answers "may not" for every program. Before each run
 it proves that on a process of its own, and refuses to go on when it fails. A process that could
-not be killed ends the command with an error. The limit counts the time the computer was awake.
+not be killed ends the command with an error. The limit counts the time the computer was awake. Of the helper's earlier versions in the cache the
+newest is kept, and any that a run holds; the others are removed.
+
+**What a run could still do**: fill the disk through its own folders; use the processor, the memory
+and the process slots until its limit; read the system's files and whatever is readable outside the
+folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log; leave
+named shared memory behind; and read, change, remove or leave behind files named `/tmp/diff.` and
+eight letters or digits, another program's too. The tool does not remove those, because it cannot
+tell them from another program's.
 
 ## `<ledger>/own-tests/report.json` (`ruharness-own-tests` v1, written by `own-tests run`)
 

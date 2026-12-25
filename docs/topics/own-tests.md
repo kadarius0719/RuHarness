@@ -29,7 +29,7 @@ Do it early. With no piece in Rust yet it runs the C and the program that only f
 For each suite, in turn:
 
 1. **With the program all in C.** Your command must end with 0 here, or it cannot judge the Rust: the last 15 lines of its output say why.
-2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must *not* end with 0 here. If it does, it passes whatever program it is given, and a pass would say nothing of your Rust.
+2. **With a stand-in**, a program that prints nothing and ends with 1, whatever it is asked. Your command must *not* end with 0 here. If it does, it passes whatever program it is given, and a pass would say nothing of your Rust. The stand-in shows that your tests use the program they are given somewhere; the tool cannot see how much of them does. Tests that build a program of their own for most of their cases still pass this step if one case uses the given one.
 3. **With the program as it stands**, the pieces you accepted in Rust and the rest in C.
 
 | It says | It means |
@@ -67,14 +67,15 @@ At most 8 suites. `--suite all` runs one of them and keeps the other results.
 
 ## What a run can and cannot do
 
-Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; nothing can be written but the copy, `$HOME` and `$TMPDIR`, which are empty folders of its own. When a run ends, every process it started is stopped. There is no switch to run it otherwise.
+Each run is made in a fresh copy of your project (all but `migration/` and `.git`), so nothing your tests write or delete touches the project. It is shut in: no network, not even to this computer itself; no terminal, so nothing can ask you for anything; nothing of your home folder can be read but the copy and the program; nothing can be written but the copy, `$HOME` and `$TMPDIR`, which are empty folders of its own (macOS's `diff` may also make its one temporary file in `/tmp`, as it does when it is given what another command prints). When a run ends, every process it started is stopped. There is no switch to run it otherwise.
 
 Some tests need more than that, and then they do not pass with the C here either:
 
 - a test that writes to `/tmp` by name: use `$TMPDIR`;
-- `diff` given what another command prints (`mytool | diff expected -`): macOS's `diff` keeps that in `/tmp`. Write it to a file first (`mytool > got; diff expected got`);
 - a tool installed in your home folder; one elsewhere, such as Homebrew's, is found once `env` sets `PATH` (`env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin" }`);
 - a server on a local port, a download, `sudo`, `ps`.
+
+What a run could still do, so you know before you run tests you did not write: fill the disk (its own folders go when the run ends), use the whole computer until its time is up, read the system's files and other programs outside your home folder, and print them into its log. For `diff`'s sake it can also read, change and remove files named `/tmp/diff.` and eight letters or digits, another program's too, and leave such files behind: the tool does not remove them, because it cannot tell them from another program's.
 
 It works on macOS only.
 
