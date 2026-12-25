@@ -2,7 +2,8 @@
  * testrun: one run of a project's own tests (docs/SCHEMAS.md
  * "`<ledger>/own-tests/`"), started by the harness, outside the sandbox.
  *
- *   testrun run <profile> <inside> <outside> <limit ms> <cwd> <argv...>
+ *   testrun run <profile> <inside> <outside> <beside> <limit ms> <cwd>
+ *               <argv...>
  *
  * It starts `/usr/bin/sandbox-exec -p <profile> <argv...>` in a session of
  * its own (so there is no terminal to open), with an empty standard input,
@@ -17,13 +18,26 @@
  * sandbox, which every process a sandboxed one starts is in for good. The
  * system answers what a process's sandbox lets it do (`sandbox_check`: a
  * question to the kernel by process id, nothing is attached to and nothing is
- * read of the process): of the run is what may read <inside>, a path that only
- * this run's profile allows, and may not read <outside>, the folder above.
+ * read of the process). Three questions, and a process is of the run only when
+ * all three answers fit:
+ *   - it may read <inside>, a path in the run's own folder;
+ *   - it may not read <outside>, the folder the run's folder lies in: so it
+ *     is in some sandbox;
+ *   - it may not read <beside>, an empty folder the harness makes in the same
+ *     place. A program of the person's in some other sandbox, whose rules
+ *     allow what lies in the temporary folder but not that folder itself,
+ *     answers the first two as the run does; it may read the neighbour too. To
+ *     be taken for the run it would have to be allowed this run's random name
+ *     and refused the neighbour's, and only this run's profile does that.
+ *     The neighbour must be there: of a path that is not, the system says "may
+ *     not" for every process, one in no sandbox too, and the question would
+ *     tell nothing. So testrun first asks it of itself, and runs nothing when
+ *     it may not read the neighbour.
  * Before the command is started, a `sleep` in the same profile and in a
  * session of its own must be found that way and killed, and testrun itself
  * must not be: if the system ever answers otherwise, nothing is run.
  *
- *   testrun sweep <inside> <outside>
+ *   testrun sweep <inside> <outside> <beside>
  *
  * kills what is left of a run whose testrun was itself killed.
  */
@@ -88,18 +102,24 @@ static int fail(const char *what) {
   return 1;
 }
 
+/* The three paths asked about (above). */
+struct marks {
+  const char *inside, *outside, *beside;
+};
+
 /* Whether `pid` is a process of the run. */
-static int of_the_run(pid_t pid, const char *inside, const char *outside) {
+static int of_the_run(pid_t pid, const struct marks *m) {
   int type = FILTER_PATH | SANDBOX_CHECK_NO_REPORT;
   if (pid <= 1 || pid == getpid()) return 0;
-  return sandbox_check(pid, "file-read-data", type, inside) == 0 &&
-         sandbox_check(pid, "file-read-data", type, outside) == 1;
+  return sandbox_check(pid, "file-read-data", type, m->inside) == 0 &&
+         sandbox_check(pid, "file-read-data", type, m->outside) == 1 &&
+         sandbox_check(pid, "file-read-data", type, m->beside) == 1;
 }
 
 /* Kill every process of the run the system lists now; how many there were,
  * or -1 when the list cannot be had. Every process of the run is the
  * person's: the profile lets it start nothing that becomes another user. */
-static int kill_pass(const char *inside, const char *outside) {
+static int kill_pass(const struct marks *m) {
   int bytes = proc_listpids(PROC_UID_ONLY, (uint32_t)getuid(), NULL, 0);
   if (bytes <= 0) return -1;
   size_t room = (size_t)bytes + 1024 * sizeof(pid_t);
@@ -110,7 +130,7 @@ static int kill_pass(const char *inside, const char *outside) {
   /* A list that fills its room may be cut: count it as one that has more. */
   if (bytes > 0 && (size_t)bytes >= room) found = 1;
   for (int i = 0; bytes > 0 && i < bytes / (int)sizeof(pid_t); i++) {
-    if (of_the_run(pids[i], inside, outside)) {
+    if (of_the_run(pids[i], m)) {
       kill(pids[i], SIGKILL);
       found++;
     }
@@ -121,10 +141,10 @@ static int kill_pass(const char *inside, const char *outside) {
 
 /* Kill the run's processes until a list holds none: one listed before it is
  * killed may have started another meanwhile. How many were left. */
-static int sweep(const char *inside, const char *outside) {
+static int sweep(const struct marks *m) {
   int64_t until = now_ms() + SWEEP_MS;
   for (;;) {
-    int found = kill_pass(inside, outside);
+    int found = kill_pass(m);
     if (found == 0) return 0;
     if (now_ms() >= until) return found < 0 ? 1 : found;
     nap(2);
@@ -166,10 +186,13 @@ static void start(const char *profile, const char *cwd, char *const *argv,
 
 /* Prove that a process of the run is found and killed, whatever session it is
  * in, before anything is run that may leave one. */
-static const char *canary(const char *profile, const char *inside,
-                          const char *outside, const char *cwd) {
+static const char *canary(const char *profile, const struct marks *m,
+                          const char *cwd) {
   char *argv[] = {"/bin/sleep", "600", NULL};
-  if (of_the_run(getppid(), inside, outside))
+  if (sandbox_check(getpid(), "file-read-data",
+                    FILTER_PATH | SANDBOX_CHECK_NO_REPORT, m->beside) != 0)
+    return "the empty folder beside the run's cannot be read";
+  if (of_the_run(getppid(), m))
     return "the harness itself would be taken for the run";
   pid_t pid = fork();
   if (pid < 0) return "fork failed";
@@ -177,14 +200,14 @@ static const char *canary(const char *profile, const char *inside,
   int64_t until = now_ms() + CANARY_MS;
   int found = 0, gone = 0;
   while (!found && !gone && now_ms() < until && !asked_to_stop) {
-    found = of_the_run(pid, inside, outside);
+    found = of_the_run(pid, m);
     if (!found) {
       gone = waitpid(pid, NULL, WNOHANG) == pid;
       nap(2);
     }
   }
   if (gone) return "the confinement did not start a program";
-  if (found) sweep(inside, outside);
+  if (found) sweep(m);
   /* Dead by the sweep, or by its own pid when it was not found. */
   until = now_ms() + SWEEP_MS;
   while (!gone && now_ms() < until) {
@@ -200,9 +223,10 @@ static const char *canary(const char *profile, const char *inside,
 }
 
 static int run(int argc, char **argv) {
-  const char *profile = argv[0], *inside = argv[1], *outside = argv[2];
-  long long limit = strtoll(argv[3], NULL, 10);
-  const char *cwd = argv[4];
+  const char *profile = argv[0];
+  const struct marks marks = {argv[1], argv[2], argv[3]}, *m = &marks;
+  long long limit = strtoll(argv[4], NULL, 10);
+  const char *cwd = argv[5];
   char line[128];
   int status[2];
 
@@ -210,7 +234,7 @@ static int run(int argc, char **argv) {
   signal(SIGTERM, on_signal);
   signal(SIGINT, on_signal);
   signal(SIGHUP, on_signal);
-  const char *why = canary(profile, inside, outside, cwd);
+  const char *why = canary(profile, m, cwd);
   if (why != NULL) {
     snprintf(line, sizeof line, "error %s\nend\n", why);
     say(line);
@@ -222,7 +246,7 @@ static int run(int argc, char **argv) {
   int64_t began = now_ms();
   pid_t child = fork();
   if (child < 0) return fail("fork");
-  if (child == 0) start(profile, cwd, argv + 5, argc - 5, 1, status[1]);
+  if (child == 0) start(profile, cwd, argv + 6, argc - 6, 1, status[1]);
   close(status[1]);
 
   const char *how = NULL;
@@ -243,7 +267,7 @@ static int run(int argc, char **argv) {
   }
   int64_t took = now_ms() - began;
   kill(-child, SIGKILL);
-  int left = sweep(inside, outside);
+  int left = sweep(m);
   int ended = 0;
   waitpid(child, &ended, 0);
 
@@ -266,9 +290,11 @@ static int run(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-  if (argc >= 8 && strcmp(argv[1], "run") == 0) return run(argc - 2, argv + 2);
-  if (argc == 4 && strcmp(argv[1], "sweep") == 0)
-    return sweep(argv[2], argv[3]) == 0 ? 0 : 1;
+  if (argc >= 9 && strcmp(argv[1], "run") == 0) return run(argc - 2, argv + 2);
+  if (argc == 5 && strcmp(argv[1], "sweep") == 0) {
+    const struct marks marks = {argv[2], argv[3], argv[4]};
+    return sweep(&marks) == 0 ? 0 : 1;
+  }
   fprintf(stderr, "testrun: started by the harness only\n");
   return 2;
 }

@@ -4,7 +4,7 @@
 use super::log::{Log, MAX_LOG_BYTES};
 use crate::exec;
 use crate::perf::build::Hashed;
-use crate::perf::launcher::{cache_root, compile, find_compiler, lock_file};
+use crate::perf::launcher::{cache_root, compile, find_compiler, lock_file, remove_stale};
 use crate::sandbox::HostDirs;
 use harness_core::error::Error;
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::Read;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 const TESTRUN_C: &str = include_str!("testrun.c");
 /// The folder of the built helper in the harness's private cache begins so,
 /// the hash of its source and its compiler after it.
-const HELPER_DIR: &str = "own-tests-runner";
+const HELPER_DIR: &str = "own-tests-runner-";
 const HASHES_FILE: &str = "hashes";
+/// The helper, as a sentence names it.
+const WHOSE: &str = "the small helper that runs your tests";
 
 /// How long after the limit the helper may take to kill what is left and
 /// say so, before the harness takes over.
@@ -55,9 +57,14 @@ pub(crate) struct Helper {
 /// the harness's own source by a compiler only the system may change, and
 /// kept where no tool and no run may write ([`cache_root`]).
 pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
-    const WHOSE: &str = "the small helper that runs your tests";
     let (root, owner) = cache_root(host)
         .map_err(|e| Error::Invariant(format!("{WHOSE} cannot be kept in its folder: {e}")))?;
+    helper_in(&root, owner)
+}
+
+/// [`helper`] in the resolved, private cache root `root`. Its earlier
+/// versions go, as perf's launchers do ([`remove_stale`]).
+fn helper_in(root: &Path, owner: u32) -> Result<Helper, Error> {
     let compiler = find_compiler()?;
     let mut framed = Vec::new();
     for part in [
@@ -71,7 +78,7 @@ pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
     }
     let digest = harness_core::hash::bytes_hash(&framed);
     let hex = digest.trim_start_matches(harness_core::hash::HASH_PREFIX);
-    let dir = root.join(format!("{HELPER_DIR}-{}", &hex[..16]));
+    let dir = root.join(format!("{HELPER_DIR}{}", &hex[..16]));
     let exclusive = lock_file(&root.join(".lock"), true)?;
     let built = std::fs::read_to_string(dir.join(HASHES_FILE))
         .ok()
@@ -94,6 +101,7 @@ pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
         }
     };
     let shared = lock_file(&dir.join(".lock"), false)?;
+    remove_stale(root, &dir, HELPER_DIR);
     drop(exclusive);
     Ok(Helper {
         testrun,
@@ -143,10 +151,11 @@ pub(crate) struct RunSpec<'a> {
     pub helper: &'a Helper,
     /// `sandbox::render_own_tests_profile`.
     pub profile: &'a str,
-    /// What only this run may read, and what it may not: how the helper tells
-    /// its processes from any other.
-    pub inside: &'a Path,
-    pub outside: &'a Path,
+    /// The run's own folder, which only this run may read, and an empty
+    /// folder in the same place, which it may not: how the helper tells the
+    /// run's processes from any other ([`Marks`]).
+    pub folder: &'a Path,
+    pub beside: &'a Path,
     /// The copy's top folder.
     pub cwd: &'a Path,
     /// The whole environment of the lines.
@@ -156,6 +165,34 @@ pub(crate) struct RunSpec<'a> {
     /// The test command.
     pub run: &'a str,
     pub limit: Duration,
+}
+
+/// The three paths the helper asks the system about, to tell a process of the
+/// run in the folder `run` from any other (`testrun.c` says why three).
+struct Marks {
+    /// In the run's folder: a process of the run may read it.
+    inside: PathBuf,
+    /// The folder the run's folder lies in: it may not read that.
+    outside: PathBuf,
+    /// An empty folder beside the run's: nor that, while a program in some
+    /// other sandbox that may read `inside` may read this too. It must be
+    /// there: nobody "may read" what is not.
+    beside: PathBuf,
+}
+
+impl Marks {
+    fn of(run: &Path, beside: &Path) -> Marks {
+        Marks {
+            inside: run.join(super::PROGRAM_DIR),
+            outside: run.parent().unwrap_or(Path::new("/Users")).to_path_buf(),
+            beside: beside.to_path_buf(),
+        }
+    }
+
+    /// As `testrun` takes them.
+    fn args(&self) -> [&Path; 3] {
+        [&self.inside, &self.outside, &self.beside]
+    }
 }
 
 /// How the lines ended.
@@ -201,11 +238,11 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
     spec.helper.testrun.check()?;
     let (ours, theirs) = UnixStream::pair().map_err(|e| internal("a socket pair", e))?;
     let limit_ms = u64::try_from(spec.limit.as_millis()).unwrap_or(u64::MAX / 4);
+    let marks = Marks::of(spec.folder, spec.beside);
     let mut cmd = Command::new(&spec.helper.testrun.path);
     cmd.arg("run")
         .arg(spec.profile)
-        .arg(spec.inside)
-        .arg(spec.outside)
+        .args(marks.args())
         .arg(limit_ms.to_string())
         .arg(spec.cwd)
         // The lines' environment is set inside the confinement: nothing of it
@@ -260,8 +297,7 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
         let _ = child.wait();
         let _ = Command::new(&spec.helper.testrun.path)
             .arg("sweep")
-            .arg(spec.inside)
-            .arg(spec.outside)
+            .args(marks.args())
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -391,6 +427,142 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::perf::launcher::private_dir;
+    use crate::sandbox::{render_own_tests_profile, OwnTestsSpec};
+    use crate::testutil::TempDir;
+    use std::os::unix::fs::MetadataExt;
+
+    /// The helper, built in a private cache root of the test's own.
+    fn test_helper(tmp: &TempDir) -> (Helper, PathBuf) {
+        let root = tmp.path().join("cache");
+        let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
+        private_dir(&root, owner).expect("private root");
+        (helper_in(&root, owner).expect("the helper"), root)
+    }
+
+    /// A `sleep` in the sandbox `profile`, once it is in it.
+    fn asleep(profile: &str) -> std::process::Child {
+        let mut child = Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", profile, "/bin/sh", "-c", "echo in; exec sleep 600"])
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("starts");
+        let mut said = [0u8; 3];
+        let out = child.stdout.as_mut().expect("piped");
+        out.read_exact(&mut said).expect("it says so");
+        assert_eq!(&said, b"in\n");
+        child
+    }
+
+    /// A program of the person's in some other sandbox, which may read what
+    /// lies in the temporary folder but not that folder itself, is not the
+    /// run's; what is in the run's own sandbox is.
+    #[test]
+    fn a_program_in_another_sandbox_is_not_taken_for_the_run() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-marks");
+        let (helper, _) = test_helper(&tmp);
+        // Both folders are the test's own: no other program's rules name them.
+        let above = tmp.path().join("above");
+        let (folder, beside) = (above.join("r1"), above.join("beside"));
+        std::fs::create_dir_all(folder.join(super::super::PROGRAM_DIR)).expect("folders");
+        std::fs::create_dir(&beside).expect("folder");
+        let host = HostDirs::from_env().expect("HOME is set");
+        let ours = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: &tmp.path().join("project"),
+            run: &folder,
+        })
+        .expect("renders");
+        // Nothing runs when the neighbour is not there to ask about.
+        let made = run(&RunSpec {
+            helper: &helper,
+            profile: &ours,
+            folder: &folder,
+            beside: &above.join("not-there"),
+            cwd: &folder,
+            env: &BTreeMap::new(),
+            first: &[],
+            run: "true",
+            limit: Duration::from_secs(60),
+        });
+        assert_eq!(
+            made.expect_err("refused").to_string(),
+            "running your tests: the helper could not make the confinement: the empty folder \
+             beside the run's cannot be read"
+        );
+        let theirs = format!(
+            "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* \
+             (literal \"/dev/null\"))(deny file-read-data (literal \"{}\"))",
+            above.display()
+        );
+        let (mut ours, mut theirs) = (asleep(&ours), asleep(&theirs));
+        let marks = Marks::of(&folder, &beside);
+        let swept = Command::new(&helper.testrun.path)
+            .arg("sweep")
+            .args(marks.args())
+            .stdin(Stdio::null())
+            .status()
+            .expect("starts");
+        // Both are this test's own children: ended here, whatever was found.
+        let theirs_before = theirs.try_wait().expect("asked");
+        let _ = (theirs.kill(), theirs.wait());
+        let ours_before = ours.try_wait().expect("asked");
+        let _ = (ours.kill(), ours.wait());
+        assert!(swept.success());
+        assert_eq!(theirs_before, None, "the other program was killed");
+        assert!(ours_before.is_some(), "the run's own was left");
+    }
+
+    /// An earlier helper goes once a newer one stands, but never one a run
+    /// holds, and the newest other stays, as perf's launchers do.
+    #[test]
+    fn earlier_helpers_go_but_never_one_in_use() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-stale");
+        let root = tmp.path().join("cache");
+        let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
+        private_dir(&root, owner).expect("private root");
+        let others = [
+            "own-tests-runner-aaaa",
+            "own-tests-runner-bbbb",
+            "own-tests-runner-dddd",
+            "perf-launcher-1-aaaa",
+            "perf-launcher-1-bbbb",
+        ];
+        let start = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for (i, name) in others.iter().enumerate() {
+            let dir = root.join(name);
+            std::fs::create_dir(&dir).expect("folder");
+            std::fs::write(dir.join(".lock"), "").expect("lock");
+            File::open(&dir)
+                .and_then(|f| f.set_modified(start + Duration::from_secs(60 * i as u64)))
+                .expect("mtime");
+        }
+        let left = |name: &str| root.join(name).exists();
+        let held = File::open(root.join("own-tests-runner-aaaa/.lock")).expect("open");
+        held.lock_shared().expect("a run holds it");
+        // Built, the others looked at.
+        let (helper, _) = test_helper(&tmp);
+        assert!(!left("own-tests-runner-bbbb"), "removed");
+        for kept in ["own-tests-runner-aaaa", "own-tests-runner-dddd"] {
+            assert!(left(kept), "{kept} is kept");
+        }
+        // Found this time, and the lock of the oldest is free.
+        drop(held);
+        let (again, _) = test_helper(&tmp);
+        assert_eq!(again.testrun.path, helper.testrun.path);
+        assert!(!left("own-tests-runner-aaaa"), "removed once free");
+        assert!(left("own-tests-runner-dddd"), "the newest other is kept");
+        assert!(left("perf-launcher-1-aaaa") && left("perf-launcher-1-bbbb"));
+        assert!(helper.testrun.path.is_file());
+    }
 
     #[test]
     fn a_record_is_read_strictly_and_never_as_a_pass_it_does_not_hold() {

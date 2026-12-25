@@ -180,6 +180,7 @@ impl OwnTests {
         // One folder for all three, emptied between them: each run has the
         // same paths as the others, so their logs can be laid side by side.
         let scratch = Scratch::new()?;
+        let beside = Beside::new()?;
         let mut runs: Vec<RunReport> = Vec::new();
         let mut logs = Vec::new();
         let mut copied: Option<copy::Copied> = None;
@@ -208,7 +209,7 @@ impl OwnTests {
             }
             copied = Some(copy);
             let path = scratch.place(given, &program, &self.two)?;
-            let (report, log) = self.one(suite, given, &path, &scratch.0, limit)?;
+            let (report, log) = self.one(suite, given, &path, (&scratch.0, &beside.0), limit)?;
             told(OwnTestsTold::Ended(&report));
             runs.push(report);
             logs.push((given, log));
@@ -233,13 +234,14 @@ impl OwnTests {
         })
     }
 
-    /// One run in the laid-out `scratch`, its program at `path`.
+    /// One run in the laid-out `scratch`, its program at `path`, the empty
+    /// folder `beside` it.
     fn one(
         &self,
         suite: &Suite,
         given: Given,
         path: &str,
-        scratch: &Path,
+        (scratch, beside): (&Path, &Path),
         limit: Duration,
     ) -> Result<(RunReport, Vec<u8>), Error> {
         let profile = render_own_tests_profile(&OwnTestsSpec {
@@ -268,8 +270,8 @@ impl OwnTests {
         let ran = run::run(&run::RunSpec {
             helper: &self.helper,
             profile: &profile,
-            inside: &scratch.join(PROGRAM_DIR),
-            outside: scratch.parent().unwrap_or(Path::new("/Users")),
+            folder: scratch,
+            beside,
             cwd: &scratch.join("project"),
             env: &env,
             first: &first,
@@ -304,6 +306,24 @@ impl OwnTests {
 /// and `program`, which it may not. Removed when dropped, and by
 /// [`crate::remove_live_scratch_dirs`] when a signal ends the harness.
 struct Scratch(PathBuf);
+
+/// An empty folder in the same place, `$TMPDIR/ruharness-own-tests-beside-
+/// <random>`, which no run may read: by it the helper tells a run's processes
+/// from those of another sandbox (`testrun.c`). Removed as [`Scratch`] is.
+struct Beside(PathBuf);
+
+impl Beside {
+    fn new() -> Result<Beside, Error> {
+        crate::featuremap::fresh_live_dir("ruharness-own-tests-beside-", "the runs of your tests")
+            .map(Beside)
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        crate::featuremap::drop_live_dir(&self.0);
+    }
+}
 
 impl Scratch {
     fn new() -> Result<Scratch, Error> {

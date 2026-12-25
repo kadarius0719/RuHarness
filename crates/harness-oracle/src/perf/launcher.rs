@@ -327,6 +327,8 @@ fn version_name(compiler: &Compiler) -> String {
 }
 
 const HASHES_FILE: &str = "hashes";
+/// How the name of every version folder of perf's launcher begins.
+const LAUNCHERS: &str = "perf-launcher-";
 
 /// The launcher, built when its cache is stale (`progress` says "building
 /// the launcher…" then), checked, and held with a shared lock.
@@ -400,7 +402,7 @@ pub(crate) fn launcher_in(
         }
     };
     let shared = lock_file(&dir.join(".lock"), false)?;
-    remove_stale(canonical, &dir);
+    remove_stale(canonical, &dir, LAUNCHERS);
     drop(exclusive);
     let launcher = Launcher {
         perfrun,
@@ -918,11 +920,12 @@ pub(crate) fn compile<const N: usize>(
         .map_err(|_| Error::Invariant(format!("{whose} was not built whole")))
 }
 
-/// Remove stale version folders under the cache root, keeping the current
-/// one and the newest other (two worktrees in turn do not rebuild each
+/// Remove stale version folders under the cache root, those whose names begin
+/// with `prefix` (perf's launchers, or the helper that runs a project's own
+/// tests), keeping the current one and the newest other (two worktrees in turn do not rebuild each
 /// other); only a folder whose own `.lock` takes an exclusive lock (no run
 /// holds it). Best effort.
-fn remove_stale(root: &Path, current: &Path) {
+pub(crate) fn remove_stale(root: &Path, current: &Path, prefix: &str) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
@@ -933,7 +936,7 @@ fn remove_stale(root: &Path, current: &Path) {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("perf-launcher-"))
+                .is_some_and(|n| n.starts_with(prefix))
         })
         .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
         .collect();
@@ -3296,7 +3299,7 @@ mod tests {
         }
         let held = File::open(root.join("perf-launcher-1-aaaa/.lock")).expect("open");
         held.lock_shared().expect("a run holds it");
-        remove_stale(root, &current);
+        remove_stale(root, &current, LAUNCHERS);
         let left = |name: &str| root.join(name).exists();
         for kept in [
             "perf-launcher-2-cccc",
@@ -3310,7 +3313,7 @@ mod tests {
             assert!(!left(gone), "{gone} is removed");
         }
         drop(held);
-        remove_stale(root, &current);
+        remove_stale(root, &current, LAUNCHERS);
         assert!(!left("perf-launcher-1-aaaa"), "removed once free");
         assert!(left("perf-launcher-1-dddd") && left("perf-launcher-2-cccc"));
     }
