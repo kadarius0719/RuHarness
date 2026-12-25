@@ -933,13 +933,15 @@ impl App {
     /// The Save dialog's words, by what changed (§7.2 step 4).
     pub(super) fn save_features_words(&self, p: &Pending) -> (String, Vec<String>) {
         let text = p.stdin.clone().unwrap_or_default();
-        let Ok(new) = features::parse(
+        let Ok(mut new) = features::parse(
             &text,
             Path::new("features.toml"),
             &self.snapshot.ledger_rel(),
         ) else {
             return ("Save the features file?".into(), vec![]);
         };
+        // The digest on record is of the files' bytes too.
+        new.read_inputs(&self.config.target);
         let config = self.config.target_config().ok();
         let new_digest = config.as_ref().map(|c| features::features_digest(&new, c));
         let old_digest = match &self.snapshot.features {
@@ -1133,6 +1135,52 @@ mod tests {
 
     const GOOD: &str = "schema_version = 1\n[[feature]]\nid = \"help\"\nname = \"Show the help\"\n\
                         [[scenario]]\nfeature = \"help\"\nid = \"flag\"\nargs = [\"-h\"]\n";
+
+    /// The Save dialog holds the edited file to the one on record by what the
+    /// scenarios' files hold as well, an input's and one's beside it: a new
+    /// name for a feature affects no check, another file does.
+    #[test]
+    fn the_save_dialog_reads_the_files_the_scenarios_name() {
+        for (key, tag) in [("input", "feat-save-input"), ("files", "feat-save-files")] {
+            let text = |name: &str, file: &str| {
+                let gives = match key {
+                    "input" => format!("args = [\"{{input}}\"]\ninput = \"{file}\""),
+                    _ => format!("args = [\"x.dict\"]\nfiles = [\"{file}\"]"),
+                };
+                format!(
+                    "schema_version = 1\n[[feature]]\nid = \"zip\"\nname = \"{name}\"\n\
+                     [[scenario]]\nfeature = \"zip\"\nid = \"a\"\n{gives}\n"
+                )
+            };
+            let base = crate::app::tests::app_of_without_features("targets/zopfli", tag);
+            let root = base.config.target.clone();
+            std::fs::create_dir_all(root.join("b")).unwrap();
+            std::fs::write(root.join("b/x.dict"), "one").unwrap();
+            let path = DraftKind::Features.path(&base.config);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            // What the dialog's card says when `saved` is on disk and `edited`
+            // comes back from the editor.
+            let said = |saved: &str, edited: &str| {
+                std::fs::write(&path, saved).unwrap();
+                let mut app = crate::app::tests::app_of_path(&root);
+                let file = open_draft(&mut app);
+                std::fs::write(&file, edited).unwrap();
+                assert_eq!(app.features_edited(ok()), Command::None);
+                let Purpose::Act(p) = purpose(&app) else {
+                    panic!("the save dialog")
+                };
+                app.save_features_words(&p).1.remove(1)
+            };
+            const NAMES: &str = "Only names changed: no check result is affected.";
+            const AGAIN: &str = "From now on every Re-check runs them; checks made before show \
+                                 \"not checked since you changed them\" until re-checked.";
+            let (here, gone) = ("b/x.dict", "a/x.dict");
+            assert_eq!(said(&text("Zip", here), &text("Pack", here)), NAMES);
+            assert_eq!(said(&text("Zip", gone), &text("Pack", gone)), NAMES);
+            assert_eq!(said(&text("Zip", gone), &text("Zip", here)), AGAIN);
+            assert_eq!(said(&text("Zip", here), &text("Zip", gone)), AGAIN);
+        }
+    }
 
     #[test]
     fn writing_a_features_file_saves_through_the_cli_with_the_text_on_stdin() {
