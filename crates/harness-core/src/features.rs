@@ -902,7 +902,9 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
             Some(toml::Value::String(written)) => Some(parse_input(written, "input", &what)?),
             Some(v) => return Err(rule(format!("{what}: `input` must be a string, got {v}"))),
         };
-        let files = parse_files(t, input.as_ref(), &what)?;
+        // Before the files: what they are told of the input rests on it.
+        let stdin = parse_stdin(t, &what)?;
+        let files = parse_files(t, input.as_ref(), stdin, &what)?;
         let args: Vec<String> = match t.get("args") {
             None => Vec::new(),
             Some(toml::Value::Array(items)) => items
@@ -933,7 +935,6 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
                 )));
             }
         }
-        let stdin = parse_stdin(t, &what)?;
         let uses = args.iter().filter(|a| a.as_str() == INPUT_ARG).count();
         match (&input, uses) {
             (None, _) if stdin.is_some() => {
@@ -1021,7 +1022,12 @@ fn parse_input(written: &str, key: &str, what: &str) -> Result<Input, Error> {
 
 /// A scenario's `files`, in the order of the names they have in the run's
 /// folder, where `input` stands too; `what` names the scenario in a refusal.
-fn parse_files(t: &toml::Table, input: Option<&Input>, what: &str) -> Result<Vec<Beside>, Error> {
+fn parse_files(
+    t: &toml::Table,
+    input: Option<&Input>,
+    stdin: Option<Stdin>,
+    what: &str,
+) -> Result<Vec<Beside>, Error> {
     let items = match t.get("files") {
         None => return Ok(Vec::new()),
         Some(toml::Value::Array(items)) => items,
@@ -1078,7 +1084,7 @@ fn parse_files(t: &toml::Table, input: Option<&Input>, what: &str) -> Result<Vec
             )))
         };
         if let Some(input) = input.filter(|i| beside::one_name(i.file_name(), name)) {
-            return taken(input, "the input", t.contains_key("stdin"));
+            return taken(input, "the input", stdin.is_some());
         }
         if let Some(i) = files.iter().position(|f| beside::one_name(f.name(), name)) {
             return taken(&files[i].file, &format!("files[{i}]"), false);
@@ -4899,6 +4905,16 @@ args = ["-h"]
                 "{words}"
             );
         }
+        // A `stdin` that is not one gives nothing: its own refusal comes first.
+        let words = refused(&with_scenario(
+            "input = \"sample:text\"\nstdin = \"x\"\nfiles = [\"sample:text\"]",
+        ));
+        assert!(
+            words.contains(&format!(
+                "{what}stdin \"x\" is not allowed — write stdin = \"file\""
+            )),
+            "{words}"
+        );
         // Two of the files are in the folder, however the input is given.
         let words = refused(&with_scenario(
             "input = \"sample:text\"\nstdin = \"file\"\nfiles = [\"a/x\", \"b/x\"]",
