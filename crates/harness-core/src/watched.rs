@@ -172,9 +172,11 @@ impl MadeFrom {
 
 /// The same runs: which scenario a form comes from does not matter, nor in
 /// what order they stand (each stands once, [`crate::inputs_check::shapes`]).
-/// `same` tells whether two of them are one.
+/// `same` tells whether two of them are one; it is asked both ways round, for
+/// two forms of one side may be the same as one of the other.
 fn same_forms(a: &[Shape], b: &[Shape], same: fn(&Shape, &Shape) -> bool) -> bool {
-    a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| same(a, b)))
+    let each = |of: &[Shape], among: &[Shape]| of.iter().all(|x| among.iter().any(|y| same(x, y)));
+    a.len() == b.len() && each(a, b) && each(b, a)
 }
 
 /// `forms` without what their runs came to.
@@ -733,6 +735,27 @@ mod tests {
             );
             assert_eq!(
                 other.changed(&then, true),
+                ["the forms of the command changed"]
+            );
+        }
+        // Two that differ in nothing but where their file lies, one of them
+        // replaced by a form of another kind: the forms changed, whichever
+        // side holds the two.
+        let two = MadeFrom {
+            forms: [with("a/x.dict", "one"), with("b/x.dict", "one")]
+                .map(|from| from.forms[0].clone())
+                .into(),
+            ..made_from()
+        };
+        let mut one = two.clone();
+        one.forms[1] = Shape {
+            args: vec!["--best".into(), features::INPUT_ARG.into()],
+            files: Vec::new(),
+            ..one.forms[1].clone()
+        };
+        for (then, now) in [(&two, &one), (&one, &two)] {
+            assert_eq!(
+                then.changed(now, true),
                 ["the forms of the command changed"]
             );
         }
