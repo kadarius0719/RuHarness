@@ -1532,6 +1532,75 @@ int main(int argc, char **argv) {
         assert!(taken.is_err(), "{taken:?}");
     }
 
+    /// A file beside an input that one run puts something else in the place
+    /// of, or gives other permissions, is told of; the input, which no run
+    /// touched, is not counted.
+    #[test]
+    fn what_a_run_makes_of_a_file_beside_its_input_is_told() {
+        use harness_core::features::Input;
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("scenario-beside-told");
+        let root = tmp.path().canonicalize().expect("root");
+        let f = root.join("f");
+        std::fs::create_dir_all(&f).expect("f/");
+        let bin = f.join("tool");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\ncase \"$1\" in\n\
+             folder) rm x.dict; mkdir x.dict;;\n\
+             full) rm x.dict; mkdir x.dict; echo a > x.dict/a;;\n\
+             link) rm x.dict; ln -s in.txt x.dict;;\n\
+             mode) chmod 600 x.dict;;\nesac\n",
+        )
+        .expect("script");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let r = runner(&root);
+        let c = scenario_confinement(&r, None, &root);
+        let files = [Beside::of(
+            Input::File("d/x.dict".into()),
+            &Ok(b"words\n".to_vec()),
+        )];
+        let run = |arg: &str| {
+            let given = Given {
+                input: in_folder("in.txt", b"abc"),
+                files: &files,
+            };
+            c.run_scenario(&bin, &[arg], given, None, Stdout::Pipe, &[])
+                .expect("runs")
+        };
+        let plain = run("nothing");
+        let mode = |run: &ScenarioRun| match &run.before {
+            Left::Entries(e) => e[1].mode,
+            Left::TooMuch => panic!("too much"),
+        };
+        let was = mode(&plain);
+        assert_ne!(was, 0o600);
+        for (does, words) in [
+            ("nothing", String::new()),
+            ("folder", "file 1 of 1 differs: kind".into()),
+            ("full", "files left differ (1 vs 2)".into()),
+            ("link", "file 1 of 1 differs: kind".into()),
+            (
+                "mode",
+                format!("file 1 of 1 differs: permissions ({was:o} vs 600)"),
+            ),
+        ] {
+            let other = run(does);
+            // As two programs on one input are compared, and as the judge
+            // holds the Rust to two runs of the C.
+            let [one, two] = plain.told([&plain.after, &other.after]);
+            assert_eq!(
+                crate::left::two_run_differences(&one, &two).join("; "),
+                words,
+                "{does}"
+            );
+            let [c1, c2, rust] = plain.told([&plain.after, &plain.after, &other.after]);
+            let judged = crate::left::differences(&c1, &c2, &rust).join("; ");
+            assert!(judged.starts_with(&words), "{does}: {judged}");
+            assert_eq!(judged.is_empty(), words.is_empty(), "{does}: {judged}");
+        }
+    }
+
     #[test]
     fn a_scenario_prints_the_same_bytes_wherever_it_runs() {
         let tmp = TempDir::new("scenario-same");

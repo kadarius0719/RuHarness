@@ -773,3 +773,39 @@ fn the_files_beside_an_input_are_shown_with_the_run() {
         assert!(words.contains(line), "{line}\n{screen}");
     }
 }
+
+/// The window of the checks names the file that a scenario could not be run
+/// for, while it is still so; else it says the kind of thing it was.
+#[test]
+fn the_checks_name_the_file_a_scenario_could_not_run_for() {
+    let text = format!(
+        "{FEATURES_TOML}[[scenario]]\nfeature = \"gzip\"\nid = \"dict\"\nargs = [\"x.dict\"]\n\
+         files = [\"tests/x.dict\"]\n"
+    );
+    let app = zopfli_with_features("feat-checks-file", &text);
+    let root = app.config.target.clone();
+    let path = root.join("migration/units/u001-katajainen/oracle-latest.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["inputs"]["features_skipped"] = serde_json::json!(["gzip/dict: file-unusable"]);
+    std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    let shown = || {
+        let mut app = crate::app::tests::app_of_path(&root);
+        app.select(Selection::Unit("u001-katajainen".into()));
+        key(&mut app, 'v');
+        super::text(&render(&mut app, 160, 70))
+    };
+    let screen = shown();
+    let at = |screen: &str, words: &str| screen.find(words).unwrap_or_else(|| panic!("{screen}"));
+    let heading = at(&screen, "Your scenarios that could not run");
+    let named = "gzip/dict: its file tests/x.dict is not here — put the file back or change the \
+                 scenario";
+    assert!(at(&screen, named) > heading, "{screen}");
+    // It is there again: the record does not say which it was.
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("tests/x.dict"), "one").unwrap();
+    at(
+        &shown(),
+        "gzip/dict: a file it puts in the program's folder cannot be used — put the file back or \
+         change the scenario",
+    );
+}

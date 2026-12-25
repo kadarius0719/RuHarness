@@ -1463,6 +1463,86 @@ mod tests {
         );
     }
 
+    /// The report on disk is of the files its runs put beside the inputs: one
+    /// that changed since, or is gone, makes it an older one, and that is what
+    /// the README is told.
+    #[test]
+    fn a_report_on_disk_is_older_than_a_changed_file_beside_the_inputs() {
+        let tmp = TempDir::new("reach-older-file");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("d")).expect("folder");
+        std::fs::create_dir_all(root.join("migration")).expect("folder");
+        std::fs::write(
+            root.join("harness.toml"),
+            "schema_version = 1\n[target]\nname = \"p\"\nsource_dir = \"src\"\n",
+        )
+        .expect("written");
+        let dict = root.join("d/x.dict");
+        std::fs::write(&dict, "one").expect("written");
+        let target = TargetContext::load(root).expect("the target");
+        let ledger = Ledger::of(&target);
+        let hash = harness_core::hash::bytes_hash(b"one");
+        std::fs::write(
+            ic::report_path(&ledger),
+            format!(
+                r#"{{"schema": "ruharness-inputs-check", "schema_version": 1,
+                    "ran_at": "2026-12-12T00:00:00Z",
+                    "programs": {{"c": "blake3:c", "mixed": "blake3:m"}},
+                    "pieces": [], "mixed_link": null, "run_timeout_secs": 10,
+                    "shapes": [{{"args": ["-c", "{{input}}"], "stdout": "pipe",
+                                "files": [{{"file": "d/x.dict", "hash": "{hash}"}}],
+                                "from": ["f/a"]}}],
+                    "shapes_left_out": 0,
+                    "counts": {{"inputs_found": 9, "inputs_run": 9, "inputs_left_out": 0,
+                               "inputs_too_large": 0, "inputs_count_stopped": false,
+                               "runs": 9, "identical": 9, "identical_both_error": 0,
+                               "skipped": {{}}, "different": 0}},
+                    "differences": [], "named": null}}"#
+            ),
+        )
+        .expect("written");
+        let now = || real_inputs(&target, &ledger);
+        assert!(matches!(now(), RealInputs::Current(_)), "{:?}", now());
+        let is_older = || match now() {
+            RealInputs::OutOfDate(old) => {
+                assert!(old.other_files, "{old:?}");
+                assert_eq!((old.when.as_str(), old.counts.runs), ("2026-12-12", 9));
+            }
+            other => panic!("{other:?}"),
+        };
+        std::fs::write(&dict, "two").expect("written");
+        is_older();
+        std::fs::remove_file(&dict).expect("gone");
+        is_older();
+        let said = harness_core::reach::section(
+            "p",
+            &Reach {
+                flags: Vec::new(),
+                scenarios: Scenarios::default(),
+                real_inputs: now(),
+                start: Start::default(),
+                functions: Functions::NotRecorded("none".into()),
+                watched: Watched::default(),
+                watch_command: String::new(),
+                test_programs: Vec::new(),
+                unsafe_uses: UnsafeUses::default(),
+                speed: Speed::NotMeasured,
+                varied: Varied::default(),
+                writers: Vec::new(),
+                reads_environment: Vec::new(),
+            },
+        );
+        assert!(
+            said.contains(
+                "**The real inputs.** The check of the whole program on many real inputs is older \
+                 than a file it put beside the inputs: it was made on 2026-12-12, and such a file \
+                 changed since or can no longer be read, so it does not count for the program as \
+                 it stands. It held 9 runs"
+            ),
+            "{said}"
+        );
+    }
+
     #[test]
     fn a_piece_may_read_the_environment_when_the_plan_says_so_and_its_c_does() {
         let calls = |name: &str| Facts {
