@@ -3961,8 +3961,8 @@ runs get, the C's and the Rust's alike (added 2026-12-21, in the digest only whe
 most 8, names `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, never `PATH`, `TMPDIR`, `RUHARNESS_*`, nor what the
 system's loader, its allocator or the sanitizers read (`DYLD_*`, `LD_*`, `Malloc*`,
 `*SAN_OPTIONS`, a name with `SYMBOLIZER` in it) nor what Rust's own library reads and C's does
-not (`RUST_*`); values strings of at most 256 printable bytes, may be empty; ≤ 16 features, ≤ 8 scenarios per feature, ≤ 32 in
-all (16 before 2026-11-29), every feature ≥ 1 scenario; ≤ 64 KiB. **Strict**: an unknown key, a
+not (`RUST_*`); values strings of at most 256 printable bytes, may be empty; ≤ 16 features, ≤ 8 scenarios per feature, ≤ 48 in
+all (16 before 2026-11-29, 32 before 2026-12-24), every feature ≥ 1 scenario; ≤ 64 KiB. **Strict**: an unknown key, a
 wrong type, a duplicate or unknown id is refused with its key path — so a new key that changes
 what an existing file means bumps `schema_version` (an exception to the pass-over-unknown-fields
 rule). A file that cannot be
@@ -6081,7 +6081,7 @@ them. It changes no piece's status and no verdict: its only result is a report.
   features' `<build>/f/<name>`). When `m` does not link, that is the result: the report holds
   the linker's words (`mixed_link`, in the whole-program check's plain words), nothing is
   run, exit 10.
-- **The ways** (`shapes`, at most 33): the whole-program flags followed by `{input}`, then
+- **The ways** (`shapes`, at most 49; 33 before 2026-12-24): the whole-program flags followed by `{input}`, then
   every scenario of the features file whose `args` hold `{input}`, with its own `args` and
   `stdout` setting, in file order; the same `args` and `stdout` are one way (each scenario
   named in its `from`). An absent or unusable features file gives none of the scenarios'.
@@ -6182,7 +6182,7 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 | `mixed_link` | the linker's words when the program as it stands does not link, else null |
 | `run_timeout_secs` | `10` |
 | `shapes` | `[{args, stdout, env, from, one_result, counts}]`: `args` with `{input}`; `stdout` `pipe` or `file`; `env` the variables its scenario sets (absent when none, 2026-12-21; a scenario with the same arguments and other variables is a way of its own); `from` `whole-program` and/or `feature/scenario`; `one_result` (optional, 2026-12-23, no version bump): `true` when more than one input was run this way, every one of them was compared (none skipped) and every one gave the C program the same exit code, stdout, stderr and files left beyond its input (names and bytes), `false` otherwise; absent when not known (nothing run, or an older report), which is never read as `true`. It takes the place of `one_output` (2026-12-14), which was made from stdout and the exit code alone and so was `true` of a program that writes its answer to a file: a report that holds the old mark still loads, the mark is not read, and nothing is said of it until the check runs again; `counts` (optional, 2026-12-23, no version bump): this way's own runs, `{runs, identical, identical_both_error, skipped, different}`, `skipped` whatever the reason; absent in an older report, whose README then gives the totals only |
-| `shapes_left_out` | ways from the features past 33 |
+| `shapes_left_out` | ways from the features past 49 (33 before 2026-12-24) |
 | `counts` | `inputs_found` (not too large, samples included), `inputs_run`, `inputs_left_out`, `inputs_too_large`, `inputs_count_stopped` (a walk stopped counting at 100,000 files: the counts are lower bounds), `runs` (ways × inputs run), `identical`, `identical_both_error`, `skipped` (`{reason: n}`, the tokens above), `different` |
 | `differences` | the first 20 in (way, input) order: `{shape, args, input, parts}`; `shape` an index into `shapes`; `input` as a person recognises it (`sample:text`, or the path under the project root); `parts` `[{what, offset, c, rust}]` — `what` `end` (how the runs ended, in words: `exit 0`, `signal 11`, `a time-out after 10 s`, …), `stdout`, `stderr` (`offset` the first differing byte as a person counts the output; `c` and `rust` at most 64 bytes around it, printable, `…` where cut, other bytes as `\n`, `\t`, `\\`, `\xNN`) or `files` (the files each left, in the judge's words, in `c`) |
 | `named` | null when nothing differed, or when `no_library` says why no piece was tried; else `{tried: [{unit, outcome}], goes_away_with: [unit], not_tried}` (`outcome` `goes-away`, `stays` or `does-not-link`; `not_tried` the pieces in Rust past 40) |

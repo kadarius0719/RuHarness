@@ -145,7 +145,7 @@ features.toml, the rules:
 - env: optional; env = { LEVEL = "3" } sets environment variables for this scenario's runs, at
   most 8, values in quotes, never PATH or TMPDIR. A run has none of the person's own, so a
   variable the program reads is compared only in a scenario that sets it.
-- Limits: at most 16 features; at most 8 scenarios per feature and 32 in all; every feature has
+- Limits: at most 16 features; at most 8 scenarios per feature and 48 in all; every feature has
   at least one scenario. An unknown key, a wrong type, a duplicate or unknown id is refused.
 Example:
 schema_version = 1

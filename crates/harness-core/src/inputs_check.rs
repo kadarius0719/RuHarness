@@ -26,8 +26,9 @@ pub const REPORT_FILE: &str = "inputs-check.json";
 pub const INPUTS_DIR: &str = "inputs";
 /// Most inputs one check runs.
 pub const MAX_INPUTS: usize = 2_000;
-/// Most ways the program is run.
-pub const MAX_SHAPES: usize = 33;
+/// Most ways the program is run: the whole-program check's, and one for each
+/// scenario a features file may hold.
+pub const MAX_SHAPES: usize = crate::features::MAX_SCENARIOS + 1;
 /// Largest file taken from `<ledger>/inputs/`.
 pub const MAX_LEDGER_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest file taken from the project.
@@ -1430,15 +1431,18 @@ mod tests {
 
     #[test]
     fn shapes_stop_at_the_cap() {
-        let scenarios: Vec<Scenario> = (0..40)
+        let scenarios: Vec<Scenario> = (0..55)
             .map(|i| {
                 let flag = format!("--f{i}");
                 scenario("f", &format!("s{i}"), &[&flag, "{input}"], Stdout::Pipe)
             })
             .collect();
-        let (shapes, left_out) = shapes(&[], &scenarios);
-        assert_eq!(shapes.len(), MAX_SHAPES);
-        assert_eq!(left_out, 40 + 1 - MAX_SHAPES);
+        // The whole-program check's and 48 more; 7 did not fit.
+        let (ways, left_out) = shapes(&[], &scenarios);
+        assert_eq!((ways.len(), left_out), (49, 7));
+        // As many as a features file may hold all fit.
+        let (ways, left_out) = shapes(&[], &scenarios[..48]);
+        assert_eq!((ways.len(), left_out), (49, 0));
     }
 
     fn report(pieces: &[(&str, &str)]) -> Report {

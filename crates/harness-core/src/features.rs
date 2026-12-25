@@ -38,7 +38,7 @@ pub const MAX_FEATURES: usize = 16;
 /// Most scenarios of one feature.
 pub const MAX_SCENARIOS_PER_FEATURE: usize = 8;
 /// Most scenarios in one file.
-pub const MAX_SCENARIOS: usize = 32;
+pub const MAX_SCENARIOS: usize = 48;
 /// Most arguments of one scenario.
 pub const MAX_ARGS: usize = 8;
 /// Longest argument, in bytes.
@@ -2701,22 +2701,22 @@ args = ["-h"]
             refused(&with_scenario(&format!("args = [{}]", args.join(","))))
                 .contains("9 arguments; at most 8")
         );
-        // 32 scenarios in all are accepted (8 per feature still), 33 not.
+        // 48 scenarios in all are accepted (8 per feature still), 49 not.
         let scenarios = |n: usize| {
             let mut text = String::from("schema_version = 1\n");
-            for f in 0..5 {
+            for f in 0..7 {
                 text.push_str(&format!("[[feature]]\nid = \"f{f}\"\nname = \"n\"\n"));
             }
             for i in 0..n {
                 text.push_str(&format!(
                     "[[scenario]]\nfeature = \"f{}\"\nid = \"s{i}\"\n",
-                    i % 5
+                    i % 7
                 ));
             }
             text
         };
-        assert_eq!(p(&scenarios(32)).expect("32 accepted").scenarios.len(), 32);
-        assert!(refused(&scenarios(33)).contains("33 scenarios; at most 32"));
+        assert_eq!(p(&scenarios(48)).expect("48 accepted").scenarios.len(), 48);
+        assert!(refused(&scenarios(49)).contains("49 scenarios; at most 48"));
     }
 
     /// A mapped tool's features file is named by its own path in every
