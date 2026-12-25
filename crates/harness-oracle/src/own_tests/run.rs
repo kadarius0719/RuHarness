@@ -471,7 +471,7 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
 mod tests {
     use super::*;
     use crate::perf::launcher::private_dir;
-    use crate::sandbox::{render_own_tests_profile, OwnTestsSpec, OWN_TESTS_REFUSED};
+    use crate::sandbox::{render_own_tests_profile, OwnTestsSpec, ACTS_REFUSED};
     use crate::testutil::TempDir;
     use std::os::unix::fs::MetadataExt;
 
@@ -737,7 +737,7 @@ mod tests {
                     print(' '.join(n for n in sys.argv[2:] if ask(n) != 1))\n";
         let asked = Command::new("/usr/bin/python3")
             .args(["-c", asks, &held.id().to_string(), "file-read-data"])
-            .args(OWN_TESTS_REFUSED.split(' '))
+            .args(ACTS_REFUSED.split(' '))
             .output();
         let _ = (held.kill(), held.wait());
         let asked = asked.expect("python3");

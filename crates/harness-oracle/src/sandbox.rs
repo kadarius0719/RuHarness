@@ -502,7 +502,7 @@ pub(crate) struct OwnTestsSpec<'a> {
 
 /// The folders of an own-tests run it may write: its copy of the project,
 /// its `HOME` and its `TMPDIR`. The one file it may write elsewhere is in
-/// [`OWN_TESTS_PROFILE_TAIL`].
+/// [`OWN_TESTS_ELSEWHERE`].
 pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 
 /// Render the profile of a run of a project's own tests. It is turned the other
@@ -522,7 +522,7 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   its own name has its refusals by its own name too;
 /// - `(deny default)` leaves some fifty acts open that the profile's version
 ///   brings along. So every act not needed is refused by its own name as well
-///   ([`OWN_TESTS_REFUSED`]), and a test asks the system about each.
+///   ([`ACTS_REFUSED`]), and a test asks the system about each.
 ///
 /// Allowed, and what fails without it:
 /// - `file-read*` (data and metadata; no extended attributes) and
@@ -618,41 +618,25 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 /// (not its list, which stays closed).
 pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String, Error> {
     let run = sbpl_string(spec.run)?;
-    let mut denied: Vec<&Path> = MAP_DENIED_READS.iter().map(Path::new).collect();
-    denied.push(Path::new("/private/var/folders"));
-    let homes = [
-        Some(&spec.host.home),
-        spec.host.cargo_home.as_ref(),
-        spec.host.rustup_home.as_ref(),
-        spec.host.tmpdir.as_ref(),
-    ];
-    for dir in homes
-        .into_iter()
-        .flatten()
-        .map(PathBuf::as_path)
-        .chain([spec.target_root])
-    {
-        if !denied.iter().any(|d| dir.starts_with(d)) {
-            denied.push(dir);
-        }
-    }
-    let (mut fenced, mut above, mut written) = (String::new(), String::new(), String::new());
-    for dir in &denied {
-        fenced.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
-    }
+    let fenced = folders_fenced(spec.host, spec.target_root)?;
+    let (mut above, mut written) = (String::new(), String::new());
     for dir in spec.run.ancestors().skip(1) {
         above.push_str(&format!(" (literal {})", sbpl_string(dir)?));
     }
     for dir in OWN_TESTS_WRITTEN {
         written.push_str(&format!(" (subpath {})", sbpl_string(&spec.run.join(dir))?));
     }
+    let tail = fence_tail(
+        "same-sandbox",
+        "process-info-pidinfo process-info-codesignature",
+    );
     // A program may be started, and a file cloned, without being read: the
     // folders that may not be read are named for each.
     Ok(format!(
         r#"(version 1)
 (deny default)
-(deny {OWN_TESTS_REFUSED})
-(deny {OWN_TESTS_SHAPED})
+(deny {ACTS_REFUSED})
+(deny {ACTS_SHAPED})
 (allow {OWN_TESTS_ALLOWED})
 (allow file-lock (subpath {run}))
 (allow system-sched (target same-sandbox))
@@ -678,16 +662,46 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
 (deny file-link)
 (allow file-link{written})
 (deny file-write* (subpath "/"))
-(allow file-write*{written}{OWN_TESTS_PROFILE_TAIL}"#
+(allow file-write*{written}{OWN_TESTS_ELSEWHERE}{tail}"#
     ))
 }
 
+/// The folders a turned profile lets nothing of be read, started, mapped or
+/// asked about, but for what it names: every person's home folder, mounted
+/// volumes, the temporary folders, and the project wherever it lies.
+fn folders_fenced(host: &HostDirs, target_root: &Path) -> Result<String, Error> {
+    let mut denied: Vec<&Path> = MAP_DENIED_READS.iter().map(Path::new).collect();
+    denied.push(Path::new("/private/var/folders"));
+    let homes = [
+        Some(&host.home),
+        host.cargo_home.as_ref(),
+        host.rustup_home.as_ref(),
+        host.tmpdir.as_ref(),
+    ];
+    for dir in homes
+        .into_iter()
+        .flatten()
+        .map(PathBuf::as_path)
+        .chain([target_root])
+    {
+        if !denied.iter().any(|d| dir.starts_with(d)) {
+            denied.push(dir);
+        }
+    }
+    let mut fenced = String::new();
+    for dir in &denied {
+        fenced.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+    }
+    Ok(fenced)
+}
+
 /// Every act macOS 27 can refuse that no line of a project's own tests was seen
-/// to need, each by its own name. `(deny default)` is not enough: of these it
-/// left some fifty open (asked with `sandbox_check`), for a profile's version
-/// brings allowances of its own, and a rule on one name holds against every
-/// rule on a group of names (`mach*`), whatever the order.
-pub(crate) const OWN_TESTS_REFUSED: &str = "\
+/// to need, each by its own name: the ground of every turned profile.
+/// `(deny default)` is not enough: of these it left some fifty open (asked with
+/// `sandbox_check`), for a profile's version brings allowances of its own, and a
+/// rule on one name holds against every rule on a group of names (`mach*`),
+/// whatever the order.
+pub(crate) const ACTS_REFUSED: &str = "\
      appleevent-send asr-parser-enter authorization-right-obtain boot-arg-set \
      coalition-info consume-extension device-camera device-microphone \
      darwin-notification-post distributed-notification-post dynamic-code-generation \
@@ -734,37 +748,47 @@ const OWN_TESTS_ALLOWED: &str = "\
      syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall";
 
 /// The names of the temporary files macOS's `diff` makes in `/tmp`; the same in
-/// [`OWN_TESTS_PROFILE_TAIL`].
+/// [`OWN_TESTS_ELSEWHERE`].
 const OWN_TESTS_DIFF: &str = r##"(regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$")"##;
 
 /// The acts allowed again further down, in one shape each.
-const OWN_TESTS_SHAPED: &str =
+const ACTS_SHAPED: &str =
     "file-clone file-lock process-info-codesignature process-info-pidinfo system-sched";
 
-/// What [`render_own_tests_profile`] ends with, the same for every run.
-pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+/// What the folders a run may write are followed by: the device nodes a shell
+/// redirects to, and the one file of macOS's `diff`.
+const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (allow file-read-metadata (literal "/private/tmp"))
 (allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
-(deny file-write-flags file-write-acl file-mount file-unmount)
+"##;
+
+/// What every turned profile ends with, whatever its middle allows. `whose`:
+/// the processes it may signal and ask about (`self`, `same-sandbox`: those of
+/// its own run); `told`: what it may ask of them.
+fn fence_tail(whose: &str, told: &str) -> String {
+    format!(
+        r##"(deny file-write-flags file-write-acl file-mount file-unmount)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
 (deny pseudo-tty)
 (deny process-exec* (file-mode #o4000) (file-mode #o2000))
 (deny process-exec* (literal "/usr/bin/leaks") (literal "/usr/bin/sample") (literal "/usr/bin/heap") (literal "/usr/bin/vmmap") (literal "/usr/bin/atos") (literal "/usr/bin/lldb") (literal "/usr/sbin/dtrace"))
 (deny signal)
-(allow signal (target same-sandbox))
+(allow signal (target {whose}))
 (deny mach*)
 (deny mach-task-special-port-get mach-task-special-port-set mach-task-exception-port-set)
 (deny system-suspend-resume)
 (deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
 (deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
 (deny process-info*)
-(allow process-info-pidinfo process-info-codesignature (target same-sandbox))
+(allow {told} (target {whose}))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
 (deny iokit-open*)
 (deny lsopen appleevent-send job-creation)
-"##;
+"##
+    )
+}
 
 /// Quote a path as an SBPL string literal. Paths must be absolute UTF-8 and
 /// free of `"`, `\` and control characters — such a path is refused outright
