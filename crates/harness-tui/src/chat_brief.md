@@ -132,8 +132,9 @@ features.toml, the rules:
   when input is set without stdin, never otherwise; a flag: ^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$ (-c,
   --i5, --level=3); a word: ^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$ (a sub-command or a value:
   compress, 9, nosuchfile); 1-64 bytes, never containing / or .. — an argument cannot be an
-  absolute path or reach a parent directory. The run's directory holds only the input, so a
-  plain word names a file that does not exist: an easy wrong-input scenario.
+  absolute path or reach a parent directory. The run's directory holds only the input (nothing
+  when stdin gives it), so a plain word names a file that does not exist: an easy wrong-input
+  scenario.
 - input: optional; sample:text (about 30 000 bytes of English text), sample:rand (16 KiB of
   pseudo-random bytes), sample:empty, or a small file in the project: written relative, no
   component starting with . or -, not under migration/, at most 8 MiB, its own name plain
