@@ -308,25 +308,6 @@ fn the_programs_path_stays_one_word_wherever_it_stands_in_a_line() {
         ("echo no", "echo no"),
     ] {
         assert_eq!(line_with(line, path), wanted, "{line}");
-        // What the shell itself makes of it.
-        let out = std::process::Command::new("/bin/sh")
-            .args([
-                "-c",
-                &line_with(line, path)
-                    .replace("t.sh", "printf %s")
-                    .replace("sh t", "true"),
-            ])
-            .output()
-            .expect("sh");
-        assert!(out.status.success(), "{line}: {out:?}");
-        if line.starts_with("t.sh") {
-            let printed = String::from_utf8_lossy(&out.stdout).into_owned();
-            assert_eq!(
-                printed.trim_end_matches('x').trim_end(),
-                "/t/my tool's $",
-                "{line}"
-            );
-        }
     }
 }
 

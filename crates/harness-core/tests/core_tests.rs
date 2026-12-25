@@ -981,3 +981,21 @@ fn the_harness_calls_the_model_only_through_a_live_provider() {
         assert!(!harness_calls_the_model(does_not), "{does_not}");
     }
 }
+
+/// What the shell itself makes of a line the program's path was put in. Here,
+/// and not beside the function's other test: a process that is starting holds
+/// a copy of every open file for a moment, so a lock another test of the same
+/// test program has just dropped would still read as held.
+#[test]
+fn the_shell_reads_the_programs_path_as_one_word() {
+    let path = "/t/my tool's $x";
+    for line in ["{program}", "\"{program}\"", "'{program}'"] {
+        let line = harness_core::own_tests::line_with(&format!("printf %s {line}"), path);
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &line])
+            .output()
+            .expect("sh");
+        assert!(out.status.success(), "{line}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), path, "{line}");
+    }
+}
