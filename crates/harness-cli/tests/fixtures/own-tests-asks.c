@@ -1,16 +1,20 @@
-/* Two things a run may not do, each asked for in a form that does no harm where
+/* Three things a run may not do, each asked for in a form that does no harm where
  * it is let through (tests/own_tests.rs runs this outside the confinement too).
  *
  *   asks                   prints the priority of the process that started it
  *   asks <pid> <priority>  gives that process the priority it ALREADY has, and
  *                          asks the disk for a file name nobody has, for a
- *                          thousandth of a second (searchfs)
+ *                          thousandth of a second (searchfs), and holds a
+ *                          shared lock on a system file nobody locks, let go
+ *                          at once
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/attr.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -52,6 +56,14 @@ static int search(void) {
   return errno == EAGAIN || errno == EBUSY ? 0 : errno;
 }
 
+static int lock(void) {
+  int f = open("/usr/share/zoneinfo/UTC", O_RDONLY);
+  errno = 0;
+  if (flock(f, LOCK_SH | LOCK_NB) != 0) return errno;
+  flock(f, LOCK_UN);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) {
     printf("%d\n", getpriority(PRIO_PROCESS, (id_t)getppid()));
@@ -61,5 +73,6 @@ int main(int argc, char **argv) {
   int same = setpriority(PRIO_PROCESS, (id_t)atoi(argv[1]), atoi(argv[2]));
   printf("priority of another: %d\n", same == 0 ? 0 : errno);
   printf("search of the disk: %d\n", search());
+  printf("lock on a system file: %d\n", lock());
   return 0;
 }

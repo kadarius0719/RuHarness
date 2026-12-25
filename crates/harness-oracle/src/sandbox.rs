@@ -535,8 +535,9 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   `rm`, `utimes`, `chmod`, `tar`). Allowed by the group for a second
 ///   reason: with each act under its own name instead, `touch -t` was refused.
 ///   Flags, access rules, Finder's marks and set-user-id bits are not;
-/// - `file-link` and `file-clone` within the run (`ln`, `cp -c`), `file-lock`
-///   (`flock`), `fs-info` (`cp`, `tar`), `system-fcntl` (the loader);
+/// - `file-link`, `file-clone` and `file-lock` within the run (`ln`, `cp -c`,
+///   `flock`); `fs-info`, what `statfs` tells of any disk (`cp`, `tar`);
+///   `system-fcntl` (the loader);
 /// - `ipc-posix-sem-*`, named semaphores: Python's `multiprocessing`;
 /// - `syscall-unix`, `syscall-mach`, `syscall-mig` but for the numbers below:
 ///   no program runs without; `system-mac-syscall`: `cc`;
@@ -647,6 +648,7 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
 (deny {OWN_TESTS_REFUSED})
 (deny {OWN_TESTS_SHAPED})
 (allow {OWN_TESTS_ALLOWED})
+(allow file-lock (subpath {run}))
 (allow system-sched (target same-sandbox))
 (allow file-read*)
 (allow process-exec*)
@@ -718,7 +720,7 @@ pub(crate) const OWN_TESTS_REFUSED: &str = "\
 /// The acts a run may do as they are, for no rule could shape them further
 /// or none needs to; [`render_own_tests_profile`] says why each is here.
 const OWN_TESTS_ALLOWED: &str = "\
-     file-lock fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post \
+     fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post \
      ipc-posix-sem-unlink ipc-posix-sem-wait process-codesigning process-fork \
      syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall";
 
@@ -728,7 +730,7 @@ const OWN_TESTS_DIFF: &str = r##"(regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Z
 
 /// The acts allowed again further down, in one shape each.
 const OWN_TESTS_SHAPED: &str =
-    "file-clone process-info-codesignature process-info-pidinfo system-sched";
+    "file-clone file-lock process-info-codesignature process-info-pidinfo system-sched";
 
 /// What [`render_own_tests_profile`] ends with, the same for every run.
 pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
@@ -1367,8 +1369,9 @@ mod tests {
             r##"(version 1)
 (deny default)
 (deny appleevent-send asr-parser-enter authorization-right-obtain boot-arg-set coalition-info consume-extension device-camera device-microphone darwin-notification-post distributed-notification-post dynamic-code-generation file-chroot file-graft file-ioctl file-issue-extension file-mknod file-mount file-mount-update file-read-xattr file-revoke file-search file-ungraft file-unmount file-write-acl file-write-finderinfo file-write-flags file-write-setugid fs-quota* fs-quota-get fs-quota-on fs-quota-off fs-quota-set* fs-quota-set-limits fs-quota-set-usage fs-quota-stat fs-quota-sync fs-rename fs-snapshot-create fs-snapshot-delete fs-snapshot-mount fs-snapshot-revert generic-issue-extension hid-control iokit-get-properties iokit-issue-extension iokit-open-user-client iokit-open-service iokit-set-properties ipc-posix-shm-read-data ipc-posix-shm-write-create ipc-posix-shm-write-data ipc-posix-shm-write-unlink ipc-sysv-msg ipc-sysv-sem ipc-sysv-shm isp-command-send job-creation lsopen mach-bootstrap mach-cross-domain-lookup mach-derive-port mach-host-exception-port-set mach-host-special-port-set mach-issue-extension mach-lookup mach-priv-host-port mach-priv-task-port mach-register mach-task-exception-port-set mach-task-inspect mach-task-name mach-task-read mach-task-special-port* mach-task-special-port-get mach-task-special-port-set necp-client-open network-inbound network-bind network-outbound nvram* nvram-delete nvram-get nvram-set opendirectory-user-modify process-info-dirtycontrol process-info-ledger process-info-listpids process-info-pidfdinfo process-info-pidfileportinfo process-info-rusage process-info-sandbox-container process-info-setcontrol process-iopolicy* process-iopolicy-get process-iopolicy-set process-legacy-codesigning-blob-get process-legacy-codesigning-cdhash-get process-legacy-codesigning-entitlements-blob-get process-legacy-codesigning-entitlements-der-blob-get process-legacy-codesigning-identity-get process-legacy-codesigning-status-get process-legacy-codesigning-status-set process-legacy-codesigning-teamid-get process-legacy-codesigning-text-offset-get pseudo-tty qtn-exec qtn-exec-no-quarantine qtn-user sandbox-check socket-ioctl socket-option-get socket-option-set sysctl-write system-acct system-audit system-automount system-debug system-fsctl system-info system-kas-info system-kext-load system-kext-unload system-kext-query system-mac-label system-memorystatus-control system-necp-client-action system-nfssvc system-package-check system-privilege system-reboot system-set-time system-socket system-suspend-resume system-swap user-preference-read managed-preference-read user-preference-write exception-entitlement process-exec-update-label)
-(deny file-clone process-info-codesignature process-info-pidinfo system-sched)
-(allow file-lock fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc-posix-sem-unlink ipc-posix-sem-wait process-codesigning process-fork syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall)
+(deny file-clone file-lock process-info-codesignature process-info-pidinfo system-sched)
+(allow fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc-posix-sem-unlink ipc-posix-sem-wait process-codesigning process-fork syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall)
+(allow file-lock (subpath "/private/var/folders/xy/T/r1"))
 (allow system-sched (target same-sandbox))
 (allow file-read*)
 (allow process-exec*)
@@ -1433,6 +1436,128 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    /// The names macOS 27.0.1's own sandbox library knows, read out of that
+    /// library, read only.
+    const ACTS: &str = include_str!("own_tests/macos-27.0.1-acts.txt");
+
+    /// "Everything macOS can refuse is refused", held to the list of what that
+    /// is: every name of it is ruled on in one of four ways, and the names
+    /// allowed are those written here. A name added to the list, or an allow
+    /// added to the profile, fails here until someone rules on it.
+    #[test]
+    fn own_tests_profile_rules_on_every_act_of_the_list() {
+        // In an allowed group, with no rule of their own.
+        const BY_GROUP: [(&str, &str); 9] = [
+            ("file-read-data", "file-read*"),
+            ("file-write-create", "file-write*"),
+            ("file-write-data", "file-write*"),
+            ("file-write-mode", "file-write*"),
+            ("file-write-owner", "file-write*"),
+            ("file-write-times", "file-write*"),
+            ("file-write-unlink", "file-write*"),
+            ("file-write-xattr", "file-write*"),
+            ("process-exec-interpreter", "process-exec*"),
+        ];
+        // macOS starts nothing in a profile with a rule on one of these.
+        const NO_RULE_POSSIBLE: [&str; 7] = [
+            "default-message-filter",
+            "iokit-async-external-method",
+            "iokit-external-method",
+            "iokit-external-trap",
+            "mach-message-send",
+            "storage-class-map",
+            "xpc-message-send",
+        ];
+        const ALLOWED: [&str; 27] = [
+            "file-clone",
+            "file-link",
+            "file-lock",
+            "file-map-executable",
+            "file-read*",
+            "file-read-metadata",
+            "file-test-existence",
+            "file-write*",
+            "fs-info",
+            "ipc-posix-sem-create",
+            "ipc-posix-sem-open",
+            "ipc-posix-sem-post",
+            "ipc-posix-sem-unlink",
+            "ipc-posix-sem-wait",
+            "process-codesigning",
+            "process-exec*",
+            "process-fork",
+            "process-info-codesignature",
+            "process-info-pidinfo",
+            "signal",
+            "syscall-mach",
+            "syscall-mig",
+            "syscall-unix",
+            "sysctl-read",
+            "system-fcntl",
+            "system-mac-syscall",
+            "system-sched",
+        ];
+        let host = host();
+        let text = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: Path::new("/opt/p"),
+            run: Path::new("/private/var/folders/xy/T/r1"),
+        })
+        .expect("renders");
+        // One rule a line: what it does, the names, then what of, in brackets.
+        let mut named = std::collections::BTreeSet::new();
+        let mut allowed = std::collections::BTreeSet::new();
+        for line in text.lines().skip(1) {
+            let rule = line.strip_prefix('(').expect("a rule");
+            let rule = rule.strip_suffix(')').expect("a whole rule");
+            let (verb, rest) = rule.split_once(' ').expect("a verb");
+            assert!(["allow", "deny"].contains(&verb), "{line}");
+            let names = rest.split(' ').take_while(|word| !word.starts_with('('));
+            for name in names {
+                named.insert(name);
+                if verb == "allow" {
+                    allowed.insert(name);
+                }
+            }
+        }
+        assert_eq!(allowed.into_iter().collect::<Vec<_>>(), ALLOWED);
+
+        let acts: Vec<&str> = ACTS.lines().collect();
+        assert_eq!(acts.len(), 210);
+        let one = |act: &str| {
+            [
+                named.contains(act),
+                BY_GROUP.iter().any(|(name, _)| *name == act),
+                NO_RULE_POSSIBLE.contains(&act),
+            ]
+            .iter()
+            .filter(|holds| **holds)
+            .count()
+                == 1
+        };
+        for act in &acts {
+            // A group with no rule: every single act in it is ruled on.
+            if let (Some(stem), false) = (act.strip_suffix('*'), named.contains(act)) {
+                let mut held = acts
+                    .iter()
+                    .filter(|a| a.starts_with(stem) && !a.ends_with('*'));
+                assert!(held.clone().next().is_some(), "{act}: nothing in it");
+                assert!(held.all(|a| one(a)), "{act}: an act of it has no rule");
+                continue;
+            }
+            assert!(one(act), "{act}: ruled on in no way, or in two");
+        }
+        // And nothing is said of a name the list does not know.
+        let ruled = named.iter().chain(&NO_RULE_POSSIBLE);
+        for name in ruled.chain(BY_GROUP.iter().map(|(name, _)| name)) {
+            assert!(acts.contains(name), "{name}: not on the list");
+        }
+        for (name, group) in BY_GROUP {
+            let stem = group.strip_suffix('*').expect("a group");
+            assert!(ALLOWED.contains(&group) && name.starts_with(stem), "{name}");
+        }
     }
 
     #[test]

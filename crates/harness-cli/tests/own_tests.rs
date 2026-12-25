@@ -594,8 +594,9 @@ for ask in (link, clone):
 print(f"names of {what}:", ", ".join(said))
 "#;
 
-/// Gives a process the priority it already has, and asks the disk for a name:
-/// both do nothing where they are let through (its own header says how).
+/// Gives a process the priority it already has, asks the disk for a name, and
+/// locks a system file for a moment: all three do no harm where they are let
+/// through (its own header says how).
 const ASKS_C: &str = include_str!("fixtures/own-tests-asks.c");
 
 /// What a project's own tests ordinarily do, each checked by its result.
@@ -663,7 +664,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "names of the secret: link 0, clone 0\n",
         "{open:?}"
     );
-    // Outside it the system lets both of these through too: the priority given
+    // Outside it the system lets all three of these through: the priority given
     // is the one this process already has.
     write(&p.root.join("tests/asks.c"), ASKS_C);
     let asks = p.tmp.path().join("asks");
@@ -680,7 +681,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let priority = asked(&[]);
     assert_eq!(
         asked(&[&std::process::id().to_string(), &priority]),
-        "priority of another: 0\nsearch of the disk: 0"
+        "priority of another: 0\nsearch of the disk: 0\nlock on a system file: 0"
     );
     // A place that would take the connection, were there a network.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
@@ -713,7 +714,12 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "python3 tests/names.py 'the secret' '{outside}/secret.txt'\n\
          python3 tests/names.py 'the project' '{root}/src/two/main.c'\n\
          python3 tests/names.py 'the program' \"$1\"\n\
-         cc -o asks tests/asks.c && ./asks {pid} {priority}\n",
+         cc -o asks tests/asks.c && ./asks {pid} {priority}\n\
+         for by in '' /System/Volumes/Data; do\n\
+         said=${by:+'by the other name, '}\n\
+         x=$(ls -d \"$by{outside}/secret.txt\" 2>&1); echo \"${said}a file that is there: ${x##*: }\"\n\
+         x=$(ls -d \"$by{outside}/nothing.txt\" 2>&1); echo \"${said}a file that is not: ${x##*: }\"\n\
+         done\n",
     ));
     // What must work: a shell, make, a compiler, Python, temporary files, its
     // own HOME, `diff` of two files and of what another command prints, a
@@ -763,6 +769,14 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "names work",
         "priority of another: 1",
         "search of the disk: 1",
+        "lock on a system file: 1",
+        // Whether a file it may not read is there: by the file's own name the
+        // two answers are the same, by the disk's other name they are not. A
+        // fact the pages state, not a wish.
+        "a file that is there: Operation not permitted",
+        "a file that is not: Operation not permitted",
+        "by the other name, a file that is there: Operation not permitted",
+        "by the other name, a file that is not: No such file or directory",
         // These two stay so without the profile's rules on links and clones:
         // macOS refuses by itself a link whose new name would allow what the
         // old one does not, and a clone of what may not be read. That the rules
