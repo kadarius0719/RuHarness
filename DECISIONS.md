@@ -154,6 +154,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-24 — **Three answers from the person** — all 32 zstd scenarios stay (the session's drafts, kept as they are); `CLAUDE.md`'s hand-off line names `claude-opus-5-6`; the README says "macOS only, for now"; the licence and the leftovers are still open.
 - 2026-12-24 — **A piece in the program cargo built is never called C (gate `q52`)** — what `harness inputs check` and `build --to` say of a piece is what is in the program that ran; a library that did not build is said as that; a second fault from the same root (the program's start blamed for another piece's fault), so no piece is named when the search cannot tell; `no_library` in the report; an older report's name that may be wrong is not repeated; zstd as before; known and not mended.
 - 2026-12-24 — **A scenario may give its input on standard input (gate `q53`)** — `stdin = "file"` or `"pipe"`, the same bytes for the C and the Rust; nothing older changes a byte; 48 scenarios, 32 before; a run is shown as a person types it, its variables first; zstd: twelve new scenarios of the session's (44), 27,880 runs in 34 forms agree, 771 of 1,563 functions seen, nine pieces reached by neither; chance on a pipe, known and not mended.
+- 2026-12-24 — **A scenario may put more files beside its input (gate `q54`)** — `files = […]`, 1 to 8, the same for the C and the Rust; 12 arguments, 8 before; nothing older changes a byte; only what a run made or changed is told as left; a third state for the report on real inputs; four reads and four false sentences before the gate; zstd: four new scenarios of the session's (48, the limit), a dictionary used and trained, 29,520 runs in 36 forms agree, 914 of 1,563 functions seen, four pieces reached by neither; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -10271,3 +10272,257 @@ test programs alone, as far as the records tell.
 **Revisit when** a real program gives different results from run to run on a pipe; a person needs an input
 on standard input that is not one file's bytes (typed lines, a stream without an end); the limit of 48 is
 reached.
+
+## 2026-12-24 — A scenario may put more files beside its input (gate `q54`)
+
+**Seen.** After gate `q53` the list of what the zstd comparison never ran began with the options that need a
+second file: a dictionary (`-D`), `--patch-from`, and training a dictionary (`--train`). A scenario's run
+started in a folder that held its input and nothing else. Of the nine pieces that no scenario and no watched
+run had reached, four belong to the training of dictionaries (`u_zdict_rs`, `u_fastcover_rs`,
+`u_divsufsort_rs`, `u_dibio_rs`), and so does `u_cover_rs`, of which the tool could not tell.
+
+**The rule of the round,** in the first brief, and now at the top of `crates/harness-core/src/beside.rs`. A
+scenario may name more files to stand beside its input in the folder the program runs in. Every run of that
+scenario, by every program that runs it (the C, the Rust, the copy that notes what runs), starts with exactly
+those files and the input: the same names, bytes and times. A file that was there before the run counts as
+left by the run only if the run changed it. Every run of a scenario without the key starts as before, and no
+features file, digest, verdict, report or record that existed changes a byte or goes out of date because the
+key exists. The brief's first order: before changing anything, list every place that prepares a run's folder
+or looks at what a run left, and every reader of a scenario or of a way of running.
+
+**What the lists found.** Read again in the code as it is now:
+- *One function still prepares every folder,* `Confinement::run_scenario`
+  (`crates/harness-oracle/src/confine.rs`), with the same five callers outside tests as in `q53`: the judge
+  of a piece, the features map, the check of a cut, the check on many real inputs, and the watched runs. It
+  writes the input and then the files. Each is created new, so a name already taken is an error and never an
+  overwrite, and all get the one fixed time.
+- *Four places look at what a run left:* the judge (the C against the Rust, and the C against itself), whose
+  comparison the check of a cut uses too; the check on real inputs; the features map's count of files left;
+  and the watched runs, which compare the whole folder.
+
+**Decided and built.** Sixteen commits by one Opus builder on `q54-files`, in three rounds: four
+(`08907c8f..056a5b09`), six after the first review (`056a5b09..4a8e75ca`), six after the second
+(`4a8e75ca..031c0ff4`). They were taken onto `main` by cherry-pick and, by the session's account, proved
+equal at each step in `crates`, `Cargo.toml`, `Cargo.lock`, `docs/SCHEMAS.md` and `docs/topics`. Three more
+commits are the session's: the testing guide, the features design and the tutorial; one sentence of the
+cockpit's explanation of a skip; and the Save dialog's sentence after the third review, with one test case
+and two lines of `docs/SCHEMAS.md`. From `08907c8f` to `1a89d8b4`: 46 files, 3,139 lines added and 417
+removed, tests and documents among them (under `crates`, 39 files, 3,032 added and 369 removed).
+- *The key:* `files = ["tests/small.dict", "sample:rand"]`, 1 to 8 entries. Each is written as an `input` is
+  (a sample, or a file of the project by its path, under the same rules, at most 8 MiB) and has in the folder
+  the name an input of that writing would have. It is allowed with an `input` or without one, and with
+  `stdin`.
+- *Refused, each with the way out:* something that is not a list; an empty list ("`files` is empty — name at
+  least one file to put in the program's folder, or leave `files` out"); a ninth entry ("9 files; at most 8 —
+  take some out"); an entry that is not a string ("write it in quotes"); two files of one name, and a file
+  with the input's name ("would have the same name in the program's folder as …", then "rename one of the
+  files, or take this one out of `files`"). Capital and small letters count as the same, as in a Mac's
+  folder, and the refusal says so where that is the reason. With `stdin` the input is not in the folder;
+  such a name is refused all the same, in words of its own.
+- *12 arguments,* 8 before, in a commit of its own: training a dictionary names its files as arguments.
+- *A file that cannot be used* when a run comes makes that scenario a skip of its own that names the file
+  ("its file tests/dict/small.dict is not here — put the file back or change the scenario"; the verdict's
+  reason is `file-unusable`). The other scenarios run.
+- *The features digest* takes each file by its name in the folder and its bytes, in the order of the names,
+  only when the key is written. No schema version changed, and an older build refuses the key as unknown.
+- *What a run left.* With the key, a difference and a pass tell only of what a run made or changed (`touched`
+  in `crates/harness-oracle/src/left.rs`, `told` in `confine.rs`). What is taken out is an entry that was
+  there before and that every run compared holds as it was, its time included. Such an entry is no
+  difference, so this changes words, and never a pass into a difference or back. Without the key the words
+  are letter for letter what they were: an untouched input is still counted.
+- *A way of running* (`Shape` in `crates/harness-core/src/inputs_check.rs`) carries the files, each by its
+  path as the features file writes it and by the digest of its bytes. On many real inputs, every input of a
+  way gets that way's files; an input that has the name of one of them gets `f` in front until its name is
+  free (`Shape::run_name`). A scenario with files and no `input` makes no way there: without an input none
+  did before either.
+- *The report of that check has a third state* beside fresh and out of date (`State::OtherFiles`): the pieces
+  are the report's, and a file it put beside the inputs holds other bytes now, was moved or cannot be read.
+  `state()` reads those files again each time it is asked. A report without such a way is judged by the
+  pieces alone, as before.
+- *Shown.* The files stand after the typed line and never inside it, so the line can still be typed: `-c
+  (with a/x.dict in its folder)`, and in the README `` `name --best sample_rand.bin` (output to a file; with
+  `d/x.dict` in its folder) ``.
+
+**Four reads before the gate, by three reviewers.** Each was a fresh Opus reviewer, read only, given the rule
+and questions and not the builder's conclusions.
+1. *The first read, of the four commits: no,* for one sentence. A scenario names a file that is missing. The
+   check on real inputs then skips every run of that way and still lists the way, and the README said "this
+   form of the command was run on real inputs". Mended: a way with a file that has no digest was not run
+   (`Shape::was_run`), and the counts and lists of ways say so (`, 1 of them not run`; in the README's table
+   `not run (6 skipped)`). The same read found a report that could be called current though a file had
+   changed. Two scenarios were alike but for the folder of their file, the files had one name and the same
+   bytes, they made one way, and the report kept one of the two paths. Since then two ways are one only when
+   their files are written the same and hold the same bytes. Also mended: a refusal whose words were not true
+   with `stdin`; the cockpit's Save dialog, which compared without reading the files (an older fault); one
+   sentence in `docs/topics/features.md` that said too much; three missing tests.
+2. *The second read, of the six mends: no,* for two sentences. The README's paragraph on watched runs said
+   "Of the 12 runs that `harness inputs check` made", though a missing file had kept some of them from being
+   made. "Made" became "counted", for every project, since the number is ways times inputs. And the Save
+   dialog said "Only names changed: no check result is affected." when a file beside an input had only been
+   moved, which the first mends had made untrue. Also mended: the forms in a record of watched runs are
+   compared both ways round; a scenario's `stdin` is read before its `files`; the cockpit's Inputs card
+   blames the C program for "no run could be compared" only when that is the reason of every skipped run.
+3. *The third read, of the next six mends and one sentence of the session's: no,* for one sentence, and it
+   was the session's own ruling. The Save dialog now promised that the check on real inputs "will be asked
+   for again". That is false when the file was moved back, when it is at neither place, when the check was
+   never run, and when the last check differed. The session took the reviewer's wording: "A scenario names
+   another place for a file beside its input now, and a check on real inputs made with the old place does not
+   cover the new one."
+4. *The third reviewer again, on that one commit: yes,* nothing to fix.
+
+Every read found the runs, the verdicts and the digests sound. All four false sentences were in what a person
+is told, which is what the rule "review before the gate" is for. The gate ran only on the code the last read
+had cleared.
+
+**Tests.** From end to end, in `crates/harness-oracle/tests/files.rs`:
+`the_judge_gives_both_programs_the_files_beside_the_input`,
+`a_file_that_cannot_be_used_is_the_scenarios_own_skip`, `the_features_map_notes_what_runs_with_the_files` and
+`real_inputs_are_run_with_the_files_too`; and in `tests/keep_cuts.rs`
+`a_cut_is_checked_with_the_files_beside_an_input`.
+- *harness-core,* `features.rs`: `a_scenario_may_put_more_files_beside_its_input`,
+  `the_digest_covers_the_files_beside_an_input`,
+  `a_scenario_not_run_for_a_file_beside_its_input_is_a_map_record`. `inputs_check.rs`:
+  `the_files_beside_an_input_make_a_way_of_their_own`, `a_way_without_its_file_is_not_counted_as_run`,
+  `an_input_never_takes_the_name_of_a_file_beside_it`,
+  `a_report_goes_out_of_date_with_a_file_beside_the_inputs`, `a_file_that_lies_elsewhere_makes_another_way`.
+  `reach.rs`: `the_files_beside_an_input_are_told_with_the_run`,
+  `a_form_whose_file_is_missing_is_not_said_to_have_been_run`,
+  `runs_a_missing_file_kept_from_being_made_are_not_said_to_be_made`. `watched.rs`:
+  `a_record_of_other_files_beside_the_input_no_longer_holds`.
+- *harness-oracle,* `confine.rs`: `a_scenario_run_starts_with_the_files_beside_its_input`,
+  `what_a_run_makes_of_a_file_beside_its_input_is_told`. `left.rs`: `what_no_run_touched_is_not_told_of`.
+  `inputs_check.rs`: `a_difference_does_not_count_the_files_no_run_touched`. `reach.rs`:
+  `a_scenario_without_one_of_its_files_was_run_in_no_form`,
+  `a_report_on_disk_is_older_than_a_changed_file_beside_the_inputs`.
+- *harness-cli:* `a_scenario_not_run_names_the_file_beside_its_input`.
+- *harness-tui:* `the_save_dialog_reads_the_files_the_scenarios_name`,
+  `a_missing_file_beside_an_input_is_asked_about_without_its_path`,
+  `a_proposed_scenarios_files_always_show`, `the_files_beside_an_input_are_shown_with_the_run`,
+  `the_checks_name_the_file_a_scenario_could_not_run_for`,
+  `no_run_compared_blames_the_c_program_only_for_its_own_skips`,
+  `a_file_beside_the_inputs_makes_a_way_and_makes_it_old`, `a_way_whose_file_is_missing_is_not_shown_as_run`.
+
+The builder reported breaking the code on purpose and seeing the right test fail in 26 trials in the first
+round, in 16 in the second, and for each new test of the third. The test case the session added (a missing
+path changed to another missing path) was run once and passed; it was not seen failing on purpose.
+
+**The round's clock,** local time (UTC-8), on 2026-12-24 unless said, by the main session's account: the
+builder started at 19:28 and reported its four commits at 20:41. The first review ran from about 20:44 to
+20:49; its mends went to the builder at 20:50 and came back at 21:45. The second ran from about 21:46 to
+21:50; its mends went out at 21:51 and came back at 22:37. The third ran from about 22:39 to 22:43; the
+session's own mend is of 22:44, and the yes on it came within the minute. Gate from 22:44:46 to 23:28:22,
+pushed at 23:28:36. The proof on zstd ran from 23:28:58 to 00:18:58 on 2026-12-25. From the builder's start to
+the push it was four hours; from its first report, two hours and 47 minutes, most of it the builder running
+every crate's tests after each round of mends.
+
+**The gate.** `q54` on `1a89d8b4`, the commit the last read cleared, 22:44:46 to 23:28:22 on 2026-12-24, all
+eight crates, clean, every line read, no test run twice: core 618, llm 490, oracle 859, cli 371, tui 1,024,
+mcp 102, scan 160, detect 13. Pushed at 23:28:36; the three programs were copied to the trial's program folder
+at 23:28:43 and compared byte for byte with the gate's. Before the gate a staged build had read the real zstd
+run three times, once for each tip that went to a reviewer: `harness run --list` said "every piece is in Rust
+and accepted", and no line of the status differed from the one after `q53`. Nothing there went out of date
+because the key exists.
+
+**On the finished zstd, with the gate's build,** by the main session's account of the logs
+(`~/code/ruharness-test-downloads/zstd-logs/`, `features-save-128.log` to `status-134.log` and
+`proof-q54.log`, in which every step ended with 0). All 46 pieces are in Rust. No model was asked.
+- *Four new scenarios,* saved at 23:29 through the tool's own command. The features file now holds 48 in 12
+  features, and 48 is the limit. The session wrote the four, the file says so, and the person decides which
+  stay, as with the twelve of `q53`. Three are a new feature, `dictionary` ("Use and make a dictionary"):
+  - `compress`: `-D http-dict-missing-symbols -c {input}` on the project's file
+    `tests/golden-compression/http` (1,189 bytes), with
+    `files = ["tests/golden-dictionaries/http-dict-missing-symbols"]` (1,000 bytes);
+  - `train`: `--train -q -B2048 --maxdict=8192 zstd.h -o made.dict`, with `files = ["lib/zstd.h"]` (188,212
+    bytes) and no input;
+  - `train-legacy`: the same with `--train-legacy`.
+
+  The fourth, `small-blocks` in the feature `tuning`, is `--target-compressed-block-size=1024 -c {input}` on
+  the text sample, and needed no new key.
+- *Tried first with another zstd:* the session tried the command forms with the zstd 1.5.7 installed on the
+  Mac, on files of its own, never on the project's files and never with the trial's program. The three forms
+  of training with `-q -B2048 --maxdict=8192`, on a text file of 208 KB, each ended with 0, printed nothing
+  and made the same dictionary twice. On a short repeated sentence and on random bytes the older trainer
+  fails ("Cannot create Dictionary from provided samples"), which is why the drafts train on zstd's own
+  header.
+- *The features map* (to 23:30:10) ran the 48 on the C. The four new ones end with exit 0 and give the same
+  twice. They run 373, 376, 340 and 343 functions, and each training leaves one file.
+- *The re-check of the pieces,* 23:30:22 to 23:58:39, asked for by the changed features file: "46 pieces
+  re-checked on the program as it stands — all green". Of the four new checks, `dictionary/compress` reads
+  "exit 0; stdout 427 bytes identical; stderr empty"; `train` and `train-legacy` each read "exit 0; stdout
+  empty; stderr empty; 1 file identical"; `small-blocks` reads "exit 0; stdout 100 bytes identical; stderr
+  empty". The one file is the dictionary the run made. The header it was trained on stood there before and
+  was not touched, so it is not counted: the rule of the round, seen on a real program. The last check of
+  the program's start is 7,200 runs (200 files in 36 forms), 919 ending with the same error on both sides.
+- *`harness inputs check`,* 23:58:39 to 00:18:50: "29,520 runs (820 inputs, 36 ways): the Rust program and
+  the C program agree on every one (7,078 ended with an error on both sides)". So 22,442 ended without an
+  error on both sides. The 34 forms from before keep their 27,880 runs and their 7,078 same errors. The two
+  new forms have 820 runs each, 1,640 in all, none ending with an error. The training scenarios have no input
+  and make no form. No run differed, none was left out, and the report holds the dictionary's digest.
+
+| The new form | Runs | Same error on both sides |
+|---|---|---|
+| `-D http-dict-missing-symbols -c FILE`, with the dictionary in its folder | 820 | 0 |
+| `--target-compressed-block-size=1024 -c FILE` | 820 | 0 |
+
+- *Watched after it:* 7,200 of the 29,520 runs, the first 200 files in the 36 forms. They were seen to run
+  809 functions of the C, 133 of which no scenario ran. The 48 scenarios alone run 781 (the 44 ran 608).
+  Together 914 of the 1,563 the tool could watch (771 before); 72 more could not be watched. The other 22,320
+  runs were compared and not watched.
+- *The pieces.* No scenario was seen to run a function in 7 pieces (13 before). Three of the 7 are reached by
+  a watched run: `u_error_private_rs`, `u_huf_decompress_rs` and `u_zstd_preSplit_rs`. Four are reached by
+  neither (nine before): `u_datagen_rs`, `u_lorem_rs`, `u_benchfn_rs` and `u_zstd_compress_8_rs`. Newly
+  reached by a scenario: `u_divsufsort_rs`, `u_zstd_compress_superblock_rs`, `u_zdict_rs`, `u_fastcover_rs`,
+  `u_dibio_rs`, `u_entropy_common_fse_decompress_rs`, and `u_cover_rs`, which the README of `q53` listed as
+  not known. `u_xxhash_rs` has no function the tool could watch, as before.
+- *`harness export`,* done at 00:18:57 on 2026-12-25: written out again. Its README lists the four runs as
+  typed, the three with files followed by the likes of "(with `lib/zstd.h` in its folder)"; has the two new
+  forms in its table; and says "The pieces' Rust and the files put beside the inputs are the same as when
+  this check ran". Status: no line different from before the round.
+- The main `README.md` was brought to these numbers by the session (`8eafc1ad`).
+
+**What this shows, and what it does not.** Shown: five pieces that serve the training of dictionaries, and had
+rested on their own test programs alone as far as we could tell, now have a run of the whole program behind
+them. The dictionary the Rust trains is byte for byte the C's, on one file (zstd's own header, cut into blocks of 2 KiB) and in two
+of the three ways of training: `--train`, which is the fast cover way, and `--train-legacy`. `--train-cover`
+was not run. One file is not many. Compressing with a dictionary was compared with one dictionary of 1,000
+bytes, on 820 files.
+
+Not shown: decompressing with a dictionary, and `--patch-from`; neither was compared at all, since the file
+holds its 48 scenarios and no place was left. Still never compared either: the names `zstdcat` and `unzstd`,
+folders (`-r`), `--filelist`, `--output-dir-*`, the benchmark, `-q` as an option of its own, `-k`, `-M`,
+`--adapt`, `--rsyncable`, `--single-thread`; zstd's own tests on the Rust program; signals; speed; any
+computer but one Mac. The compressed inputs come from zstd 1.5.7 or lie in the project. Four pieces are
+reached by no scenario and no watched run, and 649 of the 1,563 functions the tool could watch, about four in
+ten, were seen to run in none of these runs. The scenarios were chosen by the session that did the work. No
+person reviewed the Rust. Every answer came through the hand-off. Thirteen pieces give C's memory back by
+hand.
+
+**Known, and not mended.**
+- Each file's bytes are held twice in memory. At the extreme limits (48 scenarios, each with 8 files of 8 MiB
+  and no two the same) that is about 6 GiB, where it was about 0.4 GiB before.
+- The files beside the inputs are read again each time the cockpit reads the project again (after a command,
+  and every 2 seconds while one runs), each distinct file once.
+- A pass in which both programs only deleted a file ends "; 0 files identical", as it always did when an
+  input was deleted.
+- "checked 2 ways; your features now describe 2 ways" can be read in the cockpit: true, odd to read, and
+  older than the round. The card on more ways ends "to run every file each way" also while a file is missing.
+- "Changed" is said of a file that was only moved.
+- The progress lines of `harness inputs check` count runs that a missing file keeps from being made ("running
+  6 inputs in 2 ways, 1 of them not run (12 runs, 4 at a time)…", "watched N of 12 runs"). The README and the
+  summary say it rightly.
+- With a wrong `args` and a wrong `stdin` in one scenario, the refusal of `stdin` now comes first.
+- Two scenarios alike but for the folder of their file, and one path then edited to the other's: the Save
+  dialog says "Only names changed", the Inputs row asks for nothing, and the record of watched runs no longer
+  holds. The README says so.
+- In one contrived case an old record of watched runs is told with the wrong reason ("a file … changed" for
+  "the forms changed"). Whether it holds is decided rightly.
+- An older build shows such a way without its files, and can call such a report current.
+- Not tested: the Inputs card with a reason listed at 0 runs; the new sentence on a skip in
+  `crates/harness-tui/src/explain.rs`; the Save dialog when a way disappears. No person looked at a cockpit
+  screen with the new lines, and whether the longer ones fit at 80 columns only the gate's golden screens
+  show.
+- Still not to be said in a scenario: a round trip (decompress what a run before it compressed), the
+  program's name (`zstdcat`, `unzstd`), a folder (`-r`).
+
+**Revisit when** a project needs more than 8 files, or files over 8 MiB, beside an input; a person reports the
+cockpit slow with large files there; the next thing zstd cannot be asked comes up.

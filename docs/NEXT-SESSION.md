@@ -4,31 +4,31 @@
 that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same commit; a day's diary
 belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/history/`: searched.
 
-## Where things stand (2026-12-24)
+## Where things stand (2026-12-25)
 
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, written out again (`q53`); its README says by itself how far the checks reach.
-  44 scenarios, twelve of them on standard input; 27,880 runs, which are 820 files in 34 forms,
-  7,078 of them ending in the same error on both sides; nothing differs. Say with it: the session
-  wrote the scenarios and inputs; the scenarios and the 6,800 watched runs were seen to run 771 of
-  1,563 functions, and none in the files of nine pieces; most options never compared; `unsafe` used
-  2,130 times in code; no signal, no speed, no review by a person. The critic's review:
-  `docs/reviews/2026-12-23-…`.
-- **The trial runs the `q53` build.** Never an older one: its records would not be read.
+- **zstd, 46 of 46**, written out again (`q54`); its README says by itself how far the checks reach.
+  48 scenarios (the limit), three with more files (`files`); 29,520 runs, which are 820 files in
+  36 forms, 7,078 of them ending in the same error on both sides; nothing differs. Say with it: the
+  session wrote the scenarios and inputs; the scenarios and the 7,200 watched runs were seen to run
+  914 of 1,563 functions, and none in the files of four pieces; one dictionary used, one file trained
+  on; `unsafe` used 2,130 times in code; most options never compared; no signal, no speed, no review
+  by a person. The critic's review: `docs/reviews/2026-12-23-…`.
+- **The trial runs the `q54` build.** Never an older one: its records would not be read.
 - **The plans behind the list below**, in `docs/reviews/`: 2026-12-16 (`…-where-we-stand.md`) and
   2026-12-18 (`…-ours-against-rust-anything.md`: five things to borrow; the licence).
-- Gate `q53` (`165a52e3`), clean: core 606, llm 490, oracle 848, cli 370, tui 1,016, mcp 102, scan
+- Gate `q54` (`1a89d8b4`), clean: core 618, llm 490, oracle 859, cli 371, tui 1,024, mcp 102, scan
   160, detect 13. Then zstd again: the map, all 46 pieces re-checked, `inputs check`, `export`.
 
 ## Next, in order
 
-1. **What is left of the zstd comparison** (`DECISIONS.md`, "The wider comparison" and gate `q53`,
-   which built standard input). Nine pieces are reached by no scenario and by none of the 6,800
-   watched runs; by our reading seven serve only `-b` and `--train`, which no scenario can say
-   today. To do: a scenario that decompresses what a run before it compressed, a second file, the
-   program's name, a folder. zstd's own tests with the Rust program as the zstd under test.
+1. **What is left of the zstd comparison** (`DECISIONS.md`, gate `q54`, which built files beside the
+   input). To do: a scenario that decompresses what a run before it compressed, the program's name,
+   a folder; zstd's own tests with the Rust program as the zstd under test. Not compared, and the
+   48 places are full: `-d` with `-D`, `--patch-from`, `--train-cover`. Four pieces are reached by
+   no scenario and no watched run: by our reading three serve only `-b` and zstd never calls one.
 2. **The guide's check on the pushed commit,** also when only documents changed after a gate.
 3. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
    keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
@@ -56,10 +56,10 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   cockpit or the command call a model itself?
 - **Answered 2026-12-24** (`DECISIONS.md`): the first 32 zstd scenarios stay, the session's drafts,
   kept as they are; `CLAUDE.md` names `claude-opus-5-6`; the README says "macOS only, for now".
-- **To keep or drop, not asked yet:** the twelve scenarios on standard input of 2026-12-24
-  (`from-stdin`, `stdin-unpack`), the session's drafts as the 32 were.
+- **To keep or drop, not asked yet,** the session's drafts as the 32 were: the twelve scenarios on
+  standard input (`from-stdin`, `stdin-unpack`); the three of `dictionary` and `tuning/small-blocks`.
 - **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest
-  `q53-stdin`), four of another session; the critic's `/tmp/x` and notes (`critic/` in the session's
+  `q54-files`), four of another session; the critic's `/tmp/x` and notes (`critic/` in the session's
   scratch folder); downloads: `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to
   `-q22/`; about 2,700 `harness-tui-in-…` folders of earlier test runs in the system's temporary
   folder (not measured).
