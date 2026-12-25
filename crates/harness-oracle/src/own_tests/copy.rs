@@ -170,7 +170,11 @@ mod tests {
         write(&tmp.path().join("outside"), "secret");
         std::os::unix::fs::symlink("../outside", from.join("out")).expect("link");
         std::os::unix::fs::symlink("nowhere", from.join("broken")).expect("link");
-        std::os::unix::net::UnixListener::bind(from.join("sock")).expect("socket");
+        // A named pipe, not a socket: a socket's path may not be a long one.
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(from.join("pipe"))
+            .status();
+        assert!(made.expect("mkfifo starts").success());
         let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
         for (path, mode) in [("t.sh", 0o755), ("src/a.c", 0o444), ("ro", 0o555)] {
             let path = from.join(path);
@@ -179,8 +183,8 @@ mod tests {
         }
 
         let copied = copy_project(&from, &to).expect("copied");
-        assert_eq!(copied.skipped, ["sock"]);
-        for gone in ["migration", ".git", "sock"] {
+        assert_eq!(copied.skipped, ["pipe"]);
+        for gone in ["migration", ".git", "pipe"] {
             assert!(!to.join(gone).exists(), "{gone}");
         }
         for (path, mode) in [("t.sh", 0o755), ("src/a.c", 0o444), ("ro", 0o555)] {
