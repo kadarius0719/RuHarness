@@ -2516,6 +2516,34 @@ mod tests {
         );
     }
 
+    /// What a program ordinarily does works in a measured run too: the same
+    /// lines as under verify's profiles
+    /// (`sandbox::tests::what_a_program_ordinarily_does_works_under_every_run_profile`).
+    /// Without a second process: a fork is what a measured run ends on.
+    #[test]
+    fn what_a_program_ordinarily_does_works_in_a_measured_run() {
+        use crate::sandbox::tests::{WORKS, WORKS_SAID};
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let (tmp, l) = test_launcher("perf-works");
+        let dir = tmp.path().join("progs");
+        std::fs::create_dir(&dir).expect("dir");
+        let works = program(&dir, "works", WORKS);
+        let o = Opts {
+            args: vec!["-".to_string()],
+            ..opts(60, true)
+        };
+        let m = run_with(&l, &works, &o);
+        assert_eq!(
+            String::from_utf8_lossy(&m.stdout),
+            WORKS_SAID,
+            "{:?}: {}",
+            m.seen,
+            String::from_utf8_lossy(&m.stderr)
+        );
+    }
+
     /// Nothing is opened or started for the program by the system (§3.12):
     /// LaunchServices' open, Apple events and a launchd job are refused,
     /// and so is reaching the services that do them — while an ordinary

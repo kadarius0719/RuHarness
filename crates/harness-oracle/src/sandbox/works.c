@@ -1,0 +1,346 @@
+/* What a program of a C project ordinarily does while it runs, each thing
+ * checked by its result. The confinements a program under test runs in must let
+ * all of it work (docs/SCHEMAS.md "The confinements"): an act is allowed there
+ * only because a line of this, or a test that runs a real program, fails
+ * without it.
+ *
+ *   works <input>        one line for each thing: "ok <name>", or "NO <name>"
+ *   works <input> forks  the things of a program that makes a second process
+ *                        (the run and the tool profiles alone allow one)
+ *
+ * <input> is a file it may read that is not in its own folder, its text
+ * "input\n"; or - for none. It starts in a folder it may write. */
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <langinfo.h>
+#include <libproc.h>
+#include <locale.h>
+#include <mach/mach_time.h>
+#include <math.h>
+#include <poll.h>
+#include <pthread.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/clonefile.h>
+#include <sys/event.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+#include <utime.h>
+
+static const char *input;
+
+static int text_is(const char *path, const char *want) {
+  char back[64] = {0};
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) return 0;
+  size_t n = fread(back, 1, sizeof back - 1, f);
+  return fclose(f) == 0 && n == strlen(want) && strcmp(back, want) == 0;
+}
+
+static int put(const char *path, const char *text) {
+  FILE *f = fopen(path, "wb");
+  return f != NULL && fputs(text, f) >= 0 && fclose(f) == 0;
+}
+
+/* Files: made, filled, read, dated, given a mode, renamed, listed, removed. */
+static int files(void) {
+  struct stat s;
+  struct utimbuf day = {86400, 86400};
+  if (!put("one", "text") || !text_is("one", "text")) return 0;
+  if (utime("one", &day) || stat("one", &s) || s.st_mtime != 86400) return 0;
+  if (chmod("one", 0600) || chown("one", getuid(), (gid_t)-1) || stat("one", &s)) return 0;
+  if ((s.st_mode & 0777) != 0600 || rename("one", "two") || access("one", F_OK) == 0) return 0;
+  return truncate("two", 2) == 0 && text_is("two", "te") && remove("two") == 0;
+}
+static int folders(void) {
+  int seen = 0;
+  char here[4096];
+  if (mkdir("dir", 0755) || !put("dir/file", "x")) return 0;
+  DIR *d = opendir("dir");
+  if (d == NULL) return 0;
+  for (struct dirent *e; (e = readdir(d)) != NULL;) seen += strcmp(e->d_name, "file") == 0;
+  closedir(d);
+  if (seen != 1 || chdir("dir") || getcwd(here, sizeof here) == NULL || chdir("..")) return 0;
+  return strcmp(strrchr(here, '/'), "/dir") == 0 && unlink("dir/file") == 0 && rmdir("dir") == 0;
+}
+static int names(void) {
+  char to[8] = {0}, whole[4096];
+  struct stat s;
+  if (!put("first", "x") || link("first", "second") || stat("first", &s) || s.st_nlink != 2) return 0;
+  if (symlink("first", "soft") || readlink("soft", to, 7) != 5 || realpath("soft", whole) == NULL) return 0;
+  return strcmp(strrchr(whole, '/'), "/first") == 0 && unlink("first") == 0 &&
+         unlink("second") == 0 && unlink("soft") == 0;
+}
+/* A copy as Rust's `std::fs::copy` makes it. */
+static int copies(void) {
+  if (!put("from", "text") || clonefile("from", "to", 0) || !text_is("to", "text")) return 0;
+  return unlink("from") == 0 && unlink("to") == 0;
+}
+static int temporary_files(void) {
+  char name[] = "tmp.XXXXXX", there[4096];
+  const char *folder = getenv("TMPDIR");
+  int f = mkstemp(name);
+  if (f < 0 || write(f, "x", 1) != 1 || close(f) || unlink(name) || folder == NULL) return 0;
+  snprintf(there, sizeof there, "%s/works.tmp", folder);
+  return put(there, "x") && unlink(there) == 0;
+}
+static int locks(void) {
+  struct flock l = {0};
+  int f = open("locked", O_RDWR | O_CREAT, 0644), g = open("locked", O_RDWR);
+  if (flock(f, LOCK_EX | LOCK_NB) || flock(g, LOCK_EX | LOCK_NB) == 0) return 0;
+  l.l_type = F_WRLCK;
+  l.l_whence = SEEK_SET;
+  return flock(f, LOCK_UN) == 0 && fcntl(f, F_SETLK, &l) == 0 && close(f) == 0 &&
+         close(g) == 0 && unlink("locked") == 0;
+}
+static int memory(void) {
+  int f = open("mapped", O_RDWR | O_CREAT | O_TRUNC, 0644);
+  if (f < 0 || ftruncate(f, 4096)) return 0;
+  char *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
+  char *a = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  char *big = malloc(64 << 20);
+  if (m == MAP_FAILED || a == MAP_FAILED || big == NULL) return 0;
+  memset(big, 1, 64 << 20);
+  strcpy(m, "in the file");
+  free(big);
+  return msync(m, 4096, MS_SYNC) == 0 && munmap(m, 4096) == 0 && close(f) == 0 &&
+         mprotect(a, 1 << 20, PROT_READ) == 0 && munmap(a, 1 << 20) == 0 && unlink("mapped") == 0;
+}
+static int disk(void) {
+  struct statfs s;
+  return statfs(".", &s) == 0 && s.f_bsize > 0;
+}
+static int input_read(void) {
+  struct stat s;
+  return stat(input, &s) == 0 && s.st_size == 6 && text_is(input, "input\n");
+}
+static int input_copied(void) {
+  return clonefile(input, "copied", 0) == 0 && text_is("copied", "input\n") && unlink("copied") == 0;
+}
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static int sum;
+static void *add(void *n) {
+  pthread_mutex_lock(&lock);
+  sum += *(int *)n;
+  pthread_mutex_unlock(&lock);
+  return NULL;
+}
+static int threads(void) {
+  pthread_t t[4];
+  int n[4] = {1, 2, 3, 4};
+  for (int i = 0; i < 4; i++)
+    if (pthread_create(&t[i], NULL, add, &n[i])) return 0;
+  for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+  return sum == 10;
+}
+
+static volatile sig_atomic_t caught;
+static void on_signal(int s) { caught = s; }
+static int signals(void) {
+  signal(SIGUSR1, on_signal);
+  signal(SIGUSR2, on_signal);
+  return kill(getpid(), SIGUSR1) == 0 && caught == SIGUSR1 && raise(SIGUSR2) == 0 &&
+         caught == SIGUSR2;
+}
+static int timers(void) {
+  struct itimerval soon = {{0, 0}, {0, 20000}};
+  struct timespec nap = {2, 0};
+  caught = 0;
+  signal(SIGALRM, on_signal);
+  return setitimer(ITIMER_REAL, &soon, NULL) == 0 && nanosleep(&nap, NULL) == -1 &&
+         errno == EINTR && caught == SIGALRM;
+}
+static int events(void) {
+  int p[2], q = kqueue();
+  struct kevent e;
+  struct timespec wait = {2, 0};
+  char c = 0;
+  if (pipe(p) || write(p[1], "x", 1) != 1) return 0;
+  struct pollfd f = {p[0], POLLIN, 0};
+  EV_SET(&e, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 10, 0);
+  return poll(&f, 1, 1000) == 1 && read(p[0], &c, 1) == 1 && c == 'x' &&
+         kevent(q, &e, 1, &e, 1, &wait) == 1 && e.filter == EVFILT_TIMER;
+}
+
+static int clocks(void) {
+  struct timeval now;
+  struct timespec one, two;
+  if (time(NULL) < 1700000000 || gettimeofday(&now, NULL) || now.tv_sec < 1700000000) return 0;
+  if (clock_gettime(CLOCK_MONOTONIC, &one) || clock_gettime(CLOCK_MONOTONIC, &two)) return 0;
+  return clock() != (clock_t)-1 && mach_absolute_time() > 0 &&
+         (two.tv_sec > one.tv_sec || two.tv_nsec >= one.tv_nsec);
+}
+/* The system's own zone (the file /etc/localtime leads to) and one asked for. */
+static int time_zone(void) {
+  time_t winter = 1735689600; /* 2025-01-01 00:00 UTC */
+  char text[32], *own;
+  tzset();
+  own = tzname[0];
+  if (own == NULL || own[0] == '\0' || localtime(&winter) == NULL) return 0;
+  setenv("TZ", "America/New_York", 1);
+  tzset();
+  strftime(text, sizeof text, "%Y-%m-%d %H:%M %Z", localtime(&winter));
+  unsetenv("TZ");
+  tzset();
+  return strcmp(text, "2024-12-31 19:00 EST") == 0;
+}
+static int locales(void) {
+  char text[32];
+  if (setlocale(LC_ALL, "") == NULL || setlocale(LC_ALL, "de_DE.UTF-8") == NULL) return 0;
+  snprintf(text, sizeof text, "%.1f", 0.5);
+  int good = strcmp(text, "0,5") == 0 && strcmp(nl_langinfo(CODESET), "UTF-8") == 0;
+  return setlocale(LC_ALL, "C") != NULL && good;
+}
+/* The person's own entry: asked of the system's directory service, as the
+ * file /etc/passwd does not hold it. */
+static int own_account(void) {
+  struct passwd *p = getpwuid(getuid());
+  return p != NULL && p->pw_uid == getuid() && p->pw_name[0] != '\0' && p->pw_dir[0] == '/';
+}
+/* What the program sees of it: that it goes on. */
+static int system_log(void) {
+  openlog("works", LOG_PID, LOG_USER);
+  syslog(LOG_DEBUG, "a line of RuHarness's own test");
+  closelog();
+  return 1;
+}
+static int loaded_library(void) {
+  void *z = dlopen("/usr/lib/libz.1.dylib", RTLD_NOW);
+  const char *(*version)(void) = z ? (const char *(*)(void))dlsym(z, "zlibVersion") : NULL;
+  return version != NULL && version()[0] == '1' && dlclose(z) == 0;
+}
+static int system_facts(void) {
+  int cores = 0;
+  size_t size = sizeof cores;
+  struct utsname u;
+  return sysctlbyname("hw.physicalcpu", &cores, &size, NULL, 0) == 0 && cores > 0 &&
+         sysconf(_SC_NPROCESSORS_ONLN) > 0 && uname(&u) == 0 && strcmp(u.sysname, "Darwin") == 0;
+}
+static int own_program(void) {
+  char path[PROC_PIDPATHINFO_MAXSIZE];
+  struct proc_bsdinfo b;
+  return proc_pidpath(getpid(), path, sizeof path) > 0 && strrchr(path, '/') != NULL &&
+         proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &b, sizeof b) == (int)sizeof b;
+}
+static int limits(void) {
+  struct rlimit l;
+  struct rusage u;
+  if (getrlimit(RLIMIT_NOFILE, &l)) return 0;
+  l.rlim_cur = 64;
+  if (setrlimit(RLIMIT_NOFILE, &l) || getrlimit(RLIMIT_NOFILE, &l)) return 0;
+  return l.rlim_cur == 64 && getrusage(RUSAGE_SELF, &u) == 0;
+}
+static int own_priority(void) {
+  int now = getpriority(PRIO_PROCESS, 0);
+  return setpriority(PRIO_PROCESS, 0, now + 1) == 0 && getpriority(PRIO_PROCESS, 0) == now + 1;
+}
+/* Which error a program is told, for one that prints it: C's library leaves
+ * this one behind when it finds that its output is no terminal. */
+static int no_terminal(void) {
+  struct winsize w;
+  int f = open("/dev/null", O_RDWR), g = open("plain", O_RDWR | O_CREAT, 0644), p[2];
+  if (f < 0 || g < 0 || pipe(p)) return 0;
+  errno = 0;
+  int good = !isatty(f) && errno == ENOTTY;
+  errno = 0;
+  good = good && !isatty(g) && errno == ENOTTY && ioctl(g, TIOCGWINSZ, &w) == -1 && errno == ENOTTY;
+  errno = 0;
+  good = good && !isatty(p[0]) && errno == ENOTTY;
+  return good && ioctl(g, FIOCLEX) == 0 && close(g) == 0 && unlink("plain") == 0;
+}
+static int devices(void) {
+  unsigned char r[8] = {0}, z[4] = {1, 1, 1, 1};
+  int f = open("/dev/urandom", O_RDONLY), g = open("/dev/zero", O_RDONLY);
+  return read(f, r, 8) == 8 && read(g, z, 4) == 4 && z[0] == 0 && put("/dev/null", "x") &&
+         arc4random() + arc4random() != 0;
+}
+
+/* A program that makes a second process, waits for one and ends one. */
+static int forks(void) {
+  int s = 0, p[2];
+  char c = 0;
+  if (pipe(p)) return 0;
+  pid_t child = fork();
+  if (child == 0) _exit(write(p[1], "c", 1) == 1 ? 7 : 1);
+  if (child < 0 || waitpid(child, &s, 0) != child || !WIFEXITED(s) || WEXITSTATUS(s) != 7) return 0;
+  return read(p[0], &c, 1) == 1 && c == 'c';
+}
+static int ends_its_child(void) {
+  int s = 0;
+  pid_t child = fork();
+  if (child == 0) {
+    signal(SIGTERM, SIG_DFL);
+    sleep(30);
+    _exit(1);
+  }
+  return child > 0 && kill(child, SIGTERM) == 0 && waitpid(child, &s, 0) == child &&
+         WIFSIGNALED(s) && WTERMSIG(s) == SIGTERM;
+}
+
+static const struct {
+  const char *name;
+  int (*does)(void);
+} ALWAYS[] = {{"files", files},
+              {"folders", folders},
+              {"names", names},
+              {"copies", copies},
+              {"temporary files", temporary_files},
+              {"locks", locks},
+              {"memory", memory},
+              {"the disk's facts", disk},
+              {"threads", threads},
+              {"signals to itself", signals},
+              {"timers", timers},
+              {"pipes and events", events},
+              {"clocks", clocks},
+              {"time zone", time_zone},
+              {"locale", locales},
+              {"own account", own_account},
+              {"system log", system_log},
+              {"a library of the system", loaded_library},
+              {"system facts", system_facts},
+              {"own program", own_program},
+              {"limits", limits},
+              {"own priority", own_priority},
+              {"no terminal", no_terminal},
+              {"devices", devices}},
+  WITH_INPUT[] = {{"input read", input_read}, {"input copied", input_copied}},
+  WITH_FORK[] = {{"forks", forks}, {"ends its child", ends_its_child}};
+
+int main(int argc, char **argv) {
+  if (argc < 2) return 2;
+  input = argv[1];
+#define ASK(list)                                               \
+  for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) { \
+    errno = 0;                                                  \
+    if (list[i].does())                                         \
+      printf("ok %s\n", list[i].name);                          \
+    else                                                        \
+      printf("NO %s (%s)\n", list[i].name, strerror(errno));    \
+    fflush(stdout);                                             \
+  }
+  if (argc > 2) {
+    ASK(WITH_FORK)
+    return 0;
+  }
+  ASK(ALWAYS)
+  if (strcmp(input, "-") != 0) ASK(WITH_INPUT)
+  return 0;
+}

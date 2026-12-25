@@ -809,7 +809,7 @@ pub(crate) fn wrap(profile: &str, argv: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn host() -> HostDirs {
@@ -1168,6 +1168,129 @@ mod tests {
                 "lsopen 1\nappleevent-send 1\njob-creation 1\nlsd 1\n",
                 "the {name} profile: {}",
                 String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    /// What a program ordinarily does, one line of [`WORKS`] for each: by hand,
+    /// and the same under every confinement a program under test runs in.
+    pub(crate) const WORKS_SAID: &str = "\
+ok files\nok folders\nok names\nok copies\nok temporary files\nok locks\nok memory\n\
+ok the disk's facts\nok threads\nok signals to itself\nok timers\nok pipes and events\n\
+ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
+ok system facts\nok own program\nok limits\nok own priority\nok no terminal\nok devices\n";
+
+    /// The program that does it.
+    pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
+
+    /// Live (macOS, sandbox-exec): what a program of a C project ordinarily
+    /// does works under every profile such a program runs in, built plainly and
+    /// with the memory checkers; and a memory checker that finds something says
+    /// so and ends. Run without a confinement first: what fails there is the
+    /// computer's doing, not a profile's. (The perf profile's program is
+    /// started by its launcher: `perf::launcher` has the same test.)
+    #[test]
+    fn what_a_program_ordinarily_does_works_under_every_run_profile() {
+        if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
+            return;
+        }
+        let tmp = crate::testutil::TempDir::new("run-works");
+        let dir = tmp.path().canonicalize().expect("tmp");
+        let input = dir.join("input.txt");
+        std::fs::write(&input, "input\n").expect("input");
+        let build = |name: &str, source: &str, flags: &[&str]| {
+            let (src, bin) = (dir.join(format!("{name}.c")), dir.join(name));
+            std::fs::write(&src, source).expect("source");
+            let cc = std::process::Command::new("/usr/bin/cc")
+                .args(flags)
+                .arg("-o")
+                .args([&bin, &src])
+                .status()
+                .expect("cc");
+            assert!(cc.success());
+            bin
+        };
+        let checkers = ["-g", "-fsanitize=address,undefined"];
+        let works = [
+            build("works", WORKS, &[]),
+            build("works-checked", WORKS, &checkers),
+        ];
+        let past = build(
+            "past",
+            "#include <stdlib.h>\nint main(int c, char **v) { char *a = malloc(8); a[7 + c] = 1; \
+             (void)v; return a[0]; }\n",
+            &checkers,
+        );
+        let host = HostDirs::from_env().expect("host");
+        let runs = std::cell::Cell::new(0);
+        // How it ended, and what it printed, started in a fresh folder of its own.
+        let run = |kind: &str, bin: &Path, args: &[&str]| {
+            runs.set(runs.get() + 1);
+            let run_tmp = dir.join(format!("run-{:02}", runs.get()));
+            let cwd = run_tmp.join("run");
+            std::fs::create_dir_all(&cwd).expect("run dir");
+            let spec = RunSpec {
+                host: &host,
+                target_root: &dir,
+                bin,
+                read_files: std::slice::from_ref(&input),
+                tmpdir: &run_tmp,
+            };
+            let mut argv = vec![bin.to_string_lossy().into_owned()];
+            argv.extend(args.iter().map(|a| (*a).to_string()));
+            let profile = match kind {
+                "none" => None,
+                "run" => Some(render_run_profile(&spec)),
+                "scenario" => Some(render_scenario_profile(&spec)),
+                "tool" => Some(render_profile(&ProfileSpec {
+                    host: &host,
+                    target_root: &dir,
+                    toolchain: false,
+                    write_dirs: std::slice::from_ref(&run_tmp),
+                    write_files: &[],
+                })),
+                other => panic!("{other}"),
+            };
+            if let Some(profile) = profile {
+                argv = wrap(&profile.expect("renders"), &argv);
+            }
+            let out = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .env_clear()
+                .env("TMPDIR", &run_tmp)
+                .env("ASAN_OPTIONS", "symbolize=0:detect_leaks=0")
+                .current_dir(&cwd)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("starts");
+            let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            (out.status, said(&out.stdout), said(&out.stderr))
+        };
+        let input = input.to_string_lossy().into_owned();
+        for kind in ["none", "run", "scenario", "tool"] {
+            for bin in &works {
+                let (status, out, err) = run(kind, bin, &[&input]);
+                assert_eq!(
+                    out,
+                    format!("{WORKS_SAID}ok input read\nok input copied\n"),
+                    "{kind}: {}: {status}\n{err}",
+                    bin.display()
+                );
+            }
+            // A second process, where one may be made.
+            if kind != "scenario" {
+                let (status, out, err) = run(kind, &works[0], &["-", "forks"]);
+                assert_eq!(
+                    out, "ok forks\nok ends its child\n",
+                    "{kind}: {status}\n{err}"
+                );
+            }
+            let (status, out, err) = run(kind, &past, &[]);
+            assert!(
+                !status.success()
+                    && out.is_empty()
+                    && err.contains("ERROR: AddressSanitizer: heap-buffer-overflow on address 0x"),
+                "{kind}: {status}\n{out}\n{err}"
             );
         }
     }
