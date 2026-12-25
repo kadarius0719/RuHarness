@@ -505,13 +505,50 @@ pub(crate) struct OwnTestsSpec<'a> {
 /// [`OWN_TESTS_PROFILE_TAIL`].
 pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 
-/// Render the profile of a run of a project's own tests. The nearest one is
-/// the map's ([`render_map_profile`]): the same folders denied, one folder
-/// written. What differs: a test command starts any program of the system
-/// (`sh`, `make`, `cc`, `python3`) and those write in the run's own folders
-/// only (one exception, below), `/private/var/folders` (every program's
-/// temporary files) is denied too, and what the run could ask of the rest of
-/// the computer is closed:
+/// Render the profile of a run of a project's own tests. It is turned the other
+/// way round from the other profiles here: everything macOS can refuse is
+/// refused, and an act is allowed only because a line that must work fails
+/// without it. The lines are harness-cli's `tests/fixtures/own-tests-needs.sh`;
+/// each act was taken out alone on macOS 27.0.1 (`mach-lookup` and the like
+/// never put in).
+///
+/// How such a text is read, found by trying it on scratch files, and nothing
+/// here may be changed without it:
+/// - a rule on ONE act holds against every rule on a group of acts (`mach*`,
+///   `file-read*`), whatever their order. Of rules on the same name, one that
+///   says of what (a path, a target) holds against one that does not, whatever
+///   their order too, and the last wins among those that say. So reading, writing and starting programs are allowed
+///   by their group, for the group's refusals below to hold; an act allowed by
+///   its own name has its refusals by its own name too;
+/// - `(deny default)` leaves some fifty acts open that the profile's version
+///   brings along. So every act not needed is refused by its own name as well
+///   ([`OWN_TESTS_REFUSED`]), and a test asks the system about each.
+///
+/// Allowed, and what fails without it:
+/// - `file-read*` (data and metadata; no extended attributes) and
+///   `file-test-existence`, but for the folders denied: the shell itself;
+///   `file-map-executable`, the same: every library, so `perl`, `cc`, Python;
+/// - `process-exec*` but for those folders, `process-exec-interpreter` (a
+///   script's first line), `process-fork`: the shell;
+/// - `file-write*` in the run's three folders (to create, fill, remove and date
+///   files, set their mode, owner and extended attributes: `mkdir`, `cmp`,
+///   `rm`, `utimes`, `chmod`, `tar`). Allowed by the group for a second
+///   reason: with each act under its own name instead, `touch -t` was refused.
+///   Flags, access rules, Finder's marks and set-user-id bits are not;
+/// - `file-link` and `file-clone` within the run (`ln`, `cp -c`), `file-lock`
+///   (`flock`), `fs-info` (`cp`, `tar`), `system-fcntl` (the loader);
+/// - `ipc-posix-sem-*`, named semaphores: Python's `multiprocessing`;
+/// - `syscall-unix`, `syscall-mach`, `syscall-mig` but for the numbers below:
+///   no program runs without; `system-mac-syscall`: `cc`;
+/// - `sysctl-read` but for other programs' arguments: `xargs`, `sort`, `cc`;
+/// - `process-codesigning`, and of the run's own processes
+///   `process-info-codesignature` and `process-info-pidinfo`: `perl`,
+///   `mktemp`, `cc`;
+/// - `signal` and `system-sched` to the run's own processes: `kill`, `nice`.
+///
+/// What is closed, and why each line below stays although the list above it
+/// refuses most of it already: a line says what must hold whatever a later
+/// change allows.
 /// - no terminal and no pseudo-terminal, so nothing can ask the person;
 /// - no set-user-id program (`sudo`, `ps`, `at`): it would run as another
 ///   user, whom the sandbox could not hold to a signal rule; and none from the
@@ -521,10 +558,9 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   and exception ports). A debugger, `leaks --atExit` or a sanitizer's
 ///   `atos` asks for that of a process it started itself; let through here,
 ///   macOS decides, outside the sandbox, and may put its password dialog on
-///   the person's screen. So `mach*` is denied whole, which also covers what a
-///   later macOS adds, and the three kinds it does not cover are named (asked
-///   of macOS 27 with `sandbox_check`: `mach*` alone left them open). A
-///   narrower rule must never come back for a process of the same run: the
+///   the person's screen. So `mach*` is denied whole, and each kind by its own
+///   name (asked of macOS 27 with `sandbox_check`: `mach*` alone left three
+///   open). No rule may ever allow one, a process of the same run included: the
 ///   helper's question before each run does not see such an exception, only
 ///   this profile's pinned text does. NEVER test this lock by trying it;
 /// - the system's own process inspectors are not started either, by their
@@ -533,16 +569,17 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   go on, and, by number, the system calls and traps that ask for control of
 ///   one, so that nothing rests on the order in which macOS makes its checks.
 ///   These lines are not tried either, only pinned and (the first) asked about;
-/// - no signal to a process outside the run's own sandbox; of such a process
-///   not its arguments, its environment, its program's path or anything else
-///   macOS counts as `process-info*`. The system's plain list (`KERN_PROC_ALL`: numbers,
-///   names, owners) stays readable, for test programs ask it about themselves;
+/// - no signal to a process outside the run's own sandbox, and no change of its
+///   priority; of such a process not its arguments, its environment, its
+///   program's path or anything else macOS counts as `process-info*`. The
+///   system's plain list (`KERN_PROC_ALL`: numbers, names, owners) stays
+///   readable, for test programs ask it about themselves;
 /// - no second name (a hard link) but for a file of the three written folders,
-///   and no clone of a file the run may not read. A link's rule looks at both
-///   names, a clone's at the file that is cloned (tried on macOS 27). There,
-///   macOS also refuses by itself a link whose new name would allow what the
-///   old one does not, which alone keeps a file outside out; these lines say
-///   it, so that it does not rest on that;
+///   and no clone but of a file in the run's own folder. A link's rule looks at
+///   both names, a clone's at the file that is cloned (tried on macOS 27).
+///   There, macOS also refuses by itself a link whose new name would allow what
+///   the old one does not, which alone keeps a file outside out; these lines
+///   say it, so that it does not rest on that;
 /// - no system service at all (`mach*` again): the compiler, `make` and Python
 ///   need none, and without them no application, clipboard, keychain,
 ///   notification, job or Apple event is in reach;
@@ -552,10 +589,13 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   the removal of a piece and lets a new one be made, so the calls are
 ///   refused by number too, the three old ones that lead to all the others
 ///   (`shmsys`, `semsys`, `msgsys`) included; each answers `EPERM`.
-///   The other kind (`ipc-posix*`) stays open, for Python's
-///   `multiprocessing` needs it: a run can reach other programs' by name;
-/// - no device driver, no mounting, and no file flag and no access rule that
-///   would keep the harness from removing the copy.
+///   Of the other kind (`ipc-posix*`) the named semaphores stay open, for
+///   Python's `multiprocessing` needs them: a run can reach other programs'
+///   by name;
+/// - no device driver, no mounting, no search of the disk's own list of names
+///   (`searchfs` would answer with names of files the run may not see), no
+///   taking a terminal from the others that use it (`revoke`), and no file flag
+///   and no access rule that would keep the harness from removing the copy.
 ///
 /// A macOS that does not know one of these names starts nothing in this
 /// profile: the helper then says so and no run is made.
@@ -589,42 +629,106 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
             denied.push(dir);
         }
     }
-    let mut out = String::from("(version 1)\n(allow default)\n(deny network*)\n(deny file-read*");
+    let (mut fenced, mut above, mut written) = (String::new(), String::new(), String::new());
     for dir in &denied {
-        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+        fenced.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
     }
-    out.push_str(")\n(allow file-read-metadata");
-    for anc in spec.run.ancestors().skip(1) {
-        out.push_str(&format!(" (literal {})", sbpl_string(anc)?));
+    for dir in spec.run.ancestors().skip(1) {
+        above.push_str(&format!(" (literal {})", sbpl_string(dir)?));
     }
-    out.push_str(&format!(
-        ")\n(allow file-read* (subpath {run}))\n(deny process-exec*"
-    ));
-    // Nor started from there (a program may be started without being read),
-    // nor cloned from there.
-    for dir in &denied {
-        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
-    }
-    out.push_str(&format!(
-        ")\n(allow process-exec* (subpath {run}))\n(deny file-clone"
-    ));
-    for dir in &denied {
-        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
-    }
-    out.push_str(&format!(
-        ")\n(allow file-clone (subpath {run}))\n(deny file-link)\n(allow file-link"
-    ));
     for dir in OWN_TESTS_WRITTEN {
-        let dir = sbpl_string(&spec.run.join(dir))?;
-        out.push_str(&format!(" (subpath {dir})"));
+        written.push_str(&format!(" (subpath {})", sbpl_string(&spec.run.join(dir))?));
     }
-    out.push_str(")\n(deny file-write* (subpath \"/\"))\n(allow file-write*");
-    for dir in OWN_TESTS_WRITTEN {
-        out.push_str(&format!(" (subpath {})", sbpl_string(&spec.run.join(dir))?));
-    }
-    out.push_str(OWN_TESTS_PROFILE_TAIL);
-    Ok(out)
+    // A program may be started, and a file cloned, without being read: the
+    // folders that may not be read are named for each.
+    Ok(format!(
+        r#"(version 1)
+(deny default)
+(deny {OWN_TESTS_REFUSED})
+(deny {OWN_TESTS_SHAPED})
+(allow {OWN_TESTS_ALLOWED})
+(allow system-sched (target same-sandbox))
+(allow file-read*)
+(allow process-exec*)
+(allow file-test-existence)
+(deny file-test-existence{fenced})
+(allow file-test-existence (subpath {run}){above} (literal "/private/tmp") {OWN_TESTS_DIFF})
+(allow file-map-executable)
+(deny file-map-executable{fenced})
+(allow file-map-executable (subpath {run}))
+(deny network*)
+(deny file-read*{fenced})
+(allow file-read-metadata{above})
+(allow file-read* (subpath {run}))
+(deny process-exec*{fenced})
+(allow process-exec* (subpath {run}))
+(deny file-clone{fenced})
+(allow file-clone (subpath {run}))
+(deny file-link)
+(allow file-link{written})
+(deny file-write* (subpath "/"))
+(allow file-write*{written}{OWN_TESTS_PROFILE_TAIL}"#
+    ))
 }
+
+/// Every act macOS 27 can refuse that no line of a project's own tests was seen
+/// to need, each by its own name. `(deny default)` is not enough: of these it
+/// left some fifty open (asked with `sandbox_check`), for a profile's version
+/// brings allowances of its own, and a rule on one name holds against every
+/// rule on a group of names (`mach*`), whatever the order.
+pub(crate) const OWN_TESTS_REFUSED: &str = "\
+     appleevent-send asr-parser-enter authorization-right-obtain boot-arg-set \
+     coalition-info consume-extension device-camera device-microphone \
+     darwin-notification-post distributed-notification-post dynamic-code-generation \
+     file-chroot file-graft file-ioctl file-issue-extension file-mknod file-mount \
+     file-mount-update file-read-xattr file-revoke file-search file-ungraft file-unmount \
+     file-write-acl file-write-finderinfo file-write-flags file-write-setugid fs-quota* \
+     fs-quota-get fs-quota-on fs-quota-off fs-quota-set* fs-quota-set-limits \
+     fs-quota-set-usage fs-quota-stat fs-quota-sync fs-rename fs-snapshot-create \
+     fs-snapshot-delete fs-snapshot-mount fs-snapshot-revert generic-issue-extension \
+     hid-control iokit-get-properties iokit-issue-extension iokit-open-user-client \
+     iokit-open-service iokit-set-properties ipc-posix-shm-read-data \
+     ipc-posix-shm-write-create ipc-posix-shm-write-data ipc-posix-shm-write-unlink \
+     ipc-sysv-msg ipc-sysv-sem ipc-sysv-shm isp-command-send job-creation lsopen \
+     mach-bootstrap mach-cross-domain-lookup mach-derive-port \
+     mach-host-exception-port-set mach-host-special-port-set mach-issue-extension \
+     mach-lookup mach-priv-host-port mach-priv-task-port mach-register \
+     mach-task-exception-port-set mach-task-inspect mach-task-name mach-task-read \
+     mach-task-special-port* mach-task-special-port-get mach-task-special-port-set \
+     necp-client-open network-inbound network-bind network-outbound nvram* nvram-delete \
+     nvram-get nvram-set opendirectory-user-modify process-info-dirtycontrol \
+     process-info-ledger process-info-listpids process-info-pidfdinfo \
+     process-info-pidfileportinfo process-info-rusage process-info-sandbox-container \
+     process-info-setcontrol process-iopolicy* process-iopolicy-get process-iopolicy-set \
+     process-legacy-codesigning-blob-get process-legacy-codesigning-cdhash-get \
+     process-legacy-codesigning-entitlements-blob-get \
+     process-legacy-codesigning-entitlements-der-blob-get \
+     process-legacy-codesigning-identity-get process-legacy-codesigning-status-get \
+     process-legacy-codesigning-status-set process-legacy-codesigning-teamid-get \
+     process-legacy-codesigning-text-offset-get pseudo-tty qtn-exec \
+     qtn-exec-no-quarantine qtn-user sandbox-check socket-ioctl socket-option-get \
+     socket-option-set sysctl-write system-acct system-audit system-automount \
+     system-debug system-fsctl system-info system-kas-info system-kext-load \
+     system-kext-unload system-kext-query system-mac-label system-memorystatus-control \
+     system-necp-client-action system-nfssvc system-package-check system-privilege \
+     system-reboot system-set-time system-socket system-suspend-resume system-swap \
+     user-preference-read managed-preference-read user-preference-write \
+     exception-entitlement process-exec-update-label";
+
+/// The acts a run may do as they are, for no rule could shape them further
+/// or none needs to; [`render_own_tests_profile`] says why each is here.
+const OWN_TESTS_ALLOWED: &str = "\
+     file-lock fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post \
+     ipc-posix-sem-unlink ipc-posix-sem-wait process-codesigning process-fork \
+     syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall";
+
+/// The names of the temporary files macOS's `diff` makes in `/tmp`; the same in
+/// [`OWN_TESTS_PROFILE_TAIL`].
+const OWN_TESTS_DIFF: &str = r##"(regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$")"##;
+
+/// The acts allowed again further down, in one shape each.
+const OWN_TESTS_SHAPED: &str =
+    "file-clone process-info-codesignature process-info-pidinfo system-sched";
 
 /// What [`render_own_tests_profile`] ends with, the same for every run.
 pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
@@ -643,7 +747,7 @@ pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (lite
 (deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
 (deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
 (deny process-info*)
-(allow process-info* (target same-sandbox))
+(allow process-info-pidinfo process-info-codesignature (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
@@ -1261,7 +1365,19 @@ mod tests {
         assert_eq!(
             text,
             r##"(version 1)
-(allow default)
+(deny default)
+(deny appleevent-send asr-parser-enter authorization-right-obtain boot-arg-set coalition-info consume-extension device-camera device-microphone darwin-notification-post distributed-notification-post dynamic-code-generation file-chroot file-graft file-ioctl file-issue-extension file-mknod file-mount file-mount-update file-read-xattr file-revoke file-search file-ungraft file-unmount file-write-acl file-write-finderinfo file-write-flags file-write-setugid fs-quota* fs-quota-get fs-quota-on fs-quota-off fs-quota-set* fs-quota-set-limits fs-quota-set-usage fs-quota-stat fs-quota-sync fs-rename fs-snapshot-create fs-snapshot-delete fs-snapshot-mount fs-snapshot-revert generic-issue-extension hid-control iokit-get-properties iokit-issue-extension iokit-open-user-client iokit-open-service iokit-set-properties ipc-posix-shm-read-data ipc-posix-shm-write-create ipc-posix-shm-write-data ipc-posix-shm-write-unlink ipc-sysv-msg ipc-sysv-sem ipc-sysv-shm isp-command-send job-creation lsopen mach-bootstrap mach-cross-domain-lookup mach-derive-port mach-host-exception-port-set mach-host-special-port-set mach-issue-extension mach-lookup mach-priv-host-port mach-priv-task-port mach-register mach-task-exception-port-set mach-task-inspect mach-task-name mach-task-read mach-task-special-port* mach-task-special-port-get mach-task-special-port-set necp-client-open network-inbound network-bind network-outbound nvram* nvram-delete nvram-get nvram-set opendirectory-user-modify process-info-dirtycontrol process-info-ledger process-info-listpids process-info-pidfdinfo process-info-pidfileportinfo process-info-rusage process-info-sandbox-container process-info-setcontrol process-iopolicy* process-iopolicy-get process-iopolicy-set process-legacy-codesigning-blob-get process-legacy-codesigning-cdhash-get process-legacy-codesigning-entitlements-blob-get process-legacy-codesigning-entitlements-der-blob-get process-legacy-codesigning-identity-get process-legacy-codesigning-status-get process-legacy-codesigning-status-set process-legacy-codesigning-teamid-get process-legacy-codesigning-text-offset-get pseudo-tty qtn-exec qtn-exec-no-quarantine qtn-user sandbox-check socket-ioctl socket-option-get socket-option-set sysctl-write system-acct system-audit system-automount system-debug system-fsctl system-info system-kas-info system-kext-load system-kext-unload system-kext-query system-mac-label system-memorystatus-control system-necp-client-action system-nfssvc system-package-check system-privilege system-reboot system-set-time system-socket system-suspend-resume system-swap user-preference-read managed-preference-read user-preference-write exception-entitlement process-exec-update-label)
+(deny file-clone process-info-codesignature process-info-pidinfo system-sched)
+(allow file-lock fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc-posix-sem-unlink ipc-posix-sem-wait process-codesigning process-fork syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall)
+(allow system-sched (target same-sandbox))
+(allow file-read*)
+(allow process-exec*)
+(allow file-test-existence)
+(deny file-test-existence (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
+(allow file-test-existence (subpath "/private/var/folders/xy/T/r1") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private") (literal "/") (literal "/private/tmp") (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
+(allow file-map-executable)
+(deny file-map-executable (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
+(allow file-map-executable (subpath "/private/var/folders/xy/T/r1"))
 (deny network*)
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
 (allow file-read-metadata (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private") (literal "/"))
@@ -1289,7 +1405,7 @@ mod tests {
 (deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
 (deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
 (deny process-info*)
-(allow process-info* (target same-sandbox))
+(allow process-info-pidinfo process-info-codesignature (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))

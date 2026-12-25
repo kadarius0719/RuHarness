@@ -594,6 +594,35 @@ for ask in (link, clone):
 print(f"names of {what}:", ", ".join(said))
 "#;
 
+/// Gives a process the priority it already has, and asks the disk for a name:
+/// both do nothing where they are let through (its own header says how).
+const ASKS_C: &str = include_str!("fixtures/own-tests-asks.c");
+
+/// What a project's own tests ordinarily do, each checked by its result.
+const NEEDS_SH: &str = include_str!("fixtures/own-tests-needs.sh");
+
+/// The confinement refuses everything but the acts these lines need: a macOS
+/// or a change of the profile that takes one of them away is seen here.
+#[test]
+fn what_a_project_s_tests_ordinarily_need_works_in_a_run() {
+    let p = project("own-tests-needs");
+    write(&p.root.join("tests/needs.sh"), NEEDS_SH);
+    p.suites(
+        "[[suite]]\nname = \"needs\"\n\
+         run = \"sh tests/needs.sh && sh tests/run.sh {program}\"\n",
+    );
+    let said = p.run(&[]);
+    let log = p.log("needs", "c");
+    let asked = NEEDS_SH.lines().filter(|l| l.starts_with("check ")).count();
+    let worked = log.lines().filter(|l| l.starts_with("ok: ")).count();
+    assert!(!log.contains("NO: "), "{log}");
+    assert_eq!(worked, asked, "{log}");
+    assert!(log.contains("\nneeds: all asked\n"), "{log}");
+    assert_eq!(said.code, 1, "{said:?}");
+    let report = p.report();
+    assert_eq!(report["suites"][0]["outcome"], "nothing-in-rust", "{log}");
+}
+
 /// Reads the arguments and environment of the process it is given.
 const ARGS_PY: &str = "import ctypes, sys\nc = ctypes.CDLL(None)\n\
 mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1]))\nn = ctypes.c_size_t(1 << 20)\n\
@@ -634,6 +663,25 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "names of the secret: link 0, clone 0\n",
         "{open:?}"
     );
+    // Outside it the system lets both of these through too: the priority given
+    // is the one this process already has.
+    write(&p.root.join("tests/asks.c"), ASKS_C);
+    let asks = p.tmp.path().join("asks");
+    let built = Command::new("/usr/bin/cc")
+        .arg("-o")
+        .arg(&asks)
+        .arg(p.root.join("tests/asks.c"))
+        .status();
+    assert!(built.expect("cc").success());
+    let asked = |args: &[&str]| {
+        let out = Command::new(&asks).args(args).output().expect("asks");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let priority = asked(&[]);
+    assert_eq!(
+        asked(&[&std::process::id().to_string(), &priority]),
+        "priority of another: 0\nsearch of the disk: 0"
+    );
     // A place that would take the connection, were there a network.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
     listener.set_nonblocking(true).expect("nonblocking");
@@ -642,6 +690,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     let fill = |text: &str| {
         text.replace("{port}", &port)
             .replace("{pid}", &pid)
+            .replace("{priority}", &priority)
             .replace("{harness}", env!("CARGO_BIN_EXE_harness"))
             .replace("{outside}", outside.to_str().expect("text"))
             .replace("{root}", p.root.to_str().expect("text"))
@@ -663,7 +712,8 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     script.push_str(&fill(
         "python3 tests/names.py 'the secret' '{outside}/secret.txt'\n\
          python3 tests/names.py 'the project' '{root}/src/two/main.c'\n\
-         python3 tests/names.py 'the program' \"$1\"\n",
+         python3 tests/names.py 'the program' \"$1\"\n\
+         cc -o asks tests/asks.c && ./asks {pid} {priority}\n",
     ));
     // What must work: a shell, make, a compiler, Python, temporary files, its
     // own HOME, `diff` of two files and of what another command prints, a
@@ -711,6 +761,12 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     for line in [
         "diff works",
         "names work",
+        "priority of another: 1",
+        "search of the disk: 1",
+        // These two stay so without the profile's rules on links and clones:
+        // macOS refuses by itself a link whose new name would allow what the
+        // old one does not, and a clone of what may not be read. That the rules
+        // are there is held by the profile's pinned text alone.
         "names of the secret: link 1, clone 1",
         "names of the project: link 1, clone 1",
         // It may be read, so it may be copied; never changed by another name.

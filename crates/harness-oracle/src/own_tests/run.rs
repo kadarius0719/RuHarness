@@ -471,7 +471,7 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
 mod tests {
     use super::*;
     use crate::perf::launcher::private_dir;
-    use crate::sandbox::{render_own_tests_profile, OwnTestsSpec};
+    use crate::sandbox::{render_own_tests_profile, OwnTestsSpec, OWN_TESTS_REFUSED};
     use crate::testutil::TempDir;
     use std::os::unix::fs::MetadataExt;
 
@@ -652,15 +652,19 @@ mod tests {
             Ok((End::Command(0), "ran\n".to_string())),
             "the whole profile is proved"
         );
-        for rule in [
-            "(deny mach*)\n",
-            "(deny system-suspend-resume)\n",
-            "(deny mach-task-special-port-get mach-task-special-port-set \
-             mach-task-exception-port-set)\n",
+        for act in [
+            "mach-priv-task-port",
+            "mach-task-name",
+            "mach-task-inspect",
+            "mach-task-read",
+            "mach-task-special-port-get",
+            "mach-task-special-port-set",
+            "mach-task-exception-port-set",
+            "system-suspend-resume",
         ] {
-            assert_eq!(whole.matches(rule).count(), 1, "{rule}");
+            let rule = format!("(allow {act})\n");
             assert_eq!(
-                made(&whole.replace(rule, "")),
+                made(&format!("{whole}{rule}")),
                 Err(
                     "running your tests: the helper could not make the confinement: a program of \
                      your tests could ask for control of another one, and macOS might then ask \
@@ -702,6 +706,46 @@ mod tests {
                  built ({}): run this again, and it is built anew",
                 helper.testrun.path.display()
             ))
+        );
+    }
+
+    /// The system's own answer about every act the profile refuses, asked of a
+    /// process in it: none is let through. A profile's version brings
+    /// allowances of its own, which `(deny default)` leaves open; a later macOS
+    /// may bring more. ASKED only, never tried. (What is refused but for one
+    /// shape is answered "no" too: that shape is held by the pinned text.)
+    #[test]
+    fn the_system_says_no_to_every_act_the_profile_refuses() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-acts");
+        let folder = tmp.path().join("r1");
+        std::fs::create_dir(&folder).expect("folder");
+        let host = HostDirs::from_env().expect("HOME is set");
+        let profile = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: &tmp.path().join("project"),
+            run: &folder,
+        })
+        .expect("renders");
+        let mut held = asleep(&profile);
+        // Without a filter the call takes no further argument.
+        let asks = "import ctypes, sys\nc = ctypes.CDLL(None)\n\
+                    quiet = ctypes.c_int.in_dll(c, 'SANDBOX_CHECK_NO_REPORT').value\n\
+                    ask = lambda n: c.sandbox_check(int(sys.argv[1]), n.encode(), quiet)\n\
+                    print(' '.join(n for n in sys.argv[2:] if ask(n) != 1))\n";
+        let asked = Command::new("/usr/bin/python3")
+            .args(["-c", asks, &held.id().to_string(), "file-read-data"])
+            .args(OWN_TESTS_REFUSED.split(' '))
+            .output();
+        let _ = (held.kill(), held.wait());
+        let asked = asked.expect("python3");
+        // Reading is let through but for some folders: the question works.
+        assert_eq!(
+            String::from_utf8_lossy(&asked.stdout),
+            "file-read-data\n",
+            "{asked:?}"
         );
     }
 
