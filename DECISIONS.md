@@ -155,6 +155,8 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-24 — **A piece in the program cargo built is never called C (gate `q52`)** — what `harness inputs check` and `build --to` say of a piece is what is in the program that ran; a library that did not build is said as that; a second fault from the same root (the program's start blamed for another piece's fault), so no piece is named when the search cannot tell; `no_library` in the report; an older report's name that may be wrong is not repeated; zstd as before; known and not mended.
 - 2026-12-24 — **A scenario may give its input on standard input (gate `q53`)** — `stdin = "file"` or `"pipe"`, the same bytes for the C and the Rust; nothing older changes a byte; 48 scenarios, 32 before; a run is shown as a person types it, its variables first; zstd: twelve new scenarios of the session's (44), 27,880 runs in 34 forms agree, 771 of 1,563 functions seen, nine pieces reached by neither; chance on a pipe, known and not mended.
 - 2026-12-24 — **A scenario may put more files beside its input (gate `q54`)** — `files = […]`, 1 to 8, the same for the C and the Rust; 12 arguments, 8 before; nothing older changes a byte; only what a run made or changed is told as left; a third state for the report on real inputs; four reads and four false sentences before the gate; zstd: four new scenarios of the session's (48, the limit), a dictionary used and trained, 29,520 runs in 36 forms agree, 914 of 1,563 functions seen, four pieces reached by neither; known and not mended.
+- 2026-12-25 — **The tool runs a project's own tests (gate `q55`)** — `harness own-tests init | run`: the person's own command, with the C, with a stand-in that only fails, with the program as it stands; what "passes" needs; the first confinement that refuses by default, and two facts about how macOS reads one; four reads, three of them no; what an honest test loses in it; zstd: its main test script (default form) and all 64 command-line tests pass with the Rust; a speed observation for the person; leftovers on the disk; known and not mended.
+- 2026-12-25 — **Every count of a program's pieces says the status' number (gate `q55b`)** — "46 of 47" where the status says "46 of 46"; one count for `build --to`, `own-tests`, `inputs check` and the status; "all" and "the Rust program" only when no piece stays C, `stay_c` beside the count; `inputs check` had called a program with a piece in C the Rust program; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -10526,3 +10528,305 @@ hand.
 
 **Revisit when** a project needs more than 8 files, or files over 8 MiB, beside an input; a person reports the
 cockpit slow with large files there; the next thing zstd cannot be asked comes up.
+
+## 2026-12-25 — The tool runs a project's own tests (gate `q55`)
+
+**Seen.** Everything compared on zstd until now was chosen by the session that did the work: the scenarios,
+the files, the ways of running. That was the critic's standing point of 2026-12-23. A project's own tests are
+a witness nobody here chose. "Run the project's own tests on the Rust" was asked for on 2026-12-14 and stood
+as "to design" since 2026-12-15. `harness build --to` handed a person the two programs, and
+`docs/topics/own-tests.md` ended "The tool does not run your project's tests for you yet". The round was the
+session's decision under the person's "keep going", not an order of theirs.
+
+**The rule of the round,** in the first brief, and now at the top of `crates/harness-core/src/own_tests.rs`.
+The tool runs the test command the person wrote, and nothing it made up: first with the program all in C, then
+with a stand-in that does nothing but fail, then with the program as it stands (the pieces accepted in Rust,
+the rest C). Each run is made in a fresh copy of the project, inside a confinement: no network; nothing of the
+person's home readable but that copy and the program under test; nothing writable but that copy and the run's
+own home and temporary folder; no terminal; every process of the run gone at its end. It says "passes" of the
+program as it stands only when, in the same call, the command ended with 0 with the C, ended by itself and not
+with 0 with the stand-in, and ended with 0 with the program as it stands ("by itself" came with the first
+review, below). It asks no model and changes no verdict.
+
+**Decided and built.** 27 commits by one Opus builder on `q55-own-tests` (`b60f0f6b..35d03b6c`), taken onto
+`main` by cherry-pick (tip `f29864c4`); by the session's account the whole tree was proved equal to the tip the
+last reviewer had cleared. From `b60f0f6b` to `f29864c4`: 27 files, 7,380 lines added and 113 removed, tests
+and documents among them (under `crates`, 24 files, 6,997 added and 105 removed).
+- *Two commands.* `harness own-tests init --tool T` writes a starter, all of it comments, and never over a file
+  that is there. `harness own-tests run --tool T [--suite NAME]` runs the suites and shows each one's lines
+  before its first run starts, since the file may have come with somebody else's project.
+- *The person's file,* `<ledger>/own-tests/suites.toml`: at most 8 `[[suite]]` and 64 KiB. A suite has `name`
+  and `run` (one line for `/bin/sh -c`, at most 4,096 bytes); if needed `first` (at most 8 lines run before
+  it), `program` (the file name the program gets), `env` (at most 32 names, never `HOME` or `TMPDIR`) and
+  `minutes` (1 to 240 for a whole run, 30 when not said). `{program}` stands for the program's path; a suite in
+  which it stands nowhere is refused, and so is an unknown key. Every refusal says what to write instead.
+- *What the runs come to* (`judge`): nine outcomes, and `passes` comes of one combination alone. Its test
+  (`the_runs_come_to_a_pass_only_when_all_three_carry_it`) holds a table written by hand of every combination
+  of the six ways a run can end. The next run is made only when it is worth it: the stand-in only when the C
+  passed, the program as it stands only when the stand-in's command ended by itself and not with 0, and only
+  with a piece in Rust.
+- *Written:* `own-tests/report.json`, and the logs `own-tests/logs/<suite>/{c,stand-in,as-it-stands}.log` (over
+  16 MiB, the first and last 8 MiB are kept). A run of one suite keeps the others' results.
+- *The exit code:* 0 only when every suite run passes, 10 when there is a finding (passes with the C, not with
+  the Rust), 1 otherwise.
+- *Refused, with nothing run:* a library, which has no program to hand over (the page says how to link its
+  tests), and a computer without `sandbox-exec`. No option runs the tests unconfined.
+- *A small helper in C* (`crates/harness-oracle/src/own_tests/testrun.c`), which the tool compiles and runs
+  outside the confinement. It starts each run inside it and, at the end, kills every process that is in the
+  run's confinement, also one that left its group and its session. It finds them by three questions to macOS
+  about each process number; it attaches to nothing. Before every run it asks macOS whether the profile would
+  let a process take control of another, and runs nothing unless every answer is no. It asks and never tries.
+- *The confinement* (`render_own_tests_profile` in `crates/harness-oracle/src/sandbox.rs`) is the tool's first
+  that refuses by default (the session's ruling after the third review). An act is allowed only because a line
+  that must work fails without it; 27 names have an allow. The 210 acts macOS 27.0.1 knows are a checked-in
+  list (`crates/harness-oracle/src/own_tests/macos-27.0.1-acts.txt`), and a test holds every one of them
+  against the profile (`own_tests_profile_rules_on_every_act_of_the_list`). One stated exception to "nothing
+  writable outside": files named `/tmp/diff.XXXXXXXX`, which macOS's `diff` makes when it is given another
+  command's output, as zstd's own script does.
+- *What must work* is a test of its own, `crates/harness-cli/tests/fixtures/own-tests-needs.sh`: shell tools,
+  `make`, `cc`, `c++`, a library loaded at run time, threads, processes, signals, locks, sanitizers, Python
+  with its `multiprocessing`. *Three harmless tries of what must not* are in `own-tests-asks.c` beside it: to
+  set another program's priority to the one it already has, to ask the disk for a file name nobody has, and to
+  hold a lock on a system file for a moment.
+
+**Two facts about how macOS reads such a profile,** found by the builder by harmless trial on macOS 27.0.1, and
+written nowhere by Apple that we know. A rule on one act holds against every rule on a group of acts (a name
+ending in `*`), whatever the order. And of rules on the same name, one that says of what (a path, a target)
+holds against one that does not; the last wins only among those that say. The session and the fourth reviewer
+each read the profile under this account and under the usual one, "the last match wins": no promised refusal
+depends on which is true. Nobody here could check that macOS enforces each pinned rule beyond what the tests
+try.
+
+**Four reads before this gate, by four fresh reviewers.** Each was an Opus reviewer, read only, given the rule
+and questions and not the builder's conclusions. A fifth read the count of pieces (the next entry).
+1. *The first read: no,* four things. A false "passes" was possible: the time limit covered the `first` lines,
+   the record forgot where the time ran out, and a stand-in run that ran out of time counted as "the tests
+   noticed". A run could ask for control of a process of its own, which is the road to macOS's password dialog
+   (a memory checker's symbol tool inside a test would take it). Old-style (System V) shared memory, mounting
+   and access rules were open. So was starting a program from a folder the run may not read. Beside these, nine
+   smaller things, sentences among them. Mended in two rounds: "passes" now needs a stand-in run that ended by
+   itself; a stand-in out of time is an outcome of its own; every kind of control is refused, and asked about
+   before each run.
+2. *The second read: no,* one thing. The profile never named making a second name for a file (a hard link) or a
+   clone of it, so a test might have reached a file of the home through a second name. The builder tried it on
+   scratch files of its own: macOS itself refuses such a link and such a clone, also under the tool's plain run
+   profile on `main`, so nothing could be read or changed that way. The session had told the person of a gap in
+   the older confinements, and corrected that to them within the hour. The profile now says it itself.
+3. *The third read: no,* two things. The list of refusals had forgotten three acts: cutting other programs off
+   a terminal, changing other programs' priority, and asking a disk for file names (read in macOS's manual, not
+   tried). And a run told to stop as it starts was not stopped. The session's ruling: three readers had each
+   found a forgotten name, so the fence was turned around, to refuse by default. Two more mends came from the
+   session's own reading and the builder's finds. A project file locked in Finder had made the command fail and
+   left a folder behind. A lock may now be held only in the run's own folder. The list of 210 acts was checked
+   in. And a run could learn whether a guessed file name exists, by the disk's other name
+   (`/System/Volumes/Data/…`); now it gets the same answer whether the file is there or not, by that name and
+   by a file's number too. Reading by those names was refused already.
+4. *The fourth read, of all 27 commits: yes,* nothing to fix.
+
+Each "no" named something that was then changed, and the first was about a false "passes". That is what the
+rule "review before the gate" is for.
+
+**What an honest test loses in this confinement.** The session's decision: these stay refused this round, and a
+later round widens one at a time, each with a line that must work. The page names them: memory shared by name
+(`shm_open`) and the old-style kind; memory that is written and then run as code; reading extended attributes
+(`xattr`, `ditto`); locking a file as Finder does, and access rules (`chflags`, `chmod +a`), so Python's
+`shutil.copy2` and `copytree` fail, while `shutil.copy` works; a local port, and a socket with a file name; the
+user's name (`whoami` prints the number); `ps`, `pgrep` and `sudo`; a pretend terminal (`expect`, `script`);
+opening an application, the clipboard, the keychain; a `git` command about the project, whose copy has no `.git`.
+`docs/SCHEMAS.md` adds a process's own use of the computer when it asks through `proc_pid_rusage`.
+
+**Tests.** 39 new ones, by the difference between the gates `q54` and `q55` crate by crate: core 14, oracle 15,
+cli 10. Among them, beside those named above: `rust_that_does_as_the_c_passes_and_rust_that_differs_is_a_finding`,
+`what_a_project_s_tests_ordinarily_need_works_in_a_run`,
+`a_suite_reaches_nothing_of_the_computer_but_its_own_folders` and
+`ctrl_c_ends_every_process_of_the_run_and_removes_its_folders` (cli);
+`a_stand_in_run_that_had_not_ended_is_never_a_step_towards_a_pass`,
+`a_run_told_to_stop_as_it_starts_does_not_run_on`,
+`nothing_runs_when_one_process_could_take_control_of_another` and
+`the_system_says_no_to_every_act_the_profile_refuses` (oracle).
+
+**The clock,** local time (UTC-8), all on 2026-12-25, by the main session's account. The builder started at
+00:34 and reported its first five commits at 02:32. The session's own first mend went out at 02:38 and was back
+by 03:27. First review, no, at about 03:34; second mend back at 05:12, a small third one by 05:53. Second
+review, no, at about 06:05; fourth mend back by 06:52. Third review, no, at about 07:06; the fence turned, the
+fifth mend back at 09:03, the sixth at 10:04, the seventh at 11:00. Fourth review, 11:00 to 11:14, yes. Gate
+11:14:04 to 11:59:01, pushed at 11:59. Eleven and a half hours from the builder's start to the push, most of it
+the builder running every crate's tests after each mend.
+
+**The gate.** `q55` on `f29864c4`, 11:14:04 to 11:59:01, all eight crates, clean, every line read, no test run
+twice: core 632, llm 490, oracle 874, cli 381, tui 1,024, mcp 102, scan 160, detect 13. The three programs were
+copied to the trial's program folder at 11:59:21 and compared byte for byte with the gate's. Before the gate a
+staged build had read the real zstd run: `harness run --list` said "every piece is in Rust and accepted" (one
+unit left out, set aside, no piece of the program), and `harness state status` was byte for byte the status
+after `q54`.
+
+**On the zstd trial,** all 46 pieces in Rust, no model asked, by the main session's account of the logs
+(`~/code/ruharness-test-downloads/zstd-logs/`, `own-tests-init-135.log` to `status-139.log`).
+- *The suites file* (`migration/tools/t-zstdcli/own-tests/suites.toml`) is a draft by the session, not by the
+  person, and it says so. Its two suites are started as zstd's own `tests/Makefile` starts them (targets
+  `test-zstd` and `test-cli-tests`), from the folder `tests/`. `play` is `./playTests.sh` with `ZSTD_BIN` set to
+  the program and `DATAGEN_BIN=./datagen`. `cli` is `./cli-tests/run.py --zstd=<the program>
+  --datagen=./datagen`. Both first run `make -C tests datagen`; each run may take 60 minutes.
+- *Run twice in all,* by two builds, with the same outcome: with the `q55` build from 11:59:48 to 12:03:14, and
+  with the `q55b` build (the next entry) from 14:46:44 to 14:50:09. Both ended with exit code 0. The times are
+  those of the first run, then the second:
+
+| Suite | With the C | With the stand-in | With the program as it stands | It says |
+|---|---|---|---|---|
+| `play` | ended with 0; 21.5 s, 21.7 s | ended with 1; 13.1 s, 13.1 s | ended with 0; 21.6 s, 21.6 s | PASSES |
+| `cli` | ended with 0; 60.0 s, 1 min 00 s | ended with 1; 26.1 s, 25.9 s | ended with 0; 59.0 s, 58.0 s | PASSES |
+
+- *What the logs hold,* both times. `play`'s C log and Rust log each have 4,599 lines and 55 sections and end
+  with "Skipping large data tests" (zstd's script skips those unless asked). `cli`'s two logs each end "PASSED
+  all 64 tests!". In the first run's logs the stand-in fails at the first use of the program. The only refusals
+  by the confinement are two redirects to `/dev/full`, a device macOS does not have (lines 1033 and 1035 of
+  `playTests.sh`): the same with the C and with the Rust, and the same outside any confinement on a Mac.
+- *Where the first run's two `play` logs differ:* 221 lines, once the names of the runs' folders are made equal.
+  183 are speeds a benchmark printed, 8 are `xcodebuild` noise, 6 are the timings of `dd`, and 24 are others:
+  timestamps, percentages of progress, and one `tmp.tar : 31.11%` against `31.10%`, which the session takes for
+  the archive's own file times and did not check.
+- *The 55 sections by their titles,* as what ran and not as a claim about each case: simple tests, threads,
+  recursive mode, file removal, several files, a named pipe, permissions and timestamps of files made, output
+  folders, compression parameters, pass-through, frames joined, symbolic links, sparse files, dictionaries and
+  the two dictionary builders, integrity, golden files, benchmark mode, compatibility with the gzip, xz and lz4
+  formats, round trips, long distance matching, `--list`, trace, asyncio. The session did not check which of the
+  format tests the script skipped for want of support in the build.
+- *After each run* `harness state status` was byte for byte what it had been, and no scratch folder was left.
+- *One wrong number:* the first run's lines said "(46 of 47 pieces in Rust)". That is the next entry.
+- The main `README.md` and one line of `docs/AGENT-BRIEFING.md` were brought to this by the session
+  (`b6846806`).
+
+**A speed observation, the person's to decide on** (told to them at 12:07; no work was started). Inside
+`playTests.sh` zstd's own built-in benchmark runs 11 times. By the speeds the program itself printed the C was
+faster: compressing by a factor of 1.75 to 2.89 (middle 2.05, over 28 results), decompressing by 2.33 to 5.35
+(middle 5.02, over 30 results). The results compared are the 30 that have the same name and the same two sizes
+in both logs; the compressed sizes are identical in all 30. What that counts: very short runs (`-i0`) on 64 KB
+samples, printed by the program under test and not measured by `harness perf`. Both programs were built
+optimised (the C with `-O3`, the Rust with cargo's `--release`), and the whole suites took the same time. Speed
+on zstd was never measured with `harness perf`.
+
+**What this shows, and what it does not.** Shown: for the first time on zstd, something nobody in this project
+chose was run against the Rust program. zstd's main test script in its default form and all 64 of its
+command-line tests end with 0 with the Rust program, as with the C, and fail with a program that only fails.
+- "Passes" counts the test command's exit code and nothing else: the tool does not read what the tests print.
+  Two runs of each suite, on one Mac.
+- Not run: zstd's large-data tests; its fuzzers and its other test programs (`fullbench`, `fuzzer`,
+  `zstreamtest` and more), which test the library, and the trial does not migrate zstd as a library; `make check`
+  as a whole.
+- The stand-in shows only that the tests use the given program somewhere, not that each test does.
+- No person reviewed the Rust or the suites file. Every answer came through the hand-off. Speed is open.
+
+**Known, and not mended.**
+- The older five confinements (the judge's, the map's, the run's, the measuring's, the scenario's) allow by
+  default and name no rule on second names, clones or control of a process. macOS itself shuts the first two
+  (tried). A program under test there could still ask for control of a process. That is the next round.
+- A later macOS may know an act the checked-in list does not, and the tool would not notice (`docs/SCHEMAS.md`
+  says so). The list and the shape of `diff`'s file name are macOS 27.0.1's.
+- The lines of the profile that refuse by number (system calls, traps) are pinned as text and never tried. The
+  fourth reviewer checked their names against the system's header.
+- Named semaphores and files named `/tmp/diff.XXXXXXXX` reach other programs' too. The page and
+  `docs/SCHEMAS.md` say so.
+- A chain of processes written to escape the clean-up could in theory be missed. It would stay confined.
+- With `--suite` the exit code speaks only of the suite that ran.
+- Reviewers' points not taken: a small window between the build and the first copy; "ended with 143" when a
+  test kills its own group; the tests build the helper in the person's real cache; no test for two copies that
+  differ, for the refusal to run unconfined, or for the harness being killed outright; a trusted project that
+  later pulls a new suites file is not asked about again.
+- Nothing else reads the report yet: not `harness state status`, not the exported README, not the cockpit.
+- The first compiler or `python3` of a run prints two `xcodebuild` lines into the log: noise.
+
+**The builder's slips, told to the person.** In its first round it wrote one small file into `/tmp`, listed the
+names in the tool's cache folder, and stopped three `sleep` processes of its own tests that it had found by a
+search of the process list. Later it once filtered the process list by a command's name while looking for
+leftovers, and once looked at its task's output with a wildcard that showed a piece of another agent's output.
+No harm was found. Since then the briefs say: processes are never listed or searched by a command's text, for no
+reason.
+
+**Left on the person's disk by this round and the next entry's;** nothing was deleted, the person decides.
+- In their temporary folder (`$TMPDIR`), counted by the session at 14:04: 136 entries, 229 MiB in all, whose
+  names begin `ruharness-own-tests-`, `ruharness-oracle-own-tests-`, `harness-no-test-`,
+  `harness-tui-bp-dialog`, `harness-tui-start-left-the-project-` or `harness-tui-in-card-stays-c`. One,
+  `ruharness-own-tests-126552ec3e5468da`, holds a file locked with `chflags uchg`. Eleven small folders
+  `ruharness-oracle-own-tests-…` and 28 folders `harness-no-test-…`, `harness-tui-in-card-stays-c…` and
+  `harness-tui-start-left-the-project-…` come next, most of them kept by tests the builder made fail on purpose;
+  eight of them hold 17 to 37 MiB each, nearly all of the 229 MiB, and some are older than the round. The other
+  96 are `harness-tui-bp-dialog-<number>` and `harness-tui-bp-dialog-again-<number>`, all but two taking no
+  room. Two of the cockpit's own tests (`crates/harness-tui/src/view/tests/both_programs.rs`) leave them at
+  every run, the oldest of 2026-12-16: an older debt, found now.
+- The file `/tmp/ruharness-own-tests-probe` (2 bytes); one 4 KiB piece of System V shared memory (number
+  131072); older versions of the helper in the tool's cache; the builder's branch `q55-own-tests`.
+  The builder's build folder goes through `devtools/clean-builder-builds.sh`, under the standing yes.
+
+**Revisit when** a real project's tests need one of the refused acts; a new macOS comes; a person's tests meet
+the next thing they cannot do in the fence.
+
+## 2026-12-25 — Every count of a program's pieces says the status' number (gate `q55b`)
+
+**Seen.** The first run of zstd's own tests (the entry before) said "46 of 47 pieces in Rust" where `harness
+state status` says "46 of 46", and its report held `"pieces": 47`. The 47th unit was set aside and is no piece
+of the program. `own-tests` counted every unit of the plan, and so did `harness build --to`, on `main` since its
+own round.
+
+**What the list found.** The mend's first order was a list of every place that says how many pieces a program
+has. It found more than the two counts. `harness inputs check` called the program "the Rust program" whenever
+every counted piece was in Rust, also while a piece outside the count stayed C. And the cockpit's Inputs card
+said "The Rust program" even at 3 of 30 pieces. The first of these is the tool's main proof sentence ("the Rust
+program and the C program agree on every one"). The fault was older than this round. On zstd the sentence was
+never false: there is no such piece there.
+
+**The rules now.** Seven commits, `f29864c4..dfe093f0`, six by the builder and one line by the session: 30
+files, 762 lines added and 164 removed.
+- *One number.* Wherever a command says how many pieces the program as it stands has, the number is the one
+  `harness state status` says. `build --to`, `own-tests` and `inputs check` count through
+  `harness_core::inputs_check::plan_pieces`. The status and that count ask one function whether a piece stays C
+  for lack of a test program (`stays_c_for_no_test` in `crates/harness-core/src/status.rs`).
+- *"All N pieces in Rust"* is said only when no piece of the program stays C. While one outside the count does
+  (one set aside that is still a piece, or one no test program can check), it is named beside the count: "(30 of
+  30 pieces in Rust; 1 more stays C)". A new optional field `stay_c` says it in the `own-tests` report, in
+  `inputs-check.json` and in the `build` and `own-tests` events; it is left out when 0.
+- *"The Rust program"* is said by `inputs check` and by the Inputs card only when no piece stays C. Until then
+  both say "the program as it stands (…) and the all-C program" (`compared_words` in
+  `crates/harness-core/src/inputs_check.rs`).
+- *No number made for a sentence decides anything:* which runs `own-tests` makes is read from the pieces of the
+  program that was built.
+- *The cockpit's finished line,* and its row with nothing left to do, count the pieces that stay C the same way,
+  one set aside included while it is a piece.
+
+**One read before the gate,** by a fifth fresh reviewer, of the seven commits: yes, nothing to fix.
+
+**Tests.** Seven new (the difference between the gates `q55` and `q55b`):
+`a_report_says_the_pieces_that_stay_c_outside_its_count` (core); `the_pieces_in_rust_are_counted_without_the_plan`
+(oracle); `the_pieces_are_counted_as_the_status_counts_them`, once for `build --to` and once for `own-tests`, and
+`every_count_of_the_pieces_follows_the_c_on_disk` (cli); `the_dialog_counts_the_pieces_as_the_status_does` and
+`a_program_with_a_piece_in_c_is_not_called_the_rust_program` (cockpit).
+
+**The clock,** 2026-12-25, by the main session's account: the mend went out at 12:07 and was back at 12:59; a
+second one went out at 13:02 and was back at 13:56. The read ran from 13:57 to 14:00. Gate 14:01:06 to 14:46:21,
+pushed at 14:46:31.
+
+**The gate.** `q55b` on `dfe093f0`, the commit the read cleared, all eight crates, clean, all fourteen lines of
+its log read, no test run twice: core 633, llm 490, oracle 875, cli 384, tui 1,026, mcp 102, scan 160, detect 13.
+The three programs were copied to the trial's program folder at 14:46:37 and compared byte for byte with the
+gate's. Before the gate a staged build had read the real zstd run, and `harness state status` was byte for byte
+as before.
+
+**On the zstd trial.** zstd's own two suites were run again with this build (14:46:44 to 14:50:09, the table in
+the entry before). Every line now says "the program as it stands (all 46 pieces in Rust)", and the report holds
+`"pieces": 46` and no `stay_c`. The status after it is byte for byte the one before.
+
+**Known, and not mended.**
+- The cockpit's Speed view heading "As it stands (44 of 45 pieces — 1 left out)" counts the accepted pieces that
+  were measured, not the program's pieces.
+- The count line of `harness state status` names a piece no test program can check, but not one set aside; that
+  one has a line of its own above.
+- A program whose start belongs to no piece can still be called "the Rust program", or "all N pieces", while its
+  start is C: the rule speaks of pieces.
+- The own-tests table of `docs/SCHEMAS.md` lacks one sentence: a report written before `q55b` keeps the old,
+  larger `pieces` for a suite that is not run again.
+- An `inputs-check.json` written before `q55b` has no `stay_c`, and reads as if no piece stayed C until the next
+  `harness inputs check`.
+- Not tested: the counts for a unit whose C other pieces hold.
+- Left on purpose, for they count something else than the status does: the cockpit's start screen ("28 of 30 in
+  Rust", every piece a cell) and its counts of the pieces "that can move" (the short title "name · 2/3 in Rust").
+
+**Revisit when** the cockpit's three ways of counting pieces confuse a person.

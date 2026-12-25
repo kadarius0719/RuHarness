@@ -4,16 +4,17 @@ The honest count, kept current. Every number here comes from the tool's own reco
 from a dated entry in [DECISIONS.md](../DECISIONS.md). Last updated 2026-12-25.
 
 **In one line.** RuHarness has moved three C programs to Rust whole: two small ones (cmark, cJSON)
-and, since the evening of 2026-12-22, a large one (zstd's command-line program, about 45,000
-lines). That one gave the same result as its C in 36 forms of its command, all of them chosen by
-the session that did the work; most of its options were never compared. Most of a fourth is done
-(lz4). No one outside this project has used it yet.
+and, since the evening of 2026-12-22, a large one (zstd's command-line program, about 45,000 lines).
+That one gave the same result as its C in 36 forms of its command, all of them chosen by the session
+that did the work; most of its options were never compared. Since 2026-12-25 zstd's own main test
+script and its command-line tests pass with it too. Most of a fourth is done (lz4). No one outside
+this project has used it yet.
 
 ## Real programs
 
 | Program | Size | How far | What proves it | When |
 |---|---|---|---|---|
-| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides | 2026-12-22, compared more widely from 2026-12-23 to 25 |
+| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25 |
 | **cmark** (Markdown) | 19 C files, about 7,000 lines | All 19 pieces in Rust on a working copy; 18 of 19 on its owner's own project | Builds with cargo alone; same output as the C on 21,606 runs over 831 real files; cmark's own tests pass | December 2026 |
 | **cJSON** (JSON library) | 1 file, 3,206 lines | 2 of 2 pieces | Builds with cargo alone; 107 of 107 of cJSON's own public tests | December 2026 |
 | **lz4** (compression) | 12 files, about 14,000 lines | 8 of 10 pieces | Each piece by its own test program, and the program as it stands on its command-line scenarios | November 2026 |
@@ -26,12 +27,12 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
 **What these numbers do not say.**
 
 - *zstd:* see the section below. In short: most of the program's options were never compared with
-  the C, and the session chose those that were; its own tests and its speed were never run; no
-  test sends it a signal; the Rust holds much `unsafe` outside the pieces' logic, and no person
-  has reviewed it; and four pieces rest, as far as the records tell, on their own test programs
-  alone. An independent critic was asked whether the result is real: it is, and it had been told
-  too strongly in places ([the report](reviews/2026-12-23-critic-is-the-result-real.md)). This
-  page has its numbers.
+  the C, and the session chose those that were; of its own tests two suites were run and the others
+  were not; its speed was never measured; no check of the tool sends it a signal; the Rust holds
+  much `unsafe` outside the pieces' logic, and no person has reviewed it; and four pieces rest, as
+  far as the records tell, on their own test programs alone. An independent critic was asked whether
+  the result is real: it is, and it had been told too strongly in places ([the
+  report](reviews/2026-12-23-critic-is-the-result-real.md)). This page has its numbers.
 - *cmark:* the last piece (the program's start) is moved only on the working copy. A crate that
   other Rust code can use as a library is not made.
 - *cJSON:* the small program around the library takes no input, so its "real inputs" are one run
@@ -41,7 +42,7 @@ public part and 16 of 17 on the held-back part (September 2026). They are exerci
   (the program's start, and one for which no test program could be made).
 - *liblzg, zopfli:* small, and never finished.
 
-## zstd, the first program over a hundred files (2026-12-19 to 2026-12-23)
+## zstd, the first program over a hundred files (2026-12-19 to 2026-12-25)
 
 zstd 1.6.0 (its development branch), downloaded for this run, on one Mac (Apple silicon). Nothing
 was written by hand: every test program and every piece's Rust came from a model (Opus) through
@@ -243,21 +244,35 @@ accepted, first on copies and then on the real run.
   to run 914 functions, about six in ten (771 before the last four scenarios). Of the other 649 no
   record says that a run of the whole program ran them; what the 22,320 other runs ran is not
   known. Watching tells what the C runs, and compares nothing.
+- *zstd's own tests, since 2026-12-25.* The first thing run against this Rust that nobody in this
+  project chose. `harness own-tests` ran two suites, each started as zstd's own `tests/Makefile`
+  starts it, in a fresh copy of the project with no network and no terminal. One is the main test
+  script, `playTests.sh`, in its default form: 55 sections, by their titles from simple tests and
+  threads to a named pipe, dictionaries, round trips, `--list` and the benchmark. The other is the 64
+  command-line tests of `cli-tests/run.py`. Each command ended with 0 with the C and with 0 with the
+  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made twice, by two
+  builds of the tool, with the same outcome; the runs with the Rust took as long as those with the C
+  (about 22 seconds and about one minute). What it counts: the exit code of each test command, on one
+  Mac. The tool does not read what the tests print, and the stand-in shows only that the tests use
+  the program somewhere. The file that says how to run the two suites was written by the session, and
+  no person has reviewed it.
 
 **What it does not prove**
 
-- **No test sends it a signal.** The file handling's test program writes down which signals the
-  code asks for, and the C and the Rust ask for the same. What the finished program does when one
-  arrives was never compared: Ctrl-C in the middle of work, for one.
+- **No check of the tool sends it a signal.** The file handling's test program writes down which
+  signals the code asks for, and the C and the Rust ask for the same. What the finished program does
+  when one arrives was never compared: Ctrl-C in the middle of work, for one.
 - **The program's start is the least checked piece.** It has about 2,800 lines and takes about 68
-  long options and 29 short ones. It has no test program and no planted bugs: only runs of the
-  whole program check it, 7,200 in its last check (200 files, 36 forms), 919 of them ending in the
-  same error. Still never compared with the C: decompressing with a dictionary, `--patch-from` and
-  `--train-cover`; the names `zstdcat` and `unzstd` and a folder (`-r`), which a scenario cannot
-  say today; `--filelist`, `--output-dir-*`, the benchmark (`-b`); `-q` as an option of its own,
-  `-k`, `-M`, `--adapt`, `--rsyncable`, `--single-thread`. `-f` was tried only with `-d -c` on
-  standard input, and output straight into a file only without arguments. The features file holds
-  48 scenarios, the limit: another one needs a place.
+  long options and 29 short ones. It has no test program and no planted bugs: only runs of the whole
+  program check it, 7,200 in its last check (200 files, 36 forms), 919 of them ending in the same
+  error. Still never compared with the C by the tool's own runs: decompressing with a dictionary,
+  `--patch-from` and `--train-cover`; the names `zstdcat` and `unzstd` and a folder (`-r`), which a
+  scenario cannot say today; `--filelist`, `--output-dir-*`, the benchmark (`-b`); `-q` as an option
+  of its own, `-k`, `-M`, `--adapt`, `--rsyncable`, `--single-thread`. `-f` was tried only with
+  `-d -c` on standard input, and output straight into a file only without arguments. The features file
+  holds 48 scenarios, the limit: another one needs a place. zstd's own tests use some of these, by
+  the titles of their sections (recursive mode, output folders, the benchmark); which options they
+  reach was not listed.
 - **Dictionaries were compared narrowly.** One dictionary, of 1,000 bytes, to compress 820 files
   with. Training on one file, zstd's own header, in two of its three ways. One file is not many.
 - **Standard input was given one file at a time.** Each of those runs got the bytes of one file,
@@ -279,31 +294,40 @@ accepted, first on copies and then on the real run.
   gives none to C's three standard streams, and it wrote the lines of one tracing option from
   memory.
 - **Four pieces are reached by no scenario and by none of the 7,200 watched runs,** by the tool's
-  own record: no function in their own files was seen to run. As far as the records tell, only
-  their own test programs checked them. By the scenarios alone the count is seven. The other three
-  are reached by at least one watched run: the Huffman decoder, the choice of where to split a
-  block, and the names of the errors. The hashing piece stands in a header and could not be
-  watched. By our own reading of the C, the four are reached by no run at all. Three of them serve
-  only the benchmark (its two sample makers and its timer loop): it prints timings, so two runs
-  never match, and it cannot be a scenario today. The fourth is part 8 of the main compression
-  file, which compresses data that was already taken apart by someone else's code: the `zstd`
-  program never calls it. Before the last four scenarios the count was nine. Those four reach the
-  five pieces that serve the training of dictionaries (the dictionary reader, its sorter, and the
-  dictionary builder's three files, of one of which the tool could not tell before) and the piece
-  that cuts compressed blocks to a size the user asks for.
+  own record: no function in their own files was seen to run. As far as the records tell, only their
+  own test programs checked them; what zstd's own tests run of them nothing records. By the
+  scenarios alone the count is seven. The other three are reached by at least one watched run: the
+  Huffman decoder, the choice of where to split a block, and the names of the errors. The hashing
+  piece stands in a header and could not be watched. By our own reading of the C, the four are
+  reached by no scenario and no run on real files at all. Three of them serve only the benchmark
+  (its two sample makers and its timer loop): it prints timings, so two runs never match, and it
+  cannot be a scenario today. zstd's own main test script does run the benchmark, 11 times. The
+  fourth is part 8 of the main compression file, which compresses data that was already taken apart
+  by someone else's code: the `zstd` program never calls it. Before the last four scenarios the
+  count was nine. Those four reach the five pieces that serve the training of dictionaries (the
+  dictionary reader, its sorter, and the dictionary builder's three files, of one of which the tool
+  could not tell before) and the piece that cuts compressed blocks to a size the user asks for.
 - **Five more were only touched** (counted by hand at 39 pieces, with the first ten scenarios). Of
   part 9 of the main compression file, the first ten ways reach the few functions that look up a
-  level's settings. Most of the benchmark itself never runs, nor the ready-made decompression
+  level's settings. In them most of the benchmark itself never runs, nor the ready-made decompression
   dictionary (`-d` with `-D`). The long-distance matching has its option (`--long`) among the
   forms since 2026-12-23; by the record made at gate `q51` the watched runs were seen to run 16
   functions in its file (`lib/compress/zstd_ldm.c`) and the 32 scenarios 11 (how many it has was
   not counted). The tracing piece is called and does nothing in this build.
-- **zstd's own tests were never run** against the finished program.
+- **The rest of zstd's own tests was not run:** the large-data tests of the main script (it skips
+  them unless asked), the fuzzers, and the other test programs (`fullbench`, `fuzzer`, `zstreamtest`
+  and more), which test the library; the trial does not move zstd as a library. Nor was `make check`
+  run as a whole. Which of the script's gzip, xz and lz4 tests it skipped, for want of support in
+  this build, was not checked.
 - **A test program that hangs once in very many runs could count as good.** A run that does not end
   is first only noted, because a busy machine does that too. It is held against the test program
   when it happens in two measures in a row.
-- **Speed was never measured,** neither of the finished program nor of what cutting a file costs:
-  calls that stayed inside one file now cross from one part to another.
+- **Speed was never measured by the tool,** neither of the finished program nor of what cutting a file
+  costs: calls that stayed inside one file now cross from one part to another. One thing was seen on
+  2026-12-25. zstd's own short benchmark, which its test script runs, printed the C as faster:
+  compressing by 1.75 to 2.89 times (middle 2.05, 28 results), decompressing by 2.33 to 5.35 times
+  (middle 5.02, 30 results), with the same compressed sizes. Those are very short runs on samples of
+  64 KB, printed by the program under test. Both programs were built optimised.
 - **One machine.** macOS on Apple silicon; nothing here was built on Linux.
 - **The Rust is not the C line for line.** Three large pieces came out at half the C's length
   or less (the C repeats code through macros). What is proven is what the test programs and the
@@ -323,10 +347,11 @@ accepted, first on copies and then on the real run.
 
 **What the README of an exported program can still miss.** The same Rust text, once judged wrong
 under an earlier C or test program and green today, is not told. Nor is Rust that was seen to vary
-by the tool's builds of 2026-12-21 and 22 (the zstd run has no such record). Speed is measured
-with the program's start still in C. Two gaps are closed since 2026-12-24: a damaged file among
-the notes on runs that did not end no longer hides a finding already read, and runs cut off under
-a shorter time limit than today's are told as that and not counted as a difference.
+by the tool's builds of 2026-12-21 and 22 (the zstd run has no such record). Speed is measured with
+the program's start still in C. And it says nothing of a run of the project's own tests: nothing
+reads that report yet. Two gaps are closed since 2026-12-24: a damaged file among the notes on runs
+that did not end no longer hides a finding already read, and runs cut off under a shorter time limit
+than today's are told as that and not counted as a difference.
 
 **When the README names a piece as reached by a watched run.** In one state only: when the report
 of the comparison is of the program as it stands and is the report of those very runs. Once a
@@ -366,6 +391,26 @@ scenario may have 12 arguments, 8 before. Without the key no older features file
 report changed. Still not to be said: a run that uses what an earlier run made, the program under
 another name, a folder.
 
+**A project's own tests, since gate `q55` (2026-12-25).** A person writes their test command in a small
+file, and `harness own-tests run` runs it up to three times: with the program all in C, with a stand-in
+that only fails, and with the program as it stands. It says "passes" only when the command ended with 0
+with the first, ended by itself and not with 0 with the second, and ended with 0 with the third, all in
+one call. Each run is made in a fresh copy of the project and shut in, by a fence that refuses all but
+the acts tests ordinarily need. So some honest tests cannot run there: one that needs a local port,
+memory shared by name, a pretend terminal or the user's name, for example
+([the page](topics/own-tests.md) has the list). It works on macOS only and for a program, not for a
+library. It asks no model and changes no verdict. The older fences, those the judge and the other
+checks run programs in, allow by default and are looser: that is the next work.
+
+**How many pieces, since gate `q55b` (2026-12-25).** The first run of zstd's own tests said "46 of 47
+pieces" where the status said 46 of 46: it counted a unit that is no piece of the program any more, as
+`harness build --to` did too. Now each command that says it gives the status' number, and says "all" or
+"the Rust program" only when no piece of the program stays in C. Before that, `harness inputs check`
+could call a program the Rust program while a piece outside its count, one set aside or one no test
+program can check, was still C. On zstd there is no such piece, so what it said there was true. A
+report of `inputs check` written before this gate reads as if none stayed C, until the check is run
+again.
+
 **What it cost, and what it found wrong with the tool.** On the first day the set-up took three
 readings of the project, two tries at accepting it and eight answers to a question the tool
 should not have asked. By midday the count stood at 10 of 30, and what held it there was the
@@ -404,8 +449,9 @@ in [DECISIONS.md](../DECISIONS.md).
   file, an answer file); the direct connection is written and has never been used.
 - **A library as the finished thing** (a Rust crate with the same C interface, no program around
   it).
-- **A project's own tests as a step** of the journey: twice by hand (cJSON, cmark), never by the
-  tool.
+- **A library's own tests by the tool:** `harness own-tests` needs a program to hand to the tests.
+  cJSON's were run by hand; a program's own tests, by the tool, on zstd only (cmark's by hand).
+- **A project's own tests from the cockpit:** the command line only, so far.
 - **Several pieces at once**: the judge takes one piece at a time.
-- **A signal that really arrives,** in any program: no check ever sends one, so what the Rust
-  does then has never been compared.
+- **A signal that really arrives,** in any program: no check of the tool's ever sends one, so what the
+  Rust does then has never been compared.
