@@ -40,8 +40,8 @@ pub const MAX_FEATURES: usize = 16;
 pub const MAX_SCENARIOS_PER_FEATURE: usize = 8;
 /// Most scenarios in one file.
 pub const MAX_SCENARIOS: usize = 48;
-/// Most arguments of one scenario.
-pub const MAX_ARGS: usize = 8;
+/// Most arguments of one scenario (training on five files takes seven).
+pub const MAX_ARGS: usize = 12;
 /// Longest argument, in bytes.
 pub const MAX_ARG_BYTES: usize = 64;
 /// Longest id (feature or scenario), in bytes: `feature:` + 24 + `/` + 24
@@ -2697,11 +2697,17 @@ args = ["-h"]
             ));
         }
         assert!(refused(&nine).contains("\"gzip\" has 9 scenarios; at most 8"));
-        let args: Vec<String> = (0..9).map(|i| format!("\"-{i}\"")).collect();
-        assert!(
-            refused(&with_scenario(&format!("args = [{}]", args.join(","))))
-                .contains("9 arguments; at most 8")
+        let with_args = |n: usize| {
+            let args: Vec<String> = (0..n).map(|i| format!("\"-{i}\"")).collect();
+            with_scenario(&format!("args = [{}]", args.join(",")))
+        };
+        assert_eq!(
+            p(&with_args(12)).expect("12 accepted").scenarios[2]
+                .args
+                .len(),
+            12
         );
+        assert!(refused(&with_args(13)).contains("13 arguments; at most 12"));
         // 48 scenarios in all are accepted (8 per feature still), 49 not.
         let scenarios = |n: usize| {
             let mut text = String::from("schema_version = 1\n");

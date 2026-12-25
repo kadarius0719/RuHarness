@@ -128,7 +128,7 @@ features.toml, the rules:
   one feature's scenarios.
 - name: the person's words, 1-60 characters, no control characters (about 14 show in full).
 - feature (a scenario's): the id of a [[feature]] in the file.
-- args: 0-8 entries (absent = none), each one of: "{input}", the input's file name, exactly once
+- args: 0-12 entries (absent = none), each one of: "{input}", the input's file name, exactly once
   when input is set without stdin, never otherwise; a flag: ^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$ (-c,
   --i5, --level=3); a word: ^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$ (a sub-command or a value:
   compress, 9, nosuchfile); 1-64 bytes, never containing / or .. — an argument cannot be an

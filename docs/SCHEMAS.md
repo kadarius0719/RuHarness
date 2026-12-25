@@ -3939,7 +3939,7 @@ verdicts, attempt records, `state status`, harness-mcp's reports, the events.
 
 `schema_version = 1`; `[[feature]]` (`id`, `name`) and `[[scenario]]` (`feature`, `id`, `args`,
 `input`, `stdin`, `stdout`, `env`). Ids `^[a-z0-9][a-z0-9-]{0,23}$`; names 1–60 characters, no control characters,
-display-only (never in a check name, verdict, event or prompt); args 0–8, each `{input}`, a flag
+display-only (never in a check name, verdict, event or prompt); args 0–12 (8 before 2026-12-24), each `{input}`, a flag
 `^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$` or a word `^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$`, 1–64
 bytes, never `/` or `..`; input one of `sample:text`, `sample:rand`, `sample:empty` (the
 whole-program samples) — any value starting with `sample:` is a sample or refused — or a file in
