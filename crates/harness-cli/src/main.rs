@@ -586,7 +586,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: InputsCmd,
     },
-    /// Run your project's own tests on the C program and on the Rust program
+    /// Run your project's own tests on the C program and on the program as it stands
     ///
     /// The project's own tests: the command you write in a small file, run
     /// with the program all in C, with a stand-in that only fails and with
