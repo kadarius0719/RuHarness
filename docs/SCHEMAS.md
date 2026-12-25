@@ -6110,8 +6110,9 @@ them. It changes no piece's status and no verdict: its only result is a report.
 - **The ways** (`shapes`, at most 49; 33 before 2026-12-24): the whole-program flags followed by `{input}`, then
   every scenario of the features file with an input (`{input}` in its `args`, or a `stdin`), with
   its own `args`, `stdin`, `files`, `stdout` and `env`, in file order; those alike in all five are one way
-  (each scenario named in its `from`; files are alike by their names in the folder and their
-  bytes, wherever they lie in the project). A way with `stdin` gives each input on the program's
+  (each scenario named in its `from`; files are alike when they are written alike and hold the
+  same bytes: two of one name and the same bytes in different folders make two ways, so that the
+  report names both and a change of either is seen). A way with `stdin` gives each input on the program's
   standard input as a scenario does, and is shown with it: `-c (standard input from a pipe)`. One
   with `files` puts the same files beside every input: `-c (with a/x.dict in its folder)`,
   `-c (standard input from a pipe; with a/x.dict and the sample sample_rand.bin in its folder)`. An absent or unusable features file gives none
@@ -6258,8 +6259,8 @@ report. It gates nothing; the export's README and the check's last lines read it
 
 **It holds** while what it was made from is as it is today (`MadeFrom::changed` names what is
 not: the program's C, or how it is built, the scan, the program's name, the kind of computer, the way
-the tool notes what runs, the forms of the command, a file beside the input in one of them
-(`a file that stands beside the input changed`, when nothing else of the forms did), the files; a scenario renamed, or put in another place, changes nothing), **and
+the tool notes what runs, the forms of the command, a file beside the input in one of them, its bytes
+or where it lies (`a file that stands beside the input changed`, when nothing else of the forms did), the files; a scenario renamed, or put in another place, changes nothing), **and
 only beside the report it was made with**: `inputs-check.json` is there, can be read, is not out of
 date (above), holds runs, and has the three of `of` as its `ran_at` and its counts of runs and of
 files run. So a piece is told as reached by a

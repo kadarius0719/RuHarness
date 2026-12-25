@@ -354,10 +354,12 @@ impl Shape {
     }
 
     /// Whether both are the same way of running the program: all that a run
-    /// is given but its input, the bytes of the files beside it included.
-    /// Where they come from and what their runs came to is no part of it.
+    /// is given but its input. Where they come from and what their runs came
+    /// to is no part of it. The files beside the input are the same only when
+    /// they are written alike and hold the same bytes: a report names each
+    /// file its runs were given, so that a change of any is seen ([`state`]).
     pub fn same_way(&self, other: &Shape) -> bool {
-        self.same_but_files(other) && beside::same_files(&self.files, &other.files)
+        self.same_but_files(other) && self.files == other.files
     }
 
     /// [`Shape::same_way`], whatever the files beside the input.
@@ -368,8 +370,8 @@ impl Shape {
             && self.env == other.env
     }
 
-    /// Whether both are one way but for the bytes of the files beside the
-    /// input: the files have the same names.
+    /// Whether both are one way but for what the files beside the input hold
+    /// and where they lie: the files have the same names.
     pub fn same_but_bytes(&self, other: &Shape) -> bool {
         let names =
             |s: &Shape| -> Vec<String> { s.files.iter().map(|f| f.name().to_string()).collect() };
@@ -2077,6 +2079,39 @@ mod tests {
         assert_eq!(is(&r), State::Fresh);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(is(&r), State::OtherFiles);
+    }
+
+    /// Two files of one name and the same bytes in different folders make two
+    /// ways: the report holds both, so that a change of either is seen.
+    #[test]
+    fn a_file_that_lies_elsewhere_makes_another_way() {
+        let root = Tmp::new("beside-two-folders");
+        for folder in ["a", "b"] {
+            std::fs::create_dir(root.0.join(folder)).unwrap();
+            std::fs::write(root.0.join(folder).join("x.dict"), "one").unwrap();
+        }
+        let with = |id: &str, file: &str| Scenario {
+            files: vec![beside(&[file])[0].now(&root.0)],
+            ..scenario("zip", id, &["-c", INPUT_ARG], Stdout::Pipe)
+        };
+        let (one, two) = (with("one", "a/x.dict"), with("two", "b/x.dict"));
+        assert_eq!(one.files[0].hash, two.files[0].hash);
+        let (ways, _) = shapes(&["-c".to_string()], &[one, two]);
+        assert_eq!(
+            ways.iter().map(Shape::words).collect::<Vec<_>>(),
+            [
+                "-c",
+                "-c (with a/x.dict in its folder)",
+                "-c (with b/x.dict in its folder)",
+            ]
+        );
+        let mut r = report(&[]);
+        r.shapes = ways;
+        let r: Report = serde_json::from_slice(&r.to_bytes().unwrap()).unwrap();
+        let is = || state(&root.0, Some(&r), &[]);
+        assert_eq!(is(), State::Fresh);
+        std::fs::write(root.0.join("b/x.dict"), "two").unwrap();
+        assert_eq!(is(), State::OtherFiles);
     }
 
     /// Forms that differ only in how the input is given are forms of their

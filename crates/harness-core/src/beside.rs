@@ -40,7 +40,10 @@ fn not_read() -> Result<Arc<[u8]>, InputUnusable> {
     Err(InputUnusable::Missing)
 }
 
-/// The bytes follow from the digest.
+/// Whether both are written alike and hold the same bytes, which follow from
+/// the digest. A run is given the same by two files of one name and the same
+/// bytes that lie in different folders of the project; they are two all the
+/// same, for each may change without the other.
 impl PartialEq for Beside {
     fn eq(&self, other: &Beside) -> bool {
         self.file == other.file && self.hash == other.hash
@@ -101,19 +104,6 @@ impl Beside {
             why,
         })
     }
-
-    /// Whether both give a run the same: the name in its folder, and the
-    /// bytes. Where the file lies in the project is no part of it, as it is
-    /// none of an input's.
-    pub fn same(&self, other: &Beside) -> bool {
-        self.name() == other.name() && self.hash == other.hash
-    }
-}
-
-/// Whether two lists give a run the same files. Both are in the order of the
-/// names ([`crate::features::parse`]).
-pub fn same_files(a: &[Beside], b: &[Beside]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same(b))
 }
 
 /// Whether a folder may hold only one file of the two names: a Mac's file

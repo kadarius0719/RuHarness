@@ -719,11 +719,13 @@ mod tests {
         };
         let then = with("a/x.dict", "one");
         assert_eq!(then.changed(&with("a/x.dict", "one"), true), [""; 0]);
-        assert_eq!(then.changed(&with("b/x.dict", "one"), true), [""; 0]);
-        assert_eq!(
-            then.changed(&with("a/x.dict", "two"), true),
-            ["a file that stands beside the input changed"]
-        );
+        // One that lies elsewhere is another, whatever it holds.
+        for now in [with("a/x.dict", "two"), with("b/x.dict", "one")] {
+            assert_eq!(
+                then.changed(&now, true),
+                ["a file that stands beside the input changed"]
+            );
+        }
         for other in [with("a/y.dict", "one"), made_from()] {
             assert_eq!(
                 then.changed(&other, true),
