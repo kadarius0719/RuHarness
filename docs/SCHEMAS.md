@@ -6678,13 +6678,15 @@ test program. When some of those left out are still pieces of the program they a
 `(28 of 30 pieces in Rust; 2 more stay C)`, `(30 of 30 pieces in Rust; 1 more stays C)`; only when
 there are none does the line of a program with every piece in Rust read `(all M pieces in Rust)`. A
 unit that is no piece of the program any more (its file left the program, or other pieces hold its
-C) is in neither number. (Until 2026-12-25 M was every unit of the plan.) The two re-check lines
-appear only when their count is not zero, counting only pieces in Rust in this build, picked as
-`verify --made-elsewhere` and `verify --behind` pick them. A piece in Rust whose test program's own
-check does not count adds `build: <unit>: its test program is out of date: <why>; <what to do>`, and
-is in the event's `attention`; it stops nothing. Progress lines before them are `inputs check`'s
-(`build: building the C program…`, …). With `--json` every line is a `message` event and one `build`
-event comes before the last line (the events table).
+C) is in neither number. One case differs until the plan is made again: once the C of a piece with
+no test program changes, `state status` counts that piece at once, and this command still leaves it
+out and names it. (Until 2026-12-25 M was every unit of the plan.) The two re-check lines appear
+only when their count is not zero, counting only pieces in Rust in this build, picked as `verify
+--made-elsewhere` and `verify --behind` pick them. A piece in Rust whose test program's own check
+does not count adds `build: <unit>: its test program is out of date: <why>; <what to do>`, and is in
+the event's `attention`; it stops nothing. Progress lines before them are `inputs check`'s (`build:
+building the C program…`, …). With `--json` every line is a `message` event and one `build` event
+comes before the last line (the events table).
 
 ### `<dir>/.ruharness-build` (`ruharness-build` v1, written by `build --to`)
 
