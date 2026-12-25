@@ -2334,7 +2334,7 @@ fn verify_after(
     if let Some(none) = harness_core::did_not_end::no_verdict(ctx.tool.as_deref(), &verdict) {
         return Err(cut_off(&ctx, &ledger, &facts, unit, &verdict, none)?.into());
     }
-    announce_skips(&verdict);
+    announce_skips(&verdict, &features);
     // Where the check's time went: beside the verdict, never in it, and
     // said last, after the lines a verify has always printed (at a terminal
     // only: the JSON a program reads is unchanged).
@@ -2628,16 +2628,37 @@ pub(crate) fn announce_features(features: &harness_core::features::FeatureSnapsh
 
 /// Say which feature scenarios a verdict could not run, and why, in words
 /// (docs/FEATURES-DESIGN.md §6.1).
-pub(crate) fn announce_skips(verdict: &harness_core::Verdict) {
-    for entry in &verdict.inputs.features_skipped {
-        if let Some((feature, scenario, reason)) = harness_core::features::parse_skip(entry) {
-            out(format!(
-                "verify: skipped {feature}/{scenario}: {} — {}",
-                reason.words(),
-                reason.what_to_do()
-            ));
-        }
+fn announce_skips(verdict: &harness_core::Verdict, ran: &harness_core::features::FeatureSnapshot) {
+    for line in skip_lines(verdict, ran) {
+        out(line);
     }
+}
+
+/// The lines of [`announce_skips`]. `ran` are the features the verdict was
+/// judged with: they know which file it was that could not be used.
+fn skip_lines(
+    verdict: &harness_core::Verdict,
+    ran: &harness_core::features::FeatureSnapshot,
+) -> Vec<String> {
+    use harness_core::features::{parse_skip, FeatureSnapshot, SkipReason};
+    let which = |feature: &str, scenario: &str| match ran {
+        FeatureSnapshot::Valid { features, .. } => features
+            .scenarios
+            .iter()
+            .find(|s| s.feature == feature && s.id == scenario)
+            .and_then(|s| features.unusable(s)),
+        _ => None,
+    };
+    let line = |(feature, scenario, reason): (String, String, SkipReason)| {
+        let file = which(&feature, &scenario).filter(|_| reason == SkipReason::FileUnusable);
+        let why = match file {
+            Some(unusable) => unusable.words(),
+            None => format!("{} — {}", reason.words(), reason.what_to_do()),
+        };
+        format!("verify: skipped {feature}/{scenario}: {why}")
+    };
+    let skipped = verdict.inputs.features_skipped.iter();
+    skipped.filter_map(|e| parse_skip(e)).map(line).collect()
 }
 
 fn cmd_status(target: TargetArg) -> Result<u8> {
@@ -4354,6 +4375,45 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scenario that was not run says why, and which file it was when that
+    /// was one of those beside its input.
+    #[test]
+    fn a_scenario_not_run_names_the_file_beside_its_input() {
+        use harness_core::features::{parse, FeatureSnapshot};
+        let features = parse(
+            "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"a\"\nfiles = [\"d/x\"]\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"b\"\nargs = [\"{input}\"]\ninput = \"d/y\"\n",
+            std::path::Path::new("features.toml"),
+            "migration",
+        );
+        let ran = FeatureSnapshot::Valid {
+            features: features.expect("valid"),
+            digest: "blake3:d".into(),
+        };
+        let inputs = harness_core::verdict::VerdictInputs {
+            features_skipped: ["f/a: file-unusable", "f/b: input-unusable"]
+                .map(String::from)
+                .into(),
+            ..Default::default()
+        };
+        let verdict = harness_core::Verdict::new("u", inputs, Vec::new());
+        assert_eq!(
+            skip_lines(&verdict, &ran),
+            [
+                "verify: skipped f/a: its file d/x is not here — put the file back or change the \
+                 scenario",
+                "verify: skipped f/b: its input file cannot be used — put the file back or change \
+                 the scenario",
+            ]
+        );
+        assert_eq!(
+            skip_lines(&verdict, &FeatureSnapshot::None)[0],
+            "verify: skipped f/a: a file it puts in the program's folder cannot be used — put the \
+             file back or change the scenario"
+        );
+    }
 
     /// The words `sh` makes of `line` (quote removal included).
     fn sh_words(line: &str) -> Vec<String> {

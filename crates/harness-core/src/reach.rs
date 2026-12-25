@@ -10,6 +10,7 @@
 //! [`Reach`].
 
 use crate::attempts::Asked;
+use crate::beside::{self, Beside};
 use crate::features::{typed, Sample, Scenario, Stdout, INPUT_ARG};
 use crate::inputs_check::{files_words, skipped_words, thousands, Counts, Report, Shape};
 use crate::perf::results::{FailedRun, Row};
@@ -74,7 +75,8 @@ pub enum RealInputs {
     /// There is one, and this file of the project's, which holds it, cannot
     /// be read.
     Unreadable(String),
-    /// The pieces in Rust, or their Rust, changed since the report.
+    /// The pieces in Rust, or their Rust, changed since the report, or a file
+    /// that stood beside its inputs.
     OutOfDate(Box<OldReport>),
     /// The report is of the program as it stands.
     Current(Box<Report>),
@@ -89,6 +91,9 @@ pub struct OldReport {
     pub counts: Counts,
     /// The program did not link then, and nothing was run.
     pub did_not_link: bool,
+    /// The pieces in Rust are the report's, and what changed since is a file
+    /// that stood beside the inputs ([`crate::inputs_check::State::OtherFiles`]).
+    pub other_files: bool,
 }
 
 /// How the program's start was checked.
@@ -188,6 +193,8 @@ pub enum NoLonger {
     NoReport,
     /// [`RealInputs::OutOfDate`].
     ReportOutOfDate,
+    /// That, for a file that stood beside the inputs alone.
+    ReportOfOtherFiles,
     /// [`RealInputs::Unreadable`].
     ReportUnreadable,
     /// The report is of another run of the check, or that one ran nothing.
@@ -202,6 +209,11 @@ impl NoLonger {
             NoLonger::NoReport => "no report of the check on many real inputs is here".into(),
             NoLonger::ReportOutOfDate => {
                 "the report of the check on many real inputs is older than the program".into()
+            }
+            NoLonger::ReportOfOtherFiles => {
+                "a file that stood beside the inputs of the check on many real inputs changed \
+                 since its report"
+                    .into()
             }
             NoLonger::ReportUnreadable => {
                 "the report of the check on many real inputs could not be read".into()
@@ -567,16 +579,20 @@ fn folders<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
     names.join(", ")
 }
 
-/// Said beside a run whose output goes to a file.
-const TO_A_FILE: &str = " (output to a file)";
+/// What the typed line of a run does not hold, said beside it in brackets:
+/// that its output goes to a file, and the files that must stand in the folder
+/// it is typed in.
+fn aside(stdout: Stdout, files: &[Beside]) -> String {
+    let to = match stdout {
+        Stdout::File => "output to a file".to_string(),
+        Stdout::Pipe => String::new(),
+    };
+    beside::aside([to, beside::words(files, code)])
+}
 
 /// A scenario's line.
 fn scenario_line(name: &str, s: &Scenario) -> String {
-    let to = match s.stdout {
-        Stdout::File => TO_A_FILE,
-        Stdout::Pipe => "",
-    };
-    format!("{}{to}", code(&s.command(name)))
+    format!("{}{}", code(&s.command(name)), aside(s.stdout, &s.files))
 }
 
 /// A form of the command, [`FILE`] where the input's name goes.
@@ -585,16 +601,12 @@ fn form_line(name: &str, shape: &Shape) -> String {
         INPUT_ARG => FILE.to_string(),
         _ => a.clone(),
     });
-    let to = match shape.stdout() {
-        Stdout::File => TO_A_FILE,
-        Stdout::Pipe => "",
-    };
     let command = typed(name, &shape.env, args);
     let run = match shape.stdin {
         Some(stdin) => stdin.command(&command, FILE),
         None => command,
     };
-    format!("{}{to}", code(&run))
+    format!("{}{}", code(&run), aside(shape.stdout(), &shape.files))
 }
 
 /// The forms of the command that the check on many real inputs ran, when the
@@ -760,6 +772,14 @@ fn older_real_inputs(old: &OldReport) -> String {
         }
         held
     };
+    if old.other_files {
+        return format!(
+            "The check of the whole program on many real inputs is older than a file it put beside \
+             the inputs: it was made on {}, and such a file changed since or can no longer be \
+             read, so it does not count for the program as it stands. {held}.",
+            crate::text::safe_line(&old.when)
+        );
+    }
     format!(
         "The check of the whole program on many real inputs is older than the program: it was made \
          on {}, and the pieces or their Rust changed since, so it does not count for the program \
@@ -843,11 +863,18 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
             )
         ));
     }
-    // What makes the report current is the Rust alone.
-    text.push_str(
-        " The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
-         changed since.",
-    );
+    // What makes the report current is the Rust, and the files its runs put
+    // beside the inputs, had it any.
+    text.push_str(match report.shapes.iter().all(|s| s.files.is_empty()) {
+        true => {
+            " The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
+             changed since."
+        }
+        false => {
+            " The pieces' Rust and the files put beside the inputs are the same as when this check \
+             ran; the C or the scenarios may have changed since."
+        }
+    });
     match by_form(name, report) {
         Some(table) => text.push_str(&format!("\n\n{table}")),
         None => {
@@ -2265,6 +2292,10 @@ pub fn one_line(reach: &Reach) -> String {
         RealInputs::Unreadable(_) => {
             "the record of the check on many real inputs could not be read".to_string()
         }
+        RealInputs::OutOfDate(old) if old.other_files => {
+            "a file that the check on many real inputs put beside the inputs changed since"
+                .to_string()
+        }
         RealInputs::OutOfDate(_) => {
             "the check on many real inputs is older than the program".to_string()
         }
@@ -2317,6 +2348,7 @@ pub(crate) mod fixture {
             id: id.into(),
             args: args.iter().map(|a| (*a).to_string()).collect(),
             input: sample.map(Input::Sample),
+            files: Vec::new(),
             stdin: None,
             stdout: Stdout::Pipe,
             env: Default::default(),
@@ -2626,6 +2658,71 @@ mod tests {
         );
     }
 
+    /// The files beside an input stand after the typed line, never in it: it
+    /// is typed in a folder that holds them. Two runs that differ only in them
+    /// are told apart.
+    #[test]
+    fn the_files_beside_an_input_are_told_with_the_run() {
+        let file = |f: &str| Beside::new(crate::features::Input::from(f.to_string()));
+        let with = |files: &[&str]| Scenario {
+            files: files.iter().map(|f| file(f)).collect(),
+            ..to_a_file()
+        };
+        let (one, two) = (with(&["d/x.dict"]), with(&["d/x.dict", "sample:text"]));
+        let bare = Scenario {
+            stdout: Stdout::Pipe,
+            ..one.clone()
+        };
+        let mut r = reach();
+        r.scenarios.compared = vec![one.clone(), bare];
+        r.scenarios.not_compared = vec![(two, "its file d/x.dict is not here".into())];
+        says(
+            &r,
+            "- `LEVEL=9 two --best sample_rand.bin` (output to a file; with `d/x.dict` in its \
+             folder)\n\
+             - `LEVEL=9 two --best sample_rand.bin` (with `d/x.dict` in its folder)\n\n\
+             Described, and not compared with the C:\n\n\
+             - `LEVEL=9 two --best sample_rand.bin` (output to a file; with `d/x.dict` and the \
+             sample `sample_text.txt` in its folder): its file d/x.dict is not here\n",
+        );
+        let mut counted = report();
+        counted.shapes[1].files = one.files.clone();
+        r.real_inputs = RealInputs::Current(Box::new(counted));
+        says(
+            &r,
+            "\n| `LEVEL=9 two --best FILE` (output to a file; with `d/x.dict` in its folder) | 6 \
+             | 6 | 4 |",
+        );
+        says(
+            &r,
+            " The pieces' Rust and the files put beside the inputs are the same as when this \
+             check ran; the C or the scenarios may have changed since.",
+        );
+        // Such a file changed: the report is no longer of the program, and
+        // the Rust did not change.
+        r.real_inputs = RealInputs::OutOfDate(Box::new(OldReport {
+            other_files: true,
+            ..older(9, 0, 0)
+        }));
+        says(
+            &r,
+            "**The real inputs.** The check of the whole program on many real inputs is older \
+             than a file it put beside the inputs: it was made on 2026-12-12, and such a file \
+             changed since or can no longer be read, so it does not count for the program as it \
+             stands. It held 9 runs; in the 9 that could be compared the two programs gave the \
+             same result.\n\n",
+        );
+        assert!(one_line(&r).contains(
+            "; a file that the check on many real inputs put beside the inputs changed since. The \
+             README says the rest"
+        ));
+        assert_eq!(
+            NoLonger::ReportOfOtherFiles.words(|_| String::new()),
+            "a file that stood beside the inputs of the check on many real inputs changed since \
+             its report"
+        );
+    }
+
     /// The ways the program was called are the scenarios' and the forms run on
     /// real inputs, whatever became of the scenario a form came from.
     #[test]
@@ -2694,6 +2791,7 @@ mod tests {
             when: "2026-12-12".into(),
             counts,
             did_not_link: false,
+            other_files: false,
         }
     }
 

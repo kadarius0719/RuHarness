@@ -714,7 +714,7 @@ fn finish(
     use harness_core::inputs_check as ic;
     let report = ic::load(ledger);
     let agrees_now = report.as_ref().is_some_and(|r| r.agrees())
-        && ic::state(report.as_ref(), &ic::pieces_now(ctx)) == ic::State::Fresh;
+        && ic::state(&ctx.root, report.as_ref(), &ic::pieces_now(ctx)) == ic::State::Fresh;
     if agrees_now {
         out("run: every piece is in Rust, and the check on many real inputs agrees already".into());
     } else {

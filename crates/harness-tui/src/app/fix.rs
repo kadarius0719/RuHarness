@@ -33,14 +33,16 @@ pub const READ_THE_FIX: &str = "Read the chat's fix, then Edit from the chat's p
 /// never in them: the question reaches a model, and the chat reads the
 /// file itself.
 fn scenario_reason(s: &ScenarioView, map_current: bool) -> Option<&'static str> {
-    if s.unusable.is_some() {
-        return Some(SkipReason::InputUnusable.words());
+    if let Some(unusable) = &s.unusable {
+        return Some(unusable.skip().words());
     }
     if let Some(reason) = s.skipped.filter(|r| r.is_c_side()) {
         return Some(reason.words());
     }
     let r = s.record.as_ref().filter(|_| map_current)?;
-    let reason = if r.unusable().is_some() {
+    let reason = if r.unusable_file().is_some() {
+        SkipReason::FileUnusable
+    } else if r.unusable().is_some() {
         SkipReason::InputUnusable
     } else if !r.stable {
         SkipReason::CSideUnstable
@@ -304,7 +306,11 @@ used. Change or remove it, and propose the corrected features file";
         assert_eq!(f.state, FeatureState::ScenarioCannotRun);
         assert_eq!(f.cannot_run, 1);
         assert_eq!(
-            f.scenarios[0].unusable.as_deref(),
+            f.scenarios[0]
+                .unusable
+                .as_ref()
+                .map(|u| u.words())
+                .as_deref(),
             Some(
                 "its input tests/small.lzg is not here — put the file back or change the \
                  scenario"
@@ -472,7 +478,11 @@ used. Change or remove it, and propose the corrected features file";
         assert!(!app.features.map.current());
         let f = app.features.feature("decode").unwrap();
         assert_eq!(
-            f.scenarios[0].unusable.as_deref(),
+            f.scenarios[0]
+                .unusable
+                .as_ref()
+                .map(|u| u.words())
+                .as_deref(),
             Some(
                 "its input tests/small.lzg is not here — put the file back or change the \
                  scenario"
@@ -508,6 +518,27 @@ used. Change or remove it, and propose the corrected features file";
         assert_eq!(
             app.advice(&Selection::Speed).unwrap().action,
             Some(Action::FixFile { workloads: true })
+        );
+    }
+
+    /// A file beside the input that is not there: the question to the model
+    /// says which kind of file, and never its path.
+    #[test]
+    fn a_missing_file_beside_an_input_is_asked_about_without_its_path() {
+        let (dir, _) = target("beside");
+        let text = FEATURES.replace(
+            "input = \"tests/small.lzg\"",
+            "input = \"sample:text\"\nfiles = [\"tests/gone.dict\"]",
+        );
+        std::fs::write(dir.0.join("migration/features/features.toml"), text).unwrap();
+        let app = app_of_path(&dir.0);
+        let sel = Selection::Feature("decode".into());
+        assert_eq!(
+            app.fix_question(&sel).as_deref(),
+            Some(
+                "Scenario decode/small cannot be a check: a file it puts in the program's folder \
+                 cannot be used. Change or remove it, and propose the corrected features file"
+            )
         );
     }
 }

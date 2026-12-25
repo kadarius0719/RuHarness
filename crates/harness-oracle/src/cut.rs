@@ -30,11 +30,11 @@
 //! the file stays as it was, the plan says why, and the next plan tries
 //! again.
 
-use crate::confine::{Confinement, RunInput, ScenarioEnd, ScenarioRun, Stdin};
+use crate::confine::{Confinement, Given, ScenarioEnd, ScenarioRun};
 use crate::exec::{ChildEnd, Runner};
 use crate::features::{c_side_problem, place, scenario_check};
 use crate::file_names::FileNames;
-use crate::inputs_check::{ended_as, fresh_dir_for, run_until, Outcome, Runs};
+use crate::inputs_check::{can_run, ended_as, fresh_dir_for, run_until, Outcome, Runs};
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::{objsyms, path_str, Base, CcInvocation, FileArgs, InputsProgress};
 use harness_core::config::TargetContext;
@@ -556,6 +556,13 @@ fn checked_words(checked: &Checked) -> String {
             checked.scenarios_unreadable,
             "scenario whose input file cannot be read",
             "scenarios whose input files cannot be read",
+        ));
+    }
+    if checked.scenarios_without_a_file > 0 {
+        left.push(some(
+            checked.scenarios_without_a_file,
+            "scenario with a file beside its input that cannot be read",
+            "scenarios with a file beside their input that cannot be read",
         ));
     }
     if checked.inputs_unreadable > 0 {
@@ -1317,21 +1324,23 @@ impl Work<'_> {
             }
             let argv = scenario.argv();
             let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-            let bytes = match features.and_then(|f| f.input_bytes(scenario)) {
-                None => None,
-                Some(Ok(bytes)) => Some(bytes),
-                Some(Err(_)) => {
-                    checked.scenarios_unreadable += 1;
+            let bytes = match features.map_or(Ok(None), |f| f.for_a_run(scenario)) {
+                Ok(bytes) => bytes,
+                Err(unusable) => {
+                    match unusable.beside {
+                        true => checked.scenarios_without_a_file += 1,
+                        false => checked.scenarios_unreadable += 1,
+                    }
                     continue;
                 }
             };
-            let input = RunInput::of(scenario, bytes.as_deref());
+            let given = Given::of(scenario, bytes.as_deref());
             let run = |bin: &Path| {
                 place(bin, &run_path)?;
                 confined.run_scenario(
                     &run_path,
                     &args,
-                    input,
+                    given,
                     None,
                     scenario.stdout,
                     &scenario.variables(),
@@ -1374,7 +1383,9 @@ impl Work<'_> {
             ..confined
         };
         let gathered = ic::gather(root, &bench.base.ledger, ic::MAX_INPUTS);
-        let (shapes, ways_left) = ic::shapes(&bench.wp_args, scenarios);
+        let (mut shapes, ways_left) = ic::shapes(&bench.wp_args, scenarios);
+        // The scenario of such a way is told of above.
+        shapes.retain(can_run);
         let stop_at = until(INPUT_RUNS_SECS);
         for inputs in gathered.inputs.chunks(INPUTS_AT_ONCE) {
             if Instant::now() >= stop_at {
@@ -1416,7 +1427,7 @@ impl Work<'_> {
                 },
             )?;
             if let Some(d) = different {
-                let on = on_file(&d, shapes.get(d.shape).and_then(|s| s.stdin));
+                let on = on_file(&d, shapes.get(d.shape));
                 if ended_as(&d, &ScenarioEnd::TimedOut) {
                     return Ok(Err(not_finished(&on)));
                 }
@@ -1535,21 +1546,18 @@ impl InputsProgress for Quiet {
     fn runs(&mut self, _: u64, _: u64) {}
 }
 
-/// The run that differed, by its file and arguments, and by `stdin` where the
-/// file was the program's standard input and so none of them.
-fn on_file(d: &ic::Difference, stdin: Option<Stdin>) -> String {
-    let mut run = d.args.join(" ");
-    if let Some(stdin) = stdin {
-        if !run.is_empty() {
-            run.push_str(", ");
-        }
-        run.push_str(stdin.words());
+/// The run that differed, by its file and arguments, and by what of its form
+/// `way` they do not hold: that the file was the program's standard input, and
+/// the files that stood beside it.
+fn on_file(d: &ic::Difference, way: Option<&ic::Shape>) -> String {
+    use harness_core::text::safe_line;
+    let mut run = vec![safe_line(&d.args.join(" "))];
+    if let Some(way) = way {
+        run.extend(way.stdin.map(|stdin| stdin.words().to_string()));
+        run.push(harness_core::beside::words(&way.files, safe_line));
     }
-    format!(
-        "on {} ({})",
-        harness_core::text::safe_line(&d.input),
-        harness_core::text::safe_line(&run)
-    )
+    run.retain(|part| !part.is_empty());
+    format!("on {} ({})", safe_line(&d.input), run.join(", "))
 }
 
 /// The program built from the parts did not finish a run the original did:
@@ -1841,6 +1849,8 @@ fn without_column(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harness_core::beside::Beside;
+    use harness_core::features::{Input, Stdin};
 
     /// What was left out of the check is said beside what was run, each for
     /// its own reason.
@@ -1913,6 +1923,7 @@ mod tests {
             collected: None,
             before: crate::left::Left::Entries(Default::default()),
             after: crate::left::Left::Entries(Default::default()),
+            beside: Vec::new(),
         };
         let on = "in the scenario a/b";
         let late = differs(on, &ended(ScenarioEnd::TimedOut), "");
@@ -1948,16 +1959,31 @@ mod tests {
             input: "test/a.txt".into(),
             parts: Vec::new(),
         };
+        let given = |stdin, files: &[&str]| ic::Shape {
+            stdin,
+            files: (files.iter())
+                .map(|f| Beside::new(Input::File(f.to_string())))
+                .collect(),
+            ..ic::shapes(&[], &[]).0[0].clone()
+        };
         assert_eq!(on_file(&d, None), "on test/a.txt (-c {input})");
+        assert_eq!(
+            on_file(&d, Some(&given(None, &["test/a.dict"]))),
+            "on test/a.txt (-c {input}, with test/a.dict in its folder)"
+        );
         d.args.pop();
         assert_eq!(
-            on_file(&d, Some(Stdin::Pipe)),
+            on_file(&d, Some(&given(Some(Stdin::Pipe), &[]))),
             "on test/a.txt (-c, standard input from a pipe)"
         );
         d.args.pop();
         assert_eq!(
-            on_file(&d, Some(Stdin::File)),
+            on_file(&d, Some(&given(Some(Stdin::File), &[]))),
             "on test/a.txt (standard input from a file)"
+        );
+        assert_eq!(
+            on_file(&d, Some(&given(Some(Stdin::File), &["a.dict", "b.dict"]))),
+            "on test/a.txt (standard input from a file, with a.dict and b.dict in its folder)"
         );
     }
 }

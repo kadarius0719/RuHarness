@@ -151,7 +151,7 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) ->
     let (in_rust, state) = match &report {
         Some(r) => {
             let now = ic::pieces_now(ctx);
-            (now.len(), ic::state(Some(r), &now))
+            (now.len(), ic::state(&ctx.root, Some(r), &now))
         }
         None => (count_in_rust(ledger), State::None),
     };
@@ -341,8 +341,16 @@ impl InputsRead {
             Row::NoneCompared => "no run could be compared".into(),
             Row::Differ => self.fresh().map(differ_words).unwrap_or_default(),
             Row::NoLink => "the program with your Rust pieces does not link".into(),
-            Row::RunAgain => "a piece's Rust changed since the last check".into(),
+            Row::RunAgain => format!("{} changed since the last check", self.what_changed()),
             Row::MoreWays => self.more_ways_words().unwrap_or_default(),
+        }
+    }
+
+    /// What makes a report that is there one to make again.
+    fn what_changed(&self) -> &'static str {
+        match self.state {
+            State::OtherFiles => "a file put beside the inputs",
+            _ => "a piece's Rust",
         }
     }
 
@@ -542,7 +550,8 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 }
                 out.push(line(
                     format!(
-                        "A piece's Rust changed since the last check ({}), which said: {}.",
+                        "{} changed since the last check ({}), which said: {}.",
+                        capitalised(read.what_changed()),
                         cx.when,
                         summary(&r).trim_end_matches('.')
                     ),

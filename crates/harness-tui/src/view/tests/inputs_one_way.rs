@@ -56,6 +56,7 @@ fn two_ways(tag: &str) -> App {
             args: vec!["--zlib".into(), "-c".into(), "{input}".into()],
             stdout: "pipe".into(),
             stdin: None,
+            files: Vec::new(),
             from: vec!["compress/zlib".into()],
             env: Default::default(),
             one_result: None,
@@ -489,4 +490,52 @@ fn a_way_on_standard_input_is_a_way_of_its_own() {
     let app = state(&app, &["pipe"]);
     assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::MoreWays);
     assert_eq!(app.snapshot.inputs.more_ways, Some(2));
+}
+
+/// A way with a file beside the input is one of its own, too. Once that file
+/// holds something else the check is to be run again, and the words say what
+/// changed: no piece's Rust did.
+#[test]
+fn a_file_beside_the_inputs_makes_a_way_and_makes_it_old() {
+    let base = app_of("targets/zopfli", "inputs-files");
+    let root = base.config.target.clone();
+    let ledger = harness_core::ledger::Ledger::new(&root);
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let dict = root.join("tests/small.dict");
+    std::fs::write(&dict, "one").unwrap();
+    let text = "schema_version = 1\n[[feature]]\nid = \"gzip\"\nname = \"Compress to gzip\"\n\
+                [[scenario]]\nfeature = \"gzip\"\nid = \"dict\"\nargs = [\"-c\", \"{input}\"]\n\
+                input = \"sample:text\"\n";
+    let state = |files: &str| {
+        let path = harness_core::features::features_path(&ledger);
+        std::fs::write(path, format!("{text}{files}")).unwrap();
+        crate::app::tests::app_of_path(&root)
+    };
+    let with = "files = [\"tests/small.dict\"]\n";
+    // Checked without: the features then describe a way more.
+    let app = with_report(&state(""), |_| {});
+    assert_eq!(app.snapshot.inputs.more_ways, None);
+    let app = state(with);
+    assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::MoreWays);
+    // Checked with it.
+    let mut app = with_report(&app, |_| {});
+    assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::Agree);
+    let words = joined(&view_lines(&view_at_80(&mut app)));
+    assert!(
+        words.contains("Ways it was run: -c -c (with tests/small.dict in its folder)"),
+        "{words}"
+    );
+    std::fs::write(&dict, "two").unwrap();
+    let mut app = state(with);
+    assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::RunAgain);
+    assert_eq!(
+        app.snapshot.inputs.state_words(),
+        "a file put beside the inputs changed since the last check"
+    );
+    let words = joined(&view_lines(&view_at_80(&mut app)));
+    assert!(
+        words.contains("A file put beside the inputs changed since the last check ("),
+        "{words}"
+    );
+    assert!(!words.contains("Rust changed"), "{words}");
 }

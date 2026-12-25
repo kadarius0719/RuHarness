@@ -13,6 +13,7 @@ pub mod adopt;
 pub mod allowed;
 pub mod attempts;
 pub mod bench;
+pub mod beside;
 pub mod build_to;
 pub mod c_code;
 pub mod config;

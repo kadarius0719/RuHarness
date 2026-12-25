@@ -4,9 +4,7 @@
 //! usable; every other scenario is a recorded skip whose reason the C side,
 //! the file or the plan decides, never the candidate.
 
-use crate::confine::{
-    shown_len, shown_offset, Confinement, Left, RunInput, ScenarioEnd, ScenarioRun,
-};
+use crate::confine::{shown_len, shown_offset, Confinement, Given, Left, ScenarioEnd, ScenarioRun};
 use crate::exec::Runner;
 use crate::{
     build_whole_c, build_whole_mixed, irregular_c_file, program_c_files, Prepared, WholePrograms,
@@ -156,26 +154,25 @@ pub(crate) fn feature_step(ctx: &mut FeatureStepCtx<'_>) -> Result<(), Error> {
             });
             continue;
         };
-        // The input's bytes, read once with the snapshot (§14.1): a file
-        // the run cannot use is the scenario's problem — a skip, never a
-        // check, and the other scenarios still run.
-        let bytes = match features.input_bytes(scenario) {
-            None => None,
-            Some(Ok(bytes)) => Some(bytes),
-            Some(Err(_)) => {
+        // The bytes of the files it names, read once with the snapshot
+        // (§14.1): a file the run cannot use is the scenario's problem — a
+        // skip, never a check, and the other scenarios still run.
+        let bytes = match features.for_a_run(scenario) {
+            Ok(bytes) => bytes,
+            Err(unusable) => {
                 ctx.inputs
                     .features_skipped
-                    .push(features::skip_entry(scenario, SkipReason::InputUnusable));
+                    .push(features::skip_entry(scenario, unusable.skip()));
                 continue;
             }
         };
-        let input = RunInput::of(scenario, bytes.as_deref());
+        let given = Given::of(scenario, bytes.as_deref());
         let run = |bin: &Path| -> Result<ScenarioRun, Error> {
             place(bin, &run_path)?;
             ctx.confined.run_scenario(
                 &run_path,
                 &args,
-                input,
+                given,
                 None,
                 scenario.stdout,
                 &scenario.variables(),
@@ -311,7 +308,8 @@ pub(crate) fn scenario_check(
             ));
         }
     }
-    parts.extend(crate::left::differences(&c.after, &c2.after, &mixed.after));
+    let [left, left2, mixed_left] = c.told([&c.after, &c2.after, &mixed.after]);
+    parts.extend(crate::left::differences(&left, &left2, &mixed_left));
     if !parts.is_empty() {
         return failed(parts.join("; "));
     }
@@ -331,7 +329,7 @@ pub(crate) fn scenario_check(
     // A run that touched nothing reads as it always has (recorded verdicts
     // keep their words); one that left files says how many it compared.
     if c.after != c.before {
-        if let Left::Entries(left) = &c.after {
+        if let Left::Entries(left) = &left {
             let n = left.len();
             detail.push_str(&format!(
                 "; {n} {} identical",
@@ -713,6 +711,7 @@ mod tests {
             collected: None,
             before: Left::empty(),
             after: Left::empty(),
+            beside: Vec::new(),
         }
     }
 
@@ -724,6 +723,7 @@ mod tests {
             input: Some(harness_core::features::Input::Sample(
                 harness_core::features::Sample::Text,
             )),
+            files: Vec::new(),
             stdin: None,
             stdout: harness_core::features::Stdout::Pipe,
             env: Default::default(),

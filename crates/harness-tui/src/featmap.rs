@@ -6,6 +6,7 @@
 
 use crate::files::Files;
 use crate::model::{Snapshot, UnitView};
+use harness_core::beside::Unusable;
 use harness_core::config::TargetSection;
 use harness_core::features::{
     self, FeatureMap, FeatureSnapshot, MapInputs, MapState, ScenarioRecord, SkipReason,
@@ -165,9 +166,9 @@ pub struct ScenarioView {
     pub run: features::Scenario,
     /// Its input, in words: `the sample: …` or `the file <path>`.
     pub input: Option<String>,
-    /// Why its input file cannot be used, in words (§14.1), when the map
+    /// A file it names that cannot be used, and why (§14.1), when the map
     /// or the snapshot's read says so.
-    pub unusable: Option<String>,
+    pub unusable: Option<Unusable>,
     /// The map's record of it, when the map has one.
     pub record: Option<ScenarioRecord>,
     /// Why a unit's latest fresh, current verdict skipped it, if one did.
@@ -574,7 +575,7 @@ pub fn build(
         && model.map.current()
         && list.scenarios.iter().all(|s| {
             let record = records.get(&(s.feature.clone(), s.id.clone()));
-            let cannot_run = list.input_unusable(s).is_some()
+            let cannot_run = list.unusable(s).is_some()
                 || record.is_some_and(|r| !r.stable || !r.end.starts_with("exit "));
             cannot_run || record.is_some_and(|r| r.noted == "complete" && r.probe_agrees)
         });
@@ -650,10 +651,19 @@ pub fn build(
                     features::Input::Sample(_) => format!("the sample: {}", i.words()),
                     features::Input::File(_) => i.words(),
                 }),
-                unusable: list.input_unusable(s).or_else(|| {
-                    let why = records.get(&(f.id.clone(), s.id.clone()))?.unusable()?;
-                    let input = s.input.as_ref()?;
-                    Some(features::input_unusable_words(why, input.written()))
+                unusable: list.unusable(s).or_else(|| {
+                    let record = records.get(&(f.id.clone(), s.id.clone()))?;
+                    let why = record.unusable()?;
+                    let beside = record.unusable_file();
+                    let file = match beside {
+                        Some(file) => file,
+                        None => s.input.as_ref()?.written(),
+                    };
+                    Some(Unusable {
+                        beside: beside.is_some(),
+                        file: file.to_string(),
+                        why,
+                    })
                 }),
                 record: records
                     .get(&(f.id.clone(), s.id.clone()))

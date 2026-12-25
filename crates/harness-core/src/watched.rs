@@ -55,13 +55,14 @@ pub enum NotCounted {
 
 impl NotCounted {
     /// Every reason, in the order they are told.
-    pub const ALL: [NotCounted; 12] = [
+    pub const ALL: [NotCounted; 13] = [
         NotCounted::Skipped(Skip::CTimedOut),
         NotCounted::Skipped(Skip::CCrashed),
         NotCounted::Skipped(Skip::COverflow),
         NotCounted::Skipped(Skip::CExecFailed),
         NotCounted::Skipped(Skip::CUnstable),
         NotCounted::Skipped(Skip::InputUnreadable),
+        NotCounted::Skipped(Skip::FileUnusable),
         NotCounted::CopyTimedOut,
         NotCounted::CopyCrashed,
         NotCounted::CopyOverflow,
@@ -153,11 +154,13 @@ impl MadeFrom {
         if self.probe != now.probe {
             why.push("the tool notes what runs in another way");
         }
-        if !same_forms(&self.forms, &now.forms) {
-            why.push(if forms_known {
-                "the forms of the command changed"
-            } else {
+        if !same_forms(&self.forms, &now.forms, Shape::same_way) {
+            why.push(if !forms_known {
                 "the file that describes the scenarios cannot be read"
+            } else if same_forms(&self.forms, &now.forms, Shape::same_but_bytes) {
+                "a file that stands beside the input changed"
+            } else {
+                "the forms of the command changed"
             });
         }
         if self.files != now.files || self.at_most != now.at_most {
@@ -169,8 +172,9 @@ impl MadeFrom {
 
 /// The same runs: which scenario a form comes from does not matter, nor in
 /// what order they stand (each stands once, [`crate::inputs_check::shapes`]).
-fn same_forms(a: &[Shape], b: &[Shape]) -> bool {
-    a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| a.same_way(b)))
+/// `same` tells whether two of them are one.
+fn same_forms(a: &[Shape], b: &[Shape], same: fn(&Shape, &Shape) -> bool) -> bool {
+    a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| same(a, b)))
 }
 
 /// `forms` without what their runs came to.
@@ -700,5 +704,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Nor do runs with other files beside the input: a record says whether
+    /// the command changed or what a file holds.
+    #[test]
+    fn a_record_of_other_files_beside_the_input_no_longer_holds() {
+        use crate::beside::Beside;
+        let with = |file: &str, bytes: &str| {
+            let mut from = made_from();
+            let file = features::Input::File(file.into());
+            from.forms[0].files = vec![Beside::of(file, &Ok(bytes.into()))];
+            from
+        };
+        let then = with("a/x.dict", "one");
+        assert_eq!(then.changed(&with("a/x.dict", "one"), true), [""; 0]);
+        assert_eq!(then.changed(&with("b/x.dict", "one"), true), [""; 0]);
+        assert_eq!(
+            then.changed(&with("a/x.dict", "two"), true),
+            ["a file that stands beside the input changed"]
+        );
+        for other in [with("a/y.dict", "one"), made_from()] {
+            assert_eq!(
+                then.changed(&other, true),
+                ["the forms of the command changed"]
+            );
+            assert_eq!(
+                other.changed(&then, true),
+                ["the forms of the command changed"]
+            );
+        }
+        // Its bytes as written: read back, it is of the same runs.
+        let record = Record {
+            made_from: then.clone(),
+            ..record()
+        };
+        let back: Record = serde_json::from_slice(&record.to_bytes().expect("bytes")).unwrap();
+        assert_eq!(back.made_from, then);
     }
 }

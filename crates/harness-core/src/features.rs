@@ -10,6 +10,7 @@
 //! closed alphabet ever leave this module toward a check name (§2.3); a
 //! feature's `name` is display-only.
 
+use crate::beside::{self, Beside, Unusable};
 use crate::config::TargetConfig;
 use crate::error::Error;
 use crate::hash;
@@ -54,6 +55,8 @@ pub const INPUT_ARG: &str = "{input}";
 /// Largest project file a scenario may name as its input (§14.1): scenarios
 /// run on every check, so less than a workload's 64 MiB.
 pub const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
+/// Most files a scenario may put beside its input (`files`).
+pub const MAX_FILES: usize = 8;
 /// Longest basename of a project file a scenario names, in bytes.
 pub const MAX_INPUT_NAME_BYTES: usize = 64;
 /// Most entries (files, folders, links, anything else) a scenario run's
@@ -164,14 +167,33 @@ dozen liquor jugs.\n";
 }
 
 /// A scenario's input (§2.1, §14.1): one of the built-in samples, or a
-/// file in the project named by its path relative to the target root.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// file in the project named by its path relative to the target root. Stored
+/// as it is written.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(from = "String", into = "String")]
 pub enum Input {
     /// A built-in sample.
     Sample(Sample),
     /// A file in the project, its path as written (it passed
     /// [`input_path_problem`] and [`is_input_name`] at the loader).
     File(String),
+}
+
+impl From<String> for Input {
+    fn from(written: String) -> Input {
+        match Sample::from_token(&written) {
+            Some(sample) => Input::Sample(sample),
+            None => Input::File(written),
+        }
+    }
+}
+
+impl From<Input> for String {
+    fn from(input: Input) -> String {
+        input.written().to_string()
+    }
 }
 
 impl Input {
@@ -244,36 +266,29 @@ pub fn read_input(root: &Path, rel: &str) -> InputRead {
     crate::perf::workloads::read_input_capped(root, rel, MAX_INPUT_BYTES)
 }
 
-/// Why a scenario cannot use its file input, in the words the map, the
-/// cockpit and the CLI share (§14.1), for `input` as written.
-pub fn input_unusable_words(reason: InputUnusable, input: &str) -> String {
-    let input = crate::text::safe_line(input);
-    match reason {
-        InputUnusable::Missing => {
-            format!("its input {input} is not here — put the file back or change the scenario")
+/// Why a scenario cannot use a file it names, in the words the map, the
+/// cockpit and the CLI share (§14.1): `what` is `input`, or `file` for one of
+/// its `files`; `written` as the features file writes it.
+pub fn unusable_words(what: &str, reason: InputUnusable, written: &str) -> String {
+    let written = crate::text::safe_line(written);
+    let how = match reason {
+        InputUnusable::Missing => "is not here — put the file back or change the scenario",
+        InputUnusable::Link => "is a link — copy the file in instead",
+        InputUnusable::Outside => {
+            "leads outside the project through a linked folder — copy the file in"
         }
-        InputUnusable::Link => format!("its input {input} is a link — copy the file in instead"),
-        InputUnusable::Outside => format!(
-            "its input {input} leads outside the project through a linked folder — copy the \
-             file in"
-        ),
-        InputUnusable::IntoGit => {
-            format!("its input {input} leads into .git through a linked folder — copy the file in")
-        }
-        InputUnusable::NotAFile => format!("its input {input} is a folder — name a file"),
+        InputUnusable::IntoGit => "leads into .git through a linked folder — copy the file in",
+        InputUnusable::NotAFile => "is a folder — name a file",
         InputUnusable::TooLarge => {
-            format!("its input {input} is over 8 MiB — use a smaller input")
+            return format!("its {what} {written} is over 8 MiB — use a smaller {what}")
         }
-        InputUnusable::UnderMigration => {
-            format!("its input {input} is under migration/ — move it")
-        }
+        InputUnusable::UnderMigration => "is under migration/ — move it",
         InputUnusable::PermissionDenied => {
-            format!("its input {input} cannot be read (permission denied) — fix its permissions")
+            "cannot be read (permission denied) — fix its permissions"
         }
-        InputUnusable::Unreadable => {
-            format!("its input {input} cannot be read — check the file and run again")
-        }
-    }
+        InputUnusable::Unreadable => "cannot be read — check the file and run again",
+    };
+    format!("its {what} {written} {how}")
 }
 
 /// A feature: the person's name for something a user does with the program.
@@ -297,6 +312,10 @@ pub struct Scenario {
     pub args: Vec<String>,
     /// The input, when it has one.
     pub input: Option<Input>,
+    /// The files that stand beside the input in the run's folder
+    /// ([`crate::beside`]), in the order of their names; empty when the key is
+    /// absent, and the folder then holds the input only.
+    pub files: Vec<Beside>,
     /// How the program gets the input on its standard input, when the file
     /// says so (`stdin`); no argument is `{input}` then. `None`, the key
     /// absent: the input is a file in the run's folder, and the standard
@@ -507,7 +526,8 @@ pub struct Features {
     pub features: Vec<Feature>,
     /// Scenarios, in file order.
     pub scenarios: Vec<Scenario>,
-    /// The project files the scenarios name as their input, each read once
+    /// The project files the scenarios name, as their input or beside it,
+    /// each read once
     /// ([`Features::read_inputs`]), by its path as written. Empty until
     /// read: [`parse`] reads no file.
     pub files: std::collections::BTreeMap<String, InputRead>,
@@ -525,10 +545,25 @@ impl Features {
     /// the scenario's problem, not the file's.
     pub fn read_inputs(&mut self, root: &Path) {
         for s in &self.scenarios {
-            if let Some(Input::File(path)) = &s.input {
-                if !self.files.contains_key(path) {
-                    self.files.insert(path.clone(), read_input(root, path));
+            let named = s.input.iter().chain(s.files.iter().map(|f| &f.file));
+            for file in named {
+                if let Input::File(path) = file {
+                    if !self.files.contains_key(path) {
+                        self.files.insert(path.clone(), read_input(root, path));
+                    }
                 }
+            }
+        }
+        // The bytes of a file beside an input are held once, whatever the
+        // number of scenarios that name it.
+        let mut held: BTreeMap<&str, Beside> = BTreeMap::new();
+        for f in self.scenarios.iter_mut().flat_map(|s| &mut s.files) {
+            let Input::File(path) = &f.file else { continue };
+            if let Some((path, read)) = self.files.get_key_value(path) {
+                let read = held
+                    .entry(path)
+                    .or_insert_with(|| Beside::of(f.file.clone(), read));
+                *f = read.clone();
             }
         }
     }
@@ -549,12 +584,30 @@ impl Features {
         }
     }
 
-    /// Why `scenario`'s file input cannot be used, in words, or `None`.
-    pub fn input_unusable(&self, scenario: &Scenario) -> Option<String> {
-        match (&scenario.input, self.input_bytes(scenario)) {
-            (Some(input), Some(Err(why))) => Some(input_unusable_words(why, input.written())),
-            _ => None,
+    /// What a run of `scenario` needs read before it: its input's bytes
+    /// (`None` without an input; the bytes of its `files` are in the
+    /// scenario), or the first file it names that no run can use.
+    pub fn for_a_run(&self, scenario: &Scenario) -> Result<Option<Vec<u8>>, Unusable> {
+        let bytes = match (&scenario.input, self.input_bytes(scenario)) {
+            (Some(input), Some(Err(why))) => {
+                return Err(Unusable {
+                    beside: false,
+                    file: input.written().to_string(),
+                    why,
+                })
+            }
+            (_, bytes) => bytes.and_then(Result::ok),
+        };
+        match scenario.files.iter().find_map(Beside::unusable) {
+            Some(unusable) => Err(unusable),
+            None => Ok(bytes),
         }
+    }
+
+    /// The first file `scenario` names, its input or one beside it, that no
+    /// run can use, or `None`.
+    pub fn unusable(&self, scenario: &Scenario) -> Option<Unusable> {
+        self.for_a_run(scenario).err()
     }
 
     /// The scenarios of feature `id`, in file order.
@@ -824,11 +877,11 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
         for key in t.keys() {
             if !matches!(
                 key.as_str(),
-                "feature" | "id" | "args" | "input" | "stdin" | "stdout" | "env"
+                "feature" | "id" | "args" | "input" | "files" | "stdin" | "stdout" | "env"
             ) {
                 return Err(rule(format!(
                     "{what}: unknown key {key:?} (a scenario has feature, id, args, input, \
-                     stdin, stdout and env)"
+                     files, stdin, stdout and env)"
                 )));
             }
         }
@@ -846,33 +899,10 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
         }
         let input = match t.get("input") {
             None => None,
-            Some(toml::Value::String(token)) if token.starts_with("sample:") => Some(
-                Input::Sample(Sample::from_token(token).ok_or_else(|| {
-                    rule(format!(
-                        "{what}: input {token:?} is not one of sample:text, sample:rand, \
-                     sample:empty"
-                    ))
-                })?),
-            ),
-            Some(toml::Value::String(path)) => {
-                if let Some(why) = input_path_problem(path) {
-                    return Err(rule(format!(
-                        "{what}: input {path:?} is not allowed — {why} (a sample is \
-                         sample:text, sample:rand or sample:empty; a file is a path in the \
-                         project)"
-                    )));
-                }
-                let name = path.rsplit('/').next().unwrap_or(path);
-                if !is_input_name(name) {
-                    return Err(rule(format!(
-                        "{what}: input {path:?}: name the file so its name is plain — 1 to 64 \
-                         of letters, digits and _.-, starting with a letter or digit"
-                    )));
-                }
-                Some(Input::File(path.clone()))
-            }
+            Some(toml::Value::String(written)) => Some(parse_input(written, "input", &what)?),
             Some(v) => return Err(rule(format!("{what}: `input` must be a string, got {v}"))),
         };
+        let files = parse_files(t, input.as_ref(), &what)?;
         let args: Vec<String> = match t.get("args") {
             None => Vec::new(),
             Some(toml::Value::Array(items)) => items
@@ -953,12 +983,99 @@ fn parse_scenarios(items: Vec<&toml::Table>, features: &[Feature]) -> Result<Vec
             id: id.to_string(),
             args,
             input,
+            files,
             stdin,
             stdout,
             env: parse_env(t, &what)?,
         });
     }
     Ok(out)
+}
+
+/// A file as a scenario writes it, a sample or a file of the project; `key`
+/// names where (`input`, `files[0]`) and `what` the scenario in a refusal.
+fn parse_input(written: &str, key: &str, what: &str) -> Result<Input, Error> {
+    if written.starts_with("sample:") {
+        let sample = Sample::from_token(written).ok_or_else(|| {
+            rule(format!(
+                "{what}: {key} {written:?} is not one of sample:text, sample:rand, sample:empty"
+            ))
+        })?;
+        return Ok(Input::Sample(sample));
+    }
+    if let Some(why) = input_path_problem(written) {
+        return Err(rule(format!(
+            "{what}: {key} {written:?} is not allowed — {why} (a sample is sample:text, \
+             sample:rand or sample:empty; a file is a path in the project)"
+        )));
+    }
+    let name = written.rsplit('/').next().unwrap_or(written);
+    if !is_input_name(name) {
+        return Err(rule(format!(
+            "{what}: {key} {written:?}: name the file so its name is plain — 1 to 64 of letters, \
+             digits and _.-, starting with a letter or digit"
+        )));
+    }
+    Ok(Input::File(written.to_string()))
+}
+
+/// A scenario's `files`, in the order of the names they have in the run's
+/// folder, where `input` stands too; `what` names the scenario in a refusal.
+fn parse_files(t: &toml::Table, input: Option<&Input>, what: &str) -> Result<Vec<Beside>, Error> {
+    let items = match t.get("files") {
+        None => return Ok(Vec::new()),
+        Some(toml::Value::Array(items)) => items,
+        Some(v) => {
+            return Err(rule(format!(
+                "{what}: `files` must be a list of files, as files = [\"tests/small.dict\"], got \
+                 {v}"
+            )))
+        }
+    };
+    if items.is_empty() {
+        return Err(rule(format!(
+            "{what}: `files` is empty — name at least one file to put in the program's folder, or \
+             leave `files` out"
+        )));
+    }
+    if items.len() > MAX_FILES {
+        return Err(rule(format!(
+            "{what}: {} files; at most {MAX_FILES} — take some out",
+            items.len()
+        )));
+    }
+    let mut files: Vec<Beside> = Vec::with_capacity(items.len());
+    for (j, item) in items.iter().enumerate() {
+        let key = format!("files[{j}]");
+        let Some(written) = item.as_str() else {
+            return Err(rule(format!(
+                "{what}: {key} must be a string, got {item} (write it in quotes)"
+            )));
+        };
+        let file = parse_input(written, &key, what)?;
+        let name = file.file_name();
+        // The folder holds one file of a name.
+        let taken = |other: &Input, which: &str| {
+            Err(rule(format!(
+                "{what}: {key} {written:?} would have the same name in the program's folder as \
+                 {which} {:?}{} — rename one of the files, or take this one out of `files`",
+                other.written(),
+                match other.file_name() == name {
+                    true => "",
+                    false => " (capital and small letters count as the same)",
+                }
+            )))
+        };
+        if let Some(input) = input.filter(|i| beside::one_name(i.file_name(), name)) {
+            return taken(input, "the input");
+        }
+        if let Some(i) = files.iter().position(|f| beside::one_name(f.name(), name)) {
+            return taken(&files[i].file, &format!("files[{i}]"));
+        }
+        files.push(Beside::new(file));
+    }
+    files.sort_by(|a, b| a.name().cmp(b.name()));
+    Ok(files)
 }
 
 /// A scenario's `stdin`; `what` names the scenario in a refusal.
@@ -1011,8 +1128,9 @@ pub fn program_name(config: &TargetConfig) -> String {
 /// The `features` digest (§2.4): what the scenarios run — for each feature
 /// by id, each scenario by id, its args and its input's name and bytes —
 /// plus the program's file name as it runs and `[oracle] timeout_secs` as
-/// written. A scenario's `stdin`, its `stdout = "file"` and its `env` are in it
-/// only when written. Names are not in it; neither is the order of the file, nor a
+/// written. A scenario's `files` (each by its name in the folder and its bytes,
+/// in the order of the names), its `stdin`, its `stdout = "file"` and its `env`
+/// are in it only when written. Names are not in it; neither is the order of the file, nor a
 /// file input's path (§14.1). A file input's bytes are the ones
 /// [`Features::read_inputs`] read: call it first.
 pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
@@ -1044,6 +1162,18 @@ pub fn features_digest(features: &Features, config: &TargetConfig) -> String {
                     });
                     // Only when present: a file without the key keeps the
                     // digest it had before the key existed.
+                    if !s.files.is_empty() {
+                        one["files"] = s
+                            .files
+                            .iter()
+                            .map(|f| match &f.hash {
+                                Some(hash) => {
+                                    serde_json::json!({"name": f.name(), "hash": hash})
+                                }
+                                None => serde_json::json!({"name": f.name(), "absent": true}),
+                            })
+                            .collect();
+                    }
                     if let Some(stdin) = s.stdin {
                         one["stdin"] = serde_json::json!(stdin.written());
                     }
@@ -1389,8 +1519,8 @@ pub struct ScenarioRecord {
     /// The scenario's id.
     pub scenario: String,
     /// How the first plain run ended: `exit N`, `signal N`, `timed out`,
-    /// `too much output`, `could not start` — or `not run` when its input
-    /// file cannot be used ([`ScenarioRecord::input_unusable`]).
+    /// `too much output`, `could not start` — or `not run` when a file it
+    /// names cannot be used ([`ScenarioRecord::of_unusable`]).
     pub end: String,
     /// Its stdout's length.
     pub stdout_bytes: u64,
@@ -1430,11 +1560,42 @@ fn is_zero(n: &u64) -> bool {
 pub const NOT_RUN: &str = "not run";
 /// The start of the map's `reason` for a scenario not run for its input.
 pub const INPUT_UNUSABLE_PREFIX: &str = "input-unusable: ";
+/// The start of the map's `reason` for a scenario not run for one of its
+/// `files`; the token follows, `: ` and the file as it is written.
+pub const FILE_UNUSABLE_PREFIX: &str = "file-unusable: ";
 
 impl ScenarioRecord {
     /// The record of a scenario not run because its input file cannot be
     /// used (§14.1).
     pub fn input_unusable(feature: &str, scenario: &str, why: InputUnusable) -> ScenarioRecord {
+        let reason = format!("{INPUT_UNUSABLE_PREFIX}{}", why.token());
+        ScenarioRecord::not_run(feature, scenario, reason)
+    }
+
+    /// The record of `scenario`, not run for a file it names.
+    pub fn of_unusable(scenario: &Scenario, not: &Unusable) -> ScenarioRecord {
+        match not.beside {
+            false => ScenarioRecord::input_unusable(&scenario.feature, &scenario.id, not.why),
+            true => {
+                ScenarioRecord::file_unusable(&scenario.feature, &scenario.id, &not.file, not.why)
+            }
+        }
+    }
+
+    /// The record of a scenario not run because `file`, one of its `files`,
+    /// cannot be used.
+    fn file_unusable(
+        feature: &str,
+        scenario: &str,
+        file: &str,
+        why: InputUnusable,
+    ) -> ScenarioRecord {
+        let reason = format!("{FILE_UNUSABLE_PREFIX}{}: {file}", why.token());
+        ScenarioRecord::not_run(feature, scenario, reason)
+    }
+
+    /// The record of a scenario not run, for `reason`.
+    fn not_run(feature: &str, scenario: &str, reason: String) -> ScenarioRecord {
         ScenarioRecord {
             feature: feature.to_string(),
             scenario: scenario.to_string(),
@@ -1445,21 +1606,30 @@ impl ScenarioRecord {
             stable: true,
             probe_agrees: true,
             noted: "unavailable".to_string(),
-            reason: Some(format!("{INPUT_UNUSABLE_PREFIX}{}", why.token())),
+            reason: Some(reason),
             functions: Vec::new(),
             files_left: 0,
         }
     }
 
-    /// Why its input file could not be used, when the map says so.
+    /// Why its input file, or the one [`ScenarioRecord::unusable_file`]
+    /// names, could not be used, when the map says so.
     pub fn unusable(&self) -> Option<InputUnusable> {
         if self.end != NOT_RUN {
             return None;
         }
-        self.reason
-            .as_deref()?
-            .strip_prefix(INPUT_UNUSABLE_PREFIX)
-            .and_then(InputUnusable::from_token)
+        let reason = self.reason.as_deref()?;
+        InputUnusable::from_token(match reason.strip_prefix(FILE_UNUSABLE_PREFIX) {
+            Some(rest) => rest.split_once(": ")?.0,
+            None => reason.strip_prefix(INPUT_UNUSABLE_PREFIX)?,
+        })
+    }
+
+    /// Which of the scenario's `files` could not be used, as it is written,
+    /// when it was one of them.
+    pub fn unusable_file(&self) -> Option<&str> {
+        let rest = self.reason.as_deref()?.strip_prefix(FILE_UNUSABLE_PREFIX)?;
+        Some(rest.split_once(": ")?.1)
     }
 }
 
@@ -1600,8 +1770,12 @@ pub fn load_map(ledger: &crate::ledger::Ledger, facts: &crate::Facts) -> MapStat
         // A scenario not run for its input: exactly the record the map
         // writes, nothing else claimed (§14.1).
         if r.end == NOT_RUN {
-            let ok = r.unusable().is_some_and(|why| {
-                *r == ScenarioRecord::input_unusable(&r.feature, &r.scenario, why)
+            let ok = r.unusable().is_some_and(|why| match r.unusable_file() {
+                None => *r == ScenarioRecord::input_unusable(&r.feature, &r.scenario, why),
+                Some(file) => {
+                    parse_input(file, "", "").is_ok_and(|f| matches!(f, Input::File(_)))
+                        && *r == ScenarioRecord::file_unusable(&r.feature, &r.scenario, file, why)
+                }
             });
             if !ok {
                 return MapState::Unreadable(
@@ -1756,11 +1930,13 @@ pub enum SkipReason {
     /// The scenario's input file cannot be used (§14.1): the file, not the
     /// C, decides — marked as the `c-side-*` reasons are.
     InputUnusable,
+    /// One of the scenario's `files` cannot be used: marked as that is.
+    FileUnusable,
 }
 
 impl SkipReason {
     /// Every reason.
-    pub const ALL: [SkipReason; 8] = [
+    pub const ALL: [SkipReason; 9] = [
         SkipReason::CSideUnstable,
         SkipReason::CSideCrashed,
         SkipReason::CSideTimedOut,
@@ -1769,6 +1945,7 @@ impl SkipReason {
         SkipReason::CSideBuildFailed,
         SkipReason::NotInProgram,
         SkipReason::InputUnusable,
+        SkipReason::FileUnusable,
     ];
 
     /// Its token in a verdict's `features_skipped`.
@@ -1782,6 +1959,7 @@ impl SkipReason {
             SkipReason::CSideBuildFailed => "c-side-build-failed",
             SkipReason::NotInProgram => "not-in-program",
             SkipReason::InputUnusable => "input-unusable",
+            SkipReason::FileUnusable => "file-unusable",
         }
     }
 
@@ -1796,6 +1974,7 @@ impl SkipReason {
             SkipReason::CSideBuildFailed => "the whole C program does not build",
             SkipReason::NotInProgram => "this piece's files are not part of the program",
             SkipReason::InputUnusable => "its input file cannot be used",
+            SkipReason::FileUnusable => "a file it puts in the program's folder cannot be used",
         }
     }
 
@@ -1810,15 +1989,19 @@ impl SkipReason {
             SkipReason::CSideExecFailed => "a sandbox or harness problem — see the details",
             SkipReason::CSideBuildFailed => "fix the build (the details show the compiler's words)",
             SkipReason::NotInProgram => "nothing to do: its checks skip the features",
-            SkipReason::InputUnusable => "put the file back or change the scenario",
+            SkipReason::InputUnusable | SkipReason::FileUnusable => {
+                "put the file back or change the scenario"
+            }
         }
     }
 
     /// A reason about the scenario or the C (`c-side-*`, and
-    /// `input-unusable`, marked as they are), as opposed to one about the
+    /// `input-unusable` and `file-unusable`, marked as they are), as opposed
+    /// to one about the
     /// program or the unit: the scenario cannot be a check as written.
     pub fn is_c_side(self) -> bool {
-        self.token().starts_with("c-side-") || self == SkipReason::InputUnusable
+        self.token().starts_with("c-side-")
+            || matches!(self, SkipReason::InputUnusable | SkipReason::FileUnusable)
     }
 
     fn from_token(token: &str) -> Option<SkipReason> {
@@ -1895,7 +2078,8 @@ pub fn starter(config: &TargetConfig) -> String {
          # Arguments: flags (-c, --level=3) or words (9, compress); none may contain\n\
          # \"/\" or \"..\". \"{{input}}\" stands for the input's file name. The program\n\
          # runs in an empty folder of its own, with none of your own environment\n\
-         # variables; a scenario sets one with env={{LEVEL=\"3\"}}.\n\
+         # variables; a scenario sets one with env={{LEVEL=\"3\"}}, and puts more files\n\
+         # beside its input there with files=[\"tests/small.dict\"].\n\
          {whole_program}\
          \n\
          schema_version = 1\n\
@@ -2930,7 +3114,7 @@ args = ["-h"]
         }
         assert!(refused(&with_scenario("stdin = \"x\"")).contains("stdin \"x\" is not allowed"));
         assert!(refused(&with_scenario("stdinn = \"x\""))
-            .contains("a scenario has feature, id, args, input, stdin, stdout and env"));
+            .contains("a scenario has feature, id, args, input, files, stdin, stdout and env"));
     }
 
     /// A map made before files were compared has no `files_left`: it loads
@@ -3838,6 +4022,22 @@ args = ["-h"]
         let mut m = a_map();
         m.schema_version = 2;
         assert!(unreadable(m), "too new");
+        // A scenario not run for a file beside its input names one that a
+        // features file may name, and says nothing more.
+        let not_run = |file: &str| {
+            let mut m = a_map();
+            let (feature, id) = (&m.scenarios[0].feature, &m.scenarios[0].scenario);
+            m.scenarios[0] =
+                ScenarioRecord::file_unusable(feature, id, file, InputUnusable::Missing);
+            m
+        };
+        assert!(!unreadable(not_run("a/b")));
+        for file in ["../b", "sample:text", "a/b\u{1b}", ""] {
+            assert!(unreadable(not_run(file)), "{file:?}");
+        }
+        let mut m = not_run("a/b");
+        m.scenarios[0].stdout_bytes = 1;
+        assert!(unreadable(m), "it printed nothing");
         // The unwatched functions' reasons, read strictly.
         let reason = |kind: &str, detail: &str, id: &str| UnwatchedReason {
             file: "src/a.c".into(),
@@ -4211,9 +4411,9 @@ args = ["-h"]
             Some(Ok(Sample::Text.bytes()))
         );
         assert_eq!(f.input_bytes(gone), Some(Err(InputUnusable::Missing)));
-        assert_eq!(f.input_unusable(a), None);
+        assert_eq!(f.unusable(a), None);
         assert_eq!(
-            f.input_unusable(gone).as_deref(),
+            f.unusable(gone).map(|u| u.words()).as_deref(),
             Some("its input bench/gone.lzg is not here — put the file back or change the scenario")
         );
 
@@ -4265,7 +4465,7 @@ args = ["-h"]
 
     #[test]
     fn every_unusable_input_has_the_scenarios_own_words() {
-        let words = |r| input_unusable_words(r, "bench/small.lzg");
+        let words = |r| unusable_words("input", r, "bench/small.lzg");
         assert_eq!(
             words(InputUnusable::Missing),
             "its input bench/small.lzg is not here — put the file back or change the scenario"
@@ -4543,6 +4743,217 @@ args = ["-h"]
             let record: serde_json::Value = serde_json::from_str(&text).expect("json");
             assert_eq!(record["inputs"]["features"], digest.as_str());
         }
+    }
+
+    fn with_files(files: &str) -> String {
+        with_scenario(&format!(
+            "args = [\"-D\", \"small.dict\", \"{{input}}\"]\ninput = \"sample:text\"\nfiles = {files}"
+        ))
+    }
+
+    /// `files`: what is allowed beside an input, the names in the order the
+    /// folder has them, and each refusal with what to do.
+    #[test]
+    fn a_scenario_may_put_more_files_beside_its_input() {
+        let one = |text: &str| {
+            p(text)
+                .expect("valid")
+                .scenarios
+                .pop()
+                .expect("the added one")
+        };
+        let names = |s: &Scenario| -> Vec<String> {
+            s.files.iter().map(|f| f.name().to_string()).collect()
+        };
+        assert!(p(GOOD).expect("valid").scenarios[0].files.is_empty());
+        let s = one(&with_files(
+            "[\"tests/small.dict\", \"sample:rand\", \"old/a.txt\"]",
+        ));
+        assert_eq!(names(&s), ["a.txt", "sample_rand.bin", "small.dict"]);
+        assert_eq!(s.files[1].bytes(), Ok(&Sample::Rand.bytes()[..]));
+        assert_eq!(s.files[2].file, Input::File("tests/small.dict".into()));
+        assert_eq!(s.files[2].bytes(), Err(InputUnusable::Missing), "not read");
+        // The typed line holds the arguments alone: a folder with those files
+        // is where it is typed.
+        assert_eq!(s.command("zip"), "zip -D small.dict sample_text.txt");
+        // Without an input, and with one on standard input.
+        let none = one(&with_scenario("args = [\"--train\"]\nfiles = [\"a/x\"]"));
+        assert_eq!(
+            (none.input.is_none(), names(&none)),
+            (true, vec!["x".into()])
+        );
+        let on = one(&with_scenario(
+            "input = \"sample:text\"\nstdin = \"pipe\"\nfiles = [\"a/x\"]",
+        ));
+        assert_eq!(
+            (on.stdin, names(&on)),
+            (Some(Stdin::Pipe), vec!["x".into()])
+        );
+        let eight: Vec<String> = (0..9).map(|i| format!("\"a/f{i}\"")).collect();
+        assert_eq!(
+            one(&with_files(&format!("[{}]", eight[..8].join(","))))
+                .files
+                .len(),
+            8
+        );
+
+        let what = "scenario \"x\" of feature \"gzip\": ";
+        for (files, says) in [
+            (
+                "\"a/x\"",
+                "`files` must be a list of files, as files = [\"tests/small.dict\"], got \"a/x\"",
+            ),
+            (
+                "[]",
+                "`files` is empty — name at least one file to put in the program's folder, or \
+                 leave `files` out",
+            ),
+            (
+                &format!("[{}]", eight.join(",")),
+                "9 files; at most 8 — take some out",
+            ),
+            (
+                "[\"a/x\", 3]",
+                "files[1] must be a string, got 3 (write it in quotes)",
+            ),
+            (
+                "[\"a/x\", \"b/x\"]",
+                "files[1] \"b/x\" would have the same name in the program's folder as files[0] \
+                 \"a/x\" — rename one of the files, or take this one out of `files`",
+            ),
+            (
+                "[\"a/x\", \"a/x\"]",
+                "files[1] \"a/x\" would have the same name in the program's folder as files[0] \
+                 \"a/x\" — rename one of the files, or take this one out of `files`",
+            ),
+            (
+                "[\"a/x\", \"b/X\"]",
+                "files[1] \"b/X\" would have the same name in the program's folder as files[0] \
+                 \"a/x\" (capital and small letters count as the same) — rename one of the files, \
+                 or take this one out of `files`",
+            ),
+            (
+                "[\"sample:text\"]",
+                "files[0] \"sample:text\" would have the same name in the program's folder as the \
+                 input \"sample:text\" — rename one of the files, or take this one out of `files`",
+            ),
+            (
+                "[\"a/sample_text.txt\"]",
+                "files[0] \"a/sample_text.txt\" would have the same name in the program's folder \
+                 as the input \"sample:text\" — rename one of the files, or take this one out of \
+                 `files`",
+            ),
+            (
+                "[\"sample:txt\"]",
+                "files[0] \"sample:txt\" is not one of sample:text, sample:rand, sample:empty",
+            ),
+            (
+                "[\"/etc/hosts\"]",
+                "files[0] \"/etc/hosts\" is not allowed — it must be relative to the project (a \
+                 sample is sample:text, sample:rand or sample:empty; a file is a path in the \
+                 project)",
+            ),
+            (
+                "[\"migration/x\"]",
+                "files[0] \"migration/x\" is not allowed — it cannot be under migration/ (a sample \
+                 is sample:text, sample:rand or sample:empty; a file is a path in the project)",
+            ),
+            (
+                "[\"a/with space\"]",
+                "files[0] \"a/with space\": name the file so its name is plain — 1 to 64 of \
+                 letters, digits and _.-, starting with a letter or digit",
+            ),
+        ] {
+            let words = refused(&with_files(files));
+            assert!(words.ends_with(&format!("{what}{says}")), "{files}: {words}");
+        }
+        // On standard input the input has no name in the folder; its own is
+        // refused beside it all the same.
+        let words = refused(&with_scenario(
+            "input = \"sample:text\"\nstdin = \"file\"\nfiles = [\"sample:text\"]",
+        ));
+        assert!(words.contains("the same name"), "{words}");
+    }
+
+    /// The digest holds the names and the bytes, whatever the order they are
+    /// written in and wherever the files lie; each file is read once.
+    #[test]
+    fn the_digest_covers_the_files_beside_an_input() {
+        let root = project("beside");
+        for (path, bytes) in [("bench/a", "one"), ("bench/b", "two"), ("a", "one")] {
+            std::fs::write(root.join(path), bytes).expect("write");
+        }
+        let read = |files: &str| {
+            let mut f = p(&with_files(files)).expect("valid");
+            f.read_inputs(&root);
+            f
+        };
+        let digest = |files: &str| features_digest(&read(files), &config());
+        let base = digest("[\"bench/a\", \"bench/b\"]");
+        assert_eq!(base, digest("[\"bench/b\", \"bench/a\"]"));
+        assert_eq!(base, digest("[\"a\", \"bench/b\"]"), "not the path");
+        assert_ne!(base, digest("[\"bench/a\"]"));
+        let without = with_files("[]").replace("files = []", "");
+        assert_ne!(
+            digest("[\"bench/a\"]"),
+            features_digest(&p(&without).expect("valid"), &config())
+        );
+        std::fs::write(root.join("bench/b"), "TWO").expect("write");
+        let changed = digest("[\"bench/a\", \"bench/b\"]");
+        assert_ne!(base, changed, "the bytes");
+        std::fs::write(root.join("bench/b"), "").expect("write");
+        let empty = digest("[\"bench/a\", \"bench/b\"]");
+        std::fs::remove_file(root.join("bench/b")).expect("rm");
+        let gone = digest("[\"bench/a\", \"bench/b\"]");
+        assert!(changed != empty && empty != gone && gone != changed);
+
+        // What a run is given, and what is said of a file it cannot have:
+        // which one.
+        let f = read("[\"bench/a\", \"bench/b\"]");
+        assert_eq!(f.files.len(), 2);
+        let s = f.scenarios.last().expect("the added one");
+        assert_eq!(s.files[0].bytes(), Ok(&b"one"[..]));
+        let not = f.for_a_run(s).expect_err("b is gone");
+        assert_eq!(
+            not.words(),
+            "its file bench/b is not here — put the file back or change the scenario"
+        );
+        assert_eq!(skip_entry(s, not.skip()), "gzip/x: file-unusable");
+        std::fs::write(root.join("bench/b"), "two").expect("write");
+        let f = read("[\"bench/a\", \"bench/b\"]");
+        let s = f.scenarios.last().expect("the added one");
+        assert_eq!(f.for_a_run(s), Ok(Some(Sample::Text.bytes())));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A map says which of the files it was, and holds nothing else of a
+    /// scenario that was not run.
+    #[test]
+    fn a_scenario_not_run_for_a_file_beside_its_input_is_a_map_record() {
+        let s = p(&with_files("[\"a/b\"]"))
+            .expect("valid")
+            .scenarios
+            .remove(2);
+        let not = Unusable {
+            beside: true,
+            file: "a/b".into(),
+            why: InputUnusable::Link,
+        };
+        let r = ScenarioRecord::of_unusable(&s, &not);
+        assert_eq!(r.reason.as_deref(), Some("file-unusable: link: a/b"));
+        assert_eq!(r.unusable(), Some(InputUnusable::Link));
+        assert_eq!(r.unusable_file(), Some("a/b"));
+        assert_eq!(
+            not.words(),
+            "its file a/b is a link — copy the file in instead"
+        );
+        let input = Unusable {
+            beside: false,
+            ..not
+        };
+        let r = ScenarioRecord::of_unusable(&s, &input);
+        assert_eq!(r.reason.as_deref(), Some("input-unusable: link"));
+        assert_eq!(r.unusable_file(), None);
     }
 
     /// A run is shown as a shell takes it: its variables before the program's

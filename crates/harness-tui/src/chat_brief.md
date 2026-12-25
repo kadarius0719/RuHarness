@@ -123,7 +123,7 @@ the project.
 
 features.toml, the rules:
 - schema_version = 1, required. Flat tables: [[feature]] with id and name; [[scenario]] with
-  feature, id, args, an optional input, stdin, stdout and env. A scenario names its feature.
+  feature, id, args, an optional input, files, stdin, stdout and env. A scenario names its feature.
 - id (feature and scenario): ^[a-z0-9][a-z0-9-]{0,23}$; unique among features, and unique among
   one feature's scenarios.
 - name: the person's words, 1-60 characters, no control characters (about 14 show in full).
@@ -132,13 +132,16 @@ features.toml, the rules:
   when input is set without stdin, never otherwise; a flag: ^-{1,2}[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$ (-c,
   --i5, --level=3); a word: ^[A-Za-z0-9][A-Za-z0-9_.#+=:,-]*$ (a sub-command or a value:
   compress, 9, nosuchfile); 1-64 bytes, never containing / or .. — an argument cannot be an
-  absolute path or reach a parent directory. The run's directory holds only the input (nothing
-  when stdin gives it), so a plain word names a file that does not exist: an easy wrong-input
-  scenario.
+  absolute path or reach a parent directory. The run's directory holds only the input (not when
+  stdin gives it) and the files, so any other plain word names a file that does not exist: an
+  easy wrong-input scenario.
 - input: optional; sample:text (about 30 000 bytes of English text), sample:rand (16 KiB of
   pseudo-random bytes), sample:empty, or a small file in the project: written relative, no
   component starting with . or -, not under migration/, at most 8 MiB, its own name plain
   (^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$); "{input}" is then that name.
+- files: optional; files = ["tests/small.dict"] puts 1 to 8 more files in the run's directory,
+  each written as an input is; args name one by its plain name (small.dict); no two files, the
+  input included, of one name.
 - stdin: optional, only with input; "file" or "pipe" gives the program the input on its standard
   input (as < file, or cat file |), and args then hold no "{input}"; leave it out otherwise.
 - stdout: optional; "file" makes the program's stdout a regular file instead of a pipe (for a

@@ -5,7 +5,7 @@
 //! then: nothing here changes it, and what cannot be done is written in the
 //! record instead.
 
-use crate::confine::{Collected, Confinement, Left, NotesFile, RunInput, ScenarioEnd};
+use crate::confine::{Collected, Confinement, Given, Left, NotesFile, ScenarioEnd};
 use crate::exec::Runner;
 use crate::featuremap::{copy_that_notes, decode_notes, Copied, MapProgress};
 use crate::features::place;
@@ -297,16 +297,20 @@ impl One<'_> {
     fn run(&self, i: usize) -> Result<Ran, Error> {
         let form = &self.forms[i / self.inputs.len()];
         let input = &self.inputs[i % self.inputs.len()];
+        if !crate::inputs_check::can_run(form) {
+            return Ok(Err(NotCounted::Skipped(Skip::FileUnusable)));
+        }
         let Ok(bytes) = input.bytes() else {
             return Ok(Err(NotCounted::Skipped(Skip::InputUnreadable)));
         };
-        let argv = form.argv(&input.run_name);
+        let name = form.run_name(&input.run_name);
+        let argv = form.argv(&name);
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let run = |bin: &Path, read: bool| {
             self.confined.run_scenario(
                 bin,
                 &args,
-                Some(RunInput::in_form(form, input, &bytes)),
+                Given::in_form(form, &name, &bytes),
                 Some(NotesFile {
                     len: self.copied.index.len() as u64 + 1,
                     read,

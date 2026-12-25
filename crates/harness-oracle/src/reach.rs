@@ -134,7 +134,13 @@ fn start_forms(
         FeatureSnapshot::None => &[],
         FeatureSnapshot::Valid { features, .. } => features.scenarios.as_slice(),
     };
-    (verdict?.inputs.features == snapshot.digest()).then(|| ic::shapes(flags, scenarios).0)
+    (verdict?.inputs.features == snapshot.digest())
+        .then(|| ic::shapes(flags, scenarios).0)
+        .map(|mut forms| {
+            // A form with a file that cannot be used is not run.
+            forms.retain(|f| f.files.iter().all(|file| file.unusable().is_none()));
+            forms
+        })
 }
 
 /// The scenarios as the last check of the program's start left them: one
@@ -167,10 +173,15 @@ fn scenarios(snapshot: &FeatureSnapshot, verdict: Option<&Verdict>) -> Scenarios
             continue;
         }
         let why = match skips.get(&(s.feature.clone(), s.id.clone())) {
-            Some(why) => why.words(),
-            None => "no check of it is recorded for the program as it stands",
+            // Which file: the scenarios are today's, their files as well.
+            Some(why @ features::SkipReason::FileUnusable) => match list.unusable(s) {
+                Some(unusable) => unusable.words(),
+                None => why.words().to_string(),
+            },
+            Some(why) => why.words().to_string(),
+            None => "no check of it is recorded for the program as it stands".to_string(),
         };
-        out.not_compared.push((s.clone(), why.to_string()));
+        out.not_compared.push((s.clone(), why));
     }
     out
 }
@@ -178,7 +189,9 @@ fn scenarios(snapshot: &FeatureSnapshot, verdict: Option<&Verdict>) -> Scenarios
 /// The check on many real inputs, and whether it is of the program as it is.
 fn real_inputs(target: &TargetContext, ledger: &Ledger) -> RealInputs {
     let report = ic::load(ledger);
-    match (ic::state(report.as_ref(), &ic::pieces_now(target)), report) {
+    let state = ic::state(&target.root, report.as_ref(), &ic::pieces_now(target));
+    let other_files = state == ic::State::OtherFiles;
+    match (state, report) {
         (ic::State::Fresh, Some(report)) => RealInputs::Current(Box::new(report)),
         (_, Some(report)) => RealInputs::OutOfDate(Box::new(OldReport {
             when: report
@@ -187,6 +200,7 @@ fn real_inputs(target: &TargetContext, ledger: &Ledger) -> RealInputs {
                 .unwrap_or(&report.ran_at)
                 .to_string(),
             did_not_link: report.mixed_link.is_some(),
+            other_files,
             counts: report.counts,
         })),
         (_, None) => {
@@ -405,6 +419,7 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
     let no_longer = match of.real_inputs {
         _ if !changed.is_empty() => Some(NoLonger::Changed(changed)),
         RealInputs::NotRun => Some(NoLonger::NoReport),
+        RealInputs::OutOfDate(old) if old.other_files => Some(NoLonger::ReportOfOtherFiles),
         RealInputs::OutOfDate(_) => Some(NoLonger::ReportOutOfDate),
         RealInputs::Unreadable(_) => Some(NoLonger::ReportUnreadable),
         RealInputs::Current(report) => {
@@ -1400,6 +1415,52 @@ mod tests {
         assert_eq!(forms(&today, None), None);
         let invalid = FeatureSnapshot::Invalid("no".into());
         assert_eq!(forms(&invalid, Some(&of(invalid.digest()))), None);
+    }
+
+    /// A scenario with a file that cannot be used was not run by the start's
+    /// check either, in no form of it, and its line says which file.
+    #[test]
+    fn a_scenario_without_one_of_its_files_was_run_in_no_form() {
+        let features = features::parse(
+            "schema_version = 1\n[[feature]]\nid = \"f\"\nname = \"F\"\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"a\"\nargs = [\"-a\", \"{input}\"]\n\
+             input = \"sample:text\"\nfiles = [\"d/x\"]\n\
+             [[scenario]]\nfeature = \"f\"\nid = \"b\"\nargs = [\"-b\", \"{input}\"]\n\
+             input = \"sample:text\"\nfiles = [\"sample:rand\"]\n",
+            std::path::Path::new("features.toml"),
+            "migration",
+        )
+        .expect("features");
+        let today = FeatureSnapshot::Valid {
+            features,
+            digest: "blake3:today".into(),
+        };
+        let inputs = harness_core::verdict::VerdictInputs {
+            features: "blake3:today".into(),
+            features_skipped: vec!["f/a: file-unusable".into()],
+            ..Default::default()
+        };
+        let verdict = Verdict::new("u-main", inputs, Vec::new());
+        let forms = start_forms(&[], &today, Some(&verdict)).expect("known");
+        assert_eq!(
+            forms.iter().map(ic::Shape::words).collect::<Vec<_>>(),
+            [
+                "no flags",
+                "-b (with the sample sample_rand.bin in its folder)"
+            ]
+        );
+        let why: Vec<String> = scenarios(&today, Some(&verdict))
+            .not_compared
+            .into_iter()
+            .map(|(_, why)| why)
+            .collect();
+        assert_eq!(
+            why,
+            [
+                "its file d/x is not here — put the file back or change the scenario",
+                "no check of it is recorded for the program as it stands"
+            ]
+        );
     }
 
     #[test]

@@ -346,7 +346,51 @@ fn the_line_says_which_runs_ended_with_an_error_and_which_were_not_made() {
     let checked = &cuts.files[0].checked;
     assert!(checked.both_error > 0 && checked.both_error < checked.runs);
     assert_eq!((checked.scenarios, checked.scenarios_unreadable), (2, 1));
+    assert_eq!(checked.scenarios_without_a_file, 0);
     assert_eq!(cuts.files[0].rules, harness_core::cut::RULES);
+}
+
+/// The files beside an input are there for the runs that check a cut; a
+/// scenario without one of its own is not run, and its form with no input.
+#[test]
+fn a_cut_is_checked_with_the_files_beside_an_input() {
+    if no_sandbox() {
+        return;
+    }
+    let tmp = TempDir::new("keep-cuts-files");
+    let root = tmp.path();
+    lay_out(root, "[]");
+    let ledger = root.join("migration");
+    // The program reads the last file it is given: the one beside the input.
+    write(
+        &ledger.join("features/features.toml"),
+        "schema_version = 1\n\n[[feature]]\nid = \"sum\"\nname = \"Add up\"\n\n\
+         [[scenario]]\nfeature = \"sum\"\nid = \"other\"\nargs = [\"{input}\", \"b.txt\"]\n\
+         input = \"data/a.txt\"\nfiles = [\"data/b.txt\"]\n\n\
+         [[scenario]]\nfeature = \"sum\"\nid = \"gone\"\nargs = [\"-v\", \"{input}\"]\n\
+         input = \"data/a.txt\"\nfiles = [\"data/gone.txt\"]\n",
+    );
+    write(&root.join("data/a.txt"), "some text\n");
+    write(&root.join("data/b.txt"), "other text\n");
+    let taken = kept(root, SpoiledCuts::default(), None, false);
+    let [line] = taken.changes.as_slice() else {
+        panic!("{:?} {:?}", taken.changes, taken.notes);
+    };
+    assert!(
+        line.contains(
+            "Not run at all: 1 scenario with a file beside its input that cannot be read"
+        ),
+        "{line}"
+    );
+    let cuts = harness_core::cut::read(&ledger).expect("the record");
+    let checked = &cuts.files[0].checked;
+    assert_eq!((checked.scenarios, checked.scenarios_unreadable), (1, 0));
+    assert_eq!(checked.scenarios_without_a_file, 1);
+    // Of the whole program and of the one scenario, and nothing went wrong.
+    assert_eq!(
+        (checked.ways, checked.skipped, checked.both_error),
+        (2, 0, 0)
+    );
 }
 
 /// Once the time is up no further run is started, whatever is left of the

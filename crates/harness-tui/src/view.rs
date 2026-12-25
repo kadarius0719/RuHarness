@@ -2666,9 +2666,10 @@ fn feature_command(app: &App, name: &str) -> Option<String> {
     let f = app.features.feature(fid)?;
     let s = f.scenarios.iter().find(|s| s.id == sid)?;
     Some(format!(
-        "{}: {}",
+        "{}: {}{}",
         display::line(&f.name),
-        s.run.command(&app.snapshot.program_name)
+        s.run.command(&app.snapshot.program_name),
+        harness_core::beside::aside([harness_core::beside::words(&s.run.files, display::line)])
     ))
 }
 
@@ -4315,7 +4316,8 @@ fn feature_next(f: &featmap::FeatureView) -> Option<String> {
             let why = f.scenarios.iter().find_map(|s| {
                 let why = s
                     .unusable
-                    .clone()
+                    .as_ref()
+                    .map(|unusable| unusable.words())
                     .or_else(|| {
                         s.skipped
                             .map(|r| format!("{} — {}", r.words(), r.what_to_do()))
@@ -4440,13 +4442,15 @@ fn feature_view(
     let program = app.snapshot.program_name.clone();
     for s in &f.scenarios {
         let mut text = format!("  {} · {}", s.id, s.run.command(&program));
-        if let Some(input) = &s.input {
-            text.push_str(&format!(" ({input})"));
-        }
+        text.push_str(&harness_core::beside::aside([
+            s.input.clone().unwrap_or_default(),
+            harness_core::beside::words(&s.run.files, display::line),
+        ]));
         lines.extend(wrapped(&text, width, Style::default()));
         // Its input file cannot be used (§14.1): said before anything else.
         if let Some(why) = &s.unusable {
-            lines.extend(wrapped(&format!("    ⚑ {why}"), width, attention()));
+            let why = format!("    ⚑ {}", why.words());
+            lines.extend(wrapped(&why, width, attention()));
         }
         if let Some(r) = &s.record {
             let stderr = if r.stderr_bytes == 0 {
@@ -6191,7 +6195,8 @@ const HELP_FEATURES: &[&str] = &[
      input = \"sample:text\"). Ids are lowercase letters, digits and dashes; \"{input}\" \
      stands for the input's file name. An input may also be a small file of the project \
      (input = \"tests/small.lzg\": a real file, at most 8 MiB, not under migration/) — commit \
-     it, so a fresh clone can run the scenario.",
+     it, so a fresh clone can run the scenario. files = [\"tests/small.dict\"] puts more such \
+     files beside the input, at most 8, in the folder the program runs in.",
     "Enter on Features: Write / Edit the features file (in your editor — the cockpit says how \
      to save and leave: in nano, Ctrl-O then Enter saves and Ctrl-X leaves; in vi, press i to \
      type, then Esc and :wq and Enter to save and leave), Map the features. Edited it outside \
@@ -7744,8 +7749,17 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
                 rows.push(popup::group("Your scenarios that could not run"));
                 for entry in &v.inputs.features_skipped {
                     if let Some((f, sc, reason)) = harness_core::features::parse_skip(entry) {
+                        // Which file, where today's read still finds it so.
+                        let file = (app.features.feature(&f))
+                            .and_then(|f| f.scenarios.iter().find(|s| s.id == sc))
+                            .and_then(|s| s.unusable.as_ref())
+                            .filter(|_| reason == harness_core::features::SkipReason::FileUnusable);
+                        let why = match file {
+                            Some(unusable) => unusable.words(),
+                            None => format!("{} — {}", reason.words(), reason.what_to_do()),
+                        };
                         rows.extend(wrapped(
-                            &format!("  {f}/{sc}: {} — {}", reason.words(), reason.what_to_do()),
+                            &format!("  {f}/{sc}: {why}"),
                             inner,
                             Style::default(),
                         ));

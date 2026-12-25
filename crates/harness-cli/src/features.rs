@@ -138,8 +138,8 @@ pub(crate) fn cmd_map(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> 
             .iter()
             .filter_map(|s| {
                 features
-                    .input_unusable(s)
-                    .map(|why| (format!("{}/{}", s.feature, s.id), why))
+                    .unusable(s)
+                    .map(|not| (format!("{}/{}", s.feature, s.id), not.words()))
             })
             .collect(),
     };
@@ -207,7 +207,7 @@ pub(crate) fn cmd_map(target: TargetArg, allow_unsandboxed: bool) -> Result<u8> 
 
 /// The progress of a map: human lines and `scenario` events (§5.5).
 struct Progress {
-    /// `feature/scenario` → why its input file cannot be used, in its own
+    /// `feature/scenario` → why a file it names cannot be used, in its own
     /// sentence (docs/FEATURES-DESIGN.md §14.1).
     unusable: std::collections::BTreeMap<String, String>,
 }

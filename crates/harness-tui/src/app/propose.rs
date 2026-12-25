@@ -64,8 +64,8 @@ fn plural(n: usize, one: &str) -> String {
 /// The proposal's `text` read as its file (`kind`): its preview, or the
 /// loader's message in words.
 pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, String> {
-    use harness_core::features;
     use harness_core::perf::workloads;
+    use harness_core::{beside, features};
     // The comment above it, when it has one, else its arguments. Variables
     // (`LEVEL=3`, as a shell writes them) always show, comment or not: they
     // change what the run is given, and a comment is whatever its writer
@@ -111,9 +111,11 @@ pub fn preview(kind: DraftKind, text: &str, path: String) -> Result<Preview, Str
                         &s.args,
                     );
                     // As the variables: it always shows.
-                    if let Some(stdin) = s.stdin {
-                        what.push_str(&format!(" ({})", stdin.words()));
-                    }
+                    let stdin = s.stdin.map_or("", features::Stdin::words);
+                    what.push_str(&beside::aside([
+                        stdin.to_string(),
+                        beside::words(&s.files, safe_line),
+                    ]));
                     (safe_line(&format!("{}/{}", s.feature, s.id)), what)
                 })
                 .collect();
@@ -754,6 +756,9 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:text\"\n\n\
             "sample:text",
             "exactly once when input is set without stdin, never otherwise",
             "- stdin: optional, only with input; \"file\" or \"pipe\"",
+            "- files: optional; files = [\"tests/small.dict\"] puts 1 to 8 more files in the \
+             run's directory",
+            "- args: 0-12 entries",
             "runs: 5 to 31",
         ] {
             // As read: its lines wrapped.
@@ -852,6 +857,26 @@ args = [\"-c\", \"{input}\"]\ninput = \"sample:text\"\n\n\
                 "Adds the numbers it is given (standard input from a file)",
                 "LEVEL=4 -c (standard input from a pipe)",
                 "no arguments (standard input from a pipe)",
+            ]
+        );
+    }
+
+    /// So do the files beside it, with and without a comment.
+    #[test]
+    fn a_proposed_scenarios_files_always_show() {
+        let text = "schema_version = 1\n\n[[feature]]\nid = \"zip\"\nname = \"Zips\"\n\n\
+                    # Uses a dictionary\n[[scenario]]\nfeature = \"zip\"\nid = \"a\"\n\
+                    args = [\"-c\"]\ninput = \"sample:text\"\nstdin = \"pipe\"\n\
+                    files = [\"tests/a.dict\"]\n\n\
+                    [[scenario]]\nfeature = \"zip\"\nid = \"b\"\nargs = [\"--train\"]\n\
+                    files = [\"tests/a\", \"tests/b\", \"sample:rand\"]\n";
+        let shown = preview(DraftKind::Features, text, "p".into()).expect("parses");
+        let rows: Vec<&str> = shown.rows.iter().map(|(_, what)| what.as_str()).collect();
+        assert_eq!(
+            rows,
+            [
+                "Uses a dictionary (standard input from a pipe; with tests/a.dict in its folder)",
+                "--train (with tests/a, tests/b and the sample sample_rand.bin in its folder)",
             ]
         );
     }

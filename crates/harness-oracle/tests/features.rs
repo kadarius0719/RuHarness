@@ -4391,7 +4391,8 @@ fn a_project_file_is_a_scenarios_input_and_a_missing_one_is_a_skip() {
     );
     assert_eq!(
         features
-            .input_unusable(&features.scenarios[features.scenarios.len() - 1])
+            .unusable(&features.scenarios[features.scenarios.len() - 1])
+            .map(|u| u.words())
             .as_deref(),
         Some("its input data/gone.lzg is not here — put the file back or change the scenario")
     );

@@ -767,6 +767,7 @@ mod tests {
                 args: vec!["-c".into(), "{input}".into()],
                 stdout: "pipe".into(),
                 stdin: None,
+                files: Vec::new(),
                 from: vec![ic::WHOLE_PROGRAM_FROM.into()],
                 env: Default::default(),
                 one_result: None,

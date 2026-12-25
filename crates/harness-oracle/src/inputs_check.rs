@@ -18,7 +18,7 @@
 //! ([`harness_core::inputs_check`]); this module builds and runs. It
 //! changes no piece's status and no verdict: the caller writes the report.
 
-use crate::confine::{shown_offset, Confinement, Left, RunInput, ScenarioEnd, ScenarioRun};
+use crate::confine::{shown_offset, Confinement, Given, Left, ScenarioEnd, ScenarioRun};
 use crate::exec::Runner;
 use crate::sandbox::{self, HostDirs, ProfileSpec};
 use crate::scrub::Scrubber;
@@ -668,7 +668,8 @@ pub(crate) enum Outcome {
 
 /// A fingerprint of everything a C run gave: how it ended (its exit code),
 /// its stdout, its stderr and what it left in its folder beyond the input it
-/// was handed (names and bytes). A program that writes its answer to a file
+/// was handed (names and bytes), and which of the files that stood beside it
+/// are gone. A program that writes its answer to a file
 /// prints the same on every input: its stdout alone would say it reads
 /// nothing. Only compared within one check.
 fn c_result(c: &ScenarioRun) -> u64 {
@@ -677,7 +678,7 @@ fn c_result(c: &ScenarioRun) -> u64 {
     format!("{:?}", c.end).hash(&mut h);
     c.stdout.hash(&mut h);
     c.stderr.hash(&mut h);
-    c.after.hash_changes(&c.before, &mut h);
+    c.after.hash_changes(&c.before, &c.beside, &mut h);
     h.finish()
 }
 
@@ -775,6 +776,9 @@ impl Runs<'_> {
         let shape_index = i / self.inputs.len();
         let shape = &self.shapes[shape_index];
         let input = &self.inputs[i % self.inputs.len()];
+        if !can_run(shape) {
+            return Ok(Outcome::Skipped(Skip::FileUnusable));
+        }
         let Ok(bytes) = input.bytes() else {
             return Ok(Outcome::Skipped(Skip::InputUnreadable));
         };
@@ -807,6 +811,12 @@ impl Runs<'_> {
     }
 }
 
+/// Whether every file that stands beside the inputs in `shape` can be used: a
+/// run without one of them would not be that way.
+pub(crate) fn can_run(shape: &Shape) -> bool {
+    shape.files.iter().all(|f| f.unusable().is_none())
+}
+
 /// One scenario run of `bin` in `shape` on `input` (its `bytes`).
 fn run_on(
     confined: &Confinement<'_>,
@@ -815,12 +825,13 @@ fn run_on(
     input: &FoundInput,
     bytes: &[u8],
 ) -> Result<ScenarioRun, Error> {
-    let argv = shape.argv(&input.run_name);
+    let name = shape.run_name(&input.run_name);
+    let argv = shape.argv(&name);
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     confined.run_scenario(
         bin,
         &args,
-        Some(RunInput::in_form(shape, input, bytes)),
+        Given::in_form(shape, &name, bytes),
         None,
         shape.stdout(),
         &shape.variables(),
@@ -950,10 +961,11 @@ fn parts(c: &ScenarioRun, rust: &ScenarioRun) -> Vec<Part> {
         }
     }
     if !c.after.same_but_time(&rust.after) {
+        let [left, rust_left] = c.told([&c.after, &rust.after]);
         parts.push(Part {
             what: "files".into(),
             offset: None,
-            c: crate::left::two_run_differences(&c.after, &rust.after).join("; "),
+            c: crate::left::two_run_differences(&left, &rust_left).join("; "),
             rust: String::new(),
         });
     }
@@ -1086,6 +1098,7 @@ mod tests {
             collected: None,
             before: Left::Entries(Vec::new()),
             after: Left::Entries(Vec::new()),
+            beside: Vec::new(),
         }
     }
 
@@ -1228,6 +1241,18 @@ mod tests {
         assert_ne!(c_result(&a), c_result(&leaves("b.txt", "out", "2")));
         assert_ne!(c_result(&a), c_result(&leaves("b.txt", "other", "1")));
         assert_ne!(c_result(&a), c_result(&run("a.txt")));
+        // Of the files that stood beside it, which one is gone.
+        let without = |gone: &str| {
+            let mut c = run("a.txt");
+            let all = [("a.txt", "a.txt"), ("x", "x"), ("y", "y")];
+            c.before = holding(&all);
+            c.after = holding(&all.into_iter().filter(|f| f.0 != gone).collect::<Vec<_>>());
+            c.beside = vec!["x".into(), "y".into()];
+            c
+        };
+        assert_eq!(c_result(&without("x")), c_result(&without("x")));
+        assert_ne!(c_result(&without("x")), c_result(&without("y")));
+        assert_eq!(c_result(&without("")), c_result(&run("a.txt")));
         // The input taken away, or written over.
         let mut gone = run("a.txt");
         gone.after = Left::Entries(Vec::new());

@@ -19,10 +19,11 @@
 use crate::exec::{ChildEnd, ChildStdin, Ends, RunFailure, RunOutput, Runner};
 pub(crate) use crate::left::Left;
 use crate::sandbox::{self, HostDirs, RunSpec};
+use harness_core::beside::Beside;
 use harness_core::error::Error;
 use harness_core::features::Scenario;
 pub(crate) use harness_core::features::{Stdin, Stdout};
-use harness_core::inputs_check::{FoundInput, Shape};
+use harness_core::inputs_check::Shape;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -262,10 +263,14 @@ pub(crate) struct ScenarioRun {
     pub stderr: Vec<u8>,
     /// What the run left for [`Extras::collect`], when asked.
     pub collected: Option<Collected>,
-    /// The program's folder before the run (the input only, or nothing).
+    /// The program's folder before the run (the input and the scenario's
+    /// `files`, or nothing).
     pub before: Left,
     /// The program's folder after the run, the child gone.
     pub after: Left,
+    /// The names the scenario's `files` have in the folder; none without the
+    /// key.
+    pub beside: Vec<String>,
 }
 
 impl ScenarioRun {
@@ -278,6 +283,17 @@ impl ScenarioRun {
             && self.stdout == other.stdout
             && self.stderr == other.stderr
             && self.after.same_but_time(&other.after)
+    }
+
+    /// `looks` at the folders of runs like this one, as they are told to a
+    /// person. A run with files beside its input left only what it made or
+    /// changed; without them the input always counted, touched or not, and
+    /// does ([`crate::left::touched`]).
+    pub(crate) fn told<const N: usize>(&self, looks: [&Left; N]) -> [Left; N] {
+        match self.beside.is_empty() {
+            true => looks.map(Left::clone),
+            false => crate::left::touched(&self.before, looks),
+        }
     }
 }
 
@@ -294,39 +310,76 @@ pub(crate) struct RunInput<'a> {
     pub stdin: Option<Stdin>,
 }
 
-impl<'a> RunInput<'a> {
-    /// `scenario`'s input as its runs give it, `bytes` being what was read of
-    /// it; `None` for a scenario without one.
-    pub(crate) fn of(scenario: &'a Scenario, bytes: Option<&'a [u8]>) -> Option<RunInput<'a>> {
-        Some(RunInput {
-            name: scenario.input.as_ref()?.file_name(),
-            bytes: bytes?,
-            stdin: scenario.stdin,
-        })
-    }
+/// What a scenario's run is given to read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Given<'a> {
+    /// Its input, when it has one.
+    pub input: Option<RunInput<'a>>,
+    /// The files that stand beside it in the program's folder
+    /// ([`harness_core::beside`]: the rule), each of which can be used.
+    pub files: &'a [Beside],
+}
 
-    /// `input`, whose bytes are `bytes`, as the runs of the command's form
-    /// `form` give it.
-    pub(crate) fn in_form(form: &Shape, input: &'a FoundInput, bytes: &'a [u8]) -> RunInput<'a> {
-        RunInput {
-            name: &input.run_name,
-            bytes,
-            stdin: form.stdin,
+impl<'a> Given<'a> {
+    /// What `scenario`'s runs are given, `bytes` being what was read of its
+    /// input.
+    pub(crate) fn of(scenario: &'a Scenario, bytes: Option<&'a [u8]>) -> Given<'a> {
+        let input = scenario.input.as_ref().zip(bytes);
+        Given {
+            input: input.map(|(input, bytes)| RunInput {
+                name: input.file_name(),
+                bytes,
+                stdin: scenario.stdin,
+            }),
+            files: &scenario.files,
         }
     }
+
+    /// `bytes` under the name `name` as the runs of the command's form `form`
+    /// give an input ([`Shape::run_name`]).
+    pub(crate) fn in_form(form: &'a Shape, name: &'a str, bytes: &'a [u8]) -> Given<'a> {
+        Given {
+            input: Some(RunInput {
+                name,
+                bytes,
+                stdin: form.stdin,
+            }),
+            files: &form.files,
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> From<Option<RunInput<'a>>> for Given<'a> {
+    fn from(input: Option<RunInput<'a>>) -> Given<'a> {
+        Given { input, files: &[] }
+    }
+}
+
+/// Refuse a name that is none of a file directly in the program's folder.
+fn plain_name(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return Err(Error::Invariant(format!(
+            "internal: a scenario input name {name:?} must be a plain file name"
+        )));
+    }
+    Ok(())
 }
 
 /// The scenario's input file when it is the program's standard input
 /// (`stdin = "file"`): in the run's temp dir, outside the program's folder.
 const STDIN_FILE_NAME: &str = ".ruharness-stdin";
 
-/// Write a scenario's input at `path`, with the time every input has.
+/// Write a scenario's input, or a file beside it, at `path`, where nothing is
+/// yet, with the time every input has.
 fn write_input(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    std::fs::write(path, bytes).map_err(|e| Error::io(path, e))?;
-    let file = std::fs::File::options()
+    use std::io::Write;
+    let mut file = std::fs::File::options()
         .write(true)
+        .create_new(true)
         .open(path)
         .map_err(|e| Error::io(path, e))?;
+    file.write_all(bytes).map_err(|e| Error::io(path, e))?;
     file.set_modified(SCENARIO_INPUT_MTIME)
         .map_err(|e| Error::io(path, e))
 }
@@ -389,11 +442,12 @@ impl Confinement<'_> {
     /// the one path every run of a scenario uses, `<build>/f/<name>` — with
     /// `args` (`{input}` already the bare file name), its cwd a folder
     /// ([`SCENARIO_CWD`]) of a fresh temp dir (its `TMPDIR`) that holds only
-    /// the input (`input`: its file name and bytes, written with a fixed
-    /// modification time), or nothing when the input is its standard input
+    /// the input (`given`: its file name and bytes, written with a fixed
+    /// modification time), or no input when that is its standard input
     /// ([`RunInput::stdin`]: a file outside its folder, opened for reading
     /// only, or a pipe closed after the last byte; every other run has an
-    /// empty one); under the scenario profile; its
+    /// empty one), and the scenario's `files` ([`Given::files`]: their names
+    /// and bytes, with the same time); under the scenario profile; its
     /// process group killed when it exits. Both streams are rewritten
     /// one-to-one: `$` → `$$`, then the temp dir → `$TMPDIR`, then `bin`'s
     /// directory → `$PROGDIR`.
@@ -405,11 +459,11 @@ impl Confinement<'_> {
     /// ([`STDOUT_FILE_NAME`] in the temp dir, outside its folder), read back
     /// as its stdout — at most the runner's output cap, past it
     /// [`ScenarioEnd::Overflow`] — and rewritten as a pipe's is.
-    pub(crate) fn run_scenario(
+    pub(crate) fn run_scenario<'g>(
         &self,
         bin: &Path,
         args: &[&str],
-        input: Option<RunInput<'_>>,
+        given: impl Into<Given<'g>>,
         notes: Option<NotesFile>,
         stdout: Stdout,
         variables: &[(&str, &str)],
@@ -417,7 +471,8 @@ impl Confinement<'_> {
         let tmp = RunTmp::create()?;
         // The program's own folder, inside the run's temp dir: `$TMPDIR`
         // (where the map's notes go) is not its cwd, so a program that lists
-        // its folder sees only its input (review M8).
+        // its folder sees only its input and the files beside it (review M8).
+        let Given { input, files } = given.into();
         let cwd = tmp.path().join(SCENARIO_CWD);
         std::fs::create_dir(&cwd).map_err(|e| Error::io(&cwd, e))?;
         let stdin = match input {
@@ -427,11 +482,7 @@ impl Confinement<'_> {
                 bytes,
                 stdin: None,
             }) => {
-                if name.is_empty() || name.contains('/') || name.starts_with('.') {
-                    return Err(Error::Invariant(format!(
-                        "internal: a scenario input name {name:?} must be a plain file name"
-                    )));
-                }
+                plain_name(name)?;
                 write_input(&cwd.join(name), bytes)?;
                 ChildStdin::Nothing
             }
@@ -450,6 +501,18 @@ impl Confinement<'_> {
                 ..
             }) => ChildStdin::Pipe(bytes.to_vec()),
         };
+        for file in files {
+            plain_name(file.name())?;
+            // Whoever runs a scenario passes over one with a file that cannot
+            // be used.
+            let bytes = file.bytes().map_err(|why| {
+                Error::Invariant(format!(
+                    "internal: the bytes of a file are not here: {why:?}"
+                ))
+            })?;
+            write_input(&cwd.join(file.name()), bytes)?;
+        }
+        let beside: Vec<String> = files.iter().map(|f| f.name().to_string()).collect();
         // The features map's notes file, before every run of a scenario —
         // plain and probed alike, so the three runs' temp dirs hold the same
         // entries (docs/FEATURES-PROBE-REDESIGN.md §3.6).
@@ -459,8 +522,8 @@ impl Confinement<'_> {
             file.set_len(notes.len)
                 .map_err(|e| Error::io(&notes_path, e))?;
         }
-        // What the program's folder holds before it runs: the input only, and
-        // nothing when that is its standard input.
+        // What the program's folder holds before it runs: the input, unless
+        // that is its standard input, and the scenario's files.
         let before = crate::left::look(&cwd);
         // A scenario's stdout as a regular file (`stdout = "file"`): made
         // here, outside the program's folder, and read back through the
@@ -521,6 +584,7 @@ impl Confinement<'_> {
                     collected: None,
                     after: crate::left::look(&cwd),
                     before,
+                    beside,
                 })
             }
         };
@@ -589,6 +653,7 @@ impl Confinement<'_> {
             collected,
             before,
             after,
+            beside,
         })
         // `tmp` is dropped (removed) here, after the child is gone.
     }
@@ -1300,6 +1365,7 @@ int main(int argc, char **argv) {
             collected: None,
             before: Left::empty(),
             after: Left::empty(),
+            beside: Vec::new(),
         };
         let mut collected = run.clone();
         collected.collected = Some(Collected::Missing);
@@ -1399,6 +1465,71 @@ int main(int argc, char **argv) {
             .expect("runs");
         assert_eq!(big.end, ScenarioEnd::Overflow);
         assert!(big.stdout.is_empty());
+    }
+
+    /// The files of a scenario stand in its folder with their names and bytes
+    /// and the time an input has, with an input there, on standard input, or
+    /// with none; two of one name are no run at all.
+    #[test]
+    fn a_scenario_run_starts_with_the_files_beside_its_input() {
+        use harness_core::features::{Input, Sample};
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("scenario-beside");
+        let root = tmp.path().canonicalize().expect("root");
+        let f = root.join("f");
+        std::fs::create_dir_all(&f).expect("f/");
+        let bin = f.join("tool");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nls -A\ncat x.dict\nif [ in.txt -nt x.dict ]; then echo newer; fi\n\
+             if [ \"$1\" = write ]; then printf made > x.dict; fi\n",
+        )
+        .expect("script");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let r = runner(&root);
+        let c = scenario_confinement(&r, None, &root);
+        let files = [
+            Beside::new(Input::Sample(Sample::Empty)),
+            Beside::of(Input::File("d/x.dict".into()), &Ok(b"words\n".to_vec())),
+        ];
+        let given = |input| Given {
+            input,
+            files: &files,
+        };
+        let run = |args: &[&str], given: Given<'_>| {
+            c.run_scenario(&bin, args, given, None, Stdout::Pipe, &[])
+        };
+        let folder = run(&[], given(in_folder("in.txt", b"abc"))).expect("runs");
+        assert_eq!(
+            text(&folder.stdout),
+            "in.txt\nsample_empty\nx.dict\nwords\n"
+        );
+        let entries = |left: &Left| match left {
+            Left::Entries(e) => e.clone(),
+            Left::TooMuch => panic!("too much"),
+        };
+        let before = entries(&folder.before);
+        assert_eq!(before.len(), 3);
+        assert!(before.iter().all(|e| e.mtime == before[0].mtime));
+        assert_eq!(before[0].mtime, Some(std::time::UNIX_EPOCH));
+        assert_eq!(folder.after, folder.before);
+        assert_eq!(folder.beside, ["sample_empty", "x.dict"]);
+        for input in [
+            None,
+            on_stdin(b"abc", Stdin::File),
+            on_stdin(b"abc", Stdin::Pipe),
+        ] {
+            let ran = run(&[], given(input)).expect("runs");
+            assert_eq!(text(&ran.stdout), "sample_empty\nx.dict\nwords\n");
+        }
+        // The next run finds them as they were, whatever this one did.
+        let wrote = run(&["write"], given(None)).expect("runs");
+        assert_ne!(wrote.after, wrote.before);
+        let [told] = wrote.told([&wrote.after]);
+        assert_eq!(entries(&told).len(), 1);
+        assert_eq!(run(&[], given(None)).expect("runs").before, wrote.before);
+        let taken = run(&[], given(in_folder("x.dict", b"abc")));
+        assert!(taken.is_err(), "{taken:?}");
     }
 
     #[test]

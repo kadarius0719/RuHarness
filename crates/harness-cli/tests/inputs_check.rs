@@ -118,6 +118,7 @@ fn every_run_is_identical_and_the_report_is_written() {
     assert_eq!(report.pieces[0].unit, "u001-katajainen");
     assert_eq!(
         harness_core::inputs_check::state(
+            &root,
             Some(&report),
             &harness_core::features::accepted_rust(&ctx)
         ),

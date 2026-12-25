@@ -729,3 +729,47 @@ fn an_input_on_standard_input_is_shown_as_it_is_typed() {
         assert!(words.contains(line), "{line}\n{screen}");
     }
 }
+
+/// The files beside an input stand after the typed line: two runs that differ
+/// only in them are two lines, and one that is not there is named.
+#[test]
+fn the_files_beside_an_input_are_shown_with_the_run() {
+    let with = |id: &str, files: &str| {
+        format!(
+            "[[scenario]]\nfeature = \"gzip\"\nid = \"{id}\"\nargs = [\"-c\", \"{{input}}\"]\n\
+             input = \"sample:empty\"\nfiles = [{files}]\n"
+        )
+    };
+    let text = format!(
+        "{FEATURES_TOML}{}{}",
+        with("one", "\"harness.toml\""),
+        with("two", "\"tests/gone.dict\", \"sample:rand\"")
+    );
+    let mut app = zopfli_with_features("feat-files", &text);
+    let command = |id: &str| feature_command(&app, &format!("feature:gzip/{id}"));
+    assert_eq!(
+        ["one", "two"].map(|id| command(id).expect("a scenario")),
+        [
+            "Compress to gzip: zopfli -c sample_empty (with harness.toml in its folder)",
+            "Compress to gzip: zopfli -c sample_empty (with tests/gone.dict and the sample \
+             sample_rand.bin in its folder)",
+        ]
+    );
+    app.select(Selection::Feature("gzip".into()));
+    app.focus = Focus::View;
+    let screen = super::text(&render(&mut app, 80, 50));
+    let words = screen
+        .lines()
+        .filter_map(|l| l.split("││").nth(1))
+        .map(|l| l.trim_end_matches('│').trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for line in [
+        "one · zopfli -c sample_empty (the sample: an empty file; with harness.toml in its folder)",
+        "two · zopfli -c sample_empty (the sample: an empty file; with tests/gone.dict and the \
+         sample sample_rand.bin in its folder)",
+        "⚑ its file tests/gone.dict is not here — put the file back or change the scenario",
+    ] {
+        assert!(words.contains(line), "{line}\n{screen}");
+    }
+}

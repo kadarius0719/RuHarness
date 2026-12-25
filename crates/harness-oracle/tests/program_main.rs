@@ -536,13 +536,13 @@ fn the_inputs_check_takes_the_cargo_built_program_once_main_is_accepted() {
     );
     // The report goes out of date when main's Rust changes.
     let now = ic::pieces_now(&target);
-    assert_eq!(ic::state(Some(&report), &now), ic::State::Fresh);
+    assert_eq!(ic::state(root, Some(&report), &now), ic::State::Fresh);
     write(
         &root.join("migration/units/u-main/u_main_rs/src/logic.rs"),
         &format!("{}\n// changed\n", two::MAIN_LOGIC_RS),
     );
     let now = ic::pieces_now(&target);
-    assert_eq!(ic::state(Some(&report), &now), ic::State::OutOfDate);
+    assert_eq!(ic::state(root, Some(&report), &now), ic::State::OutOfDate);
 }
 
 /// The lines the check says while it works.
@@ -613,10 +613,10 @@ fn a_piece_whose_own_library_does_not_build_is_rust_in_the_program_cargo_built()
     // What makes a report current is as it was: an older one that says C of
     // that piece is current too.
     let now = ic::pieces_now(&target);
-    assert_eq!(ic::state(Some(&report), &now), ic::State::Fresh);
+    assert_eq!(ic::state(root, Some(&report), &now), ic::State::Fresh);
     let mut older = report.clone();
     older.pieces[0].in_use = "c".into();
-    assert_eq!(ic::state(Some(&older), &now), ic::State::Fresh);
+    assert_eq!(ic::state(root, Some(&older), &now), ic::State::Fresh);
 
     // Cargo cannot build the program: nothing ran, and that is the result.
     two::place_main(root, "this is not Rust\n");

@@ -8,6 +8,7 @@
 //! describes the program ([`state`]), and the report's words for people
 //! ([`summary_line`]). The builds and the runs are the oracle's.
 
+use crate::beside::{self, Beside};
 use crate::error::Error;
 use crate::features::{Sample, Scenario, Stdin, Stdout, INPUT_ARG};
 use crate::ledger::Ledger;
@@ -278,6 +279,12 @@ pub struct Shape {
     /// run's folder, as it is without the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdin: Option<Stdin>,
+    /// The files that stand beside each input in the run's folder (a
+    /// scenario's `files`), each as the features file writes it and with the
+    /// digest of the bytes the runs were given, in the order of their names;
+    /// omitted when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Beside>,
     /// The environment variables a scenario sets for it
     /// ([`crate::features::Scenario::env`]); omitted when it sets none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -332,6 +339,7 @@ impl Shape {
             }
             .to_string(),
             stdin: scenario.stdin,
+            files: scenario.files.clone(),
             env: scenario.env.clone(),
             from: vec![format!("{}/{}", scenario.feature, scenario.id)],
             one_result: None,
@@ -340,13 +348,37 @@ impl Shape {
     }
 
     /// Whether both are the same way of running the program: all that a run
-    /// is given but its input. Where they come from and what their runs came
-    /// to is no part of it.
+    /// is given but its input, the bytes of the files beside it included.
+    /// Where they come from and what their runs came to is no part of it.
     pub fn same_way(&self, other: &Shape) -> bool {
+        self.same_but_files(other) && beside::same_files(&self.files, &other.files)
+    }
+
+    /// [`Shape::same_way`], whatever the files beside the input.
+    fn same_but_files(&self, other: &Shape) -> bool {
         self.args == other.args
             && self.stdout == other.stdout
             && self.stdin == other.stdin
             && self.env == other.env
+    }
+
+    /// Whether both are one way but for the bytes of the files beside the
+    /// input: the files have the same names.
+    pub fn same_but_bytes(&self, other: &Shape) -> bool {
+        let names =
+            |s: &Shape| -> Vec<String> { s.files.iter().map(|f| f.name().to_string()).collect() };
+        self.same_but_files(other) && names(self) == names(other)
+    }
+
+    /// The name an input has in this way's runs, `run_name` being its own
+    /// ([`FoundInput::run_name`]): that, with `f` in front, again until none
+    /// of the files beside it has the name.
+    pub fn run_name(&self, run_name: &str) -> String {
+        let mut name = run_name.to_string();
+        while (self.files.iter()).any(|f| beside::one_name(f.name(), &name)) {
+            name.insert(0, 'f');
+        }
+        name
     }
 
     /// The arguments for an input copied in as `run_name`.
@@ -383,7 +415,8 @@ impl Shape {
     /// The arguments as a person reads them: the variables it sets, as a
     /// shell writes them (`LEVEL=3`), and the flags without `{input}`, or
     /// `no flags`; then how the input is given, when that is on standard
-    /// input ([`Stdin::words`]).
+    /// input ([`Stdin::words`]), and which files stand beside it
+    /// ([`beside::words`]).
     pub fn words(&self) -> String {
         let flags: Vec<String> = self
             .env
@@ -396,10 +429,9 @@ impl Shape {
         } else {
             flags.join(" ")
         };
-        match self.stdin {
-            Some(stdin) => format!("{flags} ({})", stdin.words()),
-            None => flags,
-        }
+        let stdin = self.stdin.map_or("", Stdin::words);
+        let files = beside::words(&self.files, crate::text::safe_line);
+        format!("{flags}{}", beside::aside([stdin.to_string(), files]))
     }
 }
 
@@ -419,6 +451,7 @@ pub fn shapes(whole_program: &[String], scenarios: &[Scenario]) -> (Vec<Shape>, 
             .collect(),
         stdout: "pipe".to_string(),
         stdin: None,
+        files: Vec::new(),
         env: BTreeMap::new(),
         from: vec![WHOLE_PROGRAM_FROM.to_string()],
         one_result: None,
@@ -460,17 +493,21 @@ pub enum Skip {
     CUnstable,
     /// The input could not be read when its run came.
     InputUnreadable,
+    /// A file that stands beside the input in this way could not be used: no
+    /// input is run in it.
+    FileUnusable,
 }
 
 impl Skip {
     /// Every reason, in the order the words list them.
-    pub const ALL: [Skip; 6] = [
+    pub const ALL: [Skip; 7] = [
         Skip::CTimedOut,
         Skip::CCrashed,
         Skip::COverflow,
         Skip::CExecFailed,
         Skip::CUnstable,
         Skip::InputUnreadable,
+        Skip::FileUnusable,
     ];
 
     /// Its token in the report's counts.
@@ -482,6 +519,7 @@ impl Skip {
             Skip::CExecFailed => "c-exec-failed",
             Skip::CUnstable => "c-unstable",
             Skip::InputUnreadable => "input-unreadable",
+            Skip::FileUnusable => "file-unusable",
         }
     }
 
@@ -499,6 +537,7 @@ impl Skip {
             Skip::CExecFailed => "the C program could not be started".into(),
             Skip::CUnstable => "the C program gives different results on the same input".into(),
             Skip::InputUnreadable => "the input could not be read".into(),
+            Skip::FileUnusable => "a file to stand beside the input could not be used".into(),
         }
     }
 }
@@ -682,10 +721,14 @@ pub fn load(ledger: &Ledger) -> Option<Report> {
 /// Whether a report still describes the program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// The pieces in Rust, and their Rust, are those it ran.
+    /// The pieces in Rust, and their Rust, are those it ran, and the files it
+    /// put beside the inputs are as they were.
     Fresh,
     /// A piece's Rust changed, or a piece came into or left Rust, since.
     OutOfDate,
+    /// Not so, and a file that stood beside the inputs in some of its runs
+    /// ([`Shape::files`]) changed since, or is gone.
+    OtherFiles,
     /// There is no report.
     None,
 }
@@ -725,8 +768,9 @@ pub fn plan_pieces(ctx: &crate::config::TargetContext) -> Option<usize> {
 
 /// The report's state against the pieces in Rust now (`pieces_now`:
 /// unit id and crate digest, in the plan's order, as [`pieces_now`] gives
-/// them).
-pub fn state(report: Option<&Report>, pieces_now: &[(String, String)]) -> State {
+/// them) and the files under `root` that its runs put beside the inputs: each
+/// is read again. A report of no such run is held to the pieces alone.
+pub fn state(root: &Path, report: Option<&Report>, pieces_now: &[(String, String)]) -> State {
     let Some(report) = report else {
         return State::None;
     };
@@ -736,10 +780,18 @@ pub fn state(report: Option<&Report>, pieces_now: &[(String, String)]) -> State 
             .iter()
             .zip(pieces_now)
             .all(|(p, (unit, rust))| p.unit == *unit && p.rust == *rust);
-    if same {
-        State::Fresh
-    } else {
-        State::OutOfDate
+    if !same {
+        return State::OutOfDate;
+    }
+    let mut files: Vec<&Beside> = Vec::new();
+    for file in report.shapes.iter().flat_map(|s| &s.files) {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    match files.iter().all(|f| f.now(root).hash == f.hash) {
+        true => State::Fresh,
+        false => State::OtherFiles,
     }
 }
 
@@ -1128,6 +1180,7 @@ mod tests {
                     },
                     stdout: "pipe".into(),
                     stdin: None,
+                    files: Vec::new(),
                     from: vec![],
                     env: Default::default(),
                     one_result: *o,
@@ -1365,6 +1418,7 @@ mod tests {
             args: args.iter().map(|s| (*s).to_string()).collect(),
             input: None,
             stdin: None,
+            files: Vec::new(),
             stdout,
             env: BTreeMap::new(),
         }
@@ -1482,19 +1536,31 @@ mod tests {
                 .collect()
         };
         let r = report(&[("u-a", "blake3:1"), ("u-b", "blake3:2")]);
-        assert_eq!(state(None, &now(&[("u-a", "blake3:1")])), State::None);
         assert_eq!(
-            state(Some(&r), &now(&[("u-a", "blake3:1"), ("u-b", "blake3:2")])),
+            state(Path::new("/nowhere"), None, &now(&[("u-a", "blake3:1")])),
+            State::None
+        );
+        assert_eq!(
+            state(
+                Path::new("/nowhere"),
+                Some(&r),
+                &now(&[("u-a", "blake3:1"), ("u-b", "blake3:2")])
+            ),
             State::Fresh
         );
         // A piece's Rust changed.
         assert_eq!(
-            state(Some(&r), &now(&[("u-a", "blake3:1"), ("u-b", "blake3:3")])),
+            state(
+                Path::new("/nowhere"),
+                Some(&r),
+                &now(&[("u-a", "blake3:1"), ("u-b", "blake3:3")])
+            ),
             State::OutOfDate
         );
         // A piece came into Rust, or left it.
         assert_eq!(
             state(
+                Path::new("/nowhere"),
                 Some(&r),
                 &now(&[
                     ("u-a", "blake3:1"),
@@ -1505,7 +1571,11 @@ mod tests {
             State::OutOfDate
         );
         assert_eq!(
-            state(Some(&r), &now(&[("u-a", "blake3:1")])),
+            state(
+                Path::new("/nowhere"),
+                Some(&r),
+                &now(&[("u-a", "blake3:1")])
+            ),
             State::OutOfDate
         );
     }
@@ -1567,6 +1637,7 @@ mod tests {
                 args: vec![format!("-{i}"), "{input}".into()],
                 stdout: "pipe".into(),
                 stdin: None,
+                files: Vec::new(),
                 from: vec![],
                 env: Default::default(),
                 one_result: None,
@@ -1641,6 +1712,7 @@ mod tests {
             args: vec!["{input}".into()],
             stdout: "pipe".into(),
             stdin: None,
+            files: Vec::new(),
             from: vec![],
             env: Default::default(),
             one_result: None,
@@ -1848,6 +1920,124 @@ mod tests {
             text
         );
         assert_eq!(serde_json::from_str::<Report>(text).expect("reads"), report);
+    }
+
+    fn beside(files: &[&str]) -> Vec<Beside> {
+        files
+            .iter()
+            .map(|f| Beside::new(crate::features::Input::from(f.to_string())))
+            .collect()
+    }
+
+    /// Forms that differ only in the files beside the input, or only in what
+    /// those hold, are forms of their own, and no two are shown alike.
+    #[test]
+    fn the_files_beside_an_input_make_a_way_of_their_own() {
+        let with = |id: &str, files: &[&str]| Scenario {
+            files: beside(files),
+            ..scenario("zip", id, &["-c", "{input}"], Stdout::Pipe)
+        };
+        let piped = Scenario {
+            stdin: Some(Stdin::Pipe),
+            ..with("piped", &["a/x.dict"])
+        };
+        let scenarios = [
+            with("one", &["a/x.dict"]),
+            with("again", &["a/x.dict"]),
+            with("two", &["a/x.dict", "sample:rand"]),
+            piped,
+            // It has no input to take many of.
+            Scenario {
+                args: vec!["--train".into()],
+                ..with("train", &["a/x.dict"])
+            },
+        ];
+        let (ways, _) = shapes(&["-c".to_string()], &scenarios);
+        let from: Vec<String> = ways.iter().map(|w| w.from.join(" ")).collect();
+        assert_eq!(
+            from,
+            ["whole-program", "zip/one zip/again", "zip/two", "zip/piped"]
+        );
+        assert_eq!(
+            ways.iter().map(Shape::words).collect::<Vec<_>>(),
+            [
+                "-c",
+                "-c (with a/x.dict in its folder)",
+                "-c (with a/x.dict and the sample sample_rand.bin in its folder)",
+                "-c (standard input from a pipe; with a/x.dict in its folder)",
+            ]
+        );
+        for (i, a) in ways.iter().enumerate() {
+            for (j, b) in ways.iter().enumerate() {
+                assert_eq!(a.same_way(b), i == j);
+            }
+        }
+        // As a report holds it: the digest of the bytes, and none of a file
+        // that could not be read.
+        let mut held = ways[2].clone();
+        held.files[1] = Beside::of(held.files[1].file.clone(), &Ok(b"xyz".to_vec()));
+        let json = serde_json::to_string(&held).expect("json");
+        assert_eq!(
+            json,
+            format!(
+                r#"{{"args":["-c","{{input}}"],"stdout":"pipe","files":[{{"file":"a/x.dict"}},{{"file":"sample:rand","hash":"{}"}}],"from":["zip/two"]}}"#,
+                crate::hash::bytes_hash(b"xyz")
+            )
+        );
+        assert_eq!(serde_json::from_str::<Shape>(&json).expect("read"), held);
+        assert!(!held.same_way(&ways[2]), "other bytes");
+        assert!(held.same_but_bytes(&ways[2]));
+        assert!(!ways[1].same_but_bytes(&ways[2]), "other names");
+    }
+
+    /// An input that has the name of a file beside it gets another, `f` in
+    /// front, until it has one of its own.
+    #[test]
+    fn an_input_never_takes_the_name_of_a_file_beside_it() {
+        let way = |files: &[&str]| Shape {
+            files: beside(files),
+            ..shapes(&[], &[]).0[0].clone()
+        };
+        assert_eq!(way(&[]).run_name("a.txt"), "a.txt");
+        assert_eq!(way(&["d/b.txt"]).run_name("a.txt"), "a.txt");
+        assert_eq!(way(&["d/a.txt"]).run_name("a.txt"), "fa.txt");
+        assert_eq!(way(&["d/a.txt"]).argv("fa.txt"), ["fa.txt"]);
+        assert_eq!(way(&["d/a.txt", "d/fa.txt"]).run_name("a.txt"), "ffa.txt");
+        // A Mac's folder holds one of the two.
+        assert_eq!(way(&["d/A.TXT"]).run_name("a.txt"), "fa.txt");
+        assert_eq!(way(&["d/K"]).run_name("\u{212a}"), "f\u{212a}");
+    }
+
+    /// A report is of the files its runs put beside the inputs, too: once one
+    /// holds other bytes, or cannot be read, it is out of date. One without
+    /// such runs is held to the pieces alone.
+    #[test]
+    fn a_report_goes_out_of_date_with_a_file_beside_the_inputs() {
+        let root = Tmp::new("beside-state");
+        let file = root.0.join("x.dict");
+        std::fs::write(&file, "one").unwrap();
+        let mut r = report(&[("u-a", "blake3:1")]);
+        let now = [("u-a".to_string(), "blake3:1".to_string())];
+        let is = |r: &Report| state(&root.0, Some(r), &now);
+        assert_eq!(is(&r), State::Fresh);
+        let sample = beside(&["sample:rand"]).remove(0);
+        r.shapes = vec![Shape {
+            files: vec![sample, beside(&["x.dict"])[0].now(&root.0)],
+            ..shapes(&[], &[]).0[0].clone()
+        }];
+        let r: Report = serde_json::from_slice(&r.to_bytes().unwrap()).unwrap();
+        assert_eq!(is(&r), State::Fresh);
+        std::fs::write(&file, "two").unwrap();
+        assert_eq!(is(&r), State::OtherFiles);
+        assert_eq!(
+            state(&root.0, Some(&r), &[]),
+            State::OutOfDate,
+            "the pieces first"
+        );
+        std::fs::write(&file, "one").unwrap();
+        assert_eq!(is(&r), State::Fresh);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(is(&r), State::OtherFiles);
     }
 
     /// Forms that differ only in how the input is given are forms of their

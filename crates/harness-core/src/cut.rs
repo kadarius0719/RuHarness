@@ -180,6 +180,10 @@ pub struct Checked {
     /// The scenarios whose input file could not be read.
     #[serde(default)]
     pub scenarios_unreadable: u64,
+    /// The scenarios one of whose `files` ([`crate::beside`]) could not be
+    /// read; left out when there is none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub scenarios_without_a_file: u64,
     /// The input files the others ran on, each in every way below.
     pub inputs: usize,
     /// The input files there were beside them: not run, for time.
@@ -204,6 +208,11 @@ pub struct Checked {
     /// The runs that could not be compared (the original itself does not
     /// give the same result twice, crashes or does not finish).
     pub skipped: u64,
+}
+
+/// Whether a count that is left out when it is 0 is 0.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A file too large for one question that could not be cut.

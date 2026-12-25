@@ -100,7 +100,10 @@ impl Left {
     /// that is new or not as it was (path, kind, permissions, size, contents,
     /// link target), and how many of the old ones are gone (how many, not
     /// which: the input's own name is not something the run chose).
-    pub(crate) fn hash_changes(&self, before: &Left, hasher: &mut impl Hasher) {
+    ///
+    /// `beside` are the names of the files that stood beside the input: which
+    /// of those are gone is the run's doing, and is added.
+    pub(crate) fn hash_changes(&self, before: &Left, beside: &[String], hasher: &mut impl Hasher) {
         let (Left::Entries(after), Left::Entries(before)) = (self, before) else {
             "too much".hash(hasher);
             return;
@@ -116,11 +119,15 @@ impl Left {
             e.content.hash(hasher);
             e.target.hash(hasher);
         }
-        before
-            .iter()
-            .filter(|b| !after.iter().any(|a| a.path == b.path))
-            .count()
-            .hash(hasher);
+        let gone = || {
+            before
+                .iter()
+                .filter(|b| !after.iter().any(|a| a.path == b.path))
+        };
+        gone().count().hash(hasher);
+        for e in gone().filter(|e| beside.iter().any(|name| name.as_bytes() == e.path)) {
+            e.path.hash(hasher);
+        }
     }
 
     /// How many entries of `self` (the look after a run) are new or changed
@@ -134,6 +141,28 @@ impl Left {
             _ => MAX_LEFT_ENTRIES as u64 + 1,
         }
     }
+}
+
+/// `looks`, each of a run that started from `before`, without what was there
+/// before and no run touched: every entry that each of them holds as it was,
+/// its time included. What one run changed or took away stays in all of them,
+/// so that they still differ by it. A look that is too much changes nothing.
+pub(crate) fn touched<const N: usize>(before: &Left, looks: [&Left; N]) -> [Left; N] {
+    let entries = |look: &Left| match look {
+        Left::Entries(e) => Some(e.clone()),
+        Left::TooMuch => None,
+    };
+    let (Some(before), Some(all)) = (
+        entries(before),
+        looks.iter().map(|l| entries(l)).collect::<Option<Vec<_>>>(),
+    ) else {
+        return looks.map(Left::clone);
+    };
+    let untouched = |e: &Entry| before.contains(e) && all.iter().all(|look| look.contains(e));
+    looks.map(|look| match look {
+        Left::Entries(e) => Left::Entries(e.iter().filter(|e| !untouched(e)).cloned().collect()),
+        Left::TooMuch => Left::TooMuch,
+    })
 }
 
 /// Look at `dir` (see the module's doc). A folder or entry that cannot be
@@ -629,6 +658,45 @@ mod tests {
                 file("b", b"y", 0o644, 1)
             ])),
             "; 2 files identical"
+        );
+    }
+
+    /// What stood beside an input and no run touched is told of in no words;
+    /// what one of them changed, took away or put in its place is.
+    #[test]
+    fn what_no_run_touched_is_not_told_of() {
+        let (input, dict) = (file("in", b"i", 0o644, 0), file("dict", b"d", 0o644, 0));
+        let out = |bytes: &[u8]| file("out", bytes, 0o644, 9);
+        let before = Left::Entries(vec![dict.clone(), input.clone()]);
+        let with = |more: &[Entry]| Left::Entries(more.to_vec());
+        let plain = with(&[dict.clone(), input.clone(), out(b"o")]);
+        let [a, b] = touched(&before, [&plain, &plain]);
+        assert_eq!((a, b), (with(&[out(b"o")]), with(&[out(b"o")])));
+        let words = |one: &Left, other: &Left| {
+            let [one, other] = touched(&before, [one, other]);
+            two_run_differences(&one, &other).join("; ")
+        };
+        assert_eq!(
+            words(&plain, &with(&[dict.clone(), input.clone(), out(b"")])),
+            "file 1 of 1 differs: contents (sizes 1 vs 0)"
+        );
+        let gone = with(&[input.clone(), out(b"o")]);
+        assert_eq!(words(&plain, &gone), "files left differ (2 vs 1)");
+        assert_eq!(words(&gone, &gone), "");
+        let rewritten = with(&[file("dict", b"dd", 0o644, 9), input.clone(), out(b"o")]);
+        assert_eq!(
+            words(&plain, &rewritten),
+            "file 1 of 2 differs: contents (sizes 1 vs 2)"
+        );
+        // Written over with the same bytes: the run did that too.
+        let same = with(&[file("dict", b"d", 0o644, 9), input.clone()]);
+        assert_eq!(
+            touched(&before, [&same]),
+            [with(&[file("dict", b"d", 0o644, 9)])]
+        );
+        assert_eq!(
+            touched(&before, [&Left::TooMuch, &plain]),
+            [Left::TooMuch, plain.clone()]
         );
     }
 

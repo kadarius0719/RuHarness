@@ -69,13 +69,13 @@ fn a_faithful_program_agrees_on_every_run() {
     // The report describes the program as it stands now, and stops doing
     // so once the piece's Rust changes.
     let now = harness_core::features::accepted_rust(&target);
-    assert_eq!(ic::state(Some(&report), &now), ic::State::Fresh);
+    assert_eq!(ic::state(root, Some(&report), &now), ic::State::Fresh);
     write(
         &root.join("migration/units/u-callee/callee_rs/src/lib.rs"),
         &format!("{}\n// changed\n", two::CALLEE_RS),
     );
     let now = harness_core::features::accepted_rust(&target);
-    assert_eq!(ic::state(Some(&report), &now), ic::State::OutOfDate);
+    assert_eq!(ic::state(root, Some(&report), &now), ic::State::OutOfDate);
     // The program as it stands stays in its build folder for a look.
     assert!(root.join("migration/build/.inputs-check/m/two").is_file());
 }

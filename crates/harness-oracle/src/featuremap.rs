@@ -4,7 +4,7 @@
 //! plain — and the notes read back into `map.json`'s records. Nothing here
 //! gates anything; the map only says which functions each scenario ran.
 
-use crate::confine::{Collected, Confinement, NotesFile, RunInput, ScenarioEnd, ScenarioRun};
+use crate::confine::{Collected, Confinement, Given, NotesFile, ScenarioEnd, ScenarioRun};
 use crate::exec::Runner;
 use crate::features::place;
 use crate::probebuild::{Build, Cc};
@@ -97,19 +97,19 @@ fn map_inner(
     for (i, scenario) in features.scenarios.iter().enumerate() {
         let argv = scenario.argv();
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        // The input's bytes, read once with the snapshot (§14.1): a file
-        // the run cannot use marks the scenario, and the others still run.
-        let bytes = match features.input_bytes(scenario) {
-            None => None,
-            Some(Ok(bytes)) => Some(bytes),
-            Some(Err(why)) => {
-                let record = ScenarioRecord::input_unusable(&scenario.feature, &scenario.id, why);
+        // The bytes of the files it names, read once with the snapshot
+        // (§14.1): a file the run cannot use marks the scenario, and the
+        // others still run.
+        let bytes = match features.for_a_run(scenario) {
+            Ok(bytes) => bytes,
+            Err(unusable) => {
+                let record = ScenarioRecord::of_unusable(scenario, &unusable);
                 progress.scenario(&record, i + 1, of);
                 records.push(record);
                 continue;
             }
         };
-        let input = RunInput::of(scenario, bytes.as_deref());
+        let given = Given::of(scenario, bytes.as_deref());
         let run = |bin: &Path, read: bool| -> Result<ScenarioRun, Error> {
             place(bin, &run_path)?;
             let notes = NotesFile {
@@ -119,7 +119,7 @@ fn map_inner(
             confined.run_scenario(
                 &run_path,
                 &args,
-                input,
+                given,
                 Some(notes),
                 scenario.stdout,
                 &scenario.variables(),
