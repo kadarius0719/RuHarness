@@ -529,8 +529,20 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 ///   this profile's pinned text does. NEVER test this lock by trying it;
 /// - the system's own process inspectors are not started either, by their
 ///   exact paths: a project may have a test program called `sample`;
-/// - no signal to and nothing read about a process outside the run's own
-///   sandbox; no other process's arguments and environment;
+/// - and the same refused at the door: stopping another process and letting it
+///   go on, and, by number, the system calls and traps that ask for control of
+///   one, so that nothing rests on the order in which macOS makes its checks.
+///   These lines are not tried either, only pinned and (the first) asked about;
+/// - no signal to a process outside the run's own sandbox; of such a process
+///   not its arguments, its environment, its program's path or anything else
+///   macOS counts as `process-info*`. The system's plain list (`KERN_PROC_ALL`: numbers,
+///   names, owners) stays readable, for test programs ask it about themselves;
+/// - no second name (a hard link) but for a file of the three written folders,
+///   and no clone of a file the run may not read. A link's rule looks at both
+///   names, a clone's at the file that is cloned (tried on macOS 27). There,
+///   macOS also refuses by itself a link whose new name would allow what the
+///   old one does not, which alone keeps a file outside out; these lines say
+///   it, so that it does not rest on that;
 /// - no system service at all (`mach*` again): the compiler, `make` and Python
 ///   need none, and without them no application, clipboard, keychain,
 ///   notification, job or Apple event is in reach;
@@ -588,14 +600,25 @@ pub(crate) fn render_own_tests_profile(spec: &OwnTestsSpec<'_>) -> Result<String
     out.push_str(&format!(
         ")\n(allow file-read* (subpath {run}))\n(deny process-exec*"
     ));
-    // Nor started from there: a program may be started without being read.
+    // Nor started from there (a program may be started without being read),
+    // nor cloned from there.
     for dir in &denied {
         out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
     }
     out.push_str(&format!(
-        ")\n(allow process-exec* (subpath {run}))\n(deny file-write* (subpath \"/\"))\n(allow \
-         file-write*"
+        ")\n(allow process-exec* (subpath {run}))\n(deny file-clone"
     ));
+    for dir in &denied {
+        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+    }
+    out.push_str(&format!(
+        ")\n(allow file-clone (subpath {run}))\n(deny file-link)\n(allow file-link"
+    ));
+    for dir in OWN_TESTS_WRITTEN {
+        let dir = sbpl_string(&spec.run.join(dir))?;
+        out.push_str(&format!(" (subpath {dir})"));
+    }
+    out.push_str(")\n(deny file-write* (subpath \"/\"))\n(allow file-write*");
     for dir in OWN_TESTS_WRITTEN {
         out.push_str(&format!(" (subpath {})", sbpl_string(&spec.run.join(dir))?));
     }
@@ -616,6 +639,9 @@ pub(crate) const OWN_TESTS_PROFILE_TAIL: &str = r##" (literal "/dev/null") (lite
 (allow signal (target same-sandbox))
 (deny mach*)
 (deny mach-task-special-port-get mach-task-special-port-set mach-task-exception-port-set)
+(deny system-suspend-resume)
+(deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
+(deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
 (deny process-info*)
 (allow process-info* (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
@@ -1242,6 +1268,10 @@ mod tests {
 (allow file-read* (subpath "/private/var/folders/xy/T/r1"))
 (deny process-exec* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
 (allow process-exec* (subpath "/private/var/folders/xy/T/r1"))
+(deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "/opt/p"))
+(allow file-clone (subpath "/private/var/folders/xy/T/r1"))
+(deny file-link)
+(allow file-link (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp"))
 (deny file-write* (subpath "/"))
 (allow file-write* (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (allow file-read-metadata (literal "/private/tmp"))
@@ -1255,6 +1285,9 @@ mod tests {
 (allow signal (target same-sandbox))
 (deny mach*)
 (deny mach-task-special-port-get mach-task-special-port-set mach-task-exception-port-set)
+(deny system-suspend-resume)
+(deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
+(deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
 (deny process-info*)
 (allow process-info* (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))

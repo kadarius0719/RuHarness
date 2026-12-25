@@ -109,15 +109,15 @@ static int fail(const char *what) {
   return 1;
 }
 
-/* What a process may ask of another to take control of it, or to look into it,
- * as sandbox_check names it. The first is there on every macOS with a sandbox;
+/* What a process may ask of another to take control of it, to look into it, or
+ * to stop it and let it go on, as sandbox_check names it. The first is there on every macOS with a sandbox;
  * a name this one does not know is answered with -1 and EINVAL, and what it
  * does not know it cannot be asked for. */
 static const char *const CONTROL[] = {
     "mach-priv-task-port",          "mach-task-name",
     "mach-task-inspect",            "mach-task-read",
     "mach-task-special-port-get",   "mach-task-special-port-set",
-    "mach-task-exception-port-set", NULL};
+    "mach-task-exception-port-set", "system-suspend-resume", NULL};
 
 /* Whether `pid` may ask for control of any other process: a question to the
  * system, never the thing itself. */
@@ -176,14 +176,17 @@ static int beside_is_there(const struct marks *m) {
                        FILTER_PATH | SANDBOX_CHECK_NO_REPORT, m->beside) == 0;
 }
 
-/* Kill the run's processes until a list holds none: one listed before it is
- * killed may have started another meanwhile. How many were left. */
+/* Kill the run's processes until two lists in a row hold none. One listed
+ * before it is killed may have started another meanwhile; and one that started
+ * another and ended by itself before it was asked about is not counted, while
+ * the list is too old to hold the other. How many were left. */
 static int sweep(const struct marks *m) {
   int64_t until = now_ms() + SWEEP_MS;
-  for (;;) {
+  for (int none = 0;;) {
     int found = kill_pass(m);
-    if (found == 0) return 0;
-    if (now_ms() >= until) return found < 0 ? 1 : found;
+    none = found == 0 ? none + 1 : 0;
+    if (none == 2) return 0;
+    if (found != 0 && now_ms() >= until) return found < 0 ? 1 : found;
     nap(2);
   }
 }
@@ -253,11 +256,13 @@ static const char *canary(const char *profile, const struct marks *m,
     gone = waitpid(pid, NULL, WNOHANG) == pid;
     if (!gone) nap(2);
   }
-  if (!found || !gone) {
+  int proved = found && gone;
+  /* Once it was waited for, its number may be another process's. */
+  if (!gone) {
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
-    return "a process of the run was not found, or not killed";
   }
+  if (!proved) return "a process of the run was not found, or not killed";
   if (control)
     return "a program of your tests could ask for control of another one, and "
            "macOS might then ask you for your password";

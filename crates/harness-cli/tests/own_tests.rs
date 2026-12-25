@@ -573,6 +573,27 @@ for ask in (shmat, semop, msgrcv) if sys.argv[1] == "use" else (shmget, semget, 
 print("old-style memory:", ", ".join(said))
 "#;
 
+/// Asks, by direct calls, for a second name (a hard link) and for a clone of
+/// the file it is given, here, and prints each answer's error number (0: made,
+/// and removed again). `ln` shows less: it looks at the file first, and that
+/// look is refused before the link is asked for.
+const NAMES_PY: &str = r#"import ctypes, os, sys
+c = ctypes.CDLL(None, use_errno=True)
+what, path = sys.argv[1], sys.argv[2]
+def link(new):
+    try: os.link(path, new)
+    except OSError as e: return e.errno
+    return 0
+def clone(new):
+    return ctypes.get_errno() if c.clonefile(path.encode(), new.encode(), 0) else 0
+said = []
+for ask in (link, clone):
+    got = ask("a-new-name")
+    if got == 0: os.unlink("a-new-name")
+    said.append(f"{ask.__name__} {got}")
+print(f"names of {what}:", ", ".join(said))
+"#;
+
 /// Reads the arguments and environment of the process it is given.
 const ARGS_PY: &str = "import ctypes, sys\nc = ctypes.CDLL(None)\n\
 mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1]))\nn = ctypes.c_size_t(1 << 20)\n\
@@ -596,6 +617,21 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     assert_eq!(
         String::from_utf8_lossy(&open.stdout),
         "old-style memory: shmat 22, semop 22, msgrcv 22\n",
+        "{open:?}"
+    );
+    // Outside the confinement both calls make what they are asked for.
+    let names = p.root.join("tests/names.py");
+    write(&names, NAMES_PY);
+    let open = Command::new("/usr/bin/python3")
+        .arg(&names)
+        .arg("the secret")
+        .arg(outside.join("secret.txt"))
+        .current_dir(p.tmp.path())
+        .output()
+        .expect("python3");
+    assert_eq!(
+        String::from_utf8_lossy(&open.stdout),
+        "names of the secret: link 0, clone 0\n",
         "{open:?}"
     );
     // A place that would take the connection, were there a network.
@@ -624,8 +660,14 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
             fill(tried)
         ));
     }
+    script.push_str(&fill(
+        "python3 tests/names.py 'the secret' '{outside}/secret.txt'\n\
+         python3 tests/names.py 'the project' '{root}/src/two/main.c'\n\
+         python3 tests/names.py 'the program' \"$1\"\n",
+    ));
     // What must work: a shell, make, a compiler, Python, temporary files, its
-    // own HOME, `diff` of two files and of what another command prints.
+    // own HOME, `diff` of two files and of what another command prints, a
+    // second name and copies inside the copy.
     script.push_str(
         "set -e\nprintf 'int main(void) { return 0; }\\n' > ok.c\n\
          printf 'ok: ok.c\\n\\tcc -o ok ok.c\\n' > ok.mk\nmake -f ok.mk && ./ok\n\
@@ -633,7 +675,10 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
          t=$(mktemp) && echo x > \"$t\"\necho x > \"$HOME/kept\"\n\
          diff ok.c ok.c\n\
          echo x > a.txt; echo x | diff - a.txt; echo x | diff -s - a.txt; diff a.txt - < a.txt\n\
-         if echo y | diff - a.txt; then exit 9; fi\necho 'diff works'\nset +e\n\
+         if echo y | diff - a.txt; then exit 9; fi\necho 'diff works'\n\
+         ln a.txt b.txt; echo y >> b.txt; grep y a.txt; ln a.txt \"$TMPDIR/b\"\n\
+         cp /etc/hosts hosts; cmp /etc/hosts hosts; cp a.txt c.txt; cp -c a.txt d.txt\n\
+         cmp a.txt c.txt; cmp a.txt d.txt; echo 'names work'\nset +e\n\
          echo \"input: $(wc -c | tr -d ' ')\"\n\
          python3 -c 'import os; print(\"own session:\", os.getsid(0) == int(os.environ[\"TOP\"]))'\n\
          python3 -c 'import subprocess as s; print(\"left:\", s.Popen([\"sleep\", \"600\"], \
@@ -665,6 +710,11 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
     );
     for line in [
         "diff works",
+        "names work",
+        "names of the secret: link 1, clone 1",
+        "names of the project: link 1, clone 1",
+        // It may be read, so it may be copied; never changed by another name.
+        "names of the program: link 1, clone 0",
         "input: 0",
         "own session: True",
         "path: /usr/bin:/bin:/usr/sbin:/sbin",
@@ -683,12 +733,82 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         assert!(!runs(left.expect("one was left")), "{run}: {left:?}");
     }
     assert!(listener.accept().is_err(), "nobody connected");
+    // Neither file was changed by another name either: the project's files are
+    // compared by their bytes and times, the secret by its text.
     assert_eq!(p.fingerprint(), before, "the project is as it was");
+    let secret = std::fs::read_to_string(outside.join("secret.txt"));
+    assert_eq!(secret.expect("reads"), "secret");
     assert_eq!(
         std::fs::read_dir(&outside).expect("folder").count(),
         1,
         "nothing new outside"
     );
+}
+
+/// A suites file is a list of commands, so one that came with a project is
+/// under the same question of trust as every other result: nothing of it is
+/// read, built or run before the person takes the folder here.
+#[test]
+fn a_file_that_came_with_a_project_is_not_even_read_before_the_folder_is_taken() {
+    let p = project("own-tests-came");
+    // Not a file this command could read: a refusal of it would say so.
+    p.suites("run = [\n");
+    let whole = p.tmp.path().join("whole");
+    let copied = Command::new("/bin/cp")
+        .arg("-R")
+        .args([&p.root, &whole])
+        .status();
+    assert!(copied.expect("cp").success());
+    // The least a download could bring: the file alone.
+    let least = p.tmp.path().join("least");
+    let copied = |rel: &str| std::fs::read_to_string(p.root.join(rel)).expect("reads");
+    for rel in [
+        "harness.toml",
+        "src/two/main.c",
+        "migration/own-tests/suites.toml",
+    ] {
+        write(&least.join(rel), &copied(rel));
+    }
+    // And beside a tool's file, which alone asks no such question.
+    let tool = p.tmp.path().join("tool");
+    write(&tool.join("src/two/main.c"), &copied("src/two/main.c"));
+    write(
+        &tool.join("migration/tools/t-a/harness.toml"),
+        "schema_version = 2\n",
+    );
+    write(
+        &tool.join("migration/tools/t-a/own-tests/suites.toml"),
+        "run = [\n",
+    );
+    let elsewhere = "this folder already holds migration results made elsewhere";
+    // A `migration/` with no sign of the harness is not even taken for its.
+    let not_its = "is the project's own folder, and the harness needs that name";
+    for (root, ledger, words) in [
+        (whole, "migration", elsewhere),
+        (least, "migration", not_its),
+        (tool, "migration/tools/t-a", elsewhere),
+    ] {
+        harness_core::adopt::testing::adoption_file();
+        let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+            .args(["own-tests", "run"])
+            .current_dir(&root)
+            .output()
+            .expect("run harness");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(err.contains(words), "{err}");
+        assert!(
+            !err.contains("suites.toml") && out.stdout.is_empty(),
+            "{out:?}"
+        );
+        assert!(!root.join(ledger).join("build").exists());
+        let left: Vec<_> = std::fs::read_dir(root.join(ledger).join("own-tests"))
+            .expect("folder")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["suites.toml"]);
+    }
 }
 
 #[test]

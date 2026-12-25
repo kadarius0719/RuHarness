@@ -857,7 +857,8 @@ fn the_report_is_written_field_by_field_and_keeps_the_other_suites() {
 #[test]
 fn what_is_about_to_run_is_shown_as_the_file_has_it_and_safe_to_show() {
     let text = "[[suite]]\nname = \"play\"\nfirst = [\"make helper\", \"echo a\\tb\"]\n\
-                run = \"sh t.sh {program} \u{202e}x\"\n";
+                run = \"sh t.sh {program} \u{202e}x\"\nprogram = \"word count\"\n\
+                env = { TOOL = \"{program}\", A = \"x\\ty\" }\n";
     let suite = parse(text).expect("reads").remove(0);
     assert_eq!(
         what_it_runs(&suite),
@@ -866,6 +867,9 @@ fn what_is_about_to_run_is_shown_as_the_file_has_it_and_safe_to_show() {
             "  first: make helper",
             "  first: echo a?b",
             "  run: sh t.sh {program} ?x",
+            "  program: word count",
+            "  env: A = x?y",
+            "  env: TOOL = {program}",
         ]
     );
 }

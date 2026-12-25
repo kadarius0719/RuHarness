@@ -914,6 +914,16 @@ pub fn what_it_runs(suite: &Suite) -> Vec<String> {
             .map(|line| format!("  first: {}", crate::text::safe_line(line))),
     );
     lines.push(format!("  run: {}", crate::text::safe_line(&suite.run)));
+    if let Some(program) = &suite.program {
+        lines.push(format!("  program: {}", crate::text::safe_line(program)));
+    }
+    lines.extend(suite.env.iter().map(|(name, value)| {
+        format!(
+            "  env: {} = {}",
+            crate::text::safe_line(name),
+            crate::text::safe_line(value)
+        )
+    }));
     lines
 }
 

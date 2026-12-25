@@ -604,6 +604,7 @@ mod tests {
         );
         for rule in [
             "(deny mach*)\n",
+            "(deny system-suspend-resume)\n",
             "(deny mach-task-special-port-get mach-task-special-port-set \
              mach-task-exception-port-set)\n",
         ] {
