@@ -6836,29 +6836,33 @@ Allowed are:
 
 Refused is all else, and these by rules of their own, which hold whatever is allowed later. The
 network whole, this computer's own addresses and Unix sockets by name included (a pair of connected
-sockets inside a program works). Terminals and pseudo-terminals. Set-user-id programs (`sudo`,
-`ps`). Of a process outside the run: signals, a change of its priority, its arguments, its
-environment, its program's path and whatever else macOS counts as `process-info*` (the system's
-plain list of processes stays readable: numbers, names, owners). A process's own use of the
-computer, when it asks through `proc_pid_rusage` (`getrusage` works). Control of ANY other process,
-one of the same run included, in every kind (its task port to control, read, inspect or name it, its
-special and exception ports), and the system's own process inspectors by their exact paths
-(`/usr/bin/leaks`, `sample`, `heap`, `vmmap`, `atos`, `lldb`, `/usr/sbin/dtrace`): a debugger or
-`leaks --atExit` takes control of a process it started itself, and macOS, which decides that outside
-the sandbox, may ask for the person's password. The same is refused at the door as well: stopping
-another process and letting it go on (`system-suspend-resume`), and by number the system calls and
-traps that ask for control of one (`ptrace`, `pid_suspend`, `task_for_pid` and their kin); these
-lines are never tried, only pinned by a test and, where the system can answer, asked about. Every
-system service (applications, the clipboard, the keychain, jobs, Apple events, the lookup of a
-user's name). Shared memory by name, and old-style (System V) shared memory, semaphores and message
-queues whole, making a new one included (a program sees each such call fail with `EPERM`, "Operation
-not permitted", and goes on). Device drivers; mounting; memory that is written and then run as
-machine code (`MAP_JIT`); searching the disk's own list of names (`searchfs`); taking a terminal or
-a file from the programs that use it (`revoke`); file flags and access rules (ACLs); reading
-extended attributes. A test asks the system about each refused act by name, of a process in the
-profile, and wants "no" to every one; none is tried for it. (An act that is allowed within the run
-alone is answered "no" as well when it is asked about without saying of what, so for those the
-profile's pinned text is what holds.)
+sockets inside a program works). Whether a file it may not read is there: asked for one that is
+there and for one that is not, macOS answers "Operation not permitted" for both, by the file's
+ordinary name, by the disk's other name (`/System/Volumes/Data/…`), by its number
+(`/.vol/<disk>/<number>`) and by its folder's number and its name (`/.vol/<disk>/<number>/<name>`);
+by each of them reading it is refused as well. A test pins these answers; other ways to name a file
+were not tried. Terminals and pseudo-terminals. Set-user-id programs (`sudo`, `ps`). Of a process
+outside the run: signals, a change of its priority, its arguments, its environment, its program's
+path and whatever else macOS counts as `process-info*` (the system's plain list of processes stays
+readable: numbers, names, owners). A process's own use of the computer, when it asks through
+`proc_pid_rusage` (`getrusage` works). Control of ANY other process, one of the same run included,
+in every kind (its task port to control, read, inspect or name it, its special and exception ports),
+and the system's own process inspectors by their exact paths (`/usr/bin/leaks`, `sample`, `heap`,
+`vmmap`, `atos`, `lldb`, `/usr/sbin/dtrace`): a debugger or `leaks --atExit` takes control of a
+process it started itself, and macOS, which decides that outside the sandbox, may ask for the
+person's password. The same is refused at the door as well: stopping another process and letting it
+go on (`system-suspend-resume`), and by number the system calls and traps that ask for control of
+one (`ptrace`, `pid_suspend`, `task_for_pid` and their kin); these lines are never tried, only
+pinned by a test and, where the system can answer, asked about. Every system service (applications,
+the clipboard, the keychain, jobs, Apple events, the lookup of a user's name). Shared memory by
+name, and old-style (System V) shared memory, semaphores and message queues whole, making a new one
+included (a program sees each such call fail with `EPERM`, "Operation not permitted", and goes on).
+Device drivers; mounting; memory that is written and then run as machine code (`MAP_JIT`); searching
+the disk's own list of names (`searchfs`); taking a terminal or a file from the programs that use it
+(`revoke`); file flags and access rules (ACLs); reading extended attributes. A test asks the system
+about each refused act by name, of a process in the profile, and wants "no" to every one; none is
+tried for it. (An act that is allowed within the run alone is answered "no" as well when it is asked
+about without saying of what, so for those the profile's pinned text is what holds.)
 
 **Second names**: a hard link may be made only of a file in `project/`, `home/` or `tmp/`, and only
 there, so no file outside, nor the program under test, gets a second name under which it could be
@@ -6898,12 +6902,8 @@ any that a run holds; the others are removed.
 
 **What a run could still do**: fill the disk through its own folders; use the processor, the memory
 and the process slots until its limit; read the system's files and whatever is readable outside the
-folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log; find
-out whether a file or folder whose full name it guesses is there, in the home folder too, because by
-the disk's other name (`/System/Volumes/Data/Users/…`) macOS answers "No such file or directory" for
-one that is not there and "Operation not permitted" for one that is (by its ordinary name the answer
-is the same for both; it cannot read it, and it cannot list what a folder holds); use, remove or
-leave behind named semaphores, those of the same user's other programs too (Python's
+folders denied above (`/Applications`, `/Library`, `/opt/homebrew`), and print it into its log; use,
+remove or leave behind named semaphores, those of the same user's other programs too (Python's
 `multiprocessing` needs them); and read, change, remove or leave behind files named `/tmp/diff.` and
 eight letters or digits, another program's too. The tool does not remove those, because it cannot
 tell them from another program's. So the runs are not wholly apart: such a file or such a semaphore
