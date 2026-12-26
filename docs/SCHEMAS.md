@@ -7061,12 +7061,12 @@ copy in the run's own folder; those of a second process only with no confinement
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below) and the folders beside its own whose name begins `ruharness-turns-` (reading and whether a file is there, not loading a library; below), and the metadata of the folders above the run's own folder (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below) and the folders beside its own whose name begins `ruharness-turns-` (reading and whether a file is there, not loading a library; below), and, of the folders above the run's own folder, the metadata and whether they are there (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
 | write to its own output by name (`file-write-data`, and no more) | `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd`: the names macOS has for what a program has open already (see below) | `-o /dev/stdout`, as people type it |
-| clone a file, read its extended attributes (`file-clone`, `file-read-xattr`) | what it may read by the first row: a system file, the program itself, a given input, its own folder's (not the `ruharness-turns-` folders, below); a whole folder is cloned only inside the run's own | `clonefile`, `getxattr`; Rust's `std::fs::copy` |
+| clone a file, read its extended attributes (`file-clone`, `file-read-xattr`) | what it may read by the first row: a system file, the program itself, a given input, its own folder's (not the `ruharness-turns-` folders nor `mine`, below); a whole folder is cloned only inside the run's own | `clonefile`, `getxattr`; Rust's `std::fs::copy` |
 | ask about the disks (`fs-info`) | all of them: `statfs` by the path of something the run may ask about, `getfsstat` with no path the list of every mounted disk | `statfs` |
 | named semaphores (`ipc-posix-sem-*`) | any, by name | `sem_open`, the one semaphore of C that macOS has (`sem_init` is not there) |
 | signals (`signal`) | itself; in run also what it forked | `raise`, `kill` |
@@ -7091,9 +7091,9 @@ service is refused, and C's `syslog` tells the program nothing of it.)
 
 Beyond the own-tests profile are: that one service; reading the extended attributes of what the run
 may read; a clone of any file, but of no folder, that lies outside the run's own folder and that it
-may read (there only of the run's own); asking `proc_pid_rusage` of itself; the program and the
-inputs it is given, read, cloned and loaded where they lie, in a closed folder too (there the
-program lies in the run's folder); its own folder whole, to write and to give second names in (there
+may read (there only of the run's own); asking `proc_pid_rusage` of itself; the program (in perf
+`perfgo` too) and the inputs it is given, read, cloned and loaded where they lie, and the program
+(and `perfgo`) started there, in a closed folder too (there the program lies in the run's folder); its own folder whole, to write and to give second names in (there
 three folders inside the run's); in run the program's own faults; in run reading the folders
 beside its own in the temporary folder whose name begins `ruharness-turns-` (reading and whether a
 file is there, and no more: nothing of theirs is cloned or loaded as a library, and their extended
@@ -7158,7 +7158,8 @@ names: what refused them in the trial was macOS itself, with no confinement too,
 because the file was open for reading only. No test tries these two.
 
 **A clone** of a file gives nothing that reading it does not, but the file's extended attributes. It
-is allowed wherever the table's first row lets a file be read, because Rust's `std::fs::copy` makes
+is allowed wherever the table's first row lets a file be read, but in the `ruharness-turns-`
+folders, because Rust's `std::fs::copy` makes
 one first and, where that is "not permitted", does not go on to read and write: it gives the error
 back, and a right Rust piece would fail where its C passes. A clone keeps the file's flags: one of a
 locked file is locked too, and the harness then cannot remove that run's folder, which stays in the
@@ -7212,10 +7213,12 @@ The one line is the long list of acts refused by their names, which these two te
 constant the profile itself is made with (`ACTS_REFUSED`): a name dropped from it would not make
 them fail. For run, what these tests hold is the text before the two lines on `mine` and `beside`
 that each run gets at its end ("It made one", below): no test writes those two out as part of the
-whole text. That they tell a run's processes from others is shown by runs
-(`what_a_program_started_is_gone_when_its_run_has_ended`,
-`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`), and that the run's rules do
-not name the launcher by `the_witness_is_gone_too` (all in `held/tests.rs`). That list is written out by hand in the own-tests profile's test,
+whole text. That they tell a run's processes from others is shown by runs in both profiles
+(`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of the
+run is shown under the scorer's profile alone
+(`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`); and that the run's rules do
+not name the launcher is shown by `the_witness_is_gone_too` (all in `held/tests.rs`). The long list
+of refused acts is written out by hand in the own-tests profile's test,
 `own_tests_profile_is_pinned` (`sandbox.rs`), and the profiles share the constant.
 
 **Tried by tests**, from inside, each on something of the test's own or without effect (signal 0 is
@@ -7450,7 +7453,8 @@ run's folder is on (inferred, not tried). (In the own-tests confinement the same
 helper does; the test named under "Asked" asks instead. Every stored measurement names the launcher's
 version, and that version is raised only when a change to the launcher may alter what a run measures
 (`crates/harness-core/src/perf/mod.rs`). Its text changed on 2026-12-26 (every signal goes by one
-guarded function, and a wait that fails is said) and the version stayed, so no stored measurement was
+guarded function, it keeps its children itself until it has waited for them, and a wait that fails is
+said) and the version stayed, so no stored measurement was
 marked as made with another.
 
 ## The tools, the map's compiler, the benchmark's scorer
