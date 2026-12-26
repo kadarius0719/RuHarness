@@ -394,6 +394,11 @@ enum Job {
     /// not, nothing would be there to be seen, and a verdict would change
     /// (`tests/boundary.rs`, "each integrity check catches its own tamper").
     TestProgram,
+    /// A whole program in one of the person's features, or beside the C on one
+    /// of their files: the C's or the one with the Rust in it, both in the same
+    /// fence. One process, which signals only itself: what outlived a run could
+    /// disturb the next.
+    WholeProgram,
 }
 
 impl Job {
@@ -405,6 +410,7 @@ impl Job {
                 "(allow process-fork)\n(allow mach-task-exception-port-set (target self))",
                 "same-sandbox",
             ),
+            Job::WholeProgram => ("(deny process-fork)", "self"),
         }
     }
 }
@@ -656,19 +662,19 @@ pub(crate) const NO_STARTS_THROUGH_THE_SYSTEM: &str = "\
 (global-name \"com.apple.xpc.loginitemregisterd\"))
 ";
 
-/// The scenario run's profile (docs/FEATURES-DESIGN.md §4.1 step 4): the run
-/// profile, plus no signal to any process but itself (`(target others)`
-/// alone would mean "outside the run's process group", which the run can
-/// change) and no fork — applied to the C side and the mixed side alike.
+/// The scenario run's profile (docs/FEATURES-DESIGN.md §4.1 step 4;
+/// [`render_program_fence`]): the run profile without a second process, applied
+/// to the C side and the mixed side alike.
 pub(crate) fn render_scenario_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
-    let mut out = render_score_profile(spec)?;
-    out.push_str(SCENARIO_PROFILE_TAIL);
-    Ok(out)
+    render_program_fence(&ProgramFence {
+        host: spec.host,
+        target_root: spec.target_root,
+        programs: &[spec.bin],
+        read_files: spec.read_files,
+        tmpdir: spec.tmpdir,
+        job: Job::WholeProgram,
+    })
 }
-
-/// What a scenario run's profile adds to the run profile.
-pub(crate) const SCENARIO_PROFILE_TAIL: &str =
-    "(deny signal)\n(allow signal (target self))\n(deny process-fork)\n";
 
 /// What one run of a project's own tests may touch
 /// (docs/SCHEMAS.md "`<ledger>/own-tests/`").
@@ -1248,27 +1254,10 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("sandbox"), "{err}");
     }
 
-    /// The whole run profile, by hand but for the long list of acts refused by
-    /// name, which `own_tests_profile_is_pinned` has written out: exec only the
-    /// binary, no reads under home, the target root or the temporary folders
-    /// beyond the binary, the listed inputs and the run's temp dir, writes only
-    /// to that temp dir.
-    #[test]
-    fn the_run_profile_confines_a_built_binary() {
-        let host = host();
-        let bin = PathBuf::from("/Users/u/t/migration/build/u1/drv_rs");
-        let inputs = vec![PathBuf::from(
-            "/Users/u/t/migration/build/u1/sample_text.txt",
-        )];
-        let text = render_run_profile(&RunSpec {
-            host: &host,
-            target_root: Path::new("/Users/u/t"),
-            bin: &bin,
-            read_files: &inputs,
-            tmpdir: Path::new("/private/var/folders/xy/T/ruharness-run-1-0"),
-        })
-        .expect("renders");
-        let expected = format!(
+    /// The run profile of the test below, by hand but for the long list of acts
+    /// refused by name, which `own_tests_profile_is_pinned` has written out.
+    fn run_profile_by_hand() -> String {
+        format!(
             r##"(version 1)
 (deny default)
 (deny {ACTS_REFUSED})
@@ -1322,7 +1311,62 @@ pub(crate) mod tests {
 (deny iokit-open*)
 (deny lsopen appleevent-send job-creation)
 "##
-        );
+        )
+    }
+
+    /// The whole run profile, by hand but for the long list of acts refused by
+    /// name, which `own_tests_profile_is_pinned` has written out: exec only the
+    /// binary, no reads under home, the target root or the temporary folders
+    /// beyond the binary, the listed inputs and the run's temp dir, writes only
+    /// to that temp dir.
+    #[test]
+    fn the_run_profile_confines_a_built_binary() {
+        let host = host();
+        let bin = PathBuf::from("/Users/u/t/migration/build/u1/drv_rs");
+        let inputs = vec![PathBuf::from(
+            "/Users/u/t/migration/build/u1/sample_text.txt",
+        )];
+        let text = render_run_profile(&RunSpec {
+            host: &host,
+            target_root: Path::new("/Users/u/t"),
+            bin: &bin,
+            read_files: &inputs,
+            tmpdir: Path::new("/private/var/folders/xy/T/ruharness-run-1-0"),
+        })
+        .expect("renders");
+        assert_eq!(text, run_profile_by_hand());
+
+        // The scenario profile: a whole program makes no second process, signals
+        // only itself, has no guard to tamper with and no test beside it.
+        let text = render_scenario_profile(&RunSpec {
+            host: &host,
+            target_root: Path::new("/Users/u/t"),
+            bin: &bin,
+            read_files: &inputs,
+            tmpdir: Path::new("/private/var/folders/xy/T/ruharness-run-1-0"),
+        })
+        .expect("renders");
+        let mut expected = run_profile_by_hand();
+        for (of_the_run, of_a_scenario) in [
+            ("(allow process-fork)\n", "(deny process-fork)\n"),
+            ("(allow mach-task-exception-port-set (target self))\n", ""),
+            (
+                "(allow file-read* file-test-existence (prefix \
+                 \"/private/var/folders/xy/T/ruharness-turns-\"))\n",
+                "",
+            ),
+            (
+                "(allow signal (target same-sandbox))\n",
+                "(allow signal (target self))\n",
+            ),
+            (
+                "(allow process-info-pidinfo (target same-sandbox))\n",
+                "(allow process-info-pidinfo (target self))\n",
+            ),
+        ] {
+            assert!(expected.contains(of_the_run), "{of_the_run}");
+            expected = expected.replace(of_the_run, of_a_scenario);
+        }
         assert_eq!(text, expected);
 
         // A target root outside the home directory is denied just the same.
@@ -1426,7 +1470,7 @@ pub(crate) mod tests {
         let (asked, unasked) = ("1", "-1");
         for (name, profile, answer) in [
             ("run", render_run_profile(&run), unasked),
-            ("scenario", render_scenario_profile(&run), asked),
+            ("scenario", render_scenario_profile(&run), unasked),
             ("tool", render_profile(&tool), asked),
         ] {
             let profile = profile.expect("renders");
@@ -1619,7 +1663,10 @@ pub(crate) mod tests {
         assert_eq!(open.len(), questions.len());
         let yes = open.iter().filter(|yes| **yes).count();
         assert!(yes > questions.len() * 9 / 10, "{yes} of {}", open.len());
-        for (name, profile) in [("run", render_run_profile(&spec))] {
+        for (name, profile) in [
+            ("run", render_run_profile(&spec)),
+            ("scenario", render_scenario_profile(&spec)),
+        ] {
             let said = answers(Some(&profile.expect("renders")), &questions);
             assert_eq!(said.len(), questions.len(), "{name}");
             let wrong: Vec<_> = questions
@@ -1680,7 +1727,10 @@ pub(crate) mod tests {
                 .spawn()
                 .expect("starts")
         };
-        for (name, profile) in [("run", render_run_profile(&spec))] {
+        for (name, profile) in [
+            ("run", render_run_profile(&spec)),
+            ("scenario", render_scenario_profile(&spec)),
+        ] {
             let profile = profile.expect("renders");
             let mut first = start(Some(&profile), &[]);
             let mut said = [0u8; 3];
@@ -2273,6 +2323,8 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
         test_program.extend(["mach-task-exception-port-set", "process-fork"]);
         test_program.sort_unstable();
         rules_on_every_act(&render_run_profile(&spec).expect("renders"), &test_program);
+        let scenario = render_scenario_profile(&spec).expect("renders");
+        rules_on_every_act(&scenario, &one_program);
     }
 
     #[test]
