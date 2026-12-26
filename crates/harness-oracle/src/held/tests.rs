@@ -277,6 +277,32 @@ fn what_a_program_left_as_it_ended_is_found() {
     }
 }
 
+/// The whole text a run is given, in both profiles: what was rendered for it, and
+/// two lines more, written out here.
+#[test]
+fn a_run_is_given_the_rendered_text_and_two_lines() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-text");
+    for score in [false, true] {
+        let folder = lab.folder(&format!("run-{score}"));
+        let rendered = lab.profile(score, &folder);
+        let fence = lab.fence(score, &folder);
+        let marks = fence.marks.0.to_str().expect("UTF-8");
+        assert!(marks.starts_with('/') && marks.contains("/ruharness-marks-"));
+        let two = format!(
+            "(allow file-read-data (literal \"{marks}/mine\"))\n\
+             (deny file-read-data (literal \"{marks}/beside\"))\n"
+        );
+        assert_eq!(fence.profile, format!("{rendered}{two}"), "score {score}");
+        // And it is this text that the sandbox gets.
+        let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
+        let at = argv.iter().position(|arg| arg == "-p").expect("a profile");
+        assert_eq!(argv[at + 1], fence.profile, "score {score}");
+    }
+}
+
 /// The launcher's text with some of it changed.
 fn changed(by: &[(&str, &str)]) -> String {
     by.iter().fold(HELDRUN_C.to_string(), |text, (what, to)| {

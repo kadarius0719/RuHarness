@@ -7213,8 +7213,10 @@ text of each of the three is held by a test, written out by hand but for one lin
 The one line is the long list of acts refused by their names, which these two tests take from the
 constant the profile itself is made with (`ACTS_REFUSED`): a name dropped from it would not make
 them fail. For run, what these tests hold is the text before the two lines on `mine` and `beside`
-that each run gets at its end ("It made one", below): no test writes those two out as part of the
-whole text. That they tell a run's processes from others is shown by runs in both profiles
+that each run gets at its end ("It made one", below). That a run is given the text that was rendered
+for it, then those two lines and nothing else is held, for run and for the scorer's, by
+`a_run_is_given_the_rendered_text_and_two_lines` (`held/tests.rs`), which writes the two out by hand.
+That they tell a run's processes from others is shown by runs in both profiles
 (`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of a run
 that made a process is shown under the scorer's profile alone
 (`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`, which also shows that a run
