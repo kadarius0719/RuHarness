@@ -160,6 +160,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-25 — **A program under test runs in a confinement that refuses by default (gate `q56`)** — the judge's test programs, the whole program in a scenario and the measured program on the own-tests profile's lists, held against all 210 acts macOS 27.0.1 knows; the tools', the map's and the scorer's still allow by default, with plain refusals added; a clone of a folder brings what is closed inside it, and what `main` allowed until then; the harness no longer follows a link a run left; ten reads, nine of them no, and a gate started too early; what a real program loses in it; zstd: 46 pieces, 48 scenarios, 29,520 runs and both of its own suites as before; leftovers on the disk; known and not mended, first the second process that outlives a run (`q57`).
 - 2026-12-26 — **When a run has ended, nothing of it is alive (gate `q57`)** — a launcher ends every process of a test program's run, and of the scorer's, before the harness looks at, reads or removes what it left; a witness proves the system's answers first; every doubt is an error, never a verdict; a guard on every signal, a removal that follows no link; a fault on `main` since `q55` (the search after own tests could have ended a program of the person's), mended; three reads of the code, two of them no; a near-miss of the builder's; a piece's check needs a compiler the system owns; zstd as before; known and not mended: six things for `q57b`, two older signals to a group, the compilers not covered.
 - 2026-12-26 — **A run that may be alive keeps what it is known by, and a stop waits for it (gate `q57b`)** — while a run is live, or not known to have ended, its folder and its two empty folders stay, for a project's own tests too; a stop waits up to 60 seconds, where it was 25, and says so after two; a folder left on purpose has a line of its own; closed folders are opened up together; two reviewers said yes, and the session's own two sentences on the page were refused four times; zstd as before, and why the checks took longer; known and not mended, first: the harness removes by a full path, and a link above the folder is followed (`q58`).
+- 2026-12-26 — **What the build of a benchmark's scorer starts is ended with it, and no piece is a procedural macro (gate `q58`)** — both builds of the scorer, in which code of the fetched crates runs, go through the launcher that ends a run, in a confinement of their own; what a build leaves in the place of its folders is not followed; a piece whose manifest calls it a procedural macro is refused before cargo sees it; a temporary folder that a run may write is an error; a table of whose code runs where a tool is started; a first reviewer said no, a second yes; the gate was not clean in one line (a test older than the round, an open fault), and that crate was clean when run again; zstd as before, and the real scorer built and run on three cases; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -11560,3 +11561,144 @@ goes on there); in the temporary folder two `ruharness-oracle-run-asks-…` and 
 branches, worktrees. The question on the temporary folder is open.
 
 **Revisit when** a person cannot explain a long stop or a kept folder, or the round on the confinements opens.
+
+## 2026-12-26 — What the build of a benchmark's scorer starts is ended with it, and no piece is a procedural macro (gate `q58`)
+
+**Seen.** The first item under "Known" in gate `q57b`'s entry. Foreign code runs beside the compilers in the build of
+the benchmark's scorer (`bench.rs`): build scripts and procedural macros of crates the person fetched. What that build
+started was not ended with it (by reading). And the builder of this round found a second place before it wrote a line:
+the check of a piece's crate did not refuse a manifest that calls the piece a procedural macro, and the build of the
+whole program names every piece as a dependency, so the compiler would have loaded such a piece and run its code. The
+builder tried that with crates of its own, plain cargo and no harness; through the harness it was only read. Nothing
+shows that either was ever used: the harness writes a piece's manifest itself. The round was the session's decision
+under the person's "keep going", not an order of theirs.
+
+**The rule of the round:** what the build of a benchmark's scorer starts is ended with it, and what that build leaves
+on disk cannot lead the harness, or a later start, outside the folders the build was given; a piece's manifest cannot
+make the compiler load the piece as code. For every other start in the tool or the map confinement the page says, from
+a list, whose code runs there. No verdict, record or digest changes, nothing that passes fails, and no product `.c`
+file changes, so no line that sends a signal does.
+
+**Decided and built.** An Opus builder in a worktree of its own, branch `q58` from `93b9f432`: eleven commits,
+`93b9f432..27ac41fb`, on `main` as they are. 11 files, 1,589 lines added, 256 removed; of these under `crates` 9
+files, 1,408 added, 211 removed. 13 test markers more, none removed; no new file, no new crate, no `unsafe`.
+- *A piece that calls itself a procedural macro is refused before cargo sees it* (`manifest_problem`,
+  `proc_macro_key`, `unit_crate.rs`): `proc-macro` and `proc_macro` under `[lib]`, and the word `proc-macro` in the
+  list of crate kinds, also beside others in one entry with commas between them. The check was already made on every
+  piece before each cargo that takes one in. For the whole program
+  `a_piece_made_a_procedural_macro_is_never_given_to_cargo` (`tests/program_main.rs`) holds it.
+- *What a scorer's build leaves in the place of its folders is not followed* (`bench.rs`): its cargo home is made anew
+  for each build, and a link there goes by its name alone. A target folder that is a link, or no folder, is an error
+  before anything is started, which says to remove it. A built runner that a link leads out of its folder is not
+  started, and the error says which folder to remove.
+- *The build is a run* (`bench.rs`, `held.rs`, `exec.rs`, `sandbox.rs`): both builds of the scorer (the second is for
+  the memory checker) go through the launcher that ends every process of a run. Their confinement is new, the eighth:
+  the tools' rules with five things other. It may write one temporary folder of the build's own in the place of the
+  shared ones; may start no program that runs as another user or group by its mark; may not mount or unmount; may give
+  no second name to a file outside the folders it may write; and may not list the home folder itself. When it cannot
+  be said that all has ended, it is an error, what was built is not used by that command, and the error says to
+  restart the computer before the command is run again.
+- *A temporary folder that a run may write is an error, before anything is removed* (`marks_lie_outside`,
+  `lies_outside`, `held.rs`; asked in `Scorer::prepare`, in `build_scorer`, and for every fenced run in
+  `Fence::around`). The marks by which a run's processes are known, and a build's own temporary folder, are made in
+  the person's temporary folder: inside a folder the build may write, the build could take a mark away; inside one the
+  harness empties, the harness would take the person's folder away. The words: "the benchmark's scorer was not built:
+  the temporary folder … lies in …, which the run may write or the harness empties for it. Set TMPDIR to a folder
+  outside …, then run this again".
+- *The page* (`docs/SCHEMAS.md`, "Whose code runs where a tool is started") has a table of the places that start a
+  tool: the tools, the confinement, what could bring other code there and what keeps it out.
+
+**The reads,** by fresh Opus agents, read only; no gate before a yes. The first reviewer read the first four commits
+and said no, for five small things, none a redesign: the build could reach its own marks where the person's temporary
+folder lies inside a folder it may write; the error on a runner behind a link gave no way out; a paragraph of the page
+did not hold for the table's last rows, and `nm` was missing from one row; "what was built is not used" was true of
+that command only; "what it may write" read as the whole list. The session added four: second names for files refused
+outside the build's three folders, if the real build still passed (it did); a list of crate kinds with a comma in one
+entry; older comments; two gaps in the tests. Seven commits mended these. The second reviewer said yes, and named four
+sentences of the pages that said too much or too little.
+
+**The pages after the gate.** The session changed those four in a commit of its own, words only (`35cee43d`). The
+helpers' compiler lies in folders that belong to the system and that an administrator's account may also write (the
+page had said that only the system may); the table's row for the whole program names every command that builds it; the
+test that asks the system about second names is named where it is; the judge's page gives the third beginning of an
+error of the scorer's build. A narrow fresh reader held each against the code and said yes. Its closer words are
+`44604d9d`, which it confirmed, among them that the check of the compiler goes by owner and mode and does not look at
+access lists. Under `crates` and in the `Cargo` files both commits are the gated code.
+
+**Where the session was wrong.** The facts file it had a read-only agent write before the round was wrong in three
+places: "no procedural macros can come in"; a second map runner and two starts with no confinement were missed; "every
+existing test of the scorer's build passes unchanged", where there was no such test. The builder found all three
+before it built on them.
+
+**What changes for a person.** Only with the benchmark, a manifest changed by hand or from elsewhere, or a temporary
+folder in an unusual place: the errors above. The scorer's build cannot write the shared temporary folders any more.
+
+**The gate, and what was not clean in it.** `q58` on `27ac41fb`, the code the second reviewer cleared, all eight
+crates, 11:07:53 to 11:53:08: format, clippy and build exit 0; seven crates clean: core 634, llm 490, cli 385, tui
+1,026, mcp 102, scan 160, detect 13 passed. **One line was not clean:** `harness-oracle: exit 101; not-ok results 1;
+FAILED lines 1; passed 944`. The test that failed is
+`perf::launcher::tests::stale_launchers_go_but_never_one_in_use`, with "removed once free" (`perf/launcher.rs:3501`):
+a folder it expects to be removed once its lock is let go was still there. The round does not change that file. The
+session ran the test alone five times on the same commit, and each passed; then the oracle crate alone through the
+gate script (tag `q58o`), same commit, 11:54:18 to 12:08:10: clean, 945 passed (932 at gate `q57b`: the 13 new ones).
+So every test has passed on `27ac41fb`, but not in one run. The gate `q58` was not clean in one line, and the round
+was pushed on the strength of the second run of that crate and the seven clean lines of the first: at 12:11:27 as
+`35cee43d`, and `44604d9d` at 12:12:36.
+
+**On the zstd trial,** the gate's build, 12:27:13 to 13:24:43, one command at a time, each exit 0: all 46 pieces GREEN;
+`verify --behind` had nothing to do; 29,520 runs (820 inputs in 36 ways) the same in Rust and C, 7,078 with an error on
+both sides, and the lines on the 7,200 watched runs as before; both of its own suites (`play`, `cli`) pass with the
+program as it stands; `export` ends as after gate `q57b`; the status before and after is byte for byte the one after
+that proof. The 46 checks took 1,772.3 s, of which the step "features" 1,259.2 (there 1,753.4 and 1,243.4): the same
+within what one morning's runs differ by, and no more is claimed. *What it shows:* nothing changed there for a piece, a
+verdict or a report. *Not shown:* anything of the scorer, which zstd does not use.
+
+**On the real scorer,** by the harness itself in a fresh copy of `targets/tractor` with the crates the person fetched
+(`harness bench score --adopt`, one case each). From nothing built, with `update_md5_lib`: exit 0 after 182.19 s; again
+with everything built, 1.86 s. That case prints "unscorable — C 0/0 Rust 0/0", as before the round, so it times the
+build and scores nothing. Two more printed what they printed before the round: `crc16_lib` "strict-pass — C 3/3 Rust
+3/3"; `decorrelate_lib` two vectors "unmarked-ub (bounds-safety-trap) — excused", and "unscorable — C 0/0 Rust 0/0".
+The builder's own times for the build: 190.3 s before the round, 184.7 after it, 201.8 after the mend with another
+builder at work; one run each, so the differences say nothing. *What it shows:* the real build passes inside its
+confinement, and these three cases come out as before. *Not shown:* that the confinement holds against code that means
+harm. That rests on the round's tests and the two reviews, on one computer.
+
+**Known, and not mended.**
+- *The gate's failed test is an open fault of the test,* older than the round, and is not called a timing matter: gate
+  `q52`'s entry ruled so, for its message is not about time. It failed in gate `q34` and in a builder's run in round
+  `q52`; `docs/reviews/2026-10-07-perf-fix2-check.md` has it with the same words, and the old kickoff in
+  `docs/history/` names 2026-10-30 and 2026-12-08. The session's reading, an inference from the source and not tried
+  (that review of October has the same as "the likely cause"): the test lets go of a lock on a file, and `remove_stale`
+  asks for it without waiting; if another test's thread is starting a program at that instant, the new program holds a
+  copy of the open file for a moment, and the folder stays. In the product an old helper's folder would then stay until
+  the next time, no more. The mend is of the test (ask again for a short while), in the next round that touches
+  `harness-oracle`, which is not `q59`.
+- What the tools' rules leave open (the person's settings through the system, services, named semaphores) is open to
+  the fetched code in the scorer's build too. For the round on the confinements.
+- A runner's link that leads nowhere gives the system's bare error with the path, not the words that say which folder
+  to remove; nothing is started (read by the reviewer). If `.bench` itself is a link, the error on the runner would
+  blame a link inside the target folder (inferred; in the confinement such a build should fail first).
+- A temporary folder reached through a link inside a folder of `.bench` is not refused. The harness looks up the real
+  place anew each time, so at most the link is lost when that folder is emptied (inferred by the reviewer).
+- With the line that refuses second names taken out, macOS refused the builder's one try by itself. The line is held by
+  the question to the system and the pinned text; whether there is a case where it matters is not known. Of the build's
+  three folders both tests of second names cover only the temporary one; the rule names all three.
+- No test holds that the memory checker's runner goes through the same check as the first.
+- The page's row for the speed builds says "every piece's crate: `check_unit_crate`", and the row for `harness export`'s
+  trial build "each piece's crate is checked"; neither was held against the code for the last piece's own crate, as the
+  row above them now was.
+- Comments that are out of date, left because no `.c` file was to change and the code was cleared as it stood: the head
+  of `heldrun.c` names two uses of the helper; the one above `PLAIN_REFUSALS` (`sandbox.rs`) names three profiles where
+  there are four; the one above `built_helper` (`perf/launcher.rs`) says the helpers' compiler is one "only the system
+  may change". Some comment lines and one line of an error's text are longer than the rest.
+- The person's own `~/.cargo/config.toml` is read by cargo in every start of it, as before; the page says so.
+- Not in the round, open since gate `q57b`'s entry: every other tool run's group ended cheaply, the two older group
+  signals, the two helpers' session, a removal by handles, and a launcher before every compiler (the person's question).
+
+**The builder's slips.** One trial (the launcher and the line on the home folder taken out) was not written into its
+notes first, and left confined test processes of its own running until their 60-second alarm; it sent no signal by
+hand. `--adopt` on its scratch copies of the suite made the harness delete one build folder inside each copy. It
+removed one empty scratch folder of its own with `rmdir`, and ran plain `cargo` by hand for crates it wrote. In the
+mend one more trial ran before it was noted.
+
+**Revisit when** the round on the confinements opens, or a round next touches `harness-oracle` (the test, the comments).
