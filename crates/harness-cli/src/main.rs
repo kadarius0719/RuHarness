@@ -1142,9 +1142,10 @@ fn install_signal_handler() {
 }
 
 /// Said once at a stop signal, when what was running takes a while to end.
-/// (Several test programs may run at once.)
+/// (Several test programs may run at once. No bound is promised: the wait has one,
+/// and the folders are removed after it.)
 const STILL_ENDING: &str = "harness: stopping: what was running is being ended, with everything \
-                            it started. This takes a minute at most.";
+                            it started. This may take a minute.";
 
 /// A stderr that is closed is no reason to fail.
 fn say_still_ending(to: &mut dyn std::io::Write) {
@@ -4466,7 +4467,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(said).expect("text"),
             "harness: stopping: what was running is being ended, with everything it started. \
-             This takes a minute at most.\n"
+             This may take a minute.\n"
         );
     }
 
