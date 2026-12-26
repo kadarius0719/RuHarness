@@ -3,10 +3,12 @@
 //! is run.
 //!
 //! Each run gets a FRESH temp dir, created here, passed as `TMPDIR`, the only
-//! place the run may write, and removed afterwards. Under the sandbox the run
-//! may read nothing under the user's home or the target root except the
-//! binary itself and the explicitly listed input files (a whole-program
-//! sample), and may `exec` nothing but itself ([`crate::sandbox::render_run_profile`]).
+//! place where the run may write files, and removed afterwards (beside it a run
+//! writes to `/dev/null` and, by its names in `/dev`, to its own output). Under
+//! the sandbox the run may read nothing under the user's home or the target root
+//! except the binary itself and the explicitly listed input files (a
+//! whole-program sample), and may `exec` nothing but itself
+//! ([`crate::sandbox::render_run_profile`]).
 //! A unit's test program ([`Confinement::run_driver`]) starts in an empty
 //! folder of that temp dir, never the project, and what it leaves there is
 //! looked at before the dir is removed.

@@ -1224,8 +1224,8 @@ impl CAbiDifferential {
         // Sandbox profiles. Tools (cc, cargo, rustc, nm) may write the unit
         // build dir, the crate's target/ and its Cargo.lock. Built binaries —
         // the only place candidate code executes — run confined (module
-        // `confine`): a fresh TMPDIR is their only writable place, and they
-        // may read nothing under the home dir or the target root but
+        // `confine`): a fresh TMPDIR is the only place where they write files,
+        // and they may read nothing under the home dir or the target root but
         // themselves and their listed inputs, nor exec anything else.
         let host = match sandbox_mode() {
             "sandbox-exec" => Some(HostDirs::from_env()?),

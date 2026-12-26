@@ -2442,11 +2442,11 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   process id, no stack frames) `)`. A failed sanitized build is `sanitizer build failed:
   …`, as for `sanitizers`. Migrate's repair turn reads a report as evidence against the
   Rust (its own `[FAILURE CLASS]` explanation, fixture `migrate-repair-sanitizers-rust.txt`).
-- **Run confinement** for every run of a built binary: a fresh per-run `TMPDIR` (the
-  only writable place), no reads under the home dir, the target root or the shared temporary
-  folders except the binary and listed inputs, `exec` of nothing but itself, and since
-  2026-12-25 nothing else of macOS that is not named ("The confinements of what the harness
-  runs", below).
+- **Run confinement** for every run of a built binary: a fresh per-run `TMPDIR` (the only place
+  where it may write files; beside it `/dev/null` and its own output by the names of `/dev`), no
+  reads under the home dir, the target root or the shared temporary folders except the binary and
+  listed inputs, `exec` of nothing but itself, and since 2026-12-25 nothing else of macOS that is
+  not named ("The confinements of what the harness runs", below).
 
 **Observable output = stdout AND stderr** (post-M4 oracle fix, 2026-09-23). A built binary's
 run that exits 0 is compared on both streams by `differential-driver` and every
@@ -4457,19 +4457,20 @@ as `budget.toml`.
 The results are **forgeable and non-canonical**: committed files any writer of the repository can
 edit, and numbers of one computer at one time (another computer, or the same one busy, measures
 differently). They gate nothing — no verdict, no promotion, no plan state — and are read strictly
-(hostile, committed). The program runs only under perf's profile through the harness-owned
-launcher (`perfrun`, outside the sandbox) and trampoline (`perfgo`, inside it): no fork (killed on
-trying), no signal out, no network, no reads under the home folder or the target beyond its
-binary, writes only its temp dir, and nothing started for it by the system — opening an app, a
-document or a web address (LaunchServices), Apple events and launchd jobs are denied, and so is
-reaching the services that do them; nothing it starts outlives its run. Since 2026-12-25 the
-profile refuses what it does not allow, one service of the system excepted ("The confinements of
-what the harness runs", below); measurements stored before are read as they were. **That nothing is
-started by the system holds in every profile** (compilers and `cargo` too) since
-2026-10-03: the perf review found they shared the gap. Kept outputs are the
-program's own bytes: shown only after their size and blake3 match the row, control characters
-escaped. The launcher cache is per user, outside the target, built only from harness sources
-with a compiler found through root-owned paths, and every sandbox profile denies writes to it.
+(hostile, committed). The program runs only under perf's profile through the harness-owned launcher
+(`perfrun`, outside the sandbox) and trampoline (`perfgo`, inside it): no fork (killed on trying),
+no signal out, no network, no reads under the home folder or the target beyond its binary, files
+written only in its temp dir (beside them `/dev/null` and its own output by the names of `/dev`),
+and nothing started for it by the system — opening an app, a document or a web address
+(LaunchServices), Apple events and launchd jobs are denied, and so is reaching the services that do
+them; nothing it starts outlives its run. Since 2026-12-25 the profile refuses what it does not
+allow, one service of the system excepted ("The confinements of what the harness runs", below);
+measurements stored before are read as they were. **That nothing is started by the system holds in
+every profile** (compilers and `cargo` too) since 2026-10-03: the perf review found they shared the
+gap. Kept outputs are the program's own bytes: shown only after their size and blake3 match the row,
+control characters escaped. The launcher cache is per user, outside the target, built only from
+harness sources with a compiler found through root-owned paths, and every sandbox profile denies
+writes to it.
 
 ## Writer table additions
 
@@ -6840,7 +6841,7 @@ Allowed are:
 |---|---|---|
 | read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself; of those only the run's folder, and the names of the folders above it. The bare question whether a file is there is refused by every name under `/System/Volumes/Data` (not of that folder itself) and `/.vol` too | the shell; `perl`, `cc`, Python |
 | start a program, a script by its first line, a copy of oneself (`process-exec*`, `process-exec-interpreter`, `process-fork`) | as reading | the shell; a script |
-| write: make, fill, date and remove a file, set its mode, its owner and its extended attributes (`file-write*`) | `project/`, `home/`, `tmp/`, a few device nodes, and the one exception below | `mkdir`, `cmp`, `rm`, `chmod`, `utimes`, `tar` |
+| write: make, fill, date and remove a file, set its mode, its owner and its extended attributes (`file-write*`) | `project/`, `home/`, `tmp/`, a few device nodes (by the names of what a program has open already, `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd`, the data alone: `file-write-data`), and the one exception below | `mkdir`, `cmp`, `rm`, `chmod`, `utimes`, `tar` |
 | a second name, a clone (`file-link`, `file-clone`) | within the run's folder, see below | `ln`, `cp -c` |
 | lock a file (`file-lock`) | within the run's folder | `flock` |
 | ask about a disk: its size, its free room, its kind (`fs-info`, what `statfs` tells) | any disk, by the path of something on it that the run may ask about | `cp`, `tar` |
@@ -7051,7 +7052,7 @@ copy in the run's own folder; those of a second process only with no confinement
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
-| write to its own output by name (`file-write*`) | `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd`: the names macOS has for what a program has open already. A file it has open for reading only is not opened for writing by such a name (tried by hand) | `-o /dev/stdout`, as people type it |
+| write to its own output by name (`file-write-data`, and no more) | `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd`: the names macOS has for what a program has open already (see below) | `-o /dev/stdout`, as people type it |
 | clone a file, read its extended attributes (`file-clone`, `file-read-xattr`) | what it may read by the first row: a system file, the program itself, a given input, its own folder's (not the `ruharness-turns-` folders, below); a whole folder is cloned only inside the run's own | `clonefile`, `getxattr`; Rust's `std::fs::copy` |
 | ask about the disks (`fs-info`) | all of them: `statfs` by the path of something the run may ask about, `getfsstat` with no path the list of every mounted disk | `statfs` |
 | named semaphores (`ipc-posix-sem-*`) | any, by name | `sem_open`, the one semaphore of C that macOS has (`sem_init` is not there) |
@@ -7085,6 +7086,35 @@ beside its own in the temporary folder whose name begins `ruharness-turns-` (rea
 file is there, and no more: nothing of theirs is cloned or loaded as a library, and their extended
 attributes are not read). The harness's own tests make those, to tell a program that it is to wait
 as on a busy machine; nothing else does.
+
+**Two refusals rest on how such a text is read**, which was found by trying it (we know of no
+document that says it): a rule on one act holds against a rule on a group of acts, wherever the two
+stand. The extended attributes of the `ruharness-turns-` folders are not read, though a later line
+allows `file-read*` there, because `file-read-xattr` is refused by its own name. And a file inside
+the run's own folder gets no set-user-id mark and no Finder's marks, though a later line allows
+`file-write*` there, because `file-write-setugid` and `file-write-finderinfo` are refused by their
+own names; in the own-tests confinement this second one holds in the same way. The rules are in the
+pinned texts, but no test tries or asks whether the two acts are refused in these places.
+
+**The names of what a program has open already** stand for whatever file is open under the number:
+`/dev/fd/3` may be a file outside the run that the program opened for reading. So only writing data
+is allowed by them, in the own-tests confinement too, and not the mode, the times, the owner or the
+attributes. In all four a test has a program open its own program file for reading only and ask, by
+`/dev/fd/<number>`, for the mode and the times the file already has. Both are "not permitted" (with
+no confinement both are done), and the file's mode and time are what they were: the two tests of
+`works.c`, and `a_suite_reaches_nothing_of_the_computer_but_its_own_folders`
+(`crates/harness-cli/tests/own_tests.rs`). Tried by hand on macOS 27.0.1 (2026-12-25), with a file
+outside the run, open for reading only, which was unchanged afterwards in both confinements:
+
+| Asked by `/dev/fd/<number>` | No confinement | All writing (`file-write*`) allowed by the names | Writing data alone, as it is |
+|---|---|---|---|
+| the mode (`chmod`), the times (`utimes`), the owner (`chown`, to itself); `fchmod` of the open file | done | not permitted | not permitted |
+| an attribute (`setxattr`) | not permitted | not permitted | not permitted |
+| the length (`truncate`); opening it for writing | permission denied | permission denied | permission denied |
+| a line to `/dev/stdout`, opened by name | arrives | arrives | arrives |
+
+So macOS judged the file behind the name even with all writing allowed by it. The rule does not rest
+on that.
 
 **A clone** of a file gives nothing that reading it does not, but the file's extended attributes. It
 is allowed wherever the table's first row lets a file be read, because Rust's `std::fs::copy` makes
@@ -7156,6 +7186,7 @@ service only the look-up is made, and nothing is asked of it). All of it is refu
 | opening the other side's program | perf | `a_run_cannot_read_the_other_side` (`perf/launcher.rs`) |
 | opening a file in a folder of the test's own through a link the program made | scenario | `a_link_in_the_place_of_a_run_s_folder_is_not_followed` (`confine.rs`) |
 | a clone of a small folder of the system; `access`, `stat` and `fopen` of a name that is not there, in a closed folder; `fsgetpath` of a file there | all three | the two tests of `works.c`, above |
+| giving its own program file, open for reading, the mode and the times it has, by the name of its number | all three | the two tests of `works.c`, above |
 | looking up a service that opens apps | run, scenario | `a_run_cannot_open_or_start_anything_through_the_system` (`sandbox.rs`) |
 | looking up those, and those of Apple events and jobs | perf | `nothing_opens_or_starts_outside_the_sandbox` (`perf/launcher.rs`) |
 
@@ -7200,7 +7231,10 @@ The harness does not follow such a link: it is what the run left, one entry like
 behind it is listed or read, and a record is not looked for there: the run left none. The tests are
 `a_link_in_the_folder_s_own_place_is_recorded_and_never_followed` (`left.rs`),
 `a_link_in_the_place_of_a_run_s_folder_is_not_followed` (`confine.rs`, in run and scenario) and, for
-the scorer's report, `a_report_behind_a_link_is_no_report` (`bench.rs`, with no run).
+the scorer's report, `a_report_behind_a_link_is_no_report` (`bench.rs`, with no run). The example
+`cut_proof.rs`, which is run by hand, looks at what its runs left by code of its own (`left_in`,
+`tests/common/cut_proof.rs`): it reads and then empties the plain files, and says and leaves alone
+whatever is none (`what_a_run_left_is_emptied_and_no_link_is_followed`, `tests/cut_file.rs`).
 
 A program may also shut its folder, or the one above, so that the harness cannot look into it. That
 folder is then the one entry, with the permissions the program gave it, never an empty folder

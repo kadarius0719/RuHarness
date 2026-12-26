@@ -29,8 +29,8 @@
 //! [`link_c`]), the program linked where it always was (`whole_c`); the
 //! harness itself then moves the folder into place. Kept
 //! only where every run of the model's code is confined (the sandbox): a
-//! confined run writes only its own fresh temporary folder, and no tool
-//! profile lists this one. Without the sandbox nothing is kept and every
+//! confined run writes files only in its own fresh temporary folder, and no
+//! tool profile lists this one. Without the sandbox nothing is kept and every
 //! check builds, as before.
 
 use crate::exec::Runner;
