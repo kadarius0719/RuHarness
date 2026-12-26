@@ -7341,6 +7341,10 @@ gone, also by SIGKILL: the helper watches it. (After a SIGKILL nobody is left to
 run's processes end, but its folder and that of its two empty folders stay in the temporary folder.
 When the helper is ended by SIGKILL as well, nobody is left to end the run either: its processes go on,
 in the confinement, until they end by themselves or the computer is restarted (not tried).)
+
+Only when the helper has said that every process of the run is gone does the harness read the rest of
+the output, look at the run's folder, read a record back and remove the folder.
+
 While a run is live, or is not known to have ended, the harness leaves those two folders alone, at an
 error and at a stop signal too: the helper asks about the empty ones to the end, and of what is not
 there every process is refused the reading. A stop signal waits until no run is live, a project's own
@@ -7350,8 +7354,8 @@ a minute, which is more than a helper that is not stuck may take
 seconds of that, the command says one line on its error output, once, and waits on
 (`a_wait_is_told_once_and_only_when_it_is_long`, there; the words:
 `a_stop_that_takes_a_while_says_one_line`, `crates/harness-cli/src/main.rs`).
-Only then does the harness read the rest of the output, look at the run's folder, read a record back
-and remove the folder. The tests, all in `held/tests.rs`:
+
+The tests of a run's end, all in `held/tests.rs`:
 
 | What | By the test |
 |---|---|
