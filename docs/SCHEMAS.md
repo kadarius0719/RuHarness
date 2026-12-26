@@ -7680,16 +7680,19 @@ project (of the scorer: in the suite) is dropped (`a_project_cc_on_the_path_neve
 the first tool of that name on the rest of the person's `PATH`. A flag that a project gives the compiler
 must be on a closed list (`a_flag_outside_the_grammar_is_refused_by_name`). The last two rows are
 started by their full paths, in no confinement and on no such list: the compiler of the helpers is the
-`clang` in a folder of Apple's developer tools that only the system may write (`find_compiler`,
-`perf/launcher.rs`), given no `PATH`, and asked for its version it starts in the folder the command was
-started from; `claude` is the first on the `PATH`, and `harness-mcp` the one beside this `harness` or
+`clang` in a folder of Apple's developer tools (`find_compiler`, `perf/launcher.rs`). That file and
+every folder above it belong to the system, none can be written by everyone, and besides the system
+only an administrator's account may write one of them (`root_owned`; `/Applications`, where Xcode
+is usually installed, is such a folder). It is given no `PATH`, and asked for its version it starts
+in the folder the command was started from; `claude` is the first on the `PATH`, and `harness-mcp`
+the one beside this `harness` or
 else the first on the `PATH`, both started in the check-up's own new folder.
 
 | Start | Tools | Confinement | What could bring other code, and what keeps it out |
 |---|---|---|---|
 | the check of a piece, the boundary check, a benchmark case's piece, and the pieces linked with them | `cc`, `cargo`, `rustc`, `nm` (`objdump` off macOS) | tool | the piece's crate: `check_unit_crate`, before cargo starts |
 | the crate the piece's symbols are compared with | `cargo`, `nm` | tool | written by the harness, and checked again before it is built |
-| the whole program with the Rust in it, for the last piece and for `inputs check` | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` on each, before cargo starts (`a_piece_made_a_procedural_macro_is_never_given_to_cargo`, `tests/program_main.rs`) |
+| the whole program with the Rust in it: for the last piece, and (one function, `build_two`, `inputs_check.rs`) for `inputs check`, `own-tests run` and `build --to` | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` on each, before cargo starts (`a_piece_made_a_procedural_macro_is_never_given_to_cargo`, `tests/program_main.rs`) |
 | `harness export`'s trial build | `cc`, `cargo` | tool | each piece's crate is checked, and the harness writes every manifest of the copy anew |
 | the speed builds | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` |
 | the C alone: the check of a test program, the layout of structs, a cut, the map's trial link, the features map | `cc`; and `nm`, on the test program, after a report of the memory checker | tool | C is read, not run |
@@ -7750,7 +7753,8 @@ program's ("none outlives the run", above):
   person's settings through the system, services, named semaphores and the rest) is open to the fetched
   code in this build too, but for the five things named at the head of this part.
 - *Second names*: it may give a file a second name (`file-link`) only when that file lies in one of its
-  three folders, for `cargo` does so with what it built. The system was asked, and it was tried on files
+  three folders, for `cargo` does so with what it built. The system was asked
+  (`the_system_says_no_to_every_act_a_program_may_not_do`, `sandbox.rs`), and it was tried on files
   a test made (`a_scorer_s_build_writes_its_own_folders_and_no_shared_one`, `held/tests.rs`). With the
   line taken out macOS refused that one try too, so the line matters only where macOS would not; whether
   there is such a case is not known.
