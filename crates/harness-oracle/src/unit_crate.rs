@@ -250,11 +250,12 @@ pub(crate) fn manifest_problem(text: &str) -> Option<String> {
 /// `None`. The compiler loads such a crate and runs its code when it builds
 /// one that uses it, and the program crate uses every piece's.
 fn proc_macro_key(lib: &toml::Value) -> Option<&'static str> {
-    const KIND: &str = "proc-macro";
+    // The compiler takes several kinds in one entry, with commas between them.
+    let named = |kinds: &str| kinds.split(',').any(|kind| kind.trim() == "proc-macro");
     let said = |key: &str| match lib.get(key) {
         None | Some(toml::Value::Boolean(false)) => false,
-        Some(toml::Value::Array(kinds)) => kinds.iter().any(|k| k.as_str() == Some(KIND)),
-        Some(toml::Value::String(kind)) => kind == KIND,
+        Some(toml::Value::Array(kinds)) => kinds.iter().any(|k| k.as_str().is_some_and(named)),
+        Some(toml::Value::String(kind)) => named(kind),
         Some(_) => key.starts_with("proc"),
     };
     // Cargo reads both spellings of both.
@@ -417,6 +418,8 @@ mod tests {
             ("proc_macro = true", "proc_macro"),
             ("crate-type = [\"proc-macro\"]", "crate-type"),
             ("crate_type = [\"rlib\", \"proc-macro\"]", "crate_type"),
+            ("crate-type = [\"proc-macro,proc-macro\"]", "crate-type"),
+            ("crate-type = [\"rlib, proc-macro\"]", "crate-type"),
         ] {
             let text = HARNESS_MANIFEST.replace(KINDS, said);
             let why = manifest_problem(&text).expect(said);

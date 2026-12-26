@@ -7695,7 +7695,7 @@ on the rest of the person's `PATH`. A flag for the compiler must be on a closed 
 `check_unit_crate` (`unit_crate.rs`) refuses a build script, dependencies and patches in cargo's
 spellings of them, a source outside the crate, and since 2026-12-26 a library that is a procedural
 macro (`proc-macro` and `proc_macro` under `[lib]`, and `proc-macro` inside `crate-type` or
-`crate_type`): the compiler loads such a crate and runs its code when it builds one that uses it, as
+`crate_type`, also beside others with a comma between them): the compiler loads such a crate and runs its code when it builds one that uses it, as
 the program's crate uses every piece's. That was seen by hand with two crates made for it. No piece
 the harness wrote was ever one.
 
