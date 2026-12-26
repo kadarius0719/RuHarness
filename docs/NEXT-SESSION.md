@@ -28,10 +28,10 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Next, in order
 
-1. **Round `q58`** (gate `q57b`'s entry, "Known": removal follows a link above; brief written, not started): the build
-   of a benchmark's scorer, where alone foreign code runs beside the compilers, is ended as a test program's run is;
-   the page lists whose code runs in every tool and map start. Beside it: every other tool run's group ended cheaply,
-   two older group signals, two helpers' session; the rest is in that entry.
+1. **Round `q58`** (gate `q57b`'s entry, "Known": removal follows a link above; with the builder since 09:23 on
+   2026-12-26): the build of a benchmark's scorer is ended as a test program's run is; a piece that calls itself a
+   procedural macro is refused; the page lists whose code runs in every tool and map start. Debts, not in it: every
+   other tool run's group ended cheaply, two older group signals, two helpers' session; the rest is in that entry.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Own-tests report** read by `state status`, the export's README, the cockpit ("Run my project's own tests").
 4. **The confinements:** tool, map and score turned too (with `fsgetpath`); the door for the harness's own tests

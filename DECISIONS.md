@@ -11529,10 +11529,16 @@ end, no stop was sent, no folder kept or shut. That rests on the tests and two r
   run with no confinement) could put a link in the place of a folder above: what has the same name behind it would be
   removed, a folder with all it holds, or get its owner's rights. Two removals fit: `bd` in a piece's build folder,
   and the folders of an own-tests run. It takes a program written to do it. By reading, foreign code runs beside the
-  compilers in one place, the build of the benchmark's scorer (`bench.rs`), from crates the person fetched; a piece
-  can bring none (`unit_crate.rs`). Ruling: round `q58` ends all that this build started, and cheaply the group of
-  every other tool run, today forgotten when the tool ends by itself. Every compiler in full (1.2 to 1.4 s a check,
-  reckoned) stays the person's question. Handles alone would not do, for the harness also writes by path.
+  compilers in the build of the benchmark's scorer (`bench.rs`), from crates the person fetched; a piece can bring no
+  build script and no dependency (`unit_crate.rs`). The session wrote "in one place" here first, and the builder, at
+  the start of round `q58` the same morning, found a second: that check does not refuse a piece whose manifest calls
+  it a procedural macro, and the build of the whole program names every piece as a dependency
+  (`harness-core/src/program.rs`), so the compiler would load such a piece and run its code. Tried by the builder
+  with crates of its own, plain cargo and no harness; through the harness, read only. The harness writes a piece's
+  manifest itself, so it takes one changed by hand or a plan from elsewhere. Ruling: round `q58` ends all that the
+  scorer's build started and refuses such a manifest. The group of every other tool run, forgotten today when the
+  tool ends by itself, could be ended cheaply: a later round, not `q58`. Every compiler in full (1.2 to 1.4 s a
+  check, reckoned) stays the person's question. Handles alone would not do, for the harness also writes by path.
 - Two comments in `clear.rs` promise too much while a process is alive (left: `main` is the reviewed code). After a
   stop of own tests the old last line says `killed 0 live process group(s)`; it never counted them. Their error on the
   output does not say that processes may still run; the line on the folders does.
