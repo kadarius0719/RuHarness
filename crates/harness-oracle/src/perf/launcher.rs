@@ -1026,6 +1026,16 @@ pub(crate) fn built_helper(
     let program = match built {
         Some(program) => program,
         None => {
+            // Only when no run holds it.
+            if let Ok(lock) = File::open(dir.join(".lock")) {
+                if lock.try_lock().is_err() {
+                    return Err(Error::Invariant(format!(
+                        "{} is in use by another run and needs building anew — wait for that run \
+                         to finish",
+                        what.keeper.program
+                    )));
+                }
+            }
             crate::clear::remove(&dir)?;
             let sources = [(what.name, what.source)];
             let [program] = compile(&dir, &compiler, owner, sources, what.keeper)?;

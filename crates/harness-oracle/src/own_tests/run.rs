@@ -703,6 +703,30 @@ mod tests {
         assert_eq!(made(&with(&script), "./kept"), as_ever);
     }
 
+    /// A helper whose file is not as it was built is built anew, but its folder is
+    /// left alone while a run holds it.
+    #[test]
+    fn a_changed_helper_in_use_is_not_taken_away() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-in-use");
+        let (held, root) = test_helper(&tmp);
+        let owner = std::fs::metadata(tmp.path()).expect("meta").uid();
+        let program = held.testrun.path.clone();
+        std::fs::write(&program, "other").expect("written");
+        assert_eq!(
+            helper_in(&root, owner).expect_err("refused").to_string(),
+            "the small helper that runs your tests is in use by another run and needs building \
+             anew — wait for that run to finish"
+        );
+        assert_eq!(std::fs::read(&program).expect("it is there"), b"other");
+        drop(held);
+        let anew = helper_in(&root, owner).expect("built anew");
+        assert_eq!(anew.testrun.path, program);
+        assert!(anew.testrun.check().is_ok());
+    }
+
     /// Before every run the system is asked whether a process of the run may
     /// take control of another, in every kind, and nothing is run unless the
     /// answer is no. ASKED only: trying it could put macOS's password dialog on
