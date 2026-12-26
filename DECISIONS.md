@@ -158,6 +158,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-25 — **The tool runs a project's own tests (gate `q55`)** — `harness own-tests init | run`: the person's own command, with the C, with a stand-in that only fails, with the program as it stands; what "passes" needs; the first confinement that refuses by default, and two facts about how macOS reads one; four reads, three of them no; what an honest test loses in it; zstd: its main test script (default form) and all 64 command-line tests pass with the Rust; a speed observation for the person; leftovers on the disk; known and not mended.
 - 2026-12-25 — **Every count of a program's pieces says the status' number (gate `q55b`)** — "46 of 47" where the status says "46 of 46"; one count for `build --to`, `own-tests`, `inputs check` and the status; "all" and "the Rust program" only when no piece stays C, `stay_c` beside the count; `inputs check` had called a program with a piece in C the Rust program; known and not mended.
 - 2026-12-25 — **A program under test runs in a confinement that refuses by default (gate `q56`)** — the judge's test programs, the whole program in a scenario and the measured program on the own-tests profile's lists, held against all 210 acts macOS 27.0.1 knows; the tools', the map's and the scorer's still allow by default, with plain refusals added; a clone of a folder brings what is closed inside it, and what `main` allowed until then; the harness no longer follows a link a run left; ten reads, nine of them no, and a gate started too early; what a real program loses in it; zstd: 46 pieces, 48 scenarios, 29,520 runs and both of its own suites as before; leftovers on the disk; known and not mended, first the second process that outlives a run (`q57`).
+- 2026-12-26 — **When a run has ended, nothing of it is alive (gate `q57`)** — a launcher ends every process of a test program's run, and of the scorer's, before the harness looks at, reads or removes what it left; a witness proves the system's answers first; every doubt is an error, never a verdict; a guard on every signal, a removal that follows no link; a fault on `main` since `q55` (the search after own tests could have ended a program of the person's), mended; three reads of the code, two of them no; a near-miss of the builder's; a piece's check needs a compiler the system owns; zstd as before; known and not mended: seven things for `q57b`, the compilers not covered.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -11169,3 +11170,284 @@ folder (below); nothing else.
 **Revisit when** a real project's program needs one of the refused acts; a new macOS comes (the list of 210 acts,
 the two facts about how a profile is read, what macOS refuses by itself); `q57` lands (then the races named above
 are closed and the page's sentences on them go).
+
+## 2026-12-26 — When a run has ended, nothing of it is alive (gate `q57`)
+
+**Seen.** Gate `q56`'s entry, under "Known, and not mended": a test program's second process can outlive it. The
+harness then looks at, reads from and removes the run's folder while that process may still write there. The
+harness ended such a run at its time limit by a signal to the program's group, and a process that calls `setsid`
+has left that group. Before any change the builder measured it, with a trial program of its own in a confinement
+the trial made (run profile, a debug build): such a child outlived its program in 40 runs of 40. The round was the
+session's decision under the person's "keep going", not an order of theirs.
+
+**The rule of the round,** in the first brief: when a run has ended, no process of that run is alive before the
+harness looks at, reads from, changes or removes anything that run could write. And what the harness then finds in
+the place of the run's folder it removes without following it, whatever it is. Three bounds. No verdict, record or
+digest changes for a program whose processes end with it. Nothing that passes today fails. And a process is ended
+only in one of two cases: it is a member of the program's group, in a session the launcher made for this run, while
+the launcher holds that group's ended leader and has not yet let its number go; or the system's own answers say
+that it is in this run's confinement. Never by a name, a command's text or a place in a tree of processes; and no
+signal ever goes to a number of 1 or less.
+
+**Decided and built.** One Opus builder in its own worktree, branch `q57-run-end` from `0f7adf2f`. 29 commits on
+`main`, `0f7adf2f..4285f567`: the first 25 are the builder's (to `8fc6c9a9`), taken by a fast-forward, so they are
+the very commits that were reviewed; four are the session's, all in `docs/SCHEMAS.md`. The builder's 25: 45 files,
+3,754 lines added and 496 removed (under `crates` 42 files, 3,614 added and 453 removed). Seven new source files:
+`harness-core/src/signal_target.rs`, and in `harness-oracle/src/` `clear.rs`, `held.rs`, `held/tests.rs`,
+`heldrun.c`, `run_end.c` and `send_signal.c`. No new crate in the tree: `libc`, which `harness-core` used already,
+is now named by `harness-oracle` too, for the constants that open a file safely (one line in `Cargo.lock`). The
+page is `docs/SCHEMAS.md`, "The confinements of what the harness runs"; for a person, `docs/topics/judge.md`,
+"When a test program starts other programs".
+- *What it covers.* Every run in the run profile: a piece's test program, the boundary check, the whole program on
+  the judge's own samples (also in `export`), the program the project map builds to try it, and `doctor`'s trial
+  program. And the score profile, the benchmark's scorer. *Not covered:* the compilers and other tools, the project
+  map's compiler, and a run with no confinement at all, which keeps the old way. In a scenario and while speed is
+  measured a program cannot make a second process at all. A project's own tests have had an end of their own since
+  gate `q55`; it now shares its listing and its questions with the new one (`run_end.c`).
+- *A launcher* (`heldrun.c`), a small C helper built on first use into the harness's cache, as the two older
+  helpers are. It leads a session made for this one run, and the program leads a group in that session, and no
+  session. The system tells it when the program makes a process. It holds the ended program, so that its number
+  stays its own, until the run is over. *A run that never made a process:* nothing is searched and nothing else is
+  signalled. *A run that made one:* the group is ended first. Then a **witness**, the launcher's own program started
+  under this run's rules, must be recognised by the system's answers before anything is found by them. Then every
+  process that answers as the run does is ended, until eight lists of the account's processes in a row hold none.
+- *The questions.* Two empty folders are made for each run. A process is of the run when macOS says that it may not
+  read the home folder, may not read the first of the two, and may read the second, which was made for this run;
+  and, asked once more, that it still may not read the home folder. The refusals come first because a program may
+  be putting itself into some other sandbox just then: it may read everything before and nothing after, and asked
+  the other way round it could answer as the run does. The last question is there because the number of a process
+  that ends meanwhile may be given to a new one.
+- *Every doubt is an error and never a verdict.* A person can meet two beginnings. "no test program was run, for the
+  small helper that runs test programs cannot be made ready: …" means that nothing was started. "running a test
+  program: …" is followed by what went wrong; when it says "processes the program started may still be running",
+  the run's folder is left as it is, and restarting the computer ends them.
+- *Every signal* in the harness's four C helpers goes by one small function that refuses a number of 1 or less
+  (`send_signal.c`), and a test looks through the four for any other `kill(`. Every signal the Rust sends through
+  `/bin/kill` gets its number from `harness_core::signal_target::kill_args`, which refuses the same (two places that
+  only ask whether a process is there, with signal 0, do not go through it). `kill` gives small numbers a meaning
+  of their own: -1 is every process the person runs. Until this round the product's `kill_process_group` would have
+  passed 0 or 1 on (read in the old code; nothing shows it ever did).
+- *Removing what a run left* (`clear.rs`) looks without following a link: a folder goes with what it holds,
+  anything else by its name alone, and the right to empty a closed folder is given to no folder behind a link. What
+  could not be removed is told in one line at the command's end. *Opening what a run left* neither waits nor
+  follows a link, and the opened file is asked whether it is the plain file that was seen.
+- *A new requirement:* a piece's check now needs a compiler that belongs to the system, as own tests and `harness
+  perf` already did. Where there is none, no test program is run; by the session's ruling there is no falling back
+  to the old way.
+
+**A fault on `main` since gate `q55`, found by the builder in this round and mended in it.** The search at the end of
+a project's own tests goes through all processes of the person's account and ends those that answer as the run
+does. It asked first "may it read inside the run's folder", and then the two refusals. A program of the person's
+own that put itself into some sandbox of its own between the first question and the second would have answered as
+the run does, and would have been killed. The window is the time between two questions (microseconds), and only
+while a run of own tests was ending. Nothing shows that it happened to a program of the person's. It was seen once,
+as one of the tool's own tests that reported signal 9 where it expected signal 1. The builder's trial, which only
+asks and sends no signal, had children of its own (`/usr/bin/true`) take another confinement as they started: in
+the old order 566 of 1,000 answered as the run does, in the new order 0 of 1,000. Mended by `5762b054` (the refusals
+first) and `9d2906db` (the first one asked once more, last). From the finding until this gate the session ran no
+own-tests command on the trial and no gate on the old code. The person was told at about 02:26. (The session's
+notes said "since `q55b`"; the search and its order are in the code gate `q55` pushed, two gates of one day.)
+
+**Three reads of the code by three fresh reviewers, then four of the page.** Each was an Opus reviewer, read only,
+given the rule and questions and not the builder's conclusions. The session read each diff first and ruled on each
+finding.
+1. *About 02:36, `0f7adf2f..632c1827`, ten questions: no.* No way out found on this macOS, and the design held. Four
+   places where the code said more than it knew. A run that made a process and ended at once was searched on
+   answers nobody had seen work for that run, and outputs that did not end were dropped. The questions were not
+   tied to one process. Three sentences were untrue. A wait that failed was read as "exited well". Mended
+   (`90bcb596` to `0c4a1587`): the witness, for every run that made a process; outputs that have not ended ten
+   seconds after the launcher said that all are gone are the error; the first refusal asked again, last; a failed
+   wait is an error before anything is signalled; and a test that a process of a run cannot enter a second sandbox,
+   on which all the answers rest. The builder then found the same wait fault in the two older helpers and mended
+   both (`2475d0fa`, `38575018`).
+2. *About 03:38, `0f7adf2f..4bedf1a9`, twelve questions: no, for one thing.* The program led a session of its own
+   whose parent was in another session. In such a group macOS drops the signals that stop a program at a terminal
+   (SIGTSTP, SIGTTIN, SIGTTOU), which used to stop it, so a verdict could change. The session's ruling: the launcher
+   leads the new session, and the program only a group in it. The builder put the old way back for one run of the
+   new tests and saw the fault: the program went on and ended with 0 where it should have stopped. Mended
+   (`3775aba2` to `8fc6c9a9`), with six small things of that reviewer's.
+3. *About 04:29, `0f7adf2f..8fc6c9a9`, thirteen questions: yes,* "it can go to the gate as is". It looked first for the
+   two worst cases, ending a program of the person's and GREEN on a run that was not ended, and found neither. It
+   named three sentences of the page that were no longer true, and things to mend that did not stop the gate
+   (below, "for round `q57b`").
+4. *The page after that.* The session corrected the three sentences (`456b2aab`), and four fresh readers in turn held
+   them against the code. *No:* the acts allowed for the harness alone are four, not three, and a table row said
+   "only" and left one folder out. Mended (`354d84de`). *No:* every added sentence was true, and six older ones beside
+   them were short or made untrue. Mended in that reader's words (`71e95013`). *No:* one clause too wide. Mended
+   (`4285f567`). *Yes,* about 04:42: "the changed passages are true as written". No test and no program reads that
+   page.
+
+**Tests.** harness-oracle has 34 more than at gate `q56b` (919 against 885), harness-core one more (634 against 633),
+the other crates as many as then. Four of the 34 check nothing by themselves: they are the program that another
+test starts. Most are in `held/tests.rs`; the page has a table of them. The main one is
+`what_a_program_started_is_gone_when_its_run_has_ended`: ten ways of making a second process, in both profiles, each
+shown gone by a pipe that every process of the run holds. The score profile's whole text is now held by a test too
+(`the_score_profile_is_pinned`).
+
+**Where the session was wrong.**
+- It read each diff before each review and found none of the first reviewer's four places, and not the second
+  reviewer's group. The reviews are what found them.
+- It told the person at about 02:26 of a loss ("a program that asks for a group of its own is told no", built as
+  `e875af1c`) and offered it for overruling. The loss came from the very arrangement the second reviewer faulted,
+  and went away with the mend. Since `3775aba2` a program is told the same with and without the launcher
+  (`setpgid(0, 0)` answers 0; `a_program_leads_a_group_and_no_session_as_it_did` holds it). The person was told at
+  about 03:39 that it should go, and later that it had.
+- Its three corrected sentences were wrong in turn. It wrote "three" without listing every allowance, against its
+  own rule on sentences that count or say "all" or "only".
+- It started the gate at 04:31:41 on `456b2aab`, the reviewed code and its own first commit to the page, before a
+  reader had read that commit. The three later commits change the same page alone. So what was pushed is the gated
+  commit and changes to one page that nothing reads: between `8fc6c9a9` and `4285f567` nothing differs in `crates`,
+  the two `Cargo` files at the top or `docs/topics`.
+
+**What changes for a person.**
+- A piece's check needs a compiler that belongs to the system: Xcode or the Command Line Tools, put there by
+  Apple's installer. An Xcode a person unpacked themselves does not count as one; the tool then takes the Command
+  Line Tools, if they are there.
+- When the harness cannot be sure that a run's processes are gone, the check stops with an error, no GREEN and no
+  RED, and the run's folder stays (above).
+- A test program that starts another and ends without waiting for it: the other is ended at that moment.
+  Before, it could go on.
+- A test program's parent is now the launcher, and its session one that has no terminal. What it is told is as
+  before, held by tests that make each run with the launcher and without: of its group and session, of the terminal
+  ("Operation not permitted"), and what the stop signals do.
+
+**Speed,** the builder's measure. What is counted is one run of a tiny program through the harness's runner in the run
+profile; each number is the middle one of 100 runs, a debug build, one Mac. With no launcher 8.1 ms; with it and no
+second process 9.6 ms; with a second process 94.4 ms; with one that left the group 102.7 ms. One of the hundred runs
+with no second process took 143 ms; not looked into. Three whole checks of one zstd piece (`u-util`), on the
+builder's copy: 7.27, 7.08 and 7.18 s before the launcher; 7.23, 6.73 and 6.76 s after; the check's record files byte
+for byte the same.
+
+**The clock,** local time (UTC-8), all 2026-12-26; the commits' times are git's, the gate's and the proof's come from
+their own start and end files, the rest from the session's notes ("about"). The records of `q56` were pushed at 00:50.
+The measuring part came back at about 01:09. The builder's first three commits 01:16 to 01:19, the launcher 01:49,
+three older tests 02:19, two on the refused group 02:26. The mend after the first no 02:40 to 02:49, the two older
+helpers 03:27 and 03:28, the mend after the second no 03:43 and 03:44. The session's four commits to the page 04:30,
+04:33, 04:36 and 04:39. The reads stand above. Gate `q57` ran from 04:31:41 to 05:16:14; pushed at 05:16; its three
+programs were put in place for the trial at 05:16:35. The proof on zstd ran from 05:16:42 to 06:06:35.
+
+**The gate.** `q57` on `456b2aab`, all eight crates, 04:31:41 to 05:16:14, clean: format, clippy and build exit 0; none
+failed; the guide check 1 pass line; the kickoff 149 lines; no test had to be run again alone. Passed: core 634, llm
+490, oracle 919, cli 384, tui 1,026, mcp 102, scan 160, detect 13. Pushed as `4285f567`, which differs from the gated
+commit in `docs/SCHEMAS.md` alone. The builder's own runs before it, at `8fc6c9a9` (not the gate): harness-oracle
+whole, 919 passed, 2 ignored; nine of harness-cli's test files, 120 passed; the cockpit's `signals` tests, 8;
+harness-mcp whole, 102; none failed.
+
+**Before the gate, on the real trial,** reading only, at 04:31 with a staged build of `456b2aab`: `harness run --list`
+printed what it printed with the `q56b` build ("every piece is in Rust and accepted"), and `harness state status` was
+byte for byte the status after the last proof, with nothing on the error output of either.
+
+**On the zstd trial,** the real one of 2026-12-22, all 46 pieces in Rust, with the `q57` gate's build, one harness
+command at a time, 05:16:42 to 06:06:35.
+- *Each piece checked again.* `harness verify` for each of the 46, one after the other (05:16:43 to 05:42:47): each
+  ended with 0 and "GREEN — status set to verified". The log of the 46 checks (2,794 lines) is line for line that of
+  the `q56` proof, but for the clock times and each check's "took" line. So each piece's test program now ran under
+  the launcher and gave what it gave before. `harness verify --behind` then said "every piece in Rust is checked on
+  the program as it stands — nothing to do".
+- *`harness inputs check`* (05:42:48 to 06:03:05): 29,520 runs, 820 inputs in 36 ways. The Rust program and the C
+  program agree on every one; 7,078 ended with an error on both sides. 7,200 of those runs were watched and seen to
+  run 809 functions of the C, 133 of which no scenario ran; with the scenarios 914; four pieces by neither
+  (`u-datagen`, `u-lorem`, `u-benchfn`, `u-zstd_compress-8`). All these numbers are those of gates `q54` and `q56`. These
+  runs are in the scenario profile, which the launcher does not cover.
+- *`harness own-tests run`* (ended 06:06:27), the first since the order of its questions was mended: both of zstd's own
+  suites pass with the program as it stands. `play` (`./playTests.sh`) took 21.9 s, and 21.6 s with the C; `cli`
+  (`./cli-tests/run.py`) 57.2 s, and 58.7 s with the C. Neither passes with the stand-in (13.0 s and 25.6 s). "Passes"
+  means that the command ended with 0.
+- *`harness export`:* the judge's three samples identical; the Rust program written again, 45 pieces and its start (the
+  232 files of the earlier export removed first). Its log is the `q56` proof's byte for byte.
+- *`harness state status`* before and after is byte for byte the status after the `q56` proof.
+- The last sixteen scenarios and the suites file are the session's drafts, for the person to decide on, as before.
+
+**What it shows, and what it does not.** On this one project nothing that passed before fails with the launcher
+between the harness and each test program, and the project's own tests end as they did with the mended search: 46
+pieces, 48 scenarios, 29,520 runs, both of the project's own suites, the export. It does not show that the new end
+of a run holds against a program that tries to leave processes behind. zstd's test programs, as far as the session
+knows, make no second process (the tool keeps no record of it), so there the launcher took the short way: nothing
+searched, nothing signalled. That a second process is ended rests on the tests in `held/tests.rs` and on three
+reads, on macOS 27.0.1 on one computer.
+
+**Known, and not mended.**
+- *For round `q57b`,* from the third reviewer:
+  - At a stop signal the harness waits 25 seconds for live runs (`wait_for_live_runs`, `own_tests/run.rs`), but the
+    launcher's own bounds add up to 37 seconds. Past 25 seconds the harness removes the two empty folders while the
+    launcher may still be searching. Then no process answers as one of the run, and one that left the group could
+    live on. No verdict comes of it: the harness is ending. It takes a very slow computer. Read and inferred, not
+    seen.
+  - Removing starts `/bin/chmod` once for every folder that its owner may not read (`clear.rs`), with no bound. A
+    program that leaves very many such folders holds the harness up for minutes. Nothing wrong is removed.
+  - No test writes out the run or the score text with the two lines on the empty folders.
+  - Of a folder kept on purpose, because processes may still run, the command's last line says that it "could not
+    be removed" and "you can remove it yourself". It should say to restart first.
+  - The page does not say what happens when the harness and the launcher are both ended by SIGKILL: then nobody
+    ends the run.
+  - Two older places signal a group whose leader may already be gone (`run_with_timeout_to` in `exec.rs`, after a run
+    that ended by itself; `perf/launcher.rs`, when the speed helper ended without its record, where a comment says
+    the number "is still reserved"). To hit another program the number would have to be given to a new group's leader
+    within a moment.
+  - Three tests give their program eight seconds to start and do its first thing. A very busy computer could fail
+    them, never pass them wrongly.
+- *The own-tests helper and the speed helper* still start their program as the leader of a session whose parent is in
+  another one. So a stop signal should be dropped there, as the second reviewer found for the launcher. Read, not
+  tried; older than the round.
+- *The compilers are not covered:* what they leave running can still outlive them. Ending it the same way was reckoned
+  at about 1.2 to 1.4 seconds a check of a piece, 14 to 16 in 100 (the page gives the upper number). That is from
+  the builder's measure of one list of the account's processes with the questions (5.2 ms, 414 processes) and its
+  count on one check of a zopfli piece (22 tool programs, 10 runs in the run profile, 24 in the scenario profile, 8.3
+  to 9.1 s). The person was told, and has not said whether they want it.
+- *A chain of processes that each start the next and end faster than they are found* could be missed in theory; it
+  stays confined. And a number could be given to a new process between the last answer and the signal. The page
+  names both.
+- The benchmark's real scorer was never run in the round: only a test program in its profile.
+- After a SIGKILL of the harness the run's processes end, but its folder and that of the two empty folders stay in
+  the temporary folder.
+- On Linux `clear.rs` gives a closed folder's rights by its name, which follows a link, and that file's tests are not
+  kept to macOS. The tool is macOS only by the person's word of 2026-12-24.
+- Two older wordings of the page that readers noticed and nobody changed. By the text the extended attributes of
+  the terminal's devices are not refused (inferred, not tried). And "beside its own in the temporary folder" is not
+  exact for `doctor`, whose run folder lies in a folder of its own.
+- The debts of gate `q56` stand, but for four that this round closed: the second process that outlives a test program;
+  the plain file or pipe left in the place of a run's folder; the wait on a named pipe in a file's place; and the
+  score profile's text, which no test held whole.
+
+**A near-miss, told to the person.** At about 01:00, in the measuring part, a trial program of the builder's called
+`kill(-1, SIGKILL)`, which means "end every process I may signal". It came after a `fork` that had failed, whose
+answer, -1, the program had not checked. It ran inside the scenario confinement, which lets a program signal only
+itself, so it ended itself. The builder, its shell and the session, all of the same account, went on: that is the
+evidence that nothing else was hit (no list of the account's processes from before exists to prove it). Outside a
+confinement it would have ended every program of the person's account. The person was told at about 01:09. Since then
+every brief says: every signal in C goes by one function that refuses a number of 1 or less; the answer of every
+`fork`, `vfork` and `posix_spawn` is checked before it is used; and a trial that sends a signal is first written into
+the builder's notes with the numbers it may reach, and runs only inside a confinement the trial made, unless its one
+target is a child whose number was checked the line before. The round's first commit (`ad59e21c`) is that guard in the
+product.
+
+**The builder's other slips, told to the person.**
+- It ran `/bin/kill -KILL -- -99999999` 40 times, to time that program, before it stood in the notes. The number is
+  above any process number, and each answer was "No such process". Questions with signal 0 were not written down
+  first either.
+- It ran one `gen-driver` by hand without the scratch adoption file (refused, wrote nothing), listed the harness's
+  cache folder in the home folder once, which a builder may not read, and once listed more of the temporary folder
+  than asked (names only).
+- It ran the cockpit's `signals` tests before the program was built, and they kept six folders.
+- Its commits four to six fail three tests that the seventh mends, the fourth alone has the old order of the
+  questions, and one commit in the middle of a mend warns of an unused function. `main` holds them as they are.
+- Its first line of rules for the witness did not work: three test runs left processes, which ended by their own
+  60-second alarm.
+- The agent's own permission check refused one trial that would have made a link to `/Users`. It was not run, and the
+  design changed to the two empty folders.
+
+**Left on the person's disk;** nothing was deleted in the round, and the person decides. Names and counts only; nothing
+was opened.
+- The builder's worktree with its build folder (about 10 GB) and its scratch folder (about 1.7 GB). The build folder is
+  still there: the same builder goes on in it with round `q57b`, and it goes through
+  `devtools/clean-builder-builds.sh` after that.
+- In their temporary folder, from the builder's failing or stopped test runs: 20 folders `ruharness-oracle-held-…`,
+  one `ruharness-oracle-perf-unkept-…`, six `harness-tui-e…` and two `harness-tui-signals-…`.
+- New builds of the helpers in the harness's cache; the branches `q57-run-end` and `q57-records`, and their worktrees.
+- The question of 2026-12-25 on the temporary folder (263,366 empty test folders, and 2,477 other entries of 588 MiB)
+  is not answered yet; nothing is removed before it.
+
+**Revisit when** a real project's test program is stopped by a signal or reads its terminal and a verdict differs; a new
+macOS comes (the way rests on `sandbox_check`'s answers and on a process not being able to enter a second sandbox; a
+test holds each); the person wants the compilers covered; a computer without the system's compiler has to check a
+piece.

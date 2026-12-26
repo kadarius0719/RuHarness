@@ -14,7 +14,7 @@ this project has used it yet.
 
 | Program | Size | How far | What proves it | When |
 |---|---|---|---|---|
-| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25, all of it run again on the night of 2026-12-25 to 26 |
+| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25, all of it run again on the night of 2026-12-25 to 26 and once more on the morning of 2026-12-26 |
 | **cmark** (Markdown) | 19 C files, about 7,000 lines | All 19 pieces in Rust on a working copy; 18 of 19 on its owner's own project | Builds with cargo alone; same output as the C on 21,606 runs over 831 real files; cmark's own tests pass | December 2026 |
 | **cJSON** (JSON library) | 1 file, 3,206 lines | 2 of 2 pieces | Builds with cargo alone; 107 of 107 of cJSON's own public tests | December 2026 |
 | **lz4** (compression) | 12 files, about 14,000 lines | 8 of 10 pieces | Each piece by its own test program, and the program as it stands on its command-line scenarios | November 2026 |
@@ -82,8 +82,8 @@ may be set for the builds with the memory checker (told below).
 
 **The finished program.** `harness export` first wrote it at 23:30 on 2026-12-22 to a folder of
 its own: 182 Rust files, 70,651 lines with the helper modules the tool writes itself, and no C
-file. It builds with cargo alone. It was last written out just after 00:41 on 2026-12-26, after
-the comparison below had been run again by the build of gate `q56`.
+file. It builds with cargo alone. It was last written out just after 06:06 on 2026-12-26, after
+the comparison below had been run again by the build of gate `q57`.
 
 **What its README says by itself, since 2026-12-23.** A person who gets the program no longer has
 to be told by hand how far the checks reach. The README has a section on it, made from the tool's
@@ -211,7 +211,7 @@ accepted, first on copies and then on the real run.
   byte for byte the C's. The fourth asks for small compressed blocks
   (`--target-compressed-block-size=1024`). All 46 pieces were then checked again with the 48, and
   all are green; and so they were once more on the night of 2026-12-25, in the new confinements of
-  gate `q56` (told below).
+  gate `q56`, and on the morning of 2026-12-26 with the build of gate `q57` (both told below).
 - *The whole program on many files.* The all-C program and the finished Rust program ran on 820
   files in 36 forms of the command: 29,520 runs, the same result on every one. The first 24 forms
   are the 8 of the first check (`-c`, `-c` at levels 1, 5, 9, 13 and 19, `-d -c`, `-t`) and the 16
@@ -224,7 +224,8 @@ accepted, first on copies and then on the real run.
   compressed by the zstd already installed on this Mac (version 1.5.7). Of those, 97 were added on
   2026-12-23, from files of 64 KB to 8.3 MB. Most of the project's files are small: by the
   critic's count 449 of 676 are under 4 KB. The same 29,520 runs were made again on the night of
-  2026-12-25 to 26, in the new confinements, with the same numbers.
+  2026-12-25 to 26, in the new confinements, and on the morning of 2026-12-26, with the same
+  numbers both times.
 - *What those runs did.* Of the first 24 forms, 19 compress: 15,580 runs. The other five expect a
   compressed file: 4,100 runs. In those five, 3,395 runs ended with the same error on both sides
   (`-d -c` 680, `-t` 680, `-l` 677, `-l -v` 677, `-d` 681, of 820 each). The other 705 did the
@@ -252,11 +253,12 @@ accepted, first on copies and then on the real run.
   script, `playTests.sh`, in its default form: 55 sections, by their titles from simple tests and
   threads to a named pipe, dictionaries, round trips, `--list` and the benchmark. The other is the 64
   command-line tests of `cli-tests/run.py`. Each command ended with 0 with the C and with 0 with the
-  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made three times, by
-  three builds of the tool, with the same outcome; the runs with the Rust took as long as those with the
-  C (about 22 seconds and about one minute). What it counts: the exit code of each test command, on one
-  Mac. The tool does not read what the tests print, and the stand-in shows only that the tests use
-  the program somewhere. The file that says how to run the two suites was written by the session, and
+  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made four times, by
+  four builds of the tool (gates `q55`, `q55b`, `q56` and `q57`), with the same outcome; the runs with the
+  Rust took as long as those with the C (about 22 seconds and about one minute). What it counts: the
+  exit code of each test command, on one Mac. The tool does not read what the tests print, and the
+  stand-in shows only that the tests use the program somewhere. The file that says how to run the two
+  suites was written by the session, and
   no person has reviewed it.
 
 **What it does not prove**
@@ -417,8 +419,25 @@ project map's compiler's and the benchmark scorer's. On zstd nothing that passed
 fences: 46 pieces, 48 scenarios, 29,520 runs, both of its own suites. That does not show that they hold
 against a program that tries to get out. For that there are the tests that ask macOS about each act, the
 texts of the fences held by tests, and ten readings by reviewers, for one version of macOS on one computer.
-Known and not mended: a second process that a piece's test program starts can outlive its run, still
-fenced, and could disturb the harness while it looks at what the run left. That is the next work.
+What this gate still left open, a second process that outlives its test program, is closed since gate `q57`:
+
+**When a test program's run has ended, since gate `q57` (2026-12-26).** A piece's test program may start a
+second process, and its C may do that. When the test program ends, or runs out of time, every process it
+started is ended with it, also one that had left its group, before the harness looks at, reads or removes
+what the run left. The same holds for whatever else runs in that fence, the whole program on the judge's three
+samples for one, and for the benchmark's scorer. When the harness cannot make sure of it, it says so, gives
+neither GREEN nor RED, leaves the run's folder as it is, and says that restarting the computer ends what may
+still run ([the judge's page](topics/judge.md) has the words). Three things to know with it. It does not hold
+for the compilers and other tools, nor for a run without a fence (`--allow-unsandboxed`); in a scenario and
+while speed is measured a program cannot start a second process at all. A piece's check now needs a compiler
+that belongs to the system, from Xcode or the Command Line Tools put there by Apple's installer: the harness
+builds a small helper with it, and runs no test program without that helper. And a chain of processes that
+each start the next and end, faster than they are found, could in theory still be missed; it stays in the
+fence. On zstd nothing changed: 46 pieces, 48 scenarios, 29,520 runs, both of its own suites, with the same
+results. That shows that the new way disturbs nothing there. It does not show that a second process is ended,
+for zstd's test programs, as far as we know, start none. For that there are the tool's own tests, with ten ways
+of making one, and three readings by reviewers, two of which found something to mend first; all of it on
+one version of macOS on one computer.
 
 **How many pieces, since gate `q55b` (2026-12-25).** The first run of zstd's own tests said "46 of 47
 pieces" where the status said 46 of 46: it counted a unit that is no piece of the program any more, as
@@ -470,8 +489,9 @@ in [DECISIONS.md](../DECISIONS.md).
 - **A library's own tests by the tool:** `harness own-tests` needs a program to hand to the tests.
   cJSON's were run by hand; a program's own tests, by the tool, on zstd only (cmark's by hand).
 - **A project's own tests from the cockpit:** the command line only, so far.
-- **The benchmark's scorer in the fence it has since gate `q56`:** it could not be run here. In
-  the new fences `harness perf` ran only in the tool's own tests, and no new project was mapped.
+- **The benchmark's scorer in the fence it has since gate `q56`,** and under the helper that ends its
+  processes since gate `q57`: the real one was run in neither; only a test program ran in its place. In the
+  new fences `harness perf` ran only in the tool's own tests, and no new project was mapped.
 - **Several pieces at once**: the judge takes one piece at a time.
 - **A signal that really arrives,** in any program: no check of the tool's ever sends one, so what the
   Rust does then has never been compared.
