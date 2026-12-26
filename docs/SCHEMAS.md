@@ -7267,7 +7267,10 @@ made folders very deep inside one another (both inferred, not tried). What a pro
 in its folder's place goes with the run, whatever it is: a folder with all it holds, anything else (a
 plain file, a pipe, a socket, a link) by its name alone, and what a link points to keeps its content
 and its permissions (`whatever_stands_in_a_folder_s_place_goes_and_no_link_is_followed` and
-`rights_are_given_to_no_folder_behind_a_link`, `clear.rs`). When something cannot be removed no
+`rights_are_given_to_no_folder_behind_a_link`, `clear.rs`). Folders that a program shut are opened up
+for it a level at a time, and those of a level share one start of `/bin/chmod -h` as far as their names
+fit in 128 KiB, so a run that leaves very many does not hold the harness by the start of a program for
+each (`folders_that_were_shut_share_one_program`, `clear.rs`). When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
 (`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`).
 
