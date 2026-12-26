@@ -7113,9 +7113,9 @@ those that pass.
 | The suite's last result | `status: own tests: …` |
 |---|---|
 | does not pass, all as it was | `cli does not pass with the Rust (d UTC)`, and `, without that of u-b` when its C was used (short of room: `cli does not pass with some of the Rust`) |
-| did not pass, and the Rust changed since | `cli did not pass with the Rust of d: harness own-tests run`; short of room `cli did not pass with older Rust` |
+| did not pass, and the Rust changed since | `cli did not pass with the Rust of d UTC: harness own-tests run`; short of room `cli did not pass with older Rust` |
 | did not pass, and the plan's order alone changed since | `cli did not pass before the plan's order changed: harness own-tests run`; short of room `cli did not pass when last run` |
-| did not pass, and its text alone changed since | `cli did not pass with the Rust, as written d: harness own-tests run`; short of room `cli did not pass when last run` |
+| did not pass, and its text alone changed since | `cli did not pass with the Rust, as written d UTC: harness own-tests run`; short of room `cli did not pass when last run` |
 | several of the three above, for different causes | `cli and env did not pass when last run (d UTC): harness own-tests run` |
 | did not pass, and its suite is gone from `suites.toml` | `cli, gone from suites.toml, did not pass (d): harness own-tests run`, which takes it out of the report; `… did not pass with older Rust: …` when the Rust changed and there is room; `… did not pass with the Rust (d UTC)` and no command when the file holds no suite, for nothing would run |
 | any other, and the Rust changed since | `run d UTC, before the Rust of 3 pieces changed: harness own-tests run`; `before 1 piece came into Rust`, `before 2 pieces left Rust`, `before 6 pieces changed, came or left`, `before the plan's order changed`; beside other suites `cli ran d, before the Rust changed`; short of room `before the last change`, whatever changed |

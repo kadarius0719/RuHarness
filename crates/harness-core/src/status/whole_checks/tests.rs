@@ -139,11 +139,11 @@ fn a_finding_leads_the_line_by_its_name() {
     // With other Rust, and with other lines of the suite, it is an old one.
     assert_eq!(
         own(vec![with(finding("cli"), |s| s.since = changed(2, 0, 0))]),
-        "own tests: cli did not pass with the Rust of 2026-12-20: harness own-tests run"
+        "own tests: cli did not pass with the Rust of 2026-12-20 UTC: harness own-tests run"
     );
     assert_eq!(
         own(vec![with(finding("cli"), |s| s.text = SuiteText::Changed)]),
-        "own tests: cli did not pass with the Rust, as written 2026-12-20: harness own-tests run"
+        "own tests: cli did not pass with the Rust, as written 2026-12-20 UTC: harness own-tests run"
     );
 }
 
@@ -552,7 +552,8 @@ fn these_lines_are_longer_and_no_others() {
     assert!(columns(newer) > 100);
 
     let long = "n".repeat(32);
-    let counts: [(&str, &dyn Fn(&mut Report)); 8] = [
+    type Count<'a> = (&'a str, &'a dyn Fn(&mut Report));
+    let counts: [Count; 8] = [
         ("all agree", &|_| {}),
         ("all agree, one output", &|r| {
             r.shapes[0].one_result = Some(true)
