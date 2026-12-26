@@ -135,9 +135,45 @@ impl Drop for Marks {
     }
 }
 
+/// An error when the folder in which the marks of a run are made, the harness's
+/// temporary one, lies in one of `folders`, which the run may write or the
+/// harness empties for it: the run could write its own marks, and a folder of
+/// the person's could go with what the harness removes. To be asked before
+/// anything is removed, made or started.
+pub(crate) fn marks_lie_outside(what: What, folders: &[&Path]) -> Result<(), Error> {
+    // Where there is none, making the marks says so.
+    match std::env::temp_dir().canonicalize() {
+        Ok(tmp) => lies_outside(what, &tmp, folders),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Whether `tmp`, whose path holds no link, lies in none of `folders`. Told by
+/// the folders themselves: one may have two spellings, and a link in the place
+/// of one is not what it leads to.
+fn lies_outside(what: What, tmp: &Path, folders: &[&Path]) -> Result<(), Error> {
+    let above: Vec<_> = (tmp.ancestors())
+        .filter_map(|at| std::fs::symlink_metadata(at).ok())
+        .collect();
+    for folder in folders {
+        let holds = |meta| above.iter().any(|at| crate::confine::same_inode(at, &meta));
+        if tmp.starts_with(folder) || std::fs::symlink_metadata(folder).is_ok_and(holds) {
+            return Err(Error::Invariant(format!(
+                "{}: the temporary folder {} lies in {}, which the run may write or the \
+                 harness empties for it. Set TMPDIR to a folder outside {}, then run this again",
+                what.not_done(),
+                tmp.display(),
+                folder.display(),
+                folder.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// What runs in a fence, as the harness's errors say it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum What {
+pub(crate) enum What {
     /// A piece's test program, or the scorer's runner.
     TestProgram,
     /// The build of the benchmark's scorer.
@@ -222,6 +258,12 @@ impl Fence {
         folder: &Path,
         also: &[PathBuf],
     ) -> Result<Fence, Error> {
+        let mut writes: Vec<&Path> = also.iter().map(PathBuf::as_path).collect();
+        if let Ok(folder) = folder.canonicalize() {
+            lies_outside(what, &folder, &writes)?;
+        }
+        writes.push(folder);
+        marks_lie_outside(what, &writes)?;
         let launcher = launcher(host, what)?;
         let marks = Marks::make().map_err(|e| match e {
             Error::Interrupted => e,

@@ -7348,6 +7348,8 @@ Before the program is let go the system is asked to say when it makes a process,
   `run_end.c`), until eight lists in a row hold none. A process is of the run when it may not read the
   home folder, may not read one empty folder of the harness's, and may read another beside it that was
   made for this run (`$TMPDIR/ruharness-marks-<random>/`, `beside` and `mine`, removed with the run).
+  Where that temporary folder lies in a folder the run may write, it is an error that says to set
+  `TMPDIR` to another, before anything is started (`marks_that_a_run_could_write_are_an_error`).
   Two lines at the end of the profile say the last two, in all three alike; the run can write
   neither folder. The refusals are asked first: a program that puts itself into some other sandbox
   while it is asked may read everything before and nothing after, and asked the other way round it
@@ -7723,7 +7725,11 @@ program's ("none outlives the run", above):
   neither tried nor looked into. The scorer's build can no longer write it; the other starts of the
   tool profile can.
 - *What it leaves*: the cargo home is taken away before each build and made anew, empty; a link in its
-  place goes by its name alone (`the_cargo_home_is_made_anew_and_no_link_there_is_followed`). The
+  place goes by its name alone (`the_cargo_home_is_made_anew_and_no_link_there_is_followed`). Where
+  the person's temporary folder lies in one of the four folders of `.bench` that the harness empties
+  for a build or a build may write (`snapshot`, `cargo-home`, the two target folders), it is an error
+  that says to set `TMPDIR` to another, before anything is removed
+  (`a_temporary_folder_that_a_build_may_write_is_an_error`). The
   target folders are kept, so that a second build is short. A link in the place of one of them is an
   error that names it, before anything is started. (Until 2026-12-26 one that led into a shared
   temporary folder would have had the next build made there, and the runner started from there; one that

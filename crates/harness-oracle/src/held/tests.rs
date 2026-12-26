@@ -1106,6 +1106,64 @@ fn a_build_that_may_be_alive_keeps_all_it_could_write() {
     assert!(!words.contains("no test program"), "{words}");
 }
 
+/// No run is given a fence that would let it write its own marks, or whose own
+/// temporary folder lies in a folder that stays: nothing is started.
+#[test]
+fn marks_that_a_run_could_write_are_an_error() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-in-the-way");
+    let folder = lab.folder("run");
+    let tmp = std::env::temp_dir().canonicalize().expect("there");
+    let build = |folder: &Path, also: &Path| {
+        Fence::for_scorer_build(String::new(), &lab.host, folder, &[also.to_path_buf()])
+    };
+    for (refused, begins, at, within) in [
+        (
+            Fence::new(String::new(), &lab.host, &tmp),
+            "no test program was run",
+            &tmp,
+            &tmp,
+        ),
+        (
+            build(&folder, &tmp),
+            "the benchmark's scorer was not built",
+            &folder,
+            &tmp,
+        ),
+        (
+            build(&tmp, &lab.root),
+            "the benchmark's scorer was not built",
+            &tmp,
+            &tmp,
+        ),
+        (
+            build(&folder, &lab.root),
+            "the benchmark's scorer was not built",
+            &folder,
+            &lab.root,
+        ),
+    ] {
+        let words = refused.expect_err("refused").to_string();
+        let (at, within) = (at.display(), within.display());
+        let said = format!("{begins}: the temporary folder {at} lies in {within}, ");
+        assert!(words.contains(&said), "{words}");
+        let way = format!("Set TMPDIR to a folder outside {within}, then run this again");
+        assert!(words.contains(&way), "{words}");
+    }
+    // Told by the folder itself, whatever its path is spelled like; a link that
+    // leads to it is not the folder.
+    let link = lab.root.join("link");
+    std::os::unix::fs::symlink(&folder, &link).expect("link");
+    let (what, inner) = (What::ScorerBuild, folder.join("inner"));
+    std::fs::create_dir(&inner).expect("a folder");
+    let spelled = lab.root.join("link/../run");
+    assert!(lies_outside(what, &inner, &[&spelled]).is_err());
+    assert!(lies_outside(what, &inner, &[&link]).is_ok());
+    assert!(lies_outside(what, &folder, &[&inner]).is_ok());
+}
+
 /// It asks the system, of itself, whether it may write the folders it is given,
 /// and does no more there. Of each name in the file `names` it asks of the
 /// folder it lies in, then tries to make it, and to take the folder away. Last,

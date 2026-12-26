@@ -39,7 +39,7 @@
 
 use crate::confine::{self, Collected};
 use crate::exec::Runner;
-use crate::held::Fence;
+use crate::held::{self, Fence, What};
 use crate::sandbox::{self, HostDirs, ProfileSpec, RunSpec};
 use harness_core::bench::{is_infra_result, CorpusLock, Suite, SuiteCase, HELDOUT_DIR};
 use harness_core::error::Error;
@@ -178,9 +178,20 @@ impl Scorer {
             .map_err(|e| Error::io(suite_dir, e))?;
         lock.require_verified(&suite_dir, suite)?;
         let bench = suite_dir.join(".bench");
+        let snapshot = bench.join("snapshot");
+        // One target dir per corpus.lock: a changed lock can never reuse
+        // runners built from other bytes (see the pinned mtimes below).
+        let lock_digest = hash::file_hash(&suite_dir.join("corpus.lock"))?;
+        let lock_key = lock_digest.trim_start_matches("blake3:");
+        let target_dir = bench.join(format!("scorer-target-{}", &lock_key[..12]));
+        let asan_dir = bench.join(format!("scorer-target-{}-asan", &lock_key[..12]));
+        let cargo_home = bench.join("cargo-home");
+        held::marks_lie_outside(
+            What::ScorerBuild,
+            &[&snapshot, &cargo_home, &target_dir, &asan_dir],
+        )?;
         std::fs::create_dir_all(&bench).map_err(|e| Error::io(&bench, e))?;
         let bench_lock = BenchLock::acquire(&bench.join("LOCK"))?;
-        let snapshot = bench.join("snapshot");
         crate::clear::remove(&snapshot)?;
         let prefix = format!("{HELDOUT_DIR}/");
         for f in lock.files.iter().filter(|f| f.path.starts_with(&prefix)) {
@@ -217,12 +228,6 @@ impl Scorer {
                 vendor_raw.display()
             ))
         })?;
-        // One target dir per corpus.lock: a changed lock can never reuse
-        // runners built from other bytes (see the pinned mtimes above).
-        let lock_digest = hash::file_hash(&suite_dir.join("corpus.lock"))?;
-        let lock_key = lock_digest.trim_start_matches("blake3:");
-        let target_dir = bench.join(format!("scorer-target-{}", &lock_key[..12]));
-        let asan_dir = bench.join(format!("scorer-target-{}-asan", &lock_key[..12]));
         // Both looked at before anything is started.
         for dir in [&target_dir, &asan_dir] {
             is_a_folder(dir)?;
@@ -234,7 +239,7 @@ impl Scorer {
         };
         let snapshot_root = snapshot.join(HELDOUT_DIR);
         let build = |argv: &[String], target_dir: &Path| {
-            build_scorer(argv, target_dir, &bench, &suite_dir, host.as_ref())
+            build_scorer(argv, target_dir, &cargo_home, &suite_dir, host.as_ref())
         };
         let vendor_str = crate::path_str(&vendor)?;
         build(
@@ -756,11 +761,12 @@ fn asan_kind(stderr: &str) -> Option<String> {
 fn build_scorer(
     argv: &[String],
     target_dir: &Path,
-    bench: &Path,
+    cargo_home: &Path,
     suite_dir: &Path,
     host: Option<&HostDirs>,
 ) -> Result<(), Error> {
-    let cargo_home = empty_cargo_home(bench)?;
+    held::marks_lie_outside(What::ScorerBuild, &[cargo_home, target_dir])?;
+    empty_cargo_home(cargo_home)?;
     let tmp = RunRoot::create("tmp")?;
     // cargo starts in the harness's work folder, never in the snapshot: the
     // manifest and every path are given absolute.
@@ -768,7 +774,7 @@ fn build_scorer(
     let env = [("CARGO_HOME", cargo_home.as_os_str())];
     match host {
         Some(host) => {
-            let writes = [cargo_home.clone(), target_dir.to_path_buf()];
+            let writes = [cargo_home.to_path_buf(), target_dir.to_path_buf()];
             let spec = ProfileSpec {
                 host,
                 target_root: suite_dir,
@@ -787,19 +793,16 @@ fn build_scorer(
     .map(drop)
 }
 
-/// The `CARGO_HOME` of the scorer's build in the folder `bench`, made anew and
-/// empty: whatever an earlier build left in its place goes, by its name alone
+/// Make the `CARGO_HOME` of the scorer's build, `cargo_home`, anew and empty: whatever an earlier build left in its place goes, by its name alone
 /// when it is a link, for the crates of that build could write there. Cargo
 /// keeps nothing in it that a next build needs. (It is not all that cargo reads:
 /// it looks for a `.cargo/config.toml` from its working folder upward too, and
 /// the harness's work folder lies under the home folder. So a wrapper that the
 /// person's own `~/.cargo/config.toml` names is started in this build as in any
 /// other; seen with a stand-in for that folder.)
-fn empty_cargo_home(bench: &Path) -> Result<PathBuf, Error> {
-    let cargo_home = bench.join("cargo-home");
-    crate::clear::remove(&cargo_home)?;
-    std::fs::create_dir(&cargo_home).map_err(|e| Error::io(&cargo_home, e))?;
-    Ok(cargo_home)
+fn empty_cargo_home(cargo_home: &Path) -> Result<(), Error> {
+    crate::clear::remove(cargo_home)?;
+    std::fs::create_dir(cargo_home).map_err(|e| Error::io(cargo_home, e))
 }
 
 /// Whether the folder `dir`, into which the scorer is built, is there. The
@@ -1052,7 +1055,7 @@ mod tests {
         }
         let at = bench.join("cargo-home");
         let is_new = |what: &str| {
-            assert_eq!(empty_cargo_home(&bench).expect(what), at);
+            empty_cargo_home(&at).expect(what);
             let meta = std::fs::symlink_metadata(&at).expect("there");
             assert!(meta.is_dir(), "{what}: a folder, and no link");
             let holds = std::fs::read_dir(&at).expect("read").count();
@@ -1312,6 +1315,72 @@ int main(int argc, char **argv) {
             assert!(words.contains(&named), "{words}");
             assert!(one.said(0).is_none() && one.said(1).is_none());
             assert_eq!(std::fs::read_dir(&one.other).expect("read").count(), 1);
+        }
+    }
+
+    /// The harness of the test below. It does nothing when it is run as a test of
+    /// its own.
+    #[test]
+    fn the_harness_whose_temporary_folder_is_in_the_way() {
+        let Some(root) = std::env::var_os("RUHARNESS_BENCH_IN_THE_WAY") else {
+            return;
+        };
+        let one = StandIn::new(Path::new(&root), "suite");
+        let words = one.prepare().expect_err("refused").to_string();
+        let tmp = std::env::temp_dir();
+        let (tmp, folder) = (tmp.display(), tmp.parent().expect("above").display());
+        for part in [
+            "the benchmark's scorer was not built: ".to_string(),
+            format!("the temporary folder {tmp} lies in {folder}, "),
+            format!("Set TMPDIR to a folder outside {folder}, then run this again"),
+        ] {
+            assert!(words.contains(&part), "{words}");
+        }
+    }
+
+    /// Where the person's temporary folder lies in a folder that the harness
+    /// empties for the scorer's build, or that the build may write, nothing is
+    /// removed, made or started, and it is said what to do.
+    #[test]
+    fn a_temporary_folder_that_a_build_may_write_is_an_error() {
+        let tmp = crate::testutil::TempDir::new("bench-in-the-way");
+        // The names of the two target folders: they are the same in every suite of
+        // these tests.
+        let first = StandIn::new(&tmp.path().join("first"), "suite");
+        let [target, asan] = (first.targets.each_ref())
+            .map(|dir| dir.file_name().expect("a name").to_str().expect("UTF-8"));
+        for name in ["snapshot", "cargo-home", target, asan] {
+            let root = tmp.path().join(name);
+            let bench = root.join("suite/.bench");
+            let person_s = bench.join(name).join("tmp");
+            std::fs::create_dir_all(&person_s).expect("folder");
+            std::fs::write(person_s.join("file"), "kept").expect("file");
+            let test = "bench::tests::the_harness_whose_temporary_folder_is_in_the_way";
+            let out = std::process::Command::new(std::env::current_exe().expect("this program"))
+                .args(["--exact", test])
+                .env("TMPDIR", &person_s)
+                .env("RUHARNESS_BENCH_IN_THE_WAY", &root)
+                .output()
+                .expect("it starts");
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            let holds = |dir: &Path| {
+                let mut names: Vec<_> = (std::fs::read_dir(dir).expect("read"))
+                    .map(|e| e.expect("entry").file_name())
+                    .collect();
+                names.sort();
+                names
+            };
+            assert_eq!(holds(&person_s), ["file"], "{name}");
+            // The two target folders are the stand-in's; nothing else was made.
+            let mut there = vec![target, asan, name];
+            there.sort();
+            there.dedup();
+            assert_eq!(holds(&bench), there, "{name}");
+            for (dir, in_it) in [(target, 2), (asan, 2)] {
+                let more = usize::from(dir == name);
+                assert_eq!(holds(&bench.join(dir)).len(), in_it + more, "{name}");
+            }
         }
     }
 
