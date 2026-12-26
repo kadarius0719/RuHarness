@@ -970,7 +970,9 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 /// - the clipboard's service;
 /// - System V shared memory, semaphores and queues, which outlive a run;
 /// - the camera, the microphone, taking a terminal from who has it open, and
-///   the search of a whole disk by file names.
+///   the search of a whole disk by file names;
+/// - asking the system for an administrator's right, on which macOS may put
+///   its password dialog on the person's screen.
 ///
 /// What else reaches outside is listed in docs/SCHEMAS.md and left: that a
 /// tool never needs it is not plain.
@@ -983,7 +985,7 @@ const PLAIN_REFUSALS: &str = r##"(deny signal)
 (deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
-(deny device-camera device-microphone file-revoke file-search)
+(deny device-camera device-microphone file-revoke file-search authorization-right-obtain)
 "##;
 
 /// What every turned profile ends with, whatever its middle allows. `whose`:
@@ -1144,7 +1146,7 @@ pub(crate) mod tests {
 (deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
-(deny device-camera device-microphone file-revoke file-search)
+(deny device-camera device-microphone file-revoke file-search authorization-right-obtain)
 "##;
 
     #[test]
@@ -1786,6 +1788,7 @@ pub(crate) mod tests {
             "device-microphone",
             "file-revoke",
             "file-search",
+            "authorization-right-obtain",
         ]
         .map(|act| question(act, "-", ""))
         .to_vec();

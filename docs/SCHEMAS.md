@@ -7143,7 +7143,9 @@ services that do them); signals to a process outside; control of another process
 `mach-priv-task-port`, `mach-task-inspect`, `mach-task-name`, `mach-task-read`,
 `system-suspend-resume`, and by the numbers of the calls that ask for it; the terminal, reading,
 writing and its settings; the clipboard's service; System V shared memory, semaphores and queues;
-the camera and the microphone; `revoke`; `searchfs`. All but the first two since 2026-12-25; a test
+the camera and the microphone; `revoke`; `searchfs`; and asking the system for an administrator's
+right (`authorization-right-obtain`), on which macOS may show its password dialog. All but the first
+two since 2026-12-25; a test
 asks about each, but for the calls refused by number, which stand in the text and no more, and two
 are tried: signal 0, from one process of the test to another, and in the tool profile looking up the
 service that opens apps. What each may read and write is said under "Trust boundaries" of the
@@ -7153,8 +7155,7 @@ the target but the runner, its inputs and its own folder, writes to that folder 
 Left open in the three, because that no tool needs it is not plain:
 
 - every other service of the system, the keychain's among them, and offering one to other programs
-  under a name (`mach-register`); asking the system for an administrator's right
-  (`authorization-right-obtain`), on which macOS may show its password dialog;
+  under a name (`mach-register`);
 - notifications; shared memory and semaphores by name (POSIX);
 - reading and writing the person's settings through the system (`user-preference-read`,
   `user-preference-write`);
