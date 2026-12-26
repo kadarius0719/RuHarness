@@ -732,7 +732,12 @@ pub fn report_path(ledger: &Ledger) -> PathBuf {
 /// The report on disk, when there is one this harness reads (bounded, never
 /// through a link); `None` otherwise.
 pub fn load(ledger: &Ledger) -> Option<Report> {
-    let bytes = crate::ledger::read_regular(&report_path(ledger), MAX_REPORT_BYTES).ok()?;
+    load_at(&report_path(ledger))
+}
+
+/// [`load`], of the report at `path`.
+pub(crate) fn load_at(path: &Path) -> Option<Report> {
+    let bytes = crate::ledger::read_regular(path, MAX_REPORT_BYTES).ok()?;
     let report: Report = serde_json::from_slice(&bytes).ok()?;
     (report.schema == SCHEMA_NAME && report.schema_version <= SCHEMA_VERSION).then_some(report)
 }
@@ -758,20 +763,76 @@ pub enum State {
 /// it stands is the one cargo builds) with its crate's digest, in the
 /// plan's execution order. Empty when the plan cannot be read or ordered.
 pub fn pieces_now(ctx: &crate::config::TargetContext) -> Vec<(String, String)> {
+    match crate::Plan::load(&Ledger::of(ctx).plan_path()) {
+        Ok(plan) => pieces_now_in(ctx, &crate::deps::Lookup::new(&plan)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// [`pieces_now`] through the look-ups of a reading of every piece: a crate
+/// that reading hashed already is not hashed again.
+pub fn pieces_now_in(
+    ctx: &crate::config::TargetContext,
+    lookup: &crate::deps::Lookup<'_>,
+) -> Vec<(String, String)> {
     let ledger = Ledger::of(ctx);
-    let Ok(plan) = crate::Plan::load(&ledger.plan_path()) else {
-        return Vec::new();
-    };
-    let Ok(order) = plan.execution_order() else {
-        return Vec::new();
-    };
+    let order = lookup.execution_order().unwrap_or_default();
     order
         .into_iter()
         .filter_map(|u| {
             crate::deps::accepted_crate(&ledger, u)
-                .map(|dir| (u.id.clone(), crate::deps::rust_digest(ctx, &dir)))
+                .map(|dir| (u.id.clone(), lookup.rust_digest(ctx, &dir)))
         })
         .collect()
+}
+
+/// What became, since a check of the whole program, of the pieces in Rust it
+/// ran with. It sees the pieces' Rust and nothing else: not their C, nor
+/// anything else of the project.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Since {
+    /// Pieces in Rust then and now whose Rust is another now.
+    pub changed: usize,
+    /// Pieces that came into Rust since.
+    pub came: usize,
+    /// Pieces in Rust then and not now.
+    pub left: usize,
+    /// None of these, and the plan has them in another order.
+    pub only_order: bool,
+}
+
+impl Since {
+    /// The same pieces, each with the same Rust, in the same order.
+    pub fn is_same(&self) -> bool {
+        *self == Since::default()
+    }
+}
+
+/// The pieces in Rust a report lists (`then`) held to those of today (`now`,
+/// as [`pieces_now`] gives them): the one comparison of both checks of the
+/// whole program, this one and the project's own tests.
+pub fn since(then: &[Piece], now: &[(String, String)]) -> Since {
+    let same = then.len() == now.len()
+        && (then.iter().zip(now)).all(|(p, (unit, rust))| p.unit == *unit && p.rust == *rust);
+    if same {
+        return Since::default();
+    }
+    let (mut changed, mut came) = (0, 0);
+    for (unit, rust) in now {
+        match then.iter().find(|p| p.unit == *unit) {
+            Some(p) if p.rust == *rust => {}
+            Some(_) => changed += 1,
+            None => came += 1,
+        }
+    }
+    let gone = |p: &&Piece| !now.iter().any(|(unit, _)| *unit == p.unit);
+    let left = then.iter().filter(gone).count();
+    Since {
+        changed,
+        came,
+        left,
+        only_order: changed + came + left == 0,
+    }
 }
 
 /// The pieces the plan holds, counted ([`plan_pieces`]).
@@ -810,13 +871,7 @@ pub fn state(root: &Path, report: Option<&Report>, pieces_now: &[(String, String
     let Some(report) = report else {
         return State::None;
     };
-    let same = report.pieces.len() == pieces_now.len()
-        && report
-            .pieces
-            .iter()
-            .zip(pieces_now)
-            .all(|(p, (unit, rust))| p.unit == *unit && p.rust == *rust);
-    if !same {
+    if !since(&report.pieces, pieces_now).is_same() {
         return State::OutOfDate;
     }
     let mut files: Vec<&Beside> = Vec::new();
@@ -829,6 +884,50 @@ pub fn state(root: &Path, report: Option<&Report>, pieces_now: &[(String, String
         true => State::Fresh,
         false => State::OtherFiles,
     }
+}
+
+/// What the report on disk is worth today.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Today {
+    /// There is no report.
+    None,
+    /// There is one, and this harness cannot read it: damaged, of a newer
+    /// version, a link.
+    Unreadable,
+    /// It was read.
+    Read(Box<ReportToday>),
+}
+
+/// A report that was read, and what became of what it ran since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportToday {
+    /// The report.
+    pub report: Report,
+    /// Its state ([`state`]).
+    pub state: State,
+    /// What became of the pieces in Rust since.
+    pub since: Since,
+    /// Where it was made.
+    pub made: crate::adopt::Made,
+}
+
+/// What `ctx`'s report is worth today, `pieces_now` being the pieces in Rust
+/// now. It reads, and writes nothing; whatever is on disk, it never fails.
+pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]) -> Today {
+    let ledger = Ledger::of(ctx);
+    let path = report_path(&ledger);
+    let Some(report) = load(&ledger) else {
+        return match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Today::None,
+            _ => Today::Unreadable,
+        };
+    };
+    Today::Read(Box::new(ReportToday {
+        state: state(&ctx.root, Some(&report), pieces_now),
+        since: since(&report.pieces, pieces_now),
+        made: crate::adopt::report_made(&ctx.root, &path).at(&report.ran_at),
+        report,
+    }))
 }
 
 /// A short, printable excerpt of `bytes` around byte `at`: at most

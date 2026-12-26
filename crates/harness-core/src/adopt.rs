@@ -23,7 +23,8 @@
 //! `--adopt` (a project's adoption always writes a fresh token);
 //! [`record_created`] is the first command that makes a ledger. An adoption
 //! lists the verdicts that came with the project; each is shown as made
-//! elsewhere until `harness verify` runs it here ([`made_before_adoption`]).
+//! elsewhere until `harness verify` runs it here ([`made_before_adoption`]);
+//! and the reports of the two checks of the whole program ([`report_made`]).
 //! The same file holds each yes of the person's to what a piece's Rust may
 //! do (`harness allow`, [`say_yes`], [`said_here`]): a yes in a plan alone
 //! may have come with the project, and counts only when it is here too.
@@ -124,6 +125,12 @@ struct Entry {
     /// time was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     adopted_ms: Option<u64>,
+    /// `came_with` says of the reports of the two checks of the whole program
+    /// too ([`is_report`]): one it has no word on was not there, or was made
+    /// here since. Absent in what a harness from before 2026-12-26 wrote: it
+    /// never looked for them, and leaves this out when it writes the file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reports_listed: bool,
     /// What came with the project when the person adopted it and says that
     /// something was checked or written ([`came_with`]): each file by its
     /// path from here, with the digest of its bytes. One that still has them
@@ -132,6 +139,14 @@ struct Entry {
     /// next change of the adoption file for one adopted before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     came_with: Option<BTreeMap<String, String>>,
+}
+
+impl Entry {
+    /// Whether [`Entry::came_with`] was made by a harness that looks for the
+    /// two reports ([`is_report`]) too.
+    fn lists_reports(&self) -> bool {
+        self.reports_listed && self.came_with.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -784,13 +799,32 @@ fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Resul
     // read once more, and never again. Where they cannot all be read, they go
     // on being asked.
     for e in file.roots.iter_mut().filter(|e| e.how == How::Adopted) {
-        if let (None, Ok(came)) = (&e.came_with, came_with(&e.path, e.scope)) {
+        if e.lists_reports() {
+            continue;
+        }
+        let Ok(there) = came_with(&e.path, e.scope) else {
+            continue;
+        };
+        let (reports, others): (BTreeMap<_, _>, _) =
+            there.into_iter().partition(|(name, _)| is_report(name));
+        let mut came = e.came_with.take().unwrap_or_else(|| {
             let elsewhere = |name: &str, digest: &str| {
                 digest == NO_DIGEST || !written_since(&e.path.join(name), e.adopted_ms)
             };
-            let came = came.into_iter().filter(|(n, d)| elsewhere(n, d)).collect();
-            e.came_with = Some(came);
+            let others = others.into_iter();
+            others.filter(|(n, d)| elsewhere(n, d)).collect()
+        });
+        // A report there now that no list has a word on: nobody looked for it
+        // that day, so it is never said to have come with the project, only
+        // that its own time does not show a run made here.
+        for name in reports.into_keys() {
+            let report = e.path.join(&name);
+            if !came.contains_key(&name) && !ran_since(&report, e.adopted_ms) {
+                came.insert(name, NO_DIGEST.to_string());
+            }
         }
+        e.came_with = Some(came);
+        e.reports_listed = true;
     }
     let out = change(&mut file)?;
     // A yes goes with the root it was said under.
@@ -913,6 +947,7 @@ fn listed_as(
             _ => None,
         },
         adopted_ms,
+        reports_listed: came_with.is_some(),
         came_with,
     });
     file.roots.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1198,8 +1233,9 @@ fn now_ms() -> u64 {
 const NO_DIGEST: &str = "";
 
 /// The files under the adopted `root` that say something was checked or
-/// written: the latest verdict of every piece and the record of the Rust
-/// program's last write, in each of its ledgers, a mapped tool's too, linked
+/// written: the latest verdict of every piece, the record of the Rust
+/// program's last write and the reports of the two checks of the whole
+/// program ([`is_report`]), in each of its ledgers, a mapped tool's too, linked
 /// ones as well. Each by its path from `root`, with the digest of its bytes
 /// or [`NO_DIGEST`]. A folder that cannot be listed is an error: what it
 /// holds would read as made here.
@@ -1219,8 +1255,12 @@ fn came_with(root: &Path, scope: Scope) -> Result<BTreeMap<String, String>, Erro
         for ledger in ledgers {
             let units = inside(&ledger.join("units"))?;
             let verdicts = units.iter().map(|u| u.join("oracle-latest.json"));
-            let record = ledger.join(crate::export::RECORD_FILE);
-            for path in verdicts.chain([record]).filter(|p| !is_absent(p)) {
+            let of_the_program = [
+                ledger.join(crate::export::RECORD_FILE),
+                ledger.join(crate::inputs_check::REPORT_FILE),
+                (ledger.join(crate::own_tests::DIR)).join(crate::own_tests::REPORT_FILE),
+            ];
+            for path in verdicts.chain(of_the_program).filter(|p| !is_absent(p)) {
                 // A name that is not UTF-8 is on no list, and never made here.
                 let name = path.strip_prefix(root).ok().and_then(Path::to_str);
                 if let Some(name) = name {
@@ -1233,6 +1273,42 @@ fn came_with(root: &Path, scope: Scope) -> Result<BTreeMap<String, String>, Erro
         }
     }
     Ok(came)
+}
+
+/// Whether the file listed under `name` ([`came_with`]) is the report of a
+/// check of the whole program: on many real inputs, or the project's own
+/// tests. Such a report says when it ran, which a verdict never does.
+fn is_report(name: &str) -> bool {
+    let name = Path::new(name);
+    let own = Path::new(crate::own_tests::DIR).join(crate::own_tests::REPORT_FILE);
+    name.ends_with(crate::inputs_check::REPORT_FILE) || name.ends_with(own)
+}
+
+/// When each result in the report at `path` was made, as it says itself: one
+/// time in the report on real inputs, one for each suite of own tests. `None`
+/// when it cannot be read.
+fn ran_at(path: &Path) -> Option<Vec<String>> {
+    if path.ends_with(crate::inputs_check::REPORT_FILE) {
+        return Some(vec![crate::inputs_check::load_at(path)?.ran_at]);
+    }
+    let report = crate::own_tests::Report::load(path, None).ok()?;
+    Some(report.suites.into_iter().map(|s| s.ran_at).collect())
+}
+
+/// Whether every result in the report at `path` was made since `adopted_ms`,
+/// by the times it holds; no when that cannot be told.
+fn ran_since(path: &Path, adopted_ms: Option<u64>) -> bool {
+    ran_at(path).is_some_and(|times| times.iter().all(|t| is_since(t, adopted_ms)))
+}
+
+/// Whether the time a result says it was made at is not before `adopted_ms`,
+/// to the second a report keeps, nor still to come. No when there is no
+/// `adopted_ms`, or it is no time.
+fn is_since(ran_at: &str, adopted_ms: Option<u64>) -> bool {
+    match (crate::ledger::utc_secs(ran_at), adopted_ms) {
+        (Some(ran), Some(adopted)) => (adopted / 1000..=now_ms() / 1000).contains(&ran),
+        _ => false,
+    }
 }
 
 /// Everything directly inside `dir`, read through links; nothing when there
@@ -1342,8 +1418,94 @@ pub fn made_before_adoption(root: &Path, path: &Path) -> bool {
     !is_absent(path) && !known_made_here(root, path).unwrap_or(false)
 }
 
+/// Where a result in a report of a check of the whole program was made, as
+/// far as this computer can tell ([`report_made`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    /// On this computer: in a project made here, or since the person adopted
+    /// it.
+    Here,
+    /// It came with the project: the adoption lists the report, and it is
+    /// still the same byte for byte.
+    CameWith,
+    /// That cannot be told, so it is not known to have been made on this
+    /// computer.
+    NotKnown,
+}
+
+/// What is known of a report, before the time of a result in it is looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Known {
+    /// Whatever the time says.
+    Made(Made),
+    /// The project was adopted at this time, and the report is not one that
+    /// came with it.
+    AdoptedAt(u64),
+}
+
+/// The report at [`report_made`]'s path, for the time of each result in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportMade(Known);
+
+impl ReportMade {
+    /// Where the result that says it was made at `ran_at` was made.
+    pub fn at(self, ran_at: &str) -> Made {
+        match self.0 {
+            Known::Made(made) => made,
+            Known::AdoptedAt(ms) if is_since(ran_at, Some(ms)) => Made::Here,
+            Known::AdoptedAt(_) => Made::NotKnown,
+        }
+    }
+}
+
+/// Where the report at `path` of a check of the whole program (`<ledger>/
+/// inputs-check.json`, `<ledger>/own-tests/report.json`) was made. It came
+/// with an adopted project only when the adoption's list says so. Any other
+/// there is held to the time each of its results says it was made at: an
+/// earlier harness listed no report and took none out of the list, and one
+/// brought in after the adoption is on no list. Where the adoption's own time
+/// was not kept, only [`made_here`] tells. It reads, and writes nothing.
+pub fn report_made(root: &Path, path: &Path) -> ReportMade {
+    ReportMade(known_of_report(root, path).unwrap_or(Known::Made(Made::NotKnown)))
+}
+
+/// [`report_made`]; `None` when it cannot be told.
+fn known_of_report(root: &Path, path: &Path) -> Option<Known> {
+    let root = root.canonicalize().ok()?;
+    let file = read_adopted(&adoption_file().ok()?).ok()?;
+    let Some(entry) = covering(&file, &root) else {
+        return created_here(&root).then_some(Known::Made(Made::Here));
+    };
+    if entry.how == How::Created {
+        return Some(Known::Made(Made::Here));
+    }
+    if entry.scope == Scope::Suite && !is_a_case_place(&entry.path, &root) {
+        return None;
+    }
+    let name = name_of(&entry.path, &root, path)?;
+    let now = crate::hash::file_hash(path).ok()?;
+    let listed = entry.came_with.as_ref().and_then(|came| came.get(&name));
+    if listed.is_some_and(|then| *then == now) {
+        return Some(Known::Made(Made::CameWith));
+    }
+    match entry.adopted_ms {
+        Some(ms) => Some(Known::AdoptedAt(ms)),
+        // Taken out of the list when it was written here, or never on it.
+        None if entry.lists_reports() && listed.is_none() => Some(Known::Made(Made::Here)),
+        None => None,
+    }
+}
+
 /// Whether the file at `path` was made here; `None` when that cannot be told.
 fn known_made_here(root: &Path, path: &Path) -> Option<bool> {
+    if path.to_str().is_some_and(is_report) {
+        let made = report_made(root, path);
+        let times = match made.0 {
+            Known::Made(made) => return Some(made == Made::Here),
+            Known::AdoptedAt(_) => ran_at(path)?,
+        };
+        return Some(times.iter().all(|t| made.at(t) == Made::Here));
+    }
     let root = root.canonicalize().ok()?;
     let file = read_adopted(&adoption_file().ok()?).ok()?;
     let Some(entry) = covering(&file, &root) else {
@@ -1380,7 +1542,10 @@ pub fn made_here(root: &Path, path: &Path) -> Result<(), Error> {
     let Some(name) = name_of(&entry.path, &root, path) else {
         return Ok(());
     };
-    if (entry.came_with.as_ref()).is_some_and(|came| !came.contains_key(&name)) {
+    // A list that never looked for the reports has no word on this one: the
+    // change below makes it look, and takes this one out.
+    let told = !is_report(&name) || entry.lists_reports();
+    if told && (entry.came_with.as_ref()).is_some_and(|came| !came.contains_key(&name)) {
         return Ok(());
     }
     update(|file| {
@@ -1715,6 +1880,7 @@ pub mod testing {
                 // The repository's own: no verdict of it is somebody else's.
                 for e in file.roots.iter_mut().filter(|e| e.path == root) {
                     e.came_with = Some(BTreeMap::new());
+                    e.reports_listed = true;
                 }
             }
             Ok(())
@@ -2325,6 +2491,205 @@ mod tests {
         std::fs::write(here.join("migration/facts.jsonl"), "").unwrap();
         record_created(&here, Scope::Project).unwrap();
         assert!(!made_before_adoption(&here, &old));
+    }
+
+    /// A project adopted here that brought its reports along: the check on
+    /// real inputs and its own tests, of the project and of a mapped tool.
+    #[test]
+    fn a_report_that_came_with_the_project_was_not_made_here() {
+        testing::adoption_file();
+        let root = tmp("reports-came");
+        shipped(&root);
+        let reports = [
+            "migration/inputs-check.json",
+            "migration/own-tests/report.json",
+            "migration/tools/t-a/inputs-check.json",
+            "migration/tools/t-a/own-tests/report.json",
+        ]
+        .map(|r| root.join(r));
+        for report in &reports {
+            std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+            std::fs::write(report, "{}").unwrap();
+        }
+        adopt(&root).unwrap();
+        for report in &reports {
+            assert!(made_before_adoption(&root, report), "{}", report.display());
+            assert_eq!(report_made(&root, report).at(&long_ago()), Made::CameWith);
+        }
+        // Written here, though it be the same byte for byte: that one alone.
+        made_here(&root, &reports[1]).unwrap();
+        assert_ne!(report_made(&root, &reports[1]).at(&now()), Made::CameWith);
+        assert_eq!(report_made(&root, &reports[1]).at(&now()), Made::Here);
+        assert_eq!(report_made(&root, &reports[0]).at(&now()), Made::CameWith);
+        assert_eq!(report_made(&root, &reports[3]).at(&now()), Made::CameWith);
+        // Another brought in since, of a run from before the adoption, is on
+        // no list, and its time tells; of a newer run it cannot be told.
+        assert_eq!(
+            report_made(&root, &reports[1]).at(&long_ago()),
+            Made::NotKnown
+        );
+        // One made here is made here, whatever its time says.
+        let here = tmp("reports-here");
+        std::fs::create_dir_all(here.join("migration")).unwrap();
+        std::fs::write(here.join("migration/facts.jsonl"), "").unwrap();
+        let report = here.join("migration/inputs-check.json");
+        std::fs::write(&report, "{}").unwrap();
+        assert_eq!(report_made(&here, &report).at(&now()), Made::NotKnown);
+        record_created(&here, Scope::Project).unwrap();
+        assert_eq!(report_made(&here, &report).at(&long_ago()), Made::Here);
+        assert!(!made_before_adoption(&here, &report));
+    }
+
+    fn now() -> String {
+        crate::ledger::now_utc()
+    }
+
+    fn long_ago() -> String {
+        "2020-01-01T00:00:00Z".to_string()
+    }
+
+    fn still_to_come() -> String {
+        crate::ledger::rfc3339_utc(now_ms() / 1000 + 86_400)
+    }
+
+    /// The report of own tests, a suite for each time.
+    fn suites_ran(path: &Path, times: &[String]) {
+        let suites: Vec<_> = times
+            .iter()
+            .enumerate()
+            .map(|(i, at)| {
+                serde_json::json!({
+                    "suite": {"name": format!("s{i}"), "first": [], "run": "sh t.sh {program}",
+                              "program": null, "env": {}, "minutes": 30},
+                    "ran_at": at, "outcome": "passes", "program": "p", "pieces": 1,
+                    "accepted": [], "runs": []
+                })
+            })
+            .collect();
+        let report = serde_json::json!({
+            "schema": "ruharness-own-tests", "schema_version": 1, "tool": null, "suites": suites
+        });
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, report.to_string()).unwrap();
+    }
+
+    /// The entry of `root` as a harness from before the reports were listed
+    /// leaves it.
+    fn as_listed_before(root: &Path, adopted_ms: Option<u64>) {
+        update(|file| {
+            for e in file.roots.iter_mut().filter(|e| e.path == root) {
+                let came = e.came_with.as_mut().unwrap();
+                came.retain(|name, _| !is_report(name));
+                e.reports_listed = false;
+                e.adopted_ms = adopted_ms;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn entry_of(root: &Path) -> Entry {
+        let file = read_adopted(&adoption_file().unwrap()).unwrap();
+        file.roots.into_iter().find(|e| e.path == root).unwrap()
+    }
+
+    /// A list an earlier harness made has no word on the reports. Each result
+    /// is then held to its own time, one by one, and none is said to have come
+    /// with the project. No question writes the answer down: only a change
+    /// that is made anyway does.
+    #[test]
+    fn a_report_an_earlier_harness_never_listed_goes_by_its_own_time() {
+        testing::adoption_file();
+        let root = tmp("reports-unlisted");
+        shipped(&root);
+        let report = root.join("migration/own-tests/report.json");
+        suites_ran(&report, &[long_ago()]);
+        let verdict = root.join("migration/units/u1/oracle-latest.json");
+        std::fs::create_dir_all(verdict.parent().unwrap()).unwrap();
+        std::fs::write(&verdict, "{}").unwrap();
+        adopt(&root).unwrap();
+        let adopted = entry_of(&root).adopted_ms;
+        as_listed_before(&root, adopted);
+
+        // The other tests of this process write the same file.
+        let written = || toml::to_string(&entry_of(&root)).unwrap();
+        let before = written();
+        let made = report_made(&root, &report);
+        assert_eq!(
+            [now(), long_ago(), still_to_come(), "yesterday".into()].map(|t| made.at(&t)),
+            [Made::Here, Made::NotKnown, Made::NotKnown, Made::NotKnown]
+        );
+        // The whole report: every suite of it.
+        assert!(made_before_adoption(&root, &report));
+        suites_ran(&report, &[now(), long_ago()]);
+        assert!(made_before_adoption(&root, &report));
+        suites_ran(&report, &[now(), now()]);
+        assert!(!made_before_adoption(&root, &report));
+        std::fs::write(&report, "{ damaged").unwrap();
+        assert!(made_before_adoption(&root, &report));
+        assert_eq!(written(), before);
+        assert!(!entry_of(&root).reports_listed);
+
+        // A change made for another file writes the answers down.
+        suites_ran(&report, &[now(), long_ago()]);
+        made_here(&root, &verdict).unwrap();
+        let entry = entry_of(&root);
+        assert!(entry.reports_listed);
+        let came = entry.came_with.unwrap();
+        assert_eq!(
+            came,
+            BTreeMap::from([("migration/own-tests/report.json".into(), NO_DIGEST.into())])
+        );
+        let made = report_made(&root, &report);
+        assert_eq!(
+            [now(), long_ago()].map(|t| made.at(&t)),
+            [Made::Here, Made::NotKnown]
+        );
+        // Written whole here: off the list.
+        made_here(&root, &report).unwrap();
+        assert_eq!(entry_of(&root).came_with, Some(BTreeMap::new()));
+    }
+
+    /// An adoption that did not keep its time leaves a report's time nothing
+    /// to be held to: only a report written here since is made here.
+    #[test]
+    fn where_the_adoptions_time_was_not_kept_only_a_report_written_here_is_ours() {
+        testing::adoption_file();
+        let root = tmp("reports-no-time");
+        shipped(&root);
+        let own = root.join("migration/own-tests/report.json");
+        let inputs = root.join("migration/inputs-check.json");
+        suites_ran(&own, &[long_ago()]);
+        std::fs::write(&inputs, "{}").unwrap();
+        adopt(&root).unwrap();
+        as_listed_before(&root, None);
+        suites_ran(&own, &[now()]);
+        assert_eq!(report_made(&root, &own).at(&now()), Made::NotKnown);
+        made_here(&root, &own).unwrap();
+        assert_eq!(report_made(&root, &own).at(&now()), Made::Here);
+        assert!(!made_before_adoption(&root, &own));
+        assert_eq!(report_made(&root, &inputs).at(&now()), Made::NotKnown);
+        assert_ne!(report_made(&root, &inputs).at(&now()), Made::CameWith);
+    }
+
+    /// The file's reader passes over a key it does not know, so a harness
+    /// from before `reports_listed` reads a file that holds it; one that
+    /// writes the file leaves it out, and the reports then go by their times.
+    #[test]
+    fn a_key_the_reader_does_not_know_is_passed_over() {
+        testing::adoption_file();
+        let root = tmp("unknown-key");
+        let path = root.join("adopted.toml");
+        std::fs::write(
+            &path,
+            "schema_version = 1\n[[root]]\npath = \"/p\"\ntoken = \"t\"\nscope = \"project\"\n\
+             how = \"adopted\"\nadopted_ms = 5\nof_a_later_harness = true\n[root.came_with]\n",
+        )
+        .unwrap();
+        let file = read_adopted(&path).unwrap();
+        assert_eq!(file.roots[0].adopted_ms, Some(5));
+        assert!(!file.roots[0].reports_listed);
+        assert!(!toml::to_string(&file).unwrap().contains("later_harness"));
     }
 
     /// In a question of trust every doubt answers "made elsewhere": a linked

@@ -678,9 +678,53 @@ pub fn rfc3339_utc(secs: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
+/// The seconds since the epoch of a time [`rfc3339_utc`] wrote; `None` for
+/// any other text.
+pub fn utc_secs(text: &str) -> Option<u64> {
+    // Four digits of a year at most: nothing below overflows.
+    let part = |at: std::ops::Range<usize>| text.get(at)?.parse::<i64>().ok();
+    let (y, mo, d) = (part(0..4)?, part(5..7)?, part(8..10)?);
+    let (h, m, s) = (part(11..13)?, part(14..16)?, part(17..19)?);
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let secs = u64::try_from(days * 86_400 + h * 3600 + m * 60 + s).ok()?;
+    // Written back it must be the same text: no month 13, no other form.
+    (rfc3339_utc(secs) == text).then_some(secs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_reads_back_and_nothing_else_does() {
+        // By hand: 2024 is a leap year, and 1970-03-01 is day 59.
+        for (text, secs) in [
+            ("1970-01-01T00:00:00Z", 0),
+            ("1970-03-01T00:00:01Z", 59 * 86_400 + 1),
+            ("2000-01-01T00:00:00Z", 946_684_800),
+            ("2024-02-29T23:59:59Z", 1_709_251_199),
+        ] {
+            assert_eq!(utc_secs(text), Some(secs), "{text}");
+            assert_eq!(rfc3339_utc(secs), text);
+        }
+        for text in [
+            "",
+            "2026-12-26",
+            "2026-13-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-12-26T10:00:00",
+            "2026-12-26T10:00:00+01:00",
+            "2026-12-26 10:00:00Z",
+            "1969-12-31T23:59:59Z",
+            "é026-12-26T10:00:00Z",
+        ] {
+            assert_eq!(utc_secs(text), None, "{text}");
+        }
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let root =
