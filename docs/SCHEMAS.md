@@ -6968,7 +6968,7 @@ made in one run is still there in the next.
 | `ran_at` | when its first run began, UTC |
 | `outcome` | one of the words below |
 | `program` | the file name the program under test had |
-| `pieces` | how many pieces the program had, counted as `harness state status` counts them (`harness_core::status::counted_pieces`): not the blocked units, nor those that stay C for lack of a test program |
+| `pieces` | how many pieces the program had, counted as `harness state status` counts them (`harness_core::status::counted_pieces`): not the blocked units, nor those that stay C for lack of a test program. A report written before 2026-12-25, when this count was mended, keeps its older number for a suite that is not run again: it took in the pieces that stay C, so it can be larger |
 | `stay_c` | how many more pieces of the program stayed C, outside the count of `pieces`: the blocked units and those with no test program that can check them, less the units that are no piece of the program any more. Absent when 0. While there are some, the sentences never say "all": `(30 of 30 pieces in Rust; 1 more stays C)` |
 | `accepted` | the pieces accepted in Rust: the unit, its Rust's digest, and `in_use` (`rust`, or `c` when its crate did not build and its C was used), as `inputs-check.json`'s `pieces` |
 | `runs` | the runs made, in order: `given` (`c`, `stand-in`, `as-it-stands`), `ended`, `seconds` (to a tenth; the `first` lines included, the copying not), `log` (relative to `own-tests/`), `log_bytes` (on disk), `log_cut` |
