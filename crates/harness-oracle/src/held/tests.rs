@@ -250,8 +250,6 @@ fn what_a_program_started_is_gone_when_its_run_has_ended() {
             assert_eq!(record.forked, made, "{what}");
             assert_eq!(record.witnessed, made, "{what}");
             assert_eq!(record.lists > 0, made, "{what}: {record:?}");
-            // It held the output open too, and nothing was waited for.
-            assert!(record.outputs_ended, "{what}");
             assert!(!may_be_written_in(&folder), "{what}");
         }
     }
@@ -677,7 +675,8 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         let fence = with_launcher(&lab, &folder, source);
         let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
         let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
-        let (limit, patience) = (Duration::from_secs(60), Duration::from_millis(300));
+        let (limit, short) = (Duration::from_secs(60), Duration::from_millis(300));
+        let patience = (short, OUTPUTS_END);
         let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
         let words = ran.expect_err("not a run").to_string();
         assert!(words.starts_with("running a test program: "), "{words}");
@@ -688,6 +687,64 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         assert!(folder.join("gone").exists(), "the folder is left as it is");
         // This test knows that nothing ran there.
         NOT_ENDED.lock().expect("no panic").remove(&folder);
+    }
+}
+
+/// The launcher says that all are gone, and one that has the program's output
+/// open is there: it can only be of the run, so nothing is said of the run and
+/// its folder stays. Here it is the launcher's own, which ends when this test
+/// closes its pipe.
+#[test]
+fn an_output_that_does_not_end_is_a_process_of_the_run() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-output");
+    for (other, name) in [(2, "output"), (1, "errors")] {
+        let source = format!(
+            r#"
+            #include <fcntl.h>
+            #include <string.h>
+            #include <unistd.h>
+            int main(void) {{
+              const char *s = "started\nended\nstatus 0\nforked 0\nwitness 0\nlists 0\nleft 0\nend\n";
+              char c;
+              int until = open("gone", O_RDONLY);
+              pid_t pid = until < 0 ? -1 : fork();
+              if (pid < 0) return 1;
+              if (pid == 0) {{
+                close(0);
+                close({other});
+                read(until, &c, 1);
+                _exit(0);
+              }}
+              write(0, s, strlen(s));
+              return 0;
+            }}"#
+        );
+        let folder = lab.folder(name);
+        // Open for both, so that no end of it waits for the other.
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(folder.join("gone"))
+            .expect("the pipe");
+        let fence = with_launcher(&lab, &folder, &source);
+        let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
+        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+        let (limit, patience) = (Duration::from_secs(60), (PATIENCE, Duration::from_secs(1)));
+        let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
+        let words = ran.expect_err("not a run").to_string();
+        assert!(
+            words.contains("the program's output open"),
+            "{name}: {words}"
+        );
+        assert!(words.contains(MAY_BE_ALIVE), "{name}: {words}");
+        assert!(may_be_written_in(&folder), "{name}");
+        crate::featuremap::drop_live_dir(&folder);
+        assert!(folder.join("gone").exists(), "the folder is left as it is");
+        NOT_ENDED.lock().expect("no panic").remove(&folder);
+        drop(pipe);
     }
 }
 
@@ -854,7 +911,6 @@ fn a_record_is_read_strictly() {
         forked: true,
         witnessed: true,
         lists: 9,
-        outputs_ended: false,
     };
     let ended = true;
     assert_eq!(parse(whole), Said::Record { record, ended });

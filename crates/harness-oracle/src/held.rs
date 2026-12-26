@@ -15,7 +15,7 @@
 //! own folder would not do for the first question: the run may take it away, and
 //! nobody "may read" what is not there. These two it may not write.
 
-use crate::exec::{self, drain, take, ChildEnd, ChildOutput, DRAIN_GRACE};
+use crate::exec::{self, drain, take, ChildEnd, ChildOutput};
 use crate::perf::build::Hashed;
 use crate::perf::launcher::{built_helper, cache_root, Keeper, OneHelper};
 use crate::sandbox::{self, HostDirs};
@@ -51,6 +51,10 @@ const KEEPER: Keeper = Keeper {
 /// How long the launcher may take to start a program, and to end what it left
 /// and say so (its own bounds are 32 s): then it is taken for stuck.
 const PATIENCE: Duration = Duration::from_secs(45);
+
+/// How long the outputs of a run may take to end once the launcher said that all
+/// its processes are gone. Long: a busy computer must not make an error of it.
+const OUTPUTS_END: Duration = Duration::from_secs(10);
 
 /// How often the harness looks at the clock and at how much was printed.
 const LOOK: Duration = Duration::from_millis(50);
@@ -270,8 +274,6 @@ pub(crate) struct Record {
     pub witnessed: bool,
     /// How many lists of processes were made to find what it left.
     pub lists: u32,
-    /// Whether both outputs ended with the run, so that nothing was waited for.
-    pub outputs_ended: bool,
 }
 
 /// How a run came out. (The record is read by the tests alone.)
@@ -302,7 +304,8 @@ pub(crate) fn run(
     timeout: Duration,
     max_output: usize,
 ) -> Result<Held, Error> {
-    let ran = run_live(fence, cmd, shown, timeout, max_output, PATIENCE);
+    let patience = (PATIENCE, OUTPUTS_END);
+    let ran = run_live(fence, cmd, shown, timeout, max_output, patience);
     if exec::cancelled() {
         // The signal handler removes the folders and ends the process: this
         // thread must not end it first. Bounded, for a caller without one.
@@ -318,7 +321,7 @@ fn run_live(
     shown: &str,
     timeout: Duration,
     max_output: usize,
-    patience: Duration,
+    (patience, outputs_end): (Duration, Duration),
 ) -> Result<Held, Error> {
     let fault = |why: String| Error::Invariant(format!("{RUNNING}{why}"));
     if fence.launcher.program.check().is_err() {
@@ -387,6 +390,19 @@ fn run_live(
     };
     let record = match parse(&said) {
         Said::Record { record, ended } => {
+            // Only a process of the run can hold what the launcher and the
+            // program had of the outputs: whoever keeps one open is one.
+            let until = Instant::now() + outputs_end;
+            let ends = (0..2).all(|_| {
+                let left = until.saturating_duration_since(Instant::now());
+                done_rx.recv_timeout(left).is_ok()
+            });
+            if !ends {
+                return Err(fault(format!(
+                    "every process of the run was said to have ended, and something still holds \
+                     the program's output open; {MAY_BE_ALIVE}"
+                )));
+            }
             going.ended = true;
             if !ended && stopped.is_none() {
                 return Err(fault(
@@ -420,13 +436,6 @@ fn run_live(
             )))
         }
     };
-    // Every process that could write to them is gone: the readers have their
-    // end already, or have it now.
-    let until = Instant::now() + DRAIN_GRACE;
-    let outputs_ended = (0..2).all(|_| {
-        let left = until.saturating_duration_since(Instant::now());
-        done_rx.recv_timeout(left).is_ok()
-    });
     let end = match stopped {
         Some(Stopped::Limit) => ChildEnd::TimedOut,
         // A reader may see too much in the very moment the program ends.
@@ -437,10 +446,6 @@ fn run_live(
         end,
         stdout: take(&out),
         stderr: take(&err),
-    };
-    let record = Record {
-        outputs_ended,
-        ..record
     };
     Ok(Held::Ran(output, record))
 }
@@ -575,7 +580,6 @@ fn parse(text: &str) -> Said {
                 forked: forked == 1,
                 witnessed: forked == 1,
                 lists,
-                outputs_ended: false,
             },
             ended,
         },
