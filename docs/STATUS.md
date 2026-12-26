@@ -82,8 +82,8 @@ may be set for the builds with the memory checker (told below).
 
 **The finished program.** `harness export` first wrote it at 23:30 on 2026-12-22 to a folder of
 its own: 182 Rust files, 70,651 lines with the helper modules the tool writes itself, and no C
-file. It builds with cargo alone. It was last written out between 12:27 and 13:25 on 2026-12-26,
-after the comparison below had been run again by the build of gate `q58`.
+file. It builds with cargo alone. It was last written out at 13:20 on 2026-12-26, after
+the comparison below had been run again by the build of gate `q58`.
 
 **What its README says by itself, since 2026-12-23.** A person who gets the program no longer has
 to be told by hand how far the checks reach. The README has a section on it, made from the tool's
@@ -255,8 +255,8 @@ accepted, first on copies and then on the real run.
   threads to a named pipe, dictionaries, round trips, `--list` and the benchmark. The other is the 64
   command-line tests of `cli-tests/run.py`. Each command ended with 0 with the C and with 0 with the
   Rust, and with 1 with a stand-in, a program that only fails. The whole call was made six times, by
-  six builds of the tool (gates `q55`, `q55b`, `q56`, `q57`, `q57b` and `q58`), with the same outcome; in the first
-  five the runs with the Rust took as long as those with the C (about 22 seconds and about one minute). What
+  six builds of the tool (gates `q55`, `q55b`, `q56`, `q57`, `q57b` and `q58`), with the same outcome; the runs
+  with the Rust took as long as those with the C (about 22 seconds and about one minute). What
   it counts: the exit code of each test command, on one Mac. The tool does not read what the tests print, and the
   stand-in shows only that the tests use the program somewhere. The file that says how to run the two
   suites was written by the session, and
@@ -454,8 +454,8 @@ ever happened.
 person fetched, and code of some of them runs during that build. What it starts is now ended with the build, as a
 test program's processes are with its run, and the build has a fence of its own: the tools' fence, with one
 temporary folder of its own in the place of the shared ones, and a few more refusals. What it leaves in the place
-of its folders is not followed. The real scorer was built in that fence by hand, and three cases came out as they
-did before. That does not show that the fence holds against code that means harm; for that there are the tool's
+of its folders is not followed. The real scorer was built in that fence by the `harness` command itself, started by the session and
+not by a test, and three cases came out as they did before. That does not show that the fence holds against code that means harm; for that there are the tool's
 own tests and two readings by reviewers. What the tools' fence leaves open is open to that code too. And a piece whose
 manifest calls it a procedural macro, a crate that the compiler loads and runs while it builds another, is
 refused before cargo sees it. On zstd nothing changed. The checks of this gate were not clean in one line: one

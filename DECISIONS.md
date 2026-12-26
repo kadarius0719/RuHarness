@@ -11701,4 +11701,14 @@ hand. `--adopt` on its scratch copies of the suite made the harness delete one b
 removed one empty scratch folder of its own with `rmdir`, and ran plain `cargo` by hand for crates it wrote. In the
 mend one more trial ran before it was noted.
 
+**Left on the person's disk;** nothing was deleted in the round, and the person decides: the builder's worktree
+(its build folder 19.0 GB, of which 7.8 GB are its scratch with three copies of the suite and what they built; the
+build folder goes through `devtools/clean-builder-builds.sh` under the standing yes, the rest is asked) and branch
+`q58`; the session's copy of the suite for the proof, `target/scratch/q58-proof/132049` (2.5 GB); the records writer's
+worktree and branch `q58-records`; `ruharness-bin-next` (the same build as `ruharness-bin`); in the temporary folder
+ten folders that tests of the round kept or left: `ruharness-oracle-perf-stale-25800-167` (the gate's failed test),
+three `ruharness-oracle-held-touches-…`, two `ruharness-oracle-bench-stand-in-…`, `ruharness-oracle-held-home-…`,
+`ruharness-oracle-bench-in-the-way-…`, `ruharness-oracle-bench-fence-…` and `ruharness-marks-2b798dc04ef78b02`. The
+question on the temporary folder is open.
+
 **Revisit when** the round on the confinements opens, or a round next touches `harness-oracle` (the test, the comments).
