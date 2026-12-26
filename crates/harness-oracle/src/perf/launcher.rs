@@ -2522,7 +2522,7 @@ mod tests {
     /// Without a second process: a fork is what a measured run ends on.
     #[test]
     fn what_a_program_ordinarily_does_works_in_a_measured_run() {
-        use crate::sandbox::tests::{WORKS, WORKS_SAID};
+        use crate::sandbox::tests::{TOLD, WORKS, WORKS_SAID};
         if !cfg!(target_os = "macos") {
             return;
         }
@@ -2530,18 +2530,24 @@ mod tests {
         let dir = tmp.path().join("progs");
         std::fs::create_dir(&dir).expect("dir");
         let works = program(&dir, "works", WORKS);
-        let o = Opts {
-            args: vec!["-".to_string()],
-            ..opts(60, true)
-        };
-        let m = run_with(&l, &works, &o);
-        assert_eq!(
-            String::from_utf8_lossy(&m.stdout),
-            WORKS_SAID,
-            "{:?}: {}",
-            m.seen,
-            String::from_utf8_lossy(&m.stderr)
-        );
+        let nothing = dir.join("nothing").to_string_lossy().into_owned();
+        for (args, said) in [
+            (vec!["-".to_string()], WORKS_SAID),
+            (vec![nothing, "told".to_string()], TOLD),
+        ] {
+            let o = Opts {
+                args,
+                ..opts(60, true)
+            };
+            let m = run_with(&l, &works, &o);
+            assert_eq!(
+                String::from_utf8_lossy(&m.stdout),
+                said,
+                "{:?}: {}",
+                m.seen,
+                String::from_utf8_lossy(&m.stderr)
+            );
+        }
     }
 
     /// Nothing is opened or started for the program by the system (§3.12):

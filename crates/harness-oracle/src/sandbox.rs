@@ -262,7 +262,7 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
         out.push_str(&format!(" (literal {})", sbpl_string(file)?));
     }
     // Temp dirs (canonical spellings: /tmp and /var are symlinks into
-    // /private on macOS) and the three device nodes toolchains write to.
+    // /private on macOS) and the two device nodes toolchains write to.
     out.push_str(" (subpath \"/private/tmp\") (subpath \"/private/var/folders\")");
     if let Some(tmp) = &spec.host.tmpdir {
         out.push_str(&format!(" (subpath {})", sbpl_string(tmp)?));
@@ -302,7 +302,7 @@ pub(crate) struct MapSpec<'a> {
 /// `/private/var/folders` stays readable (the system's per-user caches);
 /// the cargo and rustup homes denied wherever they are (a custom
 /// `CARGO_HOME` holds credentials; `cc` needs neither); writes only to the
-/// fresh folder and three device nodes; nothing started through the system.
+/// fresh folder and two device nodes; nothing started through the system.
 pub(crate) fn render_map_profile(spec: &MapSpec<'_>) -> Result<String, Error> {
     let home = spec.host.home.as_path();
     let mut denied: Vec<&Path> = MAP_DENIED_READS.iter().map(Path::new).collect();
@@ -466,8 +466,9 @@ struct ProgramFence<'a> {
 ///   the folders above its own their metadata: "folders above";
 /// - `file-test-existence` in the same shape: "not there" (fenced by a file's
 ///   other names too, as an own-tests run's is);
-/// - `file-map-executable` but for the folders fenced: a program linked with a
-///   library that is not the system's (`/opt/homebrew`), or a memory checker's;
+/// - `file-map-executable` in the shape of `file-read*`: a program linked with
+///   a library that is not the system's (`/opt/homebrew`), or a memory
+///   checker's; "a library given", "a library of its own folder";
 /// - `file-write*`, `file-link` and `file-lock` in its own folder: "files",
 ///   "names", "locks". Beside it only `/dev/null` may be written: "devices";
 /// - `file-clone` and `file-read-xattr` of what it may read, in the shape of
@@ -476,7 +477,10 @@ struct ProgramFence<'a> {
 ///   a clone takes the file's extended attributes with it (macOS asks for both
 ///   acts), and where one is not permitted Rust reads and writes nothing
 ///   instead: it gives the error back. A clone keeps a file's flags too, so one
-///   of a locked file stays behind in the run's folder;
+///   of a locked file stays behind in the run's folder. A folder is cloned only
+///   inside its own ("a folder of its own cloned"): macOS looks at the folder
+///   named and not at what is in it (inferred: a clone of a folder is one call),
+///   so one that holds a folder fenced would bring that one with it;
 /// - `fs-info`: "the disk's facts"; `system-fcntl`, `syscall-unix`,
 ///   `syscall-mach`, `syscall-mig` but for the numbers refused: no program
 ///   starts without; `system-mac-syscall`: a memory checker's build;
@@ -496,8 +500,8 @@ struct ProgramFence<'a> {
 ///
 /// Beyond the own-tests profile that is this service, `file-read-xattr`,
 /// `process-info-rusage`, the test program's own faults and the folders of the
-/// harness's own tests ([`TESTS_FOLDERS`]), and a clone of any file it may
-/// read; less than it, other programs, `process-codesigning`,
+/// harness's own tests ([`TESTS_FOLDERS`]), and a clone of any file (not of a
+/// folder) it may read; less than it, other programs, `process-codesigning`,
 /// `process-info-codesignature` and writing to any device but `/dev/null`.
 fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
     let tmp = sbpl_string(fence.tmpdir)?;
@@ -551,6 +555,7 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
 (deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
 (allow file-map-executable)
 (deny file-map-executable{fenced})
+(allow file-map-executable{readable})
 (deny network*)
 (deny file-read*{fenced})
 (allow file-read-metadata{above})
@@ -560,6 +565,8 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
 (allow file-clone)
 (deny file-clone{fenced})
 (allow file-clone{readable})
+(deny file-clone (vnode-type DIRECTORY))
+(allow file-clone (subpath {tmp}))
 (deny file-link)
 (allow file-link (subpath {tmp}))
 (deny file-write* (subpath "/"))
@@ -591,7 +598,7 @@ const PROGRAM_REFUSED: &str = "process-codesigning";
 /// - `exec` of anything but the runner is denied;
 /// - reads under the home folder and under the target root are denied, except
 ///   the runner, the listed files and its own temp dir;
-/// - writes are denied everywhere but that temp dir and three device nodes.
+/// - writes are denied everywhere but that temp dir and two device nodes.
 pub(crate) fn render_score_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
     let bin = sbpl_string(spec.bin)?;
     let tmp = sbpl_string(spec.tmpdir)?;
@@ -959,10 +966,11 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 /// beside those of their own: the toolchain's, the map's compiler's and the
 /// benchmark scorer's. Each is an act that reaches outside and that no
 /// compiler, linker or `cargo` makes; each was asked about with `sandbox_check`
-/// on macOS 27.0.1 before it was refused here (yes) and after (no), but for the
-/// calls refused by number, which cannot be asked about; none was tried but
-/// signal 0, between two processes of a test. `cargo` ends the compilers it started, in the same confinement:
-/// that signal stays.
+/// on macOS 27.0.1 before it was refused here (yes, but where said) and after
+/// (no), but for the calls refused by number, which cannot be asked about; none
+/// was tried but signal 0, between two processes of a test, and the clone of a
+/// small system folder. `cargo` ends the compilers it started, in the same
+/// confinement: that signal stays.
 /// - a signal to a process outside;
 /// - control of a process, by name and by number;
 /// - the person's terminal: reading, writing and its settings (a tool's words
@@ -972,7 +980,11 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 /// - the camera, the microphone, taking a terminal from who has it open, and
 ///   the search of a whole disk by file names;
 /// - asking the system for an administrator's right, on which macOS may put
-///   its password dialog on the person's screen.
+///   its password dialog on the person's screen;
+/// - changing a person's account (macOS said no to that before, and with no
+///   confinement too);
+/// - the clone of a whole folder: it would bring what may not be read in it
+///   (inferred, as at [`render_program_fence`]).
 ///
 /// What else reaches outside is listed in docs/SCHEMAS.md and left: that a
 /// tool never needs it is not plain.
@@ -985,7 +997,8 @@ const PLAIN_REFUSALS: &str = r##"(deny signal)
 (deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
-(deny device-camera device-microphone file-revoke file-search authorization-right-obtain)
+(deny device-camera device-microphone file-revoke file-search authorization-right-obtain opendirectory-user-modify)
+(deny file-clone (vnode-type DIRECTORY))
 "##;
 
 /// What every turned profile ends with, whatever its middle allows. `whose`:
@@ -1110,6 +1123,7 @@ pub(crate) mod tests {
 (deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
 (allow file-map-executable)
 (deny file-map-executable (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-map-executable (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny network*)
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
 (allow file-read-metadata (literal "/") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private"))
@@ -1119,6 +1133,8 @@ pub(crate) mod tests {
 (allow file-clone)
 (deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
 (allow file-clone (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(deny file-clone (vnode-type DIRECTORY))
+(allow file-clone (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny file-write* (subpath "/"))
@@ -1146,7 +1162,8 @@ pub(crate) mod tests {
 (deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
 (deny ipc-sysv*)
 (deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
-(deny device-camera device-microphone file-revoke file-search authorization-right-obtain)
+(deny device-camera device-microphone file-revoke file-search authorization-right-obtain opendirectory-user-modify)
+(deny file-clone (vnode-type DIRECTORY))
 "##;
 
     #[test]
@@ -1328,6 +1345,7 @@ pub(crate) mod tests {
 (deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
 (allow file-map-executable)
 (deny file-map-executable (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-map-executable (literal "/Users/u/t/migration/build/u1/drv_rs") (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny network*)
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
 (allow file-read-metadata (literal "/") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private"))
@@ -1338,6 +1356,8 @@ pub(crate) mod tests {
 (allow file-clone)
 (deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
 (allow file-clone (literal "/Users/u/t/migration/build/u1/drv_rs") (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(deny file-clone (vnode-type DIRECTORY))
+(allow file-clone (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny file-write* (subpath "/"))
@@ -1692,6 +1712,10 @@ pub(crate) mod tests {
             ("file-clone", given.clone(), true),
             ("file-read-xattr", given.clone(), true),
             ("file-write-data", given.clone(), false),
+            ("file-map-executable", secret.clone(), false),
+            ("file-map-executable", "/bin/sh".into(), true),
+            ("file-map-executable", given.clone(), true),
+            ("file-map-executable", mine.clone(), true),
             ("file-read-data", mine.clone(), true),
             ("file-write-data", mine.clone(), true),
             ("file-link", mine.clone(), true),
@@ -1699,6 +1723,9 @@ pub(crate) mod tests {
             ("file-lock", mine, true),
             ("file-read-data", "/etc/passwd".into(), true),
             ("file-clone", "/etc/passwd".into(), true),
+            // A folder is cloned with all that is in it: only its own.
+            ("file-clone", "/private/etc/pam.d".into(), false),
+            ("file-clone", path(&own), true),
             ("file-read-xattr", "/etc/passwd".into(), true),
             ("file-lock", "/etc/passwd".into(), false),
             ("file-read-data", "/private/tmp".into(), false),
@@ -1774,8 +1801,15 @@ pub(crate) mod tests {
         }
 
         // The three that allow what they do not refuse say no to what no tool
-        // needs (`PLAIN_REFUSALS`).
+        // needs (`PLAIN_REFUSALS`), to the network, to starting anything through
+        // the system and to the home folder.
         let mut plain: Vec<[String; 3]> = [
+            "network-outbound",
+            "network-inbound",
+            "network-bind",
+            "lsopen",
+            "appleevent-send",
+            "job-creation",
             "mach-priv-task-port",
             "mach-task-inspect",
             "mach-task-name",
@@ -1789,6 +1823,7 @@ pub(crate) mod tests {
             "file-revoke",
             "file-search",
             "authorization-right-obtain",
+            "opendirectory-user-modify",
         ]
         .map(|act| question(act, "-", ""))
         .to_vec();
@@ -1797,15 +1832,35 @@ pub(crate) mod tests {
             ("file-write-data", "/dev/tty"),
             ("file-ioctl", "/dev/tty"),
             ("file-read-data", "/dev/console"),
+            ("file-read-data", home.as_str()),
+            ("file-write-create", &format!("{home}/x")),
+            ("file-clone", &format!("{home}/x")),
+            ("file-clone", "/private/etc/pam.d"),
         ] {
             plain.push(question(act, "path", of));
         }
-        plain.push(question("mach-lookup", "service", "com.apple.pasteboard.1"));
+        for name in [
+            "com.apple.pasteboard.1",
+            "com.apple.lsd.open",
+            "com.apple.coreservices.appleevents",
+            "com.apple.CoreServices.coreservicesd",
+            "com.apple.coreservicesd",
+            "com.apple.xpc.smd",
+            "com.apple.xpc.loginitemregisterd",
+        ] {
+            plain.push(question("mach-lookup", "service", name));
+        }
+        let open = answers(None, &plain);
+        let yes = open.iter().filter(|yes| **yes).count();
+        assert!(yes > plain.len() * 9 / 10, "{yes} of {}", open.len());
         for (name, profile) in the_three_that_allow(&spec) {
             let said = answers(Some(&profile), &plain);
             assert_eq!(said.len(), plain.len(), "{name}");
             let wrong: Vec<_> = plain.iter().zip(&said).filter(|(_, yes)| **yes).collect();
             assert!(wrong.is_empty(), "the {name} profile allows {wrong:?}");
+            // A file is cloned as before.
+            let file = [question("file-clone", "path", "/etc/passwd")];
+            assert_eq!(answers(Some(&profile), &file), [true], "{name}");
         }
     }
 
@@ -1911,10 +1966,19 @@ pub(crate) mod tests {
     /// What a program ordinarily does, one line of [`WORKS`] for each: by hand,
     /// and the same under every confinement a program under test runs in.
     pub(crate) const WORKS_SAID: &str = "\
-ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok a copy over a file\nok a system file copied\nok temporary files\nok locks\nok memory\n\
+ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok a copy over a file\nok a system file copied\nok a folder of its own cloned\nok temporary files\nok locks\nok memory\n\
 ok the disk's facts\nok threads\nok a named semaphore\nok signals to itself\nok timers\nok pipes and events\nok a pair of sockets\nok a named pipe\n\
 ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
 ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n";
+
+    /// What it is told in a confinement of a name that is not there, in a folder
+    /// it may not read, and of a clone of a system folder; and in none.
+    pub(crate) const TOLD: &str = "is it there: Operation not permitted\n\
+its facts: Operation not permitted\nopen it: Operation not permitted\n\
+clone a folder: Operation not permitted\n";
+    const TOLD_IN_NONE: &str = "is it there: No such file or directory\n\
+its facts: No such file or directory\nopen it: No such file or directory\n\
+clone a folder: yes\n";
 
     /// The program that does it.
     pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
@@ -1939,6 +2003,7 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
         let dir = tmp.path().canonicalize().expect("tmp");
         let input = dir.join("input.txt");
         std::fs::write(&input, "input\n").expect("input");
+        let library = dir.join("library");
         let build = |name: &str, source: &str, flags: &[&str]| {
             let (src, bin) = (dir.join(format!("{name}.c")), dir.join(name));
             std::fs::write(&src, source).expect("source");
@@ -1956,6 +2021,15 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
             build("works", WORKS, &[]),
             build("works-checked", WORKS, &checkers),
         ];
+        assert_eq!(
+            build(
+                "library",
+                "int seven(void) { return 7; }\n",
+                &["-dynamiclib"]
+            ),
+            library
+        );
+        let given = [input.clone(), library.clone()];
         let past = build(
             "past",
             "#include <stdlib.h>\nint main(int c, char **v) { char *a = malloc(8); a[7 + c] = 1; \
@@ -1974,7 +2048,7 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
                 host: &host,
                 target_root: &dir,
                 bin,
-                read_files: std::slice::from_ref(&input),
+                read_files: &given,
                 tmpdir: &run_tmp,
             };
             let mut argv = vec![bin.to_string_lossy().into_owned()];
@@ -2000,7 +2074,8 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
             let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
             (out.status, said(&out.stdout), said(&out.stderr))
         };
-        let input = input.to_string_lossy().into_owned();
+        let [input, library, nothing] =
+            [input, library, dir.join("nothing")].map(|p| p.to_string_lossy().into_owned());
         for kind in ["none", "run", "scenario"] {
             for bin in &works {
                 let (status, out, err) = run(kind, bin, &[&input]);
@@ -2011,6 +2086,18 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
                     bin.display()
                 );
             }
+            // A library that lies in a folder fenced, given to the run; and one
+            // in its own folder.
+            let (status, out, err) = run(kind, &works[0], &[&library, "library"]);
+            assert_eq!(
+                out, "ok a library given\nok a library of its own folder\n",
+                "{kind}: {status}\n{err}"
+            );
+            // Of a name in a fenced folder, one that is not there, it is told what
+            // it would be told of one that is; and a folder is not cloned.
+            let (status, out, err) = run(kind, &works[0], &[&nothing, "told"]);
+            let told = if kind == "none" { TOLD_IN_NONE } else { TOLD };
+            assert_eq!(out, told, "{kind}: {status}\n{err}");
             // A second process, where one may be made.
             if kind != "scenario" {
                 let (status, out, err) = run(kind, &works[0], &["-", "forks"]);

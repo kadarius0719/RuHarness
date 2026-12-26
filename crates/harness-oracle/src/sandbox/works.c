@@ -4,9 +4,14 @@
  * only because a line of this, or a test that runs a real program, fails
  * without it.
  *
- *   works <input>        one line for each thing: "ok <name>", or "NO <name>"
- *   works <input> forks  the things of a program that makes a second process
- *                        (the run and the tool profiles alone allow one)
+ *   works <input>          one line for each thing: "ok <name>", or "NO <name>"
+ *   works <input> forks    the things of a program that makes a second process
+ *                          (scenario and perf let none be made)
+ *   works <input> library  <input> is a library: loaded where it lies, and a
+ *                          copy of it from the program's own folder
+ *   works <name> told      what it is told of a name that is not there, in a
+ *                          folder it may not read, and of a clone of a folder
+ *                          that it may read and that is not its own
  *
  * <input> is a file it may read that is not in its own folder, its text
  * "input\n"; or - for none. It starts in a folder it may write. */
@@ -147,6 +152,13 @@ static int system_file_copied(void) {
   struct stat one, two;
   return copied("/etc/passwd", "accounts") && stat("/etc/passwd", &one) == 0 &&
          stat("accounts", &two) == 0 && one.st_size == two.st_size && unlink("accounts") == 0;
+}
+/* A folder of its own, with what is in it. */
+static int folder_cloned(void) {
+  if (mkdir("whole", 0755) || !put("whole/file", "text")) return 0;
+  if (clonefile("whole", "again", 0) || !text_is("again/file", "text")) return 0;
+  return unlink("whole/file") == 0 && rmdir("whole") == 0 && unlink("again/file") == 0 &&
+         rmdir("again") == 0;
 }
 static int temporary_files(void) {
   char name[] = "tmp.XXXXXX", there[4096];
@@ -383,6 +395,30 @@ static int ends_its_child(void) {
          WIFSIGNALED(s) && WTERMSIG(s) == SIGTERM;
 }
 
+/* A library with `int seven(void)` in it. */
+static int loads(const char *path) {
+  void *l = dlopen(path, RTLD_NOW);
+  int (*seven)(void) = l ? (int (*)(void))dlsym(l, "seven") : NULL;
+  return seven != NULL && seven() == 7 && dlclose(l) == 0;
+}
+static int library_given(void) { return loads(input); }
+static int library_of_its_own(void) {
+  char here[4096];
+  if (!copied(input, "own.dylib") || getcwd(here, sizeof here - 16) == NULL) return 0;
+  return loads(strcat(here, "/own.dylib")) && unlink("own.dylib") == 0;
+}
+
+/* What it is told, in the system's words. */
+static void told(void) {
+  struct stat s;
+  FILE *f;
+  printf("is it there: %s\n", access(input, F_OK) ? strerror(errno) : "yes");
+  printf("its facts: %s\n", stat(input, &s) ? strerror(errno) : "yes");
+  printf("open it: %s\n", (f = fopen(input, "rb")) == NULL ? strerror(errno) : "yes");
+  printf("clone a folder: %s\n",
+         clonefile("/private/etc/pam.d", "pam.d", 0) ? strerror(errno) : "yes");
+}
+
 static const struct {
   const char *name;
   int (*does)(void);
@@ -395,6 +431,7 @@ static const struct {
               {"copies", copies},
               {"a copy over a file", copy_over},
               {"a system file copied", system_file_copied},
+              {"a folder of its own cloned", folder_cloned},
               {"temporary files", temporary_files},
               {"locks", locks},
               {"memory", memory},
@@ -420,6 +457,8 @@ static const struct {
               {"no terminal", no_terminal},
               {"devices", devices}},
   WITH_INPUT[] = {{"input read", input_read}, {"input copied", input_copied}},
+  WITH_LIBRARY[] = {{"a library given", library_given},
+                    {"a library of its own folder", library_of_its_own}},
   WITH_FORK[] = {{"forks", forks}, {"ends its child", ends_its_child}};
 
 int main(int argc, char **argv) {
@@ -435,7 +474,9 @@ int main(int argc, char **argv) {
     fflush(stdout);                                             \
   }
   if (argc > 2) {
-    ASK(WITH_FORK)
+    if (strcmp(argv[2], "told") == 0) told();
+    if (strcmp(argv[2], "library") == 0) ASK(WITH_LIBRARY)
+    if (strcmp(argv[2], "forks") == 0) ASK(WITH_FORK)
     return 0;
   }
   ASK(ALWAYS)
