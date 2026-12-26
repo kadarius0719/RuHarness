@@ -1472,6 +1472,99 @@ int main(int argc, char **argv) {
         assert!(big.stdout.is_empty());
     }
 
+    /// Live (macOS, sandboxed): a program that puts a link in the place of its
+    /// folder, or of the temporary folder above it, does not have the harness
+    /// read what lies behind, which it may not read itself. The link is what it
+    /// left, and a run that left its folder as it was differs from it.
+    #[test]
+    fn a_link_in_the_place_of_a_run_s_folder_is_not_followed() {
+        if sandbox::sandbox_mode() != "sandbox-exec" {
+            return;
+        }
+        let tmp = TempDir::new("scenario-link");
+        let root = tmp.path().canonicalize().expect("root");
+        // The folder the links lead to: this test's own, with a file in it that
+        // no run may read.
+        let elsewhere = root.join("elsewhere");
+        let closed = elsewhere.join(SCENARIO_CWD).join("closed.txt");
+        std::fs::create_dir_all(elsewhere.join(SCENARIO_CWD)).expect("elsewhere");
+        std::fs::write(&closed, "closed\n").expect("closed");
+        let src = root.join("moves.c");
+        std::fs::write(
+            &src,
+            "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
+             #include <unistd.h>\n\
+             int main(int argc, char **argv) {\n\
+             char own[4096], to[4096];\n\
+             const char *tmp = getenv(\"TMPDIR\"), *dir = getenv(\"RUHARNESS_ELSEWHERE\");\n\
+             if (argc > 2) dir = argv[2];\n\
+             if (dir == NULL || getcwd(own, sizeof own) == NULL) { puts(\"stays\"); return 0; }\n\
+             int above = argc > 1 && strcmp(argv[1], \"above\") == 0;\n\
+             snprintf(to, sizeof to, above ? \"%s\" : \"%s/run\", dir);\n\
+             if (rmdir(own) || (above && rmdir(tmp)) || symlink(to, above ? tmp : own)) {\n\
+             perror(\"moves\"); return 1; }\n\
+             strcat(own, \"/closed.txt\");\n\
+             printf(\"moved; behind it: %s\\n\", fopen(own, \"rb\") ? \"read\" : \"not read\");\n\
+             return 0; }\n",
+        )
+        .expect("source");
+        let bin = root.join("moves");
+        let cc = Command::new("cc").arg("-o").args([&bin, &src]).status();
+        assert!(cc.expect("cc runs").success());
+        let host = HostDirs::from_env().expect("host");
+        let r = runner(&root);
+        let c = scenario_confinement(&r, Some(&host), &root);
+        let dir = elsewhere.to_str().expect("utf-8");
+        let run = |args: &[&str]| {
+            let ran = c.run_scenario(&bin, args, None, None, Stdout::Pipe, &[]);
+            let ran = ran.expect("set up");
+            assert_eq!(ran.end, ScenarioEnd::Exited(0), "{}", text(&ran.stderr));
+            (text(&ran.stdout), ran.after)
+        };
+        let (said, stays) = run(&[]);
+        assert_eq!((said.as_str(), &stays), ("stays\n", &Left::empty()));
+        // What a look at a link to `to` holds, the time aside.
+        let link = |left: &Left, path: &[u8], to: &Path| {
+            let Left::Entries(e) = left else {
+                panic!("too much")
+            };
+            assert_eq!(e.len(), 1, "{e:?}");
+            assert_eq!((e[0].path.as_slice(), &e[0].content), (path, &None));
+            let to = to.as_os_str().as_encoded_bytes();
+            assert_eq!(e[0].target.as_deref(), Some(to));
+        };
+        for (which, path, to) in [
+            ("own", &b""[..], elsewhere.join(SCENARIO_CWD)),
+            ("above", b"..", elsewhere.clone()),
+        ] {
+            let (said, moved) = run(&[which, dir]);
+            assert_eq!(said, "moved; behind it: not read\n", "{which}");
+            link(&moved, path, &to);
+            assert_eq!(
+                crate::left::differences(&stays, &stays, &moved),
+                ["files left differ (0 vs 1)"],
+                "{which}"
+            );
+            // What is told of it is no name and no path of what lies behind; and
+            // the run's folder, removed at its end, was the link and no more.
+            assert_eq!(std::fs::read(&closed).expect("still there"), b"closed\n");
+        }
+        // A piece's test program is looked at in the same way.
+        let extras = Extras {
+            env: &[("RUHARNESS_ELSEWHERE", elsewhere.as_os_str())],
+            collect: None,
+        };
+        let (moved, _) = c.run_driver_with(&bin, &[], &extras).expect("set up");
+        link(
+            &moved.expect("runs").left,
+            b"",
+            &elsewhere.join(SCENARIO_CWD),
+        );
+        let stays = c.run_driver(&bin).expect("set up").expect("runs").left;
+        assert_eq!(stays, Left::empty());
+        assert_eq!(std::fs::read(&closed).expect("still there"), b"closed\n");
+    }
+
     /// The files of a scenario stand in its folder with their names and bytes
     /// and the time an input has, with an input there, on standard input, or
     /// with none; two of one name are no run at all.

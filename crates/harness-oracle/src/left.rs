@@ -5,12 +5,20 @@
 //! runs in such a folder too (empty before every run), and what it left is
 //! compared the same way, times aside ([`two_run_differences`]).
 //!
-//! A look walks the folder recursively, never following a link, and opens
-//! only regular files (a FIFO or a device is never opened): per entry its
+//! A look walks the folder recursively, never following a link it sees, and
+//! opens only regular files (a FIFO or a device is never opened): per entry its
 //! path relative to the folder, its kind, its permission bits, its size, a
 //! regular file's content digest (streamed, never held whole), a link's
 //! target, and its modification time. Past [`MAX_LEFT_ENTRIES`] entries or
 //! [`MAX_LEFT_BYTES`] bytes read, the look is [`Left::TooMuch`].
+//!
+//! The folder itself is met by the same rule, for a program may write it too
+//! and the harness, which looks, is in no confinement: a run that put a link
+//! (or a file) in its folder's place, or in that of the temporary folder above
+//! it, left that one entry, and what lies behind a link is neither listed nor
+//! read. Seeing that a folder is one and going into it are two steps: between
+//! them a process that outlived the run could put a link there
+//! (docs/SCHEMAS.md, "The confinements of what the harness runs").
 
 use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};
 use std::hash::{Hash, Hasher};
@@ -33,7 +41,9 @@ pub(crate) enum Kind {
 /// One entry of a look at a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
-    /// Its path relative to the folder, as bytes (`a/b` for one below).
+    /// Its path relative to the folder, as bytes (`a/b` for one below; empty
+    /// for what stands in the folder's own place, `..` in that of the folder
+    /// above it).
     pub path: Vec<u8>,
     /// Its kind.
     pub kind: Kind,
@@ -168,15 +178,31 @@ pub(crate) fn touched<const N: usize>(before: &Left, looks: [&Left; N]) -> [Left
 /// Look at `dir` (see the module's doc). A folder or entry that cannot be
 /// read is recorded as far as it can be (a folder without its entries, a
 /// file without its digest), never an error: both sides of a comparison
-/// meet the same rule.
+/// meet the same rule. Where `dir`, or the folder it lies in, is none but a
+/// link, a file or the like, that is the one entry; where nothing is, there is
+/// no entry, as in an empty folder.
 pub(crate) fn look(dir: &Path) -> Left {
     let mut entries = Vec::new();
     let mut budget = MAX_LEFT_BYTES;
-    if walk(dir, &[], &mut entries, &mut budget).is_err() {
+    if look_at(dir, &mut entries, &mut budget).is_err() {
         return Left::TooMuch;
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Left::Entries(entries)
+}
+
+/// [`look`]'s entries. The run may write both folders, `dir` and the one above
+/// it, and none higher.
+fn look_at(dir: &Path, out: &mut Vec<Entry>, budget: &mut u64) -> Result<(), TooMuch> {
+    let above = dir.parent().map(|above| (above, &b".."[..]));
+    for (path, rel) in above.into_iter().chain([(dir, &b""[..])]) {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(meta) => return entry(path, rel, &meta, out, budget).map(|_| ()),
+            Err(_) => return Ok(()),
+        }
+    }
+    walk(dir, &[], out, budget)
 }
 
 /// The cap was passed.
@@ -204,47 +230,59 @@ fn walk(dir: &Path, rel: &[u8], out: &mut Vec<Entry>, budget: &mut u64) -> Resul
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        let file_type = meta.file_type();
-        let kind = if file_type.is_symlink() {
-            Kind::Symlink
-        } else if file_type.is_dir() {
-            Kind::Dir
-        } else if file_type.is_file() {
-            Kind::File
-        } else {
-            Kind::Other
-        };
-        let (size, content, target) = match kind {
-            Kind::File => {
-                if meta.len() > *budget {
-                    return Err(TooMuch);
-                }
-                let content = digest(&path, &meta, budget)?;
-                (meta.len(), content, None)
-            }
-            Kind::Symlink => match std::fs::read_link(&path) {
-                Ok(to) => {
-                    let bytes = to.as_os_str().as_encoded_bytes().to_vec();
-                    (bytes.len() as u64, None, Some(bytes))
-                }
-                Err(_) => (0, None, None),
-            },
-            Kind::Dir | Kind::Other => (0, None, None),
-        };
-        out.push(Entry {
-            path: entry_rel.clone(),
-            kind,
-            mode: mode(&meta),
-            size,
-            content,
-            target,
-            mtime: meta.modified().ok(),
-        });
-        if kind == Kind::Dir {
+        if entry(&path, &entry_rel, &meta, out, budget)? == Kind::Dir {
             walk(&path, &entry_rel, out, budget)?;
         }
     }
     Ok(())
+}
+
+/// Add what stands at `path` (`meta` its `lstat`, `rel` its path relative to
+/// the top) to `out`, and say what it is; `Err` once past the cap of bytes.
+fn entry(
+    path: &Path,
+    rel: &[u8],
+    meta: &std::fs::Metadata,
+    out: &mut Vec<Entry>,
+    budget: &mut u64,
+) -> Result<Kind, TooMuch> {
+    let file_type = meta.file_type();
+    let kind = if file_type.is_symlink() {
+        Kind::Symlink
+    } else if file_type.is_dir() {
+        Kind::Dir
+    } else if file_type.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
+    };
+    let (size, content, target) = match kind {
+        Kind::File => {
+            if meta.len() > *budget {
+                return Err(TooMuch);
+            }
+            let content = digest(path, meta, budget)?;
+            (meta.len(), content, None)
+        }
+        Kind::Symlink => match std::fs::read_link(path) {
+            Ok(to) => {
+                let bytes = to.as_os_str().as_encoded_bytes().to_vec();
+                (bytes.len() as u64, None, Some(bytes))
+            }
+            Err(_) => (0, None, None),
+        },
+        Kind::Dir | Kind::Other => (0, None, None),
+    };
+    out.push(Entry {
+        path: rel.to_vec(),
+        kind,
+        mode: mode(meta),
+        size,
+        content,
+        target,
+        mtime: meta.modified().ok(),
+    });
+    Ok(kind)
 }
 
 /// The content digest of the regular file at `path` (`before` its `lstat`),
@@ -447,6 +485,46 @@ mod tests {
         assert_eq!(e[4].kind, Kind::Symlink, "a link to a folder is not walked");
         assert!(e[2].mtime.is_some());
         assert_eq!(look(dir), left, "the same folder looks the same");
+    }
+
+    /// A run may write its own folder, the folder itself included: one that put
+    /// a link there, or in the place of the temporary folder above it, is not
+    /// followed. The link is the one entry; nothing behind it is.
+    #[test]
+    fn a_link_in_the_folder_s_own_place_is_recorded_and_never_followed() {
+        use std::os::unix::fs::symlink;
+        let tmp = TempDir::new("left-top");
+        let (elsewhere, runs) = (tmp.path().join("elsewhere"), tmp.path().join("runs"));
+        for dir in [elsewhere.join("run"), runs.join("own"), runs.join("bare")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(elsewhere.join("run/file"), b"not the run's to read").unwrap();
+        // A link in the place of the folder, and one in that of the folder above.
+        symlink(elsewhere.join("run"), runs.join("own/run")).unwrap();
+        symlink(&elsewhere, runs.join("moved")).unwrap();
+        for (dir, path, target) in [
+            (runs.join("own/run"), &b""[..], elsewhere.join("run")),
+            (runs.join("moved/run"), b"..", elsewhere.clone()),
+        ] {
+            let left = look(&dir);
+            let e = entries(&left);
+            assert_eq!(e.len(), 1, "{e:?}");
+            assert_eq!((e[0].path.as_slice(), e[0].kind), (path, Kind::Symlink));
+            let to = target.as_os_str().as_encoded_bytes();
+            assert_eq!(e[0].target.as_deref(), Some(to));
+            assert_eq!(e[0].content, None);
+            assert!(!left.same_but_time(&Left::empty()));
+        }
+        // A file there is an entry like any other; nothing there is none.
+        std::fs::write(runs.join("bare/run"), b"x").unwrap();
+        let left = look(&runs.join("bare/run"));
+        assert_eq!(entries(&left).len(), 1);
+        assert_eq!(entries(&left)[0].kind, Kind::File);
+        assert_eq!(look(&runs.join("own/none")), Left::empty());
+        assert_eq!(look(&runs.join("none/run")), Left::empty());
+        // And the folder itself, where it is one, is no entry.
+        std::fs::create_dir(runs.join("own/empty")).unwrap();
+        assert_eq!(look(&runs.join("own/empty")), Left::empty());
     }
 
     #[test]
