@@ -117,11 +117,13 @@ fn words(noted: &[(PathBuf, There)]) -> Vec<String> {
 }
 
 /// Every folder from `path` down readable and writable by its owner, so that
-/// it can be emptied. No link is followed: one is no folder, and the right is
-/// given to the very folder that was looked at. Best effort. A level at a time,
-/// so that a folder is opened up before anything in it is looked for, and those
-/// of a level that need a program for it share one. How many were started: no
-/// more than there are levels, and one for every [`MOST`] of names.
+/// it can be emptied. A link is no folder, and is not gone into. The right is
+/// given to the very folder that was looked at when that can be opened
+/// ([`opened_up`]); when it cannot, to whatever has its name by then
+/// ([`open_up_by_name`]): a link itself, never what it points to. Best effort. A
+/// level at a time, so that a folder is opened up before anything in it is looked
+/// for, and those of a level that need a program for it share one. How many were
+/// started: no more than there are levels, and one for every [`MOST`] of names.
 fn make_writable(path: &Path) -> usize {
     let mut started = 0;
     let mut level = vec![path.to_path_buf()];

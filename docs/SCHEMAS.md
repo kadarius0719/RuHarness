@@ -7277,7 +7277,11 @@ and its permissions (`whatever_stands_in_a_folder_s_place_goes_and_no_link_is_fo
 `rights_are_given_to_no_folder_behind_a_link`, `clear.rs`). Folders that a program shut are opened up
 for it a level at a time, and those of a level share one start of `/bin/chmod -h` as far as their names
 fit in 128 KiB, so a run that leaves very many does not hold the harness by the start of a program for
-each (`folders_that_were_shut_share_one_program`, `clear.rs`). When something cannot be removed no
+each (`folders_that_were_shut_share_one_program`, `clear.rs`). They are looked at before that one
+start, so a process that is still alive (one that a compiler left; a run's are ended) has a moment
+longer than with a start for each to put a link in the place of a folder above one of them; the most
+that could then happen is that something of the person's own, of the same name behind that link, gets
+its owner's rights (inferred, not tried). When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
 (`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`). Folders that were left on purpose, for
 processes of a run may still be there (below), have a line of their own before that one: it names each,
