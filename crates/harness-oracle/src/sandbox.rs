@@ -371,15 +371,199 @@ pub(crate) struct RunSpec<'a> {
     pub tmpdir: &'a Path,
 }
 
-/// Render the run profile for `spec`. SBPL is last-match-wins, so each deny
-/// precedes the narrower allows that carve its exceptions:
-/// - `exec` of anything but the binary is denied (the allow is also what
-///   lets `sandbox-exec` start it);
-/// - reads under the home directory and under the target root are denied,
-///   except the binary, the listed inputs and the run's own temp dir;
-/// - writes are denied everywhere but the run's temp dir and three device
-///   nodes (`/dev/null`, `/dev/tty`, `/dev/dtracehelper`).
+/// The run profile: what a built test program runs in ([`render_program_fence`]).
 pub(crate) fn render_run_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
+    render_program_fence(&ProgramFence {
+        host: spec.host,
+        target_root: spec.target_root,
+        programs: &[spec.bin],
+        read_files: spec.read_files,
+        tmpdir: spec.tmpdir,
+        job: Job::TestProgram,
+    })
+}
+
+/// What a run of one program is for: where the profiles made of the one fence
+/// ([`render_program_fence`]) differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Job {
+    /// A built test program, with the C or the Rust of a piece in it. It may
+    /// make a second process, and signal and wait for what it made; and it may
+    /// have its own faults sent to itself, for the boundary check says of a
+    /// Rust piece that did so that it "tampered with the guard": where it could
+    /// not, nothing would be there to be seen, and a verdict would change
+    /// (`tests/boundary.rs`, "each integrity check catches its own tamper").
+    TestProgram,
+}
+
+impl Job {
+    /// The rules only this job has, a line each; and the processes it may signal
+    /// and ask about.
+    fn rules(self) -> (&'static str, &'static str) {
+        match self {
+            Job::TestProgram => (
+                "(allow process-fork)\n(allow mach-task-exception-port-set (target self))",
+                "same-sandbox",
+            ),
+        }
+    }
+}
+
+/// How the folders begin, beside a run's own, in which the harness's own tests
+/// lay what they tell a run (`Turns` of `tests/common/mod.rs`): one is to wait
+/// for ever, as on a busy machine, the next to go on. A test program may read
+/// there, by this rule and for those tests (`sanitizers_rust`, `mini_target`,
+/// `program_main`, `validate_driver`; of the command `threads` and
+/// `memory_checker`; of the MCP server `e2e`): Rust under test has no other door they could knock at.
+/// Nothing but those tests makes a folder of this name.
+const TESTS_FOLDERS: &str = "ruharness-turns-";
+
+/// What one run of one program under test may touch: all in which the profiles
+/// made of it differ.
+struct ProgramFence<'a> {
+    host: &'a HostDirs,
+    /// Not the run's to read, wherever it lies.
+    target_root: &'a Path,
+    /// The only programs it may start, which it may read too.
+    programs: &'a [&'a Path],
+    /// The files it may read beside its own folder's.
+    read_files: &'a [PathBuf],
+    /// Its own folder: the only place it may write.
+    tmpdir: &'a Path,
+    job: Job,
+}
+
+/// The confinement of one program under test: everything macOS can refuse is
+/// refused, on the lists of the own-tests profile ([`ACTS_REFUSED`],
+/// [`ACTS_SHAPED`], [`folders_fenced`], [`fence_tail`]; how such a text is read
+/// is said at [`render_own_tests_profile`]). The rule it keeps: a program built
+/// from the project can do nothing to what lies outside its run, and learn
+/// nothing of it but what is said here.
+///
+/// Allowed, and what fails without it. A line is one of `sandbox/works.c`; each
+/// act was taken out alone on macOS 27.0.1:
+/// - `process-exec*` of the programs given: the run itself; what a job may do
+///   beside is at [`Job`]: "forks", "ends its child";
+/// - `file-read*` (data and metadata) but for the folders fenced: every
+///   program, for the system's libraries; "time zone", "locale", "devices". Of
+///   the folders above its own their metadata: "folders above";
+/// - `file-test-existence` in the same shape: "not there" (fenced by a file's
+///   other names too, as an own-tests run's is);
+/// - `file-map-executable` but for the folders fenced: a program linked with a
+///   library that is not the system's (`/opt/homebrew`), or a memory checker's;
+/// - `file-write*`, `file-link`, `file-clone`, `file-lock` and
+///   `file-read-xattr` in its own folder: "files", "names", "copies", "locks",
+///   "attributes"; a clone of the files given too, which takes their
+///   attributes with it: "input copied" (Rust's `std::fs::copy` makes one).
+///   Beside it only `/dev/null`: "devices";
+/// - `fs-info`: "the disk's facts"; `system-fcntl`, `syscall-unix`,
+///   `syscall-mach`, `syscall-mig` but for the numbers refused: no program
+///   starts without; `system-mac-syscall`: a memory checker's build;
+/// - `sysctl-read` but for programs' arguments: "system facts";
+/// - `signal`, `system-sched`, `process-info-pidinfo` and `process-info-rusage`
+///   of itself (the first and the third of its own forks, where it may make
+///   any): "signals to itself", "own priority", "own program", "own use";
+/// - `ipc-posix-sem-*`: "a named semaphore", the only one C has on macOS for
+///   its threads (`sem_init` is not there). It reaches other programs' too, by
+///   their names;
+/// - one service of the system, `com.apple.system.opendirectoryd.libinfo`
+///   (`mach-lookup`, and `mach-derive-port`, with which macOS 27 hands it out):
+///   "own account", for C's `getpwuid` asks there. It tells the names of the
+///   computer's accounts and groups.
+///
+/// Beyond the own-tests profile that is this service, `file-read-xattr`,
+/// `process-info-rusage`, the test program's own faults and the folders of the
+/// harness's own tests ([`TESTS_FOLDERS`]); less than it, other
+/// programs, `process-codesigning`, `process-info-codesignature` and every
+/// device but `/dev/null`.
+fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
+    let tmp = sbpl_string(fence.tmpdir)?;
+    let fenced = folders_fenced(fence.host, fence.target_root)?;
+    let (mut programs, mut given) = (String::new(), String::new());
+    for program in fence.programs {
+        programs.push_str(&format!(" (literal {})", sbpl_string(program)?));
+    }
+    for file in fence.read_files {
+        given.push_str(&format!(" (literal {})", sbpl_string(file)?));
+    }
+    // The folders above its own, never one of the home folder (for a `TMPDIR`
+    // there). A rule with nothing named would be a rule for everything: the
+    // first folder is always named.
+    let mut above = String::from(" (literal \"/\")");
+    for dir in fence.tmpdir.ancestors().skip(1) {
+        if dir != Path::new("/") && !dir.starts_with(&fence.host.home) {
+            above.push_str(&format!(" (literal {})", sbpl_string(dir)?));
+        }
+    }
+    let told = match (fence.job, fence.tmpdir.parent()) {
+        (Job::TestProgram, Some(beside)) => format!(
+            "(allow file-read* file-test-existence (prefix {}))\n",
+            sbpl_string(&beside.join(TESTS_FOLDERS))?
+        ),
+        _ => String::new(),
+    };
+    let (rules, whose) = fence.job.rules();
+    let tail = fence_tail(whose, "process-info-pidinfo");
+    let harness_dirs = harness_dirs_tail(fence.host)?;
+    Ok(format!(
+        r#"(version 1)
+(deny default)
+(deny {ACTS_REFUSED})
+(deny {ACTS_SHAPED})
+(deny {PROGRAM_REFUSED})
+(allow {PROGRAM_ALLOWED})
+{rules}
+(allow mach-lookup mach-derive-port (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow process-info-rusage system-sched (target self))
+(allow file-lock (subpath {tmp}))
+(allow file-read-xattr{given} (subpath {tmp}))
+(allow file-read*)
+(allow file-test-existence)
+(deny file-test-existence{fenced})
+(allow file-test-existence{programs}{given} (subpath {tmp}){above})
+(deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
+(allow file-map-executable)
+(deny file-map-executable{fenced})
+(deny network*)
+(deny file-read*{fenced})
+(allow file-read-metadata{above})
+(allow file-read*{programs}{given} (subpath {tmp}))
+{told}(deny process-exec*)
+(allow process-exec*{programs})
+(deny file-clone{fenced})
+(allow file-clone{given} (subpath {tmp}))
+(deny file-link)
+(allow file-link (subpath {tmp}))
+(deny file-write* (subpath "/"))
+(allow file-write* (subpath {tmp}) (literal "/dev/null"))
+{harness_dirs}{tail}"#
+    ))
+}
+
+/// The acts a program may do as they are; [`render_program_fence`] says why
+/// each is here.
+const PROGRAM_ALLOWED: &str = "\
+     fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post \
+     ipc-posix-sem-unlink ipc-posix-sem-wait syscall-mach syscall-mig syscall-unix \
+     sysctl-read system-fcntl system-mac-syscall";
+
+/// What a project's own tests may do as it is and one program may not: no line
+/// of what a program must be able to do needs it.
+const PROGRAM_REFUSED: &str = "process-codesigning";
+
+/// The benchmark scorer's profile, for the corpus's own runner
+/// ([`crate::bench`]) and no other program: the one confinement of a program
+/// under test that still allows what it does not refuse. It is what the run
+/// profile was before that was turned. The runner starts itself a second time
+/// and the two talk through a service it registers with the system (the crates
+/// `procspawn` and `ipc-channel` of `heldout/Cargo.lock`); what that takes of
+/// macOS can only be seen by running it, and its crates are not in the
+/// repository.
+/// - `exec` of anything but the runner is denied;
+/// - reads under the home folder and under the target root are denied, except
+///   the runner, the listed files and its own temp dir;
+/// - writes are denied everywhere but that temp dir and three device nodes.
+pub(crate) fn render_score_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
     let bin = sbpl_string(spec.bin)?;
     let tmp = sbpl_string(spec.tmpdir)?;
     let mut out = String::new();
@@ -477,7 +661,7 @@ pub(crate) const NO_STARTS_THROUGH_THE_SYSTEM: &str = "\
 /// alone would mean "outside the run's process group", which the run can
 /// change) and no fork — applied to the C side and the mixed side alike.
 pub(crate) fn render_scenario_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
-    let mut out = render_run_profile(spec)?;
+    let mut out = render_score_profile(spec)?;
     out.push_str(SCENARIO_PROFILE_TAIL);
     Ok(out)
 }
@@ -1064,9 +1248,11 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("sandbox"), "{err}");
     }
 
-    /// The whole run profile, byte for byte: exec only the binary, no reads
-    /// under home or the target root beyond the binary, the listed inputs and
-    /// the run's temp dir, writes only to that temp dir.
+    /// The whole run profile, by hand but for the long list of acts refused by
+    /// name, which `own_tests_profile_is_pinned` has written out: exec only the
+    /// binary, no reads under home, the target root or the temporary folders
+    /// beyond the binary, the listed inputs and the run's temp dir, writes only
+    /// to that temp dir.
     #[test]
     fn the_run_profile_confines_a_built_binary() {
         let host = host();
@@ -1082,36 +1268,95 @@ pub(crate) mod tests {
             tmpdir: Path::new("/private/var/folders/xy/T/ruharness-run-1-0"),
         })
         .expect("renders");
-        let expected = "\
-(version 1)
-(allow default)
+        let expected = format!(
+            r##"(version 1)
+(deny default)
+(deny {ACTS_REFUSED})
+(deny file-clone file-lock process-info-codesignature process-info-pidinfo system-sched)
+(deny process-codesigning)
+(allow fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc-posix-sem-unlink ipc-posix-sem-wait syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall)
+(allow process-fork)
+(allow mach-task-exception-port-set (target self))
+(allow mach-lookup mach-derive-port (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow process-info-rusage system-sched (target self))
+(allow file-lock (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(allow file-read-xattr (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(allow file-read*)
+(allow file-test-existence)
+(deny file-test-existence (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-test-existence (literal "/Users/u/t/migration/build/u1/drv_rs") (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0") (literal "/") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private"))
+(deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
+(allow file-map-executable)
+(deny file-map-executable (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
 (deny network*)
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-read-metadata (literal "/") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private"))
+(allow file-read* (literal "/Users/u/t/migration/build/u1/drv_rs") (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(allow file-read* file-test-existence (prefix "/private/var/folders/xy/T/ruharness-turns-"))
 (deny process-exec*)
-(allow process-exec (literal \"/Users/u/t/migration/build/u1/drv_rs\"))
-(deny file-read* (subpath \"/Users/u\") (subpath \"/Users/u/t\"))
-(allow file-read* (literal \"/Users/u/t/migration/build/u1/drv_rs\") (literal \"/Users/u/t/migration/build/u1/sample_text.txt\") (subpath \"/private/var/folders/xy/T/ruharness-run-1-0\"))
-(deny file-write* (subpath \"/\"))
-(allow file-write* (subpath \"/private/var/folders/xy/T/ruharness-run-1-0\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))
-(deny file-write* (subpath \"/Users/u/Library/Caches/ruharness/perf\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library\") (literal \"/Users/u\"))
+(allow process-exec* (literal "/Users/u/t/migration/build/u1/drv_rs"))
+(deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-clone (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(deny file-link)
+(allow file-link (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(deny file-write* (subpath "/"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-run-1-0") (literal "/dev/null"))
+(deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
+(deny file-write-flags file-write-acl file-mount file-unmount)
+(deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
+(deny pseudo-tty)
+(deny process-exec* (file-mode #o4000) (file-mode #o2000))
+(deny process-exec* (literal "/usr/bin/leaks") (literal "/usr/bin/sample") (literal "/usr/bin/heap") (literal "/usr/bin/vmmap") (literal "/usr/bin/atos") (literal "/usr/bin/lldb") (literal "/usr/sbin/dtrace"))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach*)
+(deny mach-task-special-port-get mach-task-special-port-set mach-task-exception-port-set)
+(deny system-suspend-resume)
+(deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
+(deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
+(deny process-info*)
+(allow process-info-pidinfo (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny ipc-sysv*)
+(deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
+(deny iokit-open*)
 (deny lsopen appleevent-send job-creation)
-(deny mach-lookup (global-name-prefix \"com.apple.coreservices.\") (global-name-prefix \"com.apple.CoreServices.\") (global-name \"com.apple.coreservicesd\") (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.xpc.smd\") (global-name \"com.apple.xpc.loginitemregisterd\"))
-";
+"##
+        );
         assert_eq!(text, expected);
 
         // A target root outside the home directory is denied just the same.
         let text = render_run_profile(&RunSpec {
             host: &host,
-            target_root: Path::new("/private/var/folders/xy/T/target"),
-            bin: Path::new("/private/var/folders/xy/T/target/b"),
+            target_root: Path::new("/opt/target"),
+            bin: Path::new("/opt/target/b"),
             read_files: &[],
             tmpdir: Path::new("/private/var/folders/xy/T/run"),
         })
         .expect("renders");
+        for act in ["read*", "test-existence", "map-executable", "clone"] {
+            let rule = format!(
+                "(deny file-{act} (subpath \"/Users\") (subpath \"/Volumes\") (subpath \
+                 \"/private/tmp\") (subpath \"/private/var/tmp\") (subpath \
+                 \"/private/var/folders\") (subpath \"/opt/target\"))\n"
+            );
+            assert!(text.contains(&rule), "{rule}{text}");
+        }
+
+        // A run's folder under the home folder: of the folders above it, those
+        // of the home folder are not named.
+        let text = render_run_profile(&RunSpec {
+            host: &host,
+            target_root: Path::new("/opt/target"),
+            bin: Path::new("/opt/target/b"),
+            read_files: &[],
+            tmpdir: Path::new("/Users/u/tmp/run"),
+        })
+        .expect("renders");
         assert!(
-            text.contains("(subpath \"/private/var/folders/xy/T/target\"))\n"),
+            text.contains("(allow file-read-metadata (literal \"/\") (literal \"/Users\"))\n"),
             "{text}"
         );
-        assert!(!text.contains("/private/tmp"), "{text}");
 
         // Hostile characters are refused here too.
         let bad = PathBuf::from("/t/x\") (subpath \"/");
@@ -1176,10 +1421,13 @@ pub(crate) mod tests {
             write_dirs: std::slice::from_ref(&run_tmp),
             write_files: &[],
         };
-        for (name, profile) in [
-            ("run", render_run_profile(&run)),
-            ("scenario", render_scenario_profile(&run)),
-            ("tool", render_profile(&tool)),
+        // Under a turned profile a program may not even ask: the system is asked
+        // about it from outside, in the test below.
+        let (asked, unasked) = ("1", "-1");
+        for (name, profile, answer) in [
+            ("run", render_run_profile(&run), unasked),
+            ("scenario", render_scenario_profile(&run), asked),
+            ("tool", render_profile(&tool), asked),
         ] {
             let profile = profile.expect("renders");
             let argv = wrap(&profile, &[bin.to_string_lossy().into_owned()]);
@@ -1189,10 +1437,262 @@ pub(crate) mod tests {
                 .expect("sandbox-exec");
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
-                "lsopen 1\nappleevent-send 1\njob-creation 1\nlsd 1\n",
+                format!(
+                    "lsopen {answer}\nappleevent-send {answer}\njob-creation {answer}\nlsd 1\n"
+                ),
                 "the {name} profile: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
+        }
+    }
+
+    /// A program in a confinement: says so, and waits to be ended.
+    const HELD: &str = "#include <stdio.h>\n#include <unistd.h>\n\
+         int main(void) { puts(\"in\"); fflush(stdout); for (;;) pause(); }\n";
+
+    /// Asks the system, from outside, what a process may do: only asks.
+    /// `asks <pid> (<act> - | <act> path <path> | <act> service <name>)...`,
+    /// a line for each: 0 let through, 1 refused, -1 no such act.
+    const ASKS: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
+         #include <unistd.h>\n\
+         extern int sandbox_check(pid_t pid, const char *act, int type, ...);\n\
+         extern const int SANDBOX_CHECK_NO_REPORT;\n\
+         int main(int c, char **v) {\n\
+         int quiet = SANDBOX_CHECK_NO_REPORT;\n\
+         for (int i = 2; i + 1 < c;) {\n\
+         const char *act = v[i], *how = v[i + 1];\n\
+         int plain = strcmp(how, \"-\") == 0, path = strcmp(how, \"path\") == 0;\n\
+         printf(\"%d\\n\", plain ? sandbox_check(atoi(v[1]), act, quiet)\n\
+         : sandbox_check(atoi(v[1]), act, (path ? 1 : 2) | quiet, v[i + 2]));\n\
+         i += plain ? 2 : 3; }\n\
+         return 0; }\n";
+
+    /// Live (macOS): the system's own answers about a program in each turned
+    /// profile. To every act the profile refuses by name it says no; and of what,
+    /// where the profile says of what. ASKED only, never tried: a terminal, the
+    /// clipboard, the home folder and other processes are not touched. The same
+    /// questions about a program in no confinement are answered yes, so the
+    /// asking works.
+    #[test]
+    fn the_system_says_no_to_every_act_a_program_may_not_do() {
+        if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
+            return;
+        }
+        let (tmp, runs) = (
+            crate::testutil::TempDir::new("run-asks"),
+            crate::testutil::TempDir::new("run-asks-runs"),
+        );
+        let dir = tmp.path().canonicalize().expect("tmp");
+        let build = |name: &str, source: &str| {
+            let (src, bin) = (dir.join(format!("{name}.c")), dir.join(name));
+            std::fs::write(&src, source).expect("source");
+            let mut cc = std::process::Command::new("/usr/bin/cc");
+            assert!(cc
+                .args([Path::new("-o"), &bin, &src])
+                .status()
+                .expect("cc")
+                .success());
+            bin
+        };
+        let (held, asks) = (build("held", HELD), build("asks", ASKS));
+        let input = dir.join("input.txt");
+        let (own, other) = (runs.path().join("own"), runs.path().join("other"));
+        std::fs::write(&input, "input\n").expect("input");
+        for run in [&own, &other] {
+            std::fs::create_dir(run).expect("run dir");
+            std::fs::write(run.join("file"), "x\n").expect("file");
+        }
+        let host = HostDirs::from_env().expect("host");
+        let spec = RunSpec {
+            host: &host,
+            target_root: &dir,
+            bin: &held,
+            read_files: std::slice::from_ref(&input),
+            tmpdir: &own,
+        };
+        let answers = |profile: Option<&str>, questions: &[[String; 3]]| -> Vec<bool> {
+            let mut argv = vec![held.to_string_lossy().into_owned()];
+            if let Some(profile) = profile {
+                argv = wrap(profile, &argv);
+            }
+            let mut child = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(&own)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("starts");
+            let mut said = [0u8; 3];
+            let out = child.stdout.as_mut().expect("piped");
+            let is_in = std::io::Read::read_exact(out, &mut said);
+            let asked = std::process::Command::new(&asks)
+                .arg(child.id().to_string())
+                .args(questions.iter().flatten().filter(|word| !word.is_empty()))
+                .output();
+            let _ = (child.kill(), child.wait());
+            is_in.expect("the program says it is in");
+            let said = String::from_utf8(asked.expect("asks").stdout).expect("text");
+            said.lines()
+                .map(|answer| match answer {
+                    "0" => true,
+                    "1" => false,
+                    other => panic!("{other}: the system knows no such act"),
+                })
+                .collect()
+        };
+        let question = |act: &str, how: &str, of: &str| [act, how, of].map(str::to_string);
+        // Each act refused by its name, asked as it is.
+        let refused: Vec<&str> = [ACTS_REFUSED, ACTS_SHAPED, PROGRAM_REFUSED]
+            .iter()
+            .flat_map(|acts| acts.split_whitespace())
+            .collect();
+        // Of what: the answer in a confinement is this one, by hand.
+        let path = |p: &Path| p.to_str().expect("utf-8").to_string();
+        let (home, secret) = (path(&host.home), path(&dir.join("held.c")));
+        let (mine, theirs) = (path(&own.join("file")), path(&other.join("file")));
+        let (program, given) = (path(&held), path(&input));
+        let shaped = [
+            ("file-read-data", home.clone(), false),
+            ("file-test-existence", home.clone(), false),
+            ("file-write-create", format!("{home}/x"), false),
+            ("file-read-data", secret.clone(), false),
+            ("file-read-metadata", secret.clone(), false),
+            ("file-test-existence", secret.clone(), false),
+            ("file-clone", secret.clone(), false),
+            ("file-link", secret.clone(), false),
+            (
+                "file-read-data",
+                format!("/System/Volumes/Data{secret}"),
+                false,
+            ),
+            (
+                "file-test-existence",
+                format!("/System/Volumes/Data{secret}"),
+                false,
+            ),
+            ("file-read-data", theirs.clone(), false),
+            ("file-write-data", theirs, false),
+            ("file-read-data", program.clone(), true),
+            ("file-write-data", program.clone(), false),
+            ("process-exec*", program, true),
+            ("process-exec*", "/bin/sh".into(), false),
+            ("file-read-data", given.clone(), true),
+            ("file-write-data", given, false),
+            ("file-read-data", mine.clone(), true),
+            ("file-write-data", mine.clone(), true),
+            ("file-link", mine.clone(), true),
+            ("file-clone", mine.clone(), true),
+            ("file-lock", mine, true),
+            ("file-read-data", "/etc/passwd".into(), true),
+            ("file-lock", "/etc/passwd".into(), false),
+            ("file-read-data", "/private/tmp".into(), false),
+            ("file-read-data", "/dev/tty".into(), false),
+            ("file-write-data", "/dev/tty".into(), false),
+            ("file-ioctl", "/dev/tty".into(), false),
+            ("file-read-data", "/dev/console".into(), false),
+            ("file-write-data", "/dev/null".into(), true),
+            ("file-write-data", "/dev/dtracehelper".into(), false),
+        ];
+        let services = [
+            ("com.apple.pasteboard.1", false),
+            ("com.apple.securityd.xpc", false),
+            ("com.apple.lsd.open", false),
+            ("com.apple.system.notification_center", false),
+            ("com.apple.logd", false),
+            ("com.apple.system.opendirectoryd.libinfo", true),
+        ];
+        let mut questions: Vec<[String; 3]> = Vec::new();
+        questions.extend(refused.iter().map(|act| question(act, "-", "")));
+        questions.extend(shaped.iter().map(|(act, of, _)| question(act, "path", of)));
+        questions.extend(
+            services
+                .iter()
+                .map(|(name, _)| question("mach-lookup", "service", name)),
+        );
+        let expected: Vec<bool> = std::iter::repeat_n(false, refused.len())
+            .chain(shaped.iter().map(|(_, _, yes)| *yes))
+            .chain(services.iter().map(|(_, yes)| *yes))
+            .collect();
+        // Another process of this test's, to the same questions: in no
+        // confinement but for what the person's own rights leave out.
+        let open = answers(None, &questions);
+        assert_eq!(open.len(), questions.len());
+        let yes = open.iter().filter(|yes| **yes).count();
+        assert!(yes > questions.len() * 9 / 10, "{yes} of {}", open.len());
+        for (name, profile) in [("run", render_run_profile(&spec))] {
+            let said = answers(Some(&profile.expect("renders")), &questions);
+            assert_eq!(said.len(), questions.len(), "{name}");
+            let wrong: Vec<_> = questions
+                .iter()
+                .zip(said.iter().zip(&expected))
+                .filter(|(_, (said, expected))| said != expected)
+                .collect();
+            assert!(wrong.is_empty(), "the {name} profile: {wrong:?}");
+        }
+    }
+
+    /// Live (macOS): no signal leaves a run, not even to another run of the same
+    /// program in the same folder, whose confinement has the same text. Tried
+    /// with signal 0, which is checked like any other and does nothing, on a
+    /// process this test made; in no confinement it goes through.
+    #[test]
+    fn no_signal_goes_from_one_run_to_another() {
+        if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
+            return;
+        }
+        let tmp = crate::testutil::TempDir::new("run-signal");
+        let dir = tmp.path().canonicalize().expect("tmp");
+        let (src, bin, run) = (dir.join("s.c"), dir.join("s"), dir.join("run"));
+        std::fs::create_dir(&run).expect("run dir");
+        std::fs::write(
+            &src,
+            "#include <errno.h>\n#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\n\
+             #include <unistd.h>\n\
+             int main(int c, char **v) {\n\
+             if (c > 1) { printf(\"%d\\n\", kill(atoi(v[1]), 0) == 0 ? 0 : errno); return 0; }\n\
+             puts(\"in\"); fflush(stdout); for (;;) pause(); }\n",
+        )
+        .expect("source");
+        let mut cc = std::process::Command::new("/usr/bin/cc");
+        assert!(cc
+            .args([Path::new("-o"), &bin, &src])
+            .status()
+            .expect("cc")
+            .success());
+        let host = HostDirs::from_env().expect("host");
+        let spec = RunSpec {
+            host: &host,
+            target_root: &dir,
+            bin: &bin,
+            read_files: &[],
+            tmpdir: &run,
+        };
+        let start = |profile: Option<&str>, args: &[String]| {
+            let mut argv = vec![bin.to_string_lossy().into_owned()];
+            argv.extend_from_slice(args);
+            if let Some(profile) = profile {
+                argv = wrap(profile, &argv);
+            }
+            std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("starts")
+        };
+        for (name, profile) in [("run", render_run_profile(&spec))] {
+            let profile = profile.expect("renders");
+            let mut first = start(Some(&profile), &[]);
+            let mut said = [0u8; 3];
+            let is_in = std::io::Read::read_exact(first.stdout.as_mut().expect("piped"), &mut said);
+            let to = [first.id().to_string()];
+            let tried = [Some(profile.as_str()), None].map(|profile| {
+                let out = start(profile, &to).wait_with_output().expect("ends");
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            });
+            let _ = (first.kill(), first.wait());
+            is_in.expect("the first run is in");
+            assert_eq!(tried, ["1\n", "0\n"], "the {name} profile");
         }
     }
 
@@ -1200,7 +1700,7 @@ pub(crate) mod tests {
     /// and the same under every confinement a program under test runs in.
     pub(crate) const WORKS_SAID: &str = "\
 ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok temporary files\nok locks\nok memory\n\
-ok the disk's facts\nok threads\nok signals to itself\nok timers\nok pipes and events\n\
+ok the disk's facts\nok threads\nok a named semaphore\nok signals to itself\nok timers\nok pipes and events\n\
 ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
 ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n";
 
@@ -1607,10 +2107,9 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
 
     /// "Everything macOS can refuse is refused", held to the list of what that
     /// is: every name of it is ruled on in one of four ways, and the names
-    /// allowed are those written here. A name added to the list, or an allow
-    /// added to the profile, fails here until someone rules on it.
-    #[test]
-    fn own_tests_profile_rules_on_every_act_of_the_list() {
+    /// allowed are those of `with_a_rule`. A name added to the list, or an allow
+    /// added to a profile, fails here until someone rules on it.
+    fn rules_on_every_act(text: &str, with_a_rule: &[&str]) {
         // In an allowed group, with no rule of their own.
         const BY_GROUP: [(&str, &str); 9] = [
             ("file-read-data", "file-read*"),
@@ -1633,42 +2132,6 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
             "storage-class-map",
             "xpc-message-send",
         ];
-        const ALLOWED: [&str; 27] = [
-            "file-clone",
-            "file-link",
-            "file-lock",
-            "file-map-executable",
-            "file-read*",
-            "file-read-metadata",
-            "file-test-existence",
-            "file-write*",
-            "fs-info",
-            "ipc-posix-sem-create",
-            "ipc-posix-sem-open",
-            "ipc-posix-sem-post",
-            "ipc-posix-sem-unlink",
-            "ipc-posix-sem-wait",
-            "process-codesigning",
-            "process-exec*",
-            "process-fork",
-            "process-info-codesignature",
-            "process-info-pidinfo",
-            "signal",
-            "syscall-mach",
-            "syscall-mig",
-            "syscall-unix",
-            "sysctl-read",
-            "system-fcntl",
-            "system-mac-syscall",
-            "system-sched",
-        ];
-        let host = host();
-        let text = render_own_tests_profile(&OwnTestsSpec {
-            host: &host,
-            target_root: Path::new("/opt/p"),
-            run: Path::new("/private/var/folders/xy/T/r1"),
-        })
-        .expect("renders");
         // One rule a line: what it does, the names, then what of, in brackets.
         let mut named = std::collections::BTreeSet::new();
         let mut allowed = std::collections::BTreeSet::new();
@@ -1685,7 +2148,7 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
                 }
             }
         }
-        assert_eq!(allowed.into_iter().collect::<Vec<_>>(), ALLOWED);
+        assert_eq!(allowed.into_iter().collect::<Vec<_>>(), with_a_rule);
 
         let acts: Vec<&str> = ACTS.lines().collect();
         assert_eq!(acts.len(), 210);
@@ -1719,8 +2182,97 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
         }
         for (name, group) in BY_GROUP {
             let stem = group.strip_suffix('*').expect("a group");
-            assert!(ALLOWED.contains(&group) && name.starts_with(stem), "{name}");
+            assert!(
+                with_a_rule.contains(&group) && name.starts_with(stem),
+                "{name}"
+            );
         }
+    }
+
+    /// Each turned profile, and the acts it allows, all of them or in one shape:
+    /// by hand.
+    #[test]
+    fn a_turned_profile_rules_on_every_act_of_the_list() {
+        let host = host();
+        let text = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: Path::new("/opt/p"),
+            run: Path::new("/private/var/folders/xy/T/r1"),
+        })
+        .expect("renders");
+        rules_on_every_act(
+            &text,
+            &[
+                "file-clone",
+                "file-link",
+                "file-lock",
+                "file-map-executable",
+                "file-read*",
+                "file-read-metadata",
+                "file-test-existence",
+                "file-write*",
+                "fs-info",
+                "ipc-posix-sem-create",
+                "ipc-posix-sem-open",
+                "ipc-posix-sem-post",
+                "ipc-posix-sem-unlink",
+                "ipc-posix-sem-wait",
+                "process-codesigning",
+                "process-exec*",
+                "process-fork",
+                "process-info-codesignature",
+                "process-info-pidinfo",
+                "signal",
+                "syscall-mach",
+                "syscall-mig",
+                "syscall-unix",
+                "sysctl-read",
+                "system-fcntl",
+                "system-mac-syscall",
+                "system-sched",
+            ],
+        );
+        let spec = RunSpec {
+            host: &host,
+            target_root: Path::new("/opt/p"),
+            bin: Path::new("/opt/p/b"),
+            read_files: &[PathBuf::from("/opt/p/input")],
+            tmpdir: Path::new("/private/var/folders/xy/T/r1"),
+        };
+        let one_program = [
+            "file-clone",
+            "file-link",
+            "file-lock",
+            "file-map-executable",
+            "file-read*",
+            "file-read-metadata",
+            "file-read-xattr",
+            "file-test-existence",
+            "file-write*",
+            "fs-info",
+            "ipc-posix-sem-create",
+            "ipc-posix-sem-open",
+            "ipc-posix-sem-post",
+            "ipc-posix-sem-unlink",
+            "ipc-posix-sem-wait",
+            "mach-derive-port",
+            "mach-lookup",
+            "process-exec*",
+            "process-info-pidinfo",
+            "process-info-rusage",
+            "signal",
+            "syscall-mach",
+            "syscall-mig",
+            "syscall-unix",
+            "sysctl-read",
+            "system-fcntl",
+            "system-mac-syscall",
+            "system-sched",
+        ];
+        let mut test_program = one_program.to_vec();
+        test_program.extend(["mach-task-exception-port-set", "process-fork"]);
+        test_program.sort_unstable();
+        rules_on_every_act(&render_run_profile(&spec).expect("renders"), &test_program);
     }
 
     #[test]

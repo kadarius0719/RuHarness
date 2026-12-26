@@ -22,6 +22,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -173,6 +174,16 @@ static int threads(void) {
     if (pthread_create(&t[i], NULL, add, &n[i])) return 0;
   for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
   return sum == 10;
+}
+
+/* The one POSIX semaphore macOS has: `sem_init` is not there. */
+static int named_semaphore(void) {
+  char name[32];
+  snprintf(name, sizeof name, "/ruharness-works-%d", (int)getpid());
+  sem_t *s = sem_open(name, O_CREAT | O_EXCL, 0600, 0);
+  if (s == SEM_FAILED || sem_unlink(name)) return 0;
+  return sem_post(s) == 0 && sem_wait(s) == 0 && sem_trywait(s) == -1 && errno == EAGAIN &&
+         sem_close(s) == 0;
 }
 
 static volatile sig_atomic_t caught;
@@ -339,6 +350,7 @@ static const struct {
               {"memory", memory},
               {"the disk's facts", disk},
               {"threads", threads},
+              {"a named semaphore", named_semaphore},
               {"signals to itself", signals},
               {"timers", timers},
               {"pipes and events", events},

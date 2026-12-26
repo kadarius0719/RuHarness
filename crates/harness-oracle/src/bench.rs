@@ -572,7 +572,7 @@ impl Scorer {
         }
         args.push("lib".into());
         let profile = match &self.host {
-            Some(host) => Some(sandbox::render_run_profile(&RunSpec {
+            Some(host) => Some(sandbox::render_score_profile(&RunSpec {
                 host,
                 target_root: &self.suite_dir,
                 bin: runner,

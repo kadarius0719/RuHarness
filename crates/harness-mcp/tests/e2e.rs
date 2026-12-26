@@ -115,7 +115,12 @@ fn hand_offs_busy_cancel_and_eof_end_to_end() {
     // flag file exists. The unit's differential driver may not touch files
     // (its shape gate), and zopfli_bin.c lies outside u001's include
     // closure: the edit, made before the scan, leaves every attempt bound.
-    let flag = tmp.0.join("spin");
+    // The flag's folder is one a program under test may look into, by its
+    // name (`TESTS_FOLDERS` of the oracle's `sandbox.rs`).
+    let told = std::env::temp_dir().join(format!("ruharness-turns-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&told).unwrap();
+    let told = TempDir(told.canonicalize().unwrap());
+    let flag = told.0.join("spin");
     let bin = target.join("src/zopfli/zopfli_bin.c");
     let text = std::fs::read_to_string(&bin).unwrap();
     let main = "int main(int argc, char* argv[]) {";
