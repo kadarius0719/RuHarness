@@ -2,7 +2,9 @@
 //! build and every run of target- or model-derived code is wrapped in
 //! `/usr/bin/sandbox-exec` with a generated SBPL profile.
 //!
-//! Two profile shapes:
+//! Seven profiles, of two kinds. Three allow what they do not refuse; what
+//! they all refuse beside their own is [`NO_STARTS_THROUGH_THE_SYSTEM`] and
+//! [`PLAIN_REFUSALS`]:
 //! - the **tool profile** ([`render_profile`]) for `cc`/`cargo`/`rustc`/`nm`:
 //!   network denied, reads under the user's home denied except the target
 //!   root, the Rust toolchain dirs and the harness's work folder (every tool
@@ -13,13 +15,23 @@
 //!   `/Users`, `/Volumes`, `/private/tmp` and `/private/var/tmp` denied
 //!   except the project root and one fresh folder, the cargo and rustup
 //!   homes denied wherever they are, and writes only to that fresh folder;
-//! - the **run profile** ([`render_run_profile`], M4 R1 run confinement) for
-//!   every binary the oracle built: network denied, `exec` of nothing but
-//!   the binary itself, reads denied under the user's home AND under the
-//!   target root except the binary and explicitly listed input files, and
-//!   writes confined to one fresh per-run temp dir. A candidate can thereby
-//!   no longer read an earlier run's output (e.g. the build dir's
-//!   `drv_c.out`) and replay it.
+//! - the **score profile** ([`render_score_profile`]) for the program that
+//!   scores a benchmark case.
+//!
+//! Four refuse what they do not allow, on the same lists of acts
+//! ([`ACTS_REFUSED`], [`ACTS_SHAPED`]):
+//! - the **run profile** ([`render_run_profile`], M4 R1 run confinement) for a
+//!   built test program: `exec` of nothing but the binary itself, no reads
+//!   under any home folder, the mounted volumes, the shared and the person's
+//!   temporary folders and the target root, except the binary, explicitly
+//!   listed input files and the run's own fresh temp dir, and no writes but to
+//!   that dir. A candidate can thereby no longer read an earlier run's output
+//!   (e.g. the build dir's `drv_c.out`) and replay it;
+//! - the **scenario profile** ([`render_scenario_profile`]) and the **perf
+//!   profile** ([`render_perf_profile`]) for the whole program: the run
+//!   profile's text ([`render_program_fence`]) without a second process;
+//! - the **own-tests profile** ([`render_own_tests_profile`]) for a project's
+//!   own test command, on a copy of the project.
 //!
 //! Profiles are rendered from canonical paths only; a path containing a
 //! double quote or a backslash is rejected rather than escaped, so a hostile
@@ -456,15 +468,19 @@ struct ProgramFence<'a> {
 ///   other names too, as an own-tests run's is);
 /// - `file-map-executable` but for the folders fenced: a program linked with a
 ///   library that is not the system's (`/opt/homebrew`), or a memory checker's;
-/// - `file-write*`, `file-link`, `file-clone`, `file-lock` and
-///   `file-read-xattr` in its own folder: "files", "names", "copies", "locks",
-///   "attributes"; a clone of the files given too, which takes their
-///   attributes with it: "input copied" (Rust's `std::fs::copy` makes one).
-///   Beside it only `/dev/null`: "devices";
+/// - `file-write*`, `file-link` and `file-lock` in its own folder: "files",
+///   "names", "locks". Beside it only `/dev/null` may be written: "devices";
+/// - `file-clone` and `file-read-xattr` of what it may read, in the shape of
+///   `file-read*`: "copies", "a copy over a file", "a system file copied",
+///   "input copied", "attributes". Rust's `std::fs::copy` makes a clone first,
+///   a clone takes the file's extended attributes with it (macOS asks for both
+///   acts), and where one is not permitted Rust reads and writes nothing
+///   instead: it gives the error back. A clone keeps a file's flags too, so one
+///   of a locked file stays behind in the run's folder;
 /// - `fs-info`: "the disk's facts"; `system-fcntl`, `syscall-unix`,
 ///   `syscall-mach`, `syscall-mig` but for the numbers refused: no program
 ///   starts without; `system-mac-syscall`: a memory checker's build;
-/// - `sysctl-read` but for programs' arguments: "system facts";
+/// - `sysctl-read` but for other programs' arguments: "system facts";
 /// - `signal`, `system-sched`, `process-info-pidinfo` and `process-info-rusage`
 ///   of itself (the first and the third of its own forks, where it may make
 ///   any): "signals to itself", "own priority", "own program", "own use";
@@ -473,14 +489,16 @@ struct ProgramFence<'a> {
 ///   their names;
 /// - one service of the system, `com.apple.system.opendirectoryd.libinfo`
 ///   (`mach-lookup`, and `mach-derive-port`, with which macOS 27 hands it out):
-///   "own account", for C's `getpwuid` asks there. It tells the names of the
-///   computer's accounts and groups.
+///   "own account", for C's `getpwuid` asks there. It answers with an account's
+///   whole record: the login name, the full name, the home folder's path, the
+///   groups. On a computer joined to a company's directory a question may go
+///   on to that directory's server.
 ///
 /// Beyond the own-tests profile that is this service, `file-read-xattr`,
 /// `process-info-rusage`, the test program's own faults and the folders of the
-/// harness's own tests ([`TESTS_FOLDERS`]); less than it, other
-/// programs, `process-codesigning`, `process-info-codesignature` and every
-/// device but `/dev/null`.
+/// harness's own tests ([`TESTS_FOLDERS`]), and a clone of any file it may
+/// read; less than it, other programs, `process-codesigning`,
+/// `process-info-codesignature` and writing to any device but `/dev/null`.
 fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
     let tmp = sbpl_string(fence.tmpdir)?;
     let fenced = folders_fenced(fence.host, fence.target_root)?;
@@ -500,6 +518,8 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
             above.push_str(&format!(" (literal {})", sbpl_string(dir)?));
         }
     }
+    // What it may read, clone and ask about of the folders fenced.
+    let readable = format!("{programs}{given} (subpath {tmp})");
     let told = match (fence.job, fence.tmpdir.parent()) {
         (Job::Test, Some(beside)) => format!(
             "(allow file-read* file-test-existence (prefix {}))\n",
@@ -521,22 +541,25 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
 (allow mach-lookup mach-derive-port (global-name "com.apple.system.opendirectoryd.libinfo"))
 (allow process-info-rusage system-sched (target self))
 (allow file-lock (subpath {tmp}))
-(allow file-read-xattr{given} (subpath {tmp}))
+(allow file-read-xattr)
+(deny file-read-xattr{fenced})
+(allow file-read-xattr{readable})
 (allow file-read*)
 (allow file-test-existence)
 (deny file-test-existence{fenced})
-(allow file-test-existence{programs}{given} (subpath {tmp}){above})
+(allow file-test-existence{readable}{above})
 (deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
 (allow file-map-executable)
 (deny file-map-executable{fenced})
 (deny network*)
 (deny file-read*{fenced})
 (allow file-read-metadata{above})
-(allow file-read*{programs}{given} (subpath {tmp}))
+(allow file-read*{readable})
 {told}(deny process-exec*)
 (allow process-exec*{programs})
+(allow file-clone)
 (deny file-clone{fenced})
-(allow file-clone{given} (subpath {tmp}))
+(allow file-clone{readable})
 (deny file-link)
 (allow file-link (subpath {tmp}))
 (deny file-write* (subpath "/"))
@@ -562,8 +585,9 @@ const PROGRAM_REFUSED: &str = "process-codesigning";
 /// profile was before that was turned. The runner starts itself a second time
 /// and the two talk through a service it registers with the system (the crates
 /// `procspawn` and `ipc-channel` of `heldout/Cargo.lock`); what that takes of
-/// macOS can only be seen by running it, and its crates are not in the
-/// repository.
+/// macOS can only be seen by running it, and it cannot be built from the
+/// repository alone: `procspawn` is there (`heldout/tools/cando2/procspawn`),
+/// `ipc-channel` and the rest are fetched once by hand (`.scorer-vendor`).
 /// - `exec` of anything but the runner is denied;
 /// - reads under the home folder and under the target root are denied, except
 ///   the runner, the listed files and its own temp dir;
@@ -674,12 +698,12 @@ pub(crate) struct OwnTestsSpec<'a> {
 /// [`OWN_TESTS_ELSEWHERE`].
 pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 
-/// Render the profile of a run of a project's own tests. It is turned the other
-/// way round from the other profiles here: everything macOS can refuse is
-/// refused, and an act is allowed only because a line that must work fails
-/// without it. The lines are harness-cli's `tests/fixtures/own-tests-needs.sh`;
-/// each act was taken out alone on macOS 27.0.1 (`mach-lookup` and the like
-/// never put in).
+/// Render the profile of a run of a project's own tests. It is turned, as the
+/// run, scenario and perf profiles are ([`render_program_fence`]) and the tool,
+/// map and score profiles are not: everything macOS can refuse is refused, and
+/// an act is allowed only because a line that must work fails without it. The
+/// lines are harness-cli's `tests/fixtures/own-tests-needs.sh`; each act was
+/// taken out alone on macOS 27.0.1 (`mach-lookup` and the like never put in).
 ///
 /// How such a text is read, found by trying it on scratch files, and nothing
 /// here may be changed without it:
@@ -1074,7 +1098,9 @@ pub(crate) mod tests {
 (allow mach-lookup mach-derive-port (global-name "com.apple.system.opendirectoryd.libinfo"))
 (allow process-info-rusage system-sched (target self))
 (allow file-lock (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
-(allow file-read-xattr (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(allow file-read-xattr)
+(deny file-read-xattr (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-read-xattr (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (allow file-read*)
 (allow file-test-existence)
 (deny file-test-existence (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
@@ -1088,8 +1114,9 @@ pub(crate) mod tests {
 (allow file-read* (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny process-exec*)
 (allow process-exec* (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo"))
+(allow file-clone)
 (deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
-(allow file-clone (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(allow file-clone (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny file-write* (subpath "/"))
@@ -1289,7 +1316,9 @@ pub(crate) mod tests {
 (allow mach-lookup mach-derive-port (global-name "com.apple.system.opendirectoryd.libinfo"))
 (allow process-info-rusage system-sched (target self))
 (allow file-lock (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
-(allow file-read-xattr (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(allow file-read-xattr)
+(deny file-read-xattr (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-read-xattr (literal "/Users/u/t/migration/build/u1/drv_rs") (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (allow file-read*)
 (allow file-test-existence)
 (deny file-test-existence (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
@@ -1304,8 +1333,9 @@ pub(crate) mod tests {
 (allow file-read* file-test-existence (prefix "/private/var/folders/xy/T/ruharness-turns-"))
 (deny process-exec*)
 (allow process-exec* (literal "/Users/u/t/migration/build/u1/drv_rs"))
+(allow file-clone)
 (deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
-(allow file-clone (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
+(allow file-clone (literal "/Users/u/t/migration/build/u1/drv_rs") (literal "/Users/u/t/migration/build/u1/sample_text.txt") (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny file-write* (subpath "/"))
@@ -1398,7 +1428,13 @@ pub(crate) mod tests {
             tmpdir: Path::new("/private/var/folders/xy/T/run"),
         })
         .expect("renders");
-        for act in ["read*", "test-existence", "map-executable", "clone"] {
+        for act in [
+            "read*",
+            "read-xattr",
+            "test-existence",
+            "map-executable",
+            "clone",
+        ] {
             let rule = format!(
                 "(deny file-{act} (subpath \"/Users\") (subpath \"/Volumes\") (subpath \
                  \"/private/tmp\") (subpath \"/private/var/tmp\") (subpath \
@@ -1438,8 +1474,8 @@ pub(crate) mod tests {
     /// — the run profile, the scenario profile built on it, and the tool
     /// profile — can have nothing started for it by the system either: the
     /// gap the perf review found in these profiles, closed by the same rule.
-    /// Each profile is asked on its own: the scenario profile's text has no
-    /// golden of its own, so only this run shows it keeps the rule.
+    /// Each profile is asked on its own: their texts are pinned, and only a run
+    /// shows what macOS makes of them.
     #[test]
     fn a_run_cannot_open_or_start_anything_through_the_system() {
         if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
@@ -1622,6 +1658,8 @@ pub(crate) mod tests {
             ("file-read-metadata", secret.clone(), false),
             ("file-test-existence", secret.clone(), false),
             ("file-clone", secret.clone(), false),
+            ("file-read-xattr", secret.clone(), false),
+            ("file-clone", format!("/System/Volumes/Data{secret}"), false),
             ("file-link", secret.clone(), false),
             (
                 "file-read-data",
@@ -1633,13 +1671,24 @@ pub(crate) mod tests {
                 format!("/System/Volumes/Data{secret}"),
                 false,
             ),
+            // The same file, its folders' names in other letters.
+            (
+                "file-test-existence",
+                secret.replacen("/private/var/", "/PRIVATE/Var/", 1),
+                false,
+            ),
             ("file-read-data", theirs.clone(), false),
+            ("file-clone", theirs.clone(), false),
+            ("file-read-xattr", theirs.clone(), false),
             ("file-write-data", theirs, false),
             ("file-read-data", program.clone(), true),
+            ("file-clone", program.clone(), true),
             ("file-write-data", program.clone(), false),
             ("process-exec*", program, true),
             ("process-exec*", "/bin/sh".into(), false),
             ("file-read-data", given.clone(), true),
+            ("file-clone", given.clone(), true),
+            ("file-read-xattr", given.clone(), true),
             ("file-write-data", given.clone(), false),
             ("file-read-data", mine.clone(), true),
             ("file-write-data", mine.clone(), true),
@@ -1647,6 +1696,8 @@ pub(crate) mod tests {
             ("file-clone", mine.clone(), true),
             ("file-lock", mine, true),
             ("file-read-data", "/etc/passwd".into(), true),
+            ("file-clone", "/etc/passwd".into(), true),
+            ("file-read-xattr", "/etc/passwd".into(), true),
             ("file-lock", "/etc/passwd".into(), false),
             ("file-read-data", "/private/tmp".into(), false),
             ("file-read-data", "/dev/tty".into(), false),
@@ -1672,7 +1723,12 @@ pub(crate) mod tests {
                 .iter()
                 .map(|(name, _)| question("mach-lookup", "service", name)),
         );
-        let expected: Vec<bool> = std::iter::repeat_n(false, refused.len())
+        // Two are allowed as reading is, everywhere but in the folders fenced:
+        // asked as they are, the answer is yes, and of what is asked below.
+        let as_reading_is = ["file-clone", "file-read-xattr"];
+        let expected: Vec<bool> = refused
+            .iter()
+            .map(|act| as_reading_is.contains(act))
             .chain(shaped.iter().map(|(_, _, yes)| *yes))
             .chain(services.iter().map(|(_, yes)| *yes))
             .collect();
@@ -1694,7 +1750,15 @@ pub(crate) mod tests {
             ("scenario", render_scenario_profile(&spec)),
             ("perf", render_perf_profile(&measured)),
         ] {
-            let said = answers(Some(&profile.expect("renders")), &questions);
+            let profile = profile.expect("renders");
+            // A second process: a test program alone may make one. Of a measured
+            // run that is not asked: there the question itself ends the program,
+            // as trying does (`perf::launcher` tries, on programs of its own).
+            if name != "perf" {
+                let fork = [question("process-fork", "-", "")];
+                assert_eq!(answers(Some(&profile), &fork), [name == "run"], "{name}");
+            }
+            let said = answers(Some(&profile), &questions);
             assert_eq!(said.len(), questions.len(), "{name}");
             // A measured run is given no file of the project: its inputs are
             // copies in its own folder.
@@ -1844,8 +1908,8 @@ pub(crate) mod tests {
     /// What a program ordinarily does, one line of [`WORKS`] for each: by hand,
     /// and the same under every confinement a program under test runs in.
     pub(crate) const WORKS_SAID: &str = "\
-ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok temporary files\nok locks\nok memory\n\
-ok the disk's facts\nok threads\nok a named semaphore\nok signals to itself\nok timers\nok pipes and events\n\
+ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok a copy over a file\nok a system file copied\nok temporary files\nok locks\nok memory\n\
+ok the disk's facts\nok threads\nok a named semaphore\nok signals to itself\nok timers\nok pipes and events\nok a pair of sockets\nok a named pipe\n\
 ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
 ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n";
 
@@ -1853,11 +1917,12 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
     pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
 
     /// Live (macOS, sandbox-exec): what a program of a C project ordinarily
-    /// does works under every profile such a program runs in, built plainly and
-    /// with the memory checkers; and a memory checker that finds something says
-    /// so and ends. Run without a confinement first: what fails there is the
-    /// computer's doing, not a profile's. (The perf profile's program is
-    /// started by its launcher: `perf::launcher` has the same test.)
+    /// does works under the run and the scenario profile, built plainly and with
+    /// the memory checkers; and a memory checker that finds something says so and
+    /// ends. Run without a confinement first: what fails there is the computer's
+    /// doing, not a profile's. (The perf profile's program is started by its
+    /// launcher, and never built with a checker: `perf::launcher` runs the same
+    /// lines built plainly.)
     #[test]
     fn what_a_program_ordinarily_does_works_under_every_run_profile() {
         if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {

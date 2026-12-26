@@ -10,6 +10,7 @@
  *
  * <input> is a file it may read that is not in its own folder, its text
  * "input\n"; or - for none. It starts in a folder it may write. */
+#include <copyfile.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -34,6 +35,7 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
@@ -112,10 +114,39 @@ static int attributes(void) {
          getxattr("marked", "user.works", back, 7, 0, 0) == 3 && strcmp(back, "yes") == 0 &&
          removexattr("marked", "user.works", 0) == 0 && unlink("marked") == 0;
 }
-/* A copy as Rust's `std::fs::copy` makes it. */
+/* A copy as Rust's `std::fs::copy` makes it: a clone, or byte by byte, with the
+ * mode, the times and the rest, where the new name is taken or on another disk;
+ * any other error is the copy's. */
+static int copied(const char *from, const char *to) {
+  int f = open(from, O_RDONLY), good = f >= 0 && fclonefileat(f, AT_FDCWD, to, 0) == 0;
+  if (f >= 0 && !good && (errno == EEXIST || errno == EXDEV || errno == ENOTSUP)) {
+    int t = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    good = t >= 0 && fcopyfile(f, t, NULL, COPYFILE_ALL) == 0;
+    if (t >= 0) close(t);
+  }
+  if (f >= 0) close(f);
+  return good;
+}
 static int copies(void) {
-  if (!put("from", "text") || clonefile("from", "to", 0) || !text_is("to", "text")) return 0;
+  if (!put("from", "text") || !copied("from", "to") || !text_is("to", "text")) return 0;
   return unlink("from") == 0 && unlink("to") == 0;
+}
+static int copy_over(void) {
+  struct stat s;
+  struct utimbuf day = {86400, 86400};
+  char back[8] = {0};
+  if (!put("from", "text") || !put("to", "older text") || chmod("from", 0640)) return 0;
+  if (setxattr("from", "user.works", "yes", 3, 0, 0) || utime("from", &day)) return 0;
+  if (!copied("from", "to") || !text_is("to", "text") || stat("to", &s)) return 0;
+  if ((s.st_mode & 0777) != 0640 || s.st_mtime != 86400) return 0;
+  return getxattr("to", "user.works", back, 7, 0, 0) == 3 && unlink("from") == 0 &&
+         unlink("to") == 0;
+}
+/* A file the run may read that is neither its own nor given. */
+static int system_file_copied(void) {
+  struct stat one, two;
+  return copied("/etc/passwd", "accounts") && stat("/etc/passwd", &one) == 0 &&
+         stat("accounts", &two) == 0 && one.st_size == two.st_size && unlink("accounts") == 0;
 }
 static int temporary_files(void) {
   char name[] = "tmp.XXXXXX", there[4096];
@@ -156,7 +187,7 @@ static int input_read(void) {
   return stat(input, &s) == 0 && s.st_size == 6 && text_is(input, "input\n");
 }
 static int input_copied(void) {
-  return clonefile(input, "copied", 0) == 0 && text_is("copied", "input\n") && unlink("copied") == 0;
+  return copied(input, "copied") && text_is("copied", "input\n") && unlink("copied") == 0;
 }
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -212,6 +243,23 @@ static int events(void) {
   EV_SET(&e, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 10, 0);
   return poll(&f, 1, 1000) == 1 && read(p[0], &c, 1) == 1 && c == 'x' &&
          kevent(q, &e, 1, &e, 1, &wait) == 1 && e.filter == EVFILT_TIMER;
+}
+
+/* As Rust's `UnixStream::pair` makes one. */
+static int socket_pair(void) {
+  int s[2], on = 1;
+  char c = 0;
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, s) || ioctl(s[0], FIOCLEX)) return 0;
+  if (setsockopt(s[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on)) return 0;
+  return write(s[0], "x", 1) == 1 && read(s[1], &c, 1) == 1 && c == 'x' && close(s[0]) == 0 &&
+         read(s[1], &c, 1) == 0 && close(s[1]) == 0;
+}
+static int named_pipe(void) {
+  char c = 0;
+  if (mkfifo("pipe", 0600)) return 0;
+  int from = open("pipe", O_RDONLY | O_NONBLOCK), to = open("pipe", O_WRONLY);
+  return from >= 0 && to >= 0 && write(to, "x", 1) == 1 && read(from, &c, 1) == 1 && c == 'x' &&
+         close(from) == 0 && close(to) == 0 && unlink("pipe") == 0;
 }
 
 static int clocks(void) {
@@ -345,6 +393,8 @@ static const struct {
               {"folders above", folders_above},
               {"attributes", attributes},
               {"copies", copies},
+              {"a copy over a file", copy_over},
+              {"a system file copied", system_file_copied},
               {"temporary files", temporary_files},
               {"locks", locks},
               {"memory", memory},
@@ -354,6 +404,8 @@ static const struct {
               {"signals to itself", signals},
               {"timers", timers},
               {"pipes and events", events},
+              {"a pair of sockets", socket_pair},
+              {"a named pipe", named_pipe},
               {"clocks", clocks},
               {"time zone", time_zone},
               {"locale", locales},
