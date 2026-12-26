@@ -7092,7 +7092,7 @@ service is refused, and C's `syslog` tells the program nothing of it.)
 Beyond the own-tests profile are: that one service; reading the extended attributes of what the run
 may read; a clone of any file, but of no folder, that lies outside the run's own folder and that it
 may read (there only of the run's own); asking `proc_pid_rusage` of itself; the program (in perf
-`perfgo` too) and the inputs it is given, read, cloned and loaded where they lie, and the program
+`perfgo` too) and the inputs it is given, read, asked about, cloned and loaded where they lie, and the program
 (and `perfgo`) started there, in a closed folder too (there the program lies in the run's folder); its own folder whole, to write and to give second names in (there
 three folders inside the run's); in run the program's own faults; in run reading the folders
 beside its own in the temporary folder whose name begins `ruharness-turns-` (reading and whether a
@@ -7214,9 +7214,10 @@ constant the profile itself is made with (`ACTS_REFUSED`): a name dropped from i
 them fail. For run, what these tests hold is the text before the two lines on `mine` and `beside`
 that each run gets at its end ("It made one", below): no test writes those two out as part of the
 whole text. That they tell a run's processes from others is shown by runs in both profiles
-(`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of the
-run is shown under the scorer's profile alone
-(`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`); and that the run's rules do
+(`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of a run
+that made a process is shown under the scorer's profile alone
+(`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`, which also shows that a run
+that made none is told as ever); and that the run's rules do
 not name the launcher is shown by `the_witness_is_gone_too` (all in `held/tests.rs`). The long list
 of refused acts is written out by hand in the own-tests profile's test,
 `own_tests_profile_is_pinned` (`sandbox.rs`), and the profiles share the constant.
