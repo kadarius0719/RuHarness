@@ -7259,12 +7259,22 @@ result hangs on it, and the command says so at its end, in one line on its error
 **In run and in the scorer's confinement, where it may make a second process, none outlives the
 run** (since 2026-12-26; `held.rs`). The program is started by a small helper of the harness's
 (`heldrun.c`, built on first use into the harness's own cache, as perf's launcher is; `held-runner-`
-and a hash), as the leader of a session of its own. So a program that asks for a process group of its
-own with `setpgid(0, 0)` is told "not permitted"; until 2026-12-26, when it led a group and no session,
-the call said 0 and changed nothing. It leads its group now as then, `setpgrp()` gives its number as it
-did, `setsid()` was refused before too, and a child it makes may still do all three
-(`a_program_is_told_that_it_may_not_make_a_group_of_its_own`, `held/tests.rs`; tried in run). Before
-the program is let go the system is asked to say when it makes a process, in whatever way
+and a hash). The helper leads a session of its own, and the program a group of its own in that session
+and no session, as it led none when the harness itself started it. Two things hang on that:
+
+- the group can hold nothing foreign: no process may join a group of another session, and this session
+  was made for this one run, so whatever is in the group descends from this helper;
+- the program's parent is in its session and in another group, as before there was a helper. Where a
+  group has no such parent the system drops the signals that stop a program at a terminal, SIGTSTP,
+  SIGTTIN and SIGTTOU, and what leads a session may not make a group. So a program that stops itself is
+  stopped until its limit, one whose child stops itself sees that
+  (`a_program_that_stops_is_stopped_as_it_was`), and `setpgid(0, 0)`, `setpgrp()` and `setsid()`
+  answer the program and a child it makes as they did
+  (`a_program_leads_a_group_and_no_session_as_it_did`). Opening `/dev/tty` is refused in the same words
+  too, "Operation not permitted" (`the_terminal_answers_as_it_did`, in run and in score, with a terminal
+  made for the test). All three are in `held/tests.rs` and make each run with the helper and without.
+
+Before the program is let go the system is asked to say when it makes a process, in whatever way
 (`EVFILT_PROC` with `NOTE_FORK`).
 
 - *It made none*: nothing is searched, and nothing else is signalled. (At the limit, at too much

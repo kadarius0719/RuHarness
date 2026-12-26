@@ -293,7 +293,8 @@ const MAY_BE_ALIVE: &str =
                             of this run and its folder is left as it is; restarting the computer \
                             ends them";
 
-/// Make the run `cmd` ([`Fence::command`], its folder and its environment set)
+/// Make the run `cmd` ([`Fence::command`], its folder and its environment set,
+/// by [`exec::groupless_command`])
 /// and give back how the program ended, as [`exec::run_with_timeout`] would.
 /// When this returns no process of the run is alive, or it is an error that
 /// says that some may be. `shown` is the program's own command line.
@@ -370,6 +371,8 @@ fn run_live(
     if said.is_none() {
         // It is stuck, or ended without its record: end it, and what can still
         // be found of the run. Its number is its own: it was not waited for.
+        // By that number first: whatever becomes of the rest, the wait ends.
+        let _ = child.kill();
         exec::kill_process_group(child.id());
         let _ = child.wait();
         let _ = Command::new(&fence.launcher.program.path)

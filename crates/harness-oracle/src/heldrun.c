@@ -12,9 +12,17 @@
  * which the witness's rules (below) are more than <profile>.
  * The program gets heldrun's own environment, working folder, standard output and
  * standard error, and an empty standard input; heldrun's descriptor 0 is a
- * socket to the harness. The program is the leader of a new session, and the
- * system is asked to say when it makes a process BEFORE it is let go: a run
- * that made none is known to have made none, and nothing is searched.
+ * socket to the harness.
+ *
+ * heldrun itself leads a new session, and the program a group in it, of which
+ * heldrun is no member. So the group can hold nothing but what descends from
+ * this heldrun, for no process joins a group of another session. And the
+ * program leads no session, as it led none when the harness itself started it:
+ * its group has a parent outside it in its session, which is what lets SIGTSTP
+ * and its like stop a program, and `setpgid(0, 0)` tell a group's leader 0.
+ *
+ * The system is asked to say when the program makes a process BEFORE it is let
+ * go: a run that made none is known to have made none, and nothing is searched.
  *
  * When the program has ended it is not waited for yet. Until it is, its number
  * stays its own, and so does that of the group it led: whatever is in that
@@ -153,7 +161,7 @@ static void start(char **argv, const int go[2], const int fault[2]) {
   while (n < 0 && errno == EINTR);
   if (n != 1) _exit(126);
   null = open("/dev/null", O_RDONLY);
-  if (setsid() >= 0 && null >= 0 && dup2(null, SOCKET) == SOCKET) {
+  if (setpgid(0, 0) == 0 && null >= 0 && dup2(null, SOCKET) == SOCKET) {
     close(null);
     execve(argv[0], argv, environ);
   }
@@ -229,6 +237,8 @@ static void end_group(pid_t leader) {
 
 static int run(char *self, const struct marks *m, char *more, char **argv) {
   const pid_t harness = getppid();
+  /* First of all: so the harness must not have made it lead a group. */
+  if (setsid() < 0) return give_up("error", "a session", errno, 0);
   int go[2], fault[2], null;
   int kq = kqueue();
   struct sigaction keep;
@@ -264,8 +274,10 @@ static int run(char *self, const struct marks *m, char *more, char **argv) {
   close(go[0]);
   close(fault[1]);
   /* The run's output ends when the run's last process does, not with heldrun;
-   * and its first process is seen, for it waits. */
-  if (dup2(null, 1) < 0 || dup2(null, 2) < 0 ||
+   * and its first process is seen, for it waits. The program makes its group
+   * itself too: whoever comes first, it is there before anything is done with
+   * it. */
+  if (setpgid(child, child) != 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0 ||
       watch(kq, (uintptr_t)child, EVFILT_PROC, EV_CLEAR,
             NOTE_FORK | NOTE_EXIT) != 0) {
     int e = errno;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::exec::scrubbed_command;
+use crate::exec::{groupless_command, scrubbed_command};
 use crate::sandbox::{render_run_profile, render_score_profile, RunSpec};
 use crate::testutil::TempDir;
 use std::os::unix::fs::OpenOptionsExt;
@@ -178,7 +178,7 @@ impl Lab {
     /// One run in `folder`, stopped after `secs`.
     fn run(&self, fence: &Fence, way: &str, end: &str, secs: u64) -> Result<Held, Error> {
         let argv = fence.command(&self.argv(way, end)).expect("a command");
-        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &fence.folder).expect("a command");
+        let cmd = groupless_command(&argv, exec::BUILT_ENV, &fence.folder).expect("a command");
         run(fence, cmd, "program", Duration::from_secs(secs), 1 << 20)
     }
 }
@@ -292,7 +292,7 @@ fn run_with_the_pipe(lab: &Lab, fence: &Fence) -> Result<Held, Error> {
         .map(str::to_string)
         .to_vec();
     line.extend(argv);
-    let cmd = scrubbed_command(&line, exec::BUILT_ENV, &fence.folder).expect("a command");
+    let cmd = groupless_command(&line, exec::BUILT_ENV, &fence.folder).expect("a command");
     run(fence, cmd, "program", Duration::from_secs(60), 1 << 20)
 }
 
@@ -506,46 +506,208 @@ int main(void) {
 }
 "#;
 
-/// What a program that asks for a group or a session of its own is told
-/// otherwise since the launcher starts it. It leads a session, and of such a
-/// process `setpgid(0, 0)` is refused; before, it led a group, and that call
-/// changed nothing and said 0. `setpgrp()` says its number, as it did, and
-/// `setsid()` is refused, as it was. A child it makes may have either, as
-/// before.
+/// The run of the lab's program as it was before there was a launcher: the same
+/// profile, and the harness itself starts it. Its group is ended with it.
+fn without_a_launcher(
+    lab: &Lab,
+    score: bool,
+    folder: &Path,
+    args: [&str; 2],
+    secs: u64,
+) -> ChildOutput {
+    let argv = sandbox::wrap(&lab.profile(score, folder), &lab.argv(args[0], args[1]));
+    let cmd = scrubbed_command(&argv, exec::BUILT_ENV, folder).expect("a command");
+    let (limit, wait) = (Duration::from_secs(secs), exec::Wait::Built);
+    exec::run_with_timeout(cmd, "program", limit, 1 << 20, true, wait).expect("it runs")
+}
+
+/// Of a process group and a session a program is told with the launcher what it
+/// is told without: it leads a group and no session, `setpgid(0, 0)` says 0,
+/// `setpgrp()` its number, `setsid()` is refused, and a child it makes may have
+/// any of the three.
 #[test]
-fn a_program_is_told_that_it_may_not_make_a_group_of_its_own() {
+fn a_program_leads_a_group_and_no_session_as_it_did() {
     if !confined() {
         return;
     }
     let mut lab = Lab::new("held-groups");
     lab.program = built(&lab.root, "groups", GROUPS);
     let folder = lab.folder("run");
-    // As it was: the same profile, no launcher.
-    let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("", ""));
-    let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
-    let (limit, wait) = (Duration::from_secs(60), exec::Wait::Built);
-    let before =
-        exec::run_with_timeout(cmd, "program", limit, 1 << 20, false, wait).expect("it runs");
+    let before = without_a_launcher(&lab, false, &folder, ["", ""], 60);
     let (now, _) = ran(lab.run(&lab.fence(false, &folder), "", "", 60));
-    for out in [&before, &now] {
+    let told = "leads its group: 1, its session: 0\n\
+                itself: setpgid(0, 0): 0\n\
+                itself: setpgrp(): its number\n\
+                itself: setsid(): Operation not permitted\n\
+                a child: setpgid(0, 0): 0\n\
+                a child: setpgrp(): its number\n\
+                a child: setsid(): its number\n";
+    for (which, out) in [("before", &before), ("now", &now)] {
         let ended = matches!(out.end, ChildEnd::Exited(s) if s.success());
-        assert!(ended, "{out:?}");
+        assert!(ended, "{which}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), told, "{which}");
+        assert!(out.stderr.is_empty(), "{which}: {out:?}");
     }
-    let refused = "Operation not permitted";
-    // What is told of its session, and of `setpgid(0, 0)`: all that differs.
-    let told = |its_session: u8, group: &str| {
-        format!(
-            "leads its group: 1, its session: {its_session}\n\
-             itself: setpgid(0, 0): {group}\n\
-             itself: setpgrp(): its number\n\
-             itself: setsid(): {refused}\n\
-             a child: setpgid(0, 0): 0\n\
-             a child: setpgrp(): its number\n\
-             a child: setsid(): its number\n"
-        )
+}
+
+/// `itself <signal>`: it sends itself a stop signal, and says so when it goes on.
+/// `child <signal>`: its child does, and it says what `waitpid` told of that.
+const STOPS: &str = r#"
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  int gone = open("gone", O_WRONLY), sig = atoi(argv[2]), status;
+  if (gone < 0) return 91;
+  alarm(120);
+  printf("before\n");
+  fprintf(stderr, "and here\n");
+  fflush(stdout);
+  if (strcmp(argv[1], "itself") == 0) {
+    raise(sig);
+    printf("it went on\n");
+    return 0;
+  }
+  pid_t pid = fork();
+  if (pid < 0) return 92;
+  if (pid == 0) {
+    raise(sig);
+    _exit(5);
+  }
+  if (waitpid(pid, &status, WUNTRACED) != pid) return 93;
+  if (WIFSTOPPED(status)) printf("its child stopped: %d\n", WSTOPSIG(status) == sig);
+  else printf("its child did not stop: %d\n", status);
+  return 0;
+}
+"#;
+
+/// SIGTSTP, SIGTTIN and SIGTTOU stop a program, and a child it made, with the
+/// launcher as without: a program that stops itself is stopped until its limit,
+/// and one whose child stops sees that. (In a group whose every parent is in
+/// another session the system drops these signals.) What is stopped is gone
+/// with the run.
+#[test]
+fn a_program_that_stops_is_stopped_as_it_was() {
+    if !confined() {
+        return;
+    }
+    let mut lab = Lab::new("held-stops");
+    lab.program = built(&lab.root, "stops", STOPS);
+    let one = |who: &str, name: &str, sig: i32| {
+        let what = format!("{who}, {name}");
+        let folder = lab.folder(&format!("{who}-{name}"));
+        // Long enough for the program to have started on a busy computer.
+        let (sig, secs) = (sig.to_string(), if who == "itself" { 8 } else { 60 });
+        let pipe = Gone::open(&folder);
+        let before = without_a_launcher(&lab, false, &folder, [who, &sig], secs);
+        drop(pipe);
+        let pipe = Gone::open(&folder);
+        let (now, record) = ran(lab.run(&lab.fence(false, &folder), who, &sig, secs));
+        assert!(pipe.read().1, "{what}: a process is left");
+        assert_eq!(record.forked, who == "child", "{what}");
+        for (which, out) in [("before", &before), ("now", &now)] {
+            let said = String::from_utf8_lossy(&out.stdout);
+            if who == "itself" {
+                assert!(
+                    matches!(out.end, ChildEnd::TimedOut),
+                    "{what}, {which}: {out:?}"
+                );
+                assert_eq!(said, "before\n", "{what}, {which}");
+            } else {
+                let ended = matches!(out.end, ChildEnd::Exited(s) if s.success());
+                assert!(ended, "{what}, {which}: {out:?}");
+                assert_eq!(said, "before\nits child stopped: 1\n", "{what}, {which}");
+            }
+            assert_eq!(out.stderr, b"and here\n", "{what}, {which}");
+        }
     };
-    assert_eq!(String::from_utf8_lossy(&before.stdout), told(0, "0"));
-    assert_eq!(String::from_utf8_lossy(&now.stdout), told(1, refused));
+    std::thread::scope(|all| {
+        for (name, sig) in [("SIGTSTP", 18), ("SIGTTIN", 21), ("SIGTTOU", 22)] {
+            for who in ["itself", "child"] {
+                let one = &one;
+                all.spawn(move || one(who, name, sig));
+            }
+        }
+    });
+}
+
+/// It opens the terminal, reads and writes nothing, and says what it was told.
+const TERMINAL: &str = r#"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+  int how[] = {O_RDONLY, O_WRONLY, O_RDWR};
+  const char *name[] = {"reading", "writing", "both"};
+  for (int i = 0; i < 3; i++) {
+    int fd = open("/dev/tty", how[i] | O_NOCTTY);
+    printf("for %s: %s\n", name[i], fd >= 0 ? "it is open" : strerror(errno));
+  }
+  return 0;
+}
+"#;
+
+/// The harness of the test below, whose terminal is one that `script` made. It
+/// does nothing when it is run as a test of its own.
+#[test]
+fn the_harness_with_a_terminal() {
+    if std::env::var_os("RUHARNESS_HELD_TERMINAL").is_none() {
+        return;
+    }
+    let mut lab = Lab::new("held-terminal");
+    lab.program = built(&lab.root, "terminal", TERMINAL);
+    let free = Command::new(&lab.program).output().expect("it runs");
+    // In no sandbox: the terminal is there.
+    let all = |answer: &str| {
+        format!("for reading: {answer}\nfor writing: {answer}\nfor both: {answer}\n")
+    };
+    assert_eq!(String::from_utf8_lossy(&free.stdout), all("it is open"));
+    for score in [false, true] {
+        let folder = lab.folder(&format!("run-{score}"));
+        let before = without_a_launcher(&lab, score, &folder, ["", ""], 60);
+        let (now, _) = ran(lab.run(&lab.fence(score, &folder), "", "", 60));
+        let refused = all("Operation not permitted");
+        for (which, out) in [("before", before), ("now", now)] {
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(said, refused, "{which}, score {score}");
+            assert!(out.stderr.is_empty(), "{which}, score {score}");
+        }
+    }
+}
+
+/// A program that opens the terminal of whoever started the harness is refused
+/// in the same words with the launcher as without, in both profiles, though the
+/// launcher's session has no terminal.
+#[test]
+fn the_terminal_answers_as_it_did() {
+    if !confined() {
+        return;
+    }
+    let mut script = Command::new("/usr/bin/script")
+        .args(["-q", "/dev/null"])
+        .arg(std::env::current_exe().expect("this program"))
+        .args([
+            "--exact",
+            "held::tests::the_harness_with_a_terminal",
+            "--nocapture",
+        ])
+        .env("RUHARNESS_HELD_TERMINAL", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("it starts");
+    let stdin = script.stdin.take();
+    let mut said = String::new();
+    let mut out = script.stdout.take().expect("a pipe");
+    out.read_to_string(&mut said).expect("read");
+    drop(stdin);
+    assert!(script.wait().expect("it ended").success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
 }
 
 /// The harness of the test below: it makes one run that does not end by
@@ -674,7 +836,7 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         let folder = lab.folder(&format!("run-{i}"));
         let fence = with_launcher(&lab, &folder, source);
         let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
-        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+        let cmd = groupless_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
         let (limit, short) = (Duration::from_secs(60), Duration::from_millis(300));
         let patience = (short, OUTPUTS_END);
         let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
@@ -731,7 +893,7 @@ fn an_output_that_does_not_end_is_a_process_of_the_run() {
             .expect("the pipe");
         let fence = with_launcher(&lab, &folder, &source);
         let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
-        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+        let cmd = groupless_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
         let (limit, patience) = (Duration::from_secs(60), (PATIENCE, Duration::from_secs(1)));
         let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
         let words = ran.expect_err("not a run").to_string();

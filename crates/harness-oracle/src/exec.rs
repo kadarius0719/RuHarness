@@ -820,7 +820,8 @@ impl Runner {
         let Some(fence) = fence else {
             return self.unfenced(&argv, None, extra_env, &shown, cwd);
         };
-        let cmd = self.command(&fence.command(&argv)?, BUILT_ENV, extra_env, cwd)?;
+        let cmd = groupless_command(&fence.command(&argv)?, BUILT_ENV, cwd)?;
+        let cmd = self.with_env(cmd, BUILT_ENV, extra_env);
         match held::run(fence, cmd, &shown, self.timeout, self.max_output)? {
             Held::Ran(out, _) => Ok(Ok(out)),
             Held::NotStarted(why) => Ok(Err(why)),
@@ -979,7 +980,17 @@ impl Runner {
         extra_env: &[(&str, &std::ffi::OsStr)],
         cwd: &Path,
     ) -> Result<Command, Error> {
-        let mut cmd = scrubbed_command(argv, env_keys, cwd)?;
+        let cmd = scrubbed_command(argv, env_keys, cwd)?;
+        Ok(self.with_env(cmd, env_keys, extra_env))
+    }
+
+    /// `cmd` with the `PATH` of a child, when it may have one, and `extra_env`.
+    fn with_env(
+        &self,
+        mut cmd: Command,
+        env_keys: &[&str],
+        extra_env: &[(&str, &std::ffi::OsStr)],
+    ) -> Command {
         if env_keys.contains(&"PATH") {
             if let Some(path) = child_path(std::env::var_os("PATH"), &self.root) {
                 cmd.env("PATH", path);
@@ -988,7 +999,7 @@ impl Runner {
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
-        Ok(cmd)
+        cmd
     }
 
     /// Start `argv` in the working directory `cwd`, and — for a
@@ -1181,8 +1192,29 @@ fn bytes_word(n: usize) -> &'static str {
 
 /// Build a [`Command`] for `argv` with the environment cleared and only
 /// `env_keys` copied from the parent (when set), nothing on its stdin, and
-/// the working directory pinned to `cwd`.
+/// the working directory pinned to `cwd`. It leads a process group of its own.
 pub(crate) fn scrubbed_command(
+    argv: &[String],
+    env_keys: &[&str],
+    cwd: &Path,
+) -> Result<Command, Error> {
+    let mut cmd = groupless_command(argv, env_keys, cwd)?;
+    // Each child leads its own process group (its pgid == its pid). A child
+    // that spawns grandchildren cannot then outlive a kill: at the timeout we
+    // signal the whole group, so nothing model- or target-derived keeps
+    // running after the oracle decides the run is over.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    Ok(cmd)
+}
+
+/// [`scrubbed_command`] in the harness's own process group: for the launcher
+/// of [`crate::held`] alone, which leaves it at once for a session of its own,
+/// and what leads a group cannot.
+pub(crate) fn groupless_command(
     argv: &[String],
     env_keys: &[&str],
     cwd: &Path,
@@ -1198,15 +1230,6 @@ pub(crate) fn scrubbed_command(
         }
     }
     cmd.stdin(Stdio::null());
-    // Each child leads its own process group (its pgid == its pid). A child
-    // that spawns grandchildren cannot then outlive a kill: at the timeout we
-    // signal the whole group, so nothing model- or target-derived keeps
-    // running after the oracle decides the run is over.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
     Ok(cmd)
 }
 
