@@ -779,14 +779,7 @@ fn build_scorer(
     match host {
         Some(host) => {
             let writes = [cargo_home.to_path_buf(), target_dir.to_path_buf()];
-            let spec = ProfileSpec {
-                host,
-                target_root: suite_dir,
-                write_dirs: &writes,
-                write_files: &[],
-            };
-            let profile = sandbox::render_scorer_build_profile(&spec, tmp.path())?;
-            let fence = Fence::for_scorer_build(profile, host, tmp.path(), &writes)?;
+            let fence = scorer_build_fence(&writes, suite_dir, host, tmp.path())?;
             builder.tool_in_fence(argv, &fence, &env)
         }
         None => {
@@ -795,6 +788,24 @@ fn build_scorer(
         }
     }
     .map(drop)
+}
+
+/// The confinement of one build of the scorer: it may write the two folders
+/// `kept`, and `tmp`, its own temporary one.
+fn scorer_build_fence(
+    kept: &[PathBuf; 2],
+    suite_dir: &Path,
+    host: &HostDirs,
+    tmp: &Path,
+) -> Result<Fence, Error> {
+    let spec = ProfileSpec {
+        host,
+        target_root: suite_dir,
+        write_dirs: kept,
+        write_files: &[],
+    };
+    let profile = sandbox::render_scorer_build_profile(&spec, tmp)?;
+    Fence::for_scorer_build(profile, host, tmp, kept)
 }
 
 /// Make the `CARGO_HOME` of the scorer's build, `cargo_home`, anew and empty: whatever an earlier build left in its place goes, by its name alone
@@ -1281,6 +1292,49 @@ int main(int argc, char **argv) {
         }
     }
 
+    /// Scoring a case asks for its runner as the test on links does.
+    fn no_linked_runner_is_started(one: &StandIn, scorer: &Scorer) {
+        let case = SuiteCase {
+            path: "case".into(),
+            split: "public".into(),
+            library: "none".into(),
+            symbol: "none".into(),
+            runner: "runner".into(),
+        };
+        let vectors = scorer.snapshot.join("case/test_vectors");
+        let release = one.targets[0].join("release");
+        for dir in [&vectors, &release] {
+            std::fs::create_dir_all(dir).expect("folder");
+        }
+        std::fs::write(vectors.join("one.json"), "{}").expect("vector");
+        std::os::unix::fs::symlink(one.other.join("config.toml"), release.join("runner"))
+            .expect("link");
+        let c = CSide {
+            sources: Vec::new(),
+            include_dirs: Vec::new(),
+        };
+        let words = scorer
+            .score_case(&case, &c, None, None)
+            .expect_err("a link");
+        assert!(words.to_string().contains("so that is not run"), "{words}");
+    }
+
+    /// The two folders that stay from one build to the next are the fence's: it
+    /// is by them that both are left alone while the build may be alive.
+    #[test]
+    fn a_build_s_fence_has_the_two_folders_that_stay() {
+        if sandbox::sandbox_mode() != "sandbox-exec" {
+            return;
+        }
+        let tmp = crate::testutil::TempDir::new("bench-fence");
+        let root = tmp.path().canonicalize().expect("canonical");
+        let kept = ["cargo-home", "target"].map(|name| root.join(name));
+        let host = HostDirs::from_env().expect("HOME is set");
+        let fence = scorer_build_fence(&kept, &root, &host, &root.join("tmp")).expect("a fence");
+        let folders = fence.folders();
+        assert!(kept.iter().all(|dir| folders.contains(dir)), "{folders:?}");
+    }
+
     /// The harness of the test below, for which `cargo` is the stand-in. It does
     /// nothing when it is run as a test of its own.
     #[test]
@@ -1294,7 +1348,7 @@ int main(int argc, char **argv) {
         for way in ["nothing", "group", "session", "grandchild"] {
             let one = StandIn::new(&root, way);
             // Twice, for what a build left is there at the next command's start.
-            for _ in 0..2 {
+            for turn in 0..2 {
                 let mut pipes = one.targets.each_ref().map(|target| {
                     std::fs::OpenOptions::new()
                         .read(true)
@@ -1304,6 +1358,9 @@ int main(int argc, char **argv) {
                 });
                 let scorer = one.prepare().expect(way);
                 let both = matches!(scorer.sanitized, Sanitized::Ready(_));
+                if (way, turn) == ("nothing", 1) {
+                    no_linked_runner_is_started(&one, &scorer);
+                }
                 drop(scorer);
                 for (which, pipe) in pipes.iter_mut().enumerate().take(1 + usize::from(both)) {
                     // What it left said that it was there, and is gone.

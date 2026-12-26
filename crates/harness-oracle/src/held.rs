@@ -295,7 +295,7 @@ impl Fence {
 
     /// What stays while a process of the run may be alive: every folder it may
     /// write, and the marks by which it is known.
-    fn folders(&self) -> Vec<PathBuf> {
+    pub(crate) fn folders(&self) -> Vec<PathBuf> {
         let mut folders = vec![self.folder.clone(), self.marks.0.clone()];
         folders.extend(self.also.iter().cloned());
         folders
