@@ -37,12 +37,18 @@ struct marks {
   const char *inside, *outside, *beside;
 };
 
-/* Whether the system's three answers about `pid` are those of the run. */
+/* Whether the system's three answers about `pid` are those of the run. The two
+ * refusals are asked first, and what it may read last. A program that is just
+ * putting itself into some other sandbox may read all three before and none
+ * after: asked the other way round, it would answer as the run does when that
+ * falls between the first question and the second, and it would be killed. A
+ * sandbox is for good, so what was refused is refused still when the last
+ * question is answered: that one process then answers all three. */
 static int answers_as_the_run(pid_t pid, const struct marks *m) {
   int type = FILTER_PATH | SANDBOX_CHECK_NO_REPORT;
-  return sandbox_check(pid, "file-read-data", type, m->inside) == 0 &&
-         sandbox_check(pid, "file-read-data", type, m->outside) == 1 &&
-         sandbox_check(pid, "file-read-data", type, m->beside) == 1;
+  return sandbox_check(pid, "file-read-data", type, m->outside) == 1 &&
+         sandbox_check(pid, "file-read-data", type, m->beside) == 1 &&
+         sandbox_check(pid, "file-read-data", type, m->inside) == 0;
 }
 
 /* Whether `pid` is a process of the run. */

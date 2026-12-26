@@ -548,3 +548,54 @@ fn a_record_is_read_strictly() {
         assert_eq!(parse(&text), Said::Fault { why, alive });
     }
 }
+
+/// The questions with a stand-in for the system, which asks and signals
+/// nothing: only a process that answers "no, no, yes" is of the run, and one
+/// that puts itself into another sandbox while it is asked is not, whichever
+/// question that falls before.
+#[test]
+fn a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run() {
+    let tmp = TempDir::new("held-questions");
+    // In the place of the system's own: the answers for what is asked about,
+    // from question `turn` on those of the second sandbox.
+    let stand_in = r#"
+        #include <stdio.h>
+        #include <string.h>
+        static const int SANDBOX_CHECK_NO_REPORT = 0;
+        static int answers[2][3], turn, asked;
+        static int sandbox_check(int pid, const char *what, int type, const char *path) {
+          return answers[asked++ >= turn][strcmp(path, "outside") == 0 ? 1 : strcmp(path, "beside") == 0 ? 2 : 0];
+        }
+    "#;
+    let source = include_str!("../run_end.c");
+    let from = source.find("extern int sandbox_check").expect("there");
+    let to = source.find("#define FILTER_PATH").expect("there");
+    let main = r#"
+        int main(void) {
+          const struct marks m = {"inside", "outside", "beside"};
+          /* No sandbox, the run's, and another program's; 0 is "it may". */
+          const int none[] = {0, 0, 0}, run[] = {0, 1, 1}, other[] = {1, 1, 1};
+          const int *const to[] = {none, run, other};
+          for (int into = 0; into < 3; into++)
+            for (turn = 0; turn < 4; turn++) {
+              memcpy(answers[0], none, sizeof none);
+              memcpy(answers[1], to[into], sizeof none);
+              asked = 0;
+              printf("%d", answers_as_the_run(2, &m));
+            }
+          return 0;
+        }
+    "#;
+    let source = format!(
+        "{}{}{stand_in}{}{main}",
+        include_str!("../send_signal.c"),
+        &source[..from],
+        &source[to..]
+    );
+    let out = Command::new(built(tmp.path(), "questions", &source))
+        .output()
+        .expect("it runs");
+    // Into the run's own: of the run from the first question on; later it is
+    // found in the next list. Into another's: never.
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "000010000000");
+}
