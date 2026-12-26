@@ -1600,8 +1600,9 @@ shadowing forging green — all fixed below).
   wall-clock timeout (`[oracle] timeout_secs`, default 120, from 1 to 604 800 — a week; a
   value outside that is refused at load; expiry = failed
   check). The mode applied is recorded in the verdict (`inputs.toolchain` gains
-  `sandbox: <mode>`). Built-binary runs additionally deny `process-exec` of anything
-  but the binary itself, and a timeout kills the child's whole process group. Where
+  `sandbox: <mode>`). A built program runs in a profile of its own, which refuses what it
+  does not allow ("The confinements of what the harness runs", below), and a timeout kills
+  the child's whole process group. Where
   no sandbox exists (`sandbox: none`), EVERY command that builds or runs target- or
   model-derived code — `verify` and `migrate`, with any provider (an `external`
   candidate and the target's own driver run just the same) — refuses unless
@@ -2442,8 +2443,10 @@ everything before it passed — see "The boundary check"). A red `symbol-set`,
   …`, as for `sanitizers`. Migrate's repair turn reads a report as evidence against the
   Rust (its own `[FAILURE CLASS]` explanation, fixture `migrate-repair-sanitizers-rust.txt`).
 - **Run confinement** for every run of a built binary: a fresh per-run `TMPDIR` (the
-  only writable place), no reads under the home dir or the target root except the
-  binary and listed inputs, `exec` of nothing but itself.
+  only writable place), no reads under the home dir, the target root or the shared temporary
+  folders except the binary and listed inputs, `exec` of nothing but itself, and since
+  2026-12-25 nothing else of macOS that is not named ("The confinements of what the harness
+  runs", below).
 
 **Observable output = stdout AND stderr** (post-M4 oracle fix, 2026-09-23). A built binary's
 run that exits 0 is compared on both streams by `differential-driver` and every
@@ -4113,8 +4116,9 @@ before anything is built. Gap: non-C includes (`.inc`) are not in it.
 reasons reach checks, prompts, events or harness-mcp; everything shown is display-filtered.
 Scenario runs: cwd = `run/` in their own temp dir (fixed-width name; `TMPDIR` the temp dir);
 the binary at one path per scenario; streams
-rewritten (`$`→`$$`, the temp dir → `$TMPDIR`, the program dir → `$PROGDIR`); the run profile
-plus `(deny signal)` `(allow signal (target self))` `(deny process-fork)`; the process group
+rewritten (`$`→`$$`, the temp dir → `$TMPDIR`, the program dir → `$PROGDIR`); the scenario
+profile ("The confinements of what the harness runs", below): the run profile without a second
+process, signals to itself alone; the process group
 killed when the leader exits. Without the sandbox the candidate's inability to spawn or signal
 rests on the deny scan and the capabilities check alone, and **a candidate run can write the
 build dir** — the C binaries and the whole-program samples: the C program's bytes are noted
@@ -4455,10 +4459,11 @@ launcher (`perfrun`, outside the sandbox) and trampoline (`perfgo`, inside it): 
 trying), no signal out, no network, no reads under the home folder or the target beyond its
 binary, writes only its temp dir, and nothing started for it by the system — opening an app, a
 document or a web address (LaunchServices), Apple events and launchd jobs are denied, and so is
-reaching the services that do them; nothing it starts outlives its run. Other services of the
-same user stay reachable (the profile starts from "allow by default"). **The same rule ends
-every profile** — the tool profile (compilers, cargo), verify's run and scenario profiles — since
-2026-10-03: the perf review found those shared the gap. Kept outputs are the
+reaching the services that do them; nothing it starts outlives its run. Since 2026-12-25 the
+profile refuses what it does not allow, one service of the system excepted ("The confinements of
+what the harness runs", below); measurements stored before are read as they were. **That nothing is
+started by the system holds in every profile** (compilers and `cargo` too) since
+2026-10-03: the perf review found they shared the gap. Kept outputs are the
 program's own bytes: shown only after their size and blake3 match the row, control characters
 escaped. The launcher cache is per user, outside the target, built only from harness sources
 with a compiler found through root-owned paths, and every sandbox profile denies writes to it.
@@ -6994,6 +6999,110 @@ out. A run not made this time leaves no log of an earlier one. `logs/.gitignore`
 | `<ledger>/own-tests/suites.toml` | a person; `own-tests init` (the starter, once) |
 | `<ledger>/own-tests/report.json`, `<ledger>/own-tests/logs/**` | `own-tests run` |
 | `<ledger>/build/.own-tests/**`, `$TMPDIR/ruharness-own-tests-*/**` | `own-tests run` (scratch) |
+
+# The confinements of what the harness runs (2026-12-25)
+
+Every build and every run of code that comes from the project or from a model is started through
+macOS's `sandbox-exec`, in one of seven profiles (`crates/harness-oracle/src/sandbox.rs`). Four
+refuse whatever they do not allow, three allow whatever they do not refuse:
+
+| Profile | What runs in it | What it does not name is |
+|---|---|---|
+| **run** (`render_run_profile`) | a built test program: a piece's test program with the C or with the Rust, its builds with the memory checkers and with planted bugs, the boundary check's, the whole program on the check's own samples, and `doctor`'s few lines | refused |
+| **scenario** (`render_scenario_profile`) | the whole program, all in C or with the Rust in it, in a feature's scenario, a watched run, `inputs check` | refused |
+| **perf** (`render_perf_profile`) | the whole program while its speed is measured, and the launcher's second half (`perfgo`) that starts it | refused |
+| **own tests** (`render_own_tests_profile`) | a project's own test command, on a copy of the project | refused |
+| **tool** (`render_profile`) | `cc`, `cargo`, `rustc`, `nm` and the other tools; never a program they built | allowed |
+| **map** (`render_map_profile`) | the C compiler while the project map is made | allowed |
+| **score** (`render_score_profile`) | the program that scores a benchmark case (`harness bench`), and nothing else | allowed |
+
+What an act is called, and that there are 210 of them, is macOS 27.0.1's own list
+(`crates/harness-oracle/src/own_tests/macos-27.0.1-acts.txt`); what that list is worth on another
+macOS is said at the own-tests confinement ("`<ledger>/own-tests/`", above). The word "refused"
+below says so of that list and of that macOS.
+
+## One program under test: run, scenario, perf
+
+The three are one text with few differences, made by one function on the own-tests profile's lists.
+The rule: a program built from the project can do nothing to what lies outside its run, and can
+learn nothing of it but what the table says. An act is allowed only because something a program
+ordinarily does fails without it. What a program ordinarily does is a C program of thirty-odd lines
+of output (`crates/harness-oracle/src/sandbox/works.c`), one for each thing; tests run it in every
+one of these profiles, built plainly and with the memory checkers, and the same program with no
+confinement. The harness's own tests of `verify`, the features, `inputs check` and `perf` run their
+programs in them as well.
+
+| Allowed | Where, or of what | Fails without it |
+|---|---|---|
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those only the program itself, the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder) | every program; time zones, a locale, a library in `/opt/homebrew` |
+| start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
+| make a second process (`process-fork`) | run alone | a test program that forks |
+| write, a second name, a clone, a lock, extended attributes (`file-write*`, `file-link`, `file-clone`, `file-lock`, `file-read-xattr`) | the run's own folder; `/dev/null` for writing; a given input may be cloned | files, `link`, `clonefile`, `flock`, `getxattr`; Rust's `std::fs::copy` |
+| ask about a disk (`fs-info`) | any disk, by the path of something on it that the run may ask about | `statfs` |
+| named semaphores (`ipc-posix-sem-*`) | any, by name | `sem_open`, the one semaphore of C that macOS has (`sem_init` is not there) |
+| signals, a priority (`signal`, `system-sched`) | itself; in run also what it forked | `raise`, `kill`; `nice` |
+| ask about a process (`process-info-pidinfo`, `process-info-rusage`) | itself; the first in run also of what it forked | its own path; `proc_pid_rusage` |
+| one service of the system (`mach-lookup`, `mach-derive-port`) | `com.apple.system.opendirectoryd.libinfo` | `getpwuid`, `getpwnam` |
+| read the system's settings (`sysctl-read`) | all but other programs' arguments | the number of processors; the memory checker |
+| system calls (`syscall-unix`, `syscall-mach`, `syscall-mig`, `system-fcntl`, `system-mac-syscall`) | all but the numbers that ask for control of a process and those of System V shared memory, semaphores and queues | every program; the memory checker |
+| have its own faults sent to itself (`mach-task-exception-port-set`) | run alone, itself | the boundary check, which says of a Rust that did so that it tampered with the guard |
+
+Refused is all else, by the same rules as in the own-tests confinement (there each is said in
+words): the network; whether a file it may not read is there, by the names told of there; the
+terminal it was started from and every other; signals to a process outside and every question about
+one but the system's plain list of processes; control of any other process; every other service of
+the system (the clipboard, the keychain, notifications, the log, Apple events, jobs); shared memory;
+device drivers; mounting; and starting anything but itself, by itself or through the system. In
+scenario and perf a second process too: the call fails in the first and ends the program in the
+second.
+
+Beyond the own-tests profile are five things: that one service, reading extended attributes in the
+run's own folder, `proc_pid_rusage` of oneself, in run the program's own faults, and in run reading
+the folders beside its own in the temporary folder whose name begins `ruharness-turns-`. The
+harness's own tests make them, to tell a program that it is to wait as on a busy machine; nothing
+else does.
+
+**Asked, not tried.** A test asks the system (`sandbox_check`) about each act refused by its name,
+and about reading, writing, linking, cloning and locking by path, of a program held in each of the
+three, and wants "no"; of a program in no confinement the same questions are answered "yes", but for
+a few acts macOS keeps from every ordinary program. The system calls refused by number cannot be
+asked about: they stand in the text and no more. Another test sends signal 0, which is checked like
+any other and does nothing, from one run to another run of the same program. Nothing else was tried
+that would reach outside: not the clipboard, not the terminal, not control of a process, not System
+V pieces, not another program's files. And of each of the three the whole text is held by a test.
+
+**What such a program could still do**: use the processor and the memory until its limit; fill the
+disk through its own folder; read the system's files and what is readable outside the folders named
+above (`/Applications`, `/Library`, `/opt/homebrew`), the names of this computer's accounts, the
+plain list of its processes (numbers, names, owners) and its settings; and use, remove or leave
+behind named semaphores, those of the same user's other programs too, by their names.
+
+**The launcher of perf** does not ask the system about the profile before each run, as the own-tests
+helper does: its text is part of what every stored measurement was made with, and a changed launcher
+marks them all as made with another. A gate test asks instead.
+
+## The tools, the map's compiler, the benchmark's scorer
+
+These allow what they do not refuse. Refused, in all three: the network; starting anything through
+the system (opening an app, a document or a web address, Apple events, launchd jobs, and the
+services that do them); signals to a process outside; control of another process by the names
+`mach-priv-task-port`, `mach-task-inspect`, `mach-task-name`, `mach-task-read`,
+`system-suspend-resume`, and by the numbers of the calls that ask for it; the terminal, reading,
+writing and its settings; the clipboard's service; System V shared memory, semaphores and queues;
+the camera and the microphone; `revoke`; `searchfs`. All but the first two since 2026-12-25; a test
+asks about each, but for the calls refused by number, which stand in the text and no more, and none
+is tried but the signal: signal 0, from one process of the test to another. What each may read and
+write is said under "Trust boundaries" of the oracle; the scorer reads and writes as a run did
+before that day: nothing under the home folder or the target but the runner, its inputs and its own
+folder, writes to that folder alone.
+
+Left open in the three, because that no tool needs it is not plain: every other service of the
+system, the keychain's among them; notifications; POSIX shared memory and semaphores by name;
+whether a file that may not be read is there; a second name for a file that may not be read; the
+question about another process's path and arguments; writing the person's settings through the
+system (`user-preference-write`); device drivers; and for the tools the shared temporary folders,
+which they write. A crate's build script would run in the tool profile: the harness refuses a crate
+that has one.
 
 # A check-up of this computer: `harness doctor` (2026-12-14; additive)
 
