@@ -7009,13 +7009,16 @@ out. A run not made this time leaves no log of an earlier one. `logs/.gitignore`
 Every build and every run of code that comes from the project or from a model is started through
 macOS's `sandbox-exec`, in one of seven profiles (`crates/harness-oracle/src/sandbox.rs`). (Where
 there is no `sandbox-exec`, such a command refuses, or runs in no confinement at all when the person
-passes `--allow-unsandboxed`; nothing below holds there.) Four profiles refuse whatever they do not
-allow, three allow whatever they do not refuse:
+passes `--allow-unsandboxed`; nothing below holds there.) That is of the harness's own commands. Of
+what a person runs by hand out of this repository it does not hold: the example `cut_proof.rs`
+compiles a project's C with a plain `cc`, in no confinement (the programs it builds then run in the
+scenario profile), and so does `devtools/project-map/closure.py`, which runs nothing it builds. Four
+profiles refuse whatever they do not allow, three allow whatever they do not refuse:
 
 | Profile | What runs in it | What it does not name is |
 |---|---|---|
 | **run** (`render_run_profile`) | a built test program: a piece's test program with the C or with the Rust, its builds with the memory checkers and with planted bugs, the boundary check's; the whole program on the check's own samples, for `verify`, for the check of the program as a whole and for `export`; the program the project map builds to try it; and `doctor`'s few lines | refused |
-| **scenario** (`render_scenario_profile`) | the whole program, all in C or with the Rust in it, in a feature's scenario, the features map (there also a build that notes which functions run), a watched run, `inputs check` and the same runs over the input files in the check of the program as a whole, and the check of a cut; and in this repository's own `examples/cut_proof.rs` | refused |
+| **scenario** (`render_scenario_profile`) | the whole program, all in C or with the Rust in it, in a feature's scenario, the features map and a watched run (in both also a build that notes which functions run), `inputs check` and the same runs over the input files in the check of the program as a whole, and the check of a cut; and in this repository's own `examples/cut_proof.rs` | refused |
 | **perf** (`render_perf_profile`) | the whole program while its speed is measured, the first runs, which look at what it prints, among them, and the launcher's second half (`perfgo`) that starts it | refused |
 | **own tests** (`render_own_tests_profile`) | a project's own test command, on a copy of the project | refused |
 | **tool** (`render_profile`) | `cc`, `cargo`, `rustc`, `nm` and the other tools; of the programs they build only the build scripts of the crates the benchmark's scorer is made of | allowed |
@@ -7106,6 +7109,16 @@ read, writing in the folders a run may write. The rules are in the pinned texts,
 or asks whether `file-read-xattr` is refused for the `ruharness-turns-` folders, or the two marks
 inside a run's own folder; and of `process-exec-update-label` the test that asks the system asks
 plainly, not of a program given.
+
+Three allowances of run, scenario and perf rest on the same reading, the other way round: each is
+allowed by its own name and stands before a refusal of its group. They are the look-up of the one
+account service (`mach-lookup` and `mach-derive-port`, before `(deny mach*)`), a program's own use
+(`process-info-rusage`, before `(deny process-info*)`), and in run a program's own faults
+(`mach-task-exception-port-set`, before `(deny mach*)`; a later line also refuses that act by its
+name without saying of whom, so this one rests as well on the second thing found by trying: of rules
+on one name, one that says of what holds against one that does not). Read otherwise the three would
+be refused, nothing would open, and the tests that run a program would show it (`works.c` has the
+lines "own account" and "own use").
 
 **The names of what a program has open already** stand for whatever file is open under the number:
 `/dev/fd/3` may be a file outside the run that the program opened for reading. So only writing data
@@ -7249,7 +7262,8 @@ person's account the same way. In scenario and perf no second process is made.
 **After a run the harness, which is in no confinement, reads what the run left.** It looks at the
 run's folder after a piece's test program and before and after a scenario, and compares what was
 left (perf looks at none); and it reads back one record, by a name of its own, after a run of the
-boundary check, of the features map and of the scorer. A program may write its folder, the folder
+boundary check, of the features map, of a watched run and of the scorer (`boundary_run.rs`,
+`featuremap.rs`, `watched.rs`, `bench.rs`). A program may write its folder, the folder
 itself included, and so may put a link in its place, or in that of the temporary folder above it.
 The harness does not follow such a link: it is what the run left, one entry like any other, nothing
 behind it is listed or read, and a record is not looked for there: the run left none. The tests are
