@@ -158,7 +158,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-25 — **The tool runs a project's own tests (gate `q55`)** — `harness own-tests init | run`: the person's own command, with the C, with a stand-in that only fails, with the program as it stands; what "passes" needs; the first confinement that refuses by default, and two facts about how macOS reads one; four reads, three of them no; what an honest test loses in it; zstd: its main test script (default form) and all 64 command-line tests pass with the Rust; a speed observation for the person; leftovers on the disk; known and not mended.
 - 2026-12-25 — **Every count of a program's pieces says the status' number (gate `q55b`)** — "46 of 47" where the status says "46 of 46"; one count for `build --to`, `own-tests`, `inputs check` and the status; "all" and "the Rust program" only when no piece stays C, `stay_c` beside the count; `inputs check` had called a program with a piece in C the Rust program; known and not mended.
 - 2026-12-25 — **A program under test runs in a confinement that refuses by default (gate `q56`)** — the judge's test programs, the whole program in a scenario and the measured program on the own-tests profile's lists, held against all 210 acts macOS 27.0.1 knows; the tools', the map's and the scorer's still allow by default, with plain refusals added; a clone of a folder brings what is closed inside it, and what `main` allowed until then; the harness no longer follows a link a run left; ten reads, nine of them no, and a gate started too early; what a real program loses in it; zstd: 46 pieces, 48 scenarios, 29,520 runs and both of its own suites as before; leftovers on the disk; known and not mended, first the second process that outlives a run (`q57`).
-- 2026-12-26 — **When a run has ended, nothing of it is alive (gate `q57`)** — a launcher ends every process of a test program's run, and of the scorer's, before the harness looks at, reads or removes what it left; a witness proves the system's answers first; every doubt is an error, never a verdict; a guard on every signal, a removal that follows no link; a fault on `main` since `q55` (the search after own tests could have ended a program of the person's), mended; three reads of the code, two of them no; a near-miss of the builder's; a piece's check needs a compiler the system owns; zstd as before; known and not mended: seven things for `q57b`, the compilers not covered.
+- 2026-12-26 — **When a run has ended, nothing of it is alive (gate `q57`)** — a launcher ends every process of a test program's run, and of the scorer's, before the harness looks at, reads or removes what it left; a witness proves the system's answers first; every doubt is an error, never a verdict; a guard on every signal, a removal that follows no link; a fault on `main` since `q55` (the search after own tests could have ended a program of the person's), mended; three reads of the code, two of them no; a near-miss of the builder's; a piece's check needs a compiler the system owns; zstd as before; known and not mended: six things for `q57b`, two older signals to a group, the compilers not covered.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -11298,6 +11298,11 @@ shown gone by a pipe that every process of the run holds. The score profile's wh
   reader had read that commit. The three later commits change the same page alone. So what was pushed is the gated
   commit and changes to one page that nothing reads: between `8fc6c9a9` and `4285f567` nothing differs in `crates`,
   the two `Cargo` files at the top or `docs/topics`.
+- Its notes, and what it told the person at about 02:26, said the fault in the own-tests search was on `main` "since
+  gate `q55b`". It was there since gate `q55`, pushed at 11:59 on 2026-12-25 (the helper at that gate's commit,
+  `f29864c4`, asks "inside" first); the writer of these records found it. And its brief for these records called the
+  piece of the three timed checks a zstd piece; it is zopfli's. The writer listed thirteen more places where it wrote
+  something other than that brief said, each as it found it in the repository.
 
 **What changes for a person.**
 - A piece's check needs a compiler that belongs to the system: Xcode or the Command Line Tools, put there by
@@ -11314,9 +11319,9 @@ shown gone by a pipe that every process of the run holds. The score profile's wh
 **Speed,** the builder's measure. What is counted is one run of a tiny program through the harness's runner in the run
 profile; each number is the middle one of 100 runs, a debug build, one Mac. With no launcher 8.1 ms; with it and no
 second process 9.6 ms; with a second process 94.4 ms; with one that left the group 102.7 ms. One of the hundred runs
-with no second process took 143 ms; not looked into. Three whole checks of one zstd piece (`u-util`), on the
-builder's copy: 7.27, 7.08 and 7.18 s before the launcher; 7.23, 6.73 and 6.76 s after; the check's record files byte
-for byte the same.
+with no second process took 143 ms; not looked into. Three whole checks of one piece of zopfli (`u-util`), on the
+builder's scratch copy of that small project (the builder cannot reach the zstd trial): 7.27, 7.08 and 7.18 s before
+the launcher; 7.23, 6.73 and 6.76 s after; the check's record files byte for byte the same.
 
 **The clock,** local time (UTC-8), all 2026-12-26; the commits' times are git's, the gate's and the proof's come from
 their own start and end files, the rest from the session's notes ("about"). The records of `q56` were pushed at 00:50.
@@ -11380,12 +11385,13 @@ reads, on macOS 27.0.1 on one computer.
     be removed" and "you can remove it yourself". It should say to restart first.
   - The page does not say what happens when the harness and the launcher are both ended by SIGKILL: then nobody
     ends the run.
-  - Two older places signal a group whose leader may already be gone (`run_with_timeout_to` in `exec.rs`, after a run
-    that ended by itself; `perf/launcher.rs`, when the speed helper ended without its record, where a comment says
-    the number "is still reserved"). To hit another program the number would have to be given to a new group's leader
-    within a moment.
   - Three tests give their program eight seconds to start and do its first thing. A very busy computer could fail
     them, never pass them wrongly.
+- *Two older places signal a group whose leader may already be gone* (`run_with_timeout_to` in `exec.rs`, after a run
+  that ended by itself; `perf/launcher.rs`, when the speed helper ended without its record, where a comment says the
+  number "is still reserved"). To hit another program the number would have to be given to a new group's leader
+  within a moment. Found by the third reviewer, older than the round, and not in `q57b`: mending it needs the leader
+  held until its group is ended, which the Rust side cannot do by itself (the launcher does it for a test program).
 - *The own-tests helper and the speed helper* still start their program as the leader of a session whose parent is in
   another one. So a stop signal should be dropped there, as the second reviewer found for the launcher. Read, not
   tried; older than the round.

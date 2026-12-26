@@ -28,9 +28,9 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Next, in order
 
-1. **Round `q57b`** (gate `q57`'s entry, "Known"; the same builder): the wait at a stop signal and the two mark
-   folders; a bound on removing closed folders; a pinned text with the two lines; the last line on a folder kept
-   on purpose; the page on both killed; two older signals to a group; the own-tests and speed helpers' session.
+1. **Round `q57b`** (gate `q57`'s entry, "Known"; with the builder since 06:08 on 2026-12-26): the stop signal's
+   wait and the two mark folders; a bound on removing closed folders; a pinned text with the two lines; the last line
+   on a kept folder; sentences; three tests of 8 s. Debts, not in it: two older group signals; two helpers' session.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Own-tests report** read by `state status`, the export's README, the cockpit ("Run my project's own tests").
 4. **The confinements:** tool, map and score turned too (with `fsgetpath`); the door for the harness's own
