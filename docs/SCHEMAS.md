@@ -1601,8 +1601,9 @@ shadowing forging green — all fixed below).
   value outside that is refused at load; expiry = failed
   check). The mode applied is recorded in the verdict (`inputs.toolchain` gains
   `sandbox: <mode>`). A built program runs in a profile of its own, which refuses what it
-  does not allow ("The confinements of what the harness runs", below), and a timeout kills
-  the child's whole process group. Where
+  does not allow ("The confinements of what the harness runs", below). A timeout kills a tool's
+  whole process group, and of a test program or the scorer's runner every process it
+  started, also one that left the group (the same section). Where
   no sandbox exists (`sandbox: none`), EVERY command that builds or runs target- or
   model-derived code — `verify` and `migrate`, with any provider (an `external`
   candidate and the target's own driver run just the same) — refuses unless
@@ -6905,8 +6906,9 @@ rules could answer the first two the same way; only this run's rules allow its r
 refuse the neighbour. The neighbour must be there: of a path that is not, the system answers "may
 not" for every program. The two refusals are asked first and the reading last (since 2026-12-26):
 asked the other way round, a program of the person's that was just putting itself into a sandbox of its
-own could answer as the run does, and be ended. Before each run it proves that on a process of its own, and refuses to go on
-when it fails. Of the same process it asks the system whether it may take control of another one:
+own could answer as the run does, and be ended. The first of them is asked once more at the end, for a
+number that is given to a new process meanwhile. Before each run it proves that on a process of its
+own, and refuses to go on when it fails. Of the same process it asks the system whether it may take control of another one:
 `mach-priv-task-port`, `mach-task-name`, `mach-task-inspect`, `mach-task-read`,
 `mach-task-special-port-get`, `mach-task-special-port-set`, `mach-task-exception-port-set` and
 `system-suspend-resume` (a name this macOS does not know is passed over, the first one never).
@@ -7263,7 +7265,8 @@ did, `setsid()` was refused before too, and a child it makes may still do all th
 the program is let go the system is asked to say when it makes a process, in whatever way
 (`EVFILT_PROC` with `NOTE_FORK`).
 
-- *It made none*: nothing is searched and nothing is signalled.
+- *It made none*: nothing is searched, and nothing else is signalled. (At the limit, at too much
+  output and when the run is told to stop, the program itself is ended, by its own number.)
 - *It made one*: when the program has ended it is not waited for yet, so its number and its group's
   stay its own. That group is ended, and then every process that left it: these are found as those of
   a project's own tests are ("The end of a run", above; the listing and the questions are one text,
@@ -7273,22 +7276,43 @@ the program is let go the system is asked to say when it makes a process, in wha
   Two lines at the end of the profile say the last two, in run and in score alike; the run can write
   neither folder. The refusals are asked first: a program that puts itself into some other sandbox
   while it is asked may read everything before and nothing after, and asked the other way round it
-  could answer as the run does
-  (`a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run`, `held/tests.rs`).
+  could answer as the run does. The home folder is asked about once more, last: the number of a
+  process that ends meanwhile may be given to a new one, and one in no sandbox may read that folder.
+- *The answers are proven first*, for every run that made a process. They must not take the helper or
+  the harness for the run (asked before the program is let go, and again here), and they must take a
+  witness for it: the helper starts its own program once more, which only waits until its input ends,
+  in the run's rules and one line more. That line lets this one program start and be seen to be there
+  (`process-exec*` and `file-test-existence` of its path); it may not be read, and the program under
+  test never has the line. The witness says that it runs, is asked about, and is gone before the
+  search: it ends when its input does, and is killed, by its own number, if it has not ended ten
+  seconds later. Where the answers are wrong, or no witness can be had, nothing is signalled on them,
+  and the run ends in the error that says that its processes may still be running. All of it rests on
+  this: no process of a run can put itself into a second sandbox, in which its answers would be
+  others.
+- *Its output must end too.* When the helper has said that all are gone, whoever still holds the
+  program's output open is of the run: after ten seconds that is the same error.
 
 The same is done at the limit, at too much output, at a signal to the harness, and when the harness is
-gone, also by SIGKILL: the helper watches it. Only then does the harness read the rest of the output,
-look at the run's folder, read a record back and remove the folder. The tests, all in
-`held/tests.rs`:
+gone, also by SIGKILL: the helper watches it. (After a SIGKILL nobody is left to remove anything: the
+run's processes end, but its folder and that of its two empty folders stay in the temporary folder.)
+Only then does the harness read the rest of the output, look at the run's folder, read a record back
+and remove the folder. The tests, all in `held/tests.rs`:
 
 | What | By the test |
 |---|---|
-| a second process made by `fork`, `vfork` or `posix_spawn`, one that left the group (`setpgid`, `setsid`, `posix_spawn` with either flag), a chain of twenty, and one whose program first took its own folder away: gone when the run has ended, in both profiles, shown by a pipe that every process of the run holds; each is known to have been made; a program that makes none is not searched after; a child that holds the output open is not waited for | `what_a_program_started_is_gone_when_its_run_has_ended` |
+| a second process made by `fork`, `vfork` or `posix_spawn`, one that left the group (`setpgid`, `setsid`, `posix_spawn` with either flag), a chain of twenty, and one whose program first took its own folder away: gone when the run has ended, in both profiles, shown by a pipe that every process of the run holds; each is known to have been made; a program that makes none is not searched after | `what_a_program_started_is_gone_when_its_run_has_ended` |
+| a program that ends the moment it has made a process, which leaves the group: gone too, in both profiles, and the witness was recognised | `what_a_program_left_as_it_ended_is_found` |
+| the witness is gone when the run has ended, shown by the same pipe, also one built so that it never ends by itself; one that does not start is the error that processes may still be running; the program's own rules do not name the helper | `the_witness_is_gone_too` |
+| a process of the run asks for a second sandbox for itself, in both profiles: refused; the same program in no sandbox gets one | `no_process_of_a_run_can_enter_a_second_sandbox` |
+| a process that enters a sandbox while it is asked about, and a number given to another process between two questions, are not of the run (with a stand-in for the system's answers) | `a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run` |
+| the number of a process that has ended and was waited for is not of the run (only asked) | `a_process_that_has_ended_is_not_of_the_run` |
+| the system does not give the program's end: an error, never a program that ended well, and nothing is signalled | `an_end_that_is_not_learned_is_an_error_and_nothing_is_signalled` |
+| the helper says that all are gone, and the output or the error output stays open: an error, and the run's folder is left alone | `an_output_that_does_not_end_is_a_process_of_the_run` |
 | the exit code, twelve fatal signals, the limit and too much output reach the harness as they do without the helper, whether a process was left behind or not | `a_program_s_end_is_told_as_it_was` |
 | the harness told to stop, and the harness ended by SIGKILL | `a_run_ends_with_its_harness` |
 | a helper that is stuck, or ends without its record, or says what cannot be read, or that some could not be ended: an error, never a pass, and the run's folder is left alone | `a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays` |
-| a process of the run that the questions do not tell from others, or no folder to ask about: an error, and no process is signalled on such answers | `nothing_is_said_of_a_run_whose_processes_are_not_told_from_others` |
-| the helper cannot be built, or was changed: nothing is run | `without_its_launcher_no_test_program_is_run`, `a_changed_launcher_is_not_run` |
+| rules under which the witness answers as no process of the run would: an error, whether the program ended at once or was stopped at its limit; its group is ended, for that number is its own, and no process is signalled on such answers. No folder to ask about: an error, and nothing is started | `nothing_is_said_of_a_run_whose_processes_are_not_told_from_others` |
+| the helper cannot be built, or was changed, or no socket to it can be made: nothing is run | `without_its_launcher_no_test_program_is_run`, `a_changed_launcher_is_not_run`, `a_run_without_a_socket_is_none_that_may_be_alive` |
 
 There is no way past the helper: where it cannot be built or cannot ask the system, the program is not
 run, and the error says why. It is built, as perf's launcher is, only with a compiler that the system
@@ -7300,10 +7324,13 @@ What is not covered:
   still be missed. It stays in the confinement, and no limit holds it: until it ends or the computer
   is restarted it can use the processor, the memory and the disk (the rule on writing names the run's
   folder by its path, so it can make that folder again; inferred from the rules, not tried);
+- *a number given again between the last answer and the signal*: a process of the run that ends in that
+  moment, and whose number the system gives to a new process at once: a thing of theory, for macOS
+  gives numbers out one after another and is long in coming back to one, but no question rules it out;
 - *the tool and the map confinements* (the compilers, `cargo`, `nm`): what they leave behind is ended
   only with their group, at the limit. Nearly every one of them makes processes (18 of the 22 tool
   runs of one check of a small piece, counted by hand on 2026-12-26), so ending them this way would
-  cost that check about 1.2 seconds, 14 in 100. What runs there is the computer's own compilers, not a
+  cost that check about 1.4 seconds, 16 in 100 (reckoned from both counts, not measured). What runs there is the computer's own compilers, not a
   program under test;
 - *a run with no confinement at all* (a computer without `sandbox-exec`, or `--allow-unsandboxed`):
   nothing tells its processes from others there, and what the program leaves behind goes on;
