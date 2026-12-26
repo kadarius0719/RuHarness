@@ -16,7 +16,7 @@
 //! nobody "may read" what is not there. These two it may not write.
 
 use crate::exec::{self, drain, take, ChildEnd, ChildOutput};
-use crate::live_runs::{self, LiveRun};
+use crate::live_runs::{self, LiveRun, OUTPUTS_END};
 use crate::perf::build::Hashed;
 use crate::perf::launcher::{built_helper, cache_root, Keeper, OneHelper};
 use crate::sandbox::{self, HostDirs};
@@ -51,10 +51,6 @@ const KEEPER: Keeper = Keeper {
 /// How long the launcher may take to start a program, and to end what it left
 /// and say so: then it is taken for stuck.
 const PATIENCE: Duration = live_runs::TO_END_A_RUN;
-
-/// How long the outputs of a run may take to end once the launcher said that all
-/// its processes are gone. Long: a busy computer must not make an error of it.
-pub(crate) const OUTPUTS_END: Duration = Duration::from_secs(10);
 
 /// How often the harness looks at the clock and at how much was printed.
 const LOOK: Duration = Duration::from_millis(50);

@@ -22,8 +22,15 @@ use std::time::{Duration, Instant};
 /// there (40 s and 37 s when this was written).
 pub(crate) const TO_END_A_RUN: Duration = Duration::from_secs(45);
 
+/// How long the outputs of a run may take to end once its helper said that all its
+/// processes are gone: what is still in the pipe is read by then. Long: a busy
+/// computer must not make an error of it. Until they end the run is live, for
+/// whoever holds one open can only be of the run.
+pub(crate) const OUTPUTS_END: Duration = Duration::from_secs(10);
+
 /// How long the harness itself may then take: over a helper that is stuck (one
-/// more search for the run's processes), or over what a run printed.
+/// more search for the run's processes), or over what a run printed. Of a project's
+/// own tests both may come, and [`OUTPUTS_END`] is counted from before the search.
 const TO_TAKE_OVER: Duration = Duration::from_secs(15);
 
 /// How long a stop signal waits for the runs that are live, at most. A run that
@@ -91,7 +98,7 @@ pub(crate) fn may_be_written_in(dir: &Path) -> bool {
 }
 
 /// A run whose processes are not known to have ended has these folders.
-pub(crate) fn keep(folders: &[PathBuf]) {
+fn keep(folders: &[PathBuf]) {
     let mut kept = not_ended();
     for folder in folders {
         *kept.entry(folder.clone()).or_default() += 1;
@@ -213,8 +220,8 @@ mod tests {
             let room = Duration::from_secs(5);
             assert!(sum + room <= TO_END_A_RUN, "{name}: {sum:?}");
         }
-        // One search after a helper that is stuck, or what a run printed.
-        assert!(search < TO_TAKE_OVER && crate::held::OUTPUTS_END < TO_TAKE_OVER);
+        // One search after a helper that is stuck, and what a run printed.
+        assert!(search < TO_TAKE_OVER && OUTPUTS_END < TO_TAKE_OVER);
     }
 
     /// Whoever waits for a live run is told of it once, after the delay and not

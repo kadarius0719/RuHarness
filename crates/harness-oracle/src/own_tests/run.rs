@@ -3,7 +3,7 @@
 
 use super::log::{Log, MAX_LOG_BYTES};
 use crate::exec;
-use crate::live_runs::{self, LiveRun};
+use crate::live_runs::{self, LiveRun, OUTPUTS_END};
 use crate::perf::build::Hashed;
 use crate::perf::launcher::{built_helper, cache_root, Keeper, OneHelper};
 use crate::sandbox::HostDirs;
@@ -181,7 +181,7 @@ pub(crate) struct Ran {
 /// Make one run. When it returns, every process it started is gone, or it is
 /// an error that says so.
 pub(crate) fn run(spec: &RunSpec<'_>) -> Result<Ran, Error> {
-    let ran = run_live(spec);
+    let ran = run_live(spec, &|log, wait| log.recv_timeout(wait).ok());
     if exec::cancelled() {
         live_runs::wait_for_the_harness_to_end();
         return Err(Error::Interrupted);
@@ -189,7 +189,12 @@ pub(crate) fn run(spec: &RunSpec<'_>) -> Result<Ran, Error> {
     ran
 }
 
-fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
+/// [`run`]; `hear` waits for what the run printed, so long at most, until the
+/// output ended.
+fn run_live(
+    spec: &RunSpec<'_>,
+    hear: &dyn Fn(&mpsc::Receiver<Log>, Duration) -> Option<Log>,
+) -> Result<Ran, Error> {
     let internal = |what: &str, e: std::io::Error| {
         Error::Invariant(format!("running your tests: {what}: {e}"))
     };
@@ -232,7 +237,7 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
         cmd.process_group(0);
     }
     let folders = vec![spec.folder.to_path_buf(), spec.beside.to_path_buf()];
-    let mut live = LiveRun::enter(folders.clone())?;
+    let mut live = LiveRun::enter(folders)?;
     let mut child = cmd
         .spawn()
         .map_err(|e| internal("starting the helper", e))?;
@@ -257,6 +262,7 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
         });
     }
     let record = record(ours, spec.limit.saturating_add(HELPER_MARGIN));
+    let output_until = Instant::now() + OUTPUTS_END;
     let mut swept = true;
     if record.is_none() {
         // The helper ended, or is stuck, without its record: end it, and what
@@ -274,7 +280,16 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
             .is_ok_and(|status| status.success());
     }
     let _ = child.wait();
-    live.ended = swept && record.as_deref().is_none_or(none_left);
+    // The run is live until its output has ended, too: every process that could
+    // write to it is said to be gone, so whoever holds it can only be of the run.
+    let none_left = swept && record.as_deref().is_none_or(none_left);
+    let log = none_left
+        .then(|| {
+            let wait = output_until.saturating_duration_since(Instant::now());
+            hear(&log_read, wait)
+        })
+        .flatten();
+    live.ended = log.is_some();
     drop(live);
     if !swept {
         return Err(Error::Invariant(LEFT_BEHIND.into()));
@@ -288,14 +303,8 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
     })?;
     let record = parse_record(&record, spec.first.len())
         .map_err(|why| Error::Invariant(format!("running your tests: {why}")))?;
-    // Every process that could write to it is gone.
-    let log = log_read
-        .recv_timeout(Duration::from_secs(30))
-        .map_err(|_| {
-            // Whoever holds it can only be of the run.
-            live_runs::keep(&folders);
-            Error::Invariant("running your tests: their output did not end".into())
-        })?;
+    let log =
+        log.ok_or_else(|| Error::Invariant("running your tests: their output did not end".into()))?;
     let (log, cut) = log.finish();
     Ok(Ran {
         end: record.0,
@@ -431,6 +440,7 @@ mod tests {
     use crate::perf::launcher::private_dir;
     use crate::sandbox::{render_own_tests_profile, OwnTestsSpec, ACTS_REFUSED};
     use crate::testutil::TempDir;
+    use std::io::Write;
     use std::os::unix::fs::MetadataExt;
 
     /// The helper, built in a private cache root of the test's own.
@@ -720,6 +730,80 @@ mod tests {
             }
             if code == 1 {
                 live_runs::let_go(&folders);
+            }
+        }
+    }
+
+    /// The helper says that all are gone, and something holds the run's output
+    /// open: until it ends the run is live and its two folders are kept, and when
+    /// it does not end in time, they stay. The helper here is a stand-in, and what
+    /// holds the output its own, which ends when this test writes to its pipe.
+    #[test]
+    fn a_run_is_live_until_its_output_has_ended() {
+        let tmp = TempDir::new("own-tests-output");
+        for ends in [true, false] {
+            let [folder, beside, until, script] = ["run", "beside", "until", "helper"]
+                .map(|n| tmp.path().join(format!("{n}-{ends}")));
+            for dir in [&folder, &beside] {
+                std::fs::create_dir(dir).expect("folder");
+            }
+            let made = Command::new("/usr/bin/mkfifo").arg(&until).status();
+            assert!(made.expect("mkfifo starts").success());
+            // Open for both, so that no end of it waits for the other.
+            let mut both = std::fs::OpenOptions::new();
+            let mut pipe = both.read(true).write(true).open(&until).expect("the pipe");
+            let text = format!(
+                "#!/bin/sh\n{{ read line; echo late; }} <'{}' &\nprintf '{}' >&0\n",
+                until.display(),
+                "begin\\nline 0 0\\nshell 0\\nended by-itself\\nms 5\\nleft 0\\nend\\n"
+            );
+            std::fs::write(&script, text).expect("written");
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+                .expect("mode");
+            let helper = Helper {
+                testrun: Hashed::new(&script).expect("hashed"),
+                _shared: File::open(&script).expect("opened"),
+            };
+            let spec = RunSpec {
+                helper: &helper,
+                profile: "",
+                folder: &folder,
+                beside: &beside,
+                cwd: tmp.path(),
+                env: &BTreeMap::new(),
+                first: &[],
+                run: "true",
+                limit: Duration::from_secs(60),
+            };
+            let kept = || [&folder, &beside].map(|dir| live_runs::may_be_written_in(dir));
+            let waited = std::cell::Cell::new(false);
+            let ran = run_live(&spec, &|log, wait| {
+                waited.set(true);
+                assert!(wait <= OUTPUTS_END);
+                // What the stop handler does with each folder, meanwhile.
+                assert_eq!(kept(), [true; 2]);
+                for dir in [&folder, &beside] {
+                    crate::featuremap::drop_live_dir(dir);
+                    assert!(dir.exists(), "{}", dir.display());
+                }
+                assert!(log.try_recv().is_err(), "something holds it");
+                if !ends {
+                    return None;
+                }
+                (&pipe).write_all(b"\n").expect("told");
+                log.recv().ok()
+            });
+            assert!(waited.get());
+            assert_eq!(kept(), [!ends; 2]);
+            if ends {
+                let ran = ran.expect("a run");
+                assert_eq!((ran.end, ran.log), (End::Command(0), b"late\n".to_vec()));
+            } else {
+                let words = ran.expect_err("no result").to_string();
+                assert_eq!(words, "running your tests: their output did not end");
+                pipe.write_all(b"\n").expect("told");
+                live_runs::let_go(&[folder, beside]);
             }
         }
     }

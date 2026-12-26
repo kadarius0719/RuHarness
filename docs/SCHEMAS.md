@@ -6920,7 +6920,10 @@ about from the newest on, hold none of the run: a program written to escape the 
 of processes that each start the next and end, could in theory still be missed, and stays confined.
 A process that could not be killed ends the command with an error; when the helper itself ended
 before its record and a second try could not tell that all are gone, the error says that processes
-the tests started may still run and that restarting the computer ends them. When the system does not
+the tests started may still run and that restarting the computer ends them. When the run's output has
+not ended ten seconds after all were said to be gone, something of the run still holds it: an error too,
+and until the output has ended the run counts as live and its folders are kept
+(`a_run_is_live_until_its_output_has_ended`, `own_tests/run.rs`). When the system does not
 give the end of the run's shell, nothing is said of the run and the error says so
 (`an_end_that_is_not_learned_is_an_error`, `own_tests/run.rs`). The limit counts the time the
 computer was awake. Of the helper's earlier versions in the cache the newest is kept, and
