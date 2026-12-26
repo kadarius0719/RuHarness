@@ -7290,7 +7290,8 @@ the program is let go the system is asked to say when it makes a process, in wha
   seconds later. Where the answers are wrong, or no witness can be had, nothing is signalled on them,
   and the run ends in the error that says that its processes may still be running. All of it rests on
   this: no process of a run can put itself into a second sandbox, in which its answers would be
-  others.
+  others. One search is made without a witness, the one after a helper that was itself ended or stuck:
+  nothing is said of that run whatever the search finds, for it always ends in the same error.
 - *Its output must end too.* When the helper has said that all are gone, whoever still holds the
   program's output open is of the run: after ten seconds that is the same error.
 
