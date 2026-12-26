@@ -227,7 +227,10 @@ fast naming the holder. Ctrl-C kills every live sandboxed process group and the
 harness dies by the signal. Target and model code builds and runs under `sandbox-exec` (no network,
 no reads of your home folder, writes confined to the build folder, scrubbed environment, timeouts),
 and the symbol-set check rejects a candidate exporting more than the unit's symbols or a pre-main
-constructor.
+constructor. Since 2026-12-25 a program built from your project runs in a confinement that refuses
+whatever its rules do not name; the compilers' confinement still allows what it does not refuse.
+`docs/SCHEMAS.md` says what each may do ("The confinements of what the harness runs"), and
+`docs/topics/judge.md` what that means for your program.
 
 </details>
 
