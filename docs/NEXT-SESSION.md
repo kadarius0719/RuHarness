@@ -4,30 +4,33 @@
 that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same commit; a day's diary
 belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/history/`: searched.
 
-## Where things stand (2026-12-25)
+## Where things stand (2026-12-26)
 
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, written out again (`q54`). 48 scenarios (the limit); 29,520 runs, which are 820
-  files in 36 forms, 7,078 of them ending in the same error on both sides; nothing differs. Say with it:
+- **zstd, 46 of 46**, checked and written out again (`q56`). 48 scenarios (the limit); 29,520 runs, which
+  are 820 files in 36 forms, 7,078 ending in the same error on both sides; nothing differs. Say with it:
   the session wrote the scenarios and inputs; the scenarios and the 7,200 watched runs were seen to run
   914 of 1,563 functions, and none in the files of four pieces; `unsafe` used 2,130 times in code; most
   options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
 - **zstd's own tests pass with the Rust** (`harness own-tests`, gate `q55`): its main script (default
   form, 55 sections) and all 64 command-line tests, as with the C, and not with a stand-in that only
-  fails. That counts exit codes, two runs, one Mac; no large-data tests, fuzzers or library tests.
-- **The trial runs the `q55b` build.** Never an older one: its records would not be read.
+  fails. That counts exit codes, three runs, one Mac; no large-data tests, fuzzers or library tests.
+- **Newest gate, `q56`:** a program under test (run, scenario, perf) runs in a confinement that refuses by
+  default, as own-tests; the tools', the map's and the scorer's still allow by default. zstd as before in it.
+- **The trial runs the `q56b` build.** Never an older one: its records would not be read.
 - **Older plans**, in `docs/reviews/`: `2026-12-16-where-we-stand.md`, `2026-12-18-ours-against-rust-anything.md`.
-- Gate `q55b` (`dfe093f0`): core 633, llm 490, oracle 875, cli 384, tui 1,026, mcp 102, scan 160, detect 13.
+- Gate `q56b` (`01a65a86`): core 633, llm 490, oracle 885, cli 384, tui 1,026, mcp 102, scan 160, detect 13.
 
 ## Next, in order
 
-1. **Round `q56`** (with a builder since 2026-12-25): the five older confinements asked, never tried, what
-   they allow; those that run a program under test refuse by default, as own-tests. Review before the gate.
+1. **Round `q57`: end every process of a run before the harness looks at, reads from or cleans its folder.**
+   Why: a test program's second process can outlive it and race all three (gate `q56`'s entry, "Known").
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Own-tests report** read by `state status`, the export's README, the cockpit ("Run my project's own tests").
-4. **The own-tests fence,** widened one act at a time where a real project needs it.
+4. **The confinements:** tool, map and score turned too (with `fsgetpath`); the door for the harness's own
+   tests (`ruharness-turns-…`); each, own-tests too, widened one act at a time where a real project needs it.
 5. **Left of the zstd comparison** (gate `q54`): decompressing what a run before it compressed, the program's
    name, a folder; and, the 48 places being full, `-d` with `-D`, `--patch-from`, `--train-cover`.
 6. **The guide's check on the pushed commit,** also when only documents changed after a gate.
@@ -41,7 +44,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 10. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
 11. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
 12. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.
-13. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
+13. **The tests:** the cli crate's take about 25 of a gate's 42 minutes; eight `harness-no-test-…` folders
+    of its `stays_c.rs` (about 25 MiB each) stayed in the temporary folder on 2026-12-25: find why.
 14. **Scale.** NOT measured since the map compiles files side by side: the 3,000-file probe
     (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
 15. **Structure**, left: `view/tests/` that remove folders by hand; typed messages for three lines
@@ -57,19 +61,19 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **To keep or drop, not asked yet,** the session's drafts, as the 32 they kept were: twelve scenarios on
   standard input; three of `dictionary`; `tuning/small-blocks`; the suites file of zstd's own tests (`q55`).
 - **Speed on zstd, told 2026-12-25, theirs to decide:** gate `q55`'s entry has the numbers (Next, item 2).
-- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest
-  `q55-own-tests`), four of another session; the critic's `/tmp/x` and notes (`critic/` in the session's
-  scratch folder); downloads: `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`;
-  about 2,700 `harness-tui-in-…` folders in the temporary folder (not measured), and what gate `q55`'s
-  entry lists at its end: 136 entries there (229 MiB, one holds a locked file) and three small things.
+- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest `q56-fences`), four
+  of another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
+  `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of
+  gate `q55`'s entry, and what gate `q56`'s lists.
+- **Asked 2026-12-25, not answered:** the temporary folder holds 265,843 entries of our tests (588 MiB):
+  remove the 263,366 empty folders with `rmdir`, and see a list of the rest? Nothing goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
   (`adopted.toml`, the path ending `…cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **Also not asked yet:** "Find risky patterns" off the menu? The README's animation on GitHub
   (never checked). The PHP trial's image (1.53 GB).
-- **Their own steps on `~/cmark-map`** (a session only reads that folder, never while a run is
-  live): pull and reinstall; Speed with the hard input; "Make it faster" on `u-scanners`; wrong-use
-  scenarios through the chat; then `u-main`, real inputs, write the program (history file, "THE
-  PERSON'S OWN LAST STEPS").
+- **Their own steps on `~/cmark-map`** (a session only reads that folder, never while a run is live): pull and
+  reinstall; Speed with the hard input; "Make it faster" on `u-scanners`; wrong-use scenarios through the chat;
+  then `u-main`, real inputs, write the program (history file, "THE PERSON'S OWN LAST STEPS").
 
 ## Open items (dated; at most 20)
 
@@ -90,7 +94,6 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
    each. A planted bug that never ends costs 20 s (a 10 s limit paid twice).
 8. 2026-12-16. `docs/IDEAS.md` holds the old ideas, sorted; first: a card that counts `unsafe`.
 9. 2026-12-25. The cockpit counts pieces three ways: start screen, "that can move", Speed view heading.
-   (Not a debt: the `harness-tui-bp-dialog…` folders are old leftovers; passing tests leave none.)
 10. 2026-12-15. The revision dialog floats one column inside the frame. The map says "did not link"
     of a test with a C++ file; "0 passed, 0 failed" must never read as a pass.
 11. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; greyed items are not
@@ -120,30 +123,28 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   in its FIRST brief the rule in a sentence and the order to list every reader of it.
 - **"All", "every", "never" or "wherever" about what was compared** is written only beside a list of
   every record that could contradict it; otherwise it is not written.
-- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how; about 45
-  minutes for all eight crates, named in its header; in the background, under `nice`; never two at
-  once in one checkout; read every line before pushing; `request_keep_awake` holds off the laptop's
-  sleep). After a push, copy `harness`, `harness-tui` and `harness-mcp` from `target/debug/` to the
-  downloads folder's `ruharness-bin/`, never while a run uses them. Touch no crate source while it
-  runs: a file newer than the built program makes harness-mcp's tests refuse. Timed tests that fail
-  under load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`,
-  `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`; core
-  `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`,
-  `an_ignored_sighup_stays_ignored_when_detached`,
+- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how and names the eight
+  crates; about 45 minutes; in the background, under `nice`; never two at once in one checkout; read every line
+  before pushing; `request_keep_awake` holds off the laptop's sleep). After a push, copy `harness`,
+  `harness-tui` and `harness-mcp` from `target/debug/` to the downloads folder's `ruharness-bin/`, never while
+  a run uses them. Touch no crate source while it runs: a file newer than the built program makes harness-mcp's
+  tests refuse. Timed tests that fail under load are re-run alone: tui `chat_e2e`,
+  `three_screens_in_four_themes`, `an_exited_leaders_pipes_are_read_first`,
+  `the_hint_line_says_what_the_selected_row_is`; core `a_reader_never_makes_a_writer_fail`; cli
+  `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
   `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`,
   `a_signal_during_a_map_leaves_no_scratch_folder`.
 - **Scratch copies** (all under `~/code/ruharness-test-downloads/`; a copied project needs
   `RUHARNESS_ADOPTED=<its trust file>` on each command): `zstd-run` (tool `t-zstdcli`, trust
-  `zstd-run-adopted.toml`; `zstd/` is the untouched download; `zstd-logs/` holds every log,
-  the writers' notes and brief, and `q.sh`, `m.sh`, `h.sh`, which run one harness command at
-  a time under a lock), `cjson-mem`, `cjson-mem2`, `cmark-speed`, `cjson-memproof/`.
-  Programs built from downloads run in `sandbox-exec`.
+  `zstd-run-adopted.toml`; `zstd/` is the untouched download; `zstd-logs/` holds every log, the writers' notes
+  and brief, and `q.sh`, `m.sh`, `h.sh`, which run one harness command at a time under a lock), `cjson-mem`,
+  `cjson-mem2`, `cmark-speed`, `cjson-memproof/`. Programs built from downloads run in `sandbox-exec`.
 - **Pictures:** `devtools/screens/make.py` (its README has the line). Nothing runs the
   scenes: run it after a change to the journey's words, or a scene breaks unseen.
 - **Hand-offs:** `--provider external --model <the model that answers>` (on 2026-12-22
   `claude-opus-5-6`); the tool writes `<key>.request.json` and waits for `<key>.response.json`
   (check the name is free); an Opus subagent answers "from the request alone" (effort high). It
   is never told why an answer was refused; a piece refused by our fault waits; keep their notes.
-- **Once per checkout:** `harness state status --target targets/zopfli --adopt`. `bench check
-  --replay` needs the gitignored `targets/tractor/.scorer-vendor/` and `.bench/` (the person
-  copies them) and a quiet machine: 198 reproduce, 2 expected divergences, about 28 minutes.
+- **Once per checkout:** `harness state status --target targets/zopfli --adopt`. `bench check --replay` needs
+  the gitignored `targets/tractor/.scorer-vendor/` and `.bench/` (the person copies them) and a quiet machine:
+  198 reproduce, 2 expected divergences, about 28 minutes.

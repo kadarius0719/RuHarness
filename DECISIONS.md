@@ -157,6 +157,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-24 — **A scenario may put more files beside its input (gate `q54`)** — `files = […]`, 1 to 8, the same for the C and the Rust; 12 arguments, 8 before; nothing older changes a byte; only what a run made or changed is told as left; a third state for the report on real inputs; four reads and four false sentences before the gate; zstd: four new scenarios of the session's (48, the limit), a dictionary used and trained, 29,520 runs in 36 forms agree, 914 of 1,563 functions seen, four pieces reached by neither; known and not mended.
 - 2026-12-25 — **The tool runs a project's own tests (gate `q55`)** — `harness own-tests init | run`: the person's own command, with the C, with a stand-in that only fails, with the program as it stands; what "passes" needs; the first confinement that refuses by default, and two facts about how macOS reads one; four reads, three of them no; what an honest test loses in it; zstd: its main test script (default form) and all 64 command-line tests pass with the Rust; a speed observation for the person; leftovers on the disk; known and not mended.
 - 2026-12-25 — **Every count of a program's pieces says the status' number (gate `q55b`)** — "46 of 47" where the status says "46 of 46"; one count for `build --to`, `own-tests`, `inputs check` and the status; "all" and "the Rust program" only when no piece stays C, `stay_c` beside the count; `inputs check` had called a program with a piece in C the Rust program; known and not mended.
+- 2026-12-25 — **A program under test runs in a confinement that refuses by default (gate `q56`)** — the judge's test programs, the whole program in a scenario and the measured program on the own-tests profile's lists, held against all 210 acts macOS 27.0.1 knows; the tools', the map's and the scorer's still allow by default, with plain refusals added; a clone of a folder brings what is closed inside it, and what `main` allowed until then; the harness no longer follows a link a run left; ten reads, nine of them no, and a gate started too early; what a real program loses in it; zstd: 46 pieces, 48 scenarios, 29,520 runs and both of its own suites as before; leftovers on the disk; known and not mended, first the second process that outlives a run (`q57`).
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -10834,3 +10835,322 @@ the entry before). Every line now says "the program as it stands (all 46 pieces 
   Rust", every piece a cell) and its counts of the pieces "that can move" (the short title "name · 2/3 in Rust").
 
 **Revisit when** the cockpit's three ways of counting pieces confuse a person.
+
+## 2026-12-25 — A program under test runs in a confinement that refuses by default (gate `q56`)
+
+**Seen.** Round `q55` turned the own-tests confinement to refuse by default. The five older ones (the judge's
+test programs, the whole program in a scenario, the measured program, the tools, the project map's compiler)
+allowed everything they did not refuse. Before any change the builder asked macOS about each, with
+`sandbox_check`, never by trying. Each of the five allowed 183 of the 210 acts macOS 27.0.1 knows. Open in all
+five: control of another process; every service of the system but those that open or start things (so the
+clipboard's, the keychain's, the log's, the accounts'); the terminal; System V and POSIX shared memory; whether a
+file that may not be read is there; reading `/var/folders`. Open in all but the map's: reading `/tmp` and
+`/Users/Shared`. Open in run, tool and map: signals to other processes. The contents of the home folder and of the
+project could not be read in the three that run a program under test; the tools and the map's compiler read the
+project they compile, and the tools the folders of cargo and rustup. Nothing shows that any program used any of
+it. The round was the session's decision under the person's "keep going", not an order of theirs.
+
+**The rule of the round,** in the first brief: a program built from the project can do nothing to what lies
+outside its run, and learn nothing of it but what `docs/SCHEMAS.md` says it can; what the profile does not name is
+refused. Three bounds. No verdict, record or digest changes. Nothing that passes today fails: a program that does
+what C and Rust programs ordinarily do behaves the same. And a lock is asked about, never tried: no test reaches
+for the person's terminal, clipboard, files or another program's process.
+
+**Decided and built.** One Opus builder in its own worktree, branch `q56-fences` from `b6846806`. 33 commits on
+`main`, `98ee6b34..01a65a86`: 27 are the builder's, taken by cherry-pick, the code proved equal to its tip each
+time by the session's account. Six are the session's: five of documents alone and one that adds a name to a rule
+(no tool may ask the system for an administrator's right). 33 files, 3,355 lines added and 481 removed (under
+`crates` 30 files, 2,833 added and 453 removed); no `Cargo` file, nothing in `harness-core` or `targets/`.
+- *Seven profiles* (`crates/harness-oracle/src/sandbox.rs`; `docs/SCHEMAS.md`, "The confinements of what the
+  harness runs"). The first three below are one text with few differences, made by one function
+  (`render_program_fence`). In own tests one rule changed this round, on a program's own output (below).
+
+| Profile | What runs in it | What it does not name is |
+|---|---|---|
+| run | a built test program of a piece; the whole program on the check's own samples; the program the project map builds to try it; `doctor`'s few lines | refused, since this round |
+| scenario | the whole program in a feature's scenario, the features map, a watched run, `inputs check`, the check of a cut | refused, since this round |
+| perf | the whole program while its speed is measured, and the launcher's second half that starts it | refused, since this round |
+| own tests | a project's own test command, on a copy of the project | refused, since `q55` |
+| tool | `cc`, `cargo`, `rustc`, `nm` and the other tools; of what they build only the build scripts of the crates the benchmark's scorer is made of | allowed |
+| map | the C compiler while the project map is made | allowed |
+| score | the program that scores a benchmark case; a profile of its own now, the old run text | allowed |
+
+- *What must work* is a C program, `crates/harness-oracle/src/sandbox/works.c`: some forty things a C or Rust
+  program ordinarily does, each checked by its result (but a line to the system log, of which there is none to
+  see). Two tests hold its lines: with no confinement and in run and scenario
+  (`what_a_program_ordinarily_does_works_under_every_run_profile`), and in perf
+  (`what_a_program_ordinarily_does_works_in_a_measured_run`). An act is allowed only because one of these lines, or
+  a test, fails without it.
+- *What must not* is asked of macOS from outside, about a held program, in run, scenario and perf and in the three
+  that allow by default (`the_system_says_no_to_every_act_a_program_may_not_do`). Its control is exact: with no
+  confinement the same questions must be answered "yes", but for a named list of acts macOS keeps from every
+  ordinary program.
+- *The texts are pinned by tests,* all but the score profile's. The long list of acts refused by name is written
+  out by hand in the own-tests profile's test alone; those of run, scenario and perf take it from the constant.
+  Another test holds that each of the four profiles that refuse by default rules on every one of the 210 acts
+  (`a_turned_profile_rules_on_every_act_of_the_list`).
+- *The three that still allow by default* got plain refusals they lacked: signals outside the confinement; control
+  of another process; the terminal; the clipboard's service; System V pieces; the camera and the microphone;
+  `revoke` and `searchfs`; asking for an administrator's right, on which macOS may show its password dialog;
+  changing this computer's accounts; the clone of any folder; and the clone of a file wherever reading it is
+  refused by a folder's or a file's name.
+
+**Found on the way, and mended in the same round,** each with a test.
+- *A clone of a folder brings what is closed inside it.* macOS asks about the folder named, not about what is in
+  it. The session saw it by hand on scratch folders of its own (19:49), then a test held it under the score profile
+  (`a_clone_of_the_folder_above_brings_the_closed_one`): without the refusal a confined program clones the folder
+  above a closed one and reads the closed file in the copy. Now no folder is cloned from outside a run's own
+  folder, in any profile.
+- *What `main` allowed until this round,* read from its text at `98ee6b34` and checked by two reviewers. Run,
+  scenario and perf closed for reading only the home folder and the target root, not the folder above them, and had
+  no rule on clones. So by their text a program under test could ask for a clone of the folder above the home
+  folder into its run folder. Tool closed the home folder and opened the project in it again (cargo's two
+  credentials files stayed closed), with no rule on clones; no program under test runs there. Map closed `/Users`,
+  `/Volumes`, `/private/tmp` and `/private/var/tmp` whole, with no rule on clones, so by its text `/private` could
+  be cloned. In short: by their text five confinements let a whole folder that lies above a closed one be cloned.
+  The scorer ran in the run profile. Own tests allowed a clone only inside the run. (The session first told the
+  person "four"; corrected to them at 22:58, on the tenth reviewer's reading.) Nobody tried a clone on a real
+  folder of the person's, and nobody will: what macOS's own checks on each file would have done is not known.
+  Nothing shows that any program did it.
+- *The harness itself, which is not confined, followed a link a run left.* A run may write its own folder, the
+  folder itself included. The look at what a run left (`crates/harness-oracle/src/left.rs`, older than this round)
+  went into a link put in the folder's place: the builder's test saw it list and read a closed file before the
+  change. Its reports give counts and sizes, never names. The same held for reading back a run's record (the
+  boundary check's, the notes of the features map and of a watched run, the scorer's report). Now one question
+  (`left::is_real_folder`) is asked before each, and a link is recorded as a link. And a run that shuts its own
+  folder no longer passes for one that left nothing.
+- *Rust's `std::fs::copy`* asks for a clone first and gives the error back where that is not permitted. In the
+  first version of the new confinement a copy of a system file failed that had worked before. So a file, never a
+  folder, may be cloned wherever it may be read.
+- *A library* may be loaded from what a program may read of the closed folders (its own folder, a given input), as
+  before the round. *Its own output by name* (`/dev/stdout`, `/dev/stderr`, `/dev/fd/N`, as `-o /dev/stdout` does)
+  may be written, which run, scenario and perf refused on `main` too: writing data and no more.
+
+**Ten reads by ten fresh reviewers.** Each was an Opus reviewer, read only, given the rule and the questions and
+not the builder's conclusions.
+1. *About 17:52, the first ten commits: no.* No hole in the rules. Untrue sentences on the new page: a forked child
+   can outlive a run; what was tried; what can be learned was understated; the list of what the three leave open
+   was not whole. And things a real program does that nobody had tried: Rust's copy, a socket pair, a named pipe.
+2. *About 18:55, thirteen commits: no.* One hole, let into the new text by the first mend: a whole folder above a
+   closed one could be cloned, while the page said a clone gives nothing that reading does not. The page also said
+   that a library could be loaded from the run's folder, and the rule refused it.
+3. *About 20:03, seventeen: no.* No way out of a run in the four turned profiles. In tool, map and score no line
+   refused the clone of a closed file, and the page's reason why macOS refuses it by itself was contradicted by one
+   of the tool's own tests. The session tried it by hand: macOS refused the clone when any one of reading the
+   file's data, its metadata or its extended attributes was refused (why the own-tests profile differs is not
+   known). It ruled that the three refuse it by a rule of their own. Sentences.
+4. *About 20:34, twenty: no.* No hole in the rules of the seven profiles. Sentences; and it named the older gap in
+   `left.rs`, which the session took into the round, and `-o /dev/stdout`.
+5. *About 21:08, twenty-three: no.* No hole in the profiles. The reading back of a run's record went through a
+   link, with no race needed; a run could hide what it left by shutting its folder; sentences. From this mend on
+   every claim on the page that a test asks, tries or holds something names the test.
+6. *About 21:39, twenty-five: a narrow no.* No hole, no weakened test, nothing an ordinary program does that would
+   fail unsaid, and in its words nothing in the code to change. Seven sentences, among them the tool's words for a
+   shut folder in the usual scenario, and a named pipe that a second process puts in a file's place, on which the
+   harness would wait (inferred). The mend changed documents and comments only.
+7. *About 21:49, twenty-seven: no,* three things. (a) The rule that lets a program write to its own output by name
+   allowed every kind of writing (`file-write*`), where writing data is all that is needed. Such a name stands for
+   whatever file is open under the number, and the reviewer feared a change of the mode, times or owner of a file
+   outside the run that the program has open for reading. The session tried it by hand at 21:49 on scratch files of
+   its own: macOS refused each such change under the wide rule and under a narrow one, and the file was unchanged.
+   So it was no hole on macOS 27.0.1, and the rule was narrowed all the same (`file-write-data`) in all four
+   confinements, with a line in `works.c` and one in the own-tests test. (b) The example
+   `crates/harness-oracle/examples/cut_proof.rs`, older than the round, run by hand only and nowhere in the tool's
+   own path, read and then emptied every entry a run left, following links. A program built from downloaded C could
+   have left a link to a file outside its run, and the example would have emptied that file. The builder showed it
+   on a scratch file of its own: the old code emptied it, the new leaves it whole. Nothing shows that it ever
+   happened to a real file; whether the example was ever run on a program that leaves links is not known. Now it
+   looks without following, empties plain files only, and reads the program's output through the handles it opened
+   itself. (c) A comment that was not true.
+8. *About 22:40, thirty-one: no,* for three sentences of the page; no hole, no weakened test, no code to change.
+   (a) The refusals that rest on how macOS reads a profile are not two: the reviewer's script over the 210 names
+   found `process-exec-update-label` too. A script of the session's own gave four acts refused by their own names
+   and by nothing after, in groups the texts allow: `file-read-xattr`, `file-write-setugid`,
+   `file-write-finderinfo`, `process-exec-update-label`. (b) A plain file or a pipe that a program puts in the
+   place of its run's folder stays in the temporary folder: the harness removes with a call for folders and drops
+   the error (the session tried the call alone at 22:42: "Not a directory", still there). (c) Two of the three
+   pinned texts take the long list of refused acts from the constant itself. The session mended the page.
+9. *About 22:50, thirty-two: a narrow no;* no hole, no weakened test, no code to change. One list was short by one:
+   the harness reads a record back after a watched run too (`watched.rs`), by the same reading, which follows no
+   link. The session mended the page and added two things readers had asked for twice: that what a person runs by
+   hand out of the repository (`cut_proof.rs`, `devtools/project-map/closure.py`) compiles a project's C with a
+   plain `cc` in no confinement, and the three allowances that rest on how macOS reads a profile.
+10. *About 22:57, thirty-three (`98ee6b34..01a65a86`): yes,* "it can go to the gate as is". It read the clone rule
+    shape by shape and found no way round, held the page's lists and tables against the code, and found no test
+    weakened. (One test was removed with the switch it covered, a "no toolchain" mode of the tool profile that only
+    tests used.) What it called worth knowing is among the debts below.
+
+**Tests.** harness-oracle has ten more than at gate `q55b` (885 against 875), the other crates as many as then:
+eleven new, one removed (above), one renamed. New beside those named above: `no_signal_goes_from_one_run_to_another`,
+`a_link_in_the_place_of_a_run_s_folder_is_not_followed`, `a_run_that_shuts_its_folder_does_not_hide_what_it_left`,
+`a_link_in_the_folder_s_own_place_is_recorded_and_never_followed`, `a_folder_that_was_shut_is_recorded_as_shut`,
+`a_report_behind_a_link_is_no_report` and `what_a_run_left_is_emptied_and_no_link_is_followed`.
+
+**Where the session was wrong.**
+- One truth in its first brief was not one: a program's own arguments are not refused (macOS told a program its
+  own). The page says what the rule says and what macOS answered.
+- Its record of gate `q55` said two cockpit tests leave a folder at every run. They do not (fixed 2026-12-18). The
+  builder found it; corrected the same day (`98ee6b34`).
+- It told the person that the second reviewer's hole "came in with the first mend" and was "read from the rules,
+  not tried". Both were too weak: it then tried it, and the older profiles on `main` had it too. Corrected to the
+  person within the hour.
+- It repeated a reviewer's sentence that the look's reports "name the files". They give counts and sizes. Corrected
+  to the person.
+- Its 14:04 count of leftovers in the temporary folder ("136 entries", gate `q55`'s entry) looked at a few name
+  patterns only. The whole count is at the end of this entry.
+- *It started a gate before a reviewer's yes, once, and it cost a gate.* After the sixth read ("nothing in the code
+  to change") and a mend of sentences only, it started the gate at 21:43 on `d7d700dd` and had the seventh reviewer
+  read at the same time. That is against its own rule that the gate runs only on code a reviewer has cleared, and
+  it told the person so. The seventh reviewer then found what needed code. That gate ran to its end as information
+  (the first run of the cli crate since the second mend) and carried no push; the gate that did is `q56b`. The rule
+  stands as written.
+- Its rule in one brief, "nothing is cloned but a folder the test itself made", was wider than meant, and the
+  builder rightly left a test out until it had asked. Two tests clone the small system folder
+  `/private/etc/pam.d` into their own temporary folder where they run with no confinement, as their control:
+  accepted (public settings of the system, nothing of the person's).
+
+**What a real program loses in the new confinement.** The session's decisions; the person may overrule them.
+`docs/topics/judge.md` says each with the way on.
+- In a closed folder a program is told "not permitted" for a name that is not there; in run it was "no such file"
+  before. A program that goes on only after "no such file" stops, with the C and with the Rust alike. The whole
+  program on the check's own samples and the project map's trial start in the project's top folder, which is
+  closed: there every bare name is refused. A scenario, a test program and a speed measurement start in a fresh
+  folder of their own, where a missing file is simply missing.
+- Other disks (`/Volumes`) and the shared temporary folders (`/tmp`, `/var/tmp`, `/var/folders`) are closed for
+  reading in run, scenario and perf since this round.
+- Refused as well: the terminal, the clipboard, other programs, shared memory by name, and the special memory
+  (`MAP_JIT`) in which some language runtimes write machine code.
+- Two things go without an error: a line to the system log is lost, and a copy over a file that is there does not
+  bring marks such as "hidden" or "locked", nor access rules.
+
+**The clock,** local time (UTC-8), 2026-12-25, from `date` and the logs. The builder's first ten commits came back
+at 17:38. The mends came back at 18:46, about 19:47 (with a small one more by 19:54), about 20:25, about 20:59,
+about 21:30, about 21:42 (sentences) and about 21:58; the session's own two mends of the page were done by 22:43
+and 22:51. The reads stand above with their times. Gate `q56b` ran from 22:57:37 to 23:46:12, pushed at 23:46; its
+three programs were put in place for the trial at 23:46:37. The proof on zstd ran from 23:46:53 to 00:41:37 on
+2026-12-26.
+
+**Speed of the turned confinement,** the builder's measure, before the mends. 1,000 scenario runs through the
+harness, three rounds each: 61.15, 61.56 and 61.74 ms a run before; 61.57, 61.48 and 61.70 ms after. `sandbox-exec`
+alone with a tiny program: 6.52 to 6.74 ms before, 6.95 to 7.03 ms after. An empty program under perf counts about
+8.80 million instructions, against 8.74 million before.
+
+**The gate.** `q56b` on `01a65a86`, the commit the tenth reviewer cleared, all eight crates, 22:57:37 to 23:46:12,
+clean: format, clippy and build exit 0; none failed; the guide check 1 pass line; the kickoff 149 lines. Passed:
+core 633, llm 490, oracle 885, cli 384, tui 1,026, mcp 102, scan 160, detect 13. The earlier gate `q56` (21:43:04
+to 22:31:42, on `d7d700dd`) was clean too, with 884 for oracle, and carried no push. Before the gate a staged build
+of `01a65a86` read the real zstd run, as one had after each mend: `harness run --list` printed what it printed with
+the `q55b` build ("every piece is in Rust and accepted"), and `harness state status` was byte for byte the status
+after the last proof. By hand at 22:34, on scratch files, six ways a shell script writes to its own output
+(`> /dev/stderr`, `>> /dev/stdout`, `tee /dev/stderr`, `> /dev/fd/3`, `>> /dev/fd/2`, `dd of=/dev/stdout`) gave
+byte for byte the same under the wide rule and the narrowed one.
+
+**On the zstd trial,** the real one of 2026-12-22, all 46 pieces in Rust, with the `q56b` build, one harness command
+at a time, 23:46:53 to 00:41:37.
+- *Each piece checked again.* `harness verify` for each of the 46, one after the other (23:46:54 to 00:17:40):
+  each ended with 0 and "GREEN — status set to verified". So the test programs, the builds with the memory
+  checkers, the judge's three samples and the 48 scenarios ran inside the new confinements and gave what they gave
+  before. `harness verify --behind` then said "every piece in Rust is checked on the program as it stands —
+  nothing to do".
+- *`harness inputs check`* (00:17:41 to 00:37:54): 29,520 runs, 820 inputs in 36 ways. The Rust program and the C
+  program agree on every one; 7,078 ended with an error on both sides. 7,200 of those runs were watched and seen to
+  run 809 functions of the C, 133 of which no scenario ran; with the scenarios 914; four pieces by neither
+  (`u-datagen`, `u-lorem`, `u-benchfn`, `u-zstd_compress-8`). All these numbers are those of gate `q54`.
+- *`harness own-tests run`* (ended 00:41:29): both of zstd's own suites pass with the program as it stands, all 46
+  pieces in Rust, with the narrowed rule on a program's own output. `play` (`./playTests.sh`) took 21.6 s, and 21.9
+  s with the C; `cli` (`./cli-tests/run.py`) 1 min 04 s, the same with the C. Neither passes with the stand-in.
+  "Passes" means that the command ended with 0.
+- *`harness export`:* the judge's three samples identical; the Rust program written again, 45 pieces and its start
+  (the 232 files of the earlier export removed first).
+- *`harness state status`* after it is byte for byte the status after the last proof, but for the date of the
+  export.
+- The last sixteen scenarios and the suites file are the session's drafts, for the person to decide on, as before.
+
+**What it shows, and what it does not.** On this one project nothing that passed before fails inside the new
+confinements: 46 pieces, 48 scenarios, 29,520 runs, both of the project's own suites, the export. It does not show
+that the confinements hold against a program that tries to get out. That rests on the tests that ask macOS about
+each act, on the pinned texts and on ten reads, on macOS 27.0.1 on one computer. Not run in the proof: `harness
+perf` (the gate's tests alone ran the perf profile), a project map of a new project (its trial program runs in the
+run profile), the benchmark's scorer. Other projects may meet a refusal nobody has listed; the one the session
+expects first is "not permitted" where a program was told "no such file" before.
+
+**Known, and not mended.**
+- *A second process of a test program is not ended when the program ends by itself* (run profile;
+  `crates/harness-oracle/src/exec.rs`). It can go on using the processor, the memory and the disk, make the run's
+  folder again after the harness removed it, and race the harness's look, its reading back and its clean-up,
+  between seeing that a folder is one and going into it. The harness makes folders writable before it removes them;
+  in that race a folder behind a link could get the permissions the program chose plus the owner's rights. All
+  inferred, none tried. **The next round, `q57`, ends every process of a run before the harness looks at, reads
+  from or cleans its folder.** Ending the group is not enough (`setsid` is not refused): it needs what the
+  own-tests helper does.
+- *Two more that go with `q57`.* A plain file or a pipe put in the place of a run's folder stays behind in the
+  temporary folder. And the harness opens a file a run left without a time limit: between its look and its opening
+  a second process could put a named pipe there, and the harness would wait (run and the scorer; inferred).
+- *Tool, map and score still allow by default.* The page lists by name what they leave open; among it, a closed
+  file's name is told to who guesses its number (`fsgetpath`; a name, not the contents). Turning them is a later
+  round.
+- *The door for the harness's own tests:* in run the folders named `ruharness-turns-…` beside the run's own may be
+  read (tests use them to make a program wait). It is product code that exists for tests. The first reviewer's
+  idea: switch it on by a variable in the harness's own environment.
+- *What rests on how macOS 27.0.1 reads a profile* (a rule on one act holds against a later rule on a group). Four
+  refusals (the eighth read, above): a line at the end of each text that refuses them once more, as two others have
+  already, would make them hold under either reading; not done, since it would change the rules after the code was
+  cleared. And three allowances: the one account service, a program's own faults in run, its own resource use.
+  Read otherwise they would be refused, not opened, and the tests would show it.
+- The own-tests confinement refuses Rust's copy of some system files (`/etc/hosts`): said on its page, not widened.
+- A clone keeps a file's "locked" mark, and the harness then cannot remove that run's folder (seen); maybe the same
+  for access rules that forbid deleting (inferred). A crash may leave a crash report in the person's Library
+  folder, as for any program (nobody looked).
+- The benchmark's scorer could not be run here: its new profile is held by the asking test and the clone test, not
+  by a run of the real runner; and no test pins its text whole.
+- Helpers of tests that walk folders and follow links (the builder's list, read and not tried): in
+  `crates/harness-cli/tests`, `cut_files.rs`, `measure_again.rs`, `allow.rs`, `build.rs`, `memory_checker.rs` and
+  the `copy_dir` helpers. They read or list, and change nothing. `devtools/php-trial/hashids/plant.php` reads and
+  fills again one output file by name, inside its container's paths.
+- Sentences of the page the tenth reviewer would tighten; the page went to the gate as it was cleared. The
+  paragraph on what a person runs by hand names two tools and reads like the whole list
+  (`devtools/scale-probe/probe.py` builds and runs its own made-up C with no confinement;
+  `devtools/php-trial/hashids/checks.sh` runs a translated library in a Docker container). An older sentence leaves
+  out that in scenario too questions about a process are limited to itself. The paragraph on what is newly closed
+  does not name `/Users/Shared`, other accounts' home folders, or a cargo or rustup home outside the home folder
+  (the table lists `/Users`). And of the terminal's devices, reading extended attributes and cloning are not refused
+  by name in the three program profiles (no practical effect seen).
+- Not a debt: `devtools/clean-builder-builds.sh` asks once whether a program runs out of a build folder, by the
+  folder's full path (`pgrep -f`). The builder noticed it. It is one question and not a wait, and its only effect
+  is to refuse a delete. Left as it is.
+
+**The builder's slips, told to the person;** they are why the rules in the briefs were tightened.
+- In the first round it stopped two of its own test runs part-way, listed names in the temporary folder, and
+  committed the run profile before one test file had passed again. A scratch question about a second process ended
+  its own held program in the perf profile.
+- In the mends its trial script removed and made again its own scratch folder. It locked a few scratch files and
+  took the marks off again. It wrote "own arguments are refused" unchecked and took it out. It asked macOS about
+  paths that are not there and took "no" as proof (macOS says no to any program for such a path; found in the third
+  mend, and the questions changed). The wrong reason for the clone was its own. By hand it cloned the small system
+  folder before the rule was in, and opened three devices for writing with no confinement (nothing was written). It
+  started several waits on one result file at once (all ended by themselves).
+- In the fifth mend it cut the sentence on which lists of `works.c` run with the plain build alone, and the page
+  then claimed too much (the sixth reviewer found it). In the seventh it added temporary tests to `sandbox.rs` for
+  its hand trials and put the committed text back each time. Its first try at putting the old rule back changed
+  nothing, so that run proved nothing. The second did: with the wide rule back four tests failed, the three pinned
+  texts and the one that holds a rule on every act.
+
+**Left on the person's disk;** nothing was deleted, the person decides.
+- *The temporary folder,* measured by the session at 20:32 by names, dates and sizes only, nothing opened. It holds
+  266,280 entries; 265,843 are the tool's own tests' (`harness-…`, `ruharness…`): 263,366 of them empty folders,
+  13,363 files in the rest, 588 MiB in all. Nearly all were made on 2026-12-18 or before (57,573 on 2026-12-15
+  alone); since 2026-12-19 between 36 and 231 a day, 101 on 2026-12-25. So the fix of 2026-12-18 (a test that passes
+  removes its folder) worked; macOS emptied the old folders and left the folders. The largest: eleven
+  `harness-no-test-…` entries, 211.5 MiB, eight of them made on 2026-12-25; one `ruharness steer …` (133.7 MiB) and
+  one `ruharness-chat-…` (102.1 MiB), both of 2026-12-22. The name `harness-no-test-…` is given by
+  `crates/harness-cli/tests/stays_c.rs`, whose tests by their text remove the folder when they pass; why these
+  stayed is not known. The person was asked at about 20:33 whether to remove the empty ones with `rmdir` and to see
+  a list of the rest. No answer yet; nothing is removed before it.
+- *Of this round:* the builder's worktree and branch `q56-fences`, and those of these records; its build folder
+  (about 12 GB), which goes through `devtools/clean-builder-builds.sh` under the standing yes; test folders of runs
+  made to fail on purpose (`ruharness-oracle-…`, `ruharness-turns-…`) in the temporary folder; the session's scratch
+  folders in its own worktree's `target/scratch/`.
+
+**Revisit when** a real project's program needs one of the refused acts; a new macOS comes (the list of 210 acts,
+the two facts about how a profile is read, what macOS refuses by itself); `q57` lands (then the races named above
+are closed and the page's sentences on them go).
