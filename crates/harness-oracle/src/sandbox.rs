@@ -255,11 +255,10 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
     if let Some(tmp) = &spec.host.tmpdir {
         out.push_str(&format!(" (subpath {})", sbpl_string(tmp)?));
     }
-    out.push_str(
-        " (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n",
-    );
+    out.push_str(" (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n");
     out.push_str(&harness_dirs_tail(spec.host)?);
     out.push_str(NO_STARTS_THROUGH_THE_SYSTEM);
+    out.push_str(PLAIN_REFUSALS);
     Ok(out)
 }
 
@@ -341,11 +340,12 @@ pub(crate) fn render_map_profile(spec: &MapSpec<'_>) -> Result<String, Error> {
     }
     out.push_str(&format!(
         "(deny file-write* (subpath \"/\"))\n(allow file-write* (subpath {}) \
-         (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n",
+         (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n",
         sbpl_string(spec.fresh)?
     ));
     out.push_str(&harness_dirs_tail(spec.host)?);
     out.push_str(NO_STARTS_THROUGH_THE_SYSTEM);
+    out.push_str(PLAIN_REFUSALS);
     Ok(out)
 }
 
@@ -373,7 +373,7 @@ pub(crate) fn render_run_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
         programs: &[spec.bin],
         read_files: spec.read_files,
         tmpdir: spec.tmpdir,
-        job: Job::TestProgram,
+        job: Job::Test,
     })
 }
 
@@ -387,16 +387,16 @@ enum Job {
     /// Rust piece that did so that it "tampered with the guard": where it could
     /// not, nothing would be there to be seen, and a verdict would change
     /// (`tests/boundary.rs`, "each integrity check catches its own tamper").
-    TestProgram,
+    Test,
     /// A whole program in one of the person's features, or beside the C on one
     /// of their files: the C's or the one with the Rust in it, both in the same
     /// fence. One process, which signals only itself: what outlived a run could
     /// disturb the next.
-    WholeProgram,
+    Whole,
     /// The same program while its speed is measured, started by the launcher's
     /// second half (`perfgo.c`), which the run may start and read as well. A
     /// fork ends it on the spot: what a second process costs is in no figure.
-    MeasuredProgram,
+    Measured,
 }
 
 impl Job {
@@ -404,12 +404,12 @@ impl Job {
     /// and ask about.
     fn rules(self) -> (&'static str, &'static str) {
         match self {
-            Job::TestProgram => (
+            Job::Test => (
                 "(allow process-fork)\n(allow mach-task-exception-port-set (target self))",
                 "same-sandbox",
             ),
-            Job::WholeProgram => ("(deny process-fork)", "self"),
-            Job::MeasuredProgram => ("(deny process-fork (with send-signal SIGKILL))", "self"),
+            Job::Whole => ("(deny process-fork)", "self"),
+            Job::Measured => ("(deny process-fork (with send-signal SIGKILL))", "self"),
         }
     }
 }
@@ -501,7 +501,7 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
         }
     }
     let told = match (fence.job, fence.tmpdir.parent()) {
-        (Job::TestProgram, Some(beside)) => format!(
+        (Job::Test, Some(beside)) => format!(
             "(allow file-read* file-test-existence (prefix {}))\n",
             sbpl_string(&beside.join(TESTS_FOLDERS))?
         ),
@@ -587,10 +587,11 @@ pub(crate) fn render_score_profile(spec: &RunSpec<'_>) -> Result<String, Error> 
     out.push_str(&format!(" (subpath {tmp}))\n"));
     out.push_str(&format!(
         "(deny file-write* (subpath \"/\"))\n(allow file-write* (subpath {tmp}) \
-         (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n"
+         (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n"
     ));
     out.push_str(&harness_dirs_tail(spec.host)?);
     out.push_str(NO_STARTS_THROUGH_THE_SYSTEM);
+    out.push_str(PLAIN_REFUSALS);
     Ok(out)
 }
 
@@ -619,7 +620,7 @@ pub(crate) fn render_perf_profile(spec: &PerfSpec<'_>) -> Result<String, Error> 
         programs: &[spec.bin, spec.perfgo],
         read_files: &[],
         tmpdir: spec.tmpdir,
-        job: Job::MeasuredProgram,
+        job: Job::Measured,
     })
 }
 
@@ -650,7 +651,7 @@ pub(crate) fn render_scenario_profile(spec: &RunSpec<'_>) -> Result<String, Erro
         programs: &[spec.bin],
         read_files: spec.read_files,
         tmpdir: spec.tmpdir,
-        job: Job::WholeProgram,
+        job: Job::Whole,
     })
 }
 
@@ -930,6 +931,37 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 (allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
 "##;
 
+/// The refusals the profiles that still allow what they do not refuse have
+/// beside those of their own: the toolchain's, the map's compiler's and the
+/// benchmark scorer's. Each is an act that reaches outside and that no
+/// compiler, linker or `cargo` makes; each was asked about with `sandbox_check`
+/// on macOS 27.0.1 before it was refused here (yes) and after (no), but for the
+/// calls refused by number, which cannot be asked about; none was tried but
+/// signal 0, between two processes of a test. `cargo` ends the compilers it started, in the same confinement:
+/// that signal stays.
+/// - a signal to a process outside;
+/// - control of a process, by name and by number;
+/// - the person's terminal: reading, writing and its settings (a tool's words
+///   reach the harness through pipes);
+/// - the clipboard's service;
+/// - System V shared memory, semaphores and queues, which outlive a run;
+/// - the camera, the microphone, taking a terminal from who has it open, and
+///   the search of a whole disk by file names.
+///
+/// What else reaches outside is listed in docs/SCHEMAS.md and left: that a
+/// tool never needs it is not plain.
+const PLAIN_REFUSALS: &str = r##"(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port mach-task-inspect mach-task-name mach-task-read system-suspend-resume)
+(deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
+(deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
+(deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
+(deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
+(deny ipc-sysv*)
+(deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
+(deny device-camera device-microphone file-revoke file-search)
+"##;
+
 /// What every turned profile ends with, whatever its middle allows. `whose`:
 /// the processes it may signal and ask about (`self`, `same-sandbox`: those of
 /// its own run); `told`: what it may ask of them.
@@ -1075,6 +1107,19 @@ pub(crate) mod tests {
         assert_eq!(text, expected);
     }
 
+    /// What the texts below end with, by hand.
+    const PLAIN_BY_HAND: &str = r##"(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port mach-task-inspect mach-task-name mach-task-read system-suspend-resume)
+(deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
+(deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
+(deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
+(deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
+(deny ipc-sysv*)
+(deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
+(deny device-camera device-microphone file-revoke file-search)
+"##;
+
     #[test]
     fn mode_matches_wrapper_presence() {
         let expected = if Path::new(SANDBOX_EXEC).exists() {
@@ -1109,11 +1154,11 @@ pub(crate) mod tests {
 (allow file-read* (subpath \"/Users/u/t\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))
 (deny file-read* (literal \"/Users/u/.cargo/credentials.toml\") (literal \"/Users/u/.cargo/credentials\"))
 (deny file-write* (subpath \"/\"))
-(allow file-write* (subpath \"/Users/u/t/migration/build/u1\") (subpath \"/Users/u/t/migration/units/u1/c/target\") (literal \"/Users/u/t/migration/units/u1/c/Cargo.lock\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/private/var/folders/xy/T\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))
+(allow file-write* (subpath \"/Users/u/t/migration/build/u1\") (subpath \"/Users/u/t/migration/units/u1/c/target\") (literal \"/Users/u/t/migration/units/u1/c/Cargo.lock\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/private/var/folders/xy/T\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))
 (deny file-write* (subpath \"/Users/u/Library/Caches/ruharness/perf\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library\") (literal \"/Users/u\"))
 (deny lsopen appleevent-send job-creation)
 (deny mach-lookup (global-name-prefix \"com.apple.coreservices.\") (global-name-prefix \"com.apple.CoreServices.\") (global-name \"com.apple.coreservicesd\") (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.xpc.smd\") (global-name \"com.apple.xpc.loginitemregisterd\"))
-";
+".to_string() + PLAIN_BY_HAND;
         assert_eq!(text, expected);
     }
 
@@ -1661,6 +1706,60 @@ pub(crate) mod tests {
                 .collect();
             assert!(wrong.is_empty(), "the {name} profile: {wrong:?}");
         }
+
+        // The three that allow what they do not refuse say no to what no tool
+        // needs (`PLAIN_REFUSALS`).
+        let mut plain: Vec<[String; 3]> = [
+            "mach-priv-task-port",
+            "mach-task-inspect",
+            "mach-task-name",
+            "mach-task-read",
+            "system-suspend-resume",
+            "ipc-sysv-msg",
+            "ipc-sysv-sem",
+            "ipc-sysv-shm",
+            "device-camera",
+            "device-microphone",
+            "file-revoke",
+            "file-search",
+        ]
+        .map(|act| question(act, "-", ""))
+        .to_vec();
+        for (act, of) in [
+            ("file-read-data", "/dev/tty"),
+            ("file-write-data", "/dev/tty"),
+            ("file-ioctl", "/dev/tty"),
+            ("file-read-data", "/dev/console"),
+        ] {
+            plain.push(question(act, "path", of));
+        }
+        plain.push(question("mach-lookup", "service", "com.apple.pasteboard.1"));
+        for (name, profile) in the_three_that_allow(&spec) {
+            let said = answers(Some(&profile), &plain);
+            assert_eq!(said.len(), plain.len(), "{name}");
+            let wrong: Vec<_> = plain.iter().zip(&said).filter(|(_, yes)| **yes).collect();
+            assert!(wrong.is_empty(), "the {name} profile allows {wrong:?}");
+        }
+    }
+
+    /// The toolchain's profile, the map's and the scorer's, for `run`'s folders.
+    fn the_three_that_allow(run: &RunSpec<'_>) -> [(&'static str, String); 3] {
+        let tool = ProfileSpec {
+            host: run.host,
+            target_root: run.target_root,
+            write_dirs: &[],
+            write_files: &[],
+        };
+        let map = MapSpec {
+            host: run.host,
+            project_root: run.target_root,
+            fresh: run.tmpdir,
+        };
+        [
+            ("tool", render_profile(&tool).expect("renders")),
+            ("map", render_map_profile(&map).expect("renders")),
+            ("score", render_score_profile(run).expect("renders")),
+        ]
     }
 
     /// Live (macOS): no signal leaves a run, not even to another run of the same
@@ -1723,8 +1822,11 @@ pub(crate) mod tests {
             ("run", render_run_profile(&spec)),
             ("scenario", render_scenario_profile(&spec)),
             ("perf", render_perf_profile(&measured)),
-        ] {
-            let profile = profile.expect("renders");
+        ]
+        .map(|(name, profile)| (name, profile.expect("renders")))
+        .into_iter()
+        .chain(the_three_that_allow(&spec))
+        {
             let mut first = start(Some(&profile), &[]);
             let mut said = [0u8; 3];
             let is_in = std::io::Read::read_exact(first.stdout.as_mut().expect("piped"), &mut said);
@@ -1878,11 +1980,11 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
 (allow file-read* (subpath \"/Users/u/code/lz4\") (subpath \"/private/var/folders/xy/T/ruharness-map-1\") (subpath \"/Users/u/Library/Caches/ruharness/work\"))
 (deny file-read* (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))
 (deny file-write* (subpath \"/\"))
-(allow file-write* (subpath \"/private/var/folders/xy/T/ruharness-map-1\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))
+(allow file-write* (subpath \"/private/var/folders/xy/T/ruharness-map-1\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))
 (deny file-write* (subpath \"/Users/u/Library/Caches/ruharness/perf\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library\") (literal \"/Users/u\"))
 (deny lsopen appleevent-send job-creation)
 (deny mach-lookup (global-name-prefix \"com.apple.coreservices.\") (global-name-prefix \"com.apple.CoreServices.\") (global-name \"com.apple.coreservicesd\") (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.xpc.smd\") (global-name \"com.apple.xpc.loginitemregisterd\"))
-";
+".to_string() + PLAIN_BY_HAND;
         assert_eq!(text, expected);
 
         // A home folder outside /Users is denied by name; a cargo home
