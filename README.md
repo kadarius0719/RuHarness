@@ -229,7 +229,10 @@ no reads of your home folder, writes confined to the build folder, scrubbed envi
 and the symbol-set check rejects a candidate exporting more than the unit's symbols or a pre-main
 constructor. Since 2026-12-25 a program built from your project runs in a confinement that refuses
 whatever its rules do not name; the compilers' confinement still allows what it does not refuse.
-`docs/SCHEMAS.md` says what each may do ("The confinements of what the harness runs"), and
+Since 2026-12-26, when a piece's test program ends, whatever it started is ended with it, before the
+judge looks at what it left (not yet so for what a compiler starts); for that the judge builds a
+small helper of its own, with a compiler that belongs to the system (Xcode or the Command Line
+Tools). `docs/SCHEMAS.md` says what each may do ("The confinements of what the harness runs"), and
 `docs/topics/judge.md` what that means for your program.
 
 </details>
