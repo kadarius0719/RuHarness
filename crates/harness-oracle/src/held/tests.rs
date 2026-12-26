@@ -9,7 +9,8 @@ use std::os::unix::fs::OpenOptionsExt;
 /// before anything else, so that every process the program makes holds it: the
 /// pipe is at its end only when all of them are gone. The arguments are how a
 /// second process is made, and how the program then ends; it ends only when
-/// that process said that it is where it was sent, but for `at-once`.
+/// that process said that it is where it was sent, but for `at-once`. One that
+/// `waits`, for its limit, says on the pipe that it does ([`at_its_limit`]).
 const PROGRAM: &str = r#"
 #include <fcntl.h>
 #include <signal.h>
@@ -42,7 +43,7 @@ int main(int argc, char **argv) {
     told[1] = atoi(argv[2]);
     hold();
   }
-  alarm(60);
+  alarm(120);
   int gone = open("gone", O_WRONLY);
   if (argc != 3 || gone < 0 || dup2(gone, 3) != 3 || pipe(told) != 0) _exit(91);
   if (gone != 3) close(gone);
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
   }
   const char *end = argv[2];
   if (end[0] == 's') raise(atoi(end + 1));
-  if (strcmp(end, "waits") == 0) for (;;) pause();
+  if (strcmp(end, "waits") == 0) for (write(3, "w", 1);;) pause();
   if (strcmp(end, "floods") == 0) for (;;) puts("much too much of it");
   printf("after\n");
   return atoi(end);
@@ -215,6 +216,34 @@ impl Gone {
         let ended = self.0.read_to_end(&mut said).is_ok();
         (said, ended)
     }
+}
+
+/// A run that ends at its limit and not by itself: `one` makes it with the limit
+/// it is given, and says what the program had written to its pipe, and what else
+/// there is to look at. When the limit came before the program had said that it
+/// waits (`w`, on a busy computer), the run shows nothing, and is made again with
+/// twice the time.
+fn at_its_limit<T>(mut one: impl FnMut(u64) -> (Vec<u8>, T)) -> T {
+    let mut secs = 1;
+    loop {
+        let (said, out) = one(secs);
+        if said.contains(&b'w') || secs == 64 {
+            return out;
+        }
+        secs *= 2;
+    }
+}
+
+/// A run whose limit came too early is made again, and no other.
+#[test]
+fn a_run_stopped_before_its_program_waits_is_made_again() {
+    let mut limits = Vec::new();
+    let last = at_its_limit(|secs| {
+        limits.push(secs);
+        (if secs < 4 { vec![] } else { b"hw".to_vec() }, secs)
+    });
+    assert_eq!((last, limits), (4, vec![1, 2, 4]));
+    assert_eq!(at_its_limit(|secs| (Vec::new(), secs)), 64);
 }
 
 fn ran(held: Result<Held, Error>) -> (ChildOutput, Record) {
@@ -510,22 +539,34 @@ fn a_program_s_end_is_told_as_it_was() {
     ends.extend([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 15].map(|n| format!("s{n}")));
     ends.extend(["waits", "floods"].map(str::to_string));
     for (i, end) in ends.iter().enumerate() {
-        // Long enough for the program to have come so far on a busy computer.
-        let secs = if end == "waits" { 8 } else { 60 };
         let folder = lab.folder(&format!("{i}"));
         // As it was: the same profile, no launcher.
-        let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("plain", end));
-        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
-        let gone = Gone::open(&folder);
-        let secs_limit = Duration::from_secs(secs);
-        let wait = exec::Wait::Built;
-        let before = exec::run_with_timeout(cmd, "program", secs_limit, 1 << 20, false, wait)
-            .expect("it runs");
-        drop(gone);
+        let as_it_was = |secs| {
+            let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("plain", end));
+            let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+            let gone = Gone::open(&folder);
+            let (limit, wait) = (Duration::from_secs(secs), exec::Wait::Built);
+            let out = exec::run_with_timeout(cmd, "program", limit, 1 << 20, false, wait);
+            (gone.read().0, out.expect("it runs"))
+        };
+        let as_it_is = |way: &str, secs| {
+            let gone = Gone::open(&folder);
+            let run = ran(lab.run(&lab.fence(false, &folder), way, end, secs));
+            let (said, ended) = gone.read();
+            assert!(ended, "{end} after {way}: a process is left");
+            (said, run)
+        };
+        let waits = end == "waits";
+        let before = match waits {
+            true => at_its_limit(as_it_was),
+            false => as_it_was(60).1,
+        };
         for way in ["plain", "setsid"] {
             let what = format!("{end} after {way}");
-            let gone = Gone::open(&folder);
-            let (out, record) = ran(lab.run(&lab.fence(false, &folder), way, end, secs));
+            let (out, record) = match waits {
+                true => at_its_limit(|secs| as_it_is(way, secs)),
+                false => as_it_is(way, 60).1,
+            };
             match (&before.end, &out.end) {
                 (ChildEnd::Exited(before), ChildEnd::Exited(now)) => {
                     assert_eq!(before, now, "{what}");
@@ -540,7 +581,6 @@ fn a_program_s_end_is_told_as_it_was() {
                 assert_eq!(out.stdout, before.stdout, "{what}");
             }
             assert_eq!(out.stderr, before.stderr, "{what}");
-            assert!(gone.read().1, "{what}: a process is left");
             assert_eq!(record.forked, way == "setsid", "{what}");
         }
     }
@@ -626,7 +666,8 @@ fn a_program_leads_a_group_and_no_session_as_it_did() {
     }
 }
 
-/// `itself <signal>`: it sends itself a stop signal, and says so when it goes on.
+/// `itself <signal>`: it says on its pipe that it is about to, sends itself a stop
+/// signal, and says so when it goes on.
 /// `child <signal>`: its child does, and it says what `waitpid` told of that.
 const STOPS: &str = r#"
 #include <fcntl.h>
@@ -644,6 +685,7 @@ int main(int argc, char **argv) {
   fprintf(stderr, "and here\n");
   fflush(stdout);
   if (strcmp(argv[1], "itself") == 0) {
+    write(gone, "w", 1);
     raise(sig);
     printf("it went on\n");
     return 0;
@@ -676,14 +718,23 @@ fn a_program_that_stops_is_stopped_as_it_was() {
     let one = |who: &str, name: &str, sig: i32| {
         let what = format!("{who}, {name}");
         let folder = lab.folder(&format!("{who}-{name}"));
-        // Long enough for the program to have started on a busy computer.
-        let (sig, secs) = (sig.to_string(), if who == "itself" { 8 } else { 60 });
-        let pipe = Gone::open(&folder);
-        let before = without_a_launcher(&lab, false, &folder, [who, &sig], secs);
-        drop(pipe);
-        let pipe = Gone::open(&folder);
-        let (now, record) = ran(lab.run(&lab.fence(false, &folder), who, &sig, secs));
-        assert!(pipe.read().1, "{what}: a process is left");
+        let sig = sig.to_string();
+        let as_it_was = |secs| {
+            let pipe = Gone::open(&folder);
+            let out = without_a_launcher(&lab, false, &folder, [who, &sig], secs);
+            (pipe.read().0, out)
+        };
+        let as_it_is = |secs| {
+            let pipe = Gone::open(&folder);
+            let run = ran(lab.run(&lab.fence(false, &folder), who, &sig, secs));
+            let (said, ended) = pipe.read();
+            assert!(ended, "{what}: a process is left");
+            (said, run)
+        };
+        let (before, (now, record)) = match who {
+            "itself" => (at_its_limit(as_it_was), at_its_limit(as_it_is)),
+            _ => (as_it_was(60).1, as_it_is(60).1),
+        };
         assert_eq!(record.forked, who == "child", "{what}");
         for (which, out) in [("before", &before), ("now", &now)] {
             let said = String::from_utf8_lossy(&out.stdout);
@@ -848,10 +899,11 @@ fn end_a_harness(killed: bool) {
     let pipe = folder.join("gone");
     std::thread::spawn(move || {
         // Opened when the program has opened its end; the second process then
-        // says that it is there.
+        // says that it is there, and the program that it waits.
         let mut file = File::open(pipe).expect("the pipe");
-        let mut said = [0u8; 1];
-        let _ = done.send(file.read(&mut said).expect("read"));
+        let mut said = [0u8; 2];
+        file.read_exact(&mut said).expect("read");
+        let _ = done.send(said.len());
         let mut rest = Vec::new();
         let _ = done.send(file.read_to_end(&mut rest).expect("read"));
     });
@@ -864,7 +916,7 @@ fn end_a_harness(killed: bool) {
         std::io::Write::write_all(&mut stdin, b"stop\n").expect("told");
     }
     let code = harness.wait().expect("it ended").code();
-    assert_eq!(there, Ok(1), "the second process was there");
+    assert_eq!(there, Ok(2), "the second process was there");
     // One run was counted, and had ended before the harness went on.
     assert_eq!(code, (!killed).then_some(7));
     assert_eq!(wait.recv_timeout(long), Ok(0), "all of them are gone");
@@ -1096,18 +1148,29 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     assert!(!may_be_written_in(&folder));
 
     // The score profile without the added lines may read that folder.
-    for (end, secs) in [("0", 60), ("waits", 8)] {
+    for end in ["0", "waits"] {
         let folder = lab.folder(&format!("no-line-{end}"));
-        let mut fence = lab.fence(true, &folder);
-        fence.profile = lab.profile(true, &folder);
-        let gone = Gone::open(&folder);
-        let words = lab.run(&fence, "fork", end, secs).expect_err("no result");
-        let words = words.to_string();
+        let one = |secs| {
+            let mut fence = lab.fence(true, &folder);
+            fence.profile = lab.profile(true, &folder);
+            let gone = Gone::open(&folder);
+            let run = lab.run(&fence, "fork", end, secs);
+            let (said, ended) = gone.read();
+            assert!(ended, "{end}: its group was ended");
+            let kept = may_be_written_in(&folder);
+            if kept {
+                let_go(&fence.folders());
+            }
+            (said, (run, kept))
+        };
+        let (run, kept) = match end {
+            "waits" => at_its_limit(one),
+            _ => one(60).1,
+        };
+        let words = run.expect_err("no result").to_string();
         assert!(words.contains("not told from others"), "{end}: {words}");
         assert!(words.contains(MAY_BE_ALIVE), "{end}: {words}");
-        assert!(gone.read().1, "{end}: its group was ended");
-        assert!(may_be_written_in(&folder));
-        let_go(&fence.folders());
+        assert!(kept, "{end}");
     }
     // One that makes no process is not asked about.
     let folder = lab.folder("no-line-plain");
