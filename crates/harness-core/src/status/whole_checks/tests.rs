@@ -1,5 +1,7 @@
 //! Every line, each state once, the expected texts written by hand.
 
+mod claims;
+
 use super::*;
 use crate::inputs_check::{Counts, Report, ReportToday, Shape, Today};
 use crate::own_tests::{Suite, SuiteReport};
@@ -113,7 +115,7 @@ fn own_tests_that_pass_are_said_with_what_was_compared() {
     let long = with(without(&[&long]), |s| s.report.suite.name = long.clone());
     assert_eq!(
         own(vec![long]),
-        "own tests: nnnnnnnnnnnn… passes without the Rust of some pieces (2026-12-20)"
+        "own tests: nnnnnnnnnnnn… passes without some of the Rust (2026-12-20)"
     );
 }
 
@@ -183,7 +185,8 @@ fn an_old_finding_says_what_changed_and_no_more() {
         );
         assert_eq!(
             own(vec![old("cli", ORDER, text), pass()]),
-            "own tests: cli did not pass when last run; 1 not shown: harness own-tests run"
+            "own tests: cli did not pass when last run (2026-12-20); 1 not shown: harness \
+             own-tests run"
         );
     }
     // The suite's own lines.
@@ -203,6 +206,119 @@ fn an_old_finding_says_what_changed_and_no_more() {
              own-tests run"
         );
     }
+}
+
+/// The Rust it failed with is all still there when a piece only came into
+/// Rust since, or only left it: nothing calls it older, or changed.
+#[test]
+fn rust_that_only_came_or_left_makes_none_older() {
+    use Outcome::{Passes, RustDoesNotPass};
+    let of = |name: &str, outcome, since, text| {
+        with(suite(name, outcome), |s| {
+            s.since = since;
+            s.text = text;
+        })
+    };
+    let run = ": harness own-tests run";
+    for (since, words, day) in [
+        (changed(0, 1, 0), "before 1 piece came into Rust", ""),
+        (
+            changed(0, 0, 2),
+            "before 2 pieces left Rust",
+            " (2026-12-20),",
+        ),
+    ] {
+        let old = |name| of(name, RustDoesNotPass, since, SuiteText::Same);
+        assert_eq!(
+            own(vec![old("the-old-one")]),
+            format!("own tests: the-old-one did not pass {words}{run}")
+        );
+        assert_eq!(
+            own(vec![old("the-old-one"), suite("unit", Passes)]),
+            format!("own tests: the-old-one did not pass when last run; 1 not shown{run}")
+        );
+        let gone = |outcome| vec![of("cli", outcome, since, SuiteText::Gone)];
+        assert_eq!(
+            own_of(gone(RustDoesNotPass), &[], Some(1)),
+            format!("own tests: cli, gone from suites.toml, did not pass (2026-12-20){run}")
+        );
+        assert_eq!(
+            own_of(gone(RustDoesNotPass), &[], Some(0)),
+            format!("own tests: cli, gone from suites.toml, did not pass{day} {words}")
+        );
+        // An old pass, alone, and beside one that stands.
+        let pass = |name| of(name, Passes, since, SuiteText::Same);
+        assert_eq!(
+            own(vec![pass("cli")]),
+            format!("own tests: run 2026-12-20 UTC, {words}{run}")
+        );
+        assert_eq!(
+            own(vec![pass("cli"), suite("unit", Passes)]),
+            format!("own tests: cli ran 2026-12-20, before the last change; 1 other passes{run}")
+        );
+    }
+    // Different things became of two: neither is said of both.
+    assert_eq!(
+        own(vec![
+            of("cli", Passes, changed(1, 0, 0), SuiteText::Same),
+            of("env", Passes, changed(0, 1, 0), SuiteText::Same),
+        ]),
+        format!("own tests: run 2026-12-20 UTC, before the last change{run}")
+    );
+}
+
+/// A finding made with a piece's C in the program is none of all the Rust.
+#[test]
+fn a_finding_says_when_a_piece_was_c() {
+    use Outcome::RustDoesNotPass;
+    let of = |name: &str, c: &[&str], since, text| {
+        with(suite(name, RustDoesNotPass), |s| {
+            s.report.accepted.extend(c.iter().map(|u| piece(u, "c")));
+            s.since = since;
+            s.text = text;
+        })
+    };
+    let run = ": harness own-tests run";
+    let same = SuiteText::Same;
+    // As it stands: one with all the Rust beside one without a piece's, then
+    // two without another piece's each.
+    assert_eq!(
+        own(vec![
+            of("cli", &["u-b"], SAME, same),
+            of("env", &[], SAME, same)
+        ]),
+        "own tests: cli and env do not pass with all or some of the Rust (2026-12-20 UTC)"
+    );
+    assert_eq!(
+        own(vec![
+            of("cli", &["u-b"], SAME, same),
+            of("env", &["u-c"], SAME, same)
+        ]),
+        "own tests: cli and env do not pass with some of the Rust (2026-12-20 UTC)"
+    );
+    // An old one, and one whose suite was written otherwise or is gone.
+    let c = &["u-b"];
+    assert_eq!(
+        own(vec![of("cli", c, changed(1, 0, 0), same)]),
+        format!("own tests: cli did not pass with some of the Rust of 2026-12-20 UTC{run}")
+    );
+    assert_eq!(
+        own(vec![of("cli", c, SAME, SuiteText::Changed)]),
+        format!("own tests: cli did not pass with some of the Rust (2026-12-20 UTC){run}")
+    );
+    let gone = |since| of("cli", c, since, SuiteText::Gone);
+    assert_eq!(
+        own_of(vec![gone(SAME)], &[], Some(0)),
+        "own tests: cli, gone from suites.toml, did not pass with some of the Rust (2026-12-20 UTC)"
+    );
+    assert_eq!(
+        own_of(vec![gone(changed(1, 0, 0))], &[], Some(0)),
+        "own tests: cli, gone from suites.toml, did not pass with some of the Rust of 2026-12-20 UTC"
+    );
+    assert_eq!(
+        own_of(vec![gone(SAME)], &[], Some(1)),
+        format!("own tests: cli, gone from suites.toml, did not pass (2026-12-20){run}")
+    );
 }
 
 /// That a suite is gone from the file is said of its result in every room,
@@ -247,7 +363,7 @@ fn a_suite_gone_from_the_file_is_said_so_first() {
         (SAME, "did not pass with the Rust (2026-12-20 UTC)"),
         (
             changed(3, 0, 0),
-            "did not pass with older Rust (2026-12-20 UTC)",
+            "did not pass with the Rust of 2026-12-20 UTC",
         ),
         (ORDER, "did not pass before the plan's order changed"),
     ] {
@@ -341,6 +457,14 @@ fn the_file_of_suites_is_held_to_what_ran() {
         own_of(vec![cli(SuiteText::NotKnown)], &[], None),
         "own tests: suites.toml cannot be read: harness own-tests run"
     );
+    // Whether the suite still says what failed is not known.
+    let finding = with(suite("cli", Outcome::RustDoesNotPass), |s| {
+        s.text = SuiteText::NotKnown;
+    });
+    assert_eq!(
+        own_of(vec![finding], &[], None),
+        "own tests: cli did not pass when last run (2026-12-20 UTC): harness own-tests run"
+    );
 }
 
 #[test]
@@ -397,6 +521,11 @@ fn a_result_made_elsewhere_is_no_result_of_this_computers() {
     assert_eq!(
         own(vec![made(Made::NotKnown, Passes)]),
         "own tests: a result is not known to have been made on this computer: harness own-tests run"
+    );
+    // With no suite in the file the command runs nothing, and drops nothing.
+    assert_eq!(
+        own_of(vec![made(Made::CameWith, Passes)], &[], Some(0)),
+        "own tests: a result came with this project"
     );
     // The words and the command are never cut, whatever the tool is called.
     let today = ot::Today::Read(ot::ReportToday {
@@ -553,7 +682,7 @@ fn these_lines_are_longer_and_no_others() {
 
     let long = "n".repeat(32);
     type Count<'a> = (&'a str, &'a dyn Fn(&mut Report));
-    let counts: [Count; 8] = [
+    let counts: [Count; 9] = [
         ("all agree", &|_| {}),
         ("all agree, one output", &|r| {
             r.shapes[0].one_result = Some(true)
@@ -563,20 +692,24 @@ fn these_lines_are_longer_and_no_others() {
             r.shapes[0].one_result = Some(true);
         }),
         ("some not compared", &|r| {
-            r.counts.identical = 5_700;
+            r.counts.identical = r.counts.runs - 84;
             r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
         }),
         ("some not compared, one output in one form", &|r| {
             r.shapes.push(r.shapes[0].clone());
             r.shapes[0].one_result = Some(true);
-            r.counts.identical = 5_700;
+            r.counts.identical = r.counts.runs - 84;
             r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
         }),
         ("none compared", &|r| {
             r.counts.identical = 0;
-            r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 5_784)]);
+            r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), r.counts.runs)]);
         }),
-        ("some differ", &|r| r.counts.different = 3),
+        ("some differ", &|r| r.counts.different = r.counts.runs),
+        ("some differ, some not compared", &|r| {
+            r.counts.different = r.counts.runs - 84;
+            r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
+        }),
         ("not linked", &|r| r.mixed_link = Some("ld: no".into())),
     ];
     // The pieces whose C was in the program.
@@ -589,13 +722,23 @@ fn these_lines_are_longer_and_no_others() {
     let mut longer = Vec::new();
     for (said, count) in counts {
         for (pieces, c) in without {
-            // With the program's start listed, the line says "perhaps".
-            for start in [false, true] {
-                let mut read = inputs(5_784);
+            // With the program's start listed, the line says "perhaps"; and
+            // 130,000 is more runs than there can be ([`ic::MAX_INPUTS`],
+            // [`ic::MAX_SHAPES`]).
+            for (start, runs) in [(false, 5_784), (true, 5_784), (false, 130_000)] {
+                let mut read = inputs(runs);
                 count(&mut read.report);
                 read.report.pieces.extend(c.iter().map(|u| piece(u, "c")));
                 if start {
                     read.report.pieces.push(piece("u-main", "rust"));
+                }
+                // Out of date, none is.
+                for (state, since) in OUT_OF_DATE {
+                    let mut old = read.clone();
+                    (old.state, old.since) = (state, since);
+                    let line = real_inputs_line(&Today::Read(Box::new(old)), None, REL, None);
+                    let line = line.unwrap();
+                    assert!(columns(line.clone()) <= 100, "{line}");
                 }
                 let today = Today::Read(Box::new(read));
                 let line = real_inputs_line(&today, Some("u-main"), REL, None).unwrap();
@@ -625,10 +768,28 @@ fn these_lines_are_longer_and_no_others() {
             ("some not compared, one output in one form", "a long name"),
             ("none compared", "a long name"),
             ("some differ", "a long name"),
+            ("some differ, some not compared", "a long name"),
             ("not linked", "a long name"),
         ]
     );
 }
+
+/// Each way a report on real inputs can be out of date.
+const OUT_OF_DATE: [(State, Since); 5] = [
+    (
+        State::OutOfDate,
+        Since {
+            changed: 3,
+            came: 1,
+            left: 0,
+            only_order: false,
+        },
+    ),
+    (State::OutOfDate, Since { came: 1, ..SAME }),
+    (State::OutOfDate, Since { left: 2, ..SAME }),
+    (State::OutOfDate, ORDER),
+    (State::OtherFiles, SAME),
+];
 
 fn inputs(runs: u64) -> ReportToday {
     let shape = Shape {
@@ -706,6 +867,22 @@ fn real_inputs_are_said_in_the_readmes_words_where_they_fit() {
         real(inputs(5_784), |r| r.report.counts.different = 3),
         "real inputs: 3 of 5,784 runs differ (2026-12-20 UTC); the pieces' Rust is the same since"
     );
+    // How many could not be compared, but never for the finding or the day.
+    let differ = |r: &mut ReportToday| {
+        r.report.counts.different = 3;
+        r.report.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
+    };
+    assert_eq!(
+        real(inputs(5_784), differ),
+        "real inputs: 3 of 5,784 runs differ, 84 could not be compared (2026-12-20 UTC)"
+    );
+    assert_eq!(
+        real(inputs(5_784), |r| {
+            differ(r);
+            r.report.pieces.push(piece("u-b", "c"));
+        }),
+        "real inputs: 3 of 5,784 runs differ (2026-12-20 UTC), without the Rust of u-b"
+    );
     assert_eq!(
         real(inputs(4), |r| {
             r.report.counts.identical = 0;
@@ -765,6 +942,19 @@ fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
         "real inputs: 3 of 4 runs differed before the last change (2026-12-20): harness inputs \
          check"
     );
+    // Of the plan's order alone, while there is room to say so.
+    for (differ, before) in [
+        (99, "before the plan's order changed"),
+        (123, "before the last change"),
+    ] {
+        assert_eq!(
+            real(inputs(5_784), |r| {
+                old(State::OutOfDate, ORDER)(r);
+                r.report.counts.different = differ;
+            }),
+            format!("real inputs: {differ} of 5,784 runs differed {before}: harness inputs check")
+        );
+    }
     assert_eq!(
         real(inputs(4), |r| r.made = Made::CameWith),
         "real inputs: a report came with this project: harness inputs check"

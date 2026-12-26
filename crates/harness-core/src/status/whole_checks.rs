@@ -63,6 +63,12 @@ pub fn real_inputs_line(
         ic::Today::Read(read) => read,
     };
     let again = command_line(INPUTS, tool);
+    Some(fit(real_inputs_lines(read, start, &again), &again, INPUTS))
+}
+
+/// Every line that could be said of this report, the longest first: each says
+/// what the one before it does, or less. `again`: the command.
+fn real_inputs_lines(read: &ic::ReportToday, start: Option<&str>, again: &str) -> Vec<String> {
     let report = &read.report;
     let plain = days([report.ran_at.as_str()]);
     let day = format!("{plain} UTC");
@@ -77,18 +83,20 @@ pub fn real_inputs_line(
             format!("a report {NOT_KNOWN}: {again}"),
             format!("it is not known where the report was made: {again}"),
         ],
-        (Made::Here, State::Fresh | State::None) => current_words(report, start, &day),
+        (Made::Here, State::Fresh | State::None) => current_words(report, start, &plain),
         (Made::Here, state) => {
             // The README's words for both ways of being out of date.
             let what = match state != State::OtherFiles && read.since.only_order {
                 true => "the plan's order changed",
-                false => "the last change",
+                false => LAST_CHANGE,
             };
             match &found {
                 Some(found) => vec![
                     format!("{found} ({day}); not run since {what}: {again}"),
                     format!("{found} before {what} ({plain}): {again}"),
                     format!("{found} before {what}: {again}"),
+                    format!("{found} before {LAST_CHANGE}: {again}"),
+                    format!("{found} {LAST_RUN}: {again}"),
                 ],
                 None => vec![
                     format!("not run since {what} (run {day}): {again}"),
@@ -98,8 +106,9 @@ pub fn real_inputs_line(
             }
         }
     };
-    let lines = said.into_iter().map(|s| format!("{of}: {s}")).collect();
-    Some(fit(lines, &again, INPUTS))
+    said.into_iter()
+        .map(|s| format!("real inputs: {s}"))
+        .collect()
 }
 
 const INPUTS: &str = "inputs check";
@@ -108,6 +117,10 @@ const CAME: &str = "came with this project";
 const NOT_KNOWN: &str = "not known to have been made on this computer";
 const SAME: &str = "; the pieces' Rust is the same since";
 const SAME_SHORT: &str = "; the Rust is the same since";
+/// The README's words, true of whatever changed.
+const LAST_CHANGE: &str = "the last change";
+/// True of any result that is not of today's Rust and today's suite.
+const LAST_RUN: &str = "when last run";
 
 /// "1 run", "5,784 runs".
 fn runs(report: &ic::Report) -> String {
@@ -118,7 +131,7 @@ fn runs(report: &ic::Report) -> String {
 }
 
 /// What a report that is up to date says, the longest first: the exported
-/// README's words, then the same in fewer.
+/// README's words, then the same in fewer. `day`: when it was made.
 fn current_words(report: &ic::Report, start: Option<&str>, day: &str) -> Vec<String> {
     let c = &report.counts;
     // The program cargo built, in an older report: what stands there of a
@@ -144,6 +157,11 @@ fn current_words(report: &ic::Report, start: Option<&str>, day: &str) -> Vec<Str
             report.shapes.len()
         ),
     };
+    let differ = || {
+        let s = if c.different == 1 { "s" } else { "" };
+        format!("{} of {} differ{s}", thousands(c.different), runs(report))
+    };
+    let not_compared = |n: u64| format!("{} could not be compared", thousands(n));
     let short = match (c.different, c.skipped_total()) {
         _ if report.mixed_link.is_some() || ic::nothing_compared(report).is_some() => {
             result.clone()
@@ -151,24 +169,27 @@ fn current_words(report: &ic::Report, start: Option<&str>, day: &str) -> Vec<Str
         (0, 0) if c.runs == 1 => format!("1 run, it agrees{remark}"),
         (0, 0) => format!("{}, all agree{remark}", runs(report)),
         (0, skipped) => format!(
-            "{}, {} agree, {} could not be compared{remark}",
+            "{}, {} agree, {}{remark}",
             runs(report),
             thousands(c.identical),
-            thousands(skipped)
+            not_compared(skipped)
         ),
-        (n, _) => format!(
-            "{} of {} differ{}",
-            thousands(n),
-            runs(report),
-            if n == 1 { "s" } else { "" }
-        ),
+        (_, 0) => differ(),
+        (_, skipped) => format!("{}, {}", differ(), not_compared(skipped)),
     };
+    let mut results = vec![result, short];
+    if report.mixed_link.is_none() && c.different > 0 && c.skipped_total() > 0 {
+        results.push(differ());
+    }
     let mut said = Vec::new();
-    for result in [&result, &short] {
-        let line = format!("{} ({day}){without}", safe_line(result));
+    for result in results {
+        let line = format!("{} ({day} UTC){without}", safe_line(&result));
         let same = [SAME, SAME_SHORT].map(|same| format!("{line}{same}"));
         said.extend(same.into_iter().chain([line]));
     }
+    // And, before anything is wider than it has to be, a day without whose.
+    let shortest = said.last().map(|l| l.replacen(" UTC)", ")", 1));
+    said.extend(shortest);
     said
 }
 
@@ -227,70 +248,131 @@ fn missing(pieces: &[Piece]) -> Option<String> {
     }
 }
 
-const RUST_CHANGED: &str = "before the Rust changed";
-/// The README's words, true of a changed order too.
-const LAST_CHANGE: &str = "before the last change";
-
 /// "before the Rust of 3 pieces changed", all of it, in fewer words, and in
-/// the fewest. None of `since` is the same as it was.
+/// the fewest: each true of every one of `since`, none of which is the same
+/// as it was. That the Rust changed is said only where a piece that was in
+/// Rust has other Rust now: a piece that came into Rust or left it changed
+/// nothing of what ran.
 fn before(since: &[Since]) -> [String; 3] {
-    let all = |words: [&str; 3]| words.map(str::to_string);
+    let least = match since.iter().all(|s| s.changed > 0) {
+        true => "before the Rust changed".to_string(),
+        false => format!("before {LAST_CHANGE}"),
+    };
     let first = since.first().copied().unwrap_or_default();
-    if since.iter().any(|s| *s != first) {
-        // Of one suite the Rust, of another no more than the order.
-        const EITHER: &str = "before the Rust or the plan's order changed";
-        return match since.iter().any(|s| s.only_order) {
-            true => all([EITHER, EITHER, LAST_CHANGE]),
-            false => all([RUST_CHANGED; 3]),
-        };
+    if first.is_same() || since.iter().any(|s| *s != first) {
+        return [least.clone(), least.clone(), least];
     }
     if first.only_order {
-        return all(["before the plan's order changed"; 3]);
+        let order = "before the plan's order changed".to_string();
+        return [order.clone(), order, least];
     }
     let pieces = |n: usize| format!("{n} piece{}", if n == 1 { "" } else { "s" });
-    let mut said = Vec::new();
-    if first.changed > 0 {
-        said.push(format!("the Rust of {} changed", pieces(first.changed)));
-    }
-    for (n, how) in [(first.came, "came into Rust"), (first.left, "left Rust")] {
+    let (mut said, mut how) = (Vec::new(), Vec::new());
+    for (n, words, short) in [
+        (first.changed, "changed", "changed"),
+        (first.came, "came into Rust", "came"),
+        (first.left, "left Rust", "left"),
+    ] {
         if n > 0 {
-            said.push(format!("{} {how}", pieces(n)));
+            let of = if short == "changed" {
+                "the Rust of "
+            } else {
+                ""
+            };
+            said.push(format!("{of}{} {words}", pieces(n)));
+            how.push(short);
         }
     }
-    let long = match said.as_slice() {
-        [rest @ .., last] if !rest.is_empty() => format!("before {} and {last}", rest.join(", ")),
-        _ => format!("before {}", said.concat()),
+    // "a", "a and b", "a, b and c".
+    let list = |words: &[String], and: &str| match words {
+        [rest @ .., last] if !rest.is_empty() => format!("{} {and} {last}", rest.join(", ")),
+        _ => words.concat(),
     };
-    let short = match said.len() {
+    let long = format!("before {}", list(&said, "and"));
+    let short = match how.len() {
         1 => long.clone(),
-        _ => format!(
-            "before {} changed, came or left",
-            pieces(first.changed + first.came + first.left)
-        ),
+        _ => {
+            let how: Vec<String> = how.iter().map(|h| h.to_string()).collect();
+            let all = pieces(first.changed + first.came + first.left);
+            format!("before {all} {}", list(&how, "or"))
+        }
     };
-    [long, short, RUST_CHANGED.to_string()]
+    [long, short, least]
 }
 
-/// What makes a finding an old one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Cause {
-    /// The pieces' Rust is another, or other pieces are in Rust.
-    Rust,
-    /// No more than the plan's order changed.
-    Order,
-    /// Neither: the suite is written otherwise, or gone.
-    Suite,
+/// Which of several programs held a piece's C.
+enum InC {
+    /// None did.
+    NoneOf,
+    /// Each did: the piece, or how many, when that is the same for all.
+    Each(Option<String>),
+    /// Some did, and others held the Rust of every piece.
+    SomeOf,
 }
 
-/// The cause that holds for every one of `since`; `None` when they differ.
-fn cause(since: &[Since]) -> Option<Cause> {
-    let of = |s: &Since| match (s.is_same(), s.only_order) {
-        (true, _) => Cause::Suite,
-        (_, true) => Cause::Order,
-        _ => Cause::Rust,
-    };
-    let first = since.first().map(of)?;
-    since.iter().all(|s| of(s) == first).then_some(first)
+fn in_c(suites: &[&SuiteToday]) -> InC {
+    let mut c = suites.iter().map(|s| missing(&s.report.accepted));
+    let first = c.next().flatten();
+    let rest: Vec<Option<String>> = c.collect();
+    if rest.iter().any(|m| m.is_some() != first.is_some()) {
+        return InC::SomeOf;
+    }
+    match first.is_some() {
+        false => InC::NoneOf,
+        true if rest.iter().all(|m| *m == first) => InC::Each(first),
+        true => InC::Each(None),
+    }
+}
+
+/// How `suites`, which did not pass and are not as they were, did not pass,
+/// each word true of every one of them; `None` where they have no more in
+/// common than that. `on` is the day in brackets. What the Rust is called:
+/// "older" only where Rust that ran is another now, and "the Rust", with
+/// nothing after it, only where no piece's C was in the program.
+fn did_not_pass(
+    suites: &[&SuiteToday],
+    since: &[Since],
+    room: Room,
+    day: Option<&str>,
+    on: &str,
+) -> Option<String> {
+    let all = |is: fn(&SuiteToday) -> bool| suites.iter().all(|s| is(s));
+    let c = in_c(suites);
+    if all(|s| s.since.changed > 0) {
+        return match (c, day) {
+            (InC::NoneOf, Some(day)) => Some(format!("did not pass with the Rust of {day}")),
+            (InC::NoneOf, None) => Some("did not pass with older Rust".into()),
+            (InC::Each(_), Some(day)) if !room.is_cut() => {
+                Some(format!("did not pass with some of the Rust of {day}"))
+            }
+            _ => None,
+        };
+    }
+    if room.is_cut() {
+        return None;
+    }
+    if all(|s| s.since.is_same()) {
+        return match (c, day) {
+            (InC::Each(_), _) => Some(format!("did not pass with some of the Rust{on}")),
+            (InC::NoneOf, _) if all(|s| s.text == SuiteText::Gone) => {
+                Some(format!("did not pass with the Rust{on}"))
+            }
+            (InC::NoneOf, Some(day)) if all(|s| s.text == SuiteText::Changed) => {
+                Some(format!("did not pass with the Rust, as written {day}"))
+            }
+            _ => None,
+        };
+    }
+    // Pieces came into Rust or left it, or the plan's order is another.
+    if since.iter().any(|s| *s != since[0]) {
+        return None;
+    }
+    let [long, short, _] = before(since);
+    Some(match room {
+        Room::All if !on.is_empty() => format!("did not pass{on}, {long}"),
+        Room::Less if !on.is_empty() => format!("did not pass{on}, {short}"),
+        _ => format!("did not pass {short}"),
+    })
 }
 
 /// What a suite's last result is worth, in the order a line says them: what a
@@ -299,7 +381,8 @@ fn cause(since: &[Since]) -> Option<Cause> {
 enum Worth {
     /// It does not pass with the Rust as it is.
     Finding,
-    /// It did not pass with the Rust as it was, or as the suite was written.
+    /// It did not pass with the Rust as it was, or as the suite was written;
+    /// or whether the suite still says that cannot be read.
     OldFinding,
     /// It did not pass with the Rust, and the file no longer has it.
     GoneFinding,
@@ -341,11 +424,11 @@ impl Worth {
     /// the command. `in_file`: how many suites the person's file holds; with
     /// none the command runs nothing, and takes nothing out.
     fn asks(self, in_file: Option<usize>) -> bool {
-        match self {
-            Worth::GoneFinding => in_file != Some(0),
-            Worth::Finding | Worth::Ready | Worth::PassWithout | Worth::Pass | Worth::Gone => false,
-            _ => true,
-        }
+        in_file != Some(0)
+            && !matches!(
+                self,
+                Worth::Finding | Worth::Ready | Worth::PassWithout | Worth::Pass | Worth::Gone
+            )
     }
 }
 
@@ -359,11 +442,13 @@ fn worth(s: &SuiteToday) -> Worth {
     match (s.text, s.since.is_same()) {
         (SuiteText::Gone, _) if finding => return Worth::GoneFinding,
         (SuiteText::Gone, _) => return Worth::Gone,
-        (SuiteText::Changed, _) | (_, false) if finding => return Worth::OldFinding,
+        (SuiteText::Changed | SuiteText::NotKnown, _) | (_, false) if finding => {
+            return Worth::OldFinding
+        }
         (_, false) => return Worth::Old,
         (SuiteText::Changed, true) => return Worth::Rewritten,
-        (SuiteText::NotKnown, true) if !finding => return Worth::NotHeld,
-        (SuiteText::Same | SuiteText::NotKnown, true) => {}
+        (SuiteText::NotKnown, true) => return Worth::NotHeld,
+        (SuiteText::Same, true) => {}
     }
     match s.report.outcome {
         Outcome::RustDoesNotPass => Worth::Finding,
@@ -390,6 +475,13 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
         }
         ot::Today::Read(read) => read,
     };
+    let command = command_line(OWN, tool);
+    Some(fit(own_tests_lines(read, &command), &command, OWN))
+}
+
+/// The groups a line speaks of, in its order: the results that are worth the
+/// same.
+fn groups_of(read: &ot::ReportToday) -> BTreeMap<Worth, Vec<&SuiteToday>> {
     let mut by: BTreeMap<Worth, Vec<&SuiteToday>> = BTreeMap::new();
     for suite in &read.suites {
         by.entry(worth(suite)).or_default().push(suite);
@@ -397,6 +489,14 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
     if !read.no_result.is_empty() {
         by.insert(Worth::NoResult, Vec::new());
     }
+    by
+}
+
+/// Every line that could be said of this report, the longest first, and after
+/// those that say everything those that say how much they do not show.
+fn own_tests_lines(read: &ot::ReportToday, command: &str) -> Vec<String> {
+    let of = "own tests";
+    let by = groups_of(read);
     // Every result in the line is of the Rust as it is, made here.
     let all_same = (read.suites.iter()).all(|s| s.made == Made::Here && s.since.is_same());
     let told = [Worth::Finding, Worth::PassWithout, Worth::Pass];
@@ -404,13 +504,12 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
         true => [SAME, SAME_SHORT],
         false => [""; 2],
     };
-    let command = command_line(OWN, tool);
     let again = format!(": {command}");
     let asks = by.keys().any(|w| w.asks(read.in_file));
     let again = if asks { again.as_str() } else { "" };
     let groups: Vec<(Worth, &Vec<&SuiteToday>)> = by.iter().map(|(w, s)| (*w, s)).collect();
     if groups.is_empty() {
-        return Some(format!("{of}: the report holds no result"));
+        return vec![format!("{of}: the report holds no result")];
     }
     let count = |(w, suites): &(Worth, &Vec<&SuiteToday>)| match w {
         Worth::NoResult => read.no_result.len(),
@@ -473,7 +572,7 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
     for room in [Room::NoDay, Room::Fewest] {
         lines.push(format!("{of}: {}{again}", told(all, room)));
     }
-    Some(fit(lines, &command, OWN))
+    lines
 }
 
 /// How much room a line has.
@@ -560,67 +659,40 @@ fn worth_words(
     };
     let on = day.map_or_else(String::new, |day| format!(" ({day})"));
     let since: Vec<Since> = suites.iter().map(|s| s.since).collect();
-    let cause = cause(&since);
+    let [all, less, least] = before(&since);
     let before = match room {
-        Room::NoDay | Room::Fewest if cause != Some(Cause::Rust) => LAST_CHANGE.to_string(),
-        _ => {
-            let [all, less, least] = before(&since);
-            match room {
-                Room::All => all,
-                Room::Less => less,
-                _ => least,
-            }
-        }
-    };
-    let missing: Vec<Option<String>> = suites.iter().map(|s| missing(&s.report.accepted)).collect();
-    // The same for every suite, or no more than that.
-    let same_missing = missing.iter().all(|m| *m == missing[0]);
-    let without = match same_missing && !(cut && missing[0].is_some()) {
-        true => missing[0].clone(),
-        false => Some("some pieces".to_string()),
+        Room::All => all,
+        Room::Less => less,
+        _ => least,
     };
     let file = ot::SUITES_FILE;
     let pick = |a: &'static str, b: &'static str| if one { a } else { b };
     match w {
         Worth::Finding => {
             let does = pick("does", "do");
-            let with = match without {
-                None => "the Rust".to_string(),
-                Some(_) if cut && same_missing => "some of the Rust".to_string(),
-                Some(_) if cut => "all or some of the Rust".to_string(),
-                Some(pieces) => format!("the Rust, without that of {pieces}"),
+            let with = match in_c(suites) {
+                InC::NoneOf => "the Rust".to_string(),
+                InC::Each(Some(pieces)) if !cut => format!("the Rust, without that of {pieces}"),
+                InC::Each(_) => "some of the Rust".to_string(),
+                InC::SomeOf => "all or some of the Rust".to_string(),
             };
             format!("{who} {does} not pass with {with}{on}")
         }
-        Worth::OldFinding => match (cause, day) {
-            (Some(Cause::Rust), Some(day)) => {
-                format!("{who} did not pass with the Rust of {day}")
-            }
-            (Some(Cause::Rust), None) => format!("{who} did not pass with older Rust"),
-            (Some(Cause::Suite), Some(day)) => {
-                format!("{who} did not pass with the Rust, as written {day}")
-            }
-            (Some(Cause::Order), _) if !bare => {
-                format!("{who} did not pass before the plan's order changed")
-            }
-            // True of any of them, and of all of them where they differ.
-            _ => format!("{who} did not pass when last run{on}"),
-        },
+        Worth::OldFinding => {
+            let how = did_not_pass(suites, &since, room, day, &on)
+                .unwrap_or_else(|| format!("did not pass {LAST_RUN}{on}"));
+            format!("{who} {how}")
+        }
         Worth::GoneFinding => {
-            let who = format!("{who}, gone from {file},");
-            match (cause, room) {
-                (Some(Cause::Suite), Room::All | Room::Less) => {
-                    format!("{who} did not pass with the Rust{on}")
-                }
-                (Some(Cause::Rust), Room::All | Room::Less) => {
-                    format!("{who} did not pass with older Rust{on}")
-                }
-                (Some(Cause::Rust), Room::Least) => format!("{who} did not pass with older Rust"),
-                (Some(Cause::Order), _) if !cut => {
-                    format!("{who} did not pass before the plan's order changed")
-                }
-                _ => format!("{who} did not pass{on}"),
-            }
+            // Least room: the day, or else what changed.
+            let changed = since.iter().any(|s| !s.is_same());
+            let how = match room {
+                Room::All | Room::Less => did_not_pass(suites, &since, room, day, &on),
+                Room::Least if changed => did_not_pass(suites, &since, room, None, ""),
+                _ => None,
+            };
+            let how = how.unwrap_or_else(|| format!("did not pass{on}"));
+            format!("{who}, gone from {file}, {how}")
         }
         Worth::Old => {
             let when = day.map_or_else(String::new, |day| format!(" {day},"));
@@ -672,8 +744,11 @@ fn worth_words(
         }
         Worth::PassWithout => {
             let passes = pick("passes", "pass");
-            let without = without.as_deref().unwrap_or("some pieces");
-            format!("{who} {passes} without the Rust of {without}{on}")
+            let without = match in_c(suites) {
+                InC::Each(Some(pieces)) if !cut => format!("the Rust of {pieces}"),
+                _ => "some of the Rust".to_string(),
+            };
+            format!("{who} {passes} without {without}{on}")
         }
         Worth::Pass => {
             let passes = pick("passes", "pass");
@@ -689,9 +764,6 @@ fn worth_words(
             // Said where it holds for every one of them, and has the room.
             let before = match cut || since.iter().any(Since::is_same) {
                 true => None,
-                false if room == Room::Least && cause != Some(Cause::Rust) => {
-                    Some(LAST_CHANGE.to_string())
-                }
                 false => Some(before),
             };
             let last = match (day, before) {
