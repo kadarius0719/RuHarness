@@ -7099,11 +7099,13 @@ pinned texts, but no test tries or asks whether the two acts are refused in thes
 **The names of what a program has open already** stand for whatever file is open under the number:
 `/dev/fd/3` may be a file outside the run that the program opened for reading. So only writing data
 is allowed by them, in the own-tests confinement too, and not the mode, the times, the owner or the
-attributes. In all four a test has a program open its own program file for reading only and ask, by
-`/dev/fd/<number>`, for the mode and the times the file already has. Both are "not permitted" (with
-no confinement both are done), and the file's mode and time are what they were: the two tests of
-`works.c`, and `a_suite_reaches_nothing_of_the_computer_but_its_own_folders`
-(`crates/harness-cli/tests/own_tests.rs`). Tried by hand on macOS 27.0.1 (2026-12-25), with a file
+attributes. In all four a test has a program open a program file for reading only and ask, by
+`/dev/fd/<number>`, for the mode and the times the file already has; both are "not permitted", and
+with no confinement both are done. In run, scenario and perf the file is the asking program's own,
+and the test looks at it from outside too: its mode and the time of its last change are what they
+were (the two tests of `works.c`). In own tests the file is the program the suite was given, and the
+test does not look at it from outside (`a_suite_reaches_nothing_of_the_computer_but_its_own_folders`,
+`crates/harness-cli/tests/own_tests.rs`). Tried by hand on macOS 27.0.1 (2026-12-25), with a file
 outside the run, open for reading only, which was unchanged afterwards in both confinements:
 
 | Asked by `/dev/fd/<number>` | No confinement | All writing (`file-write*`) allowed by the names | Writing data alone, as it is |
