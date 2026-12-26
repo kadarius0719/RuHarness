@@ -399,6 +399,10 @@ enum Job {
     /// fence. One process, which signals only itself: what outlived a run could
     /// disturb the next.
     WholeProgram,
+    /// The same program while its speed is measured, started by the launcher's
+    /// second half (`perfgo.c`), which the run may start and read as well. A
+    /// fork ends it on the spot: what a second process costs is in no figure.
+    MeasuredProgram,
 }
 
 impl Job {
@@ -411,6 +415,7 @@ impl Job {
                 "same-sandbox",
             ),
             Job::WholeProgram => ("(deny process-fork)", "self"),
+            Job::MeasuredProgram => ("(deny process-fork (with send-signal SIGKILL))", "self"),
         }
     }
 }
@@ -610,39 +615,18 @@ pub(crate) struct PerfSpec<'a> {
     pub tmpdir: &'a Path,
 }
 
-/// The perf profile (§3.4): the scenario profile with `exec` allowed for
-/// exactly perfgo and the side's program, reads of exactly those two and
-/// the run's temp dir under the home folder and the target, no signal but
-/// to itself, a fork killed on trying, and no program started for it by the
-/// system ([`NO_STARTS_THROUGH_THE_SYSTEM`]).
+/// The perf profile (§3.4; [`render_program_fence`]): the scenario profile with
+/// `exec` and reads of exactly perfgo and the side's program, and a fork killed
+/// on trying. A given input is a copy in the run's temp dir.
 pub(crate) fn render_perf_profile(spec: &PerfSpec<'_>) -> Result<String, Error> {
-    let bin = sbpl_string(spec.bin)?;
-    let perfgo = sbpl_string(spec.perfgo)?;
-    let tmp = sbpl_string(spec.tmpdir)?;
-    let mut out = String::new();
-    out.push_str("(version 1)\n(allow default)\n(deny network*)\n");
-    out.push_str("(deny process-exec*)\n");
-    out.push_str(&format!(
-        "(allow process-exec (literal {perfgo}) (literal {bin}))\n"
-    ));
-    out.push_str(&format!(
-        "(deny file-read* (subpath {}) (subpath {}))\n",
-        sbpl_string(&spec.host.home)?,
-        sbpl_string(spec.target_root)?
-    ));
-    out.push_str(&format!(
-        "(allow file-read* (literal {bin}) (literal {perfgo}) (subpath {tmp}))\n"
-    ));
-    out.push_str(&format!(
-        "(deny file-write* (subpath \"/\"))\n(allow file-write* (subpath {tmp}) \
-         (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n"
-    ));
-    out.push_str(&harness_dirs_tail(spec.host)?);
-    out.push_str(
-        "(deny signal)\n(allow signal (target self))\n(deny process-fork (with send-signal SIGKILL))\n",
-    );
-    out.push_str(NO_STARTS_THROUGH_THE_SYSTEM);
-    Ok(out)
+    render_program_fence(&ProgramFence {
+        host: spec.host,
+        target_root: spec.target_root,
+        programs: &[spec.bin, spec.perfgo],
+        read_files: &[],
+        tmpdir: spec.tmpdir,
+        job: Job::MeasuredProgram,
+    })
 }
 
 /// What stops a sandboxed program from having the system start a program
@@ -653,7 +637,7 @@ pub(crate) fn render_perf_profile(spec: &PerfSpec<'_>) -> Result<String, Error> 
 /// that do them (LaunchServices and Core Services, the Apple event server,
 /// login items and helper registration). A plain C or Rust program uses
 /// none of them; other same-user services stay reachable (named in
-/// SCHEMAS' perf trust boundaries). The perf profile ends with it.
+/// SCHEMAS). The profiles that allow what they do not refuse end with it.
 pub(crate) const NO_STARTS_THROUGH_THE_SYSTEM: &str = "\
 (deny lsopen appleevent-send job-creation)
 (deny mach-lookup (global-name-prefix \"com.apple.coreservices.\") \
@@ -1053,23 +1037,47 @@ pub(crate) mod tests {
             tmpdir: Path::new("/private/var/folders/xy/T/ruharness-perf-1"),
         })
         .expect("renders");
-        let expected = "\
-(version 1)
-(allow default)
-(deny network*)
-(deny process-exec*)
-(allow process-exec (literal \"/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo\") (literal \"/Users/u/t/migration/build/.perf/bin/p001/tool\"))
-(deny file-read* (subpath \"/Users/u\") (subpath \"/Users/u/t\"))
-(allow file-read* (literal \"/Users/u/t/migration/build/.perf/bin/p001/tool\") (literal \"/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo\") (subpath \"/private/var/folders/xy/T/ruharness-perf-1\"))
-(deny file-write* (subpath \"/\"))
-(allow file-write* (subpath \"/private/var/folders/xy/T/ruharness-perf-1\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))
-(deny file-write* (subpath \"/Users/u/Library/Caches/ruharness/perf\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library\") (literal \"/Users/u\"))
-(deny signal)
-(allow signal (target self))
+        let expected = format!(
+            r##"(version 1)
+(deny default)
+(deny {ACTS_REFUSED})
+(deny file-clone file-lock process-info-codesignature process-info-pidinfo system-sched)
+(deny process-codesigning)
+(allow fs-info ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc-posix-sem-unlink ipc-posix-sem-wait syscall-mach syscall-mig syscall-unix sysctl-read system-fcntl system-mac-syscall)
 (deny process-fork (with send-signal SIGKILL))
-(deny lsopen appleevent-send job-creation)
-(deny mach-lookup (global-name-prefix \"com.apple.coreservices.\") (global-name-prefix \"com.apple.CoreServices.\") (global-name \"com.apple.coreservicesd\") (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.xpc.smd\") (global-name \"com.apple.xpc.loginitemregisterd\"))
-";
+(allow mach-lookup mach-derive-port (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow process-info-rusage system-sched (target self))
+(allow file-lock (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(allow file-read-xattr (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(allow file-read*)
+(allow file-test-existence)
+(deny file-test-existence (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-test-existence (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1") (literal "/") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private"))
+(deny file-test-existence (subpath "/System/Volumes/Data") (subpath "/.vol"))
+(allow file-map-executable)
+(deny file-map-executable (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(deny network*)
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-read-metadata (literal "/") (literal "/private/var/folders/xy/T") (literal "/private/var/folders/xy") (literal "/private/var/folders") (literal "/private/var") (literal "/private"))
+(allow file-read* (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo") (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(deny process-exec*)
+(allow process-exec* (literal "/Users/u/t/migration/build/.perf/bin/p001/tool") (literal "/Users/u/Library/Caches/ruharness/perf/perf-launcher-1-ab/perfgo"))
+(deny file-clone (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-clone (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(deny file-link)
+(allow file-link (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
+(deny file-write* (subpath "/"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-perf-1") (literal "/dev/null"))
+(deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
+{}"##,
+            // How every such profile ends is written out in the run profile's
+            // text, from this line on.
+            run_profile_by_hand()
+                .split_once("(deny file-write-flags ")
+                .map(|(_, end)| format!("(deny file-write-flags {end}"))
+                .expect("the ending")
+                .replace("(target same-sandbox)", "(target self)")
+        );
         assert_eq!(text, expected);
     }
 
@@ -1621,7 +1629,7 @@ pub(crate) mod tests {
             ("process-exec*", program, true),
             ("process-exec*", "/bin/sh".into(), false),
             ("file-read-data", given.clone(), true),
-            ("file-write-data", given, false),
+            ("file-write-data", given.clone(), false),
             ("file-read-data", mine.clone(), true),
             ("file-write-data", mine.clone(), true),
             ("file-link", mine.clone(), true),
@@ -1663,16 +1671,27 @@ pub(crate) mod tests {
         assert_eq!(open.len(), questions.len());
         let yes = open.iter().filter(|yes| **yes).count();
         assert!(yes > questions.len() * 9 / 10, "{yes} of {}", open.len());
+        let measured = PerfSpec {
+            host: &host,
+            target_root: &dir,
+            bin: &held,
+            perfgo: &asks,
+            tmpdir: &own,
+        };
         for (name, profile) in [
             ("run", render_run_profile(&spec)),
             ("scenario", render_scenario_profile(&spec)),
+            ("perf", render_perf_profile(&measured)),
         ] {
             let said = answers(Some(&profile.expect("renders")), &questions);
             assert_eq!(said.len(), questions.len(), "{name}");
+            // A measured run is given no file of the project: its inputs are
+            // copies in its own folder.
+            let not_given = |of: &str| name == "perf" && of == given;
             let wrong: Vec<_> = questions
                 .iter()
                 .zip(said.iter().zip(&expected))
-                .filter(|(_, (said, expected))| said != expected)
+                .filter(|(asked, (said, expected))| **said != (**expected && !not_given(&asked[2])))
                 .collect();
             assert!(wrong.is_empty(), "the {name} profile: {wrong:?}");
         }
@@ -1727,9 +1746,17 @@ pub(crate) mod tests {
                 .spawn()
                 .expect("starts")
         };
+        let measured = PerfSpec {
+            host: &host,
+            target_root: &dir,
+            bin: &bin,
+            perfgo: Path::new("/usr/bin/true"),
+            tmpdir: &run,
+        };
         for (name, profile) in [
             ("run", render_run_profile(&spec)),
             ("scenario", render_scenario_profile(&spec)),
+            ("perf", render_perf_profile(&measured)),
         ] {
             let profile = profile.expect("renders");
             let mut first = start(Some(&profile), &[]);
@@ -2325,6 +2352,17 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
         rules_on_every_act(&render_run_profile(&spec).expect("renders"), &test_program);
         let scenario = render_scenario_profile(&spec).expect("renders");
         rules_on_every_act(&scenario, &one_program);
+        let measured = PerfSpec {
+            host: &host,
+            target_root: Path::new("/Users/u/t"),
+            bin: Path::new("/Users/u/t/tool"),
+            perfgo: Path::new("/Users/u/perfgo"),
+            tmpdir: Path::new("/private/var/folders/xy/T/run"),
+        };
+        rules_on_every_act(
+            &render_perf_profile(&measured).expect("renders"),
+            &one_program,
+        );
     }
 
     #[test]

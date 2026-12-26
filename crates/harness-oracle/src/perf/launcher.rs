@@ -2546,8 +2546,10 @@ mod tests {
 
     /// Nothing is opened or started for the program by the system (§3.12):
     /// LaunchServices' open, Apple events and a launchd job are refused,
-    /// and so is reaching the services that do them — while an ordinary
-    /// service stays reachable. The sandbox is only asked: nothing opens.
+    /// and so is reaching the services that do them — while the one service
+    /// a program may look up stays reachable. The program may not even ask the
+    /// sandbox (-1): it is asked from outside, for every act and every profile,
+    /// in `sandbox::tests`. Nothing opens.
     #[test]
     fn nothing_opens_or_starts_outside_the_sandbox() {
         if !cfg!(target_os = "macos") {
@@ -2584,9 +2586,9 @@ mod tests {
             ),
         );
         let m = run(&l, &probe, 60, true);
-        let mut expected = "lsopen 1\nappleevent-send 1\njob-creation 1\n".to_string();
+        let mut expected = "lsopen -1\nappleevent-send -1\njob-creation -1\n".to_string();
         for n in names {
-            // 1: refused by the sandbox; the last is an ordinary service.
+            // 1: refused by the sandbox; the last is the one allowed.
             let refused = !n.starts_with("com.apple.system.");
             expected.push_str(&format!("{n} {}\n", u8::from(refused)));
         }
