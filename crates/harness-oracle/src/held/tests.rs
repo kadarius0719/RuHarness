@@ -865,7 +865,7 @@ fn the_harness_that_is_ended() {
     std::thread::spawn(|| {
         let mut word = String::new();
         if std::io::stdin().read_line(&mut word).is_ok() && word == "stop\n" {
-            let ended = exec::kill_live_process_groups();
+            let ended = exec::kill_live_process_groups(|| ());
             std::process::exit(if ended == 1 { 7 } else { 8 });
         }
     });

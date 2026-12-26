@@ -1108,7 +1108,12 @@ fn install_signal_handler() {
                 SIGTERM => "SIGTERM",
                 _ => "SIGHUP",
             };
-            let killed = harness_oracle::kill_live_process_groups();
+            let killed = harness_oracle::kill_live_process_groups(|| {
+                // From a thread of its own: nothing waits for a stderr that
+                // takes no more.
+                let _ =
+                    std::thread::Builder::new().spawn(|| say_still_ending(&mut std::io::stderr()));
+            });
             // A features map's random folder: its drop never runs when the
             // process dies by the signal.
             harness_oracle::remove_live_scratch_dirs();
@@ -1134,6 +1139,16 @@ fn install_signal_handler() {
             std::process::exit(128 + sig);
         }
     });
+}
+
+/// Said once at a stop signal, when what was running takes a while to end.
+/// (Several test programs may run at once.)
+const STILL_ENDING: &str = "harness: stopping: what was running is being ended, with everything \
+                            it started. This takes a minute at most.";
+
+/// A stderr that is closed is no reason to fail.
+fn say_still_ending(to: &mut dyn std::io::Write) {
+    let _ = writeln!(to, "{STILL_ENDING}");
 }
 
 fn main() -> ExitCode {
@@ -4440,6 +4455,20 @@ fn cmd_migrate(args: MigrateArgs) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words at a stop that takes a while, one line of them. (When they are
+    /// said, and that it is once, is `harness-oracle`'s test,
+    /// `a_wait_is_told_once_and_only_when_it_is_long`.)
+    #[test]
+    fn a_stop_that_takes_a_while_says_one_line() {
+        let mut said = Vec::new();
+        say_still_ending(&mut said);
+        assert_eq!(
+            String::from_utf8(said).expect("text"),
+            "harness: stopping: what was running is being ended, with everything it started. \
+             This takes a minute at most.\n"
+        );
+    }
 
     /// A scenario that was not run says why, and which file it was when that
     /// was one of those beside its input.

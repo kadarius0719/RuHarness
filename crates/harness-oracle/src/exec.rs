@@ -262,14 +262,18 @@ pub(crate) const OTHER: u8 = 1;
 /// registry lock is deliberately NOT released (the caller terminates the
 /// process next), so a spawner arriving later blocks and dies with the
 /// process instead of starting a child that would outlive it.
-pub fn kill_live_process_groups() -> usize {
+///
+/// A run that ends itself is waited for first, a minute at most. `still_ending`
+/// is called, once, when one is live after two seconds: the caller may tell a
+/// person that it goes on (nothing is printed here). It must not block.
+pub fn kill_live_process_groups(still_ending: impl FnOnce()) -> usize {
     CANCELLED.store(true, Ordering::SeqCst);
     // A run of a project's own tests, and one of a test program, ends itself,
     // every process it started with it, now that the harness is cancelled: its
     // helper is no group to kill here, or what left its group would be left
     // behind.
     let held = crate::held::live();
-    crate::live_runs::wait_for_all();
+    crate::live_runs::wait_for_all(still_ending);
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(unix)]
     for (_, pgid) in live.iter() {
@@ -2026,7 +2030,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         println!("pgid={pgid}");
-        assert_eq!(kill_live_process_groups(), 1);
+        assert_eq!(kill_live_process_groups(|| ()), 1);
         assert!(cancelled());
         // The run reports the interrupt — never a ChildEnd of a child the
         // harness itself killed.

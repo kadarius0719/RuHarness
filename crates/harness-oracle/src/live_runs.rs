@@ -14,7 +14,7 @@ use harness_core::error::Error;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a run's helper (`testrun.c`, `heldrun.c`) may take to end a run that
 /// it was told to end, and to say so: then it is taken for stuck. This is the one
@@ -30,7 +30,50 @@ const TO_TAKE_OVER: Duration = Duration::from_secs(15);
 /// is ended in the ordinary way is waited for a moment.
 const AT_A_STOP: Duration = Duration::from_secs(TO_END_A_RUN.as_secs() + TO_TAKE_OVER.as_secs());
 
-static LIVE_RUNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+/// How long a stop signal waits before a person is told that it does: longer than
+/// the ordinary end of a run takes, shorter than one would wait and wonder.
+const TOLD_AFTER: Duration = Duration::from_secs(2);
+
+/// How many runs are live, and the word that one is no more.
+struct Count {
+    live: Mutex<usize>,
+    fewer: Condvar,
+}
+
+static LIVE_RUNS: Count = Count::new();
+
+impl Count {
+    const fn new() -> Count {
+        Count {
+            live: Mutex::new(0),
+            fewer: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, usize> {
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn one_fewer(&self) {
+        *self.lock() -= 1;
+        self.fewer.notify_all();
+    }
+
+    /// Wait until none is live, for `most` at most; `still` is called, once, when
+    /// one is live after `told_after`. Not under the lock: a run may end meanwhile.
+    fn wait(&self, told_after: Duration, most: Duration, still: impl FnOnce()) {
+        let until = Instant::now() + most;
+        let wait = |long: Duration| {
+            let ended = self.fewer.wait_timeout_while(self.lock(), long, |n| *n > 0);
+            let (live, _) = ended.unwrap_or_else(|e| e.into_inner());
+            *live == 0
+        };
+        if !wait(told_after.min(most)) {
+            still();
+            wait(until.saturating_duration_since(Instant::now()));
+        }
+    }
+}
 
 /// The folders of runs whose processes are not known to have ended, those now
 /// running and those of which it could not be said, and how many such runs have
@@ -72,11 +115,10 @@ pub(crate) fn let_go(folders: &[PathBuf]) {
 /// once the harness is cancelled (which every live run sees, and none starts
 /// after). The folders are removed after it, when nothing writes there any more;
 /// those of a run that is live even then are not ([`may_be_written_in`]).
-pub(crate) fn wait_for_all() {
-    let live = LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = LIVE_RUNS
-        .1
-        .wait_timeout_while(live, AT_A_STOP, |live| *live > 0);
+/// `still` is called, once, when that takes longer than [`TOLD_AFTER`]; the wait
+/// goes on when it returns.
+pub(crate) fn wait_for_all(still: impl FnOnce()) {
+    LIVE_RUNS.wait(TOLD_AFTER, AT_A_STOP, still);
 }
 
 /// Where a cancelled run's own thread stays: the signal handler removes the
@@ -98,7 +140,7 @@ impl LiveRun {
     /// [`Error::Interrupted`] once cancelled; asked under the lock, so the
     /// signal handler either sees this run or ran before it.
     pub(crate) fn enter(folders: Vec<PathBuf>) -> Result<LiveRun, Error> {
-        let mut live = LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut live = LIVE_RUNS.lock();
         if exec::cancelled() {
             return Err(Error::Interrupted);
         }
@@ -117,8 +159,7 @@ impl Drop for LiveRun {
         if self.ended {
             let_go(&self.folders);
         }
-        *LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-        LIVE_RUNS.1.notify_all();
+        LIVE_RUNS.one_fewer();
     }
 }
 
@@ -174,6 +215,43 @@ mod tests {
         }
         // One search after a helper that is stuck, or what a run printed.
         assert!(search < TO_TAKE_OVER && crate::held::OUTPUTS_END < TO_TAKE_OVER);
+    }
+
+    /// Whoever waits for a live run is told of it once, after the delay and not
+    /// before, and waits on; for a run that ends before, nothing is told.
+    #[test]
+    fn a_wait_is_told_once_and_only_when_it_is_long() {
+        const LONG: Duration = Duration::from_secs(600);
+        let delay = Duration::from_millis(100);
+        let runs = Count::new();
+        let told = std::cell::Cell::new(0);
+        let tell = || told.set(told.get() + 1);
+        // None is live.
+        runs.wait(Duration::ZERO, LONG, tell);
+        assert_eq!(told.get(), 0);
+        // One that ends before the delay is over: it is waited for, no longer.
+        *runs.lock() = 1;
+        std::thread::scope(|all| {
+            all.spawn(|| runs.one_fewer());
+            runs.wait(LONG, LONG, tell);
+        });
+        assert_eq!((*runs.lock(), told.get()), (0, 0));
+        // Two that end only after it was told: one end is not enough.
+        *runs.lock() = 2;
+        let began = Instant::now();
+        std::thread::scope(|all| {
+            runs.wait(delay, LONG, || {
+                tell();
+                assert!(began.elapsed() >= delay, "{:?}", began.elapsed());
+                all.spawn(|| (runs.one_fewer(), runs.one_fewer()));
+            });
+        });
+        assert_eq!((*runs.lock(), told.get()), (0, 1));
+        // One that does not end: told once, and the wait has its bound.
+        *runs.lock() = 1;
+        runs.wait(Duration::ZERO, delay, tell);
+        assert_eq!((*runs.lock(), told.get()), (1, 2));
+        assert!(TOLD_AFTER < AT_A_STOP);
     }
 
     /// The folders of a run stay until every run that has them has ended.

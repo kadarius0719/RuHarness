@@ -2773,7 +2773,7 @@ mod tests {
         };
         let pid = pid_of(&spin);
         println!("program={pid}");
-        exec::kill_live_process_groups();
+        exec::kill_live_process_groups(|| ());
         let result = worker.join().expect("joins");
         assert!(matches!(result, Err(Error::Interrupted)), "{result:?}");
         assert!(
@@ -3181,7 +3181,7 @@ mod tests {
             hooks::set(move |stage, _| {
                 if stage == hooks::Stage::ChildLine {
                     cancelled_at.set(Some(Instant::now()));
-                    exec::kill_live_process_groups();
+                    exec::kill_live_process_groups(|| ());
                 }
             });
         }
@@ -3250,7 +3250,7 @@ mod tests {
         std::fs::create_dir(&cwd).expect("cwd");
         hooks::set(|stage, _| {
             if stage == hooks::Stage::Bye {
-                exec::kill_live_process_groups();
+                exec::kill_live_process_groups(|| ());
             }
         });
         let result = run_measured(&RunSpec {

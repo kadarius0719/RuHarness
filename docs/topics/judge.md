@@ -41,6 +41,8 @@ Every check passes: **GREEN**, and the command ends with exit code 0. Anything e
   - `… run this again`: the run was stopped from outside. Run it again.
   - `… processes the program started may still be running …`: the judge could not make sure that everything was ended, so it says nothing of that run and leaves the run's folder as it is. Restart the computer when you like, then run the check again.
 
+When you stop a command (Ctrl-C), what was running is ended first, with everything it started, a test program and your own tests alike. That is a matter of a moment; on a very busy computer it can take up to a minute, and after two seconds the command says so: `harness: stopping: what was running is being ended, with everything it started. This takes a minute at most.`
+
 At the end of a command you may also read one of these two lines, or both. No result hangs on them.
 
 - `harness: a folder was left as it is, for processes of a program that ran there may still be running. …` (or `2 folders were left as they are, …`): it comes with the last of the errors above. Restart the computer first, which ends those processes; then you can remove the folders yourself. The line names each of them.

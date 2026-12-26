@@ -7343,7 +7343,10 @@ error and at a stop signal too: the helper asks about the empty ones to the end,
 there every process is refused the reading. A stop signal waits until no run is live, a project's own
 tests among them: for a moment, or, on a computer so busy that a helper needs all its time, for at most
 a minute, which is more than a helper that is not stuck may take
-(`a_stop_waits_as_long_as_a_run_s_helper_may_take`, `live_runs.rs`).
+(`a_stop_waits_as_long_as_a_run_s_helper_may_take`, `live_runs.rs`). When a run is live after two
+seconds of that, the command says one line on its error output, once, and waits on
+(`a_wait_is_told_once_and_only_when_it_is_long`, there; the words:
+`a_stop_that_takes_a_while_says_one_line`, `crates/harness-cli/src/main.rs`).
 Only then does the harness read the rest of the output, look at the run's folder, read a record back
 and remove the folder. The tests, all in `held/tests.rs`:
 
