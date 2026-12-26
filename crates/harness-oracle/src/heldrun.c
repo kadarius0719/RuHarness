@@ -141,14 +141,6 @@ static void signals_back(void) {
   sigaction(SIGCHLD, &before_child, NULL);
 }
 
-/* Wait for `child`, and give how it ended: 0, or -1 when that is not learned. */
-static int waited(pid_t child, int *status) {
-  pid_t got;
-  do got = waitpid(child, status, 0);
-  while (got < 0 && errno == EINTR);
-  return got == child ? 0 : -1;
-}
-
 /* The program's side: it waits for the go, and becomes the program. What fails
  * is told through `fault`, which closes when the program starts. */
 static void start(char **argv, const int go[2], const int fault[2]) {

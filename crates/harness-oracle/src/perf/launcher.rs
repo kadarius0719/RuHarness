@@ -1667,7 +1667,8 @@ mod tests {
         // change PERF_LAUNCHER, which every kept measurement names; this pins
         // the sources' hash. The cache folder's name holds that hash, so any
         // change builds the launcher anew. (Last changed without a new
-        // version on 2026-12-26: a signal goes by `send_signal`.)
+        // version on 2026-12-26: a signal goes by `send_signal`, and a wait that
+        // fails is said.)
         let digest = harness_core::hash::bytes_hash(format!("{PERFRUN_C}\0{PERFGO_C}").as_bytes());
         let h = digest.trim_start_matches(harness_core::hash::HASH_PREFIX);
         assert_eq!(
@@ -1679,7 +1680,7 @@ mod tests {
     }
 
     /// The sources' hash at [`harness_core::perf::PERF_LAUNCHER`].
-    const PINNED_SOURCES: &str = "9e8bd6a5483ecbfe";
+    const PINNED_SOURCES: &str = "f92488f5638a68ce";
 
     #[test]
     fn a_record_is_read_strictly() {
@@ -1929,6 +1930,45 @@ mod tests {
         // A changed binary is refused by its hash.
         std::fs::write(&l.perfgo.path, b"changed").expect("write");
         assert!(l.check().is_err());
+    }
+
+    /// Where the system does not give the program's end, the run is none that
+    /// ended: perfrun says so in its own words. Here its children are not kept
+    /// for it when they end. And whoever started the harness so that children
+    /// are not kept changes nothing: perfrun keeps its own.
+    #[test]
+    fn an_end_that_is_not_learned_is_no_run() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let (tmp, l) = test_launcher("perf-unkept");
+        let dir = tmp.path().join("progs");
+        std::fs::create_dir(&dir).expect("dir");
+        let bin = program(&dir, "three", "int main(void) { return 3; }\n");
+        let keeps = "signal(SIGCHLD, SIG_DFL);";
+        assert_eq!(PERFRUN_C.matches(keeps).count(), 1);
+        let source = PERFRUN_C.replace(keeps, "signal(SIGCHLD, SIG_IGN);");
+        let with = |perfrun: &Path| Launcher {
+            perfrun: Hashed::new(perfrun).expect("hashed"),
+            perfgo: l.perfgo.clone(),
+            _shared: File::open(&l.perfgo.path).expect("opened"),
+        };
+        let m = run(&with(&program(&dir, "perfrun", &source)), &bin, 60, true);
+        assert_eq!(
+            record(&m).status,
+            Status::Launcher("waiting for the program (No child processes)".into())
+        );
+        assert_eq!((record(&m).end, m.launcher_exit), (None, Some(0)));
+
+        let script = dir.join("unkept");
+        let real = l.perfrun.path.display();
+        let text = format!("#!/bin/sh\ntrap '' CHLD\nexec '{real}' \"$@\"\n");
+        std::fs::write(&script, text).expect("written");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let m = run(&with(&script), &bin, 60, true);
+        let r = record(&m);
+        assert_eq!((&r.status, r.end), (&Status::Ok, Some(End::Exit(3))));
     }
 
     /// perfrun only waits while the program runs (§3.3 step 5; §4 "perfrun

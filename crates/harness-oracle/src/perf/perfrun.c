@@ -242,6 +242,10 @@ int main(int argc, char **argv) {
     if (kevent(kq, &ev, 1, NULL, 0, NULL) < 0) return launcher_failed("kevent signal");
     signal(SIGTERM, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
+    /* The child's number is kept until it is waited for, whatever perfrun was
+     * started with. The child itself gets every signal as the system has it
+     * (below), before as after. */
+    signal(SIGCHLD, SIG_DFL);
 
     int ready[2], go[2], status[2];
     if (pipe(ready) != 0 || pipe(go) != 0 || pipe(status) != 0) return launcher_failed("pipe");
@@ -375,8 +379,7 @@ int main(int argc, char **argv) {
         /* The harness is gone or cancelled: the program never runs. */
         kill_child(pid);
         int st;
-        waitpid(pid, &st, 0);
-        return 0;
+        return waited(pid, &st) == 0 ? 0 : 1;
     }
     if (stopped && !started) {
         kill_child(pid);
@@ -425,6 +428,17 @@ int main(int argc, char **argv) {
     do {
         w = waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT);
     } while (w < 0 && errno == EINTR);
+    if (w != 0 || si.si_pid != pid) {
+        /* How it ended is not known, nor that its number is still its own. */
+        put("status launcher waiting for the program (%s)",
+            w != 0 ? strerror(errno) : "it is another's");
+        put("end");
+        if (!harness_gone) {
+            write_all(CTL, record, record_len);
+            wait_bye();
+        }
+        return 0;
+    }
     uint64_t wall = started ? now_us() - go_at : 0;
     struct counts end_counts = read_counts(pid);
 
@@ -433,10 +447,8 @@ int main(int argc, char **argv) {
     else if (timed_out) put("status timeout");
     else if (stopped) put("status stopped");
     else put("status ok");
-    if (w == 0) {
-        if (si.si_code == CLD_EXITED) put("ended exit %d", si.si_status);
-        else put("ended signal %d", si.si_status);
-    }
+    if (si.si_code == CLD_EXITED) put("ended exit %d", si.si_status);
+    else put("ended signal %d", si.si_status);
     put("killed %d", killed);
     if (started && exec_errno == 0 && end_counts.ok && base.ok) {
         /* End minus baseline; a zero baseline is never subtracted (§3.3). */
@@ -468,6 +480,5 @@ int main(int argc, char **argv) {
         wait_bye();
     }
     int st;
-    waitpid(pid, &st, 0);
-    return 0;
+    return waited(pid, &st) == 0 ? 0 : 1;
 }
