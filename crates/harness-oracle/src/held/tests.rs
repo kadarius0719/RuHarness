@@ -222,14 +222,16 @@ impl Gone {
 /// it is given, and says what the program had written to its pipe, and what else
 /// there is to look at. When the limit came before the program had said that it
 /// waits (`w`, on a busy computer), the run shows nothing, and is made again with
-/// twice the time.
+/// twice the time; one that has not said so in 64 seconds is a failure, for two
+/// that never came so far could agree.
 fn at_its_limit<T>(mut one: impl FnMut(u64) -> (Vec<u8>, T)) -> T {
     let mut secs = 1;
     loop {
         let (said, out) = one(secs);
-        if said.contains(&b'w') || secs == 64 {
+        if said.contains(&b'w') {
             return out;
         }
+        assert!(secs < 64, "the program never said that it waits: {said:?}");
         secs *= 2;
     }
 }
@@ -243,7 +245,13 @@ fn a_run_stopped_before_its_program_waits_is_made_again() {
         (if secs < 4 { vec![] } else { b"hw".to_vec() }, secs)
     });
     assert_eq!((last, limits), (4, vec![1, 2, 4]));
-    assert_eq!(at_its_limit(|secs| (Vec::new(), secs)), 64);
+}
+
+/// And one that never says so is no run to compare.
+#[test]
+#[should_panic(expected = "the program never said that it waits")]
+fn a_program_that_never_waits_is_a_failure() {
+    at_its_limit(|_| (b"h".to_vec(), ()));
 }
 
 fn ran(held: Result<Held, Error>) -> (ChildOutput, Record) {
