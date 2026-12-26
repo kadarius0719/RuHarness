@@ -90,7 +90,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
    each. A planted bug that never ends costs 20 s (a 10 s limit paid twice).
 8. 2026-12-16. `docs/IDEAS.md` holds the old ideas, sorted; first: a card that counts `unsafe`.
 9. 2026-12-25. The cockpit counts pieces three ways: start screen, "that can move", Speed view heading.
-   Two tests of `view/tests/both_programs.rs` leave `harness-tui-bp-dialog…` folders at every run.
+   (Not a debt: the `harness-tui-bp-dialog…` folders are old leftovers; passing tests leave none.)
 10. 2026-12-15. The revision dialog floats one column inside the frame. The map says "did not link"
     of a test with a C++ file; "0 passed, 0 failed" must never read as a pass.
 11. 2026-12-14. Cockpit, left open: the build trial is not kept on disk; greyed items are not

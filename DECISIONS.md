@@ -10751,8 +10751,12 @@ reason.
   `harness-tui-start-left-the-project-…` come next, most of them kept by tests the builder made fail on purpose;
   eight of them hold 17 to 37 MiB each, nearly all of the 229 MiB, and some are older than the round. The other
   96 are `harness-tui-bp-dialog-<number>` and `harness-tui-bp-dialog-again-<number>`, all but two taking no
-  room. Two of the cockpit's own tests (`crates/harness-tui/src/view/tests/both_programs.rs`) leave them at
-  every run, the oldest of 2026-12-16: an older debt, found now.
+  room. They are old leftovers of two of the cockpit's own tests
+  (`crates/harness-tui/src/view/tests/both_programs.rs`), the oldest of 2026-12-16. *Corrected the same day:*
+  this entry first said those tests leave such a folder at every run. They do not: since 2026-12-18
+  (`e0658d63`) a test that passes removes its folder, and the two gates of this day left none. Two of the 96
+  are of this day (12:12 and 12:14), from runs in which the builder made tests fail on purpose; the others
+  are from 2026-12-22 and before. The builder of the next round found it.
 - The file `/tmp/ruharness-own-tests-probe` (2 bytes); one 4 KiB piece of System V shared memory (number
   131072); older versions of the helper in the tool's cache; the builder's branch `q55-own-tests`.
   The builder's build folder goes through `devtools/clean-builder-builds.sh`, under the standing yes.
