@@ -44,8 +44,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 10. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
 11. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
 12. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.
-13. **The tests:** the cli crate's take about 25 of a gate's 42 minutes; eight `harness-no-test-…` folders
-    of its `stays_c.rs` (about 25 MiB each) stayed in the temporary folder on 2026-12-25: find why.
+13. **The tests' waiting:** the cli crate's take about 25 of a gate's 42 minutes.
 14. **Scale.** NOT measured since the map compiles files side by side: the 3,000-file probe
     (`devtools/scale-probe/`; map was 550 s, accept 837 s). Each library carries 16.5 MB of std.
 15. **Structure**, left: `view/tests/` that remove folders by hand; typed messages for three lines

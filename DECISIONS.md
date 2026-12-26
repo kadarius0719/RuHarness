@@ -11004,6 +11004,14 @@ eleven new, one removed (above), one renamed. New beside those named above: `no_
   it told the person so. The seventh reviewer then found what needed code. That gate ran to its end as information
   (the first run of the cli crate since the second mend) and carried no push; the gate that did is `q56b`. The rule
   stands as written.
+- It told the person at about 20:33 that the cli crate's own-tests tests leave `harness-no-test-…` folders at
+  every run, and called that a debt. Neither is so: another test file makes them, and only a run that fails or is
+  stopped keeps one (the temporary folder, at the end of this entry). The writer of these records found it;
+  corrected to the person on 2026-12-26.
+- Its brief for these records said four more things the repository does not bear out, and the writer wrote what
+  the code says: which of `/tmp`, `/var/folders` and `/Users/Shared` each older profile left open; that the tools
+  and the map's compiler do read the project; that one rule of the own-tests profile changed in this round; and
+  that no test pins the score profile's text whole.
 - Its rule in one brief, "nothing is cloned but a folder the test itself made", was wider than meant, and the
   builder rightly left a test out until it had asked. Two tests clone the small system folder
   `/private/etc/pam.d` into their own temporary folder where they run with no confinement, as their control:
@@ -11135,7 +11143,8 @@ expects first is "not permitted" where a program was told "no such file" before.
   nothing, so that run proved nothing. The second did: with the wide rule back four tests failed, the three pinned
   texts and the one that holds a rule on every act.
 
-**Left on the person's disk;** nothing was deleted, the person decides.
+**Left on the person's disk;** the person decides. One thing was deleted in this round, the builder's build
+folder (below); nothing else.
 - *The temporary folder,* measured by the session at 20:32 by names, dates and sizes only, nothing opened. It holds
   266,280 entries; 265,843 are the tool's own tests' (`harness-…`, `ruharness…`): 263,366 of them empty folders,
   13,363 files in the rest, 588 MiB in all. Nearly all were made on 2026-12-18 or before (57,573 on 2026-12-15
@@ -11143,11 +11152,17 @@ expects first is "not permitted" where a program was told "no such file" before.
   removes its folder) worked; macOS emptied the old folders and left the folders. The largest: eleven
   `harness-no-test-…` entries, 211.5 MiB, eight of them made on 2026-12-25; one `ruharness steer …` (133.7 MiB) and
   one `ruharness-chat-…` (102.1 MiB), both of 2026-12-22. The name `harness-no-test-…` is given by
-  `crates/harness-cli/tests/stays_c.rs`, whose tests by their text remove the folder when they pass; why these
-  stayed is not known. The person was asked at about 20:33 whether to remove the empty ones with `rmdir` and to see
+  `crates/harness-cli/tests/stays_c.rs`, whose tests remove their folder when they pass and keep it when they
+  fail (`Scratch`, `crates/harness-oracle/tests/common/mod.rs`). The eight are four folders and their four
+  `.programs` folders, made between 12:13 and 13:11 on 2026-12-25 (listed again by name, date and size at about
+  00:55 on 2026-12-26). Those are the minutes of the two commits of that day that changed that test file (12:14
+  and 13:11, the mends for gate `q55b`), and the three gates since (begun 14:01, 21:43 and 22:57) left none. So
+  they are what runs that failed, or were stopped, kept while those tests were being written; no run that passes
+  leaves one. The person was asked at about 20:33 whether to remove the empty ones with `rmdir` and to see
   a list of the rest. No answer yet; nothing is removed before it.
 - *Of this round:* the builder's worktree and branch `q56-fences`, and those of these records; its build folder
-  (about 12 GB), which goes through `devtools/clean-builder-builds.sh` under the standing yes; test folders of runs
+  (12.7 GB) is gone: removed at 00:43 on 2026-12-26 through `devtools/clean-builder-builds.sh --delete`, under the
+  standing yes, after the script's list showed that one folder and its code was proved equal to `main`; test folders of runs
   made to fail on purpose (`ruharness-oracle-…`, `ruharness-turns-…`) in the temporary folder; the session's scratch
   folders in its own worktree's `target/scratch/`.
 
