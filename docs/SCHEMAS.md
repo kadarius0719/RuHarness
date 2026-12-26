@@ -7043,9 +7043,11 @@ The three are one text with few differences, made by one function on the own-tes
 The rule: a program built from the project can do nothing to what lies outside its run, and can
 learn nothing of it, but for what the table says and the paragraphs below from "What such a program
 could still do" on. An act is allowed only because something a program ordinarily does fails without
-it (each was taken out alone, by hand, on macOS 27.0.1), but for two that are there for the harness:
-in run a program's own faults (for the boundary check) and the `ruharness-turns-` folders (for the
-harness's own tests; both below). What a program ordinarily does is a C program
+it (each was taken out alone, by hand, on macOS 27.0.1), but for three that are there for the harness:
+in run a program's own faults (for the boundary check), the `ruharness-turns-` folders (for the
+harness's own tests; both below), and the reading of one empty folder made for that run, `mine`, by
+which its processes are told from others ("It made one", below; no program needs it, and it was not
+taken out by hand). What a program ordinarily does is a C program
 (`crates/harness-oracle/src/sandbox/works.c`) that does some forty things, looks at the result of
 each (of a line to the system log there is none to see) and prints a line of it. Two tests run it:
 `what_a_program_ordinarily_does_works_under_every_run_profile` (`sandbox.rs`), with no confinement
@@ -7058,7 +7060,7 @@ copy in the run's own folder; those of a second process only with no confinement
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below), and the metadata of the folders above the run's own folder (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
@@ -7437,8 +7439,11 @@ run's folder is on (inferred, not tried). (In the own-tests confinement the same
 2026-12-25.)
 
 **The launcher of perf** does not ask the system about the profile before each run, as the own-tests
-helper does: its text is part of what every stored measurement was made with, and a changed launcher
-marks them all as made with another. The test named under "Asked" asks instead.
+helper does; the test named under "Asked" asks instead. Every stored measurement names the launcher's
+version, and that version is raised only when a change to the launcher may alter what a run measures
+(`crates/harness-core/src/perf/mod.rs`). Its text changed on 2026-12-26 (every signal goes by one
+guarded function, and a wait that fails is said) and the version stayed, so no stored measurement was
+marked as made with another.
 
 ## The tools, the map's compiler, the benchmark's scorer
 
