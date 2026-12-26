@@ -19,9 +19,9 @@
 //! read. A run that shut either folder, so that the harness cannot look into
 //! it, left that one entry too, never nothing. Seeing that a folder is one and
 //! going into it are two steps, and so are seeing that a file is one and opening
-//! it: between them a process that outlived the run could put a link there, or a
-//! FIFO, whose opening waits (docs/SCHEMAS.md, "The confinements of what the
-//! harness runs").
+//! it. Of a file the open neither follows a link nor waits, and the opened
+//! handle is asked whether it is the file that was seen ([`open_seen`]): what
+//! took its place meanwhile is looked at anew and recorded as what it is.
 
 use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};
 use std::hash::{Hash, Hasher};
@@ -265,6 +265,18 @@ fn entry(
     budget: &mut u64,
 ) -> Result<Kind, TooMuch> {
     let file_type = meta.file_type();
+    let mut opened = None;
+    if file_type.is_file() {
+        opened = open_seen(path, meta);
+        if opened.is_none() {
+            // It cannot be read, or something else has its name by now.
+            if let Ok(now) = std::fs::symlink_metadata(path) {
+                if !now.is_file() {
+                    return entry(path, rel, &now, out, budget);
+                }
+            }
+        }
+    }
     let kind = if file_type.is_symlink() {
         Kind::Symlink
     } else if file_type.is_dir() {
@@ -279,7 +291,7 @@ fn entry(
             if meta.len() > *budget {
                 return Err(TooMuch);
             }
-            let content = digest(path, meta, budget)?;
+            let content = opened.map_or(Ok(None), |file| digest(file, budget))?;
             (meta.len(), content, None)
         }
         Kind::Symlink => match std::fs::read_link(path) {
@@ -303,21 +315,25 @@ fn entry(
     Ok(kind)
 }
 
-/// The content digest of the regular file at `path` (`before` its `lstat`),
-/// read only when the opened file is that same file and still regular;
-/// `None` when it cannot be read. The bytes read come off `budget`.
-fn digest(
-    path: &Path,
-    before: &std::fs::Metadata,
-    budget: &mut u64,
-) -> Result<Option<String>, TooMuch> {
-    let Ok(file) = std::fs::File::open(path) else {
-        return Ok(None);
-    };
-    match file.metadata() {
-        Ok(now) if now.is_file() && crate::confine::same_inode(before, &now) => {}
-        _ => return Ok(None),
-    }
+/// The plain file at `path`, open for reading, when it is still the one that
+/// `seen`, its `lstat`, told of. The open follows no link and waits for
+/// nothing, not for the writer of a named pipe either; what was opened is asked
+/// of the handle, whatever has the name by then. `None` for anything else, and
+/// for a file that may not be read.
+pub(crate) fn open_seen(path: &Path, seen: &std::fs::Metadata) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    let now = file.metadata().ok()?;
+    (now.is_file() && crate::confine::same_inode(seen, &now)).then_some(file)
+}
+
+/// The content digest of `file`; `None` when it cannot be read. The bytes
+/// read come off `budget`.
+fn digest(file: std::fs::File, budget: &mut u64) -> Result<Option<String>, TooMuch> {
     let mut limited = std::io::Read::take(file, budget.saturating_add(1));
     let Ok((hash, read)) = harness_core::hash::reader_hash(&mut limited) else {
         return Ok(None);
@@ -615,6 +631,58 @@ mod tests {
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].kind, Kind::Other);
         assert_eq!(e[0].content, None);
+    }
+
+    /// Something that took a file's name after the look at it: the open does
+    /// not wait for a pipe's writer and follows no link, and what is there is
+    /// recorded as what it is.
+    #[test]
+    fn what_took_a_file_s_place_after_the_look_is_recorded_as_what_it_is() {
+        let tmp = TempDir::new("left-swap");
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "seen").expect("written");
+        let seen = std::fs::symlink_metadata(&file).expect("there");
+        let (pipe, link) = (tmp.path().join("pipe"), tmp.path().join("link"));
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo runs").success());
+        std::os::unix::fs::symlink(&file, &link).expect("link");
+        let folder = tmp.path().to_path_buf();
+        // As above: a watchdog, for an open that waits would never come back.
+        let (done, wait) = std::sync::mpsc::channel();
+        let ask = seen.clone();
+        std::thread::spawn(move || {
+            let now = |path: &Path| {
+                let (mut out, mut budget) = (Vec::new(), MAX_LEFT_BYTES);
+                let _ = entry(path, b"x", &ask, &mut out, &mut budget);
+                out
+            };
+            let read = |path: &Path| crate::confine::read_seen(path, &ask, 100);
+            let _ = done.send((
+                [&pipe, &link, &folder].map(|p| now(p)),
+                read(&pipe),
+                read(&link),
+            ));
+        });
+        let Ok((looks, pipe, link)) = wait.recv_timeout(std::time::Duration::from_secs(10)) else {
+            eprintln!("an open waited for a pipe");
+            std::process::exit(1);
+        };
+        let kinds = looks.map(|e| (e.len(), e[0].kind, e[0].content.clone()));
+        assert_eq!(
+            kinds,
+            [
+                (1, Kind::Other, None),
+                (1, Kind::Symlink, None),
+                (1, Kind::Dir, None)
+            ]
+        );
+        // A record read back by that name: no record, as with a link there.
+        assert_eq!(pipe, crate::confine::Collected::Invalid);
+        assert_eq!(link, crate::confine::Collected::Invalid);
+        assert_eq!(
+            crate::confine::read_seen(&file, &seen, 100),
+            crate::confine::Collected::Bytes(b"seen".to_vec())
+        );
     }
 
     #[test]

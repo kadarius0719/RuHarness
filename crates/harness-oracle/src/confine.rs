@@ -722,11 +722,10 @@ pub(crate) enum Collected {
 
 /// Read `path`, what a run left in its temporary folder, as a [`Collected`]: a
 /// regular file only — the entry is `lstat`ed first, and the opened file must be
-/// that same inode (a swap to a symlink between the two is refused) — and at
-/// most `cap` bytes. Where the run put a link in the place of the folder itself,
+/// that same inode (a swap to a symlink between the two is refused, and a named
+/// pipe is not waited for: [`crate::left::open_seen`]) — and at most `cap` bytes. Where the run put a link in the place of the folder itself,
 /// it left no such file: what lies behind the link is not looked at.
 pub(crate) fn collect(path: &Path, cap: u64) -> Collected {
-    use std::io::Read;
     if !path.parent().is_some_and(crate::left::is_real_folder) {
         return Collected::Missing;
     }
@@ -735,18 +734,18 @@ pub(crate) fn collect(path: &Path, cap: u64) -> Collected {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Collected::Missing,
         Err(_) => return Collected::Invalid,
     };
+    read_seen(path, &before, cap)
+}
+
+/// [`collect`] of what stands at `path`, `before` being its `lstat`.
+pub(crate) fn read_seen(path: &Path, before: &std::fs::Metadata, cap: u64) -> Collected {
+    use std::io::Read;
     if !before.file_type().is_file() || before.len() > cap {
         return Collected::Invalid;
     }
-    let Ok(file) = std::fs::File::open(path) else {
+    let Some(file) = crate::left::open_seen(path, before) else {
         return Collected::Invalid;
     };
-    let Ok(after) = file.metadata() else {
-        return Collected::Invalid;
-    };
-    if !after.is_file() || !same_inode(&before, &after) {
-        return Collected::Invalid;
-    }
     let mut bytes = Vec::new();
     if file
         .take(cap.saturating_add(1))
