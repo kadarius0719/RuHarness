@@ -4062,8 +4062,9 @@ mixed program exits with the C's code and byte-identical streams and leaves the 
 folder (`run/`, looked at after the input is written and again after the run: each entry walked
 without following a link, a FIFO or device never opened — its relative path, kind, permission
 bits, size (a folder's not compared), a regular file's blake3, a link's target; a link in the place
-of the folder itself is the one entry and not followed; at most 64 entries and 256 MiB of file
-bytes, past either the look is "too much"). Two C runs must agree on all of it, times aside (else
+of the folder itself is the one entry and not followed, and a folder the run shut so that it cannot
+be looked into is the one entry too; at most 64 entries and 256 MiB of file bytes, past either the
+look is "too much"). Two C runs must agree on all of it, times aside (else
 `c-side-unstable`; a C look that is too much is `c-side-overflow`);
 the mixed run must agree with the first C run on all of it plus each entry's modification time
 where the two C runs agree on it. Details are numbers only, never a name: `files left differ (3
@@ -7031,21 +7032,20 @@ The three are one text with few differences, made by one function on the own-tes
 The rule: a program built from the project can do nothing to what lies outside its run, and can
 learn nothing of it, but for what the table says and the paragraphs below from "What such a program
 could still do" on. An act is allowed only because something a program ordinarily does fails without
-it, but for two that are there for the harness: in run a program's own faults (for the boundary
-check) and the `ruharness-turns-` folders (for the harness's own tests; both below). What a program
-ordinarily does is a C program (`crates/harness-oracle/src/sandbox/works.c`) that does some forty
-things, looks at the result of each and prints a line of it. Tests run its main list with no
-confinement and in run and scenario, built plainly and with the memory checkers, and in perf built
-plainly (no program is measured with a checker in it). Three shorter lists are run with the plainly
-built program alone: two lines of a second process, with no confinement and in run; two of a given
-library, with no confinement and in run and scenario; and what a program is told of files it may not
-read, in all three and with none. The two lines of a given input, in the main list, and those of a
-library are not run in perf, where an input is a copy in the run's own folder. The harness's own
-tests of `verify`, the features, `inputs check` and `perf` run their programs in them as well.
+it (each was taken out alone, by hand, on macOS 27.0.1), but for two that are there for the harness:
+in run a program's own faults (for the boundary check) and the `ruharness-turns-` folders (for the
+harness's own tests; both below). What a program ordinarily does is a C program
+(`crates/harness-oracle/src/sandbox/works.c`) that does some forty things, looks at the result of
+each (of a line to the system log there is none to see) and prints a line of it. Two tests run it:
+`what_a_program_ordinarily_does_works_under_every_run_profile` (`sandbox.rs`), with no confinement
+and in run and scenario, built plainly and with the memory checkers; and
+`what_a_program_ordinarily_does_works_in_a_measured_run` (`perf/launcher.rs`), in perf, built
+plainly. The lines of a given input and of a given library are not run in perf, where an input is a
+copy in the run's own folder; those of a second process only with no confinement and in run.
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but the devices of the terminals and the console, `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder). Not read are the devices of the terminals and the console; and whether a file is there is not told by any name under `/System/Volumes/Data` or `/.vol` | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
@@ -7059,7 +7059,7 @@ tests of `verify`, the features, `inputs check` and `perf` run their programs in
 | one service of the system (`mach-lookup`, `mach-derive-port`) | `com.apple.system.opendirectoryd.libinfo`, which answers for every account of this computer | `getpwuid`, `getpwnam` |
 | read what the system tells of itself (`sysctl-read`) | all but other programs' arguments: more than settings, see below | the number of processors; the memory checker |
 | system calls (`syscall-unix`, `syscall-mach`, `syscall-mig`, `system-fcntl`, `system-mac-syscall`) | all but the numbers that ask for control of a process and those of System V shared memory, semaphores and queues | every program; the memory checker |
-| have its own faults sent to itself (`mach-task-exception-port-set`) | run alone, itself | the boundary check, which says of a Rust that did so that it tampered with the guard |
+| have its own faults sent to itself (`mach-task-exception-port-set`) | run alone, itself | the boundary check, which says of a Rust that did so that it tampered with the guard (`each_integrity_check_catches_its_own_tamper`, `tests/boundary.rs`) |
 
 Refused is all else, by the same rules as in the own-tests confinement (there each is said in
 words): the network; whether a file it may not read is there, by the names told of there; the
@@ -7070,7 +7070,8 @@ name; device drivers; mounting; and starting any program but itself (in perf but
 `perfgo`), by itself or through the system. In scenario and perf a second process too: the call
 fails in the first and ends the program in the second. (`getpgid`, `getsid` and `getpriority` of
 another process, which tell its group, its session and its priority, fall under no rule here as far
-as is known. They were not tried.)
+as is known. They were not tried. A line sent to the system log is lost without an error: the log's
+service is refused, and C's `syslog` tells the program nothing of it.)
 
 Beyond the own-tests profile are six things: that one service; reading the extended attributes of
 what the run may read; a clone of any file, but of no folder, that lies outside the run's own folder
@@ -7085,45 +7086,42 @@ is allowed wherever the table's first row lets a file be read, because Rust's `s
 one first and, where that is "not permitted", does not go on to read and write: it gives the error
 back, and a right Rust piece would fail where its C passes. A clone keeps the file's flags: one of a
 locked file is locked too, and the harness then cannot remove that run's folder, which stays in the
-temporary folder. **A copy over a file that is there** (the same `std::fs::copy`, which then calls
-`fcopyfile`) succeeds and brings the contents, the mode, the times and the extended attributes, but
-neither flags (hidden, locked, stored compressed) nor access rules, whose acts stay refused; and of
-a file macOS stores compressed, as many of its own are, `std::fs::copy` returns the true number of
-bytes here and 0 in no confinement.
+temporary folder (seen by hand). **A copy over a file that is there** (the same `std::fs::copy`,
+which then calls `fcopyfile`) succeeds and brings the contents, the mode, the times and the extended
+attributes (a line of `works.c`), but neither flags (hidden, locked, stored compressed) nor access
+rules, whose acts stay refused.
 
 **A folder is never cloned from outside the run's own folder.** `clonefile` takes a whole folder in
-one call, and a folder that holds a fenced one is not itself fenced: with a project at
+one call, and macOS asks about the folder named and not about what is in it: with a project at
 `/opt/work/p`, a clone of `/opt/work` would put the project where the run may read it. So a clone of
-anything that is a folder is refused, but inside the run's own folder. Tried in all three by a test,
-on a small folder of the system (`/private/etc/pam.d`): "not permitted" there and "cloned" with no
-confinement; by hand also through a link to it in the run's own folder, the same. macOS asks about
-the folder named and not about what is in it: a test builds the case under the score profile, with a
-folder of its own that holds one the profile closes for reading. With the refusal taken out of the
-text the folder above is cloned and the closed file is read in the copy; with it the clone is "not
-permitted" and nothing is copied. In run, scenario and perf the case was not tried: every place on
-this computer where the harness's tests may write lies in a folder fenced whole there, so it could
-be built only by writing where they may not. Nor was it tried, under any profile, on a folder of the
-person's: a test clones only the folders it made and the small one of the system.
+anything that is a folder is refused, but inside the run's own folder. The two tests of `works.c`
+try it in all three on a small folder of the system (`/private/etc/pam.d`): "not permitted", and
+"yes" with no confinement. What the refusal is for is shown under the score profile alone, by
+`a_clone_of_the_folder_above_brings_the_closed_one` (`sandbox.rs`), with folders of its own: with
+the refusal taken out of the text the folder above is cloned and the closed file is read in the
+copy; with it nothing is copied.
 
-**Asked, and tried.** A test asks the system (`sandbox_check`) about a program held in each of the
-three. About each act the profiles refuse by its name it asks plainly, and wants "no". Among those
-are the acts allowed in one shape only, or of the program itself only: asked about plainly they
-answer "no" too. Two answer "yes", a clone and extended attributes, for they are allowed everywhere
-but in the fenced folders. By path it asks about reading a file and its metadata, whether it is
-there, writing and making one, a second name, a clone, its extended attributes, a lock, loading it
-as a library, a terminal's settings and starting a program; not each of these of each file, but of
-files the run may touch and of files it may not, and it wants "yes" and "no" as the table says. It
-asks the same way about the one service ("yes") and five others ("no"); about writing each of the
-names in `/dev`, of which only `/dev/null` answers "yes" (about the names of what the program has
-open itself macOS gives no answer); and about a second process, in run ("yes") and scenario ("no"),
-not in perf, where the question itself ends the program.
+**Asked.** The test `the_system_says_no_to_every_act_a_program_may_not_do` (`sandbox.rs`) asks the
+system (`sandbox_check`) about a program held in each of the three. About each act on the profiles'
+lists of what is refused (`ACTS_REFUSED`, `ACTS_SHAPED` and `PROGRAM_REFUSED`) it asks plainly, and
+wants "no". Among those are acts allowed in one shape only, or of the program itself only: asked
+about plainly they answer "no" too. Two answer "yes", a clone and extended attributes, for they are
+allowed everywhere but in the fenced folders. By path it asks about reading a file and its metadata,
+whether it is there, writing and making one, a second name, a clone, its extended attributes, a
+lock, loading it as a library, a terminal's settings and starting a program; not each of these of
+each file, but of files the run may touch and of files it may not, and it wants "yes" and "no" as
+the table says. It asks the same way about the one service ("yes") and five others ("no"); about
+writing each of the names in `/dev`, of which only `/dev/null` answers "yes" (about the names of
+what the program has open itself macOS gives no answer); and about a second process, in run ("yes")
+and scenario ("no"), not in perf, where the question itself ends the program. A second name is
+refused by a rule of its own and asked about by path only; signals are not asked about, but tried.
 
 What the table allows beside is not asked about, nor whether what is allowed of the program itself
 is allowed of it; that these work is shown by a run. The facts of the disks, named semaphores,
 signals, what the system tells of itself, the system calls, handing out the one service
 (`mach-derive-port`), the metadata of the folders above, the program's own output by name, and its
 own priority, path and use each have a line in `works.c`, or more; a program's own faults are shown
-by the boundary check's tests (`crates/harness-oracle/tests/boundary.rs`).
+by the test named in the table.
 
 Of a program in no confinement the plain questions, those about files and those about services must
 be answered "yes", but for six acts macOS keeps from every ordinary program, which the test names:
@@ -7131,32 +7129,39 @@ be answered "yes", but for six acts macOS keeps from every ordinary program, whi
 `opendirectory-user-modify`, `system-kas-info` and `system-nfssvc`. (Of the names in `/dev` it wants
 a "yes" of four only, for macOS itself says "no" of some of the others.) (Of a path where nothing
 is, macOS says "no" to every program and every act; so only paths that are there are asked about.)
-The system calls refused by number cannot be asked about: they stand in the text and no more. And of
-each of the three the whole text is held by a test.
+The system calls refused by number cannot be asked about: they stand in the text and no more. The
+whole text of each of the three is held by a test, written out by hand:
+`the_run_profile_confines_a_built_binary` (run and scenario) and `the_perf_profile` (`sandbox.rs`).
 
-Tried by tests, from inside, each on something of the test's own or without effect: signal 0, which
-is checked like any other and does nothing, from one run to another run of the same program, and in
-perf to the program that started it and to the harness; from scenario a real `SIGCONT`, which does
-nothing to a program that is running, to the test that started it; from run a connection to a port
-of this computer on which the test itself listens; starting `/usr/bin/true`, by `exec` and through
-`system` (run) and a program of the test's own that the profile does not name (perf); making a
-second process (scenario and perf); opening the C's recorded output and `harness.toml` (run) and the
-other side's program (perf) in a test's own project; from run listing the home folder, the cargo or
-rustup folder and the top folder of a test project, and making a file in that folder, in the
-project's build folder and beside the harness's own test program; in all three cloning a small
-folder of the system, and asking with `access`, `stat` and `fopen` for a name that is not there in a
-test's own folder that the run may not read, and with `fsgetpath` for the name of a file in that
-folder by its number; from scenario opening a file in a folder of the test's own through a link the
-program made; and looking up, in all three, the services that open apps, and in perf those of Apple
-events and jobs too (the look-up only: nothing is asked of them). All are refused. The rest was only
-asked about, or stands in the text alone, and was never tried: the clipboard, the terminal, control
-of a process, another process's priority, System V pieces, shared memory, device drivers, a write to
-another program's files. The other names of a fenced file were tried by hand on macOS 27.0.1, in all
-three, with two names in a folder of the harness's own, one of a file that is there and one of none:
-other letter case (`/USERS/…`), the disk's other name (`/System/Volumes/Data/…`) and the file's
-number (`/.vol/<disk>/<number>`), asked with `access`, `stat`, `open`, `listxattr` and `clonefile`.
-Every answer was "not permitted", so none tells whether a file is there. Other ways to name one, but
-`fsgetpath` (below), were not tried.
+**Tried by tests**, from inside, each on something of the test's own or without effect (signal 0 is
+checked like any other and does nothing; `SIGCONT` does nothing to a program that is running; of a
+service only the look-up is made, and nothing is asked of it). All of it is refused:
+
+| Tried | In | By the test |
+|---|---|---|
+| signal 0 from one process of the test to another | all three | `no_signal_goes_from_one_run_to_another` (`sandbox.rs`) |
+| signal 0 to the program that started it and to the harness | perf | `no_signal_leaves_the_sandbox` (`perf/launcher.rs`) |
+| a second process, and `SIGCONT` to the test that started it | scenario | `a_scenario_run_cannot_fork_or_signal_another_process` (`confine.rs`) |
+| a second process, in four ways | perf | `every_way_to_start_a_process_is_killed` (`perf/launcher.rs`) |
+| a connection to a port of this computer on which the test listens; listing the cargo or the rustup folder; making a file beside the harness's own test program | run | `sandbox_denies_network_home_reads_and_stray_writes` (`exec.rs`) |
+| in a test project: opening the C's recorded output and `harness.toml`, making a file in the build folder; listing the home folder; `/usr/bin/true` through `system` | run | `built_binaries_are_confined_to_their_inputs_and_tmpdir` (`tests/mini_target.rs`) |
+| the same but for the home folder, and `/usr/bin/true` by `exec` | run | `a_built_binary_cannot_read_the_target_root` (`confine.rs`) |
+| listing a test project's top folder and making a file in it | run | `a_test_program_starts_in_its_own_empty_folder` (`confine.rs`) |
+| starting a program the profile does not name | perf | `an_exec_the_profile_denies_never_starts` (`perf/launcher.rs`) |
+| opening the other side's program | perf | `a_run_cannot_read_the_other_side` (`perf/launcher.rs`) |
+| opening a file in a folder of the test's own through a link the program made | scenario | `a_link_in_the_place_of_a_run_s_folder_is_not_followed` (`confine.rs`) |
+| a clone of a small folder of the system; `access`, `stat` and `fopen` of a name that is not there, in a closed folder; `fsgetpath` of a file there | all three | the two tests of `works.c`, above |
+| looking up a service that opens apps | run, scenario | `a_run_cannot_open_or_start_anything_through_the_system` (`sandbox.rs`) |
+| looking up those, and those of Apple events and jobs | perf | `nothing_opens_or_starts_outside_the_sandbox` (`perf/launcher.rs`) |
+
+The clipboard, the terminal, control of a process, another process's priority, System V pieces,
+shared memory, device drivers and a write to another run's files were only asked about, or stand in
+the text alone: no test tries them in these three. By hand, on macOS 27.0.1 and in all three, the
+other names of a fenced file were tried, with two names in a folder of the harness's own, one of a
+file that is there and one of none: other letter case (`/USERS/…`), the disk's other name
+(`/System/Volumes/Data/…`) and the file's number (`/.vol/<disk>/<number>`), asked with `access`,
+`stat`, `open`, `listxattr` and `clonefile`. Every answer was "not permitted", so none of these
+tells whether a file is there. Other ways to name one, but `fsgetpath` (below), were not tried.
 
 **What such a program could still do**: use the processor and the memory until its time limit; fill
 the disk through its own folder; read the system's files and what is readable outside the folders
@@ -7165,8 +7170,8 @@ remove or leave behind named semaphores, those of the same user's other programs
 names. Two things can stay on the disk outside the run, in any of the three. When a program crashes,
 macOS itself may write a crash report into the person's Library folder, as it does for any program.
 And the run's own folder stays in the temporary folder when the harness cannot remove it: after a
-clone of a locked file (seen), and maybe after one of a file whose access rules forbid that it is
-deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`; inferred, not tried).
+clone of a locked file (seen by hand), and maybe after one of a file whose access rules forbid that
+it is deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`; inferred, not tried).
 
 **In run, where it may make a second process, it could leave one behind.** The harness ends the
 process group of a test program that passes its limit, and does not when the program ends by itself.
@@ -7180,17 +7185,37 @@ included: such a child can make it again under the same name and write in it, an
 a second time (inferred from the rules, not tried). A program can use up the process slots of the
 person's account the same way. In scenario and perf no second process is made.
 
-**The harness looks at a run's folder in no confinement**, after a piece's test program and before
-and after a scenario, and compares what was left (perf looks at none). A program may write that
-folder, the folder itself included, and so may put a link to another folder in its place, or in that
-of the temporary folder above it. The harness does not follow such a link: it is what the run left,
-one entry like any other, and nothing behind it is listed or read (tests, in run and scenario). A
-run that put one there differs from one that did not; where the C left no file the check says `files
-left differ (0 vs 1)`, by numbers and never by a name. One gap stays. The harness sees that a folder
-is one and then goes into it, two steps, and between them a child left behind in run could put a
-link there (not tried): the harness would then list and read what lies behind, for that comparison.
-It takes the same two steps when it makes the folders of a run writable, to remove them: there the
-folder behind a link could be made writable for its owner. The removal itself follows no link.
+**After a run the harness, which is in no confinement, reads what the run left.** It looks at the
+run's folder after a piece's test program and before and after a scenario, and compares what was
+left (perf looks at none); and it reads back one record, by a name of its own, after a run of the
+boundary check, of the features map and of the scorer. A program may write its folder, the folder
+itself included, and so may put a link in its place, or in that of the temporary folder above it.
+The harness does not follow such a link: it is what the run left, one entry like any other, nothing
+behind it is listed or read, and a record is not looked for there: the run left none. The tests are
+`a_link_in_the_folder_s_own_place_is_recorded_and_never_followed` (`left.rs`),
+`a_link_in_the_place_of_a_run_s_folder_is_not_followed` (`confine.rs`, in run and scenario) and, for
+the scorer's report, `a_report_behind_a_link_is_no_report` (`bench.rs`, with no run).
+
+A program may also shut its folder, or the one above, so that the harness cannot look into it. That
+folder is then the one entry, with the permissions the program gave it, never an empty folder
+(`a_folder_that_was_shut_is_recorded_as_shut`, `left.rs`;
+`a_run_that_shuts_its_folder_does_not_hide_what_it_left`, `confine.rs`). So what a run is told can
+change for a program that shuts its own folder: a Rust that shuts it differs from a C that does not,
+and where the C left no file the check says `files left differ (0 vs 1)`, by numbers and never by a
+name. Where both sides shut it alike, what lies in it is not compared, and a pass counts the folder
+itself as one file that is identical.
+
+**What a child left behind could still make the harness do** (inferred from the code, not tried).
+The harness sees that a folder is one and then goes into it: two steps, and between them a child
+left behind in run, or by the scorer, could put a link there. The harness would then list and read
+what lies behind, for its comparison, or read a file there that has the very name of its record. And
+before it removes a run's folder it gives the owner's rights to it and to every folder in it that
+lacks one of them. Between the two steps the folder it looked at could become a link to another.
+That one then gets the permissions of the folder looked at, which the program chose, with the
+owner's rights added: from a folder left at `077` it gets `777`, open to every account. And the
+harness goes on into it and adds the owner's rights to every folder below that lacks one. The
+removal itself follows no link. In the own-tests confinement the helper ends the run's processes
+first ("The end of a run", above).
 
 **What such a program could learn**, beside what it can read: of every account of this computer the
 whole record (the login name, the full name, the home folder's path, the groups), and on a computer
@@ -7201,22 +7226,22 @@ share should be its server's name (`getfsstat` listed all this computer's own di
 there to see); the plain list of the processes (numbers, names, owners); from `sysctl`, beside the
 computer's model, name and settings, its network cards with their addresses, its routes and the list
 of its open connections; and how busy the computer is, its load and the memory in use (each was seen
-to be told). The arguments of another program are refused. By the text of the rule, which names no
-process, a program's own are refused too; tried by hand on macOS 27.0.1 in all three, macOS told a
-program its own all the same.
+to be told, by hand). The arguments of another program are refused. By the text of the rule, which
+names no process, a program's own are refused too; tried by hand on macOS 27.0.1 in all three, macOS
+told a program its own all the same.
 
 **What it is told of a name in a folder it may not read** is "not permitted", whether a file is
-there or not (a test holds this in all three for a name that is not there, with `access`, `stat` and
-`fopen`; for one that is there it was tried by hand, as said above). Until 2026-12-25 the run
-profile let macOS say "no such file" of a name that is not there (tried by hand). So a program that
-looks for an optional file in the home folder, in the project, in a shared temporary folder (`/tmp`,
-`/var/tmp`, `/var/folders`) or on another disk (`/Volumes`), and goes on only when it is told "no
-such file", stops now, all in C and with the Rust in it alike. How often a program asks there
-without naming the folder depends on where it starts. A test program, a scenario, a watched run, a
-measured run and `doctor`'s lines start in a fresh folder of their own, with nothing in it but their
-inputs: a bare name that is not there is "no such file". The whole program on the check's own
-samples and the project map's trial start in the project's top folder: every bare name there is "not
-permitted".
+there or not (for a name that is not there the two tests of `works.c` hold it in all three, with
+`access`, `stat` and `fopen`; for one that is there it was tried by hand, as said above). Until
+2026-12-25 the run profile let macOS say "no such file" of a name that is not there (tried by hand).
+So a program that looks for an optional file in the home folder, in the project, in a shared
+temporary folder (`/tmp`, `/var/tmp`, `/var/folders`) or on another disk (`/Volumes`), and goes on
+only when it is told "no such file", stops now, all in C and with the Rust in it alike. How often a
+program asks there without naming the folder depends on where it starts. A test program, a scenario,
+a watched run, a measured run and `doctor`'s lines start in a fresh folder of their own, with
+nothing in it but their inputs: a bare name that is not there is "no such file". The whole program
+on the check's own samples and the project map's trial start in the project's top folder: every bare
+name there is "not permitted".
 
 **Other disks and the shared temporary folders are closed since 2026-12-25** in run, scenario and
 perf. Before that day the three closed the home folder and the project alone, so a program that
@@ -7227,15 +7252,17 @@ such as `/opt/homebrew`.
 
 **Nor is it told a closed file's name by its number.** `fsgetpath` gives the path of a file to who
 knows its disk and its number. Asked for a file of a test's own in a folder the run may not read, it
-answers "not permitted" in all three (tried by that test). Of a number that no file has it answers
-"no such file", so a program can learn that a number it guesses belongs to some file it may not
-read; not which, nor where. By asking about many numbers it could estimate how many such files the
-disk holds, and by asking again see some come and go (inferred, not tried). (In the own-tests
-confinement the same, tried by hand on 2026-12-25.)
+answers "not permitted" in all three (the same two tests). Of a number that no file has it answers
+"no such file" (the same tests), so a program can learn that a number it guesses belongs to some
+file it may not read; not which, nor where. By asking about many numbers it could estimate how many
+such files the disk holds, and by asking again see some come and go (inferred, not tried). The call
+names the disk as well: by the text any mounted disk could be asked about, not only the one the
+run's folder is on (inferred, not tried). (In the own-tests confinement the same, tried by hand on
+2026-12-25.)
 
 **The launcher of perf** does not ask the system about the profile before each run, as the own-tests
 helper does: its text is part of what every stored measurement was made with, and a changed launcher
-marks them all as made with another. A gate test asks instead.
+marks them all as made with another. The test named under "Asked" asks instead.
 
 ## The tools, the map's compiler, the benchmark's scorer
 
@@ -7249,27 +7276,33 @@ the camera and the microphone; `revoke`; `searchfs`; the clone of a whole folder
 changing this computer's accounts (`opendirectory-user-modify`); and asking the system for an
 administrator's right (`authorization-right-obtain`), on which macOS may show its password dialog.
 All but the first two since 2026-12-25. What each may read and write is said under "Trust
-boundaries" of the oracle; the scorer reads and writes as a run did before that day: nothing under
-the home folder or the target but the runner, its inputs and its own folder, writes to that folder
-alone.
+boundaries" of the oracle; the scorer reads nothing under the home folder or the target but the
+runner, its inputs and its own folder, and writes to that folder, to `/dev/null` and to
+`/dev/dtracehelper` alone.
 
-A test asks the system about them in each of the three, and wants "no" (with no confinement "yes",
-but for `opendirectory-user-modify`, which macOS keeps from everyone): the network
-(`network-outbound`, `network-inbound`, `network-bind`); `lsopen`, `appleevent-send`, `job-creation`
-and six of the services that open or start things, by name; the five names of control of a process;
-reading and writing the terminal and its settings, by `/dev/tty`, and reading `/dev/console`; one
-name of the clipboard's service; the three names of System V; the camera, the microphone, `revoke`,
-`searchfs`, the administrator's right and the accounts; the clone of a folder of the system and of
-the run's own; listing the home folder, making a file in it and reading its extended attributes;
-and, with a home folder that the test makes, reading and cloning a file in it. It wants "yes" for a
-clone of a file that may be read. The calls refused by number cannot be asked about: they stand in
-the text and no more. Tried by tests: in all three signal 0, from one process of the test to
-another; in tool looking up the service that opens apps, reading the credentials in a pretended
-cargo folder and, for `rustc`, making a file in a test project; in map reading a header and listing
-the cargo folder under the home folder, and making a file in a test project; in score, with a closed
-folder that the test makes, reading a file in it, cloning the folder above it, and cloning the file
-and giving it a second name (`link`) in the run's own folder. All are refused. What is told: the
-closed file's name, by its number (below).
+The test named under "Asked" asks the system about them in each of the three, and wants "no" (with
+no confinement "yes", but for `opendirectory-user-modify`, which macOS keeps from everyone): the
+network (`network-outbound`, `network-inbound`, `network-bind`); `lsopen`, `appleevent-send`,
+`job-creation` and six of the services that open or start things, by name; the five names of control
+of a process; reading and writing the terminal and its settings, by `/dev/tty`, and reading
+`/dev/console`; one name of the clipboard's service; the three names of System V; the camera, the
+microphone, `revoke`, `searchfs`, the administrator's right and the accounts; the clone of a folder
+of the system and of the run's own; listing the home folder, making a file in it and reading its
+extended attributes; and, with a home folder that the test makes, reading and cloning a file in it.
+It wants "yes" for a clone of a file that may be read. The calls refused by number cannot be asked
+about: they stand in the text and no more.
+
+Tried by tests, and refused:
+
+| Tried | In | By the test |
+|---|---|---|
+| signal 0 from one process of the test to another | all three | `no_signal_goes_from_one_run_to_another` (`sandbox.rs`) |
+| looking up a service that opens apps | tool | `a_run_cannot_open_or_start_anything_through_the_system` (`sandbox.rs`) |
+| reading the credentials in a pretended cargo folder | tool | `sandboxed_tools_cannot_read_cargo_credentials` (`exec.rs`) |
+| reading a header beside a test project, listing the cargo folder, making a file in the project | map | `cc_compiles_and_links_under_the_map_profile` (`sandbox.rs`) |
+| in a closed folder the test makes: reading a file, cloning the folder above it, cloning the file, giving it a second name (`link`) | score | `a_clone_of_the_folder_above_brings_the_closed_one` (`sandbox.rs`) |
+
+The last of these is also told something: the closed file's name, by its number (below).
 
 Left open in the three, because the tools need it, or because it is not plain that none does:
 
@@ -7281,9 +7314,9 @@ Left open in the three, because the tools need it, or because it is not plain th
 - reading and writing the person's settings through the system (`user-preference-read`,
   `user-preference-write`), and reading those a company sets (`managed-preference-read`);
 - of a file that may not be read: whether it is there (`file-test-existence`), and with it the
-  file's name to who guesses its number (`fsgetpath`; a test under score is told it): a name, not
+  file's name to who guesses its number (`fsgetpath`; the test under score is told it): a name, not
   the contents; a second name for it (`file-link`), which no line here refuses and macOS itself
-  does, as a test sees under score (not tried in tool and map); loading it as a library
+  does, as the test under score sees (not tried in tool and map); loading it as a library
   (`file-map-executable`) and a lock on it (`file-lock`), as far as the act goes: both take a file
   that is open, and to open it is refused (not tried);
 - a clone of a file that may be read (`file-clone`); it goes where the program may write. Where
@@ -7291,13 +7324,14 @@ Left open in the three, because the tools need it, or because it is not plain th
   refused by the same names since 2026-12-25, and a clone of a folder everywhere. That does not rest
   on what macOS asks by itself when a file is cloned, which is not known in full. What was seen, on
   macOS 27.0.1: under score with the clone's own refusal taken out the clone of a closed file is
-  "not permitted" all the same (a test); in a profile that allows everything but one act on the
-  closed folder, the clone was refused with any one of `file-read-data`, `file-read-metadata` and
-  `file-read-xattr` refused there, and with `file-read*` refused and `file-read-xattr` allowed again
-  (by hand, 2026-12-25, on two files made for it; both carried the attribute macOS itself puts on
-  a new file, `com.apple.provenance`, and one had one more, set for the trial); and yet in the
-  own-tests confinement, which refuses `file-read-xattr` of every file, the program under test is
-  cloned (a test, `crates/harness-cli/tests/own_tests.rs`), and why is not known;
+  "not permitted" all the same (the test under score, above); in a profile that allows everything
+  but one act on the closed folder, the clone was refused with any one of `file-read-data`,
+  `file-read-metadata` and `file-read-xattr` refused there, and with `file-read*` refused and
+  `file-read-xattr` allowed again (by hand, 2026-12-25, on two files made for it; both carried the
+  attribute macOS itself puts on a new file, `com.apple.provenance`, and one had one more, set for
+  the trial); and yet in the own-tests confinement, which refuses `file-read-xattr` of every file,
+  the program under test is cloned (`a_suite_reaches_nothing_of_the_computer_but_its_own_folders`,
+  `crates/harness-cli/tests/own_tests.rs`), and why is not known;
 - extended attributes of what it may read; and of what it may write the flags, the access rules, the
   Finder's marks (`file-write-flags`, `file-write-acl`, `file-write-finderinfo`) and the quarantine
   mark macOS puts on a downloaded file (`qtn-user`, `qtn-exec`);
@@ -7340,11 +7374,11 @@ Left open in the three, because the tools need it, or because it is not plain th
   `sample`) included. The scorer may start only its own runner.
 
 The list was held against every name the own-tests profile and the three of one program refuse or
-allow in one shape only (2026-12-25), and the system was asked about each in all three. What some of
-the names mean is taken from the name. To eight more macOS says "no" in these three with no line
-here that refuses them (to `file-write-setugid`, `qtn-exec-no-quarantine` and `storage-class-map` it
-says "yes" of a program in no confinement, to the others "no" there too): `boot-arg-set`,
-`file-write-setugid`, `mach-host-exception-port-set`, `mach-host-special-port-set`,
+allow in one shape only (by hand, 2026-12-25), and the system was asked about each in all three.
+What some of the names mean is taken from the name. To eight more macOS says "no" in these three
+with no line here that refuses them (to `file-write-setugid`, `qtn-exec-no-quarantine` and
+`storage-class-map` it says "yes" of a program in no confinement, to the others "no" there too):
+`boot-arg-set`, `file-write-setugid`, `mach-host-exception-port-set`, `mach-host-special-port-set`,
 `qtn-exec-no-quarantine`, `storage-class-map`, `system-kas-info` and `system-nfssvc`.
 
 A crate's build script would run in the tool profile, with all that. Of the crates of a piece, of

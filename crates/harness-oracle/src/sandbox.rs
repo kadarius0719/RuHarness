@@ -1657,9 +1657,13 @@ pub(crate) mod tests {
 
     /// Live (macOS): the system's own answers about a program in the run, the
     /// scenario and the perf profile, and after them in the three that allow what
-    /// they do not refuse. Asked plainly about an act that the first three refuse
-    /// by name it says no, but for two: a clone and extended attributes are
-    /// allowed everywhere but in the folders fenced, so plainly the answer is yes.
+    /// they do not refuse. Asked plainly about each act on the lists of what the
+    /// first three refuse ([`ACTS_REFUSED`], [`ACTS_SHAPED`],
+    /// [`PROGRAM_REFUSED`]) it says no, but for two: a clone and extended
+    /// attributes are allowed everywhere but in the folders fenced, so plainly the
+    /// answer is yes. Two acts refused by a line of their own are not asked about
+    /// plainly: a second name is by path, and a signal not at all (it is tried,
+    /// below).
     /// Where the profile says of what, it is asked of what. ASKED only, never
     /// tried: a terminal, the clipboard, the home folder and other processes are
     /// not touched. The same questions about a program in no confinement are
