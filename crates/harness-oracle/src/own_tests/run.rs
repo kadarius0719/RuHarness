@@ -4,7 +4,7 @@
 use super::log::{Log, MAX_LOG_BYTES};
 use crate::exec;
 use crate::perf::build::Hashed;
-use crate::perf::launcher::{cache_root, compile, find_compiler, lock_file, remove_stale, Keeper};
+use crate::perf::launcher::{built_helper, cache_root, Keeper, OneHelper};
 use crate::sandbox::HostDirs;
 use harness_core::error::Error;
 use std::collections::BTreeMap;
@@ -18,12 +18,14 @@ use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The helper's C.
-pub(crate) const TESTRUN_C: &str =
-    concat!(include_str!("../send_signal.c"), include_str!("testrun.c"));
+pub(crate) const TESTRUN_C: &str = concat!(
+    include_str!("../send_signal.c"),
+    include_str!("../run_end.c"),
+    include_str!("testrun.c")
+);
 /// The folder of the built helper in the harness's private cache begins so,
 /// the hash of its source and its compiler after it.
 const HELPER_DIR: &str = "own-tests-runner-";
-const HASHES_FILE: &str = "hashes";
 /// The helper, as a sentence names it.
 const HELPER: Keeper = Keeper {
     program: "the small helper that runs your tests",
@@ -86,53 +88,23 @@ pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
 }
 
 /// [`helper`] in the resolved, private cache root `root`. Its earlier
-/// versions go, as perf's launchers do ([`remove_stale`]).
+/// versions go, as perf's launchers do.
 fn helper_in(root: &Path, owner: u32) -> Result<Helper, Error> {
-    let compiler = find_compiler()?;
-    let mut framed = Vec::new();
-    for part in [
-        TESTRUN_C,
-        &compiler.clang.to_string_lossy(),
-        &compiler.sdk.to_string_lossy(),
-        &compiler.version,
-    ] {
-        framed.extend_from_slice(&(part.len() as u64).to_le_bytes());
-        framed.extend_from_slice(part.as_bytes());
-    }
-    let digest = harness_core::hash::bytes_hash(&framed);
-    let hex = digest.trim_start_matches(harness_core::hash::HASH_PREFIX);
-    let dir = root.join(format!("{HELPER_DIR}{}", &hex[..16]));
-    let exclusive = lock_file(&root.join(".lock"), true, &HELPER)?;
-    let built = std::fs::read_to_string(dir.join(HASHES_FILE))
-        .ok()
-        .and_then(|text| {
-            let hashed = Hashed {
-                path: dir.join("testrun"),
-                digest: text.trim().to_string(),
-            };
-            hashed.check().is_ok().then_some(hashed)
-        });
-    let testrun = match built {
-        Some(testrun) => testrun,
-        None => {
-            if dir.exists() {
-                std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-            }
-            let [testrun] = compile(&dir, &compiler, owner, [("testrun", TESTRUN_C)], &HELPER)?;
-            harness_core::ledger::write_atomic(&dir.join(HASHES_FILE), testrun.digest.as_bytes())?;
-            testrun
-        }
+    let what = OneHelper {
+        name: "testrun",
+        source: TESTRUN_C,
+        folder: HELPER_DIR,
+        keeper: &HELPER,
     };
-    let shared = lock_file(&dir.join(".lock"), false, &HELPER)?;
-    remove_stale(root, &dir, HELPER_DIR);
-    drop(exclusive);
+    let (testrun, shared) = built_helper(root, owner, &what)?;
     Ok(Helper {
         testrun,
         _shared: shared,
     })
 }
 
-/// How many runs are live, and the end of one.
+/// How many runs that end themselves are live, a project's own tests and the
+/// test programs of `crate::held`, and the end of one.
 static LIVE_RUNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 /// Wait until no run is live, at most as long as a run may take to end
@@ -147,12 +119,12 @@ pub(crate) fn wait_for_live_runs() {
 }
 
 /// A live run's entry in [`LIVE_RUNS`].
-struct Live;
+pub(crate) struct Live;
 
 impl Live {
     /// [`Error::Interrupted`] once cancelled; asked under the lock, so the
     /// signal handler either sees this run or ran before it.
-    fn enter() -> Result<Live, Error> {
+    pub(crate) fn enter() -> Result<Live, Error> {
         let mut live = LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner());
         if exec::cancelled() {
             return Err(Error::Interrupted);
@@ -774,7 +746,7 @@ mod tests {
             private_dir(&link, owner, &HELPER)
                 .expect_err("a link")
                 .to_string(),
-            lock_file(&link, true, &HELPER)
+            crate::perf::launcher::lock_file(&link, true, &HELPER)
                 .expect_err("a folder")
                 .to_string(),
         ] {

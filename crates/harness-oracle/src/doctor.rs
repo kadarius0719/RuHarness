@@ -19,7 +19,8 @@
 //! The result is plain data ([`Finding`]); the words and the exit code are
 //! the command line's.
 
-use crate::exec::{self, ChildEnd, Ends, Runner};
+use crate::exec::{self, ChildEnd, Runner};
+use crate::held::Fence;
 use crate::sandbox::{self, HostDirs, ProfileSpec, RunSpec};
 use harness_core::error::Error;
 use std::path::{Path, PathBuf};
@@ -531,15 +532,31 @@ impl Probe<'_> {
             })?),
             None => None,
         };
+        let failed = |e: Error| match e {
+            Error::Interrupted => Err(Error::Interrupted),
+            // The judge would stop here too: that is a finding.
+            e => Ok(Found::Failed {
+                step: Step::Run,
+                printed: e.to_string(),
+            }),
+        };
+        let fence = match (profile, self.host) {
+            (Some(profile), Some(host)) => match Fence::new(profile, host, &run_dir) {
+                Ok(fence) => Some(fence),
+                Err(e) => return failed(e),
+            },
+            _ => None,
+        };
         let env = [("TMPDIR", run_dir.as_os_str())];
-        let out = self.runner.scenario(
-            bin,
-            &[],
-            profile.as_deref(),
-            &env,
-            &run_dir,
-            Ends::default(),
-        )?;
+        let bin = crate::path_str(bin)?;
+        let ran = self
+            .runner
+            .test_program(bin, &[], fence.as_ref(), &env, &run_dir);
+        let out = match ran {
+            Ok(Ok(out)) => out,
+            Ok(Err(why)) => return Err(Error::Invariant(why)),
+            Err(e) => return failed(e),
+        };
         Ok(match out.end {
             ChildEnd::Exited(status)
                 if status.success() && out.stdout == format!("{expected}\n").as_bytes() =>

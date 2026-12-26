@@ -95,6 +95,7 @@ mod featuremap;
 mod features;
 mod file_names;
 mod fresh_build;
+mod held;
 mod in_build;
 mod include_rule;
 mod inputs_check;

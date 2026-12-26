@@ -15,8 +15,11 @@
 //! - an **empty stdin**, unless a scenario gives its input there
 //!   ([`ChildStdin`]): then a file, or a pipe fed on a thread of its own that
 //!   never outlives the run ([`Feeder`]);
-//! - optional wrapping in the sandbox ([`crate::sandbox`]).
+//! - optional wrapping in the sandbox ([`crate::sandbox`]); and a program that
+//!   may make a second process there is run by a launcher that ends every
+//!   process of the run with it ([`Runner::test_program`]).
 
+use crate::held::{self, Fence, Held};
 use crate::sandbox;
 use harness_core::error::Error;
 use harness_core::signal_target::kill_args;
@@ -193,13 +196,13 @@ pub(crate) const DEFAULT_MAX_OUTPUT: usize = 64 * 1024 * 1024;
 /// How much of a failed child's stderr is quoted in errors and check details.
 pub(crate) const STDERR_EXCERPT: usize = 8 * 1024;
 
-/// `try_wait` polling interval of a built program or a scenario run. A
-/// fixed interval narrows, but does not remove, the chance in whether a
-/// forked child that outlives its leader by a few ms is kept: the group is
-/// killed at the first poll after the leader exits, and where that exit
-/// falls against the 50 ms grid varies run to run (review). Only an
-/// unsandboxed run can fork (macOS's scenario profile denies it); a
-/// blocking wait on a helper thread would remove the chance.
+/// `try_wait` polling interval of a scenario run, and of a built program where
+/// there is no sandbox (in one, [`crate::held`] waits for it). A fixed interval
+/// narrows, but does not remove, the chance in whether a forked child that
+/// outlives its leader by a few ms is kept: the group is killed at the first
+/// poll after the leader exits, and where that exit falls against the 50 ms
+/// grid varies run to run (review). Only an unsandboxed run waited for here can
+/// fork: macOS's scenario profile denies it.
 const POLL: Duration = Duration::from_millis(50);
 
 /// How a run waits for its child: a tool run (the compiler, whose listings
@@ -232,7 +235,7 @@ impl Wait {
 /// How long to wait for the reader threads after the child is gone. They
 /// normally finish at once (EOF when the child exits); the bound only
 /// matters when an orphaned grandchild still holds the pipe open.
-const DRAIN_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 /// Set once the harness is being cancelled (docs/CLI-HARDENING.md §3).
 /// Observed at the spawn choke point: no child is spawned after it, and a
@@ -261,16 +264,18 @@ pub(crate) const OTHER: u8 = 1;
 /// process instead of starting a child that would outlive it.
 pub fn kill_live_process_groups() -> usize {
     CANCELLED.store(true, Ordering::SeqCst);
-    // A run of a project's own tests ends itself, every process it started
-    // with it, now that the harness is cancelled: its helper is no group to
-    // kill here, or what left its group would be left behind.
+    // A run of a project's own tests, and one of a test program, ends itself,
+    // every process it started with it, now that the harness is cancelled: its
+    // helper is no group to kill here, or what left its group would be left
+    // behind.
+    let held = crate::held::live();
     crate::own_tests::wait_for_live_runs();
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(unix)]
     for (_, pgid) in live.iter() {
         kill_process_group(*pgid);
     }
-    let n = live.len();
+    let n = live.len() + held;
     std::mem::forget(live);
     n
 }
@@ -793,8 +798,55 @@ impl Runner {
         )
     }
 
+    /// Run a program that may make a second process, in its `fence`: `bin`
+    /// (absolute), exempt from the name allowlist, with only `PATH` and
+    /// `extra_env` in its environment. When this returns, no process of the
+    /// run is alive ([`crate::held`]); the outer `Err` is a harness fault or
+    /// [`Error::Interrupted`], the inner one a program that could not be
+    /// started. Without a fence (a computer that has no sandbox, or a run the
+    /// person allowed without one) nothing tells a process of the run from
+    /// another: what the program leaves behind goes on.
+    pub(crate) fn test_program(
+        &self,
+        bin: &str,
+        args: &[&str],
+        fence: Option<&Fence>,
+        extra_env: &[(&str, &std::ffi::OsStr)],
+        cwd: &Path,
+    ) -> Result<Result<ChildOutput, String>, Error> {
+        let mut argv: Vec<String> = vec![bin.to_string()];
+        argv.extend(args.iter().map(|a| (*a).to_string()));
+        let shown = argv.join(" ");
+        let Some(fence) = fence else {
+            return self.unfenced(&argv, None, extra_env, &shown, cwd);
+        };
+        let cmd = self.command(&fence.command(&argv)?, BUILT_ENV, extra_env, cwd)?;
+        match held::run(fence, cmd, &shown, self.timeout, self.max_output)? {
+            Held::Ran(out, _) => Ok(Ok(out)),
+            Held::NotStarted(why) => Ok(Err(why)),
+        }
+    }
+
+    /// [`Runner::test_program`] without a fence.
+    fn unfenced(
+        &self,
+        argv: &[String],
+        profile: Option<&str>,
+        extra_env: &[(&str, &std::ffi::OsStr)],
+        shown: &str,
+        cwd: &Path,
+    ) -> Result<Result<ChildOutput, String>, Error> {
+        let ends = Ends::default();
+        let (env, wait) = (BUILT_ENV, Wait::Built);
+        match self.spawn_in(argv, profile, env, extra_env, shown, cwd, false, ends, wait) {
+            Ok(out) => Ok(Ok(out)),
+            Err(Error::Interrupted) => Err(Error::Interrupted),
+            Err(e) => Ok(Err(e.to_string())),
+        }
+    }
+
     /// Run a binary the oracle just built — by path, exempt from the name
-    /// allowlist, with only `PATH` in its environment, under the given run
+    /// allowlist, with only `PATH` in its environment, under the given
     /// sandbox profile (`None` = unsandboxed). Production runs go through
     /// [`crate::confine::Confinement`], which renders the per-run profile and
     /// temp dir; this raw form is for tests. Returns stdout only; every failure
@@ -807,37 +859,29 @@ impl Runner {
         args: &[&str],
         profile: Option<&str>,
     ) -> Result<Vec<u8>, RunFailure> {
-        match self.built_with_env(bin, args, profile, &[]) {
+        let mut argv: Vec<String> = vec![crate::path_str(bin).expect("UTF-8").to_string()];
+        argv.extend(args.iter().map(|a| (*a).to_string()));
+        let shown = argv.join(" ");
+        let ran = self
+            .unfenced(&argv, profile, &[], &shown, &self.cwd)
+            .map(|ran| self.usable(ran, &shown, &[]));
+        match ran {
             Ok(Ok(out)) => Ok(out.stdout),
             Ok(Err(failure)) => Err(failure),
             Err(e) => Err(RunFailure::Failed(e.to_string())),
         }
     }
 
-    /// [`Runner::built_with_profile`] plus `extra_env` set explicitly on top
-    /// of [`BUILT_ENV`] (the confinement's per-run `TMPDIR`), returning
-    /// both captured streams. `Ok(Err(_))` is evidence — the run failed,
-    /// timed out, overflowed, or could not be spawned; the outer `Err` is
-    /// only [`Error::Interrupted`]: the harness was cancelled, and what the
-    /// killed child did is not evidence of anything.
-    pub(crate) fn built_with_env(
-        &self,
-        bin: &Path,
-        args: &[&str],
-        profile: Option<&str>,
-        extra_env: &[(&str, &std::ffi::OsStr)],
-    ) -> Result<Result<RunOutput, RunFailure>, Error> {
-        self.built_in(bin, args, profile, extra_env, &self.cwd)
-    }
-
-    /// [`Runner::built_with_env`] in the working directory `cwd` instead of
-    /// [`Runner::cwd`] (a test program's run starts in its own empty
-    /// folder).
+    /// [`Runner::test_program`] with what it came to as evidence, both
+    /// captured streams when it exited cleanly. `Ok(Err(_))` is evidence — the
+    /// run failed, timed out, overflowed, or could not be started; the outer
+    /// `Err` is not: the harness was cancelled ([`Error::Interrupted`]), or it
+    /// could not end the run for certain.
     pub(crate) fn built_in(
         &self,
         bin: &Path,
         args: &[&str],
-        profile: Option<&str>,
+        fence: Option<&Fence>,
         extra_env: &[(&str, &std::ffi::OsStr)],
         cwd: &Path,
     ) -> Result<Result<RunOutput, RunFailure>, Error> {
@@ -847,25 +891,20 @@ impl Runner {
                 bin.display()
             ))));
         };
-        let mut argv: Vec<String> = vec![bin_str.to_string()];
-        argv.extend(args.iter().map(|a| (*a).to_string()));
-        let shown = argv.join(" ");
-        let out = match self.spawn_in(
-            &argv,
-            profile,
-            BUILT_ENV,
-            extra_env,
-            &shown,
-            cwd,
-            false,
-            Ends::default(),
-            Wait::Built,
-        ) {
-            Ok(out) => out,
-            Err(Error::Interrupted) => return Err(Error::Interrupted),
-            Err(e) => return Ok(Err(RunFailure::NotStarted(e.to_string()))),
-        };
-        Ok(match out.end {
+        let shown = [&[bin_str], args].concat().join(" ");
+        let ran = self.test_program(bin_str, args, fence, extra_env, cwd)?;
+        Ok(self.usable(ran, &shown, extra_env))
+    }
+
+    /// What a run of a built program is as evidence.
+    fn usable(
+        &self,
+        ran: Result<ChildOutput, String>,
+        shown: &str,
+        extra_env: &[(&str, &std::ffi::OsStr)],
+    ) -> Result<RunOutput, RunFailure> {
+        let out = ran.map_err(RunFailure::NotStarted)?;
+        match out.end {
             ChildEnd::Exited(status) if status.success() => Ok(RunOutput {
                 stdout: out.stdout,
                 stderr: out.stderr,
@@ -905,26 +944,22 @@ impl Runner {
                 "`{shown}` produced more than {} bytes of output",
                 self.max_output
             ))),
-        })
+        }
     }
 
-    /// Run a built binary like [`Runner::built_with_env`], but report HOW it
+    /// Run a built binary like [`Runner::built_in`], but report HOW it
     /// ended instead of treating a non-zero exit as a failure: the benchmark
     /// scorer's runner exits 1 for a failed vector, a normal outcome.
     pub(crate) fn built_status(
         &self,
         bin: &Path,
         args: &[&str],
-        profile: Option<&str>,
+        fence: Option<&Fence>,
         extra_env: &[(&str, &std::ffi::OsStr)],
     ) -> Result<crate::bench::RunStatus, Error> {
-        let bin_str = bin
-            .to_str()
-            .ok_or_else(|| Error::Invariant(format!("non-UTF-8 path: {}", bin.display())))?;
-        let mut argv: Vec<String> = vec![bin_str.to_string()];
-        argv.extend(args.iter().map(|a| (*a).to_string()));
-        let shown = argv.join(" ");
-        let out = self.spawn(&argv, profile, BUILT_ENV, extra_env, &shown, Wait::Built)?;
+        let out = self
+            .test_program(crate::path_str(bin)?, args, fence, extra_env, &self.cwd)?
+            .map_err(Error::Invariant)?;
         Ok(match out.end {
             ChildEnd::Exited(status) => match status.code() {
                 Some(code) => crate::bench::RunStatus::Exited(code),
@@ -935,30 +970,28 @@ impl Runner {
         })
     }
 
-    /// Spawn a built program in [`Runner::cwd`].
-    fn spawn(
+    /// The command of a child: `argv` in `cwd`, of the harness's environment
+    /// only `env_keys` (`PATH` as [`child_path`] gives it), then `extra_env`.
+    fn command(
         &self,
         argv: &[String],
-        profile: Option<&str>,
         env_keys: &[&str],
         extra_env: &[(&str, &std::ffi::OsStr)],
-        shown: &str,
-        wait: Wait,
-    ) -> Result<ChildOutput, Error> {
-        self.spawn_in(
-            argv,
-            profile,
-            env_keys,
-            extra_env,
-            shown,
-            &self.cwd,
-            false,
-            Ends::default(),
-            wait,
-        )
+        cwd: &Path,
+    ) -> Result<Command, Error> {
+        let mut cmd = scrubbed_command(argv, env_keys, cwd)?;
+        if env_keys.contains(&"PATH") {
+            if let Some(path) = child_path(std::env::var_os("PATH"), &self.root) {
+                cmd.env("PATH", path);
+            }
+        }
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
+        Ok(cmd)
     }
 
-    /// [`Runner::spawn`] with its working directory given, and — for a
+    /// Start `argv` in the working directory `cwd`, and — for a
     /// scenario run — the child's process group killed as soon as the child
     /// itself has exited (docs/FEATURES-DESIGN.md §4.1 step 5), and the
     /// `ends` it asks for (`stdout = "file"`, `stdin = "file"` or `"pipe"`).
@@ -979,15 +1012,7 @@ impl Runner {
             Some(p) => sandbox::wrap(p, argv),
             None => argv.to_vec(),
         };
-        let mut cmd = scrubbed_command(&full, env_keys, cwd)?;
-        if env_keys.contains(&"PATH") {
-            if let Some(path) = child_path(std::env::var_os("PATH"), &self.root) {
-                cmd.env("PATH", path);
-            }
-        }
-        for (key, value) in extra_env {
-            cmd.env(key, value);
-        }
+        let cmd = self.command(&full, env_keys, extra_env, cwd)?;
         run_with_timeout_to(
             cmd,
             shown,
@@ -1485,6 +1510,7 @@ mod tests {
             crate::perf::launcher::PERFRUN_C,
             crate::perf::launcher::PERFGO_C,
             crate::own_tests::TESTRUN_C,
+            crate::held::HELDRUN_C,
         ] {
             let calls = text
                 .match_indices("kill(")
@@ -2213,7 +2239,7 @@ mod tests {
             "cc-said={}",
             String::from_utf8_lossy(&out).lines().next().unwrap_or("")
         );
-        let built = runner.built_with_env(Path::new("/usr/bin/env"), &[], None, &[]);
+        let built = runner.built_in(Path::new("/usr/bin/env"), &[], None, &[], &runner.cwd);
         let env = built.expect("not interrupted").expect("env runs");
         let text = String::from_utf8_lossy(&env.stdout).into_owned();
         println!(

@@ -18,7 +18,7 @@ mod run;
 #[cfg(test)]
 pub(crate) use run::TESTRUN_C;
 
-pub(crate) use run::wait_for_live_runs;
+pub(crate) use run::{wait_for_live_runs, Live};
 
 use crate::inputs_check::{build_two, InputsProgress, Two, TwoBuilt};
 use crate::sandbox::{render_own_tests_profile, sandbox_mode, HostDirs, OwnTestsSpec};

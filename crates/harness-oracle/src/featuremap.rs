@@ -822,7 +822,7 @@ static LIVE_DIRS: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
 pub fn remove_live_scratch_dirs() -> usize {
     let live = LIVE_DIRS.lock().unwrap_or_else(|e| e.into_inner());
     for dir in live.iter() {
-        crate::clear::remove_or_note(dir);
+        remove_unless_in_use(dir);
     }
     let n = live.len();
     std::mem::forget(live);
@@ -858,8 +858,21 @@ pub(crate) fn is_live_dir(dir: &Path) -> bool {
 /// the registry stays locked for good (see [`remove_live_scratch_dirs`]):
 /// nothing to forget.
 pub(crate) fn drop_live_dir(dir: &Path) {
-    crate::clear::remove_or_note(dir);
+    remove_unless_in_use(dir);
     forget_live_dir(dir);
+}
+
+/// Remove `dir`, unless a run that has its folder there is not known to have
+/// ended ([`crate::held`]): then it is left as it is, and that is said.
+fn remove_unless_in_use(dir: &Path) {
+    if crate::held::may_be_written_in(dir) {
+        crate::clear::note(
+            dir,
+            "processes of the program that ran there may still be running",
+        );
+    } else {
+        crate::clear::remove_or_note(dir);
+    }
 }
 
 /// Forget a folder [`make_live_dir`] made, as it stands.

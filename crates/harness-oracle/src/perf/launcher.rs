@@ -349,7 +349,8 @@ fn version_name(compiler: &Compiler) -> String {
     format!("{}-{}", harness_core::perf::PERF_LAUNCHER, &hex[..16])
 }
 
-const HASHES_FILE: &str = "hashes";
+/// The file of a built version's hashes, in its folder.
+pub(crate) const HASHES_FILE: &str = "hashes";
 /// How the name of every version folder of perf's launcher begins.
 const LAUNCHERS: &str = "perf-launcher-";
 
@@ -975,6 +976,67 @@ pub(crate) fn remove_stale(root: &Path, current: &Path, prefix: &str) {
             let _ = std::fs::remove_dir_all(&stale);
         }
     }
+}
+
+/// A helper of one source that the harness builds for itself.
+pub(crate) struct OneHelper<'a> {
+    /// The built program's name.
+    pub name: &'a str,
+    pub source: &'a str,
+    /// How its folder in the cache begins, the hash of its source and its
+    /// compiler after it.
+    pub folder: &'a str,
+    pub keeper: &'a Keeper,
+}
+
+/// `what`, built when the resolved, private cache root `root` holds none of
+/// this version, and a shared lock on it. It runs outside the sandbox (it is
+/// what puts a run into it), so it is built from the harness's own source by a
+/// compiler only the system may change, and kept where no tool and no run may
+/// write ([`cache_root`]). Its earlier versions go ([`remove_stale`]).
+pub(crate) fn built_helper(
+    root: &Path,
+    owner: u32,
+    what: &OneHelper<'_>,
+) -> Result<(Hashed, File), Error> {
+    let compiler = find_compiler()?;
+    let mut framed = Vec::new();
+    for part in [
+        what.source,
+        &compiler.clang.to_string_lossy(),
+        &compiler.sdk.to_string_lossy(),
+        &compiler.version,
+    ] {
+        framed.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        framed.extend_from_slice(part.as_bytes());
+    }
+    let digest = harness_core::hash::bytes_hash(&framed);
+    let hex = digest.trim_start_matches(harness_core::hash::HASH_PREFIX);
+    let dir = root.join(format!("{}{}", what.folder, &hex[..16]));
+    let exclusive = lock_file(&root.join(".lock"), true, what.keeper)?;
+    let built = std::fs::read_to_string(dir.join(HASHES_FILE))
+        .ok()
+        .and_then(|text| {
+            let hashed = Hashed {
+                path: dir.join(what.name),
+                digest: text.trim().to_string(),
+            };
+            hashed.check().is_ok().then_some(hashed)
+        });
+    let program = match built {
+        Some(program) => program,
+        None => {
+            crate::clear::remove(&dir)?;
+            let sources = [(what.name, what.source)];
+            let [program] = compile(&dir, &compiler, owner, sources, what.keeper)?;
+            harness_core::ledger::write_atomic(&dir.join(HASHES_FILE), program.digest.as_bytes())?;
+            program
+        }
+    };
+    let shared = lock_file(&dir.join(".lock"), false, what.keeper)?;
+    remove_stale(root, &dir, what.folder);
+    drop(exclusive);
+    Ok((program, shared))
 }
 
 // ---- The record --------------------------------------------------------

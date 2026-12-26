@@ -36,11 +36,16 @@ pub(crate) fn remove_or_note(path: &Path) {
             Error::Io { source, .. } => source.to_string(),
             e => e.to_string(),
         };
-        NOT_REMOVED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((path.to_path_buf(), why));
+        note(path, &why);
     }
+}
+
+/// Note that `path` was not removed, and why.
+pub(crate) fn note(path: &Path, why: &str) {
+    NOT_REMOVED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((path.to_path_buf(), why.to_string()));
 }
 
 /// One line on the folders of its own that the harness could not remove, for

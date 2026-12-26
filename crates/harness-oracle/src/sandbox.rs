@@ -1573,6 +1573,50 @@ pub(crate) mod tests {
         .is_err());
     }
 
+    /// The whole score profile, by hand: it allows what it does not refuse, so
+    /// every refusal it makes is here.
+    #[test]
+    fn the_score_profile_is_pinned() {
+        let host = host();
+        let text = render_score_profile(&RunSpec {
+            host: &host,
+            target_root: Path::new("/opt/suite"),
+            bin: Path::new("/opt/suite/runner"),
+            read_files: &[PathBuf::from("/opt/suite/v.json")],
+            tmpdir: Path::new("/private/var/folders/xy/T/ruharness-score-1-0"),
+        })
+        .expect("renders");
+        assert_eq!(
+            text,
+            r##"(version 1)
+(allow default)
+(deny network*)
+(deny process-exec*)
+(allow process-exec (literal "/opt/suite/runner"))
+(deny file-read* (subpath "/Users/u") (subpath "/opt/suite"))
+(deny file-clone (subpath "/Users/u") (subpath "/opt/suite"))
+(allow file-read* (literal "/opt/suite/runner") (literal "/opt/suite/v.json") (subpath "/private/var/folders/xy/T/ruharness-score-1-0"))
+(allow file-clone (literal "/opt/suite/runner") (literal "/opt/suite/v.json") (subpath "/private/var/folders/xy/T/ruharness-score-1-0"))
+(deny file-write* (subpath "/"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-score-1-0") (literal "/dev/null") (literal "/dev/dtracehelper"))
+(deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
+(deny lsopen appleevent-send job-creation)
+(deny mach-lookup (global-name-prefix "com.apple.coreservices.") (global-name-prefix "com.apple.CoreServices.") (global-name "com.apple.coreservicesd") (global-name-prefix "com.apple.lsd.") (global-name "com.apple.xpc.smd") (global-name "com.apple.xpc.loginitemregisterd"))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port mach-task-inspect mach-task-name mach-task-read system-suspend-resume)
+(deny syscall-unix (syscall-number SYS_ptrace SYS_pid_suspend SYS_pid_resume SYS_pid_hibernate SYS_pid_shutdown_sockets SYS_task_inspect_for_pid SYS_task_read_for_pid))
+(deny syscall-mach (machtrap-number MSC_task_for_pid MSC_task_name_for_pid MSC_debug_control_port_for_pid))
+(deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
+(deny mach-lookup (global-name-prefix "com.apple.pasteboard."))
+(deny ipc-sysv*)
+(deny syscall-unix (syscall-number SYS_shmsys SYS_semsys SYS_msgsys SYS_shmget SYS_shmat SYS_shmdt SYS_shmctl SYS_semget SYS_semop SYS_semctl SYS_msgget SYS_msgsnd SYS_msgrcv SYS_msgctl))
+(deny device-camera device-microphone file-revoke file-search authorization-right-obtain opendirectory-user-modify)
+(deny file-clone (vnode-type DIRECTORY))
+"##
+        );
+    }
+
     /// Live (macOS, sandbox-exec): a program under any of verify's profiles
     /// — the run profile, the scenario profile built on it, and the tool
     /// profile — can have nothing started for it by the system either: the

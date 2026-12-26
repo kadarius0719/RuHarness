@@ -19,6 +19,7 @@
 //! either — its temp dir is gone before the candidate side starts.
 
 use crate::exec::{ChildEnd, ChildStdin, Ends, RunFailure, RunOutput, Runner};
+use crate::held::Fence;
 pub(crate) use crate::left::Left;
 use crate::sandbox::{self, HostDirs, RunSpec};
 use harness_core::beside::Beside;
@@ -179,16 +180,15 @@ impl Confinement<'_> {
             })?),
             None => None,
         };
+        let fence = match (profile, self.host) {
+            (Some(profile), Some(host)) => Some(Fence::new(profile, host, tmp.path())?),
+            _ => None,
+        };
         let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("TMPDIR", tmp.path().as_os_str())];
         env.extend(extras.env.iter().copied());
-        let out = match folder.as_deref() {
-            Some(cwd) => self
-                .runner
-                .built_in(bin, args, profile.as_deref(), &env, cwd)?,
-            None => self
-                .runner
-                .built_with_env(bin, args, profile.as_deref(), &env)?,
-        };
+        let cwd = folder.as_deref().unwrap_or(&self.runner.cwd);
+        let out = self.runner.built_in(bin, args, fence.as_ref(), &env, cwd)?;
+        // Here no process of the run is alive: the harness reads what it left.
         let collected = extras
             .collect
             .map(|(name, cap)| collect(&tmp.path().join(name), cap));
@@ -972,7 +972,7 @@ int main(int argc, char **argv) {
         // Unconfined, everything works (so the denials below are real).
         let r = runner(root);
         let open = r
-            .built_with_env(&bin, &args, None, &[])
+            .built_in(&bin, &args, None, &[], &r.cwd)
             .expect("not interrupted")
             .expect("unconfined probe runs");
         let open = String::from_utf8_lossy(&open.stdout);

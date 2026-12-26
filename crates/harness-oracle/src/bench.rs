@@ -38,6 +38,7 @@
 
 use crate::confine::{self, Collected};
 use crate::exec::Runner;
+use crate::held::Fence;
 use crate::sandbox::{self, HostDirs, ProfileSpec, RunSpec};
 use harness_core::bench::{is_infra_result, CorpusLock, Suite, SuiteCase, HELDOUT_DIR};
 use harness_core::error::Error;
@@ -577,6 +578,10 @@ impl Scorer {
             })?),
             None => None,
         };
+        let fence = match (profile, &self.host) {
+            (Some(profile), Some(host)) => Some(Fence::new(profile, host, tmp.path())?),
+            _ => None,
+        };
         let exec = Runner {
             cwd: tmp.path().to_path_buf(),
             ..Runner::targetless(&self.suite_dir, &[], VECTOR_TIMEOUT, None)?
@@ -586,7 +591,7 @@ impl Scorer {
         if matches!(mode, Report::Sanitized { .. }) {
             env.push(("ASAN_OPTIONS", std::ffi::OsStr::new(ASAN_OPTIONS)));
         }
-        let status = exec.built_status(runner, &arg_refs, profile.as_deref(), &env)?;
+        let status = exec.built_status(runner, &arg_refs, fence.as_ref(), &env)?;
         Ok(match status {
             RunStatus::TimedOut => "timeout".into(),
             RunStatus::Killed => "fail:runner-killed".into(),

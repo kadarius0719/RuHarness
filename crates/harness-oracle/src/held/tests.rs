@@ -1,0 +1,550 @@
+use super::*;
+use crate::exec::scrubbed_command;
+use crate::sandbox::{render_run_profile, render_score_profile, RunSpec};
+use crate::testutil::TempDir;
+use std::os::unix::fs::OpenOptionsExt;
+
+/// The program under test. `gone`, a named pipe the test reads, is opened
+/// before anything else, so that every process the program makes holds it: the
+/// pipe is at its end only when all of them are gone. The arguments are how a
+/// second process is made, and how the program then ends; it ends only when
+/// that process said that it is where it was sent.
+const PROGRAM: &str = r#"
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static int told[2];
+static void hold(void) { /* the last of its line: it says so, and stays */
+  alarm(60);
+  write(3, "h", 1);
+  write(told[1], "h", 1);
+  for (;;) pause();
+}
+static void spawn(char *self, short flags) {
+  pid_t pid;
+  posix_spawnattr_t how;
+  char fd[16];
+  char *args[] = {self, "hold", fd, NULL}, *env[] = {NULL};
+  snprintf(fd, sizeof fd, "%d", told[1]);
+  posix_spawnattr_init(&how);
+  posix_spawnattr_setflags(&how, flags);
+  if (posix_spawn(&pid, self, NULL, &how, args, env) != 0) _exit(90);
+}
+int main(int argc, char **argv) {
+  char c, *way = argv[1];
+  if (strcmp(way, "hold") == 0) {
+    told[1] = atoi(argv[2]);
+    hold();
+  }
+  alarm(60);
+  int gone = open("gone", O_WRONLY);
+  if (argc != 3 || gone < 0 || dup2(gone, 3) != 3 || pipe(told) != 0) _exit(91);
+  if (gone != 3) close(gone);
+  printf("before\n");
+  fflush(stdout);
+  if (strcmp(way, "plain") != 0) {
+    pid_t pid = 0;
+    if (strcmp(way, "vfork") == 0) {
+      char fd[16];
+      snprintf(fd, sizeof fd, "%d", told[1]);
+      pid = vfork();
+      if (pid == 0) {
+        execl(argv[0], argv[0], "hold", fd, (char *)0);
+        _exit(92);
+      }
+    } else if (strcmp(way, "spawn") == 0) {
+      spawn(argv[0], 0);
+    } else if (strcmp(way, "spawn-setpgroup") == 0) {
+      spawn(argv[0], POSIX_SPAWN_SETPGROUP);
+    } else if (strcmp(way, "spawn-setsid") == 0) {
+      spawn(argv[0], POSIX_SPAWN_SETSID);
+    } else {
+      /* Its own folder goes, and a file takes its place, or nothing. */
+      char here[1024];
+      int none = strcmp(way, "no-folder") == 0, file = strcmp(way, "a-file") == 0;
+      if ((none || file) && (getcwd(here, sizeof here) == NULL ||
+                             unlink("gone") != 0 || rmdir(here) != 0))
+        _exit(88);
+      if (file && open(here, O_CREAT | O_WRONLY, 0600) < 0) _exit(89);
+      pid = fork();
+      if (pid == 0) {
+        if (strcmp(way, "setpgid") == 0 && setpgid(0, 0) != 0) _exit(93);
+        if ((strcmp(way, "setsid") == 0 || none || file) && setsid() < 0) _exit(94);
+        /* Each in a session of its own starts the next, and ends. */
+        for (int i = 0; strcmp(way, "chain") == 0 && i < 20; i++) {
+          if (setsid() < 0) _exit(95);
+          pid_t next = fork();
+          if (next < 0) _exit(96);
+          if (next > 0) _exit(0);
+        }
+        hold();
+      }
+    }
+    if (pid < 0) _exit(97);
+    close(told[1]);
+    if (read(told[0], &c, 1) != 1) _exit(98);
+  }
+  const char *end = argv[2];
+  if (end[0] == 's') raise(atoi(end + 1));
+  if (strcmp(end, "waits") == 0) for (;;) pause();
+  if (strcmp(end, "floods") == 0) for (;;) puts("much too much of it");
+  printf("after\n");
+  return atoi(end);
+}
+"#;
+
+const WAYS: [&str; 11] = [
+    "plain",
+    "fork",
+    "vfork",
+    "spawn",
+    "setpgid",
+    "setsid",
+    "spawn-setpgroup",
+    "spawn-setsid",
+    "chain",
+    "no-folder",
+    "a-file",
+];
+
+/// Whether this computer has the confinement these tests are about.
+fn confined() -> bool {
+    sandbox::sandbox_mode() == "sandbox-exec"
+}
+
+/// A test's own folder with the program in it, and the host.
+struct Lab {
+    tmp: TempDir,
+    root: PathBuf,
+    program: PathBuf,
+    host: HostDirs,
+}
+
+impl Lab {
+    fn new(tag: &str) -> Lab {
+        let tmp = TempDir::new(tag);
+        let root = tmp.path().canonicalize().expect("canonical");
+        let program = built(&root, "program", PROGRAM);
+        Lab {
+            tmp,
+            root,
+            program,
+            host: HostDirs::from_env().expect("HOME is set"),
+        }
+    }
+
+    /// A run's folder with the pipe in it.
+    fn folder(&self, name: &str) -> PathBuf {
+        let dir = self.root.join(name);
+        std::fs::create_dir(&dir).expect("a folder");
+        let made = Command::new("/usr/bin/mkfifo")
+            .arg(dir.join("gone"))
+            .status();
+        assert!(made.expect("mkfifo starts").success());
+        dir
+    }
+
+    fn profile(&self, score: bool, folder: &Path) -> String {
+        let spec = RunSpec {
+            host: &self.host,
+            target_root: self.tmp.path(),
+            bin: &self.program,
+            read_files: &[],
+            tmpdir: folder,
+        };
+        match score {
+            true => render_score_profile(&spec),
+            false => render_run_profile(&spec),
+        }
+        .expect("renders")
+    }
+
+    fn fence(&self, score: bool, folder: &Path) -> Fence {
+        Fence::new(self.profile(score, folder), &self.host, folder).expect("a fence")
+    }
+
+    fn argv(&self, way: &str, end: &str) -> Vec<String> {
+        let program = self.program.to_str().expect("UTF-8");
+        [program, way, end].map(str::to_string).to_vec()
+    }
+
+    /// One run in `folder`, stopped after `secs`.
+    fn run(&self, fence: &Fence, way: &str, end: &str, secs: u64) -> Result<Held, Error> {
+        let argv = fence.command(&self.argv(way, end)).expect("a command");
+        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &fence.folder).expect("a command");
+        run(fence, cmd, "program", Duration::from_secs(secs), 1 << 20)
+    }
+}
+
+fn built(root: &Path, name: &str, source: &str) -> PathBuf {
+    let (c, bin) = (root.join(format!("{name}.c")), root.join(name));
+    std::fs::write(&c, source).expect("written");
+    let made = Command::new("cc")
+        .args(["-w", "-o"])
+        .arg(&bin)
+        .arg(&c)
+        .status();
+    assert!(made.expect("cc starts").success());
+    bin
+}
+
+/// The reading end of the run's pipe, opened before the run and not waiting:
+/// after it, all that was written is read, and then the pipe is at its end
+/// (`true`) or some process still holds it (`false`).
+struct Gone(File);
+
+impl Gone {
+    fn open(folder: &Path) -> Gone {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(folder.join("gone"));
+        Gone(file.expect("the pipe"))
+    }
+
+    fn read(mut self) -> (Vec<u8>, bool) {
+        let mut said = Vec::new();
+        let ended = self.0.read_to_end(&mut said).is_ok();
+        (said, ended)
+    }
+}
+
+fn ran(held: Result<Held, Error>) -> (ChildOutput, Record) {
+    match held {
+        Ok(Held::Ran(out, record)) => (out, record),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Whichever way a second process is made and wherever it goes, it is gone when
+/// the run has ended, in both profiles; the launcher knows of each that it was
+/// made, and searches for nothing when none was.
+#[test]
+fn what_a_program_started_is_gone_when_its_run_has_ended() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-ways");
+    for score in [false, true] {
+        for way in WAYS {
+            let what = format!("{way}, score {score}");
+            let folder = lab.folder(&format!("{way}-{score}"));
+            let gone = Gone::open(&folder);
+            let (out, record) = ran(lab.run(&lab.fence(score, &folder), way, "0", 60));
+            assert!(
+                matches!(out.end, ChildEnd::Exited(s) if s.success()),
+                "{what}: {out:?}"
+            );
+            assert_eq!(out.stdout, b"before\nafter\n", "{what}");
+            let made = way != "plain";
+            // The second process was there, and holds nothing any more.
+            let said: &[u8] = if made { b"h" } else { b"" };
+            assert_eq!(gone.read(), (said.to_vec(), true), "{what}");
+            assert_eq!(record.forked, made, "{what}");
+            assert_eq!(record.lists > 0, made, "{what}: {record:?}");
+            // It held the output open too, and nothing was waited for.
+            assert!(record.outputs_ended, "{what}");
+            assert!(!may_be_written_in(&folder), "{what}");
+        }
+    }
+}
+
+/// How the program ends reaches the harness as it does without a launcher,
+/// whether or not a process was left behind.
+#[test]
+fn a_program_s_end_is_told_as_it_was() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-ends");
+    let mut ends: Vec<String> = ["0", "1", "77", "255"].map(str::to_string).to_vec();
+    // SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGKILL,
+    // SIGBUS, SIGSEGV, SIGPIPE, SIGTERM.
+    ends.extend([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 15].map(|n| format!("s{n}")));
+    ends.extend(["waits", "floods"].map(str::to_string));
+    for (i, end) in ends.iter().enumerate() {
+        let secs = if end == "waits" { 1 } else { 60 };
+        let folder = lab.folder(&format!("{i}"));
+        // As it was: the same profile, no launcher.
+        let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("plain", end));
+        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+        let gone = Gone::open(&folder);
+        let secs_limit = Duration::from_secs(secs);
+        let wait = exec::Wait::Built;
+        let before = exec::run_with_timeout(cmd, "program", secs_limit, 1 << 20, false, wait)
+            .expect("it runs");
+        drop(gone);
+        for way in ["plain", "setsid"] {
+            let what = format!("{end} after {way}");
+            let gone = Gone::open(&folder);
+            let (out, record) = ran(lab.run(&lab.fence(false, &folder), way, end, secs));
+            match (&before.end, &out.end) {
+                (ChildEnd::Exited(before), ChildEnd::Exited(now)) => {
+                    assert_eq!(before, now, "{what}");
+                    assert_eq!(before.code().is_none(), end.starts_with('s'), "{what}");
+                    assert_eq!(before.signal(), now.signal(), "{what}");
+                }
+                (ChildEnd::TimedOut, ChildEnd::TimedOut) => assert_eq!(end, "waits"),
+                (ChildEnd::OutputOverflow, ChildEnd::OutputOverflow) => assert_eq!(end, "floods"),
+                other => panic!("{what}: {other:?}"),
+            }
+            if end != "floods" {
+                assert_eq!(out.stdout, before.stdout, "{what}");
+            }
+            assert_eq!(out.stderr, before.stderr, "{what}");
+            assert!(gone.read().1, "{what}: a process is left");
+            assert_eq!(record.forked, way == "setsid", "{what}");
+        }
+    }
+}
+
+/// The harness of the test below: it makes one run that does not end by
+/// itself. It does nothing when it is run as a test of its own.
+#[test]
+fn the_harness_that_is_ended() {
+    let Some(folder) = std::env::var_os("RUHARNESS_HELD_TEST") else {
+        return;
+    };
+    let folder = PathBuf::from(folder);
+    let root = folder.parent().expect("a folder").to_path_buf();
+    let lab = Lab {
+        program: root.join("program"),
+        // Not used: the lab is the parent's.
+        tmp: TempDir::new("held-inner"),
+        root,
+        host: HostDirs::from_env().expect("HOME is set"),
+    };
+    // What the command's signal handler does, when the test says so.
+    std::thread::spawn(|| {
+        let mut word = String::new();
+        if std::io::stdin().read_line(&mut word).is_ok() && word == "stop\n" {
+            let ended = exec::kill_live_process_groups();
+            std::process::exit(if ended == 1 { 7 } else { 8 });
+        }
+    });
+    let ran = lab.run(&lab.fence(false, &folder), "setsid", "waits", 600);
+    panic!("the run ended: {ran:?}");
+}
+
+/// The harness told to stop by a signal, and ended by SIGKILL, which nothing in
+/// it can see: the program and what left its group end all the same, before the
+/// harness goes on in the first case, and for the launcher watches the harness
+/// in the second.
+#[test]
+fn a_run_ends_with_its_harness() {
+    if !confined() {
+        return;
+    }
+    for killed in [true, false] {
+        end_a_harness(killed);
+    }
+}
+
+fn end_a_harness(killed: bool) {
+    let lab = Lab::new("held-killed");
+    let folder = lab.folder("run");
+    // What the ended harness could not remove goes with this test's folder.
+    let its_tmp = lab.root.join("tmp");
+    std::fs::create_dir(&its_tmp).expect("a folder");
+    let mut harness = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "held::tests::the_harness_that_is_ended"])
+        .env("RUHARNESS_HELD_TEST", &folder)
+        .env("TMPDIR", &its_tmp)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it starts");
+    // A watchdog, for a pipe that would never end.
+    let (done, wait) = mpsc::channel();
+    let pipe = folder.join("gone");
+    std::thread::spawn(move || {
+        // Opened when the program has opened its end; the second process then
+        // says that it is there.
+        let mut file = File::open(pipe).expect("the pipe");
+        let mut said = [0u8; 1];
+        let _ = done.send(file.read(&mut said).expect("read"));
+        let mut rest = Vec::new();
+        let _ = done.send(file.read_to_end(&mut rest).expect("read"));
+    });
+    let long = Duration::from_secs(50);
+    let there = wait.recv_timeout(long);
+    if killed {
+        harness.kill().expect("it is there");
+    } else {
+        let mut stdin = harness.stdin.take().expect("a pipe");
+        std::io::Write::write_all(&mut stdin, b"stop\n").expect("told");
+    }
+    let code = harness.wait().expect("it ended").code();
+    assert_eq!(there, Ok(1), "the second process was there");
+    // One run was counted, and had ended before the harness went on.
+    assert_eq!(code, (!killed).then_some(7));
+    assert_eq!(wait.recv_timeout(long), Ok(0), "all of them are gone");
+}
+
+/// A fence around `lab`'s program with another launcher than its own.
+fn with_launcher(lab: &Lab, folder: &Path, source: &str) -> Fence {
+    let mut fence = lab.fence(false, folder);
+    let program = built(&lab.root, "stand-in", source);
+    fence.launcher = Arc::new(Launcher {
+        program: Hashed::new(&program).expect("hashed"),
+        _shared: None,
+    });
+    fence
+}
+
+/// A launcher that says nothing, ends without its record, or says what cannot be
+/// read: never a run that ended, always an error that says that processes may
+/// be alive, and the run's folder is left alone.
+#[test]
+fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-silent");
+    let silent = "alarm(60); for (;;) pause();".to_string();
+    let says = |record: &str| {
+        let record = record.replace('\n', "\\n");
+        format!("const char *s = \"{record}\"; write(0, s, strlen(s));")
+    };
+    let sources = [
+        silent,
+        String::new(),
+        says("started\nended\nstatus 0\nend\n"),
+        says("started\nended\nstatus 0\nforked 1\nlists 9\nleft 2\nend\n"),
+    ]
+    .map(|body| {
+        // Asked to sweep, it cannot either.
+        format!(
+            "#include <string.h>\n#include <unistd.h>\n\
+             int main(int c, char **v) {{ if (c == 5) return 1; {body} return 0; }}"
+        )
+    });
+    for (i, source) in sources.iter().enumerate() {
+        let folder = lab.folder(&format!("run-{i}"));
+        let fence = with_launcher(&lab, &folder, source);
+        let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
+        let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+        let (limit, patience) = (Duration::from_secs(60), Duration::from_millis(300));
+        let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
+        let words = ran.expect_err("not a run").to_string();
+        assert!(words.starts_with("running a test program: "), "{words}");
+        assert!(words.contains(MAY_BE_ALIVE), "{i}: {words}");
+        assert_eq!(words.contains("2 process(es)"), i == 3, "{words}");
+        assert!(may_be_written_in(&folder) && may_be_written_in(&lab.root));
+        crate::featuremap::drop_live_dir(&folder);
+        assert!(folder.join("gone").exists(), "the folder is left as it is");
+        // This test knows that nothing ran there.
+        NOT_ENDED.lock().expect("no panic").remove(&folder);
+    }
+}
+
+/// The questions must tell the run from every other process, and the launcher
+/// makes sure of it: without the folder beside the run's nothing is started, and
+/// a program that answers as no program of the run would is ended, its group
+/// with it, and nothing is signalled on such answers.
+#[test]
+fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-marks");
+    let folder = lab.folder("no-beside");
+    let fence = lab.fence(false, &folder);
+    std::fs::remove_dir(fence.marks.beside()).expect("it was empty");
+    let words = lab.run(&fence, "fork", "0", 60).expect_err("not run");
+    let words = words.to_string();
+    assert!(words.contains("the empty folder beside"), "{words}");
+    assert!(words.ends_with("; nothing was run"), "{words}");
+    assert!(!may_be_written_in(&folder));
+
+    // The score profile without the added lines may read that folder.
+    let folder = lab.folder("no-line");
+    let mut fence = lab.fence(true, &folder);
+    fence.profile = lab.profile(true, &folder);
+    let gone = Gone::open(&folder);
+    let words = lab.run(&fence, "fork", "waits", 60).expect_err("no result");
+    let words = words.to_string();
+    assert!(words.contains("not told from others"), "{words}");
+    assert!(words.contains(MAY_BE_ALIVE), "{words}");
+    assert!(gone.read().1, "its group was ended");
+    assert!(may_be_written_in(&folder));
+    NOT_ENDED.lock().expect("no panic").remove(&folder);
+    // One that makes no process is not asked about.
+    let folder = lab.folder("no-line-plain");
+    let mut fence = lab.fence(true, &folder);
+    fence.profile = lab.profile(true, &folder);
+    let _gone = Gone::open(&folder);
+    let (_, record) = ran(lab.run(&fence, "plain", "0", 60));
+    assert!(!record.forked && record.lists == 0);
+}
+
+/// Where the launcher cannot be made, no test program runs, and it is said why.
+#[test]
+fn without_its_launcher_no_test_program_is_run() {
+    if !confined() {
+        return;
+    }
+    let mut host = HostDirs::from_env().expect("HOME is set");
+    host.perf_cache = PathBuf::from("/private/tmp/ruharness-no-such/Caches/ruharness/perf");
+    let words = Fence::new(String::new(), &host, Path::new("/private/tmp/x"))
+        .expect_err("refused")
+        .to_string();
+    assert!(words.contains("no test program was run"), "{words}");
+    assert!(words.contains("inside a temporary folder"), "{words}");
+    assert!(words.contains("Put that right"), "{words}");
+}
+
+/// A launcher changed after it was built is not run, and is built anew.
+#[test]
+fn a_changed_launcher_is_not_run() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-changed");
+    let folder = lab.folder("run");
+    let fence = with_launcher(&lab, &folder, "int main(void) { return 0; }");
+    std::fs::write(&fence.launcher.program.path, "other").expect("written");
+    let words = lab.run(&fence, "plain", "0", 60).expect_err("not run");
+    assert!(words.to_string().contains("changed after it was built"));
+    assert!(!may_be_written_in(&folder));
+}
+
+/// The record is read strictly: what is missing or strange is no run.
+#[test]
+fn a_record_is_read_strictly() {
+    let whole = "started\nended\nstatus 11\nforked 1\nlists 9\nleft 0\nend\n";
+    let record = Record {
+        status: 11,
+        forked: true,
+        lists: 9,
+        outputs_ended: false,
+    };
+    let ended = true;
+    assert_eq!(parse(whole), Said::Record { record, ended });
+    let not = whole.replace("ended\n", "");
+    let ended = false;
+    assert_eq!(parse(&not), Said::Record { record, ended });
+    for line in ["status 11\n", "forked 1\n", "lists 9\n", "left 0\n"] {
+        assert_eq!(parse(&whole.replace(line, "")), Said::Nothing, "{line}");
+        let word = line.split(' ').next().expect("a word");
+        let odd = whole.replace(line, &format!("{word} -\n"));
+        assert_eq!(parse(&odd), Said::Nothing, "{line}");
+    }
+    assert_eq!(parse(&whole.replace("left 0", "left 3")), Said::Left(3));
+    assert_eq!(parse("started\nstrange 1\nend\n"), Said::Nothing);
+    assert_eq!(
+        parse("unstarted fork: no more\nend\n"),
+        Said::Unstarted("fork: no more".into())
+    );
+    for (alive, line) in [(false, ""), (true, "alive\n")] {
+        let why = "kqueue: x".to_string();
+        let text = format!("error kqueue: x\n{line}end\n");
+        assert_eq!(parse(&text), Said::Fault { why, alive });
+    }
+}
