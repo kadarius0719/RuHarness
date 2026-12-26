@@ -7079,8 +7079,8 @@ want of room; a result made here of Rust that changed is said to be old, or is a
 says it does not show.
 
 A day is the one the report holds, UTC's. A line is at most 100 columns with its `status: `: it says
-less, leaves "UTC" out, cuts a long name with `…`, and in the end says how many suites it does not
-show. The command is never cut, so one that takes `--target` or a long `--tool` can go past that.
+less, leaves "UTC" out, gives the first of several days alone, cuts a long name with `…`, and in the
+end says how many suites it does not show, and leaves the day out. The command is never cut, so one that takes `--target` or a long `--tool` can go past that.
 
 **Real inputs**, in the words of the exported README's row where they fit (`d` is the day):
 
