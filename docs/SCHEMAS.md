@@ -7040,7 +7040,9 @@ below says so of that list and of that macOS.
 
 ## One program under test: run, scenario, perf
 
-The three are one text with few differences, made by one function on the own-tests profile's lists.
+The three are one text with few differences, made by one function on the own-tests profile's lists
+(`render_program_fence`, `sandbox.rs`); in the run profile each run gets two lines more, at its end, from a second place
+(`Fence::new`, `held.rs`; "It made one", below).
 The rule: a program built from the project can do nothing to what lies outside its run, and can
 learn nothing of it, but for what the table says and the paragraphs below from "What such a program
 could still do" on. An act is allowed only because something a program ordinarily does fails without
@@ -7062,17 +7064,17 @@ copy in the run's own folder; those of a second process only with no confinement
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below) and the folders beside its own whose name begins `ruharness-turns-` (reading and whether a file is there, not loading a library; below), and, of the folders above the run's own folder, the metadata and whether they are there (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below) and the folders beside its own (wherever that lies) whose name begins `ruharness-turns-` (reading and whether a file is there, not loading a library; below), and, of the folders above the run's own folder, the metadata and whether they are there (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
 | write to its own output by name (`file-write-data`, and no more) | `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd`: the names macOS has for what a program has open already (see below) | `-o /dev/stdout`, as people type it |
-| clone a file, read its extended attributes (`file-clone`, `file-read-xattr`) | what it may read by the first row: a system file, the program itself, a given input, its own folder's (not the `ruharness-turns-` folders nor `mine`, below); a whole folder is cloned only inside the run's own | `clonefile`, `getxattr`; Rust's `std::fs::copy` |
+| clone a file, read its extended attributes (`file-clone`, `file-read-xattr`) | what it may read by the first row: a system file, the program itself, a given input, its own folder's (not the `ruharness-turns-` folders nor `mine`, below); a whole folder is cloned only inside the run's own. And the extended attributes, nothing else, of the devices of the terminals and the console, which the first row does not let it read: the system answers "yes" when it is asked (`the_system_says_no_to_every_act_a_program_may_not_do`); nothing needs it, and it was not tried | `clonefile`, `getxattr`; Rust's `std::fs::copy` |
 | ask about the disks (`fs-info`) | all of them: `statfs` by the path of something the run may ask about, `getfsstat` with no path the list of every mounted disk | `statfs` |
 | named semaphores (`ipc-posix-sem-*`) | any, by name | `sem_open`, the one semaphore of C that macOS has (`sem_init` is not there) |
 | signals (`signal`) | itself; in run also what it forked | `raise`, `kill` |
 | a priority (`system-sched`) | itself, in all three | `nice` |
-| ask about a process (`process-info-pidinfo`, `process-info-rusage`) | itself; the first in run also of what it forked | its own path; `proc_pid_rusage` |
+| ask about a process (`process-info-pidinfo`, `process-info-rusage`) | itself; the first in run also of what it forked | its own path; in run its child's; `proc_pid_rusage` |
 | one service of the system (`mach-lookup`, `mach-derive-port`) | `com.apple.system.opendirectoryd.libinfo`, which answers for every account of this computer | `getpwuid`, `getpwnam` |
 | read what the system tells of itself (`sysctl-read`) | all but other programs' arguments: more than settings, see below | the number of processors; the memory checker |
 | system calls (`syscall-unix`, `syscall-mach`, `syscall-mig`, `system-fcntl`, `system-mac-syscall`) | all but the numbers that ask for control of a process and those of System V shared memory, semaphores and queues | every program; the memory checker |
@@ -7096,7 +7098,7 @@ may read (there only of the run's own); asking `proc_pid_rusage` of itself; the 
 `perfgo` too) and the inputs it is given, read, asked about, cloned and loaded where they lie, and the program
 (and `perfgo`) started there, in a closed folder too (there the program lies in the run's folder); its own folder whole, to write and to give second names in (there
 three folders inside the run's); in run the program's own faults; in run reading the folders
-beside its own in the temporary folder whose name begins `ruharness-turns-` (reading and whether a
+beside the run's own folder, wherever that lies, whose name begins `ruharness-turns-` (reading and whether a
 file is there, and no more: nothing of theirs is cloned or loaded as a library, and their extended
 attributes are not read); and in run reading the one empty folder `mine` that is made for that run
 (`file-read-data` and no more; "It made one", below). The harness's own tests make the
@@ -7216,8 +7218,8 @@ them fail. For run, what these tests hold is the text before the two lines on `m
 that each run gets at its end ("It made one", below). That a run is given the text that was rendered
 for it, then those two lines and nothing else is held, for run and for the scorer's, by
 `a_run_is_given_the_rendered_text_and_two_lines` (`held/tests.rs`), which writes the two out by hand.
-That they tell a run's processes from others is shown by runs in both profiles
-(`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of a run
+That they tell a run's processes from others is shown by runs in both profiles that get them, run's
+and the scorer's (`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of a run
 that made a process is shown under the scorer's profile alone
 (`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`, which also shows that a run
 that made none is told as ever); and that the run's rules do
@@ -7333,7 +7335,9 @@ Before the program is let go the system is asked to say when it makes a process,
 
 The same is done at the limit, at too much output, at a signal to the harness, and when the harness is
 gone, also by SIGKILL: the helper watches it. (After a SIGKILL nobody is left to remove anything: the
-run's processes end, but its folder and that of its two empty folders stay in the temporary folder.)
+run's processes end, but its folder and that of its two empty folders stay in the temporary folder.
+When the helper is ended by SIGKILL as well, nobody is left to end the run either: its processes go on,
+in the confinement, until they end by themselves or the computer is restarted (not tried).)
 While a run is live, or is not known to have ended, the harness leaves those two folders alone, at an
 error and at a stop signal too: the helper asks about the empty ones to the end, and of what is not
 there every process is refused the reading. A stop signal waits until no run is live, a project's own

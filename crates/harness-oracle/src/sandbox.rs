@@ -519,7 +519,8 @@ struct ProgramFence<'a> {
 /// - `sysctl-read` but for other programs' arguments: "system facts";
 /// - `signal`, `system-sched`, `process-info-pidinfo` and `process-info-rusage`
 ///   of itself (the first and the third of its own forks, where it may make
-///   any): "signals to itself", "own priority", "own program", "own use";
+///   any): "signals to itself", "own priority", "own program", "own use", and
+///   "ends its child", "its child's path and facts";
 /// - `ipc-posix-sem-*`: "a named semaphore", the only one C has on macOS for
 ///   its threads (`sem_init` is not there). It reaches other programs' too, by
 ///   their names;
@@ -1888,6 +1889,11 @@ pub(crate) mod tests {
             ("file-write-data", "/dev/tty".into(), false),
             ("file-ioctl", "/dev/tty".into(), false),
             ("file-read-data", "/dev/console".into(), false),
+            // Their extended attributes are let through, for that act's rule
+            // names the folders fenced and no device: what the answer is, not
+            // what anything needs.
+            ("file-read-xattr", "/dev/tty".into(), true),
+            ("file-read-xattr", "/dev/console".into(), true),
             ("file-write-data", "/dev/null".into(), true),
             ("file-write-data", "/dev/dtracehelper".into(), false),
         ];
@@ -2483,7 +2489,7 @@ clone a folder: yes\n";
             if kind != "scenario" {
                 let (status, out, err) = run(kind, &works[0], &["-", "forks"]);
                 assert_eq!(
-                    out, "ok forks\nok ends its child\n",
+                    out, "ok forks\nok ends its child\nok its child's path and facts\n",
                     "{kind}: {status}\n{err}"
                 );
             }

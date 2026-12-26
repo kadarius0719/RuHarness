@@ -425,6 +425,25 @@ static int ends_its_child(void) {
          WIFSIGNALED(s) && WTERMSIG(s) == SIGTERM;
 }
 
+/* The path and the facts of a child it made, which is there until it is told. */
+static int its_child(void) {
+  char path[PROC_PIDPATHINFO_MAXSIZE], c;
+  struct proc_bsdinfo b;
+  int s = 0, p[2];
+  if (pipe(p)) return 0;
+  pid_t child = fork();
+  if (child == 0) {
+    close(p[1]);
+    _exit(read(p[0], &c, 1) == 0 ? 0 : 1);
+  }
+  if (child < 0) return 0;
+  int told = proc_pidpath(child, path, sizeof path) > 0 && strrchr(path, '/') != NULL &&
+             proc_pidinfo(child, PROC_PIDTBSDINFO, 0, &b, sizeof b) == (int)sizeof b &&
+             b.pbi_ppid == (uint32_t)getpid();
+  close(p[1]);
+  return waitpid(child, &s, 0) == child && WIFEXITED(s) && WEXITSTATUS(s) == 0 && told;
+}
+
 /* A library with `int seven(void)` in it. */
 static int loads(const char *path) {
   void *l = dlopen(path, RTLD_NOW);
@@ -500,7 +519,9 @@ static const struct {
   WITH_INPUT[] = {{"input read", input_read}, {"input copied", input_copied}},
   WITH_LIBRARY[] = {{"a library given", library_given},
                     {"a library of its own folder", library_of_its_own}},
-  WITH_FORK[] = {{"forks", forks}, {"ends its child", ends_its_child}};
+  WITH_FORK[] = {{"forks", forks},
+                 {"ends its child", ends_its_child},
+                 {"its child's path and facts", its_child}};
 
 int main(int argc, char **argv) {
   if (argc < 2) return 2;
