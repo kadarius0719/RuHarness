@@ -156,8 +156,10 @@ pub(crate) fn remove(dir: &Path) -> Result<(), Error> {
     std::fs::remove_dir_all(dir).map_err(|e| Error::io(dir, e))
 }
 
-/// `path` and every folder under it writable by its owner; links are not
-/// followed. Best effort.
+/// `path` and every folder under it readable and writable by its owner; a link
+/// that is there when it is looked at is not followed. A process that outlived
+/// the run could put one there after the look (docs/SCHEMAS.md, "The
+/// confinements of what the harness runs"). Best effort.
 fn make_writable(path: &Path) {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;

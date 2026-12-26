@@ -16,9 +16,11 @@
 //! and the harness, which looks, is in no confinement: a run that put a link
 //! (or a file) in its folder's place, or in that of the temporary folder above
 //! it, left that one entry, and what lies behind a link is neither listed nor
-//! read. Seeing that a folder is one and going into it are two steps: between
-//! them a process that outlived the run could put a link there
-//! (docs/SCHEMAS.md, "The confinements of what the harness runs").
+//! read. A run that shut either folder, so that the harness cannot look into
+//! it, left that one entry too, never nothing. Seeing that a folder is one and
+//! going into it are two steps: between them a process that outlived the run
+//! could put a link there (docs/SCHEMAS.md, "The confinements of what the
+//! harness runs").
 
 use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};
 use std::hash::{Hash, Hasher};
@@ -175,12 +177,12 @@ pub(crate) fn touched<const N: usize>(before: &Left, looks: [&Left; N]) -> [Left
     })
 }
 
-/// Look at `dir` (see the module's doc). A folder or entry that cannot be
-/// read is recorded as far as it can be (a folder without its entries, a
-/// file without its digest), never an error: both sides of a comparison
-/// meet the same rule. Where `dir`, or the folder it lies in, is none but a
-/// link, a file or the like, that is the one entry; where nothing is, there is
-/// no entry, as in an empty folder.
+/// Look at `dir` (see the module's doc). What is in it and cannot be read is
+/// recorded as far as it can be (a folder without its entries, a file without
+/// its digest), never an error: both sides of a comparison meet the same rule.
+/// Where `dir`, or the folder it lies in, is none but a link, a file or the
+/// like, or is one that cannot be looked into, that is the one entry; where
+/// nothing is, there is no entry, as in an empty folder.
 pub(crate) fn look(dir: &Path) -> Left {
     let mut entries = Vec::new();
     let mut budget = MAX_LEFT_BYTES;
@@ -196,13 +198,28 @@ pub(crate) fn look(dir: &Path) -> Left {
 fn look_at(dir: &Path, out: &mut Vec<Entry>, budget: &mut u64) -> Result<(), TooMuch> {
     let above = dir.parent().map(|above| (above, &b".."[..]));
     for (path, rel) in above.into_iter().chain([(dir, &b""[..])]) {
-        match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(meta) => return entry(path, rel, &meta, out, budget).map(|_| ()),
-            Err(_) => return Ok(()),
+        // The folder above is only gone through; `dir` is listed too.
+        let listed = || path != dir || std::fs::read_dir(path).is_ok();
+        if !(is_real_folder(path) && enters(path) && listed()) {
+            return match std::fs::symlink_metadata(path) {
+                Ok(meta) => entry(path, rel, &meta, out, budget).map(|_| ()),
+                Err(_) => Ok(()),
+            };
         }
     }
     walk(dir, &[], out, budget)
+}
+
+/// Whether a folder itself stands at `path`, not a link to one: what the
+/// harness, which is in no confinement, asks before it reads what a run left in
+/// a folder that the run could write, the folder itself included.
+pub(crate) fn is_real_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// Whether what is in the folder `path` can be asked about by name.
+fn enters(path: &Path) -> bool {
+    std::fs::symlink_metadata(path.join(".")).is_ok()
 }
 
 /// The cap was passed.
@@ -525,6 +542,49 @@ mod tests {
         // And the folder itself, where it is one, is no entry.
         std::fs::create_dir(runs.join("own/empty")).unwrap();
         assert_eq!(look(&runs.join("own/empty")), Left::empty());
+    }
+
+    /// A folder that cannot be looked into is not an empty one: a run that shut
+    /// its own folder, or the temporary folder above it, left that one entry,
+    /// with the permissions it gave it, whatever it may hold.
+    #[test]
+    fn a_folder_that_was_shut_is_recorded_as_shut() {
+        let tmp = TempDir::new("left-shut");
+        let above = tmp.path().join("above");
+        let dir = above.join("run");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("file"), b"x").unwrap();
+        let shut = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let open = look(&dir);
+        assert_eq!(entries(&open).len(), 1);
+        // Neither listed nor entered; listed and not entered; entered and not
+        // listed. Of the folder above only entering it is asked.
+        for (path, mode, rel) in [
+            (&dir, 0o000, &b""[..]),
+            (&dir, 0o400, b""),
+            (&dir, 0o100, b""),
+            (&above, 0o000, b".."),
+            (&above, 0o400, b".."),
+        ] {
+            shut(path, mode);
+            let left = look(&dir);
+            shut(path, 0o700);
+            let e = entries(&left);
+            assert_eq!(e.len(), 1, "{mode:o}: {e:?}");
+            assert_eq!((e[0].path.as_slice(), e[0].kind), (rel, Kind::Dir));
+            assert_eq!((e[0].mode, &e[0].content), (mode, &None));
+            assert!(!left.same_but_time(&open) && !left.same_but_time(&Left::empty()));
+            assert_eq!(
+                differences(&Left::empty(), &Left::empty(), &left),
+                ["files left differ (0 vs 1)"]
+            );
+        }
+        shut(&above, 0o100);
+        let left = look(&dir);
+        shut(&above, 0o700);
+        assert_eq!(left, open, "nothing of the folder is hidden");
     }
 
     #[test]

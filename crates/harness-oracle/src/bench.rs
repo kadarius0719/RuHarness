@@ -36,6 +36,7 @@
 //! `unmarked-ub`. Results: `clean` | `ub:<kind>` | `sanitizer:<kind>` |
 //! `fail:<cando ResultType>` | `timeout` | the infra strings above.
 
+use crate::confine::{self, Collected};
 use crate::exec::Runner;
 use crate::sandbox::{self, HostDirs, ProfileSpec, RunSpec};
 use harness_core::bench::{is_infra_result, CorpusLock, Suite, SuiteCase, HELDOUT_DIR};
@@ -709,16 +710,13 @@ fn trapped(entry: &serde_json::Value) -> bool {
 /// The report's single entry: its `result` (in the closed set) and the entry
 /// itself; `Err` = the infra result string.
 fn read_report(path: &Path) -> Result<(String, serde_json::Value), String> {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return Err("fail:no-report".into());
+    // Read as every file a run left is: from its own folder, by no link.
+    let bytes = match confine::collect(path, MAX_REPORT_BYTES) {
+        Collected::Bytes(bytes) => bytes,
+        Collected::Missing => return Err("fail:no-report".into()),
+        Collected::Invalid => return Err("fail:bad-report".into()),
     };
-    if !meta.file_type().is_file() || meta.len() > MAX_REPORT_BYTES {
-        return Err("fail:bad-report".into());
-    }
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Err("fail:bad-report".into());
-    };
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text)
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(&bytes)
     else {
         return Err("fail:bad-report".into());
     };
@@ -951,6 +949,23 @@ impl Drop for RunRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The scored program may put a link in the place of its temporary folder:
+    /// a report behind it, though it has the very name, is not read.
+    #[test]
+    fn a_report_behind_a_link_is_no_report() {
+        let tmp = crate::testutil::TempDir::new("bench-link");
+        let (elsewhere, run) = (tmp.path().join("elsewhere"), tmp.path().join("run"));
+        std::fs::create_dir(&elsewhere).expect("elsewhere");
+        std::fs::write(
+            elsewhere.join("report.json"),
+            r#"{"v": {"result": "Pass"}}"#,
+        )
+        .expect("report");
+        std::os::unix::fs::symlink(&elsewhere, &run).expect("link");
+        assert_eq!(parse_report(&elsewhere.join("report.json")), "pass");
+        assert_eq!(parse_report(&run.join("report.json")), "fail:no-report");
+    }
 
     /// Fix pass 3's check: a scoring run's folder is registered for the
     /// signal's cleanup while it lives, and forgotten when it goes.

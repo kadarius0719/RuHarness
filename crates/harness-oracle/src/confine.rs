@@ -709,7 +709,7 @@ pub(crate) struct Extras<'a> {
 /// A file a confined run left in its temp dir.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Collected {
-    /// It does not exist.
+    /// It does not exist, or the run's folder is none any more.
     Missing,
     /// It exists but is not a regular file (a symlink included), changed
     /// while being opened, or is larger than the cap.
@@ -718,11 +718,16 @@ pub(crate) enum Collected {
     Bytes(Vec<u8>),
 }
 
-/// Read `path` as a [`Collected`]: a regular file only — the entry is
-/// `lstat`ed first, and the opened file must be that same inode (a swap to a
-/// symlink between the two is refused) — and at most `cap` bytes.
-fn collect(path: &Path, cap: u64) -> Collected {
+/// Read `path`, what a run left in its temporary folder, as a [`Collected`]: a
+/// regular file only — the entry is `lstat`ed first, and the opened file must be
+/// that same inode (a swap to a symlink between the two is refused) — and at
+/// most `cap` bytes. Where the run put a link in the place of the folder itself,
+/// it left no such file: what lies behind the link is not looked at.
+pub(crate) fn collect(path: &Path, cap: u64) -> Collected {
     use std::io::Read;
+    if !path.parent().is_some_and(crate::left::is_real_folder) {
+        return Collected::Missing;
+    }
     let before = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Collected::Missing,
@@ -1489,6 +1494,11 @@ int main(int argc, char **argv) {
         let closed = elsewhere.join(SCENARIO_CWD).join("closed.txt");
         std::fs::create_dir_all(elsewhere.join(SCENARIO_CWD)).expect("elsewhere");
         std::fs::write(&closed, "closed\n").expect("closed");
+        // Beside it, what the harness reads back after a run, by its own names.
+        const GUARD: &str = crate::boundary::OUT_FILE;
+        for name in [GUARD, NOTES_FILE] {
+            std::fs::write(elsewhere.join(name), "not this run's\n").expect("record");
+        }
         let src = root.join("moves.c");
         std::fs::write(
             &src,
@@ -1499,7 +1509,10 @@ int main(int argc, char **argv) {
              const char *tmp = getenv(\"TMPDIR\"), *dir = getenv(\"RUHARNESS_ELSEWHERE\");\n\
              if (argc > 2) dir = argv[2];\n\
              if (dir == NULL || getcwd(own, sizeof own) == NULL) { puts(\"stays\"); return 0; }\n\
-             int above = argc > 1 && strcmp(argv[1], \"above\") == 0;\n\
+             int above = argc > 1 ? strcmp(argv[1], \"above\") == 0\n\
+             : getenv(\"RUHARNESS_ABOVE\") != NULL;\n\
+             snprintf(to, sizeof to, \"%s/.ruharness-notes\", tmp);\n\
+             if (above) unlink(to);\n\
              snprintf(to, sizeof to, above ? \"%s\" : \"%s/run\", dir);\n\
              if (rmdir(own) || (above && rmdir(tmp)) || symlink(to, above ? tmp : own)) {\n\
              perror(\"moves\"); return 1; }\n\
@@ -1563,6 +1576,88 @@ int main(int argc, char **argv) {
         let stays = c.run_driver(&bin).expect("set up").expect("runs").left;
         assert_eq!(stays, Left::empty());
         assert_eq!(std::fs::read(&closed).expect("still there"), b"closed\n");
+        // Nor is a run's record read behind such a link, though a file of that
+        // very name is there: the run left none.
+        let notes = NotesFile {
+            len: 64,
+            read: true,
+        };
+        let run = |args: &[&str]| {
+            let ran = c.run_scenario(&bin, args, None, Some(notes), Stdout::Pipe, &[]);
+            ran.expect("set up")
+        };
+        assert_eq!(run(&[]).collected, Some(Collected::Bytes(vec![0; 64])));
+        let moved = run(&["above", dir]);
+        assert_eq!(moved.end, ScenarioEnd::Exited(0), "{}", text(&moved.stderr));
+        assert_eq!(moved.collected, Some(Collected::Missing));
+        let extras = Extras {
+            env: &[
+                ("RUHARNESS_ELSEWHERE", elsewhere.as_os_str()),
+                ("RUHARNESS_ABOVE", std::ffi::OsStr::new("1")),
+            ],
+            collect: Some((GUARD, 64)),
+        };
+        let (moved, record) = c.run_driver_with(&bin, &[], &extras).expect("set up");
+        link(&moved.expect("runs").left, b"..", &elsewhere);
+        assert_eq!(record, Some(Collected::Missing));
+        for name in [GUARD, NOTES_FILE] {
+            let there = std::fs::read(elsewhere.join(name)).expect("still there");
+            assert_eq!(there, b"not this run's\n");
+        }
+    }
+
+    /// Live (macOS, sandboxed): a program that leaves a file and then shuts its
+    /// folder, or the temporary folder above it, does not pass for one that left
+    /// nothing.
+    #[test]
+    fn a_run_that_shuts_its_folder_does_not_hide_what_it_left() {
+        if sandbox::sandbox_mode() != "sandbox-exec" {
+            return;
+        }
+        let tmp = TempDir::new("scenario-shut");
+        let root = tmp.path().canonicalize().expect("root");
+        let src = root.join("shuts.c");
+        std::fs::write(
+            &src,
+            "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
+             #include <sys/stat.h>\n\
+             int main(int argc, char **argv) {\n\
+             if (argc < 2) return 0;\n\
+             FILE *f = fopen(\"left.txt\", \"w\");\n\
+             if (f == NULL || fputs(\"left\", f) < 0 || fclose(f)) return 1;\n\
+             if (strcmp(argv[1], \"open\") == 0) return 0;\n\
+             const char *which = strcmp(argv[1], \"own\") ? getenv(\"TMPDIR\") : \".\";\n\
+             return chmod(which, 0) == 0 ? 0 : 2; }\n",
+        )
+        .expect("source");
+        let bin = root.join("shuts");
+        let cc = Command::new("cc").arg("-o").args([&bin, &src]).status();
+        assert!(cc.expect("cc runs").success());
+        let host = HostDirs::from_env().expect("host");
+        let r = runner(&root);
+        let c = scenario_confinement(&r, Some(&host), &root);
+        let run = |args: &[&str]| {
+            let ran = c.run_scenario(&bin, args, None, None, Stdout::Pipe, &[]);
+            let ran = ran.expect("set up");
+            assert_eq!(ran.end, ScenarioEnd::Exited(0), "{}", text(&ran.stderr));
+            let Left::Entries(e) = &ran.after else {
+                panic!("too much")
+            };
+            let e: Vec<_> = e.iter().map(|e| (text(&e.path), e.mode)).collect();
+            (e, ran.after)
+        };
+        let (_, nothing) = run(&[]);
+        assert_eq!(nothing, Left::empty());
+        assert_eq!(run(&["open"]).0[0].0, "left.txt");
+        for (which, path) in [("own", ""), ("above", "..")] {
+            let (e, shut) = run(&[which]);
+            assert_eq!(e, [(path.to_string(), 0)], "{which}");
+            assert_eq!(
+                crate::left::differences(&nothing, &nothing, &shut),
+                ["files left differ (0 vs 1)"],
+                "{which}"
+            );
+        }
     }
 
     /// The files of a scenario stand in its folder with their names and bytes
