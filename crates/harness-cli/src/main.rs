@@ -846,7 +846,11 @@ enum OwnTestsCmd {
     /// in its own folders, and in files named /tmp/diff.XXXXXXXX (macOS's
     /// `diff` needs one). Nothing of your project changes outside the tool's
     /// own folder (migration/); there it writes own-tests/report.json,
-    /// own-tests/logs/ and build files. It asks no model. Exit
+    /// own-tests/logs/ and build files. The report keeps each suite's last
+    /// result, but a run without --suite takes out that of a suite that is no
+    /// longer in suites.toml, and says what it was: a suite you take out for a
+    /// while has no result when it comes back. Its logs stay, in
+    /// own-tests/logs/<suite>/. It asks no model. Exit
     /// status: 0 when every suite passes with both programs and not with the
     /// stand-in, 10 when one passes with the C and not with the Rust, 1 when
     /// one could not say

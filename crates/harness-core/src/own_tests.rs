@@ -782,7 +782,9 @@ pub struct Report {
     pub schema_version: u64,
     /// The mapped tool (`--tool`), `None` for a project with one program.
     pub tool: Option<String>,
-    /// Each suite that ever ran, its last run.
+    /// The last run of each suite whose result is kept: a run of every suite
+    /// of the file takes out those the file no longer has, and any run those
+    /// not known to have been made on this computer ([`NotKept`]).
     pub suites: Vec<SuiteReport>,
 }
 
