@@ -14,6 +14,12 @@
  * run is killed, also one that left its group and its session, and a record is
  * written to the socket.
  *
+ * The record: what the shell said, a line each; `shell <code>`; `ended
+ * by-itself`, `limit` or `stopped`; `ms <how long it took>`; `left <how many
+ * processes could not be killed>`; `end`. Or `error <why>`, `end`: the command
+ * was not started. Or `lost <why>`, `left <n>`, `end`: the system did not give
+ * the shell's end, so nothing is said of the run.
+ *
  * How a process of the run is told from any other (the questions and the
  * killing are `run_end.c`, which `heldrun.c` shares): it is in the run's own
  * sandbox, which every process a sandboxed one starts is in for good. The
@@ -151,6 +157,14 @@ static void start(const char *profile, const char *cwd, char *const *argv,
   _exit(127);
 }
 
+/* Whether `pid`, a child, has ended: 1, and it is waited for; 0; or -1 when
+ * that is not learned, and its number may be another process's. */
+static int gone_by_now(pid_t pid) {
+  pid_t got = waitpid(pid, NULL, WNOHANG);
+  if (got == pid) return 1;
+  return got == 0 || errno == EINTR ? 0 : -1;
+}
+
 /* Prove that a process of the run is found and killed, whatever session it is
  * in, before anything is run that may leave one. */
 static const char *canary(const char *profile, const struct marks *m,
@@ -168,11 +182,11 @@ static const char *canary(const char *profile, const struct marks *m,
   while (!found && !gone && now_ms() < until && !asked_to_stop) {
     found = of_the_run(pid, m);
     if (!found) {
-      gone = waitpid(pid, NULL, WNOHANG) == pid;
+      gone = gone_by_now(pid);
       nap(2);
     }
   }
-  if (gone)
+  if (gone > 0)
     return "the confinement did not start a program (this macOS may not know "
            "one of its rules)";
   int control = found && may_take_control(pid);
@@ -180,14 +194,17 @@ static const char *canary(const char *profile, const struct marks *m,
   /* Dead by the sweep, or by its own pid when it was not found. */
   until = now_ms() + SWEEP_MS;
   while (!gone && now_ms() < until) {
-    gone = waitpid(pid, NULL, WNOHANG) == pid;
+    gone = gone_by_now(pid);
     if (!gone) nap(2);
   }
+  if (gone < 0) return "the end of a process could not be learned";
   int proved = found && gone;
   /* Once it was waited for, its number may be another process's. */
   if (!gone) {
+    int status;
     send_signal(pid, 0, SIGKILL);
-    waitpid(pid, NULL, 0);
+    if (waited(pid, &status) != 0)
+      return "the end of a process could not be learned";
   }
   if (!proved) return "a process of the run was not found, or not killed";
   if (control)
@@ -208,6 +225,10 @@ static int run(int argc, char **argv) {
   signal(SIGTERM, on_signal);
   signal(SIGINT, on_signal);
   signal(SIGHUP, on_signal);
+  /* A child's number is kept until it is waited for, whatever testrun was
+   * started with. The command gets every signal as the system has it (start),
+   * before as after. */
+  signal(SIGCHLD, SIG_DFL);
   const char *why = canary(profile, m, cwd);
   if (why != NULL) {
     snprintf(line, sizeof line, "error %s\nend\n", why);
@@ -229,14 +250,17 @@ static int run(int argc, char **argv) {
   close(status[1]);
 
   const char *how = NULL;
-  while (how == NULL) {
+  int lost = 0;
+  while (how == NULL && !lost) {
     siginfo_t info;
     struct pollfd socket = {SOCKET, POLLIN, 0};
     memset(&info, 0, sizeof info);
     /* WNOWAIT: the pid stays the child's, so its group is still the run's
      * when it is killed below. */
-    if (waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT) == 0 &&
-        info.si_pid == child) {
+    int asked = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT);
+    if (asked != 0 && errno != EINTR) {
+      lost = errno;
+    } else if (asked == 0 && info.si_pid == child) {
       how = "by-itself";
     } else if (now_ms() - began >= limit) {
       how = "limit";
@@ -245,14 +269,24 @@ static int run(int argc, char **argv) {
     }
   }
   int64_t took = now_ms() - began;
-  send_signal(child, 1, SIGKILL);
-  /* By its own number too: told to stop at once, it may have no group yet, and
-   * no confinement either, so that neither line beside this one finds it. It
-   * was not waited for: the number is still its own. */
-  send_signal(child, 0, SIGKILL);
+  /* When it is not known that the number is still its own, nothing is
+   * signalled by it. */
+  if (!lost) {
+    send_signal(child, 1, SIGKILL);
+    /* By its own number too: told to stop at once, it may have no group yet,
+     * and no confinement either, so that neither line beside this one finds
+     * it. It was not waited for: the number is still its own. */
+    send_signal(child, 0, SIGKILL);
+  }
   int left = sweep(m);
-  int ended = 0;
-  waitpid(child, &ended, 0);
+  int ended = -1;
+  if (!lost && waited(child, &ended) != 0) lost = errno;
+  if (lost) {
+    snprintf(line, sizeof line, "lost %s\nleft %d\nend\n", strerror(lost),
+             left);
+    say(line);
+    return 1;
+  }
 
   /* Every writer is gone: what the pipe holds is all there is. */
   char said[STATUS_MAX + 1];

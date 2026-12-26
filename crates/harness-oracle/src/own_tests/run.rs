@@ -379,6 +379,7 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
     let mut begun = false;
     let mut codes: Vec<i32> = Vec::new();
     let (mut shell, mut ended, mut ms, mut left) = (None, None, None, None);
+    let mut lost = None;
     let broken = || "the helper's record cannot be read".to_string();
     for line in text.lines() {
         let words: Vec<&str> = line.split(' ').collect();
@@ -393,6 +394,7 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
             ["ms", n] => ms = Some(number(n)?),
             ["left", n] => left = Some(number(n)?),
             ["end"] => {}
+            ["lost", ..] => lost = Some(line.trim_start_matches("lost ")),
             ["error", ..] => {
                 return Err(format!(
                     "the helper could not make the confinement: {}",
@@ -402,15 +404,22 @@ fn parse_record(text: &str, first: usize) -> Result<(End, Duration), String> {
             _ => return Err(broken()),
         }
     }
-    let (Some(shell), Some(ended), Some(ms), Some(left)) = (shell, ended, ms, left) else {
-        return Err(broken());
-    };
+    let left = left.ok_or_else(broken)?;
     if left > 0 {
         return Err(format!(
             "{left} process(es) your tests started could not be stopped: nothing is said of this \
              run, and restarting the computer ends them"
         ));
     }
+    if let Some(why) = lost {
+        return Err(format!(
+            "how they ended could not be learned ({why}), so nothing is said of this run: run \
+             this again"
+        ));
+    }
+    let (Some(shell), Some(ended), Some(ms)) = (shell, ended, ms) else {
+        return Err(broken());
+    };
     let by_itself = match ended.as_str() {
         "by-itself" => true,
         "limit" => false,
@@ -581,6 +590,117 @@ mod tests {
             .expect("starts");
         assert_eq!(ended.code(), Some(0), "the proof held, and a run was begun");
         assert!(!folder.join("project/ran").exists(), "the command ran on");
+    }
+
+    /// What a run's command is told of its children's end: 0 is the system's own
+    /// way, 1 that they are not kept.
+    const KEPT: &str = r#"
+        #include <signal.h>
+        #include <stdio.h>
+        int main(void) {
+          struct sigaction now;
+          sigaction(SIGCHLD, 0, &now);
+          printf("children: %d\n", now.sa_handler == SIG_IGN);
+          return 3;
+        }
+    "#;
+
+    /// Where the system does not give the end of a run's shell, nothing is said
+    /// of the run: here the helper's children are not kept for it, from its
+    /// proof on, when they end. What the run left is ended all the same. And
+    /// whoever started the harness so that children are not kept changes
+    /// nothing: the helper keeps its own, and the command is told what it
+    /// always was.
+    #[test]
+    fn an_end_that_is_not_learned_is_an_error() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let tmp = TempDir::new("own-tests-unkept");
+        let (helper, _) = test_helper(&tmp);
+        let build = |name: &str, source: &str, at: &Path| {
+            let (c, bin) = (tmp.path().join(format!("{name}.c")), at.join(name));
+            std::fs::write(&c, source).expect("written");
+            let built = Command::new("/usr/bin/cc")
+                .arg("-o")
+                .arg(&bin)
+                .arg(&c)
+                .status();
+            assert!(built.expect("cc").success());
+            bin
+        };
+        let with = |testrun: &Path| Helper {
+            testrun: Hashed::new(testrun).expect("hashed"),
+            _shared: File::open(testrun).expect("opened"),
+        };
+        let (folder, beside) = (tmp.path().join("r1"), tmp.path().join("beside"));
+        let project = folder.join("project");
+        for dir in [super::super::PROGRAM_DIR, "project", "home", "tmp"] {
+            std::fs::create_dir_all(folder.join(dir)).expect("folders");
+        }
+        std::fs::create_dir(&beside).expect("folder");
+        build("kept", KEPT, &project);
+        let host = HostDirs::from_env().expect("HOME is set");
+        let profile = render_own_tests_profile(&OwnTestsSpec {
+            host: &host,
+            target_root: &tmp.path().join("outside"),
+            run: &folder,
+        })
+        .expect("renders");
+        let made = |helper: &Helper, line: &str| {
+            run(&RunSpec {
+                helper,
+                profile: &profile,
+                folder: &folder,
+                beside: &beside,
+                cwd: &project,
+                env: &BTreeMap::new(),
+                first: &[],
+                run: line,
+                limit: Duration::from_secs(60),
+            })
+            .map(|ran| (ran.end, String::from_utf8_lossy(&ran.log).into_owned()))
+            .map_err(|e| e.to_string())
+        };
+        let as_ever = Ok((End::Command(3), "children: 0\n".to_string()));
+        assert_eq!(made(&helper, "./kept"), as_ever);
+
+        let proved = "  if (pipe(status) != 0) return fail(\"pipe\");";
+        assert_eq!(TESTRUN_C.matches(proved).count(), 1);
+        let source = TESTRUN_C.replace(proved, &format!("  signal(SIGCHLD, SIG_IGN);\n{proved}"));
+        let unkept = build("testrun", &source, tmp.path());
+        // What the command leaves holds this pipe, as the command does.
+        let gone = project.join("gone");
+        let pipe = Command::new("/usr/bin/mkfifo").arg(&gone).status();
+        assert!(pipe.expect("mkfifo starts").success());
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut gone = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(gone)
+            .expect("the pipe");
+        assert_eq!(
+            made(
+                &with(&unkept),
+                "exec 9>gone; echo in >&9; sleep 600 & ./kept"
+            ),
+            Err(
+                "running your tests: how they ended could not be learned (No child processes), \
+                 so nothing is said of this run: run this again"
+                    .to_string()
+            )
+        );
+
+        let mut said = Vec::new();
+        assert!(gone.read_to_end(&mut said).is_ok(), "a process is left");
+        assert_eq!(said, b"in\n", "it had the pipe");
+
+        let script = tmp.path().join("unkept");
+        let real = helper.testrun.path.display();
+        let text = format!("#!/bin/sh\ntrap '' CHLD\nexec '{real}' \"$@\"\n");
+        std::fs::write(&script, text).expect("written");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        assert_eq!(made(&with(&script), "./kept"), as_ever);
     }
 
     /// Before every run the system is asked whether a process of the run may
@@ -900,6 +1020,15 @@ mod tests {
                 format!("begin\nline 0 0\nline 1 0\n{}", tail("by-itself", 0, 2)),
                 "2 process(es) your tests started could not be stopped: nothing is said of this \
                  run, and restarting the computer ends them",
+            ),
+            (
+                "lost No child processes\nleft 0\nend\n".to_string(),
+                "how they ended could not be learned (No child processes), so nothing is said of \
+                 this run: run this again",
+            ),
+            (
+                "lost No child processes\nend\n".to_string(),
+                "the helper's record cannot be read",
             ),
             (
                 "error a process of the run was not found, or not killed\nend\n".to_string(),
