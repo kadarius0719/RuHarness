@@ -700,20 +700,21 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
 
 /// Every piece is in Rust: the check on many real inputs (`harness inputs
 /// check`, as typed with no flags; passed over when its report is up to
-/// date, agrees and was made on this computer, [`inputs_agree_already`]), then, when a folder was given or an earlier export is
-/// on record, the program written by `harness export`; else the command
-/// that writes it. A difference ends it with the check's own lines and 10.
-/// While pieces are `behind`, the program is not written:
-/// the export would refuse.
+/// date, holds no difference and was made on this computer,
+/// [`inputs_checked_already`]), then, when a folder was given or an earlier
+/// export is on record, the program written by `harness export`; else the
+/// command that writes it. A difference ends it with the check's own lines
+/// and 10. While pieces are `behind`, the program is not written: the export
+/// would refuse.
 fn finish(
     ctx: &TargetContext,
     ledger: &Ledger,
     args: &RunArgs,
     behind: &crate::behind::Behind,
 ) -> Result<u8> {
-    let (agrees_already, line) = inputs_agree_already(ctx);
+    let (checked_already, line) = inputs_checked_already(ctx);
     out(format!("run: {line}"));
-    if !agrees_already {
+    if !checked_already {
         let code = crate::inputs::cmd_check(args.target.clone(), args.allow_unsandboxed, None)?;
         if code != 0 {
             out(
@@ -741,12 +742,16 @@ fn finish(
     }
     if args.to.is_none() && harness_core::export::load_record(ledger).is_none() {
         out(format!(
-            "run: every check agrees — next, write the program: `{}`",
+            "run: {} — next, write the program: `{}`",
+            checks_words(ledger),
             export_command(ctx, ledger, args)
         ));
         return Ok(0);
     }
-    out("run: every check agrees — now the program is written".into());
+    out(format!(
+        "run: {} — now the program is written",
+        checks_words(ledger)
+    ));
     crate::export::cmd_export(
         args.target.clone(),
         args.to.as_deref(),
@@ -755,23 +760,42 @@ fn finish(
     )
 }
 
+/// How the checks came out, before the program is written. No run on real
+/// inputs agreed where none could be compared: that is said as it is.
+fn checks_words(ledger: &Ledger) -> String {
+    use harness_core::inputs_check as ic;
+    match ic::load(ledger).as_ref().and_then(ic::nothing_compared) {
+        Some(words) => format!("on many real inputs, {words}"),
+        None => "every check agrees".into(),
+    }
+}
+
 /// Whether the check on many real inputs need not be made again now that
-/// every piece is in Rust: its report is up to date, agrees, and is known to
-/// have been made on this computer. With the line that says so.
-fn inputs_agree_already(ctx: &TargetContext) -> (bool, String) {
+/// every piece is in Rust: its report is up to date, holds no difference, and
+/// is known to have been made on this computer. With the line that says so.
+fn inputs_checked_already(ctx: &TargetContext) -> (bool, String) {
     use harness_core::adopt::Made;
     use harness_core::inputs_check as ic;
     let now = "every piece is in Rust — now the check on many real inputs";
-    let agrees = match ic::today(ctx, &ic::pieces_now(ctx)) {
+    let mut nothing = None;
+    let made = match ic::today(ctx, &ic::pieces_now(ctx)) {
         ic::Today::Read(read) if read.state == ic::State::Fresh && read.report.agrees() => {
+            nothing = ic::nothing_compared(&read.report);
             Some(read.made)
         }
         _ => None,
     };
-    match agrees {
+    match made {
         Some(Made::Here) => (
             true,
-            "every piece is in Rust, and the check on many real inputs agrees already".into(),
+            match nothing {
+                None => "every piece is in Rust, and the check on many real inputs agrees already"
+                    .into(),
+                Some(nothing) => format!(
+                    "every piece is in Rust, and the check on many real inputs was made already: \
+                     {nothing}"
+                ),
+            },
         ),
         Some(Made::CameWith) => (
             false,
@@ -1300,22 +1324,23 @@ mod tests {
         let pieces = ic::pieces_now_in(&ctx, &harness_core::deps::Lookup::new(&plan));
         assert_eq!(pieces.len(), 1);
         let path = root.join("migration/inputs-check.json");
-        let write = |ran_at: &str| {
+        let write_of = |ran_at: &str, identical: u64| {
             let report = serde_json::json!({
                 "schema": ic::SCHEMA_NAME, "schema_version": ic::SCHEMA_VERSION,
                 "ran_at": ran_at, "programs": {"c": "c", "mixed": "m"},
                 "pieces": [{"unit": "u-a", "rust": pieces[0].1, "in_use": "rust"}],
                 "run_timeout_secs": 10, "shapes": [], "shapes_left_out": 0,
-                "counts": ic::Counts { runs: 1, identical: 1, ..ic::Counts::default() },
+                "counts": ic::Counts { runs: 1, identical, ..ic::Counts::default() },
                 "differences": []
             });
             std::fs::write(&path, report.to_string()).unwrap();
         };
+        let write = |ran_at: &str| write_of(ran_at, 1);
         write("2020-01-01T00:00:00Z");
         assert!(ic::load(&Ledger::of(&ctx)).is_some_and(|r| r.agrees()));
         adopt::adopt(&root).unwrap();
         assert_eq!(
-            inputs_agree_already(&ctx),
+            inputs_checked_already(&ctx),
             (
                 false,
                 "every piece is in Rust — now the check on many real inputs (its report came with \
@@ -1325,7 +1350,7 @@ mod tests {
         );
         write("2020-01-02T00:00:00Z");
         assert_eq!(
-            inputs_agree_already(&ctx),
+            inputs_checked_already(&ctx),
             (
                 false,
                 "every piece is in Rust — now the check on many real inputs (its report is not \
@@ -1335,16 +1360,33 @@ mod tests {
         );
         write(&harness_core::ledger::now_utc());
         assert_eq!(
-            inputs_agree_already(&ctx),
+            inputs_checked_already(&ctx),
             (
                 true,
                 "every piece is in Rust, and the check on many real inputs agrees already"
                     .to_string()
             )
         );
+        let ledger = Ledger::of(&ctx);
+        assert_eq!(checks_words(&ledger), "every check agrees");
+        // No run compared: passed over as before, and never said to agree.
+        write_of(&harness_core::ledger::now_utc(), 0);
+        assert_eq!(
+            inputs_checked_already(&ctx),
+            (
+                true,
+                "every piece is in Rust, and the check on many real inputs was made already: no \
+                 run could be compared"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            checks_words(&ledger),
+            "on many real inputs, no run could be compared"
+        );
         std::fs::write(root.join(rust), "// 2\n").unwrap();
         assert_eq!(
-            inputs_agree_already(&ctx),
+            inputs_checked_already(&ctx),
             (
                 false,
                 "every piece is in Rust — now the check on many real inputs".to_string()
