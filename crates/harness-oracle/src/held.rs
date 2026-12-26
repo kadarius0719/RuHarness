@@ -156,7 +156,13 @@ impl Fence {
     /// empty folder that it may read, and one that it may not.
     pub(crate) fn new(mut profile: String, host: &HostDirs, folder: &Path) -> Result<Fence, Error> {
         let launcher = launcher(host)?;
-        let marks = Marks::make()?;
+        let marks = Marks::make().map_err(|e| match e {
+            Error::Interrupted => e,
+            e => Error::Invariant(format!(
+                "{RUNNING}the two empty folders beside the run's cannot be made: {e}; nothing was \
+                 run"
+            )),
+        })?;
         profile.push_str(&format!(
             "(allow file-read-data (literal {}))\n(deny file-read-data (literal {}))\n",
             sandbox::sbpl_string(&marks.mine())?,

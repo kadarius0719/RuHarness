@@ -1033,6 +1033,43 @@ fn a_run_without_a_socket_is_none_that_may_be_alive() {
     assert!(out.status.success() && said.contains("1 passed"), "{said}");
 }
 
+/// The harness of the test below, whose temporary folder is not there. It does
+/// nothing when it is run as a test of its own.
+#[test]
+fn the_harness_without_a_temporary_folder() {
+    if std::env::var_os("RUHARNESS_HELD_NO_TMP").is_none() {
+        return;
+    }
+    let host = HostDirs::from_env().expect("HOME is set");
+    let words = Fence::new(String::new(), &host, Path::new("/private/tmp/x"))
+        .expect_err("refused")
+        .to_string();
+    let begins = "running a test program: the two empty folders beside the run's cannot be made: ";
+    assert!(words.starts_with(begins), "{words}");
+    assert!(words.ends_with("; nothing was run"), "{words}");
+}
+
+/// Where the two folders that tell a run from others cannot be made, the error
+/// begins and ends as every other of its kind.
+#[test]
+fn without_its_marks_no_test_program_is_run() {
+    if !confined() {
+        return;
+    }
+    // Built here, where there is a temporary folder.
+    launcher(&HostDirs::from_env().expect("HOME is set")).expect("the launcher");
+    let tmp = TempDir::new("held-no-tmp");
+    let test = "held::tests::the_harness_without_a_temporary_folder";
+    let out = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", test])
+        .env("RUHARNESS_HELD_NO_TMP", "1")
+        .env("TMPDIR", tmp.path().join("not-there"))
+        .output()
+        .expect("it starts");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+}
+
 /// Where the launcher cannot be made, no test program runs, and it is said why.
 #[test]
 fn without_its_launcher_no_test_program_is_run() {
