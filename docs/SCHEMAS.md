@@ -7295,7 +7295,8 @@ Before the program is let go the system is asked to say when it makes a process,
   witness for it: the helper starts its own program once more, which only waits until its input ends,
   in the run's rules and one line more. That line lets this one program start and be seen to be there
   (`process-exec*` and `file-test-existence` of its path); it may not be read, and the program under
-  test never has the line. The witness says that it runs, is asked about, and is gone before the
+  test never has the line. (Where the system has no room for one more process, it is tried again for
+  five seconds.) The witness says that it runs, is asked about, and is gone before the
   search: it ends when its input does, and is killed, by its own number, if it has not ended ten
   seconds later. Where the answers are wrong, or no witness can be had, nothing is signalled on them,
   and the run ends in the error that says that its processes may still be running. All of it rests on
@@ -7303,7 +7304,9 @@ Before the program is let go the system is asked to say when it makes a process,
   others. One search is made without a witness, the one after a helper that was itself ended or stuck:
   nothing is said of that run whatever the search finds, for it always ends in the same error.
 - *Its output must end too.* When the helper has said that all are gone, whoever still holds the
-  program's output open is of the run: after ten seconds that is the same error.
+  program's output open is of the run: after ten seconds that is the same error. Not when the program
+  printed too much: there the reading stops at the cap, and whether the output ended is not seen. Such
+  a run is never a pass.
 
 The same is done at the limit, at too much output, at a signal to the harness, and when the harness is
 gone, also by SIGKILL: the helper watches it. (After a SIGKILL nobody is left to remove anything: the
@@ -7325,7 +7328,8 @@ and remove the folder. The tests, all in `held/tests.rs`:
 | the harness told to stop, and the harness ended by SIGKILL | `a_run_ends_with_its_harness` |
 | a helper that is stuck, or ends without its record, or says what cannot be read, or that some could not be ended: an error, never a pass, and the run's folder is left alone | `a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays` |
 | rules under which the witness answers as no process of the run would: an error, whether the program ended at once or was stopped at its limit; its group is ended, for that number is its own, and no process is signalled on such answers. No folder to ask about: an error, and nothing is started | `nothing_is_said_of_a_run_whose_processes_are_not_told_from_others` |
-| the helper cannot be built, or was changed, or no socket to it can be made: nothing is run | `without_its_launcher_no_test_program_is_run`, `a_changed_launcher_is_not_run`, `a_run_without_a_socket_is_none_that_may_be_alive` |
+| the system has no room for the witness: one that comes later is recognised; when none can be made, the error | `a_witness_waits_for_room_for_a_process` |
+| the helper cannot be built, or was changed, or the two empty folders or the socket to it cannot be made: nothing is run | `without_its_launcher_no_test_program_is_run`, `a_changed_launcher_is_not_run`, `without_its_marks_no_test_program_is_run`, `a_run_without_a_socket_is_none_that_may_be_alive` |
 
 There is no way past the helper: where it cannot be built or cannot ask the system, the program is not
 run, and the error says why. It is built, as perf's launcher is, only with a compiler that the system
@@ -7343,11 +7347,15 @@ What is not covered:
 - *the tool and the map confinements* (the compilers, `cargo`, `nm`): what they leave behind is ended
   only with their group, at the limit. Nearly every one of them makes processes (18 of the 22 tool
   runs of one check of a small piece, counted by hand on 2026-12-26), so ending them this way would
-  cost that check about 1.4 seconds, 16 in 100 (reckoned from both counts, not measured). What runs there is the computer's own compilers, not a
-  program under test;
+  cost that check about 1.4 seconds, 16 in 100 (reckoned from both counts, not measured). What runs
+  there is the computer's own compilers, not a program under test;
 - *a run with no confinement at all* (a computer without `sandbox-exec`, or `--allow-unsandboxed`):
   nothing tells its processes from others there, and what the program leaves behind goes on;
-- *the process slots of the person's account*, which a program can use up until its limit.
+- *the process slots of the person's account*, which a program can use up until its limit. When it
+  fills them with children that left its group, there may be no room for the witness either: then the
+  run is the error that its processes may still be running, and those children go on, in the
+  confinement, until they end by themselves or the computer is restarted. The tests show the waiting
+  and the error with a stand-in for the system's refusal, and use up no slots.
 
 In scenario and perf no second process is made (the two tests in the table of what was tried, above).
 
