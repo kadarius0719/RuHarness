@@ -942,10 +942,50 @@ fn a_record_is_read_strictly() {
     }
 }
 
+/// It only asks. A child of its own ended and was waited for, so nobody has its
+/// number (or a new process has it by now, which is of no run). On macOS 27.0.1
+/// `sandbox_check` said 1 to every question about it, "may not": the two
+/// refusals are as the run's, and what it may read tells it from the run.
+#[test]
+fn a_process_that_has_ended_is_not_of_the_run() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-ended");
+    let main = r#"
+        #include <stdio.h>
+        #include <sys/wait.h>
+        int main(int argc, char **argv) {
+          const struct marks m = {argv[1], argv[2], argv[3]};
+          int type = FILTER_PATH | SANDBOX_CHECK_NO_REPORT;
+          pid_t pid = fork();
+          if (pid == 0) _exit(0);
+          if (pid < 0 || waitpid(pid, NULL, 0) != pid) return 1;
+          printf("%d %d %d: %d\n", sandbox_check(pid, "file-read-data", type, m.inside),
+                 sandbox_check(pid, "file-read-data", type, m.outside),
+                 sandbox_check(pid, "file-read-data", type, m.beside), answers_as_the_run(pid, &m));
+          return 0;
+        }
+    "#;
+    let source = format!(
+        "{}{}{main}",
+        include_str!("../send_signal.c"),
+        include_str!("../run_end.c")
+    );
+    let fence = lab.fence(false, &lab.folder("run"));
+    let out = Command::new(built(&lab.root, "ended", &source))
+        .args(fence.marks())
+        .output()
+        .expect("it runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.ends_with(": 0\n"), "{said}");
+}
+
 /// The questions with a stand-in for the system, which asks and signals
-/// nothing: only a process that answers "no, no, yes" is of the run, and one
+/// nothing: only a process that answers "no, no, yes, no" is of the run. One
 /// that puts itself into another sandbox while it is asked is not, whichever
-/// question that falls before.
+/// question that falls before; and neither is a number that was the run's and
+/// is given to a process in no sandbox meanwhile.
 #[test]
 fn a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run() {
     let tmp = TempDir::new("held-questions");
@@ -966,16 +1006,19 @@ fn a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run() {
     let main = r#"
         int main(void) {
           const struct marks m = {"inside", "outside", "beside"};
-          /* No sandbox, the run's, and another program's; 0 is "it may". */
+          /* No sandbox, the run's, and another program's, as which a process that
+             has ended answers too; 0 is "it may". */
           const int none[] = {0, 0, 0}, run[] = {0, 1, 1}, other[] = {1, 1, 1};
-          const int *const to[] = {none, run, other};
-          for (int into = 0; into < 3; into++)
-            for (turn = 0; turn < 4; turn++) {
-              memcpy(answers[0], none, sizeof none);
-              memcpy(answers[1], to[into], sizeof none);
+          const int *const from[] = {none, none, none, run, other}, *const to[] = {none, run, other, none, none};
+          for (int i = 0; i < 5; i++) {
+            for (turn = 0; turn < 5; turn++) {
+              memcpy(answers[0], from[i], sizeof none);
+              memcpy(answers[1], to[i], sizeof none);
               asked = 0;
               printf("%d", answers_as_the_run(2, &m));
             }
+            printf(" ");
+          }
           return 0;
         }
     "#;
@@ -989,6 +1032,9 @@ fn a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run() {
         .output()
         .expect("it runs");
     // Into the run's own: of the run from the first question on; later it is
-    // found in the next list. Into another's: never.
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "000010000000");
+    // found in the next list. Into another's: never. The run's number given
+    // away: of the run only when that comes after the last question. One that
+    // nobody had, given away: never.
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(said, "00000 10000 00000 00001 00000 ");
 }

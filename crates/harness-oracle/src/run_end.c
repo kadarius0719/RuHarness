@@ -43,12 +43,16 @@ struct marks {
  * after: asked the other way round, it would answer as the run does when that
  * falls between the first question and the second, and it would be killed. A
  * sandbox is for good, so what was refused is refused still when the last
- * question is answered: that one process then answers all three. */
+ * question is answered: that one process then answers all three.
+ * It need not be one process: the number of one that ends meanwhile may be
+ * given to a new one. So the first refusal is asked once more, last: a new
+ * process in no sandbox may read the person's home folder. */
 static int answers_as_the_run(pid_t pid, const struct marks *m) {
   int type = FILTER_PATH | SANDBOX_CHECK_NO_REPORT;
   return sandbox_check(pid, "file-read-data", type, m->outside) == 1 &&
          sandbox_check(pid, "file-read-data", type, m->beside) == 1 &&
-         sandbox_check(pid, "file-read-data", type, m->inside) == 0;
+         sandbox_check(pid, "file-read-data", type, m->inside) == 0 &&
+         sandbox_check(pid, "file-read-data", type, m->outside) == 1;
 }
 
 /* Whether `pid` is a process of the run. */
