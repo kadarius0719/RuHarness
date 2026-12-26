@@ -1667,7 +1667,6 @@ impl Bench {
             Some(host) => Some(sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: &base.root,
-                toolchain: true,
                 write_dirs: std::slice::from_ref(&build),
                 write_files: &[],
             })?),

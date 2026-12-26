@@ -66,7 +66,6 @@ impl ToolBench {
             sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: tmp.path(),
-                toolchain: true,
                 write_dirs: &[],
                 write_files: &[],
             })

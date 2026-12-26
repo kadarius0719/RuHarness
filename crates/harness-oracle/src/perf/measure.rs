@@ -336,7 +336,6 @@ impl Steps<'_> {
         let profile = sandbox::render_profile(&ProfileSpec {
             host: self.host,
             target_root: self.root,
-            toolchain: true,
             write_dirs: dirs,
             write_files: files,
         })?;

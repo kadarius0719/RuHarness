@@ -301,7 +301,6 @@ fn probe_all(
         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
             host,
             target_root: dir,
-            toolchain: true,
             write_dirs: std::slice::from_ref(&dir.to_path_buf()),
             write_files: &[],
         })?),

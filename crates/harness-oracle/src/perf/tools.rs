@@ -62,7 +62,6 @@ pub fn perf_compilers(target: &TargetContext, allow_unsandboxed: bool) -> Option
             sandbox::render_profile(&ProfileSpec {
                 host: &host,
                 target_root: &base.root,
-                toolchain: true,
                 write_dirs: &[],
                 write_files: &[],
             })

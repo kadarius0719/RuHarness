@@ -148,17 +148,15 @@ impl HostDirs {
     }
 }
 
-/// What one class of child process may touch.
+/// What one toolchain invocation (`cargo`, `rustc`, `cc`, `nm`) may touch. A
+/// program that was built never runs in this: it has a confinement of its own
+/// ([`render_program_fence`]).
 #[derive(Debug, Clone)]
 pub(crate) struct ProfileSpec<'a> {
     /// Host directories.
     pub host: &'a HostDirs,
     /// Canonical target root (always readable).
     pub target_root: &'a Path,
-    /// True for toolchain invocations (`cargo`, `rustc`, `cc`, `nm`): also
-    /// allows reading the Rust toolchain dirs and the narrow rustup/cargo
-    /// path-walk exceptions. False for built binaries, which need neither.
-    pub toolchain: bool,
     /// Canonical directories the child may write beneath.
     pub write_dirs: &'a [PathBuf],
     /// Canonical single files the child may create or write.
@@ -189,63 +187,59 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
             read_roots.push(dir);
         }
     }
-    if spec.toolchain {
-        // The work folder is every tool child's working folder (cargo
-        // canonicalizes it), so it is read like the toolchain's own.
-        if !read_roots.iter().any(|r| spec.host.work.starts_with(r)) {
-            read_roots.push(&spec.host.work);
-        }
-        read_roots.extend(spec.host.cargo_home.as_deref());
-        read_roots.extend(spec.host.rustup_home.as_deref());
-
-        // Narrow exception 1 (found empirically): cargo and the rustup proxy
-        // canonicalize the manifest/cwd paths, which lstat()s every ancestor
-        // directory. With the home subtree denied that fails with EPERM
-        // ("could not parse/generate dep info"), so allow METADATA ONLY — no
-        // directory listing, no file contents — on the ancestors of the
-        // readable roots that lie inside the home directory.
-        let mut ancestors: Vec<PathBuf> = Vec::new();
-        for root in &read_roots {
-            for anc in root.ancestors().skip(1) {
-                if anc.starts_with(home) && !ancestors.iter().any(|a| a == anc) {
-                    ancestors.push(anc.to_path_buf());
-                }
-            }
-        }
-        ancestors.sort();
-        if !ancestors.is_empty() {
-            out.push_str("(allow file-read-metadata");
-            for anc in &ancestors {
-                out.push_str(&format!(" (literal {})", sbpl_string(anc)?));
-            }
-            out.push_str(")\n");
-        }
-
-        // No exception for an ancestor `rust-toolchain(.toml)`: every tool
-        // child starts in the work folder with `RUSTUP_TOOLCHAIN` pinned
-        // (exec.rs, `tool_env`), so rustup never looks for one.
+    // The work folder is every tool child's working folder (cargo
+    // canonicalizes it), so it is read like the toolchain's own.
+    if !read_roots.iter().any(|r| spec.host.work.starts_with(r)) {
+        read_roots.push(&spec.host.work);
     }
+    read_roots.extend(spec.host.cargo_home.as_deref());
+    read_roots.extend(spec.host.rustup_home.as_deref());
+
+    // Narrow exception 1 (found empirically): cargo and the rustup proxy
+    // canonicalize the manifest/cwd paths, which lstat()s every ancestor
+    // directory. With the home subtree denied that fails with EPERM
+    // ("could not parse/generate dep info"), so allow METADATA ONLY — no
+    // directory listing, no file contents — on the ancestors of the
+    // readable roots that lie inside the home directory.
+    let mut ancestors: Vec<PathBuf> = Vec::new();
+    for root in &read_roots {
+        for anc in root.ancestors().skip(1) {
+            if anc.starts_with(home) && !ancestors.iter().any(|a| a == anc) {
+                ancestors.push(anc.to_path_buf());
+            }
+        }
+    }
+    ancestors.sort();
+    if !ancestors.is_empty() {
+        out.push_str("(allow file-read-metadata");
+        for anc in &ancestors {
+            out.push_str(&format!(" (literal {})", sbpl_string(anc)?));
+        }
+        out.push_str(")\n");
+    }
+
+    // No exception for an ancestor `rust-toolchain(.toml)`: every tool
+    // child starts in the work folder with `RUSTUP_TOOLCHAIN` pinned
+    // (exec.rs, `tool_env`), so rustup never looks for one.
 
     out.push_str("(allow file-read*");
     for root in &read_roots {
         out.push_str(&format!(" (subpath {})", sbpl_string(root)?));
     }
     out.push_str(")\n");
-    if spec.toolchain {
-        if let Some(cargo_home) = &spec.host.cargo_home {
-            // CARGO_HOME is readable for the toolchain's sake, but registry
-            // tokens live there too. An offline, dependency-free build never
-            // needs them, and target-controlled build steps (a hostile
-            // `.cargo/config.toml` wrapper, a build script) must not see them.
-            out.push_str("(deny file-read*");
-            for name in ["credentials.toml", "credentials"] {
-                out.push_str(&format!(
-                    " (literal {})",
-                    sbpl_string(&cargo_home.join(name))?
-                ));
-            }
-            out.push_str(")\n");
+    if let Some(cargo_home) = &spec.host.cargo_home {
+        // CARGO_HOME is readable for the toolchain's sake, but registry
+        // tokens live there too. An offline, dependency-free build never
+        // needs them, and target-controlled build steps (a hostile
+        // `.cargo/config.toml` wrapper, a build script) must not see them.
+        out.push_str("(deny file-read*");
+        for name in ["credentials.toml", "credentials"] {
+            out.push_str(&format!(
+                " (literal {})",
+                sbpl_string(&cargo_home.join(name))?
+            ));
         }
+        out.push_str(")\n");
     }
 
     out.push_str("(deny file-write* (subpath \"/\"))\n(allow file-write*");
@@ -1102,7 +1096,6 @@ pub(crate) mod tests {
         let text = render_profile(&ProfileSpec {
             host: &host,
             target_root: Path::new("/Users/u/t"),
-            toolchain: true,
             write_dirs: &write_dirs,
             write_files: &write_files,
         })
@@ -1135,7 +1128,6 @@ pub(crate) mod tests {
         let text = render_profile(&ProfileSpec {
             host: &host,
             target_root: Path::new("/Users/u/t"),
-            toolchain: true,
             write_dirs: &write_dirs,
             write_files: &[],
         })
@@ -1151,38 +1143,16 @@ pub(crate) mod tests {
         let text = render_profile(&ProfileSpec {
             host: &host,
             target_root: Path::new("/Users/u/t"),
-            toolchain: false,
             write_dirs: &[],
             write_files: &[],
         })
         .expect("renders");
         assert!(
-            text.contains("(allow file-read* (subpath \"/Users/u/t\"))\n"),
+            text.contains(
+                "(allow file-read* (subpath \"/Users/u/t\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))\n"
+            ),
             "{text}"
         );
-    }
-
-    #[test]
-    fn a_non_toolchain_profile_reads_only_the_target_root() {
-        let host = host();
-        let text = render_profile(&ProfileSpec {
-            host: &host,
-            target_root: Path::new("/Users/u/code/t"),
-            toolchain: false,
-            write_dirs: &[],
-            write_files: &[],
-        })
-        .expect("renders");
-        assert!(text.contains("(deny network*)"), "{text}");
-        assert!(!text.contains("process-exec"), "{text}");
-        assert!(
-            text.contains("(allow file-read* (subpath \"/Users/u/code/t\"))\n"),
-            "{text}"
-        );
-        assert!(!text.contains(".cargo"), "{text}");
-        assert!(!text.contains(".rustup"), "{text}");
-        assert!(!text.contains("file-read-metadata"), "{text}");
-        assert!(!text.contains("rust-toolchain"), "{text}");
     }
 
     #[test]
@@ -1191,7 +1161,6 @@ pub(crate) mod tests {
         let text = render_profile(&ProfileSpec {
             host: &host,
             target_root: Path::new("/private/tmp/t"),
-            toolchain: true,
             write_dirs: &[],
             write_files: &[],
         })
@@ -1215,7 +1184,6 @@ pub(crate) mod tests {
         let text = render_profile(&ProfileSpec {
             host: &host,
             target_root: Path::new("/Users/u/code/repo/targets/z"),
-            toolchain: true,
             write_dirs: &[],
             write_files: &[],
         })
@@ -1254,7 +1222,6 @@ pub(crate) mod tests {
         let err = render_profile(&ProfileSpec {
             host: &host,
             target_root: Path::new("/t"),
-            toolchain: false,
             write_dirs: &write_dirs,
             write_files: &[],
         })
@@ -1469,7 +1436,6 @@ pub(crate) mod tests {
         let tool = ProfileSpec {
             host: &host,
             target_root: &dir,
-            toolchain: false,
             write_dirs: std::slice::from_ref(&run_tmp),
             write_files: &[],
         };
@@ -1847,13 +1813,6 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
                 "none" => None,
                 "run" => Some(render_run_profile(&spec)),
                 "scenario" => Some(render_scenario_profile(&spec)),
-                "tool" => Some(render_profile(&ProfileSpec {
-                    host: &host,
-                    target_root: &dir,
-                    toolchain: false,
-                    write_dirs: std::slice::from_ref(&run_tmp),
-                    write_files: &[],
-                })),
                 other => panic!("{other}"),
             };
             if let Some(profile) = profile {
@@ -1872,7 +1831,7 @@ ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no t
             (out.status, said(&out.stdout), said(&out.stderr))
         };
         let input = input.to_string_lossy().into_owned();
-        for kind in ["none", "run", "scenario", "tool"] {
+        for kind in ["none", "run", "scenario"] {
             for bin in &works {
                 let (status, out, err) = run(kind, bin, &[&input]);
                 assert_eq!(

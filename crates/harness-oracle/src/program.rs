@@ -417,7 +417,6 @@ fn run_verify(
         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
             host,
             target_root: &root,
-            toolchain: true,
             write_dirs: &[prep.build.clone(), target_dir],
             write_files: &[lock],
         })?),

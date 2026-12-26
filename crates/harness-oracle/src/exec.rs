@@ -1994,7 +1994,6 @@ mod tests {
             sandbox::render_profile(&sandbox::ProfileSpec {
                 host: &host,
                 target_root: root,
-                toolchain: true,
                 write_dirs: &[],
                 write_files: &[],
             })
@@ -2333,7 +2332,6 @@ mod tests {
         let profile = sandbox::render_profile(&sandbox::ProfileSpec {
             host: &host,
             target_root: tmp.path(),
-            toolchain: true,
             write_dirs: &[],
             write_files: &[],
         })
@@ -2365,17 +2363,19 @@ mod tests {
         }
         let host = sandbox::HostDirs::from_env().expect("HOME set");
         let tmp = crate::testutil::TempDir::new("sbx");
-        let profile = sandbox::render_profile(&sandbox::ProfileSpec {
-            host: &host,
-            target_root: tmp.path(),
-            toolchain: false,
-            write_dirs: &[],
-            write_files: &[],
-        })
-        .expect("profile renders");
+        let own = tmp.path().canonicalize().expect("tmp");
         let open = runner(Duration::from_secs(20));
         let boxed = runner(Duration::from_secs(20));
+        // The program is the only one its run may start.
         let boxed_built = |bin: &str, args: &[&str]| {
+            let profile = sandbox::render_run_profile(&sandbox::RunSpec {
+                host: &host,
+                target_root: Path::new("/nonexistent-target"),
+                bin: Path::new(bin),
+                read_files: &[],
+                tmpdir: &own,
+            })
+            .expect("profile renders");
             boxed.built_with_profile(Path::new(bin), args, Some(profile.as_str()))
         };
 
@@ -2402,7 +2402,7 @@ mod tests {
             "{failure}"
         );
 
-        // Writes are confined to temp. The probe dir is the test binary's
+        // Writes are confined to the run's temp dir. The probe dir is the test binary's
         // own directory — writable, and not a temp dir on a normal checkout.
         let exe_dir = std::env::current_exe()
             .expect("test exe")
@@ -2423,9 +2423,9 @@ mod tests {
             built(&open, "/usr/bin/touch", &[probe_str]).expect("the same write works unsandboxed");
             let _ = std::fs::remove_file(&probe);
         }
-        let ok = tmp.path().join("probe");
+        let ok = own.join("probe");
         boxed_built("/usr/bin/touch", &[ok.to_str().expect("utf-8 temp")])
-            .expect("temp stays writable in the sandbox");
+            .expect("the run's temp dir stays writable in the sandbox");
         assert!(ok.exists());
 
         // Network is denied — even loopback, to a port that is listening.

@@ -278,7 +278,6 @@ pub(crate) fn build_two(
             Some(sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: &root,
-                toolchain: true,
                 write_dirs: &write_dirs,
                 write_files: &files,
             })?)

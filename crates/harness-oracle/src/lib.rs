@@ -1252,7 +1252,6 @@ impl CAbiDifferential {
                 Some(sandbox::render_profile(&ProfileSpec {
                     host,
                     target_root: root,
-                    toolchain: true,
                     write_dirs: &write_dirs,
                     write_files: &write_files,
                 })?)
@@ -2008,7 +2007,6 @@ impl CAbiDifferential {
             Some(host) => Some(sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: root,
-                toolchain: true,
                 write_dirs: &write_dirs,
                 write_files: &write_files,
             })?),
@@ -3146,7 +3144,6 @@ pub fn build_crate_staticlib(target: &TargetContext, crate_dir: &Path) -> Result
         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
             host,
             target_root: &root,
-            toolchain: true,
             write_dirs: std::slice::from_ref(&target_dir),
             write_files: &[crate_dir.join("Cargo.lock")],
         })?),

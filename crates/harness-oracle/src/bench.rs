@@ -241,7 +241,6 @@ impl Scorer {
             Some(host) => Some(sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: &suite_dir,
-                toolchain: true,
                 write_dirs: &[cargo_home.clone(), target_dir.clone()],
                 write_files: &[],
             })?),
@@ -277,7 +276,6 @@ impl Scorer {
                         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
                             host,
                             target_root: &suite_dir,
-                            toolchain: true,
                             write_dirs: &[cargo_home.clone(), asan_dir.clone()],
                             write_files: &[],
                         })?),
@@ -487,7 +485,6 @@ impl Scorer {
             Some(host) => Some(sandbox::render_profile(&ProfileSpec {
                 host,
                 target_root: &self.suite_dir,
-                toolchain: true,
                 write_dirs: std::slice::from_ref(&lib_dir),
                 write_files: &[],
             })?),

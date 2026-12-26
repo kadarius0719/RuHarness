@@ -191,7 +191,6 @@ fn run_trial(
         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
             host,
             target_root: root,
-            toolchain: true,
             write_dirs: &[build.to_path_buf()],
             write_files: &[],
         })?),

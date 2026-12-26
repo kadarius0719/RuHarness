@@ -69,7 +69,6 @@ pub(crate) fn asking(
         "sandbox-exec" => Some(sandbox::render_profile(&ProfileSpec {
             host: &HostDirs::from_env()?,
             target_root: &base.root,
-            toolchain: true,
             write_dirs: std::slice::from_ref(&dir),
             write_files: &[],
         })?),

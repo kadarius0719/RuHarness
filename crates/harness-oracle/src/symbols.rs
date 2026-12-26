@@ -763,7 +763,6 @@ pub(crate) fn baseline_table(ctx: &SymbolCtx<'_>, panic_abort: bool) -> Result<B
         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
             host,
             target_root: ctx.root,
-            toolchain: true,
             write_dirs: std::slice::from_ref(&target_dir),
             write_files: &[dir.join("Cargo.lock")],
         })?),
