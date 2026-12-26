@@ -6,9 +6,9 @@
 //! compared the same way, times aside ([`two_run_differences`]).
 //!
 //! A look walks the folder recursively, never following a link it sees, and
-//! opens only regular files (a FIFO or a device is never opened): per entry its
-//! path relative to the folder, its kind, its permission bits, its size, a
-//! regular file's content digest (streamed, never held whole), a link's
+//! opens only what it sees to be a regular file, never a FIFO or a device: per
+//! entry its path relative to the folder, its kind, its permission bits, its
+//! size, a regular file's content digest (streamed, never held whole), a link's
 //! target, and its modification time. Past [`MAX_LEFT_ENTRIES`] entries or
 //! [`MAX_LEFT_BYTES`] bytes read, the look is [`Left::TooMuch`].
 //!
@@ -18,8 +18,9 @@
 //! it, left that one entry, and what lies behind a link is neither listed nor
 //! read. A run that shut either folder, so that the harness cannot look into
 //! it, left that one entry too, never nothing. Seeing that a folder is one and
-//! going into it are two steps: between them a process that outlived the run
-//! could put a link there (docs/SCHEMAS.md, "The confinements of what the
+//! going into it are two steps, and so are seeing that a file is one and opening
+//! it: between them a process that outlived the run could put a link there, or a
+//! FIFO, whose opening waits (docs/SCHEMAS.md, "The confinements of what the
 //! harness runs").
 
 use harness_core::features::{MAX_LEFT_BYTES, MAX_LEFT_ENTRIES};

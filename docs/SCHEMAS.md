@@ -4060,11 +4060,11 @@ divergence first ("the features changed since it was recorded" / "other C change
 Checks `feature:<feature>/<scenario>` run last (after sanitizers and boundary): pass iff the
 mixed program exits with the C's code and byte-identical streams and leaves the same files in its
 folder (`run/`, looked at after the input is written and again after the run: each entry walked
-without following a link, a FIFO or device never opened — its relative path, kind, permission
-bits, size (a folder's not compared), a regular file's blake3, a link's target; a link in the place
-of the folder itself is the one entry and not followed, and a folder the run shut so that it cannot
-be looked into is the one entry too; at most 64 entries and 256 MiB of file bytes, past either the
-look is "too much"). Two C runs must agree on all of it, times aside (else
+without following a link, and only what is seen to be a regular file opened — its relative path,
+kind, permission bits, size (a folder's not compared), a regular file's blake3, a link's target; a
+link in the place of the folder itself is the one entry and not followed, and a folder the run shut
+so that it cannot be looked into is the one entry too; at most 64 entries and 256 MiB of file bytes,
+past either the look is "too much"). Two C runs must agree on all of it, times aside (else
 `c-side-unstable`; a C look that is too much is `c-side-overflow`);
 the mixed run must agree with the first C run on all of it plus each entry's modification time
 where the two C runs agree on it. Details are numbers only, never a name: `files left differ (3
@@ -6838,7 +6838,7 @@ Allowed are:
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself; of those only the run's folder, and the names of the folders above it | the shell; `perl`, `cc`, Python |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project itself; of those only the run's folder, and the names of the folders above it. The bare question whether a file is there is refused by every name under `/System/Volumes/Data` (not of that folder itself) and `/.vol` too | the shell; `perl`, `cc`, Python |
 | start a program, a script by its first line, a copy of oneself (`process-exec*`, `process-exec-interpreter`, `process-fork`) | as reading | the shell; a script |
 | write: make, fill, date and remove a file, set its mode, its owner and its extended attributes (`file-write*`) | `project/`, `home/`, `tmp/`, a few device nodes, and the one exception below | `mkdir`, `cmp`, `rm`, `chmod`, `utimes`, `tar` |
 | a second name, a clone (`file-link`, `file-clone`) | within the run's folder, see below | `ln`, `cp -c` |
@@ -7038,14 +7038,16 @@ harness's own tests; both below). What a program ordinarily does is a C program
 (`crates/harness-oracle/src/sandbox/works.c`) that does some forty things, looks at the result of
 each (of a line to the system log there is none to see) and prints a line of it. Two tests run it:
 `what_a_program_ordinarily_does_works_under_every_run_profile` (`sandbox.rs`), with no confinement
-and in run and scenario, built plainly and with the memory checkers; and
-`what_a_program_ordinarily_does_works_in_a_measured_run` (`perf/launcher.rs`), in perf, built
-plainly. The lines of a given input and of a given library are not run in perf, where an input is a
+and in run and scenario; and `what_a_program_ordinarily_does_works_in_a_measured_run`
+(`perf/launcher.rs`), in perf. The first runs the main list with a plain build and with one that has
+the memory checkers in it; the shorter lists (a second process, a given library, and what a program
+is told of what it may not read) run with the plain build alone. The second has the plain build
+alone. The lines of a given input and of a given library are not run in perf, where an input is a
 copy in the run's own folder; those of a second process only with no confinement and in run.
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder). Not read are the devices of the terminals and the console; and whether a file is there is not told by any name under `/System/Volumes/Data` or `/.vol` | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
@@ -7073,13 +7075,16 @@ another process, which tell its group, its session and its priority, fall under 
 as is known. They were not tried. A line sent to the system log is lost without an error: the log's
 service is refused, and C's `syslog` tells the program nothing of it.)
 
-Beyond the own-tests profile are six things: that one service; reading the extended attributes of
-what the run may read; a clone of any file, but of no folder, that lies outside the run's own folder
-and that it may read (there only of the run's own); asking `proc_pid_rusage` of itself; in run the
-program's own faults; and in run reading the folders beside its own in the temporary folder whose
-name begins `ruharness-turns-` (reading and whether a file is there, and no more: nothing of theirs
-is cloned or loaded as a library, and their extended attributes are not read). The harness's own
-tests make those, to tell a program that it is to wait as on a busy machine; nothing else does.
+Beyond the own-tests profile are: that one service; reading the extended attributes of what the run
+may read; a clone of any file, but of no folder, that lies outside the run's own folder and that it
+may read (there only of the run's own); asking `proc_pid_rusage` of itself; the program and the
+inputs it is given, read, cloned and loaded where they lie, in a closed folder too (there the
+program lies in the run's folder); its own folder whole, to write and to give second names in (there
+three folders inside the run's); in run the program's own faults; and in run reading the folders
+beside its own in the temporary folder whose name begins `ruharness-turns-` (reading and whether a
+file is there, and no more: nothing of theirs is cloned or loaded as a library, and their extended
+attributes are not read). The harness's own tests make those, to tell a program that it is to wait
+as on a busy machine; nothing else does.
 
 **A clone** of a file gives nothing that reading it does not, but the file's extended attributes. It
 is allowed wherever the table's first row lets a file be read, because Rust's `std::fs::copy` makes
@@ -7171,7 +7176,8 @@ names. Two things can stay on the disk outside the run, in any of the three. Whe
 macOS itself may write a crash report into the person's Library folder, as it does for any program.
 And the run's own folder stays in the temporary folder when the harness cannot remove it: after a
 clone of a locked file (seen by hand), and maybe after one of a file whose access rules forbid that
-it is deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`; inferred, not tried).
+it is deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`), or after a program has
+made folders very deep inside one another (both inferred, not tried).
 
 **In run, where it may make a second process, it could leave one behind.** The harness ends the
 process group of a test program that passes its limit, and does not when the program ends by itself.
@@ -7200,22 +7206,34 @@ A program may also shut its folder, or the one above, so that the harness cannot
 folder is then the one entry, with the permissions the program gave it, never an empty folder
 (`a_folder_that_was_shut_is_recorded_as_shut`, `left.rs`;
 `a_run_that_shuts_its_folder_does_not_hide_what_it_left`, `confine.rs`). So what a run is told can
-change for a program that shuts its own folder: a Rust that shuts it differs from a C that does not,
-and where the C left no file the check says `files left differ (0 vs 1)`, by numbers and never by a
-name. Where both sides shut it alike, what lies in it is not compared, and a pass counts the folder
-itself as one file that is identical.
+change for a program that shuts its own folder: a Rust that shuts it differs from a C that does not.
+The check says so without a name. Where the C's folder holds nothing it says `files left differ (0
+vs 1)`: the case both tests show. In a usual scenario the input stands in that folder. Where the C
+left nothing beside it, its look holds that one entry; the shut folder is one entry too, under
+another name, and the check says `files left differ (other names)`. Where the C's look holds more,
+the check gives the two numbers (`3 vs 1`). No test shows these two. Where both sides shut it alike,
+what lies in it is not compared, and a pass counts the folder itself as one file that is identical.
 
-**What a child left behind could still make the harness do** (inferred from the code, not tried).
-The harness sees that a folder is one and then goes into it: two steps, and between them a child
-left behind in run, or by the scorer, could put a link there. The harness would then list and read
-what lies behind, for its comparison, or read a file there that has the very name of its record. And
-before it removes a run's folder it gives the owner's rights to it and to every folder in it that
-lacks one of them. Between the two steps the folder it looked at could become a link to another.
-That one then gets the permissions of the folder looked at, which the program chose, with the
-owner's rights added: from a folder left at `077` it gets `777`, open to every account. And the
-harness goes on into it and adds the owner's rights to every folder below that lacks one. The
-removal itself follows no link. In the own-tests confinement the helper ends the run's processes
-first ("The end of a run", above).
+**What a child left behind could still make the harness do** was found by reading the code and not
+tried, and there may be more of the kind. It needs a second process, which a program may make in run
+and in the scorer's confinement, not in scenario or perf. The harness looks at what stands at a path
+and then goes into it or opens it: two steps, and between them such a child could put something else
+there.
+
+- A link in the place of a folder: the harness would list and read what lies behind, for its
+  comparison, or read a file there that has the very name of its record.
+- A named pipe in the place of a file: the harness would open it for reading, and such an open waits
+  until some program opens the pipe for writing. That it is not the file looked at is seen only
+  after the open, and nothing here has a time limit: the harness would wait. (Of a link in the place
+  of a file it opens what lies behind, sees that it is another file, and reads nothing of it.)
+- A link in the place of a folder, before the harness removes the run's. It first gives the owner's
+  rights to that folder and to every folder in it that lacks one of them. The folder behind the link
+  would then get the permissions of the folder looked at, which the program chose, with the owner's
+  rights added: from a folder left at `077` it gets `777`, open to every account. And the harness
+  goes on into it and adds the owner's rights to every folder below that lacks one. The removal
+  itself follows no link.
+
+In the own-tests confinement the helper ends the run's processes first ("The end of a run", above).
 
 **What such a program could learn**, beside what it can read: of every account of this computer the
 whole record (the login name, the full name, the home folder's path, the groups), and on a computer
@@ -7375,11 +7393,14 @@ Left open in the three, because the tools need it, or because it is not plain th
 
 The list was held against every name the own-tests profile and the three of one program refuse or
 allow in one shape only (by hand, 2026-12-25), and the system was asked about each in all three.
-What some of the names mean is taken from the name. To eight more macOS says "no" in these three
-with no line here that refuses them (to `file-write-setugid`, `qtn-exec-no-quarantine` and
-`storage-class-map` it says "yes" of a program in no confinement, to the others "no" there too):
-`boot-arg-set`, `file-write-setugid`, `mach-host-exception-port-set`, `mach-host-special-port-set`,
-`qtn-exec-no-quarantine`, `storage-class-map`, `system-kas-info` and `system-nfssvc`.
+What some of the names mean is taken from the name. To seven more, asked about plainly, macOS says
+"no" in these three with no line here that refuses them, by their own name or a group's:
+`boot-arg-set`, `mach-host-exception-port-set`, `mach-host-special-port-set`,
+`qtn-exec-no-quarantine`, `storage-class-map`, `system-kas-info` and `system-nfssvc`. (Of a program
+in no confinement it says "yes" to `qtn-exec-no-quarantine` and `storage-class-map`, and "no" to the
+other five.) `file-write-setugid`, asked about plainly, is a "no" too ("yes" in no confinement); the
+line that refuses writing (`file-write*`) includes it everywhere but where they may write, and of a
+file there it was not asked.
 
 A crate's build script would run in the tool profile, with all that. Of the crates of a piece, of
 the program and of the baseline none has one: the harness refuses such a crate before it is built.

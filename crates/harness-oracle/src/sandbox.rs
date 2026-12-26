@@ -523,12 +523,35 @@ struct ProgramFence<'a> {
 ///   groups. On a computer joined to a company's directory a question may go
 ///   on to that directory's server.
 ///
-/// Beyond the own-tests profile that is this service, `file-read-xattr`,
-/// `process-info-rusage`, the test program's own faults and the folders of the
-/// harness's own tests ([`TESTS_FOLDERS`]), and a clone of any file (not of a
-/// folder) it may read; less than it, other programs, `process-codesigning`,
-/// `process-info-codesignature` and writing to `/dev/zero` and
-/// `/dev/dtracehelper`.
+/// Held against the own-tests profile's text, rule by rule. Beyond it:
+/// - this service; `process-info-rusage` of itself; `file-read-xattr` of what it
+///   may read;
+/// - a clone of any file it may read (not of a folder), outside its own folder
+///   too;
+/// - the programs and files it is given, to read, ask about, map and clone where
+///   they lie, in a folder fenced too (an own-tests run has its program in its
+///   own folder);
+/// - its own folder whole, itself included, to write and link in (there three
+///   folders inside the run's);
+/// - of a test program, its own faults and the folders of the harness's own
+///   tests ([`TESTS_FOLDERS`]).
+///
+/// Less than it:
+/// - every program but those given;
+/// - for a whole program and a measured one a second process, and signals to and
+///   questions about any process but itself; for all three the priority of any
+///   but itself;
+/// - `process-codesigning` and `process-info-codesignature`;
+/// - writing to `/dev/zero` and `/dev/dtracehelper`;
+/// - the files of macOS's `diff` in `/private/tmp`, and the metadata of that
+///   folder and whether it is there;
+/// - whether `/System/Volumes/Data` itself is there;
+/// - for a `TMPDIR` in the home folder, the metadata of the folders above the
+///   run's from the home folder down, and whether they are there.
+///
+/// The line that refuses writing to the harness's own folders
+/// ([`harness_dirs_tail`]) stands in this text alone; the own-tests text has no
+/// line that opens them.
 fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
     let tmp = sbpl_string(fence.tmpdir)?;
     let fenced = folders_fenced(fence.host, fence.target_root)?;
@@ -2251,9 +2274,10 @@ clone a folder: yes\n";
     pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
 
     /// Live (macOS, sandbox-exec): what a program of a C project ordinarily
-    /// does works under the run and the scenario profile, built plainly and with
-    /// the memory checkers; and a memory checker that finds something says so and
-    /// ends. Run without a confinement first: what fails there is the computer's
+    /// does works under the run and the scenario profile, the main list built
+    /// plainly and with the memory checkers, the lines of a library, of a second
+    /// process and of what it is told built plainly alone; and a memory checker
+    /// that finds something says so and ends. Run without a confinement first: what fails there is the computer's
     /// doing, not a profile's. (The perf profile's program is started by its
     /// launcher, and never built with a checker: `perf::launcher` runs the same
     /// lines built plainly.)
