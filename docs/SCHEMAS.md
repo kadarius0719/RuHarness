@@ -6921,8 +6921,10 @@ of processes that each start the next and end, could in theory still be missed, 
 A process that could not be killed ends the command with an error; when the helper itself ended
 before its record and a second try could not tell that all are gone, the error says that processes
 the tests started may still run and that restarting the computer ends them. When the run's output has
-not ended ten seconds after all were said to be gone, something of the run still holds it: an error too,
-and until the output has ended the run counts as live and its folders are kept
+not ended ten seconds after the helper's word came or failed to come (a second search takes its time
+out of the same ten), something of the run still holds it: an error too. While the harness waits for
+the output the run counts as live; its two folders are let go when the output has ended in that time,
+and stay for the rest of the command when it has not
 (`a_run_is_live_until_its_output_has_ended`, `own_tests/run.rs`). When the system does not
 give the end of the run's shell, nothing is said of the run and the error says so
 (`an_end_that_is_not_learned_is_an_error`, `own_tests/run.rs`). The limit counts the time the
@@ -7278,10 +7280,14 @@ and its permissions (`whatever_stands_in_a_folder_s_place_goes_and_no_link_is_fo
 for it a level at a time, and those of a level share one start of `/bin/chmod -h` as far as their names
 fit in 128 KiB, so a run that leaves very many does not hold the harness by the start of a program for
 each (`folders_that_were_shut_share_one_program`, `clear.rs`). They are looked at before that one
-start, so a process that is still alive (one that a compiler left; a run's are ended) has a moment
-longer than with a start for each to put a link in the place of a folder above one of them; the most
-that could then happen is that something of the person's own, of the same name behind that link, gets
-its owner's rights (inferred, not tried). When something cannot be removed no
+start and listed by their names after it, so a process that is still alive (one that a compiler left;
+a run's are ended) has a moment longer than with a start for each to put a link in the place of one of
+them, or of a folder above one. What was found by reading that could then happen, none of it tried:
+with a link above, something of the person's own that has the same name behind it gets its owner's
+rights; with a link in a folder's own place, the folders behind it and below them whose owner lacked a
+right get it. Nothing behind such a link is removed by that: the removal that follows goes into no
+link inside the folder it removes. The listing by name is older than the shared start; the moment
+alone grew. When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
 (`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`). Folders that were left on purpose, for
 processes of a run may still be there (below), have a line of their own before that one: it names each,
