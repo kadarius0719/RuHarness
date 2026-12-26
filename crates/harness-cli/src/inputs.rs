@@ -44,6 +44,8 @@ pub(crate) fn cmd_check(
     };
     let path = ic::report_path(&ledger);
     harness_core::ledger::write_atomic(&path, &report.to_bytes()?)?;
+    // As for a verdict: the report stands whether or not this can be noted.
+    let _ = harness_core::adopt::made_here(&ctx.root, &path);
     for line in detail_lines(&report, &ctx.ledger_rel()) {
         out(line);
     }

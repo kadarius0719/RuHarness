@@ -10,6 +10,7 @@ use crate::{lock_ledger, out, report, safe_ledger_dir, TargetArg, EXIT_ORACLE_RE
 use anyhow::{bail, Context, Result};
 use harness_core::ledger::{write_atomic, Ledger};
 use harness_core::own_tests::{self as ot, Outcome, Report, Suite};
+use harness_core::text::safe_line;
 use harness_core::TargetContext;
 use harness_oracle::{OwnTests, OwnTestsOpened, OwnTestsRan, OwnTestsTold};
 use serde::Serialize;
@@ -57,7 +58,11 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
     let suites = chosen(suites, only, &ctx)?;
     // Read before anything runs: one that cannot be read is no place to
     // write hours of runs to.
-    let mut kept = Report::load(&ot::report_path(&ledger), ctx.tool.as_deref())?;
+    let report = ot::report_path(&ledger);
+    let mut kept = Report::load(&report, ctx.tool.as_deref())?;
+    // Asked now: the first suite's result is written over it.
+    let mut elsewhere =
+        kept.take_out_not_made_here(harness_core::adopt::report_made(&ctx.root, &report));
     let tests = match OwnTests::open(&ctx, &mut Building)? {
         OwnTestsOpened::Refused(words) => bail!("own-tests: {words}"),
         OwnTestsOpened::Ready(tests) => tests,
@@ -86,6 +91,17 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
                 out(format!("own-tests: {}: {line}", suite.name));
             } else {
                 out(format!("own-tests:   {line}"));
+            }
+        }
+        // They are gone from the report since that result was written; the
+        // suite's own is replaced by what was just said.
+        for (old, made) in std::mem::take(&mut elsewhere) {
+            if !old.suite.name.eq_ignore_ascii_case(&suite.name) {
+                let words = ot::not_kept_words(&old, made);
+                out(format!(
+                    "own-tests: {}: {words}",
+                    safe_line(&old.suite.name)
+                ));
             }
         }
         report::event(&SuiteEvent {
@@ -118,7 +134,7 @@ fn chosen(suites: Vec<Suite>, only: Option<&str>, ctx: &TargetContext) -> Result
         None => bail!(
             "own-tests: {} has no suite called \"{}\": it has {}",
             ot::file_in(&ctx.ledger_rel()),
-            harness_core::text::safe_line(only),
+            safe_line(only),
             names.join(", ")
         ),
     }
@@ -160,7 +176,10 @@ fn keep(ctx: &TargetContext, ledger: &Ledger, kept: &mut Report, ran: OwnTestsRa
     }
     kept.tool = ctx.tool.clone();
     kept.put(ran.report);
-    write_atomic(&ot::report_path(ledger), &kept.to_bytes()?)?;
+    let path = ot::report_path(ledger);
+    write_atomic(&path, &kept.to_bytes()?)?;
+    // As for a verdict: the report stands whether or not this can be noted.
+    let _ = harness_core::adopt::made_here(&ctx.root, &path);
     Ok(())
 }
 

@@ -136,6 +136,39 @@ fn every_run_is_identical_and_the_report_is_written() {
     .unwrap();
     assert_eq!(plan, committed);
 
+    // The status says what it found; of a copy of the project, no more than
+    // that a report came along, until the check is made there.
+    let line_of = |root: &Path| {
+        let run = harness(&["state", "status", "--target", root.to_str().unwrap()]);
+        assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+        let line = run.stdout.lines().find(|l| l.contains(" real inputs: "));
+        line.expect("a line on real inputs").to_string()
+    };
+    let agree = |runs: usize, root: &Path| {
+        let ctx = harness_core::TargetContext::load(root).expect("loads");
+        let ledger = harness_core::ledger::Ledger::of(&ctx);
+        let report = harness_core::inputs_check::load(&ledger).expect("the report is on disk");
+        format!(
+            "status: real inputs: {runs} runs, all agree ({} UTC); the pieces' Rust is the same \
+             since",
+            &report.ran_at[..10]
+        )
+    };
+    assert_eq!(line_of(&root), agree(20, &root));
+    let copy = common::Scratch::new(root.with_extension("copy"));
+    // The one that does not adopt what it copies.
+    common::copy_dir(&root, &copy);
+    harness_core::adopt::adopt(&copy).expect("adopted");
+    assert_eq!(
+        line_of(&copy),
+        format!(
+            "status: real inputs: a report came with this project: harness inputs check \
+             --target {}",
+            copy.display()
+        )
+    );
+    let target = copy.to_str().unwrap();
+
     // The events: progress, then the counts, then the result.
     let run = harness(&[
         "--json",
@@ -163,6 +196,7 @@ fn every_run_is_identical_and_the_report_is_written() {
     assert_eq!(check["different"], 0);
     assert_eq!(check["path"], "migration/inputs-check.json");
     assert_eq!(kinds.last(), Some(&"result"));
+    assert_eq!(line_of(&copy), agree(15, &copy));
 }
 
 /// A watching that comes to nothing (the copy of the C does not build, for an

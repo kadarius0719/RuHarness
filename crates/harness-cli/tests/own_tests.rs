@@ -996,6 +996,104 @@ fn a_long_log_is_cut_in_its_middle_and_the_report_says_so() {
     assert_eq!(run["log_bytes"], log.len() as u64);
 }
 
+/// The report travels with a copied project. There the status says of it that
+/// it came along and nothing it found, and a run of one suite keeps no other's
+/// result; whatever the report is, the status goes on and ends as before.
+#[test]
+fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
+    let p = project("own-tests-came");
+    p.callee(two::CALLEE_RS).suites(&format!(
+        "{PLAY}[[suite]]\nname = \"other\"\nrun = \"sh tests/run.sh {{program}}\"\n"
+    ));
+    let status = |p: &Project| -> String {
+        let said = p.harness(&["state", "status"]);
+        assert_eq!(said.code, 0, "{said:?}");
+        let lines = said.out.lines().filter(|l| l.contains(" own tests: "));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(status(&p), "");
+    let ran = p.run(&[]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(!ran.out.contains("not kept"), "{ran:?}");
+    let day = |p: &Project, i: usize| {
+        let at = p.report()["suites"][i]["ran_at"].clone();
+        at.as_str().expect("a time")[..10].to_string()
+    };
+    let (first, last) = (day(&p, 0), day(&p, 1));
+    let days = match first == last {
+        true => format!("{first} UTC"),
+        false => format!("{first} to {last}"),
+    };
+    let same = "the pieces' Rust is the same since";
+    assert_eq!(
+        status(&p),
+        format!("status: own tests: 2 of 2 suites pass ({days}); {same}")
+    );
+    // One suite run again here keeps the other's.
+    assert!(!p.run(&["--suite", "play"]).out.contains("not kept"));
+    assert_eq!(p.report()["suites"].as_array().expect("suites").len(), 2);
+
+    let tmp = TempDir::new("own-tests-came-copy");
+    let root = tmp.path().join("p");
+    common::copy_dir(&p.root, &root);
+    let root = root.canonicalize().expect("the copy");
+    harness_core::adopt::adopt(&root).expect("adopted");
+    let copy = Project { tmp, root };
+    assert_eq!(
+        status(&copy),
+        "status: own tests: 2 results came with this project: harness own-tests run"
+    );
+    let ran = copy.run(&["--suite", "play"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_eq!(
+        ran.line("own-tests: other: "),
+        format!(
+            "own-tests: other: its earlier result ({last} UTC) came with this project, so it is \
+             not kept"
+        )
+    );
+    assert!(!ran.out.contains("own-tests: play: its earlier"), "{ran:?}");
+    let suites = copy.report()["suites"].clone();
+    assert_eq!(suites.as_array().expect("suites").len(), 1);
+    assert_eq!(suites[0]["suite"]["name"], "play");
+    let line = format!(
+        "status: own tests: other has no result yet; 1 other passes ({} UTC): harness own-tests \
+         run",
+        day(&copy, 0)
+    );
+    assert_eq!(status(&copy), line);
+    assert!(!copy.run(&["--suite", "other"]).out.contains("not kept"));
+
+    // Under --json it is a message, like the line on the written program.
+    let said = copy.harness(&["--json", "state", "status"]);
+    assert_eq!(said.code, 0, "{said:?}");
+    let events: Vec<serde_json::Value> = (said.out.lines())
+        .map(|l| serde_json::from_str(l).expect("one JSON object a line"))
+        .collect();
+    let of: Vec<_> = (events.iter())
+        .filter(|e| e.to_string().contains(" own tests: "))
+        .collect();
+    assert_eq!((of.len(), of[0]["k"].as_str()), (1, Some("message")));
+
+    // No report makes the status fail.
+    let report = copy.root.join("migration/own-tests/report.json");
+    let text = std::fs::read_to_string(&report).expect("text");
+    write(&report, "mine");
+    assert_eq!(
+        status(&copy),
+        "status: own tests: the report cannot be read: migration/own-tests/report.json"
+    );
+    write(
+        &report,
+        &text.replace("\"schema_version\": 1", "\"schema_version\": 99"),
+    );
+    assert_eq!(
+        status(&copy),
+        "status: own tests: the report is of a newer version than this harness reads: \
+         migration/own-tests/report.json"
+    );
+}
+
 #[test]
 fn a_library_has_no_program_to_test_and_an_unreadable_report_is_not_lost() {
     let p = project("own-tests-refused");
