@@ -47,6 +47,8 @@ For each suite it first shows what it is about to run, as your file has it: the 
 
 The command ends with 0 when every suite it ran passes, with 10 when there is a finding, and with 1 when a suite could not say. With `--suite` it runs one, and the others are not looked at: a finding they had is still in the report. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `.own-tests/` and `.c-program/`, both in `migration/build/` for a project with one program and in `migration/tools/t-src-main/build/` for a tool, and in each Rust piece's `target/` and `Cargo.lock`).
 
+`harness state status` tells you later, in one line, what your tests last found, when, and whether the Rust has changed since. It compares the pieces' Rust and your file of suites; when you change the tests themselves, or the C, run them again. A result that came with a copied project is not shown as yours: the line says that it came along, and the next run does not keep it.
+
 ## More in a suite
 
 ```toml
@@ -64,7 +66,7 @@ minutes = 60
 - `env`: what your tests read from the environment. `{program}` may stand here too. (Inside `"$( … )"` in a line, use such a name, `"$( "$WORDCOUNT" -v )"`, and not `{program}`: a path with a space in it would break apart there.)
 - `minutes`: how long one run may take, its `first` lines included: 1 to 240, and 30 when you do not say.
 
-At most 8 suites. `--suite all` runs one of them and keeps the other results.
+At most 8 suites. `--suite all` runs one of them and keeps the other results made on this computer.
 
 ## What a run can and cannot do
 

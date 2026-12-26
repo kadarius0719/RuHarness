@@ -735,7 +735,9 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   when something a migration needs is missing. See "`harness doctor`" at the end.
 - `harness state status [--target DIR]` — the staleness detector: recomputes file
   hashes vs facts.jsonl, unit `source_hash` vs tree, verdict input digests vs tree;
-  prints per-unit fresh/verified-but-stale/contradiction.
+  prints per-unit fresh/verified-but-stale/contradiction. A line each on the last check on real
+  inputs and the last run of the project's own tests: "What the status says of the two checks of
+  the whole program".
 - `--tool ID` beside `--target` on each of these (and every other subcommand that opens a
   target): the mapped tool `migration/tools/<ID>/` to open — see "Finding a target: `--target`
   and `--tool`". Without it, a project whose only target is one mapped tool opens that tool,
@@ -4536,9 +4538,12 @@ suite), `how` (`created`: a command on this computer made its first ledger; `ado
 person's `--adopt` or the cockpit's dialog), and for an adopted root `adopted_ms` (when it was
 adopted, milliseconds since 1970 UTC; absent for a root made here and for an adoption recorded
 before the time was kept) and a table `[root.came_with]` (2026-12-22): every `oracle-latest.json` and
-`export.json` that came with it, `"<path from the root>" = "blake3:<hex>"`, or `= ""` for one that
+`export.json` that came with it, and since 2026-12-26 the reports `inputs-check.json` and
+`own-tests/report.json`, `"<path from the root>" = "blake3:<hex>"`, or `= ""` for one that
 was not read: a link, one under a linked folder, one that cannot be read. A verdict stored here
-takes its line out. A folder of the ledger that cannot be listed stops the adoption with its name. One `[[yes]]` (2026-12-21) per yes of the person's to `harness
+takes its line out, and so does `export`, `inputs check` or `own-tests run` for the file it writes.
+`reports_listed = true` (2026-12-26) says that the two reports were looked for; a harness from
+before it reads the file all the same, and leaves the mark out when it writes the file. A folder of the ledger that cannot be listed stops the adoption with its name. One `[[yes]]` (2026-12-21) per yes of the person's to `harness
 allow`: `path` (the project's canonical root), `tool` (absent for the project's own plan),
 `piece`, `allowed` (`environment` or `signals`), `text` (2026-12-22; only for a piece that is a part
 of a cut file: `blake3:<hex>` of the part's C when it was said, without the harness's own first line
@@ -4622,6 +4627,31 @@ earlier harness recorded without a list goes by the files' times, until the next
 adoption file (any verdict stored here makes one) lists what they say then: made here is what was
 written after `adopted_ms`; a time still to come, one that cannot be read, and an adoption that
 recorded no time say made elsewhere. A root made here marks nothing.
+
+**The reports of the two checks of the whole program** (2026-12-26;
+`harness_core::adopt::report_made`): `inputs-check.json` and `own-tests/report.json` travel with a
+copied project too, and unlike a verdict they say when they ran (`ran_at`; own tests say it of each
+suite). So there are three answers, given for each such time:
+- *made here*: the project was made here; or it was adopted, the report is not the one that came
+  with it, and the time is not before `adopted_ms` (to the second) nor still to come;
+- *came with this project*: the list has the report with the digest it still has;
+- *not known to have been made on this computer*: anything else. An older time in a report that is
+  not on the list, or not as it was; a link or a file that cannot be read; a project that is neither
+  listed nor being made; an adoption file that cannot be read.
+
+Where the adoption did not keep its time, a report is made here only once `inputs check` or
+`own-tests run` has written it since. A list an earlier harness made has no word on the reports, so
+none is said to have come with that project: each goes by its times as above. The next change of the
+adoption file then lists, with `""`, each report there whose times do not all say it was made here,
+and sets the mark. `state status` asks and writes nothing of this down.
+
+`run` asks it of the check on real inputs before it passes over it ("After the last piece"). The
+cockpit's Inputs row, the cockpit's own run of a whole program and the exported README do not ask it
+yet: they can still show a report that came with the project as this computer's.
+
+What cannot be told: a report brought into a project that was made here reads as made here; so does
+one brought into an adopted project whose run was after the adoption; and a computer's clock that
+was wrong, here or there, makes the times say something else.
 
 What the list does not see: it holds what was there on the day of the adoption. A verdict that was
 changed after it, or brought in later (a `git pull`, a copied folder), reads as made here, as it did
@@ -6251,7 +6281,8 @@ Written atomically (a temp file renamed over it), pretty JSON, replaced by each 
 **Out of date.** `harness_core::inputs_check::state(root, report, pieces_now)`: `None` without a
 report; `Fresh` when its `pieces` (unit and `rust`, in order) are exactly the pieces in Rust
 now with their crate digests (`harness_core::inputs_check::pieces_now`, the piece holding `main` included); `OutOfDate` when a
-piece's Rust changed, or a piece came into Rust or left it; `OtherFiles` when the pieces are the
+piece's Rust changed, a piece came into Rust or left it, or the plan's order put them in another
+order (`harness_core::inputs_check::since` counts which); `OtherFiles` when the pieces are the
 same and a file in the `files` of one of its `shapes`, read again where it lies in the project,
 has not the `hash` it had there (gone counts too). A report without `files` is held to the pieces
 alone. A change to the C alone does not
@@ -6756,8 +6787,8 @@ every build of them): no verdict, no record of a piece, no report of another com
 the file exists. `run` holds the ledger's writer lock to its end. It prints a suite's `first` lines,
 its `run` line, its `program` and its `env` as written before the suite's first run starts, so the
 person sees what is running (the file may have come with somebody else's project) and can stop it
-with Ctrl-C; it asks nothing. Nothing else reads the report yet: not `state status`, not `export`,
-not the cockpit.
+with Ctrl-C; it asks nothing. `state status` reads the report ("What the status says of the two
+checks of the whole program"); `export` and the cockpit do not yet.
 
 ## `<ledger>/own-tests/suites.toml` (written by the person)
 
@@ -6989,7 +7020,7 @@ made in one run is still there in the next.
 | Field | What |
 |---|---|
 | `tool` | the mapped tool, `null` for a project's own `harness.toml` |
-| `suites` | each suite that ran, its last run; a later `run` replaces those it runs and keeps the others |
+| `suites` | each suite that ran, its last run; a later `run` replaces those it runs and keeps the others, but for a result that came with the project or is not known to have been made on this computer ("Adoption of a ledger made elsewhere"): it is taken out with the first result written, and a line says so of each: `own-tests: cli: its earlier result (2026-12-20 UTC) came with this project, so it is not kept`, or `… is not known to have been made on this computer, so it is not kept` |
 | `suite` | the suite as written, what was left out filled in (`program` stays `null`) |
 | `ran_at` | when its first run began, UTC |
 | `outcome` | one of the words below |
@@ -7025,6 +7056,67 @@ out. A run not made this time leaves no log of an earlier one. `logs/.gitignore`
 | `<ledger>/own-tests/suites.toml` | a person; `own-tests init` (the starter, once) |
 | `<ledger>/own-tests/report.json`, `<ledger>/own-tests/logs/**` | `own-tests run` |
 | `<ledger>/build/.own-tests/**`, `$TMPDIR/ruharness-own-tests-*/**` | `own-tests run` (scratch) |
+
+# What the status says of the two checks of the whole program (2026-12-26; additive)
+
+`harness state status` prints one line on the last `harness inputs check` and one on the last
+`harness own-tests run`, in this order, after the line on the program as it stands and before the
+line on the written program. Each is there only when its report is, readable or not. Without facts or
+without a plan the status ends earlier and says neither. They are made by
+`harness_core::status::whole_check_lines` from the reports, the plan, the accepted pieces' Rust,
+`suites.toml`, the files a way of `inputs check` puts beside its inputs, and the adoption file;
+nothing is run or written, and no report changes the exit status. Under `--json` they are `message`
+events.
+
+**What is compared** is the pieces' Rust: the report's list of pieces in Rust with each one's digest,
+against the same list today (`inputs_check::since`: how many changed, came into Rust, left it, or
+that no more than their order is another). For own tests also the suite as written against
+`suites.toml`, for real inputs also the `files` put beside each input. Not seen: a change to the C
+alone; a change to the tests, to what they read or to a program that helps them (nothing of them is
+recorded); a change of the inputs themselves; Rust that could not be read then and cannot be read
+now. "The same since" is said of the pieces' Rust and of nothing else. A line can lack those words for
+want of room; a result made here of Rust that changed is said to be old, or is among those the line
+says it does not show.
+
+A day is the one the report holds, UTC's. A line is at most 100 columns with its `status: `: it says
+less, leaves "UTC" out, cuts a long name with `…`, and in the end says how many suites it does not
+show. The command is never cut, so one that takes `--target` or a long `--tool` can go past that.
+
+**Real inputs**, in the words of the exported README's row where they fit (`d` is the day):
+
+| The report | `status: real inputs: …` |
+|---|---|
+| made here, all as it was | `5,784 runs, all agree (d UTC); the pieces' Rust is the same since`; `…, and every input gave the same output`; `5,784 runs, 5,700 agree, 84 could not be compared (d UTC)`; `3 of 5,784 runs differ (d UTC); …`; `no run could be compared (d UTC); …`; `no run was made (d UTC); …`; `the program did not link (d UTC); …` |
+| the same, and the C of a piece was in the program | `…, without the Rust of u-b`, or `of 2 pieces`; `perhaps without …` when the report also lists the piece with the program's start, for an older report does not tell (`in_use`, above) |
+| the Rust changed, or a file put beside the inputs | `not run since the last change (run d UTC): harness inputs check`; `not run since the plan's order changed (run d): …`; `3 of 4 runs differed before the last change (d): …` |
+| came with the project | `a report came with this project: harness inputs check` |
+| not known to have been made here | `a report not known to have been made on this computer: harness inputs check` |
+| cannot be read, or is of a newer version | `its record could not be read: migration/inputs-check.json` |
+
+**Own tests.** What comes first in this table comes first in the line, whatever the order of the
+suites; suites that stand alike are told together, and a result of other Rust is never counted among
+those that pass.
+
+| The suite's last result | `status: own tests: …` |
+|---|---|
+| does not pass, all as it was | `cli does not pass with the Rust (d UTC)`, and `, without that of u-b` when its C was used |
+| did not pass, with Rust or a text that changed since | `cli did not pass with the Rust of d: harness own-tests run`; `cli did not pass with the Rust, as written d: …` |
+| did not pass, and is no longer in `suites.toml` | `cli did not pass with the Rust (d UTC), and is no longer in suites.toml` |
+| any other, and the Rust changed since | `run d UTC, before the Rust of 3 pieces changed: harness own-tests run`; `before 1 piece came into Rust`, `before 2 pieces left Rust`, `before 6 pieces changed, came or left`, `before the plan's order changed`; beside other suites `cli ran d, before the Rust changed` |
+| any other, and its text changed since | `cli changed in suites.toml since it ran (d UTC): harness own-tests run` |
+| said nothing of the Rust | `cli does not pass with the C (d): harness own-tests run`; `passes with the stand-in`, `had not ended with the stand-in`, `could not be prepared`, `ran out of time with the C`, `could not be started`, `ran with no piece's Rust in the program`; of several `2 suites say nothing of the Rust (d UTC): …` |
+| there is none, and the suite is in `suites.toml` | `cli has no result yet: harness own-tests run` |
+| came with the project | `a result came with this project, not made on this computer: harness own-tests run`; `2 results came with this project: …` |
+| not known to have been made here | `a result is not known to have been made on this computer: harness own-tests run`; where that has no room `it is not known where a result was made: …` |
+| `suites.toml` cannot be read | `suites.toml cannot be read: harness own-tests run` (the command says where it is wrong) |
+| ready, with no piece in Rust then or now | `cli is ready, with no piece in Rust yet (d UTC)` |
+| passes, and the C of a piece was in the program | `cli passes without the Rust of u-b (d); the Rust is the same since` |
+| passes, all as it was | `cli passes (d UTC); the pieces' Rust is the same since`; `2 of 2 suites pass (d UTC); …`; after another `; 1 other passes` |
+| is no longer in `suites.toml` | `cli (d UTC) is no longer in suites.toml` |
+
+Of the report itself: `the report cannot be read: migration/own-tests/report.json`; `the report is of
+a newer version than this harness reads: …`; `the report holds no result`. "Passes" is `own-tests
+run`'s own word, above: no line says how many tests there are, nor that an output is the same.
 
 # The confinements of what the harness runs (2026-12-25)
 
@@ -7969,7 +8061,10 @@ C, or no plan, are refused before anything runs.
 
 **After the last piece.** When every piece is in Rust (at the end of a run, or at its start), the
 run goes on to `harness inputs check` with no flags (`inputs::cmd_check`; passed over, with a
-line saying so, when its report is up to date — `inputs_check::State::Fresh` — and agrees). A
+line saying so, when its report is up to date — `inputs_check::State::Fresh` —, agrees and was made
+here ("Adoption of a ledger made elsewhere"); one that agrees and came with the project, or is not
+known to have been made on this computer, does not stand for the check, and the line says that it is
+made again for that). A
 difference ends the run with the check's own lines, then `run: the check on many real inputs
 found a difference (the lines above say where): the program is not written`, and exit 10. When
 it agrees and `--to <dir>` was given or an earlier export is on record (`<ledger>/export.json`),
