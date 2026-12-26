@@ -216,22 +216,18 @@ impl Scorer {
                 vendor_raw.display()
             ))
         })?;
-        let cargo_home = bench.join("cargo-home");
+        let cargo_home = empty_cargo_home(&bench)?;
         // One target dir per corpus.lock: a changed lock can never reuse
         // runners built from other bytes (see the pinned mtimes above).
         let lock_digest = hash::file_hash(&suite_dir.join("corpus.lock"))?;
         let lock_key = lock_digest.trim_start_matches("blake3:");
         let target_dir = bench.join(format!("scorer-target-{}", &lock_key[..12]));
-        for dir in [&cargo_home, &target_dir] {
-            std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        let asan_dir = bench.join(format!("scorer-target-{}-asan", &lock_key[..12]));
+        // Both looked at before anything is started.
+        for dir in [&target_dir, &asan_dir] {
+            is_a_folder(dir)?;
         }
-        // An empty CARGO_HOME: no user config can steer the build.
-        for stray in ["config", "config.toml", "credentials", "credentials.toml"] {
-            let p = cargo_home.join(stray);
-            if p.exists() {
-                std::fs::remove_file(&p).map_err(|e| Error::io(&p, e))?;
-            }
-        }
+        a_folder(&target_dir)?;
         let host = match crate::sandbox_mode() {
             "sandbox-exec" => Some(HostDirs::from_env()?),
             _ => None,
@@ -270,8 +266,7 @@ impl Scorer {
             Some(runtime) => match host_triple(&tools) {
                 None => Sanitized::Skipped("unsupported-platform"),
                 Some(triple) => {
-                    let asan_dir = bench.join(format!("scorer-target-{}-asan", &lock_key[..12]));
-                    std::fs::create_dir_all(&asan_dir).map_err(|e| Error::io(&asan_dir, e))?;
+                    a_folder(&asan_dir)?;
                     let profile = match &host {
                         Some(host) => Some(sandbox::render_profile(&ProfileSpec {
                             host,
@@ -360,8 +355,7 @@ impl Scorer {
             .filter(|n| n.ends_with(".json"))
             .collect();
         names.sort();
-        let runner = self.runners.join(&case.runner);
-        let runner = runner.canonicalize().map_err(|e| Error::io(&runner, e))?;
+        let runner = built_runner(&self.runners, &case.runner)?;
 
         let c_results = self
             .side(case, &runner, &vectors_dir, &names, Side::C(c))?
@@ -394,10 +388,7 @@ impl Scorer {
         let mut sanitized: Vec<Option<String>> = vec![None; names.len()];
         let mut sanitized_build = None;
         if let (Sanitized::Ready { runners }, false) = (&self.sanitized, needs.is_empty()) {
-            let asan_runner = runners.join(&case.runner);
-            let asan_runner = asan_runner
-                .canonicalize()
-                .map_err(|e| Error::io(&asan_runner, e))?;
+            let asan_runner = built_runner(runners, &case.runner)?;
             let subset: Vec<String> = needs.iter().map(|&i| names[i].clone()).collect();
             let (results, build) = self.side(
                 case,
@@ -783,6 +774,67 @@ fn asan_kind(stderr: &str) -> Option<String> {
     })
 }
 
+/// The `CARGO_HOME` of the scorer's build in the folder `bench`, made anew and
+/// empty: whatever an earlier build left in its place goes, by its name alone
+/// when it is a link, for the crates of that build could write there. Cargo
+/// keeps nothing in it that a next build needs. (It is not all that cargo reads:
+/// it looks for a `.cargo/config.toml` from its working folder upward too, and
+/// the harness's work folder lies under the home folder. So a wrapper that the
+/// person's own `~/.cargo/config.toml` names is started in this build as in any
+/// other; seen with a stand-in for that folder.)
+fn empty_cargo_home(bench: &Path) -> Result<PathBuf, Error> {
+    let cargo_home = bench.join("cargo-home");
+    crate::clear::remove(&cargo_home)?;
+    std::fs::create_dir(&cargo_home).map_err(|e| Error::io(&cargo_home, e))?;
+    Ok(cargo_home)
+}
+
+/// Whether the folder `dir`, into which the scorer is built, is there. The
+/// harness keeps it from one build to the next, and the crates of a build can
+/// write there: a link in its place would have the next build confined to
+/// whatever it points to by then, and the runner looked up behind it. So what
+/// is there and is no folder is an error, and is left for the person to see.
+fn is_a_folder(dir: &Path) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(meta) => Err(Error::Invariant(format!(
+            "the benchmark's scorer is built into the folder {}, and {} is in its place, so \
+             nothing was built: remove it, then run this again, and the scorer is built anew",
+            dir.display(),
+            match meta.file_type().is_symlink() {
+                true => "a link",
+                false => "something that is no folder",
+            }
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(Error::io(dir, e)),
+    }
+}
+
+/// The folder `dir`, made when it is not there ([`is_a_folder`]).
+fn a_folder(dir: &Path) -> Result<(), Error> {
+    match is_a_folder(dir)? {
+        true => Ok(()),
+        false => std::fs::create_dir(dir).map_err(|e| Error::io(dir, e)),
+    }
+}
+
+/// The runner `name` that the scorer's build left in `runners`: a file there,
+/// and nothing that a link leads to elsewhere.
+fn built_runner(runners: &Path, name: &str) -> Result<PathBuf, Error> {
+    let runner = runners.join(name);
+    let real = runner.canonicalize().map_err(|e| Error::io(&runner, e))?;
+    match real.starts_with(runners) {
+        true => Ok(real),
+        false => Err(Error::Invariant(format!(
+            "the benchmark's scorer was built with a link in the place of its runner {}, which \
+             leads to {}: that is not run",
+            runner.display(),
+            real.display()
+        ))),
+    }
+}
+
 /// `cargo build` of the scorer workspace (frozen, offline, vendored) into
 /// `target_dir`.
 fn scorer_build_argv(
@@ -968,6 +1020,82 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, &run).expect("link");
         assert_eq!(parse_report(&elsewhere.join("report.json")), "pass");
         assert_eq!(parse_report(&run.join("report.json")), "fail:no-report");
+    }
+
+    /// What a build put in the place of its cargo home leads the next one
+    /// nowhere: a link goes, and what it points to is as it was.
+    #[test]
+    fn the_cargo_home_is_made_anew_and_no_link_there_is_followed() {
+        let tmp = crate::testutil::TempDir::new("bench-cargo-home");
+        let (bench, other) = (tmp.path().join("bench"), tmp.path().join("other"));
+        for dir in [&bench, &other] {
+            std::fs::create_dir(dir).expect("folder");
+        }
+        let kept = ["config", "config.toml", "credentials", "credentials.toml"];
+        for name in kept {
+            std::fs::write(other.join(name), name).expect("file");
+        }
+        let at = bench.join("cargo-home");
+        let is_new = |what: &str| {
+            assert_eq!(empty_cargo_home(&bench).expect(what), at);
+            let meta = std::fs::symlink_metadata(&at).expect("there");
+            assert!(meta.is_dir(), "{what}: a folder, and no link");
+            let holds = std::fs::read_dir(&at).expect("read").count();
+            assert_eq!(holds, 0, "{what}: empty");
+        };
+        is_new("nothing was there");
+        std::fs::write(at.join("config.toml"), "x").expect("file");
+        is_new("a folder with a setting in it");
+        std::fs::rename(&at, bench.join("before")).expect("moved");
+        std::os::unix::fs::symlink(&other, &at).expect("link");
+        is_new("a link to another folder");
+        for name in kept {
+            let text = std::fs::read_to_string(other.join(name)).expect("still there");
+            assert_eq!(text, name);
+        }
+    }
+
+    /// A link that a build left in the place of the folder the scorer is built
+    /// into, or of the runner, or of a folder above it, is not followed: it is
+    /// an error that names it, and it stays.
+    #[test]
+    fn a_link_in_the_place_of_what_was_built_is_an_error() {
+        let tmp = crate::testutil::TempDir::new("bench-links");
+        let root = tmp.path();
+        let link = |to: &str, at: &str| {
+            std::os::unix::fs::symlink(root.join(to), root.join(at)).expect("link");
+        };
+        a_folder(&root.join("other")).expect("made");
+        a_folder(&root.join("other")).expect("there");
+        std::fs::write(root.join("other/runner"), "x").expect("file");
+        std::fs::write(root.join("file"), "x").expect("file");
+        link("other", "link");
+        link("nothing", "nowhere");
+        for (name, what) in [
+            ("link", "a link is in its place"),
+            ("nowhere", "a link is in its place"),
+            ("file", "something that is no folder"),
+        ] {
+            let at = root.join(name);
+            let words = a_folder(&at).expect_err(name).to_string();
+            assert!(words.contains(what), "{words}");
+            assert!(words.contains(&at.display().to_string()), "{words}");
+            assert!(words.contains("remove it, then run this again"), "{words}");
+        }
+        assert!(!root.join("nothing").exists(), "nothing was made behind it");
+
+        a_folder(&root.join("built")).expect("made");
+        std::fs::write(root.join("built/runner"), "x").expect("file");
+        link("other/runner", "built/linked");
+        let built = root.join("built");
+        assert_eq!(
+            built_runner(&built, "runner").expect("it is there"),
+            built.join("runner")
+        );
+        for (runners, name) in [(&built, "linked"), (&root.join("link"), "runner")] {
+            let words = built_runner(runners, name).expect_err(name).to_string();
+            assert!(words.contains("that is not run"), "{words}");
+        }
     }
 
     /// Fix pass 3's check: a scoring run's folder is registered for the
