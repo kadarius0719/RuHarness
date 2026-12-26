@@ -187,21 +187,31 @@ fn together(paths: &[PathBuf]) -> Vec<&[PathBuf]> {
     all
 }
 
+/// The program that gives the folders at `paths` that right by their names. `-h`
+/// changes a link itself, never what it points to, and one name that cannot be
+/// changed does not keep the others from it.
+#[cfg(target_os = "macos")]
+fn chmod(paths: &[PathBuf]) -> std::process::Command {
+    let mut chmod = std::process::Command::new("/bin/chmod");
+    // `--` stands before the right, for behind it `chmod` takes it for a name;
+    // from there on nothing is an option, however it begins.
+    chmod
+        .args(["-h", "--", "u+rwx"])
+        .args(paths)
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    chmod
+}
+
 /// The same right for folders that cannot be opened, by their names; how many
-/// programs that took. `-h` changes a link itself, never what it points to, and
-/// one name that cannot be changed does not keep the others from it.
+/// programs that took.
 #[cfg(target_os = "macos")]
 fn open_up_by_name(paths: &[PathBuf]) -> usize {
     let all = together(paths);
     for paths in &all {
-        let _ = std::process::Command::new("/bin/chmod")
-            .args(["-h", "u+rwx"])
-            .args(*paths)
-            .env_clear()
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        let _ = chmod(paths).status();
     }
     all.len()
 }
@@ -349,6 +359,28 @@ mod tests {
         assert_eq!(open_up_by_name(&names), 1);
         assert_eq!((mode(&last), mode(&kept)), (0o700, 0o077));
         remove(&run).expect("removed");
+    }
+
+    /// A name that begins as an option does is a name.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_name_is_taken_for_an_option() {
+        let tmp = TempDir::new("clear-names");
+        let names = ["-R", "-h", "--", "plain"].map(PathBuf::from);
+        for name in &names {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir_all(dir.join("in it")).expect("folders");
+            for dir in [dir.join("in it"), dir] {
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o077))
+                    .expect("mode");
+            }
+        }
+        let done = chmod(&names).current_dir(tmp.path()).status();
+        assert!(done.expect("it starts").success());
+        for name in &names {
+            let dir = tmp.path().join(name);
+            assert_eq!((mode(&dir), mode(&dir.join("in it"))), (0o777, 0o077));
+        }
     }
 
     /// No program is given more names than it can be started with, and every
