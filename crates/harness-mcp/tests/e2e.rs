@@ -61,8 +61,10 @@ fn spinning(c: &mut Client, id: u64, reaper: &mut Reaper) -> (u32, Vec<u32>) {
     reaper.add(harness_pid);
     let programs = wait_for("the spinning whole program", 300, || {
         early(c);
+        // A child of the launcher that the harness started for it.
         let d: Vec<u32> = children_of(harness_pid)
             .into_iter()
+            .flat_map(children_of)
             .filter(|p| {
                 let comm = comm_of(*p);
                 comm.ends_with("whole_c") || comm.ends_with("whole_mixed")

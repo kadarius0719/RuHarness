@@ -375,8 +375,8 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     }
     assert!(on_screen(&screen, 48, 160).contains("Recordyourhandedit"));
     press(b"y");
-    // The override runs: the harness is the cockpit's child, the spinning
-    // C driver the harness's.
+    // The override runs: the harness is the cockpit's child, and the spinning
+    // C driver the child of the launcher that the harness started for it.
     let harness_pid = wait_for("the spawned harness", 30, || {
         children_of(tui_pid)
             .into_iter()
@@ -386,6 +386,7 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     let drivers = wait_for("the spinning driver", 240, || {
         let d: Vec<u32> = children_of(harness_pid)
             .into_iter()
+            .flat_map(children_of)
             .filter(|p| comm_of(*p).ends_with("drv_c"))
             .collect();
         (!d.is_empty()).then_some(d)

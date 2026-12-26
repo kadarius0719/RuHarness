@@ -587,13 +587,15 @@ fn hardening_on_zopfli() {
         .spawn()
         .expect("spawn harness verify");
     let pid = long.id();
-    // Wait until it holds the lock and the spinning C driver is its live
-    // child (the build and the toolchain probes come first).
+    // Wait until it holds the lock and the spinning C driver is there, a child
+    // of the launcher it started (the build and the toolchain probes come
+    // first).
     let mut kids = Vec::new();
     for _ in 0..900 {
         let holder = std::fs::read_to_string(tmp.join("migration/.lock")).unwrap_or_default();
         kids = children_of(pid)
             .into_iter()
+            .flat_map(children_of)
             .filter(|k| comm_of(*k).ends_with("drv_c"))
             .collect();
         if holder.contains(&format!("\"pid\":{pid}")) && !kids.is_empty() {
