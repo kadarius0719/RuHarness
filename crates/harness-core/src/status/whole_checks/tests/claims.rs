@@ -7,6 +7,10 @@
 
 use super::*;
 
+/// How many lines the two grids held when this was written.
+const OWN_LINES: usize = 474_498;
+const REAL_LINES: usize = 75_904;
+
 /// Words a line may say of `T`, and when: `holds` is given what they are said
 /// of, all that is said there, and the words.
 struct Claim<T: ?Sized> {
@@ -332,8 +336,13 @@ fn the_command_helps(s: &SuiteToday, in_file: Option<usize>) -> bool {
 }
 
 /// Holds every line that could be said of `suites` against the claims, and
-/// the one that is printed against the width.
-fn hold_own(suites: Vec<SuiteToday>, no_result: &[&str], in_file: Option<usize>, tool: bool) {
+/// the one that is printed against the width; how many lines there were.
+fn hold_own(
+    suites: Vec<SuiteToday>,
+    no_result: &[&str],
+    in_file: Option<usize>,
+    tool: bool,
+) -> usize {
     let tool = tool.then_some("t-src-main");
     let read = ot::ReportToday {
         suites,
@@ -362,6 +371,7 @@ fn hold_own(suites: Vec<SuiteToday>, no_result: &[&str], in_file: Option<usize>,
         let columns = format!("status: {line}").chars().count();
         assert!(columns <= 100, "{columns}: {line}");
     }
+    lines.len()
 }
 
 fn hold_own_line(
@@ -414,6 +424,9 @@ fn hold_own_line(
                 && !part.contains("gone from suites.toml")
             {
                 return Err("it does not say that the suite is gone".into());
+            }
+            if of.iter().any(finding) && !part.contains("not pass") {
+                return Err("the finding is left out".into());
             }
             if of.is_empty() && number(part, "suites").is_some_and(|m| m != *n) {
                 return Err(format!("{n} have no result"));
@@ -511,6 +524,7 @@ fn files_of(suites: &[SuiteToday]) -> Vec<Option<usize>> {
 #[test]
 fn every_line_on_own_tests_says_only_what_is_so_of_all_it_speaks_of() {
     use Outcome::*;
+    let mut held = 0;
     let everywhere = [Made::Here, Made::CameWith, Made::NotKnown];
     let every = [
         Passes,
@@ -533,10 +547,10 @@ fn every_line_on_own_tests_says_only_what_is_so_of_all_it_speaks_of() {
         for suites in [vec![kind], vec![long], several] {
             for in_file in files_of(&suites) {
                 for tool in [false, true] {
-                    hold_own(suites.clone(), &[], in_file, tool);
+                    held += hold_own(suites.clone(), &[], in_file, tool);
                 }
                 if in_file == Some(8) {
-                    hold_own(suites.clone(), &["unit"], in_file, false);
+                    held += hold_own(suites.clone(), &["unit"], in_file, false);
                 }
             }
         }
@@ -556,7 +570,7 @@ fn every_line_on_own_tests_says_only_what_is_so_of_all_it_speaks_of() {
             });
             let suites = vec![a.clone(), b];
             for in_file in files_of(&suites) {
-                hold_own(suites.clone(), &[], in_file, false);
+                held += hold_own(suites.clone(), &[], in_file, false);
             }
         }
     }
@@ -569,9 +583,11 @@ fn every_line_on_own_tests_says_only_what_is_so_of_all_it_speaks_of() {
         };
         let suites = vec![of("u-b"), of("u-c")];
         for in_file in files_of(&suites) {
-            hold_own(suites.clone(), &[], in_file, false);
+            held += hold_own(suites.clone(), &[], in_file, false);
         }
     }
+    // As many as when this was written, or more: none is left out unseen.
+    assert!(held >= OWN_LINES, "{held}");
 }
 
 // ---- Many real inputs --------------------------------------------------------
@@ -695,7 +711,8 @@ const REAL_PLAIN: &[&str] = &[
     "UTC", "was",
 ];
 
-fn hold_real(read: &ReportToday, tool: Option<&str>) {
+/// How many lines it held.
+fn hold_real(read: &ReportToday, tool: Option<&str>) -> usize {
     let command = command_line(INPUTS, tool);
     let today = Today::Read(Box::new(read.clone()));
     let printed = real_inputs_line(&today, Some("u-main"), REL, tool).expect("a line");
@@ -734,10 +751,12 @@ fn hold_real(read: &ReportToday, tool: Option<&str>) {
             fail("the finding is left out".into());
         }
     }
+    lines.len()
 }
 
 #[test]
 fn every_line_on_real_inputs_says_only_what_is_so() {
+    let mut held = 0;
     let skip = |n: u64| BTreeMap::from([("c-timed-out".to_string(), n)]);
     // What the runs came to: how many differ, and how many could not be
     // compared, of `runs`.
@@ -796,22 +815,23 @@ fn every_line_on_real_inputs_says_only_what_is_so() {
                         }
                     });
                     for tool in [None, Some("t-src-main")] {
-                        hold_real(&read, tool);
+                        held += hold_real(&read, tool);
                         for (state, since) in OUT_OF_DATE {
                             let mut old = read.clone();
                             (old.state, old.since) = (state, since);
-                            hold_real(&old, tool);
+                            held += hold_real(&old, tool);
                         }
                         for made in [Made::CameWith, Made::NotKnown] {
                             let mut other = read.clone();
                             other.made = made;
-                            hold_real(&other, tool);
+                            held += hold_real(&other, tool);
                         }
                     }
                 }
             }
         }
     }
+    assert!(held >= REAL_LINES, "{held}");
 }
 
 fn with_report(mut read: ReportToday, change: impl FnOnce(&mut Report)) -> ReportToday {

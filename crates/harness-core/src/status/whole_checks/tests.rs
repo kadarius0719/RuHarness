@@ -124,6 +124,10 @@ fn a_finding_leads_the_line_by_its_name() {
     use Outcome::{Passes, RustDoesNotPass};
     let finding = |name: &str| suite(name, RustDoesNotPass);
     assert_eq!(
+        own(vec![finding("cli")]),
+        "own tests: cli does not pass with the Rust (2026-12-20); the pieces' Rust is the same since"
+    );
+    assert_eq!(
         own(vec![suite("unit", Passes), finding("cli")]),
         "own tests: cli does not pass with the Rust (2026-12-20 UTC); 1 other passes"
     );
@@ -257,6 +261,15 @@ fn rust_that_only_came_or_left_makes_none_older() {
             format!("own tests: cli ran 2026-12-20, before the last change; 1 other passes{run}")
         );
     }
+    assert_eq!(
+        own(vec![of(
+            "cli",
+            RustDoesNotPass,
+            changed(0, 0, 1),
+            SuiteText::Same
+        )]),
+        format!("own tests: cli did not pass (2026-12-20), before 1 piece left Rust{run}")
+    );
     // Different things became of two: neither is said of both.
     assert_eq!(
         own(vec![
@@ -444,6 +457,10 @@ fn the_file_of_suites_is_held_to_what_ran() {
     assert_eq!(
         own_of(vec![suite("cli", Passes)], &["unit"], Some(2)),
         "own tests: unit has no result yet; 1 other passes (2026-12-20 UTC): harness own-tests run"
+    );
+    assert_eq!(
+        own_of(Vec::new(), &["cli"], Some(1)),
+        "own tests: cli has no result yet: harness own-tests run"
     );
     assert_eq!(
         own_of(Vec::new(), &["unit", "cli"], Some(2)),

@@ -7120,7 +7120,7 @@ those that pass.
 
 | The suite's last result | `status: own tests: …` |
 |---|---|
-| does not pass, all as it was | `cli does not pass with the Rust (d UTC)`; `cli does not pass with the Rust, without that of u-b (d UTC)` when its C was used, short of room `… with some of the Rust`; `cli and env do not pass with all or some of the Rust (d UTC)` when that is so of one of them |
+| does not pass, all as it was | `cli does not pass with the Rust (d); the pieces' Rust is the same since`; beside another `cli does not pass with the Rust (d UTC); 1 other passes`; `cli does not pass with the Rust, without that of u-b (d UTC)` when its C was used, short of room `… with some of the Rust`; `cli and env do not pass with all or some of the Rust (d UTC)` when that is so of one of them |
 | did not pass, and the Rust of a piece changed since | `cli did not pass with the Rust of d UTC: harness own-tests run`; short of room `cli did not pass with older Rust`; when a piece's C was in the program `cli did not pass with some of the Rust of d UTC`, short of room `cli did not pass when last run` |
 | did not pass, and pieces only came into Rust or left it since | `cli did not pass before 1 piece came into Rust: harness own-tests run`; `cli did not pass (d), before 1 piece left Rust: …`; short of room `cli did not pass when last run` |
 | did not pass, and the plan's order alone changed since | `cli did not pass before the plan's order changed: harness own-tests run`; short of room `cli did not pass when last run` |
