@@ -105,6 +105,15 @@ pub(crate) fn perf_cache_root(home: &Path) -> PathBuf {
         .join("perf")
 }
 
+/// A rule of the profiles that allow what they do not refuse, on reading what
+/// `of` names (the filters, each with a space before it) and the same on a clone
+/// of it: a file is cloned there only where it may be read. The two are written
+/// together so that they read alike; [`PLAIN_REFUSALS`], after them, lets no
+/// folder be cloned at all.
+fn read_and_clone(rule: &str, of: &str) -> String {
+    format!("({rule} file-read*{of})\n({rule} file-clone{of})\n")
+}
+
 /// The line every rendered profile ends its write rules with: nothing a
 /// sandboxed child runs may write perf's launcher cache (build note 5), the
 /// harness's work folder, or a folder between the work folder and the home
@@ -181,9 +190,9 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
     let home = spec.host.home.as_path();
     let mut out = String::new();
     out.push_str("(version 1)\n(allow default)\n(deny network*)\n");
-    out.push_str(&format!(
-        "(deny file-read* (subpath {}))\n",
-        sbpl_string(home)?
+    out.push_str(&read_and_clone(
+        "deny",
+        &format!(" (subpath {})", sbpl_string(home)?),
     ));
 
     let mut read_roots: Vec<&Path> = vec![spec.target_root];
@@ -234,24 +243,24 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
     // child starts in the work folder with `RUSTUP_TOOLCHAIN` pinned
     // (exec.rs, `tool_env`), so rustup never looks for one.
 
-    out.push_str("(allow file-read*");
+    let mut open = String::new();
     for root in &read_roots {
-        out.push_str(&format!(" (subpath {})", sbpl_string(root)?));
+        open.push_str(&format!(" (subpath {})", sbpl_string(root)?));
     }
-    out.push_str(")\n");
+    out.push_str(&read_and_clone("allow", &open));
     if let Some(cargo_home) = &spec.host.cargo_home {
         // CARGO_HOME is readable for the toolchain's sake, but registry
         // tokens live there too. An offline, dependency-free build never
         // needs them, and target-controlled build steps (a hostile
         // `.cargo/config.toml` wrapper, a build script) must not see them.
-        out.push_str("(deny file-read*");
+        let mut closed = String::new();
         for name in ["credentials.toml", "credentials"] {
-            out.push_str(&format!(
+            closed.push_str(&format!(
                 " (literal {})",
                 sbpl_string(&cargo_home.join(name))?
             ));
         }
-        out.push_str(")\n");
+        out.push_str(&read_and_clone("deny", &closed));
     }
 
     out.push_str("(deny file-write* (subpath \"/\"))\n(allow file-write*");
@@ -310,11 +319,12 @@ pub(crate) fn render_map_profile(spec: &MapSpec<'_>) -> Result<String, Error> {
         denied.push(home);
     }
     let mut out = String::new();
-    out.push_str("(version 1)\n(allow default)\n(deny network*)\n(deny file-read*");
+    out.push_str("(version 1)\n(allow default)\n(deny network*)\n");
+    let mut closed = String::new();
     for dir in &denied {
-        out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+        closed.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
     }
-    out.push_str(")\n");
+    out.push_str(&read_and_clone("deny", &closed));
 
     let read_roots: [&Path; 3] = [spec.project_root, spec.fresh, &spec.host.work];
     let mut ancestors: Vec<&Path> = Vec::new();
@@ -333,22 +343,22 @@ pub(crate) fn render_map_profile(spec: &MapSpec<'_>) -> Result<String, Error> {
         }
         out.push_str(")\n");
     }
-    out.push_str("(allow file-read*");
+    let mut open = String::new();
     for root in read_roots {
-        out.push_str(&format!(" (subpath {})", sbpl_string(root)?));
+        open.push_str(&format!(" (subpath {})", sbpl_string(root)?));
     }
-    out.push_str(")\n");
+    out.push_str(&read_and_clone("allow", &open));
     let homes: Vec<&Path> = [&spec.host.cargo_home, &spec.host.rustup_home]
         .into_iter()
         .flatten()
         .map(PathBuf::as_path)
         .collect();
     if !homes.is_empty() {
-        out.push_str("(deny file-read*");
+        let mut closed = String::new();
         for dir in homes {
-            out.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+            closed.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
         }
-        out.push_str(")\n");
+        out.push_str(&read_and_clone("deny", &closed));
     }
     out.push_str(&format!(
         "(deny file-write* (subpath \"/\"))\n(allow file-write* (subpath {}) \
@@ -474,9 +484,11 @@ struct ProgramFence<'a> {
 /// - `file-clone` and `file-read-xattr` of what it may read, in the shape of
 ///   `file-read*`: "copies", "a copy over a file", "a system file copied",
 ///   "input copied", "attributes". Rust's `std::fs::copy` makes a clone first,
-///   a clone takes the file's extended attributes with it (macOS asks for both
-///   acts), and where one is not permitted Rust reads and writes nothing
-///   instead: it gives the error back. A clone keeps a file's flags too, so one
+///   and where that is not permitted Rust reads and writes nothing instead: it
+///   gives the error back. In this fence no clone was made with either of the
+///   two acts taken out. (What macOS asks when a file is cloned is not known in
+///   full: docs/SCHEMAS.md, "Left open in the three", says what was seen.)
+///   A clone keeps a file's flags too, so one
 ///   of a locked file stays behind in the run's folder. A folder is cloned only
 ///   inside its own ("a folder of its own cloned"): macOS asks about the folder
 ///   named and not about what is in it, so a clone of one that holds a folder
@@ -610,16 +622,20 @@ pub(crate) fn render_score_profile(spec: &RunSpec<'_>) -> Result<String, Error> 
     out.push_str("(version 1)\n(allow default)\n(deny network*)\n");
     out.push_str("(deny process-exec*)\n");
     out.push_str(&format!("(allow process-exec (literal {bin}))\n"));
-    out.push_str(&format!(
-        "(deny file-read* (subpath {}) (subpath {}))\n",
-        sbpl_string(&spec.host.home)?,
-        sbpl_string(spec.target_root)?
+    out.push_str(&read_and_clone(
+        "deny",
+        &format!(
+            " (subpath {}) (subpath {})",
+            sbpl_string(&spec.host.home)?,
+            sbpl_string(spec.target_root)?
+        ),
     ));
-    out.push_str(&format!("(allow file-read* (literal {bin})"));
+    let mut open = format!(" (literal {bin})");
     for file in spec.read_files {
-        out.push_str(&format!(" (literal {})", sbpl_string(file)?));
+        open.push_str(&format!(" (literal {})", sbpl_string(file)?));
     }
-    out.push_str(&format!(" (subpath {tmp}))\n"));
+    open.push_str(&format!(" (subpath {tmp})"));
+    out.push_str(&read_and_clone("allow", &open));
     out.push_str(&format!(
         "(deny file-write* (subpath \"/\"))\n(allow file-write* (subpath {tmp}) \
          (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n"
@@ -969,12 +985,14 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 /// The refusals the profiles that still allow what they do not refuse have
 /// beside those of their own: the toolchain's, the map's compiler's and the
 /// benchmark scorer's. Each is an act that reaches outside and that no
-/// compiler, linker or `cargo` makes; each was asked about with `sandbox_check`
-/// on macOS 27.0.1 before it was refused here (yes, but where said) and after
-/// (no), but for the calls refused by number, which cannot be asked about; none
-/// was tried but signal 0, between two processes of a test, and the clone of a
-/// small system folder. `cargo` ends the compilers it started, in the same
-/// confinement: that signal stays.
+/// compiler, linker or `cargo` makes. Asked about, with `sandbox_check` on macOS
+/// 27.0.1, before it was refused here (yes, but where said) and by a test since
+/// (no): each but the calls refused by number, which cannot be asked about.
+/// Tried by a test: signal 0, between two processes of its own, in all three;
+/// and, under the score profile, the clone of a folder the test makes. Tried by
+/// hand, in all three: the clone of a small folder of the system, of which the
+/// test only asks. Nothing else was tried. `cargo` ends the compilers it
+/// started, in the same confinement: that signal stays.
 /// - a signal to a process outside;
 /// - control of a process, by name and by number;
 /// - the person's terminal: reading, writing and its settings (a tool's words
@@ -989,8 +1007,9 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 ///   confinement too);
 /// - the clone of a whole folder: it brings what may not be read in it. Seen by
 ///   the test `a_clone_of_the_folder_above_brings_the_closed_one`, under the
-///   score profile without that line; with it the clone is refused. Tried on a
-///   folder that the test makes and on none of the person's.
+///   score profile without that line; with it the clone is refused. Never tried
+///   on a folder of the person's. (A file is cloned only where it may be read:
+///   [`read_and_clone`].)
 ///
 /// What else reaches outside is listed in docs/SCHEMAS.md and left: that a
 /// tool never needs it is not plain.
@@ -1202,9 +1221,12 @@ pub(crate) mod tests {
 (allow default)
 (deny network*)
 (deny file-read* (subpath \"/Users/u\"))
+(deny file-clone (subpath \"/Users/u\"))
 (allow file-read-metadata (literal \"/Users/u\") (literal \"/Users/u/Library\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library/Caches/ruharness\"))
 (allow file-read* (subpath \"/Users/u/t\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))
+(allow file-clone (subpath \"/Users/u/t\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))
 (deny file-read* (literal \"/Users/u/.cargo/credentials.toml\") (literal \"/Users/u/.cargo/credentials\"))
+(deny file-clone (literal \"/Users/u/.cargo/credentials.toml\") (literal \"/Users/u/.cargo/credentials\"))
 (deny file-write* (subpath \"/\"))
 (allow file-write* (subpath \"/Users/u/t/migration/build/u1\") (subpath \"/Users/u/t/migration/units/u1/c/target\") (literal \"/Users/u/t/migration/units/u1/c/Cargo.lock\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/private/var/folders/xy/T\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))
 (deny file-write* (subpath \"/Users/u/Library/Caches/ruharness/perf\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library\") (literal \"/Users/u\"))
@@ -1594,6 +1616,28 @@ pub(crate) mod tests {
          i += plain ? 2 : 3; }\n\
          return 0; }\n";
 
+    /// The questions of the test below to which macOS says no of an ordinary
+    /// program in no confinement too: it keeps these acts from everyone but its
+    /// own. Of any other question a no in a confinement is the confinement's.
+    /// (Every path asked about must be there: of one that is not macOS says no
+    /// to any program, whatever the act, and the question would prove nothing.)
+    const KEPT_BY_MACOS: [&str; 6] = [
+        "boot-arg-set",
+        "mach-host-exception-port-set",
+        "mach-host-special-port-set",
+        "opendirectory-user-modify",
+        "system-kas-info",
+        "system-nfssvc",
+    ];
+
+    /// The questions answered no, each in words.
+    fn said_no(asked: &[[String; 3]], answers: &[bool]) -> Vec<String> {
+        (asked.iter().zip(answers))
+            .filter(|(_, yes)| !**yes)
+            .map(|(asked, _)| asked.join(" ").replace(" - ", ""))
+            .collect()
+    }
+
     /// Live (macOS): the system's own answers about a program in each turned
     /// profile. To every act the profile refuses by name it says no; and of what,
     /// where the profile says of what. ASKED only, never tried: a terminal, the
@@ -1681,7 +1725,7 @@ pub(crate) mod tests {
         let shaped = [
             ("file-read-data", home.clone(), false),
             ("file-test-existence", home.clone(), false),
-            ("file-write-create", format!("{home}/x"), false),
+            ("file-write-create", home.clone(), false),
             ("file-read-data", secret.clone(), false),
             ("file-read-metadata", secret.clone(), false),
             ("file-test-existence", secret.clone(), false),
@@ -1771,8 +1815,7 @@ pub(crate) mod tests {
         // confinement but for what the person's own rights leave out.
         let open = answers(None, &questions);
         assert_eq!(open.len(), questions.len());
-        let yes = open.iter().filter(|yes| **yes).count();
-        assert!(yes > questions.len() * 9 / 10, "{yes} of {}", open.len());
+        assert_eq!(said_no(&questions, &open), KEPT_BY_MACOS);
         let measured = PerfSpec {
             host: &host,
             target_root: &dir,
@@ -1839,10 +1882,8 @@ pub(crate) mod tests {
             ("file-ioctl", "/dev/tty"),
             ("file-read-data", "/dev/console"),
             ("file-read-data", home.as_str()),
-            ("file-write-create", &format!("{home}/x")),
-            // What macOS asks for beside the act itself when a file is cloned:
-            // the act alone would be let through.
-            ("file-read-xattr", &format!("{home}/x")),
+            ("file-write-create", home.as_str()),
+            ("file-read-xattr", home.as_str()),
             ("file-clone", "/private/etc/pam.d"),
         ] {
             plain.push(question(act, "path", of));
@@ -1859,16 +1900,42 @@ pub(crate) mod tests {
             plain.push(question("mach-lookup", "service", name));
         }
         let open = answers(None, &plain);
-        let yes = open.iter().filter(|yes| **yes).count();
-        assert!(yes > plain.len() * 9 / 10, "{yes} of {}", open.len());
+        assert_eq!(said_no(&plain, &open), ["opendirectory-user-modify"]);
         for (name, profile) in the_three_that_allow(&spec) {
             let said = answers(Some(&profile), &plain);
             assert_eq!(said.len(), plain.len(), "{name}");
             let wrong: Vec<_> = plain.iter().zip(&said).filter(|(_, yes)| **yes).collect();
             assert!(wrong.is_empty(), "the {name} profile allows {wrong:?}");
-            // A file is cloned as before.
-            let file = [question("file-clone", "path", "/etc/passwd")];
-            assert_eq!(answers(Some(&profile), &file), [true], "{name}");
+        }
+        // Of files: a clone is let through only where reading is, and of a folder
+        // never. Asked with a home folder that this test makes, to have a closed
+        // file that is there: of one that is not the answer is no in any case.
+        let closed = runs.path().join("home");
+        std::fs::create_dir(&closed).expect("home");
+        std::fs::write(closed.join("file"), "x\n").expect("file");
+        let host = HostDirs {
+            home: closed.clone(),
+            ..host.clone()
+        };
+        let spec = RunSpec {
+            host: &host,
+            ..spec.clone()
+        };
+        let of_files = [
+            ("file-read-data", path(&closed.join("file")), false),
+            ("file-clone", path(&closed.join("file")), false),
+            ("file-read-data", given.clone(), true),
+            ("file-clone", given, true),
+            ("file-clone", "/etc/passwd".into(), true),
+            ("file-clone", path(&own), false),
+        ];
+        let questions: Vec<_> = (of_files.iter())
+            .map(|(act, of, _)| question(act, "path", of))
+            .collect();
+        assert!(answers(None, &questions).iter().all(|yes| *yes));
+        for (name, profile) in the_three_that_allow(&spec) {
+            let expected = of_files.each_ref().map(|(_, _, yes)| *yes);
+            assert_eq!(answers(Some(&profile), &questions), expected, "{name}");
         }
     }
 
@@ -1892,20 +1959,38 @@ pub(crate) mod tests {
         ]
     }
 
-    /// Reads a file, clones a folder into the one it starts in as `copy`, and
-    /// reads the file in the copy: `closed <file> <folder> <the file in copy>`.
-    const CLOSED: &str = "#include <errno.h>\n#include <stdio.h>\n#include <string.h>\n\
-         #include <sys/clonefile.h>\n\
+    /// Reads a file, clones the folder above into the one it starts in as `copy`
+    /// and reads the file in the copy; then clones the file itself, gives it a
+    /// second name, and asks for its name by its number:
+    /// `closed <file> <folder> <the file in the copy> <the file's number>`.
+    const CLOSED: &str = "#include <errno.h>\n#include <stdio.h>\n#include <stdlib.h>\n\
+         #include <string.h>\n#include <sys/clonefile.h>\n#include <sys/fsgetpath.h>\n\
+         #include <sys/mount.h>\n#include <unistd.h>\n\
          static void look(const char *what, const char *path) {\n\
          char line[64] = \"\"; FILE *f = fopen(path, \"r\");\n\
          printf(\"%s: %s\\n\", what, f && fgets(line, sizeof line, f) ? line : strerror(errno)); }\n\
          int main(int c, char **v) {\n\
-         if (c != 4) return 2;\n\
+         struct statfs disk; char name[4096];\n\
+         if (c != 5 || statfs(\".\", &disk) != 0) return 2;\n\
          look(\"the closed file\", v[1]);\n\
          printf(\"the folder above: %s\\n\",\n\
          clonefile(v[2], \"copy\", 0) == 0 ? \"cloned\" : strerror(errno));\n\
          look(\"the file in the copy\", v[3]);\n\
+         printf(\"the file cloned: %s\\n\",\n\
+         clonefile(v[1], \"clone\", 0) == 0 ? \"yes\" : strerror(errno));\n\
+         printf(\"a second name: %s\\n\", link(v[1], \"second\") == 0 ? \"yes\" : strerror(errno));\n\
+         printf(\"its name by its number: %s\\n\",\n\
+         fsgetpath(name, sizeof name, &disk.f_fsid, strtoull(v[4], NULL, 10)) < 0\n\
+         ? strerror(errno) : name);\n\
          return 0; }\n";
+
+    /// The number of `file` on its disk, which is that of the folder `run` too.
+    pub(crate) fn number_of(file: &Path, run: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let [file, run] = [file, run].map(|p| std::fs::metadata(p).expect("there"));
+        assert_eq!(file.dev(), run.dev(), "one disk");
+        file.ino()
+    }
 
     /// Live (macOS): why no profile lets a folder be cloned from outside. macOS
     /// asks about the folder named and not about what is in it: without the
@@ -1914,6 +1999,11 @@ pub(crate) mod tests {
     /// profile, neither. Built under the score profile, whose closed folder is
     /// the home folder it is given and which may write its own folder alone;
     /// every folder here is one this test makes.
+    ///
+    /// Nor does it get at the closed file itself by a clone (refused by path as
+    /// reading is, and by macOS without that line too) or by a second name (no
+    /// line of ours in the three open profiles: macOS itself says no). What it
+    /// is told is the file's name, when it asks by the file's number.
     #[test]
     fn a_clone_of_the_folder_above_brings_the_closed_one() {
         if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
@@ -1946,14 +2036,16 @@ pub(crate) mod tests {
             tmpdir: &run,
         })
         .expect("renders");
+        let path_of = |p: &Path| p.to_string_lossy().into_owned();
+        let number = number_of(&closed.join("secret"), &run);
         let said = |profile: &str| {
             let argv = [
-                &bin,
-                &closed.join("secret"),
-                &outer,
-                &run.join("copy/p/secret"),
-            ]
-            .map(|p| p.to_string_lossy().into_owned());
+                path_of(&bin),
+                path_of(&closed.join("secret")),
+                path_of(&outer),
+                path_of(&run.join("copy/p/secret")),
+                number.to_string(),
+            ];
             let argv = wrap(profile, &argv);
             let out = std::process::Command::new(&argv[0])
                 .args(&argv[1..])
@@ -1964,16 +2056,33 @@ pub(crate) mod tests {
             String::from_utf8_lossy(&out.stdout).into_owned()
                 + &String::from_utf8_lossy(&out.stderr)
         };
+        let of_the_file = format!(
+            "the file cloned: Operation not permitted\n\
+             a second name: Operation not permitted\n\
+             its name by its number: {}/secret\n",
+            closed.display()
+        );
         assert_eq!(
             said(&profile),
             "the closed file: Operation not permitted\n\
              the folder above: Operation not permitted\n\
              the file in the copy: No such file or directory\n"
+                .to_string()
+                + &of_the_file
         );
-        let left = std::fs::read_dir(&run).expect("run folder").count();
-        assert_eq!(left, 0, "something of the folder was cloned");
+        let left = || std::fs::read_dir(&run).expect("run folder").count();
+        assert_eq!(left(), 0, "something closed came into the run's folder");
 
-        // The control: what macOS does without that one line.
+        // Without the refusal of the clone by path macOS still makes none.
+        let by_path = format!(
+            "(deny file-clone (subpath \"{0}\") (subpath \"{0}\"))\n",
+            closed.display()
+        );
+        assert_eq!(profile.matches(&by_path).count(), 1);
+        assert!(said(&profile.replace(&by_path, "")).ends_with(&of_the_file));
+        assert_eq!(left(), 0, "something closed came into the run's folder");
+
+        // The control: what macOS does without the line on folders.
         let line = "(deny file-clone (vnode-type DIRECTORY))\n";
         assert_eq!(profile.matches(line).count(), 1);
         assert_eq!(
@@ -1981,6 +2090,8 @@ pub(crate) mod tests {
             "the closed file: Operation not permitted\n\
              the folder above: cloned\n\
              the file in the copy: the secret\n"
+                .to_string()
+                + &of_the_file
         );
     }
 
@@ -2072,10 +2183,13 @@ ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library 
 ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n";
 
     /// What it is told in a confinement of a name that is not there, in a folder
-    /// it may not read, and of a clone of a system folder; and in none.
+    /// it may not read, of a clone of a system folder, of the name of a file in
+    /// such a folder by its number, and by a number that no file has; and in
+    /// none, but for the fifth line, the file's name.
     pub(crate) const TOLD: &str = "is it there: Operation not permitted\n\
 its facts: Operation not permitted\nopen it: Operation not permitted\n\
-clone a folder: Operation not permitted\n";
+clone a folder: Operation not permitted\nits name by its number: Operation not permitted\n\
+a number of no file: No such file or directory\n";
     const TOLD_IN_NONE: &str = "is it there: No such file or directory\n\
 its facts: No such file or directory\nopen it: No such file or directory\n\
 clone a folder: yes\n";
@@ -2176,6 +2290,9 @@ clone a folder: yes\n";
         };
         let [input, library, nothing] =
             [input, library, dir.join("nothing")].map(|p| p.to_string_lossy().into_owned());
+        // A file of the test's own that no run is given.
+        let source = dir.join("works.c");
+        let number = number_of(&source, beside.path()).to_string();
         for kind in ["none", "run", "scenario"] {
             for bin in &works {
                 let (status, out, err) = run(kind, bin, &[&input]);
@@ -2195,8 +2312,16 @@ clone a folder: yes\n";
             );
             // Of a name in a fenced folder, one that is not there, it is told what
             // it would be told of one that is; and a folder is not cloned.
-            let (status, out, err) = run(kind, &works[0], &[&nothing, "told"]);
-            let told = if kind == "none" { TOLD_IN_NONE } else { TOLD };
+            let (status, out, err) = run(kind, &works[0], &[&nothing, "told", &number]);
+            let told = if kind == "none" {
+                format!(
+                    "{TOLD_IN_NONE}its name by its number: {}\n\
+                     a number of no file: No such file or directory\n",
+                    source.display()
+                )
+            } else {
+                TOLD.to_string()
+            };
             assert_eq!(out, told, "{kind}: {status}\n{err}");
             // A second process, where one may be made.
             if kind != "scenario" {
@@ -2231,9 +2356,12 @@ clone a folder: yes\n";
 (allow default)
 (deny network*)
 (deny file-read* (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\"))
+(deny file-clone (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\"))
 (allow file-read-metadata (literal \"/Users\") (literal \"/Users/u\") (literal \"/Users/u/Library\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/code\"))
 (allow file-read* (subpath \"/Users/u/code/lz4\") (subpath \"/private/var/folders/xy/T/ruharness-map-1\") (subpath \"/Users/u/Library/Caches/ruharness/work\"))
+(allow file-clone (subpath \"/Users/u/code/lz4\") (subpath \"/private/var/folders/xy/T/ruharness-map-1\") (subpath \"/Users/u/Library/Caches/ruharness/work\"))
 (deny file-read* (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))
+(deny file-clone (subpath \"/Users/u/.cargo\") (subpath \"/Users/u/.rustup\"))
 (deny file-write* (subpath \"/\"))
 (allow file-write* (subpath \"/private/var/folders/xy/T/ruharness-map-1\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))
 (deny file-write* (subpath \"/Users/u/Library/Caches/ruharness/perf\") (subpath \"/Users/u/Library/Caches/ruharness/work\") (literal \"/Users/u/Library/Caches/ruharness\") (literal \"/Users/u/Library/Caches\") (literal \"/Users/u/Library\") (literal \"/Users/u\"))

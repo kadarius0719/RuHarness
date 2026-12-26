@@ -13,7 +13,7 @@
 //!   harness-owned `CARGO_HOME`, inside the tool sandbox (network denied).
 //! - **Confined vector runs (R2).** Each case side gets a fresh run root in
 //!   the SYSTEM temp dir holding only copies of the vectors and the one dylib;
-//!   the runner runs under the run profile: it may `exec` only itself (cando's
+//!   the runner runs under the score profile: it may `exec` only itself (cando's
 //!   procspawn re-executes itself per vector), read nothing under the home
 //!   directory or the suite except its own binary, and write only a fresh
 //!   per-run `TMPDIR`, where its report is written. A report is accepted only
@@ -86,7 +86,7 @@ const SIGTRAP: i64 = 5;
 /// The ASan runtime the sanitized runner links (macOS).
 const ASAN_RUNTIME: &str = "libclang_rt.asan_osx_dynamic.dylib";
 /// Harness-set, never inherited (R-A9): no `log_path` (reports stay on the
-/// captured stream); `symbolize=0` (the run profile denies exec of `atos`).
+/// captured stream); `symbolize=0` (the score profile denies exec of `atos`).
 const ASAN_OPTIONS: &str =
     "detect_leaks=0:abort_on_error=1:halt_on_error=1:symbolize=0:print_summary=1";
 /// ASan report kinds that excuse a vector (R-A2): memory-access errors.

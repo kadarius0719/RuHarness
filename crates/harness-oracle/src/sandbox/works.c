@@ -9,9 +9,10 @@
  *                          (scenario and perf let none be made)
  *   works <input> library  <input> is a library: loaded where it lies, and a
  *                          copy of it from the program's own folder
- *   works <name> told      what it is told of a name that is not there, in a
- *                          folder it may not read, and of a clone of a folder
- *                          that it may read and that is not its own
+ *   works <name> told <n>  what it is told of a name that is not there, in a
+ *                          folder it may not read; of a clone of a folder that
+ *                          it may read and that is not its own; and by the
+ *                          number <n> of a file in a folder it may not read
  *
  * <input> is a file it may read that is not in its own folder, its text
  * "input\n"; or - for none. It starts in a folder it may write. */
@@ -36,6 +37,7 @@
 #include <sys/clonefile.h>
 #include <sys/event.h>
 #include <sys/file.h>
+#include <sys/fsgetpath.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -408,8 +410,16 @@ static int library_of_its_own(void) {
   return loads(strcat(here, "/own.dylib")) && unlink("own.dylib") == 0;
 }
 
+/* The name of the file with this number, on the disk of its own folder. */
+static const char *name_of(unsigned long long number) {
+  static char name[4096];
+  struct statfs disk;
+  if (statfs(".", &disk) != 0) return "no disk";
+  return fsgetpath(name, sizeof name, &disk.f_fsid, number) < 0 ? strerror(errno) : name;
+}
+
 /* What it is told, in the system's words. */
-static void told(void) {
+static void told(const char *number) {
   struct stat s;
   FILE *f;
   printf("is it there: %s\n", access(input, F_OK) ? strerror(errno) : "yes");
@@ -417,6 +427,8 @@ static void told(void) {
   printf("open it: %s\n", (f = fopen(input, "rb")) == NULL ? strerror(errno) : "yes");
   printf("clone a folder: %s\n",
          clonefile("/private/etc/pam.d", "pam.d", 0) ? strerror(errno) : "yes");
+  printf("its name by its number: %s\n", name_of(strtoull(number, NULL, 10)));
+  printf("a number of no file: %s\n", name_of(999999999999ULL));
 }
 
 static const struct {
@@ -474,7 +486,7 @@ int main(int argc, char **argv) {
     fflush(stdout);                                             \
   }
   if (argc > 2) {
-    if (strcmp(argv[2], "told") == 0) told();
+    if (strcmp(argv[2], "told") == 0 && argc > 3) told(argv[3]);
     if (strcmp(argv[2], "library") == 0) ASK(WITH_LIBRARY)
     if (strcmp(argv[2], "forks") == 0) ASK(WITH_FORK)
     return 0;

@@ -2522,7 +2522,7 @@ mod tests {
     /// Without a second process: a fork is what a measured run ends on.
     #[test]
     fn what_a_program_ordinarily_does_works_in_a_measured_run() {
-        use crate::sandbox::tests::{TOLD, WORKS, WORKS_SAID};
+        use crate::sandbox::tests::{number_of, TOLD, WORKS, WORKS_SAID};
         if !cfg!(target_os = "macos") {
             return;
         }
@@ -2531,9 +2531,11 @@ mod tests {
         std::fs::create_dir(&dir).expect("dir");
         let works = program(&dir, "works", WORKS);
         let nothing = dir.join("nothing").to_string_lossy().into_owned();
+        // A file of the test's own, which the run may not read.
+        let number = number_of(&dir.join("works.c"), &std::env::temp_dir()).to_string();
         for (args, said) in [
             (vec!["-".to_string()], WORKS_SAID),
-            (vec![nothing, "told".to_string()], TOLD),
+            (vec![nothing, "told".to_string(), number], TOLD),
         ] {
             let o = Opts {
                 args,
