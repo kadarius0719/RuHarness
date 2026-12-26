@@ -81,6 +81,9 @@ static const int SIGNALS[] = {SIGTERM, SIGINT, SIGHUP, SIGPIPE};
 #define N_SIGNALS 4
 #define N_STOPS 3
 static struct sigaction before[N_SIGNALS];
+/* What was to happen at a child's end: here its number is kept until it is
+ * waited for, whatever was inherited. */
+static struct sigaction before_child;
 
 static void say(const char *text) {
   size_t left = strlen(text);
@@ -132,13 +135,27 @@ static const char *answers_are_wrong(const struct marks *m, pid_t harness) {
   return NULL;
 }
 
+/* As they were, for what is started. */
+static void signals_back(void) {
+  for (int i = 0; i < N_SIGNALS; i++) sigaction(SIGNALS[i], &before[i], NULL);
+  sigaction(SIGCHLD, &before_child, NULL);
+}
+
+/* Wait for `child`, and give how it ended: 0, or -1 when that is not learned. */
+static int waited(pid_t child, int *status) {
+  pid_t got;
+  do got = waitpid(child, status, 0);
+  while (got < 0 && errno == EINTR);
+  return got == child ? 0 : -1;
+}
+
 /* The program's side: it waits for the go, and becomes the program. What fails
  * is told through `fault`, which closes when the program starts. */
 static void start(char **argv, const int go[2], const int fault[2]) {
   char c;
   ssize_t n;
   int null, e;
-  for (int i = 0; i < N_SIGNALS; i++) sigaction(SIGNALS[i], &before[i], NULL);
+  signals_back();
   close(go[1]);
   do n = read(go[0], &c, 1);
   while (n < 0 && errno == EINTR);
@@ -175,7 +192,7 @@ static void start_witness(char *self, char *more, char **argv, int in,
   char *rules = malloc(room);
   char *command[] = {argv[0], argv[1], rules, self, "witness", NULL};
   char *nothing[] = {NULL};
-  for (int i = 0; i < N_SIGNALS; i++) sigaction(SIGNALS[i], &before[i], NULL);
+  signals_back();
   if (rules != NULL && dup2(in, 0) == 0 && dup2(out, 1) == 1) {
     snprintf(rules, room, "%s%s", argv[2], more);
     execve(command[0], command, nothing);
@@ -205,8 +222,9 @@ static const char *no_witness(char *self, const struct marks *m, char *more,
   close(in[1]);
   if (hear(out[0], WITNESS_MS) != 0) send_signal(witness, 0, SIGKILL);
   close(out[0]);
-  while (waitpid(witness, NULL, 0) < 0 && errno == EINTR) {
-  }
+  int status;
+  if (waited(witness, &status) != 0 && wrong == NULL)
+    wrong = "waiting for the witness";
   return wrong;
 }
 
@@ -221,7 +239,12 @@ static int run(char *self, const struct marks *m, char *more, char **argv) {
   const pid_t harness = getppid();
   int go[2], fault[2], null;
   int kq = kqueue();
+  struct sigaction keep;
+  memset(&keep, 0, sizeof keep);
+  keep.sa_handler = SIG_DFL;
   if (kq < 0) return give_up("error", "kqueue", errno, 0);
+  if (sigaction(SIGCHLD, &keep, &before_child) != 0)
+    return give_up("error", "watching for a signal", errno, 0);
   for (int i = 0; i < N_SIGNALS; i++) {
     struct sigaction ignore;
     memset(&ignore, 0, sizeof ignore);
@@ -255,9 +278,9 @@ static int run(char *self, const struct marks *m, char *more, char **argv) {
             NOTE_FORK | NOTE_EXIT) != 0) {
     int e = errno;
     close(go[1]); /* it never had its go, and ends */
-    while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
-    }
-    return give_up("error", "watching the program", e, 0);
+    int status;
+    return give_up("error", "watching the program", e,
+                   waited(child, &status) != 0);
   }
   say("started\n");
   if (write(go[1], "g", 1) != 1) wrong = "the program could not be let go";
@@ -287,11 +310,15 @@ static int run(char *self, const struct marks *m, char *more, char **argv) {
       if (seen[i].fflags & NOTE_FORK) forked = 1;
     }
   }
-  /* WNOWAIT: the number stays its own until the end work is done. */
+  /* WNOWAIT: the number stays its own until the end work is done. When it is
+   * not known that it does, nothing is signalled by it. */
   siginfo_t info;
-  while (waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT) < 0 &&
-         errno == EINTR) {
-  }
+  int held;
+  memset(&info, 0, sizeof info);
+  do held = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT);
+  while (held != 0 && errno == EINTR);
+  if (held != 0 || info.si_pid != child)
+    return give_up("error", "waiting for the program", held != 0 ? errno : 0, 1);
   if (!stopped) say("ended\n");
 
   int left = 0, witnessed = 0;
@@ -302,9 +329,9 @@ static int run(char *self, const struct marks *m, char *more, char **argv) {
     witnessed = wrong == NULL;
     if (witnessed) left = sweep(m);
   }
-  int status = 0, e = 0;
-  while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-  }
+  int status = -1, e = 0;
+  if (waited(child, &status) != 0)
+    return give_up("error", "waiting for the program", errno, 1);
   if (wrong != NULL) return give_up("error", wrong, 0, forked);
   fcntl(fault[0], F_SETFL, O_NONBLOCK);
   if (read(fault[0], &e, sizeof e) == (ssize_t)sizeof e)

@@ -278,6 +278,14 @@ fn what_a_program_left_as_it_ended_is_found() {
     }
 }
 
+/// The launcher's text with some of it changed.
+fn changed(by: &[(&str, &str)]) -> String {
+    by.iter().fold(HELDRUN_C.to_string(), |text, (what, to)| {
+        assert_eq!(text.matches(what).count(), 1, "{what}");
+        text.replace(what, to)
+    })
+}
+
 /// The run of `cmd` with one thing more: descriptor 9 of the launcher, and so of
 /// all that it starts, is the run's pipe.
 fn run_with_the_pipe(lab: &Lab, fence: &Fence) -> Result<Held, Error> {
@@ -299,12 +307,6 @@ fn the_witness_is_gone_too() {
         return;
     }
     let lab = Lab::new("held-witness");
-    let changed = |by: &[(&str, &str)]| {
-        by.iter().fold(HELDRUN_C.to_string(), |text, (what, to)| {
-            assert_eq!(text.matches(what).count(), 1, "{what}");
-            text.replace(what, to)
-        })
-    };
     let (says, ends) = ("if (write(1, \"w\", 1) != 1) return 1;", "/* the end */");
     // It says on the run's pipe that it is there, so that the pipe is seen to be
     // open in it.
@@ -344,6 +346,81 @@ fn the_witness_is_gone_too() {
     assert!(words.contains(MAY_BE_ALIVE), "{words}");
     assert_eq!(gone.read(), (b"hw".to_vec(), true));
     NOT_ENDED.lock().expect("no panic").remove(&folder);
+}
+
+/// It ends with 3 and leaves a process that stays until something comes on the
+/// pipe `until`, says that it heard it, and ends.
+const LEAVES: &str = r#"
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  char c;
+  int told[2], gone = open("gone", O_WRONLY), until = open("until", O_RDONLY);
+  if (gone < 0 || until < 0 || pipe(told) != 0) return 91;
+  if (strcmp(argv[1], "plain") != 0) {
+    pid_t pid = fork();
+    if (pid < 0) return 92;
+    if (pid == 0) {
+      alarm(60);
+      write(told[1], "h", 1);
+      if (read(until, &c, 1) == 1) write(gone, "heard", 5);
+      _exit(0);
+    }
+    if (read(told[0], &c, 1) != 1) return 93;
+  }
+  return 3;
+}
+"#;
+
+/// Where the system does not give the program's end, it is not known how it
+/// ended, nor that its number is still its own: nothing is signalled by it, and
+/// the run is no run that ended well. Here the launcher's children are not kept
+/// for it when they end.
+#[test]
+fn an_end_that_is_not_learned_is_an_error_and_nothing_is_signalled() {
+    if !confined() {
+        return;
+    }
+    let mut lab = Lab::new("held-unkept");
+    lab.program = built(&lab.root, "leaves", LEAVES);
+    let source = changed(&[("keep.sa_handler = SIG_DFL", "keep.sa_handler = SIG_IGN")]);
+    for way in ["plain", "leaves"] {
+        let folder = lab.folder(&format!("run-{way}"));
+        let until = folder.join("until");
+        let made = Command::new("/usr/bin/mkfifo").arg(&until).status();
+        assert!(made.expect("mkfifo starts").success());
+        // Open for both, so that no end of it waits for the other.
+        let until = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&until);
+        let mut until = until.expect("the pipe");
+        let gone = Gone::open(&folder);
+        let fence = with_launcher(&lab, &folder, &source);
+        let words = lab.run(&fence, way, "", 60).expect_err("no result");
+        let words = words.to_string();
+        assert!(
+            words.contains("waiting for the program: No child"),
+            "{way}: {words}"
+        );
+        assert!(words.contains(MAY_BE_ALIVE), "{way}: {words}");
+        assert!(may_be_written_in(&folder), "{way}");
+        // What it left was not signalled: it hears the test, and says so.
+        std::io::Write::write_all(&mut until, b"x").expect("told");
+        let (mut gone, mut said, mut chunk) = (gone.0, Vec::new(), [0u8; 16]);
+        loop {
+            match gone.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => said.extend_from_slice(&chunk[..n]),
+                // Some process holds the pipe still.
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        let heard: &[u8] = if way == "leaves" { b"heard" } else { b"" };
+        assert_eq!(said, heard, "{way}");
+        NOT_ENDED.lock().expect("no panic").remove(&folder);
+    }
 }
 
 /// How the program ends reaches the harness as it does without a launcher,
