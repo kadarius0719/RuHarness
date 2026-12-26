@@ -186,7 +186,7 @@ fn entries(dir: &Path) -> Result<Vec<(String, Kind)>, Error> {
 /// (cargo's old spelling of `[package]`), no `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` (either
 /// spelling), `[patch]` or `[target.*]` table, no `cargo-features`, no
 /// `path` in `[lib]` or any `[[bin]]` (a source outside the crate's
-/// digest), and an empty `[workspace]` — without one cargo searches the
+/// digest), no `[lib]` that is a procedural macro ([`proc_macro_key`]), and an empty `[workspace]` — without one cargo searches the
 /// folders above for a workspace root, whose profile would then apply.
 /// zopfli's hand-written crate and the benchmark's crates (an earlier
 /// harness manifest) pass.
@@ -222,6 +222,12 @@ pub(crate) fn manifest_problem(text: &str) -> Option<String> {
     {
         return Some("holds `lib.path`".into());
     }
+    if let Some(key) = table.get("lib").and_then(proc_macro_key) {
+        return Some(format!(
+            "makes the crate a procedural macro (`lib.{key}`; a unit's crate is a plain library, \
+             `crate-type = [\"rlib\"]`)"
+        ));
+    }
     if let Some(bins) = table.get("bin") {
         let has_path = match bins.as_array() {
             Some(bins) => bins
@@ -238,6 +244,23 @@ pub(crate) fn manifest_problem(text: &str) -> Option<String> {
         Some(toml::Value::Table(t)) if t.is_empty() => None,
         Some(_) => Some("holds a `[workspace]` that is not empty".into()),
     }
+}
+
+/// The key by which the table `lib` makes the crate a procedural macro, or
+/// `None`. The compiler loads such a crate and runs its code when it builds
+/// one that uses it, and the program crate uses every piece's.
+fn proc_macro_key(lib: &toml::Value) -> Option<&'static str> {
+    const KIND: &str = "proc-macro";
+    let said = |key: &str| match lib.get(key) {
+        None | Some(toml::Value::Boolean(false)) => false,
+        Some(toml::Value::Array(kinds)) => kinds.iter().any(|k| k.as_str() == Some(KIND)),
+        Some(toml::Value::String(kind)) => kind == KIND,
+        Some(_) => key.starts_with("proc"),
+    };
+    // Cargo reads both spellings of both.
+    ["proc-macro", "proc_macro", "crate-type", "crate_type"]
+        .into_iter()
+        .find(|key| said(key))
 }
 
 #[cfg(test)]
@@ -386,6 +409,24 @@ mod tests {
             manifest_problem(&lib_path).as_deref(),
             Some("holds `lib.path`")
         );
+        // A crate the compiler would load as code of its own, in every way to
+        // say it; what the harness writes, or wrote, is none.
+        const KINDS: &str = "crate-type = [\"staticlib\", \"rlib\"]";
+        for (said, key) in [
+            ("proc-macro = true", "proc-macro"),
+            ("proc_macro = true", "proc_macro"),
+            ("crate-type = [\"proc-macro\"]", "crate-type"),
+            ("crate_type = [\"rlib\", \"proc-macro\"]", "crate_type"),
+        ] {
+            let text = HARNESS_MANIFEST.replace(KINDS, said);
+            let why = manifest_problem(&text).expect(said);
+            let named = format!("makes the crate a procedural macro (`lib.{key}`;");
+            assert!(why.starts_with(&named), "{said}: {why}");
+        }
+        for plain in ["crate-type = [\"rlib\"]", "proc-macro = false", ""] {
+            let text = HARNESS_MANIFEST.replace(KINDS, plain);
+            assert_eq!(manifest_problem(&text), None, "{plain}");
+        }
         let features = format!("cargo-features = [\"edition2024\"]\n{HARNESS_MANIFEST}");
         assert_eq!(
             manifest_problem(&features).as_deref(),

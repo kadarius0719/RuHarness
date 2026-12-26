@@ -337,6 +337,54 @@ fn the_refusals_come_before_anything_is_built() {
     assert!(!crate_dir.join("Cargo.toml").exists());
 }
 
+/// A piece whose manifest makes it a procedural macro, changed after the piece
+/// was accepted: the compiler would load it, and run its code, as it builds the
+/// program that takes it in. Neither the program's judge nor the check over the
+/// input files gives it to cargo.
+#[test]
+fn a_piece_made_a_procedural_macro_is_never_given_to_cargo() {
+    let tmp = TempDir::new("main-proc-macro");
+    let root = tmp.path();
+    let target = everything_in_rust(root, "verified", &two::main_ffi_rs());
+    let manifest = root.join("migration/units/u-callee/callee_rs/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).expect("manifest");
+    let kinds = "crate-type = [\"staticlib\", \"rlib\"]";
+    assert!(text.contains(kinds), "{text}");
+    write(&manifest, &text.replace(kinds, "proc-macro = true"));
+    // What starts inside the compiler leaves a mark, where such a build may
+    // write.
+    let built = root.join("migration/units/u-main/u_main_rs/target");
+    let mark = built.join("ran-in-the-compiler");
+    let lib = root.join("migration/units/u-callee/callee_rs/src/lib.rs");
+    write(
+        &lib,
+        &format!(
+            "extern \"C\" fn early() {{ let _ = std::fs::write({:?}, \"\"); }}\n\
+             #[used]\n#[link_section = \"__DATA,__mod_init_func\"]\n\
+             static EARLY: extern \"C\" fn() = early;\n",
+            mark.display().to_string()
+        ),
+    );
+    let judged = ProgramDifferential
+        .verify(&target, &two::unit(root, "u-main"))
+        .expect_err("refused")
+        .to_string();
+    let checked = match harness_oracle::inputs_check(&target, 6, &mut Quiet) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("the check over the input files ran"),
+    };
+    for words in [judged, checked] {
+        assert!(words.contains("unit `u-callee`"), "{words}");
+        assert!(
+            words.contains("a procedural macro (`lib.proc-macro`"),
+            "{words}"
+        );
+        assert!(words.contains("cargo is not run on it"), "{words}");
+    }
+    assert!(!mark.exists(), "a piece's code ran inside the compiler");
+    assert!(!built.exists(), "cargo was started");
+}
+
 #[test]
 fn each_kind_is_refused_on_the_wrong_piece() {
     let tmp = TempDir::new("main-kinds");

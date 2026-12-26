@@ -1590,9 +1590,12 @@ shadowing forging green — all fixed below).
   may hold only `Cargo.toml`, an optional `Cargo.lock`, `src/*.rs` and the harness-made
   `target/` (a real folder; `.DS_Store` ignored), and its manifest no `build` key but
   `build = false`, no `package.links` or `package.workspace`, no `[dependencies]`,
-  `[dev-dependencies]`, `[build-dependencies]`, `[patch]` or `[target.*]`, and an empty
+  `[dev-dependencies]`, `[build-dependencies]`, `[patch]` or `[target.*]`, no library that
+  is a procedural macro (since 2026-12-26; the compiler loads such a crate as code when it
+  builds one that uses it, as the program crate uses every piece's), and an empty
   `[workspace]` if any; anything else refuses the unit by name (perf leaves the unit out
-  as a crate that does not build). The project map's compiler runs under the **map
+  as a crate that does not build). The build of the program crate asks this of every piece
+  it takes in, before cargo starts. The project map's compiler runs under the **map
   profile**: reads of `/Users`, `/Volumes`, `/private/tmp` and the home folder denied
   except the project root, the map's fresh folder and the work folder;
   `/private/var/folders` stays readable; the cargo and rustup homes denied wherever they
