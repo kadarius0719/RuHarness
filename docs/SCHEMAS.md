@@ -7244,10 +7244,10 @@ Left open in the three, because that no tool needs it is not plain:
   "not permitted" all the same (a test); in a profile that allows everything but one act on the
   closed folder, the clone was refused with any one of `file-read-data`, `file-read-metadata` and
   `file-read-xattr` refused there, and with `file-read*` refused and `file-read-xattr` allowed again
-  (by hand, 2026-12-25, on two files made for it, one with an extended attribute set and one
-  without); and yet in the own-tests confinement, which refuses `file-read-xattr` of every file, the
-  program under test is cloned (a test, `crates/harness-cli/tests/own_tests.rs`), and why is not
-  known;
+  (by hand, 2026-12-25, on two files made for it; both carried the attribute macOS itself puts on
+  a new file, `com.apple.provenance`, and one had one more, set for the trial); and yet in the
+  own-tests confinement, which refuses `file-read-xattr` of every file, the program under test is
+  cloned (a test, `crates/harness-cli/tests/own_tests.rs`), and why is not known;
 - extended attributes of what it may read; and of what it may write the flags, the access rules, the
   Finder's marks (`file-write-flags`, `file-write-acl`, `file-write-finderinfo`) and the quarantine
   mark macOS puts on a downloaded file (`qtn-user`, `qtn-exec`);
