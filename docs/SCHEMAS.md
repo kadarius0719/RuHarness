@@ -7087,14 +7087,25 @@ file is there, and no more: nothing of theirs is cloned or loaded as a library, 
 attributes are not read). The harness's own tests make those, to tell a program that it is to wait
 as on a busy machine; nothing else does.
 
-**Two refusals rest on how such a text is read**, which was found by trying it (we know of no
+**Some refusals rest on how such a text is read**, which was found by trying it (we know of no
 document that says it): a rule on one act holds against a rule on a group of acts, wherever the two
-stand. The extended attributes of the `ruharness-turns-` folders are not read, though a later line
-allows `file-read*` there, because `file-read-xattr` is refused by its own name. And a file inside
-the run's own folder gets no set-user-id mark and no Finder's marks, though a later line allows
-`file-write*` there, because `file-write-setugid` and `file-write-finderinfo` are refused by their
-own names; in the own-tests confinement this second one holds in the same way. The rules are in the
-pinned texts, but no test tries or asks whether the two acts are refused in these places.
+stand. They are acts refused by their own names whose group a later line allows, with no line after
+it that refuses them again. A script over the 210 names and the three groups these texts allow
+(`file-read*`, `file-write*`, `process-exec*`) gives four of them (2026-12-25): `file-read-xattr`,
+`file-write-setugid`, `file-write-finderinfo` and `process-exec-update-label`. (`file-write-flags`
+and `file-write-acl` are refused once more at the end of each text, and hold however it is read.)
+In run the extended attributes of the `ruharness-turns-` folders are not read, though a later line
+allows `file-read*` there, because `file-read-xattr` is refused there by its own name. In run,
+scenario and perf a file inside the run's own folder gets no set-user-id mark and no Finder's marks,
+though a later line allows `file-write*` there, because `file-write-setugid` and
+`file-write-finderinfo` are refused by their own names. And `process-exec-update-label`, of which we
+know the name only, is refused by its own name, though a later line allows `process-exec*` for the
+programs given. In the own-tests confinement the list at the top refuses all four by their own
+names, and later lines allow the three groups: reading and starting programs wherever a run may
+read, writing in the folders a run may write. The rules are in the pinned texts, but no test tries
+or asks whether `file-read-xattr` is refused for the `ruharness-turns-` folders, or the two marks
+inside a run's own folder; and of `process-exec-update-label` the test that asks the system asks
+plainly, not of a program given.
 
 **The names of what a program has open already** stand for whatever file is open under the number:
 `/dev/fd/3` may be a file outside the run that the program opened for reading. So only writing data
@@ -7115,8 +7126,11 @@ outside the run, open for reading only, which was unchanged afterwards in both c
 | the length (`truncate`); opening it for writing | permission denied | permission denied | permission denied |
 | a line to `/dev/stdout`, opened by name | arrives | arrives | arrives |
 
-So macOS judged the file behind the name even with all writing allowed by it. The rule does not rest
-on that.
+So macOS judged the file behind the name even with all writing allowed by it. For the mode, the
+times, the owner and the attributes the rule does not rest on that. For the length, and for opening
+such a name for writing, it has no refusal of its own, for writing data is what it allows by these
+names: what refused them in the trial was macOS itself, with no confinement too, which we take to be
+because the file was open for reading only. No test tries these two.
 
 **A clone** of a file gives nothing that reading it does not, but the file's extended attributes. It
 is allowed wherever the table's first row lets a file be read, because Rust's `std::fs::copy` makes
@@ -7167,8 +7181,12 @@ be answered "yes", but for six acts macOS keeps from every ordinary program, whi
 a "yes" of four only, for macOS itself says "no" of some of the others.) (Of a path where nothing
 is, macOS says "no" to every program and every act; so only paths that are there are asked about.)
 The system calls refused by number cannot be asked about: they stand in the text and no more. The
-whole text of each of the three is held by a test, written out by hand:
+text of each of the three is held by a test, written out by hand but for one line:
 `the_run_profile_confines_a_built_binary` (run and scenario) and `the_perf_profile` (`sandbox.rs`).
+The one line is the long list of acts refused by their names, which these two tests take from the
+constant the profile itself is made with (`ACTS_REFUSED`): a name dropped from it would not make
+them fail. That list is written out by hand in the own-tests profile's test,
+`own_tests_profile_is_pinned` (`sandbox.rs`), and the profiles share the constant.
 
 **Tried by tests**, from inside, each on something of the test's own or without effect (signal 0 is
 checked like any other and does nothing; `SIGCONT` does nothing to a program that is running; of a
@@ -7210,7 +7228,11 @@ macOS itself may write a crash report into the person's Library folder, as it do
 And the run's own folder stays in the temporary folder when the harness cannot remove it: after a
 clone of a locked file (seen by hand), and maybe after one of a file whose access rules forbid that
 it is deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`), or after a program has
-made folders very deep inside one another (both inferred, not tried).
+made folders very deep inside one another (both inferred, not tried). And what a program puts in its
+folder's place stays when it is a plain file or a pipe: the harness removes with a call that removes
+a folder, or a link without following it, and gives an error for anything else (the call alone tried
+by hand, 2026-12-25: "Not a directory" for a plain file and for a pipe, both still there afterwards),
+and after a run the error is dropped.
 
 **In run, where it may make a second process, it could leave one behind.** The harness ends the
 process group of a test program that passes its limit, and does not when the program ends by itself.
