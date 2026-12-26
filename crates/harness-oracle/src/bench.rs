@@ -149,7 +149,7 @@ pub struct CaseRuns {
 #[derive(Debug)]
 enum Sanitized {
     /// Runners linked with the ASan runtime.
-    Ready { runners: PathBuf },
+    Ready(Built),
     /// Not available here.
     Skipped(&'static str),
 }
@@ -162,7 +162,7 @@ pub struct Scorer {
     _lock: BenchLock,
     suite_dir: PathBuf,
     snapshot: PathBuf,
-    runners: PathBuf,
+    built: Built,
     host: Option<HostDirs>,
     tools: Runner,
     environment: Vec<String>,
@@ -274,21 +274,25 @@ impl Scorer {
                         ),
                     ]);
                     build(&argv, &asan_dir)?;
-                    Sanitized::Ready {
+                    Sanitized::Ready(Built {
                         runners: asan_dir.join(&triple).join("release"),
-                    }
+                        folder: asan_dir,
+                    })
                 }
             },
         };
         environment.push(match &sanitized {
-            Sanitized::Ready { .. } => "sanitized-pass: asan+bounds-safety".to_string(),
+            Sanitized::Ready(_) => "sanitized-pass: asan+bounds-safety".to_string(),
             Sanitized::Skipped(reason) => format!("sanitized-pass: skipped ({reason})"),
         });
         Ok(Scorer {
             _lock: bench_lock,
             suite_dir,
             snapshot: snapshot_root,
-            runners: target_dir.join("release"),
+            built: Built {
+                runners: target_dir.join("release"),
+                folder: target_dir,
+            },
             host,
             tools,
             environment,
@@ -332,7 +336,7 @@ impl Scorer {
             .filter(|n| n.ends_with(".json"))
             .collect();
         names.sort();
-        let runner = built_runner(&self.runners, &case.runner)?;
+        let runner = self.built.runner(&case.runner)?;
 
         let c_results = self
             .side(case, &runner, &vectors_dir, &names, Side::C(c))?
@@ -364,8 +368,8 @@ impl Scorer {
             .collect();
         let mut sanitized: Vec<Option<String>> = vec![None; names.len()];
         let mut sanitized_build = None;
-        if let (Sanitized::Ready { runners }, false) = (&self.sanitized, needs.is_empty()) {
-            let asan_runner = built_runner(runners, &case.runner)?;
+        if let (Sanitized::Ready(built), false) = (&self.sanitized, needs.is_empty()) {
+            let asan_runner = built.runner(&case.runner)?;
             let subset: Vec<String> = needs.iter().map(|&i| names[i].clone()).collect();
             let (results, build) = self.side(
                 case,
@@ -837,19 +841,32 @@ fn a_folder(dir: &Path) -> Result<(), Error> {
     }
 }
 
-/// The runner `name` that the scorer's build left in `runners`: a file there,
-/// and nothing that a link leads to elsewhere.
-fn built_runner(runners: &Path, name: &str) -> Result<PathBuf, Error> {
-    let runner = runners.join(name);
-    let real = runner.canonicalize().map_err(|e| Error::io(&runner, e))?;
-    match real.starts_with(runners) {
-        true => Ok(real),
-        false => Err(Error::Invariant(format!(
-            "the benchmark's scorer was built with a link in the place of its runner {}, which \
-             leads to {}: that is not run",
-            runner.display(),
-            real.display()
-        ))),
+/// What one build of the scorer left.
+#[derive(Debug)]
+struct Built {
+    /// The folder it was built into.
+    folder: PathBuf,
+    /// The folder in it that its runners lie in.
+    runners: PathBuf,
+}
+
+impl Built {
+    /// The runner `name`: a file among the runners, and nothing that a link in
+    /// its place, or in that of a folder above it, leads to elsewhere.
+    fn runner(&self, name: &str) -> Result<PathBuf, Error> {
+        let runner = self.runners.join(name);
+        let real = runner.canonicalize().map_err(|e| Error::io(&runner, e))?;
+        match real.starts_with(&self.runners) {
+            true => Ok(real),
+            false => Err(Error::Invariant(format!(
+                "the benchmark's scorer is built into the folder {folder}, and a link there leads \
+                 from {} to {}, so that is not run: remove the folder {folder}, then run this \
+                 again, and the scorer is built anew",
+                runner.display(),
+                real.display(),
+                folder = self.folder.display()
+            ))),
+        }
     }
 }
 
@@ -1102,17 +1119,31 @@ mod tests {
         }
         assert!(!root.join("nothing").exists(), "nothing was made behind it");
 
-        a_folder(&root.join("built")).expect("made");
-        std::fs::write(root.join("built/runner"), "x").expect("file");
-        link("other/runner", "built/linked");
-        let built = root.join("built");
+        std::fs::create_dir_all(root.join("built/release")).expect("made");
+        std::fs::write(root.join("built/release/runner"), "x").expect("file");
+        link("other/runner", "built/release/linked");
+        link("other", "built/above");
+        let (folder, other) = (root.join("built"), root.join("other/runner"));
+        let built = |runners: &str| Built {
+            runners: folder.join(runners),
+            folder: folder.clone(),
+        };
         assert_eq!(
-            built_runner(&built, "runner").expect("it is there"),
-            built.join("runner")
+            built("release").runner("runner").expect("it is there"),
+            folder.join("release/runner")
         );
-        for (runners, name) in [(&built, "linked"), (&root.join("link"), "runner")] {
-            let words = built_runner(runners, name).expect_err(name).to_string();
-            assert!(words.contains("that is not run"), "{words}");
+        // In the place of the runner, and in that of a folder above it.
+        for (runners, name) in [("release", "linked"), ("above", "runner")] {
+            let words = built(runners).runner(name).expect_err(name).to_string();
+            let (runner, folder) = (folder.join(runners).join(name), folder.display());
+            let said = format!(
+                "is built into the folder {folder}, and a link there leads from {} to {}, so that \
+                 is not run: remove the folder {folder}, then run this again, and the scorer is \
+                 built anew",
+                runner.display(),
+                other.display()
+            );
+            assert!(words.ends_with(&said), "{words}");
         }
     }
 
@@ -1272,7 +1303,7 @@ int main(int argc, char **argv) {
                         .expect("the pipe")
                 });
                 let scorer = one.prepare().expect(way);
-                let both = matches!(scorer.sanitized, Sanitized::Ready { .. });
+                let both = matches!(scorer.sanitized, Sanitized::Ready(_));
                 drop(scorer);
                 for (which, pipe) in pipes.iter_mut().enumerate().take(1 + usize::from(both)) {
                     // What it left said that it was there, and is gone.
