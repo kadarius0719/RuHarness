@@ -211,6 +211,7 @@ static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 /// cancelled.
 struct Going {
     folder: PathBuf,
+    /// Nothing of the run can be alive: none was started, or all ended.
     ended: bool,
     _live: crate::own_tests::Live,
 }
@@ -225,7 +226,7 @@ impl Going {
             .insert(folder.to_path_buf());
         Ok(Going {
             folder: folder.to_path_buf(),
-            ended: false,
+            ended: true,
             _live: live,
         })
     }
@@ -322,18 +323,17 @@ fn run_live(
         // Under the lock, as every program is started: none that is started
         // beside this one takes an end of the socket along.
         let _live = exec::live_lock()?;
-        let (ours, theirs) = UnixStream::pair().map_err(|e| fault(format!("a socket: {e}")))?;
+        let (ours, theirs) =
+            UnixStream::pair().map_err(|e| fault(format!("a socket: {e}; nothing was run")))?;
         cmd.stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         match cmd.spawn() {
             Ok(child) => (child, ours),
-            Err(e) => {
-                going.ended = true;
-                return Ok(Held::NotStarted(format!("{SPAWNING}{shown}`: {e}")));
-            }
+            Err(e) => return Ok(Held::NotStarted(format!("{SPAWNING}{shown}`: {e}"))),
         }
     };
+    going.ended = false;
     // The harness's copy of the launcher's end closes with it, so the socket
     // ends when the launcher does.
     drop(cmd);

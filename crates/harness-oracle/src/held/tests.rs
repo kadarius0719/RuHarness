@@ -562,6 +562,86 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     assert!(!record.forked && record.lists == 0);
 }
 
+/// It asks one more sandbox for itself, for nobody else, and says what it was
+/// told and whether it may still read a file the second one refuses.
+const SECOND: &str = r#"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+int sandbox_init(const char *profile, uint64_t flags, char **why);
+int main(void) {
+  char *why = NULL;
+  const char *second = "(version 1)(allow default)(deny file-read* (literal \"/private/etc/hosts\"))";
+  int first = open("/private/etc/hosts", O_RDONLY) >= 0;
+  int told = sandbox_init(second, 0, &why), e = errno;
+  printf("%d: %s; it could read: %d, and can: %d\n", told, told == 0 ? "" : why ? why : strerror(e),
+         first, open("/private/etc/hosts", O_RDONLY) >= 0);
+  return 0;
+}
+"#;
+
+/// What the telling of a run's processes rests on: none of them can put itself
+/// into a second sandbox, under which its answers would be others. In no
+/// sandbox the same program is given one, so the refusal is the rules'.
+#[test]
+fn no_process_of_a_run_can_enter_a_second_sandbox() {
+    if !confined() {
+        return;
+    }
+    let mut lab = Lab::new("held-second");
+    lab.program = built(&lab.root, "second", SECOND);
+    let free = Command::new(&lab.program).output().expect("it runs");
+    let given = "0: ; it could read: 1, and can: 0\n";
+    assert_eq!(String::from_utf8_lossy(&free.stdout), given);
+    for score in [false, true] {
+        let folder = lab.folder(&format!("run-{score}"));
+        let (out, _) = ran(lab.run(&lab.fence(score, &folder), "", "", 60));
+        let refused = "-1: Operation not permitted; it could read: 1, and can: 1\n";
+        assert_eq!(String::from_utf8_lossy(&out.stdout), refused, "{score}");
+    }
+}
+
+/// The harness of the test below: with room for one more open file, a run needs
+/// a socket's two ends. It does nothing when it is run as a test of its own.
+#[test]
+fn the_harness_without_room_for_a_socket() {
+    if std::env::var_os("RUHARNESS_HELD_SOCKET").is_none() {
+        return;
+    }
+    let lab = Lab::new("held-room");
+    let folder = lab.folder("run");
+    let fence = lab.fence(false, &folder);
+    let mut open: Vec<File> = std::iter::from_fn(|| File::open("/dev/null").ok()).collect();
+    assert!(open.pop().is_some());
+    let words = lab.run(&fence, "plain", "0", 60).expect_err("not run");
+    drop(open);
+    let words = words.to_string();
+    assert!(words.contains("a socket: "), "{words}");
+    assert!(words.contains("; nothing was run"), "{words}");
+    assert!(!may_be_written_in(&folder), "nothing of it is alive");
+}
+
+/// A run for which the harness cannot make its socket was never started: it is
+/// not kept as one that may be alive.
+#[test]
+fn a_run_without_a_socket_is_none_that_may_be_alive() {
+    if !confined() {
+        return;
+    }
+    let test = "held::tests::the_harness_without_room_for_a_socket";
+    let out = Command::new("/bin/sh")
+        .args(["-c", "ulimit -n 64 && exec \"$@\"", "sh"])
+        .arg(std::env::current_exe().expect("this program"))
+        .args(["--exact", test])
+        .env("RUHARNESS_HELD_SOCKET", "1")
+        .output()
+        .expect("it starts");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+}
+
 /// Where the launcher cannot be made, no test program runs, and it is said why.
 #[test]
 fn without_its_launcher_no_test_program_is_run() {
