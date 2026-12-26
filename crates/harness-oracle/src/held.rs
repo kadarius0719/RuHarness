@@ -381,14 +381,20 @@ fn run_live(
         let _ = child.kill();
         exec::kill_process_group(child.id());
         let _ = child.wait();
-        let _ = Command::new(&fence.launcher.program.path)
+        let mut sweep = Command::new(&fence.launcher.program.path);
+        sweep
             .arg("sweep")
             .args(fence.marks())
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+            .stderr(Stdio::null());
+        // Under the lock, as every program is started; waited for without it.
+        let started = {
+            let _live = exec::live_lock_to_end_a_run();
+            sweep.spawn()
+        };
+        let _ = started.and_then(|mut sweep| sweep.wait());
     }
     let _ = child.wait();
     let Some(said) = said else {

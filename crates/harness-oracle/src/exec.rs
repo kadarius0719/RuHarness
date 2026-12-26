@@ -308,6 +308,12 @@ impl Drop for Registered {
 /// group registered.
 pub(crate) struct LiveLock(std::sync::MutexGuard<'static, std::collections::BTreeSet<(u8, u32)>>);
 
+/// The registry's lock, also once cancelled: for what ends a run's processes, and
+/// is waited for by the cancellation itself before it takes this lock for good.
+pub(crate) fn live_lock_to_end_a_run() -> LiveLock {
+    LiveLock(LIVE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Take the registry's lock; [`Error::Interrupted`] once cancelled.
 pub(crate) fn live_lock() -> Result<LiveLock, Error> {
     let guard = LIVE.lock().unwrap_or_else(|e| e.into_inner());
