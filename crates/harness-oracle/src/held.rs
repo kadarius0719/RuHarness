@@ -49,7 +49,7 @@ const KEEPER: Keeper = Keeper {
 };
 
 /// How long the launcher may take to start a program, and to end what it left
-/// and say so (its own bounds are 12 s): then it is taken for stuck.
+/// and say so (its own bounds are 32 s): then it is taken for stuck.
 const PATIENCE: Duration = Duration::from_secs(45);
 
 /// How often the harness looks at the clock and at how much was printed.
@@ -172,6 +172,17 @@ impl Fence {
         [self.marks.mine(), self.home.clone(), self.marks.beside()]
     }
 
+    /// What the rules of the launcher's witness are more than the run's: the
+    /// launcher's own program may start there, for which it must be seen that
+    /// it is there; it may not be read. The program under test is never given
+    /// this line.
+    fn witness(&self) -> Result<String, Error> {
+        Ok(format!(
+            "(allow process-exec* file-test-existence (literal {}))\n",
+            sandbox::sbpl_string(&self.launcher.program.path)?
+        ))
+    }
+
     /// The command that runs `argv` in this confinement: the launcher's.
     pub(crate) fn command(&self, argv: &[String]) -> Result<Vec<String>, Error> {
         let mut out = vec![crate::path_str(&self.launcher.program.path)?.to_string()];
@@ -179,6 +190,7 @@ impl Fence {
         for mark in self.marks() {
             out.push(crate::path_str(&mark)?.to_string());
         }
+        out.push(self.witness()?);
         out.extend(sandbox::wrap(&self.profile, argv));
         Ok(out)
     }
@@ -253,6 +265,9 @@ pub(crate) struct Record {
     pub status: i32,
     /// Whether it ever made a process.
     pub forked: bool,
+    /// Whether, when it did, a process in the run's own rules was told for one
+    /// of the run before any was looked for.
+    pub witnessed: bool,
     /// How many lists of processes were made to find what it left.
     pub lists: u32,
     /// Whether both outputs ended with the run, so that nothing was waited for.
@@ -529,7 +544,8 @@ enum Said {
 }
 
 fn parse(text: &str) -> Said {
-    let (mut status, mut forked, mut lists, mut left) = (None, None, None, None);
+    let (mut status, mut forked, mut witness) = (None, None, None);
+    let (mut lists, mut left) = (None, None);
     let (mut fault, mut alive, mut ended) = (None, false, false);
     for line in text.lines() {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -541,6 +557,7 @@ fn parse(text: &str) -> Said {
             "started" | "end" => {}
             "status" => status = rest.parse::<i32>().ok(),
             "forked" => forked = rest.parse::<u8>().ok().filter(|n| *n < 2),
+            "witness" => witness = rest.parse::<u8>().ok().filter(|n| *n < 2),
             "lists" => lists = rest.parse::<u32>().ok(),
             "left" => left = rest.parse::<u32>().ok(),
             _ => return Said::Nothing,
@@ -549,11 +566,14 @@ fn parse(text: &str) -> Said {
     if let Some(why) = fault {
         return Said::Fault { why, alive };
     }
+    // What a run left is known only by answers that a witness proved.
+    let forked = forked.filter(|_| forked == witness);
     match (status, forked, lists, left) {
         (Some(status), Some(forked), Some(lists), Some(0)) => Said::Record {
             record: Record {
                 status,
                 forked: forked == 1,
+                witnessed: forked == 1,
                 lists,
                 outputs_ended: false,
             },

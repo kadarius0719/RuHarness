@@ -4,11 +4,12 @@
  * profile (docs/SCHEMAS.md, "The confinements of what the harness runs"). The
  * harness starts it, outside the sandbox, and takes its end as the run's end.
  *
- *   heldrun run <inside> <outside> <beside> <argv...>
+ *   heldrun run <inside> <outside> <beside> <witness> <argv...>
  *
  * `argv` is the whole command, `/usr/bin/sandbox-exec -p <profile> <program>`.
  * <inside> and <beside> are two empty folders of the harness's that the run may
- * not write; <outside> is the person's home folder.
+ * not write; <outside> is the person's home folder. <witness> are the lines by
+ * which the witness's rules (below) are more than <profile>.
  * The program gets heldrun's own environment, working folder, standard output and
  * standard error, and an empty standard input; heldrun's descriptor 0 is a
  * socket to the harness. The program is the leader of a new session, and the
@@ -20,10 +21,13 @@
  * group can only be of this run. When it made a process, that group is killed,
  * and then what left it, found by the system's answers (`run_end.c`). Before
  * the program is let go, and again before those answers are used, they are
- * asked for heldrun itself and for the harness, which are not of the run; and
- * at the program's first process they are asked for the program, which is.
- * When one of them is wrong, no process is signalled on such answers, and the
- * run ends in an error.
+ * asked for heldrun itself and for the harness, which are not of the run. And
+ * before they are used they are asked for a witness, which is as one of the
+ * run: heldrun once more, as `heldrun witness`, in the run's own rules and the
+ * lines <witness>, which let that one program start and nothing else. The
+ * program itself never has those lines. When one of the answers is wrong, or
+ * no witness can be had, no process is signalled on such answers, and the run
+ * ends in an error.
  *
  * The run is stopped when the harness closes its side of the socket, when the
  * harness is gone, and at SIGTERM, SIGINT and SIGHUP: the program is killed,
@@ -31,8 +35,9 @@
  *
  * To the harness, a line each: `started` (its clock begins), `ended` (the
  * program ended without being stopped; its clock ends), and the record:
- *   `status <what waitpid gave> `, `forked <0 or 1>`, `lists <how many lists
- *   of processes were made>`, `left <how many could not be killed>`, `end`;
+ *   `status <what waitpid gave> `, `forked <0 or 1>`, `witness <1 when one was
+ *   recognised>`, `lists <how many lists of processes were made>`, `left <how
+ *   many could not be killed>`, `end`;
  * or `unstarted <why>`, `end`: no program was started, for the same reason for
  * which the harness itself could have started none; or `error <why>`, `end`;
  * with `alive` between them when processes of the run may still be there.
@@ -42,11 +47,16 @@
  * kills what is left of a run whose heldrun was itself killed; it ends with 0
  * only when nothing of the run is found any more.
  *
+ *   heldrun witness
+ *
+ * says one byte to its standard output, and ends when its standard input does.
+ *
  * Built from this text after `send_signal.c`, by which every signal goes, and
  * `run_end.c`.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,9 +71,9 @@ extern char **environ;
 /* How long the group is killed again and again before the sweep, which finds
  * its processes too, takes over. */
 #define GROUP_MS 2000
-/* How long a program that made a process may answer as none of the run would
- * (told_from_others). */
-#define ASK_MS 1000
+/* How long the witness may take to say that it runs, and then to end: long, for
+ * a busy computer must not make an error of a run. */
+#define WITNESS_MS 10000
 
 /* What asks heldrun to stop, and SIGPIPE, which must not end it: ignored
  * here, and given back to the program as they were. */
@@ -143,20 +153,61 @@ static void start(char **argv, const int go[2], const int fault[2]) {
   _exit(126);
 }
 
-/* Whether the program, alive and confined, is told for one of the run: if not,
- * what it leaves would not be either. One that is just ending answers nothing
- * any more, so a "no" counts when it is still there ASK_MS later; of one that
- * has ended nothing is learned. */
-static int told_from_others(pid_t child, const struct marks *m) {
-  for (int64_t until = now_ms() + ASK_MS;; nap(1)) {
-    siginfo_t info;
-    memset(&info, 0, sizeof info);
-    if (answers_as_the_run(child, m)) return 1;
-    if (waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT) != 0 ||
-        info.si_pid == child)
-      return 1;
-    if (now_ms() >= until) return 0;
+/* What comes from `fd` within `ms`: 1 a byte, 0 its end, -1 neither. */
+static int hear(int fd, int ms) {
+  const int64_t until = now_ms() + ms;
+  for (;;) {
+    char c;
+    struct pollfd p = {fd, POLLIN, 0};
+    int64_t left = until - now_ms();
+    int n = poll(&p, 1, left > 0 ? (int)left : 0);
+    if (n > 0) n = (int)read(fd, &c, 1) + 1; /* 2 a byte, 1 the end, 0 a fault */
+    if (n > 0) return n - 1;
+    if (left <= 0) return -1;
   }
+}
+
+/* The witness's side: it becomes `sandbox-exec -p <the run's rules and `more`>
+ * <this program> witness`, with nothing open but its two pipes. */
+static void start_witness(char *self, char *more, char **argv, int in,
+                          int out) {
+  size_t room = strlen(argv[2]) + strlen(more) + 1;
+  char *rules = malloc(room);
+  char *command[] = {argv[0], argv[1], rules, self, "witness", NULL};
+  char *nothing[] = {NULL};
+  for (int i = 0; i < N_SIGNALS; i++) sigaction(SIGNALS[i], &before[i], NULL);
+  if (rules != NULL && dup2(in, 0) == 0 && dup2(out, 1) == 1) {
+    snprintf(rules, room, "%s%s", argv[2], more);
+    execve(command[0], command, nothing);
+  }
+  _exit(126);
+}
+
+/* Why the answers for a process that is in the run's rules cannot be used, or
+ * NULL: a witness (above) must be told for one of the run. It is this
+ * program's own child, and is gone when this returns: it ends when its pipe
+ * does, and is killed, by its own number, when it does not. */
+static const char *no_witness(char *self, const struct marks *m, char *more,
+                              char **argv) {
+  int in[2], out[2];
+  if (own_pipe(in) != 0 || own_pipe(out) != 0)
+    return "a pipe for the witness";
+  const pid_t witness = fork();
+  if (witness < 0) return "the witness could not be started";
+  if (witness == 0) start_witness(self, more, argv, in[0], out[1]);
+  close(in[0]);
+  close(out[1]);
+  const char *wrong = NULL;
+  if (hear(out[0], WITNESS_MS) != 1)
+    wrong = "the witness did not start";
+  else if (!of_the_run(witness, m))
+    wrong = "a process of the run is not told from others";
+  close(in[1]);
+  if (hear(out[0], WITNESS_MS) != 0) send_signal(witness, 0, SIGKILL);
+  close(out[0]);
+  while (waitpid(witness, NULL, 0) < 0 && errno == EINTR) {
+  }
+  return wrong;
 }
 
 /* Kill the group `leader` led until nothing in it is left to kill. `leader`
@@ -166,7 +217,7 @@ static void end_group(pid_t leader) {
   while (send_signal(leader, 1, SIGKILL) == 0 && now_ms() < until) nap(1);
 }
 
-static int run(const struct marks *m, char **argv) {
+static int run(char *self, const struct marks *m, char *more, char **argv) {
   const pid_t harness = getppid();
   int go[2], fault[2], null;
   int kq = kqueue();
@@ -233,12 +284,7 @@ static int run(const struct marks *m, char **argv) {
         continue;
       }
       if (seen[i].fflags & NOTE_EXIT) ended = 1;
-      if (!(seen[i].fflags & NOTE_FORK) || forked) continue;
-      forked = 1;
-      if (!stopped && !told_from_others(child, m)) {
-        wrong = "a process of the run is not told from others";
-        stop = 1;
-      }
+      if (seen[i].fflags & NOTE_FORK) forked = 1;
     }
   }
   /* WNOWAIT: the number stays its own until the end work is done. */
@@ -248,11 +294,13 @@ static int run(const struct marks *m, char **argv) {
   }
   if (!stopped) say("ended\n");
 
-  int left = 0;
+  int left = 0, witnessed = 0;
   if (forked) {
     end_group(child);
     if (wrong == NULL) wrong = answers_are_wrong(m, harness);
-    if (wrong == NULL) left = sweep(m);
+    if (wrong == NULL) wrong = no_witness(self, m, more, argv);
+    witnessed = wrong == NULL;
+    if (witnessed) left = sweep(m);
   }
   int status = 0, e = 0;
   while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
@@ -262,22 +310,32 @@ static int run(const struct marks *m, char **argv) {
   if (read(fault[0], &e, sizeof e) == (ssize_t)sizeof e)
     return give_up("unstarted", argv[0], e, 0);
   char line[160];
-  snprintf(line, sizeof line, "status %d\nforked %d\nlists %d\nleft %d\nend\n",
-           status, forked, lists_made, left);
+  snprintf(line, sizeof line,
+           "status %d\nforked %d\nwitness %d\nlists %d\nleft %d\nend\n", status,
+           forked, witnessed, lists_made, left);
   say(line);
   return 0;
 }
 
 int main(int argc, char **argv) {
-  if (argc >= 6 && strcmp(argv[1], "run") == 0) {
+  /* From argv[6] on: sandbox-exec, `-p`, the profile, the program. */
+  if (argc >= 10 && strcmp(argv[1], "run") == 0 && strcmp(argv[7], "-p") == 0) {
     const struct marks marks = {argv[2], argv[3], argv[4]};
-    return run(&marks, argv + 5);
+    return run(argv[0], &marks, argv[5], argv + 6);
   }
   if (argc == 5 && strcmp(argv[1], "sweep") == 0) {
     const struct marks marks = {argv[2], argv[3], argv[4]};
     return answers_are_wrong(&marks, getppid()) == NULL && sweep(&marks) == 0
                ? 0
                : 1;
+  }
+  if (argc == 2 && strcmp(argv[1], "witness") == 0) {
+    char c;
+    if (write(1, "w", 1) != 1) return 1;
+    while (read(0, &c, 1) < 0 && errno == EINTR) {
+    }
+    /* the end */
+    return 0;
   }
   fprintf(stderr, "heldrun: started by the harness only\n");
   return 2;

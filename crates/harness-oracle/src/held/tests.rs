@@ -8,7 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 /// before anything else, so that every process the program makes holds it: the
 /// pipe is at its end only when all of them are gone. The arguments are how a
 /// second process is made, and how the program then ends; it ends only when
-/// that process said that it is where it was sent.
+/// that process said that it is where it was sent, but for `at-once`.
 const PROGRAM: &str = r#"
 #include <fcntl.h>
 #include <signal.h>
@@ -74,7 +74,8 @@ int main(int argc, char **argv) {
       pid = fork();
       if (pid == 0) {
         if (strcmp(way, "setpgid") == 0 && setpgid(0, 0) != 0) _exit(93);
-        if ((strcmp(way, "setsid") == 0 || none || file) && setsid() < 0) _exit(94);
+        if ((strcmp(way, "setsid") == 0 || strcmp(way, "at-once") == 0 ||
+             none || file) && setsid() < 0) _exit(94);
         /* Each in a session of its own starts the next, and ends. */
         for (int i = 0; strcmp(way, "chain") == 0 && i < 20; i++) {
           if (setsid() < 0) _exit(95);
@@ -86,6 +87,7 @@ int main(int argc, char **argv) {
       }
     }
     if (pid < 0) _exit(97);
+    if (strcmp(way, "at-once") == 0) return 0;
     close(told[1]);
     if (read(told[0], &c, 1) != 1) _exit(98);
   }
@@ -246,12 +248,102 @@ fn what_a_program_started_is_gone_when_its_run_has_ended() {
             let said: &[u8] = if made { b"h" } else { b"" };
             assert_eq!(gone.read(), (said.to_vec(), true), "{what}");
             assert_eq!(record.forked, made, "{what}");
+            assert_eq!(record.witnessed, made, "{what}");
             assert_eq!(record.lists > 0, made, "{what}: {record:?}");
             // It held the output open too, and nothing was waited for.
             assert!(record.outputs_ended, "{what}");
             assert!(!may_be_written_in(&folder), "{what}");
         }
     }
+}
+
+/// A program that ends the moment it has made a process, which leaves for a
+/// session of its own: of the program nothing can be asked any more, and what
+/// it left is found all the same, for a witness was told for one of the run.
+#[test]
+fn what_a_program_left_as_it_ended_is_found() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-at-once");
+    for i in 0..20 {
+        let folder = lab.folder(&format!("run-{i}"));
+        let gone = Gone::open(&folder);
+        let fence = lab.fence(i % 2 == 1, &folder);
+        let (out, record) = ran(lab.run(&fence, "at-once", "0", 60));
+        let ended = matches!(out.end, ChildEnd::Exited(s) if s.success());
+        assert!(ended && record.forked && record.witnessed, "{i}: {out:?}");
+        // The other had the time to say that it is there, or not.
+        assert!(gone.read().1, "{i}: a process is left");
+    }
+}
+
+/// The run of `cmd` with one thing more: descriptor 9 of the launcher, and so of
+/// all that it starts, is the run's pipe.
+fn run_with_the_pipe(lab: &Lab, fence: &Fence) -> Result<Held, Error> {
+    let argv = fence.command(&lab.argv("fork", "0")).expect("a command");
+    let mut line = ["/bin/sh", "-c", "exec 9>gone \"$@\"", "sh"]
+        .map(str::to_string)
+        .to_vec();
+    line.extend(argv);
+    let cmd = scrubbed_command(&line, exec::BUILT_ENV, &fence.folder).expect("a command");
+    run(fence, cmd, "program", Duration::from_secs(60), 1 << 20)
+}
+
+/// The witness is gone when the run has ended, as the run's processes are, also
+/// one that does not end by itself; and one that does not start is no witness.
+/// The program is never given the line of rules that lets the witness start.
+#[test]
+fn the_witness_is_gone_too() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-witness");
+    let changed = |by: &[(&str, &str)]| {
+        by.iter().fold(HELDRUN_C.to_string(), |text, (what, to)| {
+            assert_eq!(text.matches(what).count(), 1, "{what}");
+            text.replace(what, to)
+        })
+    };
+    let (says, ends) = ("if (write(1, \"w\", 1) != 1) return 1;", "/* the end */");
+    // It says on the run's pipe that it is there, so that the pipe is seen to be
+    // open in it.
+    let tells = format!("write(9, \"w\", 1); {says}");
+    let telling = changed(&[(says, &tells)]);
+    let stays = changed(&[
+        (says, &tells),
+        (ends, "for (;;) pause();"),
+        ("#define WITNESS_MS 10000", "#define WITNESS_MS 3000"),
+    ]);
+    let starts_not = changed(&[(says, "write(9, \"w\", 1); return 1;")]);
+    for (name, source) in [
+        ("as it is", None),
+        ("telling", Some(telling)),
+        ("staying", Some(stays)),
+    ] {
+        let folder = lab.folder(name);
+        let gone = Gone::open(&folder);
+        let fence = match &source {
+            Some(source) => with_launcher(&lab, &folder, source),
+            None => lab.fence(false, &folder),
+        };
+        let launcher = crate::path_str(&fence.launcher.program.path).expect("UTF-8");
+        assert!(fence.witness().expect("a line").contains(launcher));
+        assert!(!fence.profile.contains(launcher), "{name}");
+        let (_, record) = ran(run_with_the_pipe(&lab, &fence));
+        assert!(record.witnessed, "{name}");
+        let said: &[u8] = if source.is_some() { b"hw" } else { b"h" };
+        assert_eq!(gone.read(), (said.to_vec(), true), "{name}");
+    }
+    let folder = lab.folder("not started");
+    let gone = Gone::open(&folder);
+    let fence = with_launcher(&lab, &folder, &starts_not);
+    let words = run_with_the_pipe(&lab, &fence).expect_err("no result");
+    let words = words.to_string();
+    assert!(words.contains("the witness did not start"), "{words}");
+    assert!(words.contains(MAY_BE_ALIVE), "{words}");
+    assert_eq!(gone.read(), (b"hw".to_vec(), true));
+    NOT_ENDED.lock().expect("no panic").remove(&folder);
 }
 
 /// How the program ends reaches the harness as it does without a launcher,
@@ -494,7 +586,7 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         silent,
         String::new(),
         says("started\nended\nstatus 0\nend\n"),
-        says("started\nended\nstatus 0\nforked 1\nlists 9\nleft 2\nend\n"),
+        says("started\nended\nstatus 0\nforked 1\nwitness 1\nlists 9\nleft 2\nend\n"),
     ]
     .map(|body| {
         // Asked to sweep, it cannot either.
@@ -523,9 +615,10 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
 }
 
 /// The questions must tell the run from every other process, and the launcher
-/// makes sure of it: without the folder beside the run's nothing is started, and
-/// a program that answers as no program of the run would is ended, its group
-/// with it, and nothing is signalled on such answers.
+/// makes sure of it: without the folder beside the run's nothing is started; and
+/// where a process in the run's rules answers as none of the run would, the
+/// group of a program that made one is ended, but nothing is signalled on such
+/// answers, whether the program ended at once or had to be stopped.
 #[test]
 fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     if !confined() {
@@ -542,17 +635,19 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     assert!(!may_be_written_in(&folder));
 
     // The score profile without the added lines may read that folder.
-    let folder = lab.folder("no-line");
-    let mut fence = lab.fence(true, &folder);
-    fence.profile = lab.profile(true, &folder);
-    let gone = Gone::open(&folder);
-    let words = lab.run(&fence, "fork", "waits", 60).expect_err("no result");
-    let words = words.to_string();
-    assert!(words.contains("not told from others"), "{words}");
-    assert!(words.contains(MAY_BE_ALIVE), "{words}");
-    assert!(gone.read().1, "its group was ended");
-    assert!(may_be_written_in(&folder));
-    NOT_ENDED.lock().expect("no panic").remove(&folder);
+    for (end, secs) in [("0", 60), ("waits", 1)] {
+        let folder = lab.folder(&format!("no-line-{end}"));
+        let mut fence = lab.fence(true, &folder);
+        fence.profile = lab.profile(true, &folder);
+        let gone = Gone::open(&folder);
+        let words = lab.run(&fence, "fork", end, secs).expect_err("no result");
+        let words = words.to_string();
+        assert!(words.contains("not told from others"), "{end}: {words}");
+        assert!(words.contains(MAY_BE_ALIVE), "{end}: {words}");
+        assert!(gone.read().1, "{end}: its group was ended");
+        assert!(may_be_written_in(&folder));
+        NOT_ENDED.lock().expect("no panic").remove(&folder);
+    }
     // One that makes no process is not asked about.
     let folder = lab.folder("no-line-plain");
     let mut fence = lab.fence(true, &folder);
@@ -676,10 +771,11 @@ fn a_changed_launcher_is_not_run() {
 /// The record is read strictly: what is missing or strange is no run.
 #[test]
 fn a_record_is_read_strictly() {
-    let whole = "started\nended\nstatus 11\nforked 1\nlists 9\nleft 0\nend\n";
+    let whole = "started\nended\nstatus 11\nforked 1\nwitness 1\nlists 9\nleft 0\nend\n";
     let record = Record {
         status: 11,
         forked: true,
+        witnessed: true,
         lists: 9,
         outputs_ended: false,
     };
@@ -688,7 +784,13 @@ fn a_record_is_read_strictly() {
     let not = whole.replace("ended\n", "");
     let ended = false;
     assert_eq!(parse(&not), Said::Record { record, ended });
-    for line in ["status 11\n", "forked 1\n", "lists 9\n", "left 0\n"] {
+    for line in [
+        "status 11\n",
+        "forked 1\n",
+        "witness 1\n",
+        "lists 9\n",
+        "left 0\n",
+    ] {
         assert_eq!(parse(&whole.replace(line, "")), Said::Nothing, "{line}");
         let word = line.split(' ').next().expect("a word");
         let odd = whole.replace(line, &format!("{word} -\n"));
