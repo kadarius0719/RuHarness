@@ -299,7 +299,7 @@ fn changes(since: &Since, text: SuiteText, files: FilesSince) -> Vec<String> {
         said.push(format!("{} left Rust", pieces(since.left)));
     }
     if since.only_order {
-        said.push(ORDER_CHANGED.into());
+        said.push("the plan's order changed".into());
     }
     if text == SuiteText::Changed {
         said.push(format!("the suite changed in {}", ot::SUITES_FILE));
@@ -319,13 +319,10 @@ fn changes(since: &Since, text: SuiteText, files: FilesSince) -> Vec<String> {
     said
 }
 
-const ORDER_CHANGED: &str = "the plan's order changed";
-
 /// What is different since the result, after it.
 fn since_then(changed: &[String]) -> String {
     match changed {
         [] => "; the pieces' Rust is the same since".into(),
-        [one] if one == ORDER_CHANGED => format!("; since then only {one}"),
         several => format!("; since then {}", list(several)),
     }
 }

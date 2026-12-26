@@ -213,7 +213,7 @@ fn a_finding_is_said_in_full() {
 }
 
 /// No more than the plan's order: the Rust is the same, and is not called
-/// another. With something else beside it, it is not the only one.
+/// another; nor is it said that nothing else changed, which nobody looked at.
 #[test]
 fn an_old_finding_says_what_changed_and_no_more() {
     let old = |text| {
@@ -223,7 +223,7 @@ fn an_old_finding_says_what_changed_and_no_more() {
     };
     assert_eq!(
         old(SuiteText::Same),
-        "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then only the plan's \
+        "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then the plan's \
          order changed: harness own-tests run --suite cli"
     );
     assert_eq!(
@@ -315,7 +315,7 @@ fn a_suite_gone_from_the_file_is_said_so_first() {
     for (since, words) in [
         (SAME, "the pieces' Rust is the same since"),
         (changed(3, 0, 0), "since then the Rust of 3 pieces changed"),
-        (ORDER, "since then only the plan's order changed"),
+        (ORDER, "since then the plan's order changed"),
     ] {
         let line = format!(
             "own tests: cli: gone from suites.toml; did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); \
@@ -719,7 +719,7 @@ fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
         assert_eq!(
             old(ORDER, FILES, &|r| differ(r, 1)),
             format!(
-                "real inputs: 1 of 4 runs differed ({of}) {day}; since then only the plan's order \
+                "real inputs: 1 of 4 runs differed ({of}) {day}; since then the plan's order \
                  changed: {run}"
             )
         );

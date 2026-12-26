@@ -4,14 +4,16 @@
 //! such a line may hold, each with what has to be so for it, its tense too; a
 //! word no claim knows fails. [`hold_own`] then asks that the line is full: the
 //! day, how many pieces were in Rust, the accepted ones whose C was used, what
-//! is different now, a finding as one, the command. [`REAL_CLAIMS`] and
-//! [`hold_real`] do the same for real inputs.
+//! is different now, what it came to where that is told, the command.
+//! [`REAL_CLAIMS`] and [`hold_real`] do the same for real inputs.
 //!
-//! The grids hold every state of one result the two functions can meet: how it
-//! ended, what became of the pieces in Rust, of the suite's text and of the
-//! files beside the inputs, where it was made, whether the file holds a suite,
-//! whether the report counts the pieces, with and without `--tool`. The
-//! numbers, the names and the forms of the command are examples.
+//! The grids hold every way one result can end, every way the pieces in Rust
+//! and the suite's text can have become others, every place it can be from,
+//! with and without a suite in the file, a count of the pieces and `--tool`.
+//! The files beside the inputs are held in seven mixtures, not in every one;
+//! the numbers, the names and the forms of the command are examples. A
+//! `ran_at` that is no time is in no grid: a test by hand holds it
+//! (`what_is_no_time_has_no_day`).
 
 use super::*;
 use crate::features::Sample;
@@ -221,9 +223,6 @@ const OWN_CLAIMS: &[Claim<SuiteToday>] = &[
     claim("the pieces' Rust is the same since", |s, _, _| {
         here(s) && of_the_rust(s) && s.since == SAME
     }),
-    claim("since then only the plan's order changed", |s, _, _| {
-        here(s) && is_finding(s) && s.since == ORDER && s.text != SuiteText::Changed
-    }),
     claim("since then", |s, _, _| {
         here(s) && is_finding(s) && differs(s)
     }),
@@ -364,6 +363,23 @@ fn command_for(
     (holds_one && !nothing_new).then(|| format!("harness own-tests run{one}{tool}"))
 }
 
+/// What a line that tells this outcome says of it, now or then.
+fn outcome_words(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Passes => "pass",
+        Outcome::RustDoesNotPass => "not pass with the Rust",
+        Outcome::NothingInRust => " ready, ",
+        Outcome::CDoesNotPass => "not pass with the C",
+        Outcome::StandInPasses => " with a program that only fails",
+        Outcome::StandInOutOfTime => {
+            "had not ended with a program that only fails when its time was up"
+        }
+        Outcome::NotPrepared => "could not be prepared",
+        Outcome::OutOfTime => "had not ended with the C when its time was up",
+        Outcome::NotStarted => "could not be started",
+    }
+}
+
 /// Holds the line on `s` against the claims, and to say all there is.
 fn hold_own(line: &str, s: &SuiteToday, command: Option<&str>) -> Result<(), String> {
     let start = format!("own tests: {}: ", s.report.suite.name);
@@ -412,6 +428,9 @@ fn hold_own(line: &str, s: &SuiteToday, command: Option<&str>) -> Result<(), Str
     }
     if is_finding(s) {
         has(said, "not pass with the Rust")?;
+    }
+    if told {
+        has(said, outcome_words(s.report.outcome))?;
     }
     // Where the outcome is said of the Rust, and nothing is different.
     let told = is_finding(s) || matches!(s.text, SuiteText::Same | SuiteText::NotKnown);
@@ -696,9 +715,6 @@ const REAL_CLAIMS: &[Claim<ReportToday>] = &[
     ),
     // What is different now.
     claim("the pieces' Rust is the same since", |r, _, _| current(r)),
-    claim("since then only the plan's order changed", |r, _, _| {
-        outdated(r) && finds(r) && r.since == ORDER && r.files == FILES
-    }),
     claim("since then", |r, _, _| outdated(r) && finds(r)),
     claim("its last result", |r, _, _| outdated(r) && !finds(r)),
     claim("from before", |r, _, _| outdated(r) && !finds(r)),
@@ -1240,6 +1256,27 @@ fn the_claims_refuse_what_is_not_so() {
     ] {
         assert_eq!(own(&came, &bad), Err(why.to_string()), "{bad}");
     }
+    // The plan's order is another, and what else is the status cannot see.
+    let order = finding(ORDER, &[]);
+    let good = format!("did not pass with the Rust {day}; since then the plan's order changed");
+    assert_eq!(own(&order, &good), Ok(()));
+    let bad = good.replace("since then the", "since then only the");
+    let why = "no claim is known for \"only\"".to_string();
+    assert_eq!(own(&order, &bad), Err(why));
+    // As it was, and no finding: what it came to is not left out.
+    let c_fails = suite("cli", Outcome::CDoesNotPass);
+    let rest = "(2026-12-20 UTC), so nothing is said of the Rust";
+    let good = format!("does not pass with the C {rest}");
+    assert_eq!(own(&c_fails, &good), Ok(()));
+    let why = "\"not pass with the C\" is left out".to_string();
+    assert_eq!(own(&c_fails, rest), Err(why));
+    let passes = suite("cli", Outcome::Passes);
+    let rest = format!("{day}; the pieces' Rust is the same since");
+    let good = format!("own tests: cli: passes {rest}");
+    assert_eq!(hold_own(&good, &passes, None), Ok(()));
+    let why = "\"pass\" is left out".to_string();
+    let bad = format!("own tests: cli: {rest}");
+    assert_eq!(hold_own(&bad, &passes, None), Err(why));
     // The pieces: none named, not all of them, and more than there are.
     let c = finding(changed(1, 0, 0), &["u-b", "u-c"]);
     let since = format!("{day}; since then the Rust of 1 piece changed");
@@ -1368,18 +1405,18 @@ fn the_claims_refuse_what_is_not_so() {
                 "\"no run could be compared\" does not hold",
             ),
             (
-                format!(
-                    "3 of 4 runs differed ({all}) {day}; since then only the plan's order changed"
-                ),
-                "\"since then only the plan's order changed\" does not hold",
-            ),
-            (
                 "its last result (2026-12-20 UTC) is from before the Rust of 2 pieces changed"
                     .into(),
                 "\"its last result\" does not hold",
             ),
         ],
     );
+    // The plan's order is another, and what else is the status cannot see.
+    let order = aged(some.clone(), ORDER, FILES);
+    let good = format!("3 of 4 runs differed ({all}) {day}; since then the plan's order changed");
+    assert_eq!(real(&order, &good), Ok(()));
+    let bad = good.replace("since then the", "since then only the");
+    refused(&order, &[(bad, "no claim is known for \"only\"")]);
     // An old result that is no finding: no word of its outcome.
     let agreed = aged(inputs(4), changed(2, 0, 0), FILES);
     let good = "its last result (2026-12-20 UTC) is from before the Rust of 2 pieces changed";
