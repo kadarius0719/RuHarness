@@ -24,8 +24,17 @@ pub(crate) fn remove(path: &Path) -> Result<(), Error> {
     }
 }
 
-/// What [`remove_or_note`] could not remove, and why.
-static NOT_REMOVED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+/// Why a folder of the harness's own is still there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum There {
+    /// It was left on purpose ([`left_alone`]).
+    LeftAlone,
+    /// It could not be removed, and the system's word why.
+    NotRemoved(String),
+}
+
+/// The folders of the harness's own that are still there, to be told.
+static STILL_THERE: Mutex<Vec<(PathBuf, There)>> = Mutex::new(Vec::new());
 
 /// [`remove`] where nobody waits for the answer (a guard that goes out of
 /// scope): what could not be removed is noted, for [`not_removed`] to say at
@@ -36,37 +45,75 @@ pub(crate) fn remove_or_note(path: &Path) {
             Error::Io { source, .. } => source.to_string(),
             e => e.to_string(),
         };
-        note(path, &why);
+        note(path, There::NotRemoved(why));
     }
 }
 
-/// Note that `path` was not removed, and why.
-pub(crate) fn note(path: &Path, why: &str) {
-    NOT_REMOVED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((path.to_path_buf(), why.to_string()));
+/// Note that `path` was left as it is, for processes of a program that ran
+/// there may be there still.
+pub(crate) fn left_alone(path: &Path) {
+    note(path, There::LeftAlone);
 }
 
-/// One line on the folders of its own that the harness could not remove, for
-/// a person to read; `None` when there is none, or it was said before.
-pub fn not_removed() -> Option<String> {
-    let noted = std::mem::take(&mut *NOT_REMOVED.lock().unwrap_or_else(|e| e.into_inner()));
+/// Whether `path` is noted as left on purpose, and not said yet (tests).
+#[cfg(test)]
+pub(crate) fn is_left_alone(path: &Path) -> bool {
+    let noted = STILL_THERE.lock().unwrap_or_else(|e| e.into_inner());
+    noted.contains(&(path.to_path_buf(), There::LeftAlone))
+}
+
+fn note(path: &Path, there: There) {
+    let mut noted = STILL_THERE.lock().unwrap_or_else(|e| e.into_inner());
+    let one = (path.to_path_buf(), there);
+    if !noted.contains(&one) {
+        noted.push(one);
+    }
+}
+
+/// The folders of its own that the harness did not remove, for a person to
+/// read: a line for those left on purpose, about which there is something to
+/// do first, then one for those that could not be removed. Each is said once.
+pub fn not_removed() -> Vec<String> {
+    let noted = std::mem::take(&mut *STILL_THERE.lock().unwrap_or_else(|e| e.into_inner()));
     words(&noted)
 }
 
-fn words(noted: &[(PathBuf, String)]) -> Option<String> {
-    let (path, why) = noted.first()?;
-    let more = match noted.len() - 1 {
-        0 => String::new(),
-        1 => " (and one more)".to_string(),
-        n => format!(" (and {n} more)"),
+fn words(noted: &[(PathBuf, There)]) -> Vec<String> {
+    let mut lines = Vec::new();
+    // Every one of them is named: a run leaves two, and a person is to find both.
+    let left: Vec<String> = (noted.iter())
+        .filter(|(_, there)| *there == There::LeftAlone)
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    // What to do comes before the names: a screen may cut a long line.
+    let (what, them) = match left.len() {
+        1 => ("a folder was left as it is".to_string(), "it"),
+        n => (format!("{n} folders were left as they are"), "them"),
     };
-    Some(format!(
-        "a folder the harness worked in could not be removed: {}{more}: {why}. No result hangs on \
-         it, and you can remove it yourself",
-        path.display()
-    ))
+    if !left.is_empty() {
+        lines.push(format!(
+            "{what}, for processes of a program that ran there may still be running. Restarting \
+             the computer ends them; then you can remove {them} yourself: {}",
+            left.join(", ")
+        ));
+    }
+    let mut failed = noted.iter().filter_map(|(path, there)| match there {
+        There::NotRemoved(why) => Some((path, why)),
+        There::LeftAlone => None,
+    });
+    if let Some((path, why)) = failed.next() {
+        let more = match failed.count() {
+            0 => String::new(),
+            1 => " (and one more)".to_string(),
+            n => format!(" (and {n} more)"),
+        };
+        lines.push(format!(
+            "a folder the harness worked in could not be removed: {}{more}: {why}. No result hangs \
+             on it, and you can remove it yourself",
+            path.display()
+        ));
+    }
+    lines
 }
 
 /// Every folder from `path` down readable and writable by its owner, so that
@@ -266,7 +313,7 @@ mod tests {
         let tmp = TempDir::new("clear-many");
         let run = tmp.path().join("run");
         let shut = |dir: &Path| {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0)).expect("mode");
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).expect("mode");
         };
         for (folders, starts) in [(0, 0), (1, 1), (150, 1)] {
             std::fs::create_dir(&run).expect("folder");
@@ -331,23 +378,53 @@ mod tests {
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o500)).expect("mode");
         remove_or_note(&stays);
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).expect("mode");
-        let noted = NOT_REMOVED.lock().expect("no panic").clone();
-        assert!(noted
-            .iter()
-            .any(|(path, why)| path == &stays && why.contains("denied")));
-        assert_eq!(words(&[]), None);
-        let one = (PathBuf::from("/t/r1"), "Permission denied".to_string());
-        let line = words(std::slice::from_ref(&one)).expect("said");
+        let noted = STILL_THERE.lock().expect("no panic").clone();
+        assert!(noted.iter().any(|(path, there)| {
+            let why = "Permission denied";
+            path == &stays && matches!(there, There::NotRemoved(w) if w.starts_with(why))
+        }));
+        assert!(words(&[]).is_empty());
+        let one = |n: u8| {
+            let why = "Permission denied".to_string();
+            (PathBuf::from(format!("/t/r{n}")), There::NotRemoved(why))
+        };
         assert_eq!(
-            line,
-            "a folder the harness worked in could not be removed: /t/r1: Permission denied. No \
-             result hangs on it, and you can remove it yourself"
+            words(&[one(1)]),
+            [
+                "a folder the harness worked in could not be removed: /t/r1: Permission denied. No \
+                 result hangs on it, and you can remove it yourself"
+            ]
         );
-        assert!(words(&[one.clone(), one.clone()])
-            .expect("said")
-            .contains("/t/r1 (and one more): "));
-        assert!(words(&[one.clone(), one.clone(), one])
-            .expect("said")
-            .contains("/t/r1 (and 2 more): "));
+        assert!(words(&[one(1), one(2)])[0].contains("/t/r1 (and one more): "));
+        assert!(words(&[one(1), one(2), one(3)])[0].contains("/t/r1 (and 2 more): "));
+    }
+
+    /// A folder left on purpose has words of its own, which say what to do before
+    /// it is removed; whatever else was noted, before or after, they come first,
+    /// and each such folder is named.
+    #[test]
+    fn a_folder_left_on_purpose_is_said_in_words_of_its_own() {
+        let left = |n: u8| (PathBuf::from(format!("/t/left{n}")), There::LeftAlone);
+        let failed = (
+            PathBuf::from("/t/r1"),
+            There::NotRemoved("Permission denied".into()),
+        );
+        assert_eq!(
+            words(&[left(1)]),
+            [
+                "a folder was left as it is, for processes of a program that ran there may still \
+                 be running. Restarting the computer ends them; then you can remove it yourself: \
+                 /t/left1"
+            ]
+        );
+        let both = words(&[failed.clone(), left(1), failed, left(2)]);
+        assert_eq!(both.len(), 2);
+        assert_eq!(
+            both[0],
+            "2 folders were left as they are, for processes of a program that ran there may still \
+             be running. Restarting the computer ends them; then you can remove them yourself: \
+             /t/left1, /t/left2"
+        );
+        assert!(both[1].starts_with("a folder the harness worked in could not be removed: /t/r1 "));
     }
 }

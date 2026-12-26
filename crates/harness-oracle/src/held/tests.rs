@@ -999,6 +999,7 @@ fn a_live_run_keeps_its_folder_and_its_marks() {
         for dir in [&folder, &marks] {
             assert!(may_be_written_in(dir), "{}", dir.display());
             crate::featuremap::drop_live_dir(dir);
+            assert!(crate::clear::is_left_alone(dir), "{}", dir.display());
         }
         let there = [
             marks.join("mine"),

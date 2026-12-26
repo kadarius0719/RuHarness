@@ -7274,7 +7274,10 @@ for it a level at a time, and those of a level share one start of `/bin/chmod -h
 fit in 128 KiB, so a run that leaves very many does not hold the harness by the start of a program for
 each (`folders_that_were_shut_share_one_program`, `clear.rs`). When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
-(`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`).
+(`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`). Folders that were left on purpose, for
+processes of a run may still be there (below), have a line of their own before that one: it names each,
+and says that restarting the computer ends those processes and that they can be removed after that
+(`a_folder_left_on_purpose_is_said_in_words_of_its_own`, `clear.rs`).
 
 **In run and in the scorer's confinement, where it may make a second process, none outlives the
 run** (since 2026-12-26; `held.rs`). The program is started by a small helper of the harness's

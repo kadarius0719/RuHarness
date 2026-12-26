@@ -1199,10 +1199,11 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
-/// Say on stderr, in one line, which folder of its own the harness could not
-/// remove; no exit code hangs on it.
+/// Say on stderr which folders of its own the harness did not remove, a line
+/// for those it left on purpose and one for those it could not remove; no exit
+/// code hangs on it.
 fn tell_not_removed() {
-    if let Some(words) = harness_oracle::not_removed() {
+    for words in harness_oracle::not_removed() {
         let _ = writeln!(
             std::io::stderr(),
             "harness: {}",

@@ -867,10 +867,7 @@ pub(crate) fn drop_live_dir(dir: &Path) {
 /// that is said.
 fn remove_unless_in_use(dir: &Path) {
     if crate::live_runs::may_be_written_in(dir) {
-        crate::clear::note(
-            dir,
-            "processes of the program that ran there may still be running",
-        );
+        crate::clear::left_alone(dir);
     } else {
         crate::clear::remove_or_note(dir);
     }
