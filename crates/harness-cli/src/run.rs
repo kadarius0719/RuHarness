@@ -700,7 +700,7 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
 
 /// Every piece is in Rust: the check on many real inputs (`harness inputs
 /// check`, as typed with no flags; passed over when its report is up to
-/// date and agrees), then, when a folder was given or an earlier export is
+/// date, agrees and was made on this computer, [`inputs_agree_already`]), then, when a folder was given or an earlier export is
 /// on record, the program written by `harness export`; else the command
 /// that writes it. A difference ends it with the check's own lines and 10.
 /// While pieces are `behind`, the program is not written:
@@ -711,14 +711,9 @@ fn finish(
     args: &RunArgs,
     behind: &crate::behind::Behind,
 ) -> Result<u8> {
-    use harness_core::inputs_check as ic;
-    let report = ic::load(ledger);
-    let agrees_now = report.as_ref().is_some_and(|r| r.agrees())
-        && ic::state(&ctx.root, report.as_ref(), &ic::pieces_now(ctx)) == ic::State::Fresh;
-    if agrees_now {
-        out("run: every piece is in Rust, and the check on many real inputs agrees already".into());
-    } else {
-        out("run: every piece is in Rust — now the check on many real inputs".into());
+    let (agrees_already, line) = inputs_agree_already(ctx);
+    out(format!("run: {line}"));
+    if !agrees_already {
         let code = crate::inputs::cmd_check(args.target.clone(), args.allow_unsandboxed, None)?;
         if code != 0 {
             out(
@@ -758,6 +753,39 @@ fn finish(
         args.name.as_deref(),
         args.allow_unsandboxed,
     )
+}
+
+/// Whether the check on many real inputs need not be made again now that
+/// every piece is in Rust: its report is up to date, agrees, and is known to
+/// have been made on this computer. With the line that says so.
+fn inputs_agree_already(ctx: &TargetContext) -> (bool, String) {
+    use harness_core::adopt::Made;
+    use harness_core::inputs_check as ic;
+    let now = "every piece is in Rust — now the check on many real inputs";
+    let agrees = match ic::today(ctx, &ic::pieces_now(ctx)) {
+        ic::Today::Read(read) if read.state == ic::State::Fresh && read.report.agrees() => {
+            Some(read.made)
+        }
+        _ => None,
+    };
+    match agrees {
+        Some(Made::Here) => (
+            true,
+            "every piece is in Rust, and the check on many real inputs agrees already".into(),
+        ),
+        Some(Made::CameWith) => (
+            false,
+            format!("{now} (its report came with this project, so it is made again here)"),
+        ),
+        Some(Made::NotKnown) => (
+            false,
+            format!(
+                "{now} (its report is not known to have been made on this computer, so it is \
+                 made again)"
+            ),
+        ),
+        None => (false, now.into()),
+    }
 }
 
 /// The export this run would end with, as a command: the folder and the name
@@ -1228,6 +1256,102 @@ fn rust(args: &RunArgs, id: &str) -> Ended {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A report that agrees lets the check be passed over only where it is
+    /// known to have been made here.
+    #[test]
+    fn a_report_that_came_with_the_project_does_not_stand_for_the_check() {
+        use harness_core::{adopt, inputs_check as ic};
+        adopt::testing::adoption_file();
+        let root = std::env::temp_dir().join(format!(
+            "harness-cli-run-came-{}-{}",
+            std::process::id(),
+            harness_core::hash::random_hex(4)
+        ));
+        let rust = "migration/units/u-a/rs/src/lib.rs";
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        for (path, text) in [
+            (
+                "harness.toml",
+                "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n",
+            ),
+            ("src/a.c", "int main(void) { return 0; }\n"),
+            ("migration/facts.jsonl", ""),
+            (
+                "migration/plan.toml",
+                "schema_version = 1\n\n[[unit]]\nid = \"u-a\"\nstatus = \"verified\"\n\
+                 symbols = []\nfiles = []\n[unit.oracle]\nkind = \"x\"\nrust_crate = \"rs\"\n",
+            ),
+            (rust, "// 1\n"),
+        ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        // Its pieces are read before the folder may be opened as a target.
+        let plan = harness_core::Plan::load(&root.join("migration/plan.toml")).unwrap();
+        let config = root.join("harness.toml");
+        let ctx = TargetContext {
+            root: root.clone(),
+            ledger: root.join("migration"),
+            tool: None,
+            config: harness_core::config::TargetConfig::load_file(&config, &root).unwrap(),
+        };
+        let pieces = ic::pieces_now_in(&ctx, &harness_core::deps::Lookup::new(&plan));
+        assert_eq!(pieces.len(), 1);
+        let path = root.join("migration/inputs-check.json");
+        let write = |ran_at: &str| {
+            let report = serde_json::json!({
+                "schema": ic::SCHEMA_NAME, "schema_version": ic::SCHEMA_VERSION,
+                "ran_at": ran_at, "programs": {"c": "c", "mixed": "m"},
+                "pieces": [{"unit": "u-a", "rust": pieces[0].1, "in_use": "rust"}],
+                "run_timeout_secs": 10, "shapes": [], "shapes_left_out": 0,
+                "counts": ic::Counts { runs: 1, identical: 1, ..ic::Counts::default() },
+                "differences": []
+            });
+            std::fs::write(&path, report.to_string()).unwrap();
+        };
+        write("2020-01-01T00:00:00Z");
+        assert!(ic::load(&Ledger::of(&ctx)).is_some_and(|r| r.agrees()));
+        adopt::adopt(&root).unwrap();
+        assert_eq!(
+            inputs_agree_already(&ctx),
+            (
+                false,
+                "every piece is in Rust — now the check on many real inputs (its report came with \
+                 this project, so it is made again here)"
+                    .to_string()
+            )
+        );
+        write("2020-01-02T00:00:00Z");
+        assert_eq!(
+            inputs_agree_already(&ctx),
+            (
+                false,
+                "every piece is in Rust — now the check on many real inputs (its report is not \
+                 known to have been made on this computer, so it is made again)"
+                    .to_string()
+            )
+        );
+        write(&harness_core::ledger::now_utc());
+        assert_eq!(
+            inputs_agree_already(&ctx),
+            (
+                true,
+                "every piece is in Rust, and the check on many real inputs agrees already"
+                    .to_string()
+            )
+        );
+        std::fs::write(root.join(rust), "// 2\n").unwrap();
+        assert_eq!(
+            inputs_agree_already(&ctx),
+            (
+                false,
+                "every piece is in Rust — now the check on many real inputs".to_string()
+            )
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Three in a row that could not be judged: what is behind it is said of
     /// each piece as it was, the machine only where the C did not end.
