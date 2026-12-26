@@ -25,11 +25,16 @@
 //!   under any home folder, the mounted volumes, the shared and the person's
 //!   temporary folders and the target root, except the binary, explicitly
 //!   listed input files and the run's own fresh temp dir, and no writes but to
-//!   that dir. A candidate can thereby no longer read an earlier run's output
-//!   (e.g. the build dir's `drv_c.out`) and replay it;
+//!   that dir, `/dev/null` and the program's own output by its names in `/dev`.
+//!   (It may read one thing more, there for the harness's own tests:
+//!   [`TESTS_FOLDERS`].) A candidate can thereby no longer read an earlier
+//!   run's output (e.g. the build dir's `drv_c.out`) and replay it;
 //! - the **scenario profile** ([`render_scenario_profile`]) and the **perf
 //!   profile** ([`render_perf_profile`]) for the whole program: the run
-//!   profile's text ([`render_program_fence`]) without a second process;
+//!   profile's text ([`render_program_fence`]) without a second process, without
+//!   its own faults sent to itself and without the folders of the harness's own
+//!   tests, and with signals to and questions about itself alone ([`Job`]); in
+//!   perf the launcher's second half may be started and read too;
 //! - the **own-tests profile** ([`render_own_tests_profile`]) for a project's
 //!   own test command, on a copy of the project.
 //!
@@ -383,7 +388,8 @@ pub(crate) struct RunSpec<'a> {
     pub bin: &'a Path,
     /// Canonical input files the run may read (a whole-program sample).
     pub read_files: &'a [PathBuf],
-    /// The fresh, canonical per-run temp dir: the only writable location.
+    /// The fresh, canonical per-run temp dir: the only place in which files
+    /// may be written.
     pub tmpdir: &'a Path,
 }
 
@@ -455,7 +461,7 @@ struct ProgramFence<'a> {
     programs: &'a [&'a Path],
     /// The files it may read beside its own folder's.
     read_files: &'a [PathBuf],
-    /// Its own folder: the only place it may write.
+    /// Its own folder: the only place in which it may write files.
     tmpdir: &'a Path,
     job: Job,
 }
@@ -480,7 +486,10 @@ struct ProgramFence<'a> {
 ///   a library that is not the system's (`/opt/homebrew`), or a memory
 ///   checker's; "a library given", "a library of its own folder";
 /// - `file-write*`, `file-link` and `file-lock` in its own folder: "files",
-///   "names", "locks". Beside it only `/dev/null` may be written: "devices";
+///   "names", "locks". Beside it only `/dev/null` may be written ("devices")
+///   and what the program has open already, by the names macOS has for that:
+///   `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd` ("its own output by
+///   name", for `-o /dev/stdout`);
 /// - `file-clone` and `file-read-xattr` of what it may read, in the shape of
 ///   `file-read*`: "copies", "a copy over a file", "a system file copied",
 ///   "input copied", "attributes". Rust's `std::fs::copy` makes a clone first,
@@ -518,7 +527,8 @@ struct ProgramFence<'a> {
 /// `process-info-rusage`, the test program's own faults and the folders of the
 /// harness's own tests ([`TESTS_FOLDERS`]), and a clone of any file (not of a
 /// folder) it may read; less than it, other programs, `process-codesigning`,
-/// `process-info-codesignature` and writing to any device but `/dev/null`.
+/// `process-info-codesignature` and writing to `/dev/zero` and
+/// `/dev/dtracehelper`.
 fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
     let tmp = sbpl_string(fence.tmpdir)?;
     let fenced = folders_fenced(fence.host, fence.target_root)?;
@@ -586,7 +596,7 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
 (deny file-link)
 (allow file-link (subpath {tmp}))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath {tmp}) (literal "/dev/null"))
+(allow file-write* (subpath {tmp}) (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 {harness_dirs}{tail}"#
     ))
 }
@@ -657,7 +667,8 @@ pub(crate) struct PerfSpec<'a> {
     pub bin: &'a Path,
     /// Canonical path of perfgo, in the launcher cache.
     pub perfgo: &'a Path,
-    /// The run's fresh, canonical temp dir: the only writable location.
+    /// The run's fresh, canonical temp dir: the only place in which files may
+    /// be written.
     pub tmpdir: &'a Path,
 }
 
@@ -693,8 +704,9 @@ pub(crate) const NO_STARTS_THROUGH_THE_SYSTEM: &str = "\
 ";
 
 /// The scenario run's profile (docs/FEATURES-DESIGN.md §4.1 step 4;
-/// [`render_program_fence`]): the run profile without a second process, applied
-/// to the C side and the mixed side alike.
+/// [`render_program_fence`]): the run profile without what [`Job::Whole`] leaves
+/// out, a second process first of all; applied to the C side and the mixed side
+/// alike.
 pub(crate) fn render_scenario_profile(spec: &RunSpec<'_>) -> Result<String, Error> {
     render_program_fence(&ProgramFence {
         host: spec.host,
@@ -721,7 +733,7 @@ pub(crate) struct OwnTestsSpec<'a> {
 }
 
 /// The folders of an own-tests run it may write: its copy of the project,
-/// its `HOME` and its `TMPDIR`. The one file it may write elsewhere is in
+/// its `HOME` and its `TMPDIR`. What it may write elsewhere is in
 /// [`OWN_TESTS_ELSEWHERE`].
 pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 
@@ -987,7 +999,12 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 /// benchmark scorer's. Each is an act that reaches outside and that no
 /// compiler, linker or `cargo` makes. Asked about, with `sandbox_check` on macOS
 /// 27.0.1, before it was refused here (yes, but where said) and by a test since
-/// (no): each but the calls refused by number, which cannot be asked about.
+/// (no): the acts refused by name; of the terminal's devices reading, writing
+/// and setting `/dev/tty` and reading `/dev/console`; of the clipboard's service
+/// one name; and the clone of a small folder of the system and of a run's own.
+/// Not asked about: `/dev/ptmx`, the other devices whose names begin with `tty`,
+/// `pty` or `cu`, writing and setting `/dev/console`, and signals; nor the calls
+/// refused by number, which cannot be asked about.
 /// Tried by a test: signal 0, between two processes of its own, in all three;
 /// and, under the score profile, the clone of a folder the test makes. Tried by
 /// hand, in all three: the clone of a small folder of the system, of which the
@@ -1163,7 +1180,7 @@ pub(crate) mod tests {
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-perf-1") (literal "/dev/null"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-perf-1") (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
 {}"##,
             // How every such profile ends is written out in the run profile's
@@ -1389,7 +1406,7 @@ pub(crate) mod tests {
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-run-1-0") (literal "/dev/null"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-run-1-0") (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
 (deny file-write-flags file-write-acl file-mount file-unmount)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
@@ -1638,12 +1655,16 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// Live (macOS): the system's own answers about a program in each turned
-    /// profile. To every act the profile refuses by name it says no; and of what,
-    /// where the profile says of what. ASKED only, never tried: a terminal, the
-    /// clipboard, the home folder and other processes are not touched. The same
-    /// questions about a program in no confinement are answered yes, so the
-    /// asking works.
+    /// Live (macOS): the system's own answers about a program in the run, the
+    /// scenario and the perf profile, and after them in the three that allow what
+    /// they do not refuse. Asked plainly about an act that the first three refuse
+    /// by name it says no, but for two: a clone and extended attributes are
+    /// allowed everywhere but in the folders fenced, so plainly the answer is yes.
+    /// Where the profile says of what, it is asked of what. ASKED only, never
+    /// tried: a terminal, the clipboard, the home folder and other processes are
+    /// not touched. The same questions about a program in no confinement are
+    /// answered yes, so the asking works; but for six ([`KEPT_BY_MACOS`]), whose
+    /// no in a confinement proves nothing, and some names of `/dev`.
     #[test]
     fn the_system_says_no_to_every_act_a_program_may_not_do() {
         if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
@@ -1811,6 +1832,30 @@ pub(crate) mod tests {
             .chain(shaped.iter().map(|(_, _, yes)| *yes))
             .chain(services.iter().map(|(_, yes)| *yes))
             .collect();
+        // Of what is in `/dev`, `/dev/null` alone may be written, but for the
+        // names of what the program has open itself. About those macOS gives no
+        // answer: `works.c` writes through them.
+        let its_own = ["/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr"];
+        let mut devices: Vec<String> = std::fs::read_dir("/dev")
+            .expect("/dev")
+            .map(|entry| path(&entry.expect("entry").path()))
+            .filter(|device| !its_own.contains(&device.as_str()))
+            .collect();
+        devices.sort();
+        let to_write: Vec<_> = devices
+            .iter()
+            .map(|device| question("file-write-data", "path", device))
+            .collect();
+        let may_write = |profile: Option<&str>| -> Vec<&str> {
+            let said = answers(profile, &to_write);
+            assert_eq!(said.len(), devices.len());
+            let yes = devices.iter().zip(said).filter(|(_, yes)| *yes);
+            yes.map(|(device, _)| device.as_str()).collect()
+        };
+        let open = may_write(None);
+        for device in ["/dev/null", "/dev/zero", "/dev/tty", "/dev/random"] {
+            assert!(open.contains(&device), "{device}: {open:?}");
+        }
         // Another process of this test's, to the same questions: in no
         // confinement but for what the person's own rights leave out.
         let open = answers(None, &questions);
@@ -1836,6 +1881,7 @@ pub(crate) mod tests {
                 let fork = [question("process-fork", "-", "")];
                 assert_eq!(answers(Some(&profile), &fork), [name == "run"], "{name}");
             }
+            assert_eq!(may_write(Some(&profile)), ["/dev/null"], "{name}");
             let said = answers(Some(&profile), &questions);
             assert_eq!(said.len(), questions.len(), "{name}");
             // A measured run is given no file of the project: its inputs are
@@ -2180,7 +2226,10 @@ pub(crate) mod tests {
 ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok a copy over a file\nok a system file copied\nok a folder of its own cloned\nok temporary files\nok locks\nok memory\n\
 ok the disk's facts\nok threads\nok a named semaphore\nok signals to itself\nok timers\nok pipes and events\nok a pair of sockets\nok a named pipe\n\
 ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
-ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n";
+ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n\
+through /dev/stdout\nthrough /dev/fd/1\nok its own output by name\n";
+    /// And what it wrote to its other output, by that one's name.
+    pub(crate) const WORKS_SAID_ASIDE: &str = "through /dev/stderr\n";
 
     /// What it is told in a confinement of a name that is not there, in a folder
     /// it may not read, of a clone of a system folder, of the name of a file in
@@ -2302,6 +2351,8 @@ clone a folder: yes\n";
                     "{kind}: {}: {status}\n{err}",
                     bin.display()
                 );
+                // (A checker may say something of its own there.)
+                assert!(err.contains(WORKS_SAID_ASIDE), "{kind}: {err}");
             }
             // A library that lies in a folder fenced, given to the run; and one
             // in its own folder.

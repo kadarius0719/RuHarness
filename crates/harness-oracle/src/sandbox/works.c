@@ -375,6 +375,13 @@ static int devices(void) {
          arc4random() + arc4random() != 0;
 }
 
+/* Where `-o /dev/stdout` writes: three names of what it has open already. The
+ * lines are there to be found in what it printed. */
+static int own_output(void) {
+  return put("/dev/stdout", "through /dev/stdout\n") && put("/dev/fd/1", "through /dev/fd/1\n") &&
+         put("/dev/stderr", "through /dev/stderr\n");
+}
+
 /* A program that makes a second process, waits for one and ends one. */
 static int forks(void) {
   int s = 0, p[2];
@@ -467,7 +474,8 @@ static const struct {
               {"own use", own_use},
               {"own priority", own_priority},
               {"no terminal", no_terminal},
-              {"devices", devices}},
+              {"devices", devices},
+              {"its own output by name", own_output}},
   WITH_INPUT[] = {{"input read", input_read}, {"input copied", input_copied}},
   WITH_LIBRARY[] = {{"a library given", library_given},
                     {"a library of its own folder", library_of_its_own}},
