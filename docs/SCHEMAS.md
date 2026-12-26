@@ -7043,11 +7043,12 @@ The three are one text with few differences, made by one function on the own-tes
 The rule: a program built from the project can do nothing to what lies outside its run, and can
 learn nothing of it, but for what the table says and the paragraphs below from "What such a program
 could still do" on. An act is allowed only because something a program ordinarily does fails without
-it (each was taken out alone, by hand, on macOS 27.0.1), but for three that are there for the harness:
-in run a program's own faults (for the boundary check), the `ruharness-turns-` folders (for the
+it (each was taken out alone, by hand, on macOS 27.0.1), but for four that are there for the harness:
+in perf the launcher's second half, `perfgo`, through which the run is started (the table names it);
+and in run a program's own faults (for the boundary check), the `ruharness-turns-` folders (for the
 harness's own tests; both below), and the reading of one empty folder made for that run, `mine`, by
-which its processes are told from others ("It made one", below; no program needs it, and it was not
-taken out by hand). What a program ordinarily does is a C program
+which its processes are told from others ("It made one", below; it is made anew for each run under a
+random name, so no program needs it). What a program ordinarily does is a C program
 (`crates/harness-oracle/src/sandbox/works.c`) that does some forty things, looks at the result of
 each (of a line to the system log there is none to see) and prints a line of it. Two tests run it:
 `what_a_program_ordinarily_does_works_under_every_run_profile` (`sandbox.rs`), with no confinement
@@ -7060,7 +7061,7 @@ copy in the run's own folder; those of a second process only with no confinement
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
-| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below), and the metadata of the folders above the run's own folder (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
+| read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those folders only the program itself (in perf `perfgo` too), the inputs it is given and the run's own folder, in run the one empty folder `mine` made for that run (`file-read-data` alone; "It made one", below) and the folders beside its own whose name begins `ruharness-turns-` (reading and whether a file is there, not loading a library; below), and the metadata of the folders above the run's own folder (never of the home folder). Not read are the devices of the terminals and the console. The bare question whether a file is there (`file-test-existence`) is refused by every name under `/System/Volumes/Data` and `/.vol`. Of a file in the folders named, no such name tells whether it is there (see below); of a file elsewhere the text still lets such a name be opened or its metadata be asked for, which tells it (not tried) | every program; time zones, a locale, a library in `/opt/homebrew`; a library given to the run, or copied into its own folder |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
 | write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; for writing also `/dev/null` | files, `link`, `flock` |
@@ -7093,11 +7094,13 @@ may read; a clone of any file, but of no folder, that lies outside the run's own
 may read (there only of the run's own); asking `proc_pid_rusage` of itself; the program and the
 inputs it is given, read, cloned and loaded where they lie, in a closed folder too (there the
 program lies in the run's folder); its own folder whole, to write and to give second names in (there
-three folders inside the run's); in run the program's own faults; and in run reading the folders
+three folders inside the run's); in run the program's own faults; in run reading the folders
 beside its own in the temporary folder whose name begins `ruharness-turns-` (reading and whether a
 file is there, and no more: nothing of theirs is cloned or loaded as a library, and their extended
-attributes are not read). The harness's own tests make those, to tell a program that it is to wait
-as on a busy machine; nothing else does.
+attributes are not read); and in run reading the one empty folder `mine` that is made for that run
+(`file-read-data` and no more; "It made one", below). The harness's own tests make the
+`ruharness-turns-` folders, to tell a program that it is to wait as on a busy machine; nothing else
+does.
 
 **Some refusals rest on how such a text is read**, which was found by trying it (we know of no
 document that says it): a rule on one act holds against a rule on a group of acts, wherever the two
@@ -7207,7 +7210,12 @@ text of each of the three is held by a test, written out by hand but for one lin
 `the_run_profile_confines_a_built_binary` (run and scenario) and `the_perf_profile` (`sandbox.rs`).
 The one line is the long list of acts refused by their names, which these two tests take from the
 constant the profile itself is made with (`ACTS_REFUSED`): a name dropped from it would not make
-them fail. That list is written out by hand in the own-tests profile's test,
+them fail. For run, what these tests hold is the text before the two lines on `mine` and `beside`
+that each run gets at its end ("It made one", below): no test writes those two out as part of the
+whole text. That they tell a run's processes from others is shown by runs
+(`what_a_program_started_is_gone_when_its_run_has_ended`,
+`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`), and that the run's rules do
+not name the launcher by `the_witness_is_gone_too` (all in `held/tests.rs`). That list is written out by hand in the own-tests profile's test,
 `own_tests_profile_is_pinned` (`sandbox.rs`), and the profiles share the constant.
 
 **Tried by tests**, from inside, each on something of the test's own or without effect (signal 0 is
