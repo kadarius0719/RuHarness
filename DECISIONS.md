@@ -11154,8 +11154,8 @@ folder (below); nothing else.
   one `ruharness-chat-…` (102.1 MiB), both of 2026-12-22. The name `harness-no-test-…` is given by
   `crates/harness-cli/tests/stays_c.rs`, whose tests remove their folder when they pass and keep it when they
   fail (`Scratch`, `crates/harness-oracle/tests/common/mod.rs`). The eight are four folders and their four
-  `.programs` folders, made between 12:13 and 13:11 on 2026-12-25 (listed again by name, date and size at about
-  00:55 on 2026-12-26). Those are the minutes of the two commits of that day that changed that test file (12:14
+  `.programs` folders, made between 12:13 and 13:11 on 2026-12-25 (listed again by name, date and size between
+  00:47 and 00:49 on 2026-12-26). Those are the minutes of the two commits of that day that changed that test file (12:14
   and 13:11, the mends for gate `q55b`), and the three gates since (begun 14:01, 21:43 and 22:57) left none. So
   they are what runs that failed, or were stopped, kept while those tests were being written; no run that passes
   leaves one. The person was asked at about 20:33 whether to remove the empty ones with `rmdir` and to see
