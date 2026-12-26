@@ -7029,13 +7029,13 @@ out. A run not made this time leaves no log of an earlier one. `logs/.gitignore`
 # The confinements of what the harness runs (2026-12-25)
 
 Every build and every run of code that comes from the project or from a model is started through
-macOS's `sandbox-exec`, in one of seven profiles (`crates/harness-oracle/src/sandbox.rs`). (Where
+macOS's `sandbox-exec`, in one of eight profiles (`crates/harness-oracle/src/sandbox.rs`). (Where
 there is no `sandbox-exec`, such a command refuses, or runs in no confinement at all when the person
 passes `--allow-unsandboxed`; nothing below holds there.) That is of the harness's own commands. Of
 what a person runs by hand out of this repository it does not hold: the example `cut_proof.rs`
 compiles a project's C with a plain `cc`, in no confinement (the programs it builds then run in the
 scenario profile), and so does `devtools/project-map/closure.py`, which runs nothing it builds. Four
-profiles refuse whatever they do not allow, three allow whatever they do not refuse:
+profiles refuse whatever they do not allow, four allow whatever they do not refuse:
 
 | Profile | What runs in it | What it does not name is |
 |---|---|---|
@@ -7043,7 +7043,8 @@ profiles refuse whatever they do not allow, three allow whatever they do not ref
 | **scenario** (`render_scenario_profile`) | the whole program, all in C or with the Rust in it, in a feature's scenario, the features map and a watched run (in both also a build that notes which functions run), `inputs check` and the same runs over the input files in the check of the program as a whole, and the check of a cut; and in this repository's own `examples/cut_proof.rs` | refused |
 | **perf** (`render_perf_profile`) | the whole program while its speed is measured, the first runs, which look at what it prints, among them, and the launcher's second half (`perfgo`) that starts it | refused |
 | **own tests** (`render_own_tests_profile`) | a project's own test command, on a copy of the project | refused |
-| **tool** (`render_profile`) | `cc`, `cargo`, `rustc`, `nm` and the other tools; of the programs they build only the build scripts of the crates the benchmark's scorer is made of | allowed |
+| **tool** (`render_profile`) | `cc`, `cargo`, `rustc`, `nm` and `objdump`, in the starts listed under "Whose code runs where a tool is started", below | allowed |
+| **scorer's build** (`render_scorer_build_profile`; since 2026-12-26) | `cargo` as it builds the benchmark's scorer, with the compilers it starts, and with them the build scripts and the procedural macros of the crates that the scorer is made of | allowed |
 | **map** (`render_map_profile`) | the C compiler while the project map is made | allowed |
 | **score** (`render_score_profile`) | the program that scores a benchmark case (`harness bench`), and nothing else | allowed |
 
@@ -7230,10 +7231,11 @@ The one line is the long list of acts refused by their names, which these two te
 constant the profile itself is made with (`ACTS_REFUSED`): a name dropped from it would not make
 them fail. For run, what these tests hold is the text before the two lines on `mine` and `beside`
 that each run gets at its end ("It made one", below). That a run is given the text that was rendered
-for it, then those two lines and nothing else is held, for run and for the scorer's, by
-`a_run_is_given_the_rendered_text_and_two_lines` (`held/tests.rs`), which writes the two out by hand.
-That they tell a run's processes from others is shown by runs in both profiles that get them, run's
-and the scorer's (`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of a run
+for it, then those two lines and nothing else is held, for run, for the scorer's and for that of the
+scorer's build, by `a_run_is_given_the_rendered_text_and_two_lines` (`held/tests.rs`), which writes the
+two out by hand.
+That they tell a run's processes from others is shown by runs in the three profiles that get them
+(`what_a_program_started_is_gone_when_its_run_has_ended`); that without them nothing is said of a run
 that made a process is shown under the scorer's profile alone
 (`nothing_is_said_of_a_run_whose_processes_are_not_told_from_others`, which also shows that a run
 that made none is told as ever); and that the run's rules do
@@ -7291,9 +7293,10 @@ for it a level at a time, and those of a level share one start of `/bin/chmod -h
 fit in 128 KiB, so a run that leaves very many does not hold the harness by the start of a program for
 each (`folders_that_were_shut_share_one_program`, `clear.rs`). All folders of a level, shut or not,
 are looked at before that start and listed by their names after it, so a process that is still alive
-(one that a compiler left, or a program run with no confinement; those of a confined run are ended,
-but for what "What is not covered" names below) has a moment longer than with a start for each to put
-a link in the place of one of them, or of a folder above one. What was found by reading that could then
+(one that a compiler left, or a program run with no confinement; those of a test program, of the
+scorer and of the scorer's build are ended, but for what "What is not covered" names below) has a
+moment longer than with a start for each to put a link in the place of one of them, or of a folder
+above one. What was found by reading that could then
 happen, none of it tried: with a link above, something of the person's own that has the same name
 behind it gets its owner's rights, and, when it is a folder, so do the folders below it whose owner
 lacked one; with a link in a folder's own place, the folders inside the one it points to, and below
@@ -7314,8 +7317,9 @@ processes of a run may still be there (below), have a line of their own before t
 and says that restarting the computer ends those processes and that they can be removed after that
 (`a_folder_left_on_purpose_is_said_in_words_of_its_own`, `clear.rs`).
 
-**In run and in the scorer's confinement, where it may make a second process, none outlives the
-run** (since 2026-12-26; `held.rs`). The program is started by a small helper of the harness's
+**In run, in the scorer's confinement and in that of the scorer's build, where it may make a second
+process, none outlives the run** (since 2026-12-26; `held.rs`). (In the third the program is `cargo`,
+and the run is one build.) The program is started by a small helper of the harness's
 (`heldrun.c`, built on first use into the harness's own cache, as perf's launcher is; `held-runner-`
 and a hash). The helper leads a session of its own, and the program a group of its own in that session
 and no session, as it led none when the harness itself started it. Two things hang on that:
@@ -7329,8 +7333,9 @@ and no session, as it led none when the harness itself started it. Two things ha
   (`a_program_that_stops_is_stopped_as_it_was`), and `setpgid(0, 0)`, `setpgrp()` and `setsid()`
   answer the program and a child it makes as they did
   (`a_program_leads_a_group_and_no_session_as_it_did`). Opening `/dev/tty` is refused in the same words
-  too, "Operation not permitted" (`the_terminal_answers_as_it_did`, in run and in score, with a terminal
-  made for the test). All three are in `held/tests.rs` and make each run with the helper and without.
+  too, "Operation not permitted" (`the_terminal_answers_as_it_did`, in the three profiles, with a
+  terminal made for the test). All three are in `held/tests.rs` and make each run with the helper and
+  without.
 
 Before the program is let go the system is asked to say when it makes a process, in whatever way
 (`EVFILT_PROC` with `NOTE_FORK`).
@@ -7343,7 +7348,7 @@ Before the program is let go the system is asked to say when it makes a process,
   `run_end.c`), until eight lists in a row hold none. A process is of the run when it may not read the
   home folder, may not read one empty folder of the harness's, and may read another beside it that was
   made for this run (`$TMPDIR/ruharness-marks-<random>/`, `beside` and `mine`, removed with the run).
-  Two lines at the end of the profile say the last two, in run and in score alike; the run can write
+  Two lines at the end of the profile say the last two, in all three alike; the run can write
   neither folder. The refusals are asked first: a program that puts itself into some other sandbox
   while it is asked may read everything before and nothing after, and asked the other way round it
   could answer as the run does. The home folder is asked about once more, last: the number of a
@@ -7377,7 +7382,11 @@ the output, look at the run's folder, read a record back and remove the folder.
 
 While a run is live, or is not known to have ended, the harness leaves the run's own folder and that
 of its two empty folders alone, at an error and at a stop signal too: the helper asks about the empty
-ones to the end, and of what is not there every process is refused the reading. A stop signal waits until no run is live, a project's own
+ones to the end, and of what is not there every process is refused the reading. Of a scorer's build
+that is not known to have ended the two folders it may write beside its own, which are kept from one
+build to the next, are left and named too, and the error says to restart the computer before the
+command is run again. (The next command does not know of it: it would take the cargo home away and
+build.) A stop signal waits until no run is live, a project's own
 tests among them: for a moment, or, on a computer so busy that a helper needs all its time, for at most
 a minute, which is more than a helper that is not stuck may take
 (`a_stop_waits_as_long_as_a_run_s_helper_may_take`, `live_runs.rs`). When a run is live after two
@@ -7389,16 +7398,19 @@ The tests of a run's end, all in `held/tests.rs`:
 
 | What | By the test |
 |---|---|
-| a second process made by `fork`, `vfork` or `posix_spawn`, one that left the group (`setpgid`, `setsid`, `posix_spawn` with either flag), a chain of twenty, and one whose program first took its own folder away: gone when the run has ended, in both profiles, shown by a pipe that every process of the run holds; each is known to have been made; a program that makes none is not searched after | `what_a_program_started_is_gone_when_its_run_has_ended` |
-| a program that ends the moment it has made a process, which leaves the group: gone too, in both profiles, and the witness was recognised | `what_a_program_left_as_it_ended_is_found` |
+| a second process made by `fork`, `vfork` or `posix_spawn`, one that left the group (`setpgid`, `setsid`, `posix_spawn` with either flag), a chain of twenty, and one whose program first took its own folder away: gone when the run has ended, in the three profiles, shown by a pipe that every process of the run holds; each is known to have been made; a program that makes none is not searched after | `what_a_program_started_is_gone_when_its_run_has_ended` |
+| a program that ends the moment it has made a process, which leaves the group: gone too, in the three profiles, and the witness was recognised | `what_a_program_left_as_it_ended_is_found` |
 | the witness is gone when the run has ended, shown by the same pipe, also one built so that it never ends by itself; one that does not start is the error that processes may still be running; the program's own rules do not name the helper | `the_witness_is_gone_too` |
-| a process of the run asks for a second sandbox for itself, in both profiles: refused; the same program in no sandbox gets one | `no_process_of_a_run_can_enter_a_second_sandbox` |
+| a process of the run asks for a second sandbox for itself, in the three profiles: refused; the same program in no sandbox gets one | `no_process_of_a_run_can_enter_a_second_sandbox` |
 | a process that enters a sandbox while it is asked about, and a number given to another process between two questions, are not of the run (with a stand-in for the system's answers) | `a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run` |
 | the number of a process that has ended and was waited for is not of the run (only asked) | `a_process_that_has_ended_is_not_of_the_run` |
 | the system does not give the program's end: an error, never a program that ended well, and nothing is signalled | `an_end_that_is_not_learned_is_an_error_and_nothing_is_signalled` |
 | the helper says that all are gone, and the output or the error output stays open: an error, and the run's folder is left alone | `an_output_that_does_not_end_is_a_process_of_the_run` |
 | the exit code, twelve fatal signals, the limit and too much output reach the harness as they do without the helper, whether a process was left behind or not | `a_program_s_end_is_told_as_it_was` |
-| the harness told to stop, and the harness ended by SIGKILL | `a_run_ends_with_its_harness` |
+| the harness told to stop, and the harness ended by SIGKILL, in run and in the scorer's build | `a_run_ends_with_its_harness` |
+| of the scorer's build: it can make no file in the folder that its temporary one and the marks lie in, nor in the marks, nor take one of them away (asked, and tried); of this computer's shared temporary folders it is only asked, and the answer is "no"; it starts no set-user-id program | `a_scorer_s_build_writes_its_own_folders_and_no_shared_one` |
+| the suite holds the home folder: the processes of the scorer's build are told from others all the same | `a_build_in_the_home_folder_is_told_from_others` |
+| a scorer's build that may still be running: what it could write is left and named, in words of its own | `a_build_that_may_be_alive_keeps_all_it_could_write` |
 | a helper that is stuck, or ends without its record, or says what cannot be read, or that some could not be ended: an error, never a pass, and the run's folder and that of the two empty ones are left alone | `a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays` |
 | while a run is live both folders are left alone, and when it has ended both are removed | `a_live_run_keeps_its_folder_and_its_marks` |
 | rules under which the witness answers as no process of the run would: an error, whether the program ended at once or was stopped at its limit; its group is ended, for that number is its own, and no process is signalled on such answers. No folder to ask about: an error, and nothing is started | `nothing_is_said_of_a_run_whose_processes_are_not_told_from_others` |
@@ -7419,10 +7431,15 @@ What is not covered:
   moment, and whose number the system gives to a new process at once: a thing of theory, for macOS
   gives numbers out one after another and is long in coming back to one, but no question rules it out;
 - *the tool and the map confinements* (the compilers, `cargo`, `nm`): what they leave behind is ended
-  only with their group, at the limit. Nearly every one of them makes processes (18 of the 22 tool
-  runs of one check of a small piece, counted by hand on 2026-12-26), so ending them this way would
-  cost that check about 1.4 seconds, 16 in 100 (reckoned from both counts, not measured). What runs
-  there is the computer's own compilers, not a program under test;
+  only with their group, at the limit. That is every start in the table under "Whose code runs where a
+  tool is started", below, that is in the tool or the map confinement. Nearly every one of them makes
+  processes (18 of the 22 tool runs of one check of a small piece, counted by hand on 2026-12-26), so
+  ending them this way would cost that check about 1.4 seconds, 16 in 100 (reckoned from both counts,
+  not measured). What runs there is the first `cc`, `cargo`, `rustc` and `nm` on the person's `PATH`;
+  the table says for each start what keeps the project's code and a model's from running with them. Two
+  ways that we know of stay open: a fault in a compiler, which code it only reads could use (a thing of
+  theory), and a program that the person's own cargo settings name in the place of `rustc` or around it,
+  which `cargo` starts;
 - *a run with no confinement at all* (a computer without `sandbox-exec`, or `--allow-unsandboxed`):
   nothing tells its processes from others there, and what the program leaves behind goes on;
 - *the process slots of the person's account*, which a program can use up until its limit. When it
@@ -7518,9 +7535,19 @@ guarded function, it keeps its children itself until it has waited for them, and
 said) and the version stayed, so no stored measurement was
 marked as made with another.
 
-## The tools, the map's compiler, the benchmark's scorer
+## The tools, the map's compiler, the benchmark's scorer and its build
 
-These allow what they do not refuse. Refused, in all three: the network; starting anything through
+These allow what they do not refuse. The scorer's build has the tool profile with four things other
+(`render_scorer_build_profile`): in the place of the shared temporary folders and the person's it may
+write one temporary folder of its own, which is its `TMPDIR`, is made for that build and goes with it;
+it may start no program that runs as another user or group by its mark (set-user-id, set-group-id); it
+may not mount or unmount; and the home folder itself may not be listed, also where the suite is that
+folder or holds it (what lies in the suite may be read there as ever). What is said of the tool profile
+below holds for it but for these four; but where "the three" stands below it is the tool's, the map's
+and the scorer's, and what was asked or tried of them by hand was not asked or tried again of the
+scorer's build.
+
+Refused, in all four: the network; starting anything through
 the system (opening an app, a document or a web address, Apple events, launchd jobs, and the
 services that do them); signals to a process outside; control of another process by the names
 `mach-priv-task-port`, `mach-task-inspect`, `mach-task-name`, `mach-task-read`,
@@ -7534,7 +7561,7 @@ boundaries" of the oracle; the scorer reads nothing under the home folder or the
 runner, its inputs and its own folder, and writes to that folder, to `/dev/null` and to
 `/dev/dtracehelper` alone.
 
-The test named under "Asked" asks the system about them in each of the three, and wants "no" (with
+The test named under "Asked" asks the system about them in each of the four, and wants "no" (with
 no confinement "yes", but for `opendirectory-user-modify`, which macOS keeps from everyone): the
 network (`network-outbound`, `network-inbound`, `network-bind`); `lsopen`, `appleevent-send`,
 `job-creation` and six of the services that open or start things, by name; the five names of control
@@ -7550,7 +7577,7 @@ Tried by tests, and refused:
 
 | Tried | In | By the test |
 |---|---|---|
-| signal 0 from one process of the test to another | all three | `no_signal_goes_from_one_run_to_another` (`sandbox.rs`) |
+| signal 0 from one process of the test to another | all four | `no_signal_goes_from_one_run_to_another` (`sandbox.rs`) |
 | looking up a service that opens apps | tool | `a_run_cannot_open_or_start_anything_through_the_system` (`sandbox.rs`) |
 | reading the credentials in a pretended cargo folder | tool | `sandboxed_tools_cannot_read_cargo_credentials` (`exec.rs`) |
 | reading a header beside a test project, listing the cargo folder, making a file in the project | map | `cc_compiles_and_links_under_the_map_profile` (`sandbox.rs`) |
@@ -7622,7 +7649,7 @@ Left open in the three, because the tools need it, or because it is not plain th
 - seven acts whose names say little and which we do not know better: `exception-entitlement`,
   `process-exec-update-label`, `system-fsctl`, `system-info`, `system-mac-label`,
   `system-package-check`, and `process-codesigning`;
-- for the tools the shared temporary folders, which they write;
+- for the tools the shared temporary folders, which they write (the scorer's build does not);
 - for the tools and the map's compiler, starting any program of the system, those that run as
   another user (set-user-id, `sudo` among them) and the process inspectors (`lldb`, `leaks`,
   `sample`) included. The scorer may start only its own runner.
@@ -7638,13 +7665,79 @@ other five.) `file-write-setugid`, asked about plainly, is a "no" too ("yes" in 
 line that refuses writing (`file-write*`) includes it everywhere but where they may write, and of a
 file there it was not asked.
 
-A crate's build script would run in the tool profile, with all that. Of the crates of a piece, of
-the program and of the baseline none has one: the harness refuses such a crate before it is built.
-The benchmark's scorer is another matter: `harness bench` builds it with `cargo build --workspace`
-from the corpus and the crates fetched beside it, and some of those have a build script, which runs
-in the tool profile, or are procedural macros (`argh_derive`, `clap_derive`, `serde_derive` and
-others), which run inside `rustc` there. They are third-party code the person fetched by hand,
-neither the project's nor a model's.
+### Whose code runs where a tool is started (2026-12-26)
+
+The list was made by reading the code. For each start it holds that the harness starts only the names
+on its list of allowed tools (`tools_outside_the_allowlist_never_spawn`, `exec.rs`), from its own work
+folder, so that no cargo setting and no toolchain file of a project is read
+(`cargo_never_reads_a_projects_config_or_toolchain_file`), and that of the `PATH` what lies in the
+project is dropped (`a_project_cc_on_the_path_never_runs`): what runs is the first tool of that name
+on the rest of the person's `PATH`. A flag for the compiler must be on a closed list
+(`a_flag_outside_the_grammar_is_refused_by_name`).
+
+| Start | Tools | Confinement | What could bring other code, and what keeps it out |
+|---|---|---|---|
+| the check of a piece, the boundary check, a benchmark case's piece, and the pieces linked with them | `cc`, `cargo`, `rustc`, `nm` (`objdump` off macOS) | tool | the piece's crate: `check_unit_crate`, before cargo starts |
+| the crate the piece's symbols are compared with | `cargo`, `nm` | tool | written by the harness, and checked again before it is built |
+| the whole program with the Rust in it, for the last piece and for `inputs check` | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` on each, before cargo starts (`a_piece_made_a_procedural_macro_is_never_given_to_cargo`, `tests/program_main.rs`) |
+| `harness export`'s trial build | `cc`, `cargo` | tool | each piece's crate is checked, and the harness writes every manifest of the copy anew |
+| the speed builds | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` |
+| the C alone: the check of a test program, the layout of structs, a cut, the map's trial link, the features map | `cc` | tool | C is read, not run |
+| the versions of the tools, for speed | `cc`, `rustc` | tool | nothing is built |
+| `harness doctor` | `cc`, `cargo`, `rustc`, `nm` | tool | the harness's own few lines |
+| the libraries of a benchmark case, for the scorer | `cc` | tool | C is read, and a built Rust library is linked; neither is run there |
+| the project map's compiles, and its links | `cc` | map | C is read; the linked programs are deleted without being run |
+| **the scorer, built twice** (the second time for the memory checker) | `cargo`, which starts `rustc`, `cc` and what the crates bring | scorer's build | **nothing does**: build scripts and procedural macros of the fetched crates run, by design |
+| the versions of `rustc` and `cc`, the place of the memory checker's library, for the scorer; the compiler of the harness's own small helpers; the versions of `claude` and `harness-mcp` in `doctor` | those named | none | nothing of the project's is given to them |
+
+`check_unit_crate` (`unit_crate.rs`) refuses a build script, dependencies and patches in cargo's
+spellings of them, a source outside the crate, and since 2026-12-26 a library that is a procedural
+macro (`proc-macro` and `proc_macro` under `[lib]`, and `proc-macro` inside `crate-type` or
+`crate_type`): the compiler loads such a crate and runs its code when it builds one that uses it, as
+the program's crate uses every piece's. That was seen by hand with two crates made for it. No piece
+the harness wrote was ever one.
+
+**The person's own cargo settings** (`~/.cargo/config.toml`) are read by cargo in every one of these
+starts of it, the scorer's too, though that has a cargo home of its own which is empty: cargo looks for
+a `.cargo` folder from its working folder upward as well, and the harness's work folder lies under the
+home folder. (Seen by hand with a folder that stood in for the home folder: the program its settings
+named as `build.rustc-wrapper` was started. The person's own were not read.) So "the tools" are here
+the tools first on the person's `PATH` and whatever the person's own cargo settings put around them. A
+project cannot write there.
+
+### The build of the benchmark's scorer
+
+`harness bench score` and `bench check` build the scorer with `cargo build --workspace` from the corpus
+and from crates the person fetched by hand (`.scorer-vendor`). Some of these have a build script and
+some are procedural macros (`argh_derive`, `clap_derive`, `serde_derive` and others). They are neither
+the project's code nor a model's. Since 2026-12-26 each of the two builds is a run like a test
+program's ("none outlives the run", above):
+
+- *Ended with it*: whatever the build started is gone before the harness goes on, one that left its
+  group too. When that cannot be said, it is an error, and what was built is not used.
+- *What it may write*: the target folder it builds into (`.bench/scorer-target-<12>`, or the one with
+  `-asan`), its cargo home (`.bench/cargo-home`) and its temporary folder, beside `/dev/null` and
+  `/dev/dtracehelper`. Until then it could also write the shared temporary folders and the person's.
+  macOS's `cc` keeps there, in a file `xcrun_db`, where it found which tool. We take it that what
+  stands in that file could decide which program a later `cc` starts; that is inferred, and it was
+  neither tried nor looked into. The scorer's build can no longer write it; the other starts of the
+  tool profile can.
+- *What it leaves*: the cargo home is taken away before each build and made anew, empty; a link in its
+  place goes by its name alone (`the_cargo_home_is_made_anew_and_no_link_there_is_followed`). The
+  target folders are kept, so that a second build is short. A link in the place of one of them is an
+  error that names it, before anything is started. (Until 2026-12-26 one that led into a shared
+  temporary folder would have had the next build made there, and the runner started from there; one that
+  led elsewhere, a build that failed. Read from the code and the rules, not tried.) A runner that a link leads out of the folder it was built into is not run
+  (`a_link_in_the_place_of_what_was_built_is_an_error`). All in `bench.rs`.
+
+`what_a_scorer_s_build_starts_and_leaves` (`bench.rs`) shows this for both builds, with a small program
+of the test's in the place of `cargo`. No test builds the real scorer, whose crates are not in the
+repository. It was built by hand on 2026-12-26, by `harness bench score` on a copy of the suite, in the
+confinement as it was and in this one: both of its builds passed in both, and two cases then scored
+alike, one of them with the runner built for the memory checker. The command, from nothing built to its
+end, took 190 seconds as it was and 185 now (one run of each, so the difference says nothing). With a
+small workspace made for it, one build script and one macro, the same command took 1.1 to 1.8 seconds as
+it was and 1.2 to 1.3 now when nothing was built (three runs of each), and 0.13 in all six when all was.
 
 # A check-up of this computer: `harness doctor` (2026-12-14; additive)
 

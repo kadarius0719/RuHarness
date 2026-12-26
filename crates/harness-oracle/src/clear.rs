@@ -1,7 +1,11 @@
 //! Taking away what stands in the place of a folder the harness made, whatever
 //! a run or a tool left there (docs/SCHEMAS.md, "The confinements of what the
 //! harness runs"). The harness is in no confinement, so it looks without
-//! following a link, and takes away the thing it saw and nothing behind it.
+//! following a link: one at the path itself, or inside the folder there, goes by
+//! its name alone. That is so while nobody else writes there. The folders above
+//! the path are followed by their names: when a process that is still alive puts
+//! a link in the place of one of them, what has the same name behind it is
+//! removed (that page's words on the removal; found by reading, not tried).
 
 use harness_core::error::Error;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -117,13 +121,17 @@ fn words(noted: &[(PathBuf, There)]) -> Vec<String> {
 }
 
 /// Every folder from `path` down readable and writable by its owner, so that
-/// it can be emptied. A link is no folder, and is not gone into. The right is
-/// given to the very folder that was looked at when that can be opened
-/// ([`opened_up`]); when it cannot, to whatever has its name by then
-/// ([`open_up_by_name`]): a link itself, never what it points to. Best effort. A
-/// level at a time, so that a folder is opened up before anything in it is looked
-/// for, and those of a level that need a program for it share one. How many were
-/// started: no more than there are levels, and one for every [`MOST`] of names.
+/// it can be emptied. What is a link when it is looked at is no folder, and is
+/// not gone into. But a folder is listed by its name, after that look: when a
+/// process that is still alive puts a link in its place between the two, the
+/// folders in the one it points to are given the right (found by reading, not
+/// tried; the page the module names has the words). The right is given to the
+/// very folder that was looked at when that can be opened ([`opened_up`]); when
+/// it cannot, to whatever has its name by then ([`open_up_by_name`]): a link
+/// itself, never what it points to. Best effort. A level at a time, so that a
+/// folder is opened up before anything in it is looked for, and those of a level
+/// that need a program for it share one. How many were started: no more than
+/// there are levels, and one for every [`MOST`] of names.
 fn make_writable(path: &Path) -> usize {
     let mut started = 0;
     let mut level = vec![path.to_path_buf()];

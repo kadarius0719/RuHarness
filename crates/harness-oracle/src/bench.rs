@@ -804,8 +804,10 @@ fn empty_cargo_home(bench: &Path) -> Result<PathBuf, Error> {
 
 /// Whether the folder `dir`, into which the scorer is built, is there. The
 /// harness keeps it from one build to the next, and the crates of a build can
-/// write there: a link in its place would have the next build confined to
-/// whatever it points to by then, and the runner looked up behind it. So what
+/// write there. A link in its place is not what the next build may write, but
+/// what it points to may be (the cargo home; once also a shared temporary
+/// folder): then the scorer would be built, and its runner looked up, there; and
+/// elsewhere the build would fail with words that say nothing of a link. So what
 /// is there and is no folder is an error, and is left for the person to see.
 fn is_a_folder(dir: &Path) -> Result<bool, Error> {
     match std::fs::symlink_metadata(dir) {
