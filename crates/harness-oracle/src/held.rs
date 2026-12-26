@@ -49,7 +49,7 @@ const KEEPER: Keeper = Keeper {
 };
 
 /// How long the launcher may take to start a program, and to end what it left
-/// and say so (its own bounds are 32 s): then it is taken for stuck.
+/// and say so (its own bounds are 37 s): then it is taken for stuck.
 const PATIENCE: Duration = Duration::from_secs(45);
 
 /// How long the outputs of a run may take to end once the launcher said that all

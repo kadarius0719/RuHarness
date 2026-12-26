@@ -82,6 +82,11 @@ extern char **environ;
 /* How long the witness may take to say that it runs, and then to end: long, for
  * a busy computer must not make an error of a run. */
 #define WITNESS_MS 10000
+#define WITNESS_ENDS_MS 10000
+/* How long it is tried again to make the witness when the system has room for
+ * no more processes: the run's own may have filled it, and those of its group
+ * were just ended. */
+#define ROOM_MS 5000
 
 /* What asks heldrun to stop, and SIGPIPE, which must not end it: ignored
  * here, and given back to the program as they were. */
@@ -209,7 +214,10 @@ static const char *no_witness(char *self, const struct marks *m, char *more,
   int in[2], out[2];
   if (own_pipe(in) != 0 || own_pipe(out) != 0)
     return "a pipe for the witness";
-  const pid_t witness = fork();
+  pid_t witness = fork();
+  for (int64_t until = now_ms() + ROOM_MS;
+       witness < 0 && errno == EAGAIN && now_ms() < until; witness = fork())
+    nap(20);
   if (witness < 0) return "the witness could not be started";
   if (witness == 0) start_witness(self, more, argv, in[0], out[1]);
   close(in[0]);
@@ -220,7 +228,7 @@ static const char *no_witness(char *self, const struct marks *m, char *more,
   else if (!of_the_run(witness, m))
     wrong = "a process of the run is not told from others";
   close(in[1]);
-  if (hear(out[0], WITNESS_MS) != 0) send_signal(witness, 0, SIGKILL);
+  if (hear(out[0], WITNESS_ENDS_MS) != 0) send_signal(witness, 0, SIGKILL);
   close(out[0]);
   int status;
   if (waited(witness, &status) != 0 && wrong == NULL)

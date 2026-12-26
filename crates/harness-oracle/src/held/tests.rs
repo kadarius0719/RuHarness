@@ -313,7 +313,10 @@ fn the_witness_is_gone_too() {
     let stays = changed(&[
         (says, &tells),
         (ends, "for (;;) pause();"),
-        ("#define WITNESS_MS 10000", "#define WITNESS_MS 3000"),
+        (
+            "#define WITNESS_ENDS_MS 10000",
+            "#define WITNESS_ENDS_MS 300",
+        ),
     ]);
     let starts_not = changed(&[(says, "write(9, \"w\", 1); return 1;")]);
     for (name, source) in [
@@ -343,6 +346,51 @@ fn the_witness_is_gone_too() {
     assert!(words.contains("the witness did not start"), "{words}");
     assert!(words.contains(MAY_BE_ALIVE), "{words}");
     assert_eq!(gone.read(), (b"hw".to_vec(), true));
+    NOT_ENDED.lock().expect("no panic").remove(&folder);
+}
+
+/// The system has no room for a witness, for a while and for good: it is tried
+/// again, and when there never is any the run is the error. The launchers here
+/// are told so by a stand-in; no process slot is used up.
+#[test]
+fn a_witness_waits_for_room_for_a_process() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-room-for-one");
+    let (fork, short) = ("pid_t witness = fork();", "#define ROOM_MS 5000");
+    let again = "now_ms() < until; witness = fork())";
+    let none = "(errno = EAGAIN, -1)";
+    let later = changed(&[
+        (fork, &format!("int asked = 0; pid_t witness = {none};")),
+        (
+            again,
+            &format!("now_ms() < until; witness = ++asked < 5 ? {none} : fork())"),
+        ),
+    ]);
+    let never = changed(&[
+        (fork, &format!("pid_t witness = {none};")),
+        (again, &format!("now_ms() < until; witness = {none})")),
+        (short, "#define ROOM_MS 300"),
+    ]);
+    let folder = lab.folder("later");
+    let gone = Gone::open(&folder);
+    let fence = with_launcher(&lab, &folder, &later);
+    let (_, record) = ran(lab.run(&fence, "setsid", "0", 60));
+    assert!(record.witnessed);
+    assert_eq!(gone.read(), (b"h".to_vec(), true));
+
+    let folder = lab.folder("never");
+    let gone = Gone::open(&folder);
+    let fence = with_launcher(&lab, &folder, &never);
+    let words = lab.run(&fence, "fork", "0", 60).expect_err("no result");
+    let words = words.to_string();
+    assert!(
+        words.contains("the witness could not be started"),
+        "{words}"
+    );
+    assert!(words.contains(MAY_BE_ALIVE), "{words}");
+    assert!(gone.read().1, "its group was ended");
     NOT_ENDED.lock().expect("no panic").remove(&folder);
 }
 
