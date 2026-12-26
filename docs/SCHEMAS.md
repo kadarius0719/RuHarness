@@ -7255,8 +7255,13 @@ result hangs on it, and the command says so at its end, in one line on its error
 **In run and in the scorer's confinement, where it may make a second process, none outlives the
 run** (since 2026-12-26; `held.rs`). The program is started by a small helper of the harness's
 (`heldrun.c`, built on first use into the harness's own cache, as perf's launcher is; `held-runner-`
-and a hash), as the leader of a session of its own. Before the program is let go the system is asked
-to say when it makes a process, in whatever way (`EVFILT_PROC` with `NOTE_FORK`).
+and a hash), as the leader of a session of its own. So a program that asks for a process group of its
+own with `setpgid(0, 0)` is told "not permitted"; until 2026-12-26, when it led a group and no session,
+the call said 0 and changed nothing. It leads its group now as then, `setpgrp()` gives its number as it
+did, `setsid()` was refused before too, and a child it makes may still do all three
+(`a_program_is_told_that_it_may_not_make_a_group_of_its_own`, `held/tests.rs`; tried in run). Before
+the program is let go the system is asked to say when it makes a process, in whatever way
+(`EVFILT_PROC` with `NOTE_FORK`).
 
 - *It made none*: nothing is searched and nothing is signalled.
 - *It made one*: when the program has ended it is not waited for yet, so its number and its group's

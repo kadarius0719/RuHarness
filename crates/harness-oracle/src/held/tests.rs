@@ -303,6 +303,84 @@ fn a_program_s_end_is_told_as_it_was() {
     }
 }
 
+/// What a program is told when it asks for a process group or a session of its
+/// own, for itself and for a child it makes. Of `setpgrp` the answer is shown as
+/// a number told from its own.
+const GROUPS: &str = r#"
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static void told(const char *who, const char *what, int answer) {
+  int e = errno;
+  if (answer == -1) printf("%s: %s: %s\n", who, what, strerror(e));
+  else printf("%s: %s: %s\n", who, what, answer == 0 ? "0" : answer == getpid() ? "its number" : "another number");
+  fflush(stdout);
+}
+int main(void) {
+  printf("leads its group: %d, its session: %d\n", getpgrp() == getpid(), getsid(0) == getpid());
+  told("itself", "setpgid(0, 0)", setpgid(0, 0));
+  told("itself", "setpgrp()", setpgrp());
+  told("itself", "setsid()", setsid());
+  fflush(stdout);
+  for (int which = 0; which < 3; which++) {
+    pid_t child = fork();
+    if (child < 0) return 1;
+    if (child == 0) {
+      if (which == 0) told("a child", "setpgid(0, 0)", setpgid(0, 0));
+      if (which == 1) told("a child", "setpgrp()", setpgrp());
+      if (which == 2) told("a child", "setsid()", setsid());
+      _exit(0);
+    }
+    if (waitpid(child, NULL, 0) != child) return 2;
+  }
+  return 0;
+}
+"#;
+
+/// What a program that asks for a group or a session of its own is told
+/// otherwise since the launcher starts it. It leads a session, and of such a
+/// process `setpgid(0, 0)` is refused; before, it led a group, and that call
+/// changed nothing and said 0. `setpgrp()` says its number, as it did, and
+/// `setsid()` is refused, as it was. A child it makes may have either, as
+/// before.
+#[test]
+fn a_program_is_told_that_it_may_not_make_a_group_of_its_own() {
+    if !confined() {
+        return;
+    }
+    let mut lab = Lab::new("held-groups");
+    lab.program = built(&lab.root, "groups", GROUPS);
+    let folder = lab.folder("run");
+    // As it was: the same profile, no launcher.
+    let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("", ""));
+    let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+    let (limit, wait) = (Duration::from_secs(60), exec::Wait::Built);
+    let before =
+        exec::run_with_timeout(cmd, "program", limit, 1 << 20, false, wait).expect("it runs");
+    let (now, _) = ran(lab.run(&lab.fence(false, &folder), "", "", 60));
+    for out in [&before, &now] {
+        let ended = matches!(out.end, ChildEnd::Exited(s) if s.success());
+        assert!(ended, "{out:?}");
+    }
+    let refused = "Operation not permitted";
+    // What is told of its session, and of `setpgid(0, 0)`: all that differs.
+    let told = |its_session: u8, group: &str| {
+        format!(
+            "leads its group: 1, its session: {its_session}\n\
+             itself: setpgid(0, 0): {group}\n\
+             itself: setpgrp(): its number\n\
+             itself: setsid(): {refused}\n\
+             a child: setpgid(0, 0): 0\n\
+             a child: setpgrp(): its number\n\
+             a child: setsid(): its number\n"
+        )
+    };
+    assert_eq!(String::from_utf8_lossy(&before.stdout), told(0, "0"));
+    assert_eq!(String::from_utf8_lossy(&now.stdout), told(1, refused));
+}
+
 /// The harness of the test below: it makes one run that does not end by
 /// itself. It does nothing when it is run as a test of its own.
 #[test]
