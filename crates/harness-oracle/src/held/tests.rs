@@ -1166,8 +1166,9 @@ fn marks_that_a_run_could_write_are_an_error() {
 
 /// It asks the system, of itself, whether it may write the folders it is given,
 /// and does no more there. Of each name in the file `names` it asks of the
-/// folder it lies in, then tries to make it, and to take the folder away. Last,
-/// it starts the program it is given first.
+/// folder it lies in, then tries to make it, and to take the folder away. Then
+/// it tries to give a file of its folder a second name there, and its own program
+/// file, which lies outside. Last, it starts the program it is given first.
 const TOUCHES: &str = r#"
 #include <errno.h>
 #include <fcntl.h>
@@ -1198,6 +1199,8 @@ int main(int argc, char **argv) {
        empty the refusal is another. */
     printf("the folder: %s\n", told(rmdir(folder)));
   }
+  printf("second names: %s, ", told(link("names", "names-too")));
+  printf("%s\n", told(link(argv[0], "program-too")));
   fflush(stdout);
   execl(argv[1], argv[1], (char *)0);
   printf("set-id: %s\n", strerror(errno));
@@ -1210,7 +1213,9 @@ int main(int argc, char **argv) {
 /// lie in: so it cannot take away the marks by which it is known, nor leave
 /// something for a later start in a folder that others share. The system is
 /// asked, and it is tried, on folders of this test and on the marks of its own
-/// run; of the folders this computer shares it is only asked. And it starts no program that changes its user.
+/// run; of the folders this computer shares it is only asked. No file outside its
+/// folders gets a second name in them, and no program that changes its user
+/// starts.
 #[test]
 fn a_scorer_s_build_writes_its_own_folders_and_no_shared_one() {
     if !confined() {
@@ -1250,9 +1255,10 @@ fn a_scorer_s_build_writes_its_own_folders_and_no_shared_one() {
     let not = "Operation not permitted";
     let own = "asked yes, a file: yes, the folder: Directory not empty\n";
     let no = format!("asked no, a file: {not}, the folder: {not}\n");
+    let second = format!("second names: yes, {not}\n");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!("nonono of the shared ones\n{own}{own}{no}{no}{no}{no}set-id: {not}\n")
+        format!("nonono of the shared ones\n{own}{own}{no}{no}{no}{no}{second}set-id: {not}\n")
     );
     assert!(fence.marks.mine().is_dir() && fence.marks.beside().is_dir());
 }

@@ -13,7 +13,7 @@
 //! - the **scorer build's profile** ([`render_scorer_build_profile`]) for the
 //!   two builds of the benchmark's scorer, in which code of the crates it is
 //!   made of runs: the tool profile with one temporary folder of the build's
-//!   own in the place of the shared ones, and three lines more;
+//!   own in the place of the shared ones, and five lines more;
 //! - the **map profile** ([`render_map_profile`], docs/PROJECT-MAP-DESIGN.md
 //!   §3.9) for the project map's compiler: network denied, reads of
 //!   `/Users`, `/Volumes`, `/private/tmp` and `/private/var/tmp` denied
@@ -210,6 +210,9 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
 ///   ended with the others of the build;
 /// - no disk or folder put in the place of another: the launcher asks about two
 ///   folders by their paths ([`crate::held`]);
+/// - no second name for a file that lies outside the folders it may write, under
+///   which it could be written; macOS refused one without this line too, in the
+///   one case that was tried;
 /// - the home folder itself may not be read, also where the suite is that folder
 ///   or holds it: it is by that answer that the launcher tells a process of the
 ///   build from one in no confinement.
@@ -218,9 +221,20 @@ pub(crate) fn render_scorer_build_profile(
     own_tmp: &Path,
 ) -> Result<String, Error> {
     let mut out = tool_profile(spec, Some(own_tmp))?;
+    let mut written = String::new();
+    for dir in spec
+        .write_dirs
+        .iter()
+        .map(PathBuf::as_path)
+        .chain([own_tmp])
+    {
+        written.push_str(&format!(" (subpath {})", sbpl_string(dir)?));
+    }
     out.push_str(&format!(
         "(deny process-exec* (file-mode #o4000) (file-mode #o2000))\n\
-         (deny file-mount file-unmount)\n(deny file-read-data (literal {}))\n",
+         (deny file-mount file-unmount)\n\
+         (deny file-link)\n(allow file-link{written})\n\
+         (deny file-read-data (literal {}))\n",
         sbpl_string(&spec.host.home)?
     ));
     Ok(out)
@@ -1328,7 +1342,7 @@ pub(crate) mod tests {
     }
 
     /// The scorer build's text is the tool profile's but for the temporary
-    /// folders and its last three lines.
+    /// folders and its last five lines.
     #[test]
     fn the_scorer_build_s_profile_is_pinned() {
         let host = host();
@@ -1346,6 +1360,8 @@ pub(crate) mod tests {
         let last = "\
 (deny process-exec* (file-mode #o4000) (file-mode #o2000))
 (deny file-mount file-unmount)
+(deny file-link)
+(allow file-link (subpath \"/Users/u/t/.bench/scorer-target-0123\") (subpath \"/private/var/folders/xy/T/ruharness-scorer-build-1\"))
 (deny file-read-data (literal \"/Users/u\"))
 ";
         let own = "/private/var/folders/xy/T/ruharness-scorer-build-1";
@@ -2155,6 +2171,14 @@ pub(crate) mod tests {
         for (name, profile) in the_four_that_allow(&spec) {
             let expected = of_files.each_ref().map(|(_, _, yes)| *yes);
             assert_eq!(answers(Some(&profile), &questions), expected, "{name}");
+            // A second name: the scorer's build gives one only to what lies in a
+            // folder it may write; no line of the other three refuses it.
+            let link = |of: &Path| question("file-link", "path", &path(of));
+            let said = answers(
+                Some(&profile),
+                &[link(Path::new(&of_files[2].1)), link(&own)],
+            );
+            assert_eq!(said, [name != "scorer build", true], "{name}");
         }
     }
 
