@@ -61,8 +61,13 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
     let report = ot::report_path(&ledger);
     let mut kept = Report::load(&report, ctx.tool.as_deref())?;
     // Asked now: the first suite's result is written over it.
-    let mut elsewhere =
+    let mut dropped =
         kept.take_out_not_made_here(harness_core::adopt::report_made(&ctx.root, &report));
+    // A run of every suite in the file leaves the report with those alone; one
+    // of a single suite says nothing of the others.
+    if only.is_none() {
+        dropped.extend(kept.take_out_gone(&suites));
+    }
     let tests = match OwnTests::open(&ctx, &mut Building)? {
         OwnTestsOpened::Refused(words) => bail!("own-tests: {words}"),
         OwnTestsOpened::Ready(tests) => tests,
@@ -95,9 +100,9 @@ pub(crate) fn cmd_run(target: TargetArg, only: Option<&str>) -> Result<u8> {
         }
         // They are gone from the report since that result was written; the
         // suite's own is replaced by what was just said.
-        for (old, made) in std::mem::take(&mut elsewhere) {
+        for (old, why) in std::mem::take(&mut dropped) {
             if !old.suite.name.eq_ignore_ascii_case(&suite.name) {
-                let words = ot::not_kept_words(&old, made);
+                let words = ot::not_kept_words(&old, why);
                 out(format!(
                     "own-tests: {}: {words}",
                     safe_line(&old.suite.name)

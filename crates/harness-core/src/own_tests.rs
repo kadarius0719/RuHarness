@@ -812,14 +812,34 @@ impl Report {
 
     /// Take out every result not known to have been made on this computer
     /// (`made`: of this report, asked before anything is written over it),
-    /// and give them back, each with where it was made: this report is
-    /// written as this computer's.
-    pub fn take_out_not_made_here(&mut self, made: ReportMade) -> Vec<(SuiteReport, Made)> {
+    /// and give them back, each with why: this report is written as this
+    /// computer's.
+    pub fn take_out_not_made_here(&mut self, made: ReportMade) -> Vec<(SuiteReport, NotKept)> {
+        self.take_out(|suite| match made.at(&suite.ran_at) {
+            Made::Here => None,
+            Made::CameWith => Some(NotKept::CameWith),
+            Made::NotKnown => Some(NotKept::NotKnown),
+        })
+    }
+
+    /// Take out every result of a suite that is not among `suites`, all those
+    /// of the person's file, and give them back.
+    pub fn take_out_gone(&mut self, suites: &[Suite]) -> Vec<(SuiteReport, NotKept)> {
+        self.take_out(|old| {
+            let there = |s: &Suite| s.name.eq_ignore_ascii_case(&old.suite.name);
+            (!suites.iter().any(there)).then_some(NotKept::Gone)
+        })
+    }
+
+    fn take_out(
+        &mut self,
+        why: impl Fn(&SuiteReport) -> Option<NotKept>,
+    ) -> Vec<(SuiteReport, NotKept)> {
         let mut out = Vec::new();
         for suite in std::mem::take(&mut self.suites) {
-            match made.at(&suite.ran_at) {
-                Made::Here => self.suites.push(suite),
-                elsewhere => out.push((suite, elsewhere)),
+            match why(&suite) {
+                None => self.suites.push(suite),
+                Some(why) => out.push((suite, why)),
             }
         }
         out
@@ -1376,15 +1396,47 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
     lines
 }
 
-/// Said of a result that is taken out of the report because it is not known
-/// to have been made on this computer.
-pub fn not_kept_words(suite: &SuiteReport, made: Made) -> String {
+/// Why a result is taken out of the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotKept {
+    /// It came with the project.
+    CameWith,
+    /// It is not known to have been made on this computer.
+    NotKnown,
+    /// Its suite is no longer in the person's file.
+    Gone,
+}
+
+/// Said of a result that is taken out of the report: what it was, its day,
+/// and why it is not kept.
+pub fn not_kept_words(suite: &SuiteReport, why: NotKept) -> String {
     let day = safe_line(suite.ran_at.get(..10).unwrap_or("no date"));
-    let why = match made {
-        Made::CameWith => "came with this project",
-        Made::NotKnown | Made::Here => "is not known to have been made on this computer",
+    let was = match suite.outcome {
+        Outcome::Passes => "it passed",
+        Outcome::RustDoesNotPass => "it did not pass with the Rust",
+        Outcome::NothingInRust => "it was ready, with no piece's Rust in the program",
+        Outcome::CDoesNotPass => "it did not pass with the C",
+        Outcome::StandInPasses => "it passed with a program that only fails",
+        Outcome::StandInOutOfTime => "it had not ended with a program that only fails",
+        Outcome::NotPrepared => "it could not be prepared",
+        Outcome::OutOfTime => "it ran out of time with the C",
+        Outcome::NotStarted => "it could not be started",
     };
-    format!("its earlier result ({day} UTC) {why}, so it is not kept")
+    let c = match (suite.outcome, without_rust(suite).as_slice()) {
+        (Outcome::Passes | Outcome::RustDoesNotPass, [one]) => {
+            format!(", without the Rust of {}", safe_line(one))
+        }
+        (Outcome::Passes | Outcome::RustDoesNotPass, [_, _, ..]) => {
+            format!(", without the Rust of {} pieces", without_rust(suite).len())
+        }
+        _ => String::new(),
+    };
+    let why = match why {
+        NotKept::CameWith => "came with this project".to_string(),
+        NotKept::NotKnown => "is not known to have been made on this computer".to_string(),
+        NotKept::Gone => format!("is of a suite that is no longer in {SUITES_FILE}"),
+    };
+    format!("its earlier result ({was}{c}, {day} UTC) {why}, so it is not kept")
 }
 
 /// The accepted pieces of `report` whose C was used.

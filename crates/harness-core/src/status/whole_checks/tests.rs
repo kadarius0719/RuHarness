@@ -109,6 +109,12 @@ fn own_tests_that_pass_are_said_with_what_was_compared() {
         own(vec![without(&["u-b", "u-c"]), suite("unit", Passes)]),
         "own tests: cli passes without the Rust of 2 pieces (2026-12-20 UTC); 1 other passes"
     );
+    let long = "n".repeat(32);
+    let long = with(without(&[&long]), |s| s.report.suite.name = long.clone());
+    assert_eq!(
+        own(vec![long]),
+        "own tests: nnnnnnnnnnnn… passes without the Rust of some pieces (2026-12-20)"
+    );
 }
 
 #[test]
@@ -139,16 +145,131 @@ fn a_finding_leads_the_line_by_its_name() {
         own(vec![with(finding("cli"), |s| s.text = SuiteText::Changed)]),
         "own tests: cli did not pass with the Rust, as written 2026-12-20: harness own-tests run"
     );
-    // Taking a suite out of the file does not take its finding away.
+}
+
+const ORDER: Since = Since {
+    only_order: true,
+    ..SAME
+};
+
+/// What each says of itself beside a suite that passes, too, where there is
+/// less room.
+#[test]
+fn an_old_finding_says_what_changed_and_no_more() {
+    use Outcome::{Passes, RustDoesNotPass};
+    let old = |name: &str, since: Since, text: SuiteText| {
+        with(suite(name, RustDoesNotPass), |s| {
+            s.since = since;
+            s.text = text;
+        })
+    };
+    let pass = || suite("unit", Passes);
+    let same = SuiteText::Same;
+    // The Rust.
     assert_eq!(
-        own_of(
-            vec![with(finding("cli"), |s| s.text = SuiteText::Gone)],
-            &[],
-            Some(0)
-        ),
-        "own tests: cli did not pass with the Rust (2026-12-20 UTC), and is no longer in \
-         suites.toml"
+        own(vec![old("cli", changed(2, 0, 0), same), pass()]),
+        "own tests: cli did not pass with the Rust of 2026-12-20; 1 not shown: harness own-tests \
+         run"
     );
+    assert_eq!(
+        own(vec![old("bigger", changed(2, 0, 0), same), pass()]),
+        "own tests: bigger did not pass with older Rust; 1 not shown: harness own-tests run"
+    );
+    // No more than the plan's order: the Rust is no older.
+    for text in [same, SuiteText::Changed] {
+        assert_eq!(
+            own(vec![old("cli", ORDER, text)]),
+            "own tests: cli did not pass before the plan's order changed: harness own-tests run"
+        );
+        assert_eq!(
+            own(vec![old("cli", ORDER, text), pass()]),
+            "own tests: cli did not pass when last run; 1 not shown: harness own-tests run"
+        );
+    }
+    // The suite's own lines.
+    assert_eq!(
+        own(vec![old("bigger", SAME, SuiteText::Changed), pass()]),
+        "own tests: bigger did not pass when last run; 1 not shown: harness own-tests run"
+    );
+    // One cause for one, another for the other: what holds for both.
+    for (one, other) in [
+        ((SAME, SuiteText::Changed), (changed(1, 0, 0), same)),
+        ((ORDER, same), (changed(1, 0, 0), same)),
+        ((ORDER, same), (SAME, SuiteText::Changed)),
+    ] {
+        assert_eq!(
+            own(vec![old("cli", one.0, one.1), old("env", other.0, other.1)]),
+            "own tests: cli and env did not pass when last run (2026-12-20 UTC): harness \
+             own-tests run"
+        );
+    }
+}
+
+/// That a suite is gone from the file is said of its result in every room,
+/// and first.
+#[test]
+fn a_suite_gone_from_the_file_is_said_so_first() {
+    use Outcome::{Passes, RustDoesNotPass};
+    let gone = |outcome, since| {
+        with(suite("cli", outcome), |s| {
+            s.text = SuiteText::Gone;
+            s.since = since;
+        })
+    };
+    let finding = |since| gone(RustDoesNotPass, since);
+    let run = ": harness own-tests run";
+    // With suites in the file, running them takes it out of the report.
+    for (since, words) in [
+        (SAME, "did not pass (2026-12-20)"),
+        (changed(3, 0, 0), "did not pass with older Rust"),
+        (ORDER, "did not pass (2026-12-20)"),
+    ] {
+        let today = ot::Today::Read(ot::ReportToday {
+            suites: vec![finding(since)],
+            no_result: Vec::new(),
+            in_file: Some(1),
+        });
+        assert_eq!(
+            own_tests_line(&today, REL, None).unwrap(),
+            format!("own tests: cli, gone from suites.toml, {words}{run}")
+        );
+        assert_eq!(
+            own_of(vec![finding(since)], &["unit"], Some(1)),
+            format!("own tests: cli, gone from suites.toml, did not pass; 1 not shown{run}")
+        );
+        assert_eq!(
+            own_of(vec![finding(since), suite("unit", Passes)], &[], Some(1)),
+            format!("own tests: cli, gone from suites.toml, did not pass; 1 not shown{run}")
+        );
+    }
+    // With none, the command would run nothing: it is not given.
+    for (since, words) in [
+        (SAME, "did not pass with the Rust (2026-12-20 UTC)"),
+        (
+            changed(3, 0, 0),
+            "did not pass with older Rust (2026-12-20 UTC)",
+        ),
+        (ORDER, "did not pass before the plan's order changed"),
+    ] {
+        assert_eq!(
+            own_of(vec![finding(since)], &[], Some(0)),
+            format!("own tests: cli, gone from suites.toml, {words}")
+        );
+    }
+    // Any other result of one asks for nothing.
+    for (since, words) in [
+        (SAME, "last run 2026-12-20 UTC"),
+        (
+            changed(3, 0, 0),
+            "last run 2026-12-20, before the Rust changed",
+        ),
+        (ORDER, "last run 2026-12-20, before the last change"),
+    ] {
+        assert_eq!(
+            own_of(vec![gone(Passes, since)], &[], Some(1)),
+            format!("own tests: cli is gone from suites.toml ({words})")
+        );
+    }
 }
 
 #[test]
@@ -202,7 +323,7 @@ fn the_file_of_suites_is_held_to_what_ran() {
     );
     assert_eq!(
         own_of(vec![cli(SuiteText::Gone)], &[], Some(0)),
-        "own tests: cli (2026-12-20 UTC) is no longer in suites.toml"
+        "own tests: cli is gone from suites.toml (last run 2026-12-20 UTC)"
     );
     assert_eq!(
         own_of(vec![suite("cli", Passes)], &["unit"], Some(2)),
@@ -264,8 +385,7 @@ fn a_result_made_elsewhere_is_no_result_of_this_computers() {
     let made = |made, outcome| with(suite("cli", outcome), |s| s.made = made);
     assert_eq!(
         own(vec![made(Made::CameWith, RustDoesNotPass)]),
-        "own tests: a result came with this project, not made on this computer: harness own-tests \
-         run"
+        "own tests: a result came with this project: harness own-tests run"
     );
     assert_eq!(
         own(vec![
@@ -343,6 +463,170 @@ fn eight_suites_with_long_names_stay_in_one_line() {
         suites.remove(usize::from(suites.len() > 1));
         own_of(suites.clone(), &[&name(7)], Some(7));
     }
+}
+
+/// No line on own tests is wider, whatever stands in the report: each result
+/// alone, several alike, and any two beside each other. (The one of a newer
+/// version, and a long command or path, are apart:
+/// [`these_lines_are_longer_and_no_others`].)
+#[test]
+fn a_line_on_own_tests_is_at_most_100_columns() {
+    use Outcome::*;
+    let long = "n".repeat(32);
+    let every = [SAME, changed(9, 0, 0), changed(9, 9, 9), ORDER];
+    let texts = [
+        SuiteText::Same,
+        SuiteText::Changed,
+        SuiteText::Gone,
+        SuiteText::NotKnown,
+    ];
+    let mut kinds = Vec::new();
+    for outcome in [
+        Passes,
+        RustDoesNotPass,
+        NothingInRust,
+        CDoesNotPass,
+        StandInPasses,
+        StandInOutOfTime,
+        NotPrepared,
+        OutOfTime,
+        NotStarted,
+    ] {
+        for since in every {
+            for text in texts {
+                for made in [Made::Here, Made::CameWith, Made::NotKnown] {
+                    for without in 0..3 {
+                        kinds.push(with(suite(&long, outcome), |s| {
+                            s.since = since;
+                            s.text = text;
+                            s.made = made;
+                            s.report.accepted.extend(vec![piece(&long, "c"); without]);
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    let file_of = |suites: &[SuiteToday]| match suites[0].text {
+        SuiteText::NotKnown => None,
+        _ => Some(8),
+    };
+    // `own_of` asserts the width.
+    for kind in &kinds {
+        let later = with(kind.clone(), |s| {
+            s.report.ran_at = "2026-12-26T00:10:00Z".into();
+        });
+        let mut several = vec![kind.clone(); 6];
+        several.push(later);
+        for suites in [vec![kind.clone()], several] {
+            for no_result in [&[][..], &[long.as_str()][..]] {
+                own_of(suites.clone(), no_result, file_of(&suites));
+            }
+        }
+    }
+    let some: Vec<_> = kinds
+        .iter()
+        .filter(|k| {
+            matches!(
+                k.report.outcome,
+                Passes | RustDoesNotPass | StandInOutOfTime
+            )
+        })
+        .filter(|k| k.made == Made::Here && k.report.accepted.len() < 3)
+        .collect();
+    for a in &some {
+        for b in &some {
+            let suites = vec![(*a).clone(), (*b).clone()];
+            let file = file_of(&suites).and(file_of(&suites[1..]));
+            own_of(suites, &[], file);
+        }
+    }
+}
+
+/// The lines that say more than 100 columns hold, each by what it says: any
+/// other that grows past them fails here.
+#[test]
+fn these_lines_are_longer_and_no_others() {
+    let columns = |line: String| format!("status: {line}").chars().count();
+    let newer = own_tests_line(&ot::Today::Newer, REL, None).unwrap();
+    assert!(columns(newer) > 100);
+
+    let long = "n".repeat(32);
+    let counts: [(&str, &dyn Fn(&mut Report)); 8] = [
+        ("all agree", &|_| {}),
+        ("all agree, one output", &|r| {
+            r.shapes[0].one_result = Some(true)
+        }),
+        ("all agree, one output in one form", &|r| {
+            r.shapes.push(r.shapes[0].clone());
+            r.shapes[0].one_result = Some(true);
+        }),
+        ("some not compared", &|r| {
+            r.counts.identical = 5_700;
+            r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
+        }),
+        ("some not compared, one output in one form", &|r| {
+            r.shapes.push(r.shapes[0].clone());
+            r.shapes[0].one_result = Some(true);
+            r.counts.identical = 5_700;
+            r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
+        }),
+        ("none compared", &|r| {
+            r.counts.identical = 0;
+            r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 5_784)]);
+        }),
+        ("some differ", &|r| r.counts.different = 3),
+        ("not linked", &|r| r.mixed_link = Some("ld: no".into())),
+    ];
+    // The pieces whose C was in the program.
+    let without: [(&str, &[&str]); 4] = [
+        ("", &[]),
+        ("one piece", &["u-b"]),
+        ("two pieces", &["u-b", "u-c"]),
+        ("a long name", &[&long]),
+    ];
+    let mut longer = Vec::new();
+    for (said, count) in counts {
+        for (pieces, c) in without {
+            // With the program's start listed, the line says "perhaps".
+            for start in [false, true] {
+                let mut read = inputs(5_784);
+                count(&mut read.report);
+                read.report.pieces.extend(c.iter().map(|u| piece(u, "c")));
+                if start {
+                    read.report.pieces.push(piece("u-main", "rust"));
+                }
+                let today = Today::Read(Box::new(read));
+                let line = real_inputs_line(&today, Some("u-main"), REL, None).unwrap();
+                if columns(line) > 100 && !longer.contains(&(said, pieces)) {
+                    longer.push((said, pieces));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        longer,
+        [
+            ("all agree", "a long name"),
+            ("all agree, one output", "one piece"),
+            ("all agree, one output", "two pieces"),
+            ("all agree, one output", "a long name"),
+            ("all agree, one output in one form", ""),
+            ("all agree, one output in one form", "one piece"),
+            ("all agree, one output in one form", "two pieces"),
+            ("all agree, one output in one form", "a long name"),
+            ("some not compared", "one piece"),
+            ("some not compared", "two pieces"),
+            ("some not compared", "a long name"),
+            ("some not compared, one output in one form", ""),
+            ("some not compared, one output in one form", "one piece"),
+            ("some not compared, one output in one form", "two pieces"),
+            ("some not compared, one output in one form", "a long name"),
+            ("none compared", "a long name"),
+            ("some differ", "a long name"),
+            ("not linked", "a long name"),
+        ]
+    );
 }
 
 fn inputs(runs: u64) -> ReportToday {
@@ -699,16 +983,16 @@ fn own_tests_are_held_to_the_project_as_it_is() {
     assert_eq!(report.suites[0].suite.name, "unit");
     assert_eq!(
         (out[0].0.suite.name.as_str(), out[0].1),
-        ("cli", Made::NotKnown)
+        ("cli", ot::NotKept::NotKnown)
     );
     assert_eq!(
         ot::not_kept_words(&out[0].0, out[0].1),
-        "its earlier result (2020-01-01 UTC) is not known to have been made on this computer, so \
-         it is not kept"
+        "its earlier result (it passed, 2020-01-01 UTC) is not known to have been made on this \
+         computer, so it is not kept"
     );
     assert_eq!(
-        ot::not_kept_words(&out[0].0, Made::CameWith),
-        "its earlier result (2020-01-01 UTC) came with this project, so it is not kept"
+        ot::not_kept_words(&out[0].0, ot::NotKept::CameWith),
+        "its earlier result (it passed, 2020-01-01 UTC) came with this project, so it is not kept"
     );
     let _ = std::fs::remove_dir_all(&p.ctx.root);
 }

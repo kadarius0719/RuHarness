@@ -1142,6 +1142,18 @@ pub fn not_run_words(report: &Report) -> String {
     }
 }
 
+/// Said of a report whose runs compared nothing: none ended in a way that
+/// could be compared, or none was made. It holds no difference, and no run
+/// that agrees either. `None` for any other, one that did not link too.
+pub fn nothing_compared(report: &Report) -> Option<&'static str> {
+    let c = &report.counts;
+    match report.mixed_link.is_none() && c.identical == 0 && c.different == 0 {
+        true if c.runs == 0 => Some("no run was made"),
+        true => Some("no run could be compared"),
+        false => None,
+    }
+}
+
 /// The remark said right after the agree line when the C program gave
 /// the same result on every input of a way ([`Shape::one_result`]): the
 /// program does not seem to read its input, so the runs show fewer

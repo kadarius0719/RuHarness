@@ -22,6 +22,8 @@ const COLUMNS: usize = 92;
 const NAME_CHARS: usize = 32;
 /// The same where a line has no room for that.
 const SHORT_NAME_CHARS: usize = 12;
+/// The same where there is no room for that either.
+const SHORTEST_NAME_CHARS: usize = 6;
 
 /// The lines on both checks, each only when its report is there. `lookup` is
 /// the reading of the pieces the caller made: a crate it hashed already is not
@@ -70,10 +72,7 @@ pub fn real_inputs_line(
         (None, n) => Some(format!("{} of {} differed", thousands(n), runs(report))),
     };
     let said = match (read.made, read.state) {
-        (Made::CameWith, _) => vec![
-            format!("a report {CAME}, {NOT_HERE}: {again}"),
-            format!("a report {CAME}: {again}"),
-        ],
+        (Made::CameWith, _) => vec![format!("a report {CAME}: {again}")],
         (Made::NotKnown, _) => vec![
             format!("a report {NOT_KNOWN}: {again}"),
             format!("it is not known where the report was made: {again}"),
@@ -106,7 +105,6 @@ pub fn real_inputs_line(
 const INPUTS: &str = "inputs check";
 const OWN: &str = "own-tests run";
 const CAME: &str = "came with this project";
-const NOT_HERE: &str = "not made on this computer";
 const NOT_KNOWN: &str = "not known to have been made on this computer";
 const SAME: &str = "; the pieces' Rust is the same since";
 const SAME_SHORT: &str = "; the Rust is the same since";
@@ -131,10 +129,9 @@ fn current_words(report: &ic::Report, start: Option<&str>, day: &str) -> Vec<Str
         (Some(pieces), false) => format!(", without the Rust of {pieces}"),
         (Some(pieces), true) => format!(", perhaps without the Rust of {pieces}"),
     };
-    let result = if c.runs == 0 && report.mixed_link.is_none() {
-        "no run was made".to_string()
-    } else {
-        crate::export::readme_real_inputs(report).result
+    let result = match ic::nothing_compared(report) {
+        Some(words) => words.to_string(),
+        None => crate::export::readme_real_inputs(report).result,
     };
     let one_result = report.shapes.iter().filter(|s| s.one_result == Some(true));
     let remark = match (ic::one_result_remark(report), one_result.count()) {
@@ -148,7 +145,9 @@ fn current_words(report: &ic::Report, start: Option<&str>, day: &str) -> Vec<Str
         ),
     };
     let short = match (c.different, c.skipped_total()) {
-        _ if report.mixed_link.is_some() || c.identical == 0 && c.different == 0 => result.clone(),
+        _ if report.mixed_link.is_some() || ic::nothing_compared(report).is_some() => {
+            result.clone()
+        }
         (0, 0) if c.runs == 1 => format!("1 run, it agrees{remark}"),
         (0, 0) => format!("{}, all agree{remark}", runs(report)),
         (0, skipped) => format!(
@@ -228,21 +227,25 @@ fn missing(pieces: &[Piece]) -> Option<String> {
     }
 }
 
+const RUST_CHANGED: &str = "before the Rust changed";
+/// The README's words, true of a changed order too.
+const LAST_CHANGE: &str = "before the last change";
+
 /// "before the Rust of 3 pieces changed", all of it, in fewer words, and in
-/// the fewest.
+/// the fewest. None of `since` is the same as it was.
 fn before(since: &[Since]) -> [String; 3] {
-    const LEAST: &str = "before the Rust changed";
+    let all = |words: [&str; 3]| words.map(str::to_string);
     let first = since.first().copied().unwrap_or_default();
     if since.iter().any(|s| *s != first) {
         // Of one suite the Rust, of another no more than the order.
-        let words = match since.iter().any(|s| s.only_order) {
-            true => "before the Rust or the plan's order changed",
-            false => LEAST,
+        const EITHER: &str = "before the Rust or the plan's order changed";
+        return match since.iter().any(|s| s.only_order) {
+            true => all([EITHER, EITHER, LAST_CHANGE]),
+            false => all([RUST_CHANGED; 3]),
         };
-        return [words; 3].map(str::to_string);
     }
     if first.only_order {
-        return ["before the plan's order changed"; 3].map(str::to_string);
+        return all(["before the plan's order changed"; 3]);
     }
     let pieces = |n: usize| format!("{n} piece{}", if n == 1 { "" } else { "s" });
     let mut said = Vec::new();
@@ -265,7 +268,29 @@ fn before(since: &[Since]) -> [String; 3] {
             pieces(first.changed + first.came + first.left)
         ),
     };
-    [long, short, LEAST.to_string()]
+    [long, short, RUST_CHANGED.to_string()]
+}
+
+/// What makes a finding an old one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The pieces' Rust is another, or other pieces are in Rust.
+    Rust,
+    /// No more than the plan's order changed.
+    Order,
+    /// Neither: the suite is written otherwise, or gone.
+    Suite,
+}
+
+/// The cause that holds for every one of `since`; `None` when they differ.
+fn cause(since: &[Since]) -> Option<Cause> {
+    let of = |s: &Since| match (s.is_same(), s.only_order) {
+        (true, _) => Cause::Suite,
+        (_, true) => Cause::Order,
+        _ => Cause::Rust,
+    };
+    let first = since.first().map(of)?;
+    since.iter().all(|s| of(s) == first).then_some(first)
 }
 
 /// What a suite's last result is worth, in the order a line says them: what a
@@ -311,18 +336,16 @@ impl Worth {
         )
     }
 
-    /// Whether running the tests again would tell something: the line then
-    /// gives the command.
-    fn asks(self) -> bool {
-        !matches!(
-            self,
-            Worth::Finding
-                | Worth::GoneFinding
-                | Worth::Ready
-                | Worth::PassWithout
-                | Worth::Pass
-                | Worth::Gone
-        )
+    /// Whether running the tests again would tell something, or take a
+    /// finding of a suite that is gone out of the report: the line then gives
+    /// the command. `in_file`: how many suites the person's file holds; with
+    /// none the command runs nothing, and takes nothing out.
+    fn asks(self, in_file: Option<usize>) -> bool {
+        match self {
+            Worth::GoneFinding => in_file != Some(0),
+            Worth::Finding | Worth::Ready | Worth::PassWithout | Worth::Pass | Worth::Gone => false,
+            _ => true,
+        }
     }
 }
 
@@ -383,7 +406,7 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
     };
     let command = command_line(OWN, tool);
     let again = format!(": {command}");
-    let asks = by.keys().any(|w| w.asks());
+    let asks = by.keys().any(|w| w.asks(read.in_file));
     let again = if asks { again.as_str() } else { "" };
     let groups: Vec<(Worth, &Vec<&SuiteToday>)> = by.iter().map(|(w, s)| (*w, s)).collect();
     if groups.is_empty() {
@@ -402,7 +425,7 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
             let again = match room {
                 Room::All | Room::Less => days_told.contains(&day),
                 Room::Least | Room::ShortNames => !days_told.is_empty(),
-                Room::NoDay => true,
+                Room::NoDay | Room::Fewest => true,
             };
             let day = (w.has_a_day() && !again).then(|| {
                 days_told.push(day.clone());
@@ -438,13 +461,17 @@ pub fn own_tests_line(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -
     for shown in (1..all).rev() {
         let rest: usize = groups[shown..].iter().map(count).sum();
         let rest = format!("{rest} not shown");
-        let again = match groups[..shown].iter().any(|(w, _)| w.asks()) {
+        let again = match groups[..shown].iter().any(|(w, _)| w.asks(read.in_file)) {
             true => again,
             false => "",
         };
-        for room in [Room::Least, Room::ShortNames, Room::NoDay] {
+        for room in [Room::Least, Room::ShortNames, Room::NoDay, Room::Fewest] {
             lines.push(format!("{of}: {}; {rest}{again}", told(shown, room)));
         }
+    }
+    // Where there is but one thing to say.
+    for room in [Room::NoDay, Room::Fewest] {
+        lines.push(format!("{of}: {}{again}", told(all, room)));
     }
     Some(fit(lines, &command, OWN))
 }
@@ -462,6 +489,8 @@ enum Room {
     ShortNames,
     /// The same, and for no day.
     NoDay,
+    /// The same, with names cut shorter still, and several suites counted.
+    Fewest,
 }
 
 impl Room {
@@ -469,7 +498,14 @@ impl Room {
         match self {
             Room::All | Room::Less | Room::Least => NAME_CHARS,
             Room::ShortNames | Room::NoDay => SHORT_NAME_CHARS,
+            Room::Fewest => SHORTEST_NAME_CHARS,
         }
+    }
+
+    /// Whether there is no room for the names, and what stands beside them,
+    /// in full.
+    fn is_cut(self) -> bool {
+        matches!(self, Room::ShortNames | Room::NoDay | Room::Fewest)
     }
 }
 
@@ -509,24 +545,37 @@ fn worth_words(
     let n = suites.len();
     let one = n == 1;
     let long = room == Room::All;
-    let cut = room.name_chars() == SHORT_NAME_CHARS;
+    let cut = room.is_cut();
+    let bare = matches!(room, Room::NoDay | Room::Fewest);
     let names: Vec<String> = (suites.iter())
         .map(|s| shown(&s.report.suite.name, room.name_chars()))
         .collect();
     let who = match names.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
+        _ if room == Room::Fewest => format!("{n} suites"),
         [first, ..] if !long => format!("{first} and {} more", n - 1),
         [a, b] => format!("{a} and {b}"),
         [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
     };
     let on = day.map_or_else(String::new, |day| format!(" ({day})"));
     let since: Vec<Since> = suites.iter().map(|s| s.since).collect();
-    let [before_all, before_less, before_least] = before(&since);
+    let cause = cause(&since);
+    let before = match room {
+        Room::NoDay | Room::Fewest if cause != Some(Cause::Rust) => LAST_CHANGE.to_string(),
+        _ => {
+            let [all, less, least] = before(&since);
+            match room {
+                Room::All => all,
+                Room::Less => less,
+                _ => least,
+            }
+        }
+    };
     let missing: Vec<Option<String>> = suites.iter().map(|s| missing(&s.report.accepted)).collect();
     // The same for every suite, or no more than that.
-    let without = match missing.iter().all(|m| *m == missing[0]) {
-        true if cut && missing[0].is_some() => Some("some".to_string()),
+    let same_missing = missing.iter().all(|m| *m == missing[0]);
+    let without = match same_missing && !(cut && missing[0].is_some()) {
         true => missing[0].clone(),
         false => Some("some pieces".to_string()),
     };
@@ -534,33 +583,46 @@ fn worth_words(
     let pick = |a: &'static str, b: &'static str| if one { a } else { b };
     match w {
         Worth::Finding => {
-            let without = without.map_or_else(String::new, |p| format!(", without that of {p}"));
             let does = pick("does", "do");
-            format!("{who} {does} not pass with the Rust{without}{on}")
+            let with = match without {
+                None => "the Rust".to_string(),
+                Some(_) if cut && same_missing => "some of the Rust".to_string(),
+                Some(_) if cut => "all or some of the Rust".to_string(),
+                Some(pieces) => format!("the Rust, without that of {pieces}"),
+            };
+            format!("{who} {does} not pass with {with}{on}")
         }
-        Worth::OldFinding if since.iter().all(Since::is_same) => match (long, day) {
-            (true, _) => format!("{who} did not pass with the Rust{on}, and changed in {file}"),
-            (_, Some(day)) => format!("{who} did not pass with the Rust, as written {day}"),
-            _ => format!("{who} did not pass with the Rust, as written then"),
-        },
-        Worth::OldFinding => match (long, day) {
-            (true, _) => format!("{who} did not pass with the Rust{on}, {before_all}"),
-            (_, Some(day)) => format!("{who} did not pass with the Rust of {day}"),
-            _ => format!("{who} did not pass with an older Rust"),
+        Worth::OldFinding => match (cause, day) {
+            (Some(Cause::Rust), Some(day)) => {
+                format!("{who} did not pass with the Rust of {day}")
+            }
+            (Some(Cause::Rust), None) => format!("{who} did not pass with older Rust"),
+            (Some(Cause::Suite), Some(day)) => {
+                format!("{who} did not pass with the Rust, as written {day}")
+            }
+            (Some(Cause::Order), _) if !bare => {
+                format!("{who} did not pass before the plan's order changed")
+            }
+            // True of any of them, and of all of them where they differ.
+            _ => format!("{who} did not pass when last run{on}"),
         },
         Worth::GoneFinding => {
-            let gone = match long {
-                true => format!(", and {} no longer in {file}", pick("is", "are")),
-                false => String::new(),
-            };
-            format!("{who} did not pass with the Rust{on}{gone}")
+            let who = format!("{who}, gone from {file},");
+            match (cause, room) {
+                (Some(Cause::Suite), Room::All | Room::Less) => {
+                    format!("{who} did not pass with the Rust{on}")
+                }
+                (Some(Cause::Rust), Room::All | Room::Less) => {
+                    format!("{who} did not pass with older Rust{on}")
+                }
+                (Some(Cause::Rust), Room::Least) => format!("{who} did not pass with older Rust"),
+                (Some(Cause::Order), _) if !cut => {
+                    format!("{who} did not pass before the plan's order changed")
+                }
+                _ => format!("{who} did not pass{on}"),
+            }
         }
         Worth::Old => {
-            let before = match room {
-                Room::All => before_all,
-                Room::Less => before_less,
-                _ => before_least,
-            };
             let when = day.map_or_else(String::new, |day| format!(" {day},"));
             match (place, one) {
                 (Place::Alone, _) => format!("run{when} {before}"),
@@ -573,6 +635,7 @@ fn worth_words(
             let they = pick("it", "they");
             format!("{who} changed in {file} since {they} ran{on}")
         }
+        Worth::NoWord if one && bare => format!("{who} says nothing of the Rust"),
         Worth::NoWord if one => {
             let how = no_word(suites[0].report.outcome, long);
             let so = if long {
@@ -584,16 +647,10 @@ fn worth_words(
         }
         Worth::NoWord => format!("{n} suites say nothing of the Rust{on}"),
         Worth::NoResult => String::new(),
-        Worth::CameWith => {
-            let not_here = match long {
-                true => format!(", {NOT_HERE}"),
-                false => String::new(),
-            };
-            match one {
-                true => format!("a result {CAME}{not_here}"),
-                false => format!("{n} results {CAME}{not_here}"),
-            }
-        }
+        Worth::CameWith => match one {
+            true => format!("a result {CAME}"),
+            false => format!("{n} results {CAME}"),
+        },
         Worth::NotKnown if cut => match one {
             true => "it is not known where a result was made".to_string(),
             false => format!("it is not known where {n} results were made"),
@@ -627,8 +684,24 @@ fn worth_words(
                 _ => format!("{who} {passes}{on}"),
             }
         }
-        Worth::Gone if one => format!("{who}{on} is no longer in {file}"),
-        Worth::Gone => format!("{n} results{on} are of suites no longer in {file}"),
+        Worth::Gone => {
+            let are = pick("is", "are");
+            // Said where it holds for every one of them, and has the room.
+            let before = match cut || since.iter().any(Since::is_same) {
+                true => None,
+                false if room == Room::Least && cause != Some(Cause::Rust) => {
+                    Some(LAST_CHANGE.to_string())
+                }
+                false => Some(before),
+            };
+            let last = match (day, before) {
+                (Some(day), Some(before)) => format!(" (last run {day}, {before})"),
+                (Some(day), None) => format!(" (last run {day})"),
+                (None, Some(before)) => format!(" (last run {before})"),
+                (None, None) => String::new(),
+            };
+            format!("{who} {are} gone from {file}{last}")
+        }
     }
 }
 

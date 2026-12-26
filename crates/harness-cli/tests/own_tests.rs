@@ -1048,7 +1048,7 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
     assert_eq!(
         ran.line("own-tests: other: "),
         format!(
-            "own-tests: other: its earlier result ({last} UTC) came with this project, so it is \
+            "own-tests: other: its earlier result (it passed, {last} UTC) came with this project, so it is \
              not kept"
         )
     );
@@ -1092,6 +1092,43 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
         "status: own tests: the report is of a newer version than this harness reads: \
          migration/own-tests/report.json"
     );
+}
+
+/// A suite taken out of the file: a run of another alone keeps its result, a
+/// run of the whole file does not, and says what it was.
+#[test]
+fn a_run_of_the_whole_file_keeps_no_result_of_a_suite_that_is_gone() {
+    let p = project("own-tests-gone");
+    p.callee(CALLEE_RS_WRONG).suites(&format!(
+        "{PLAY}[[suite]]\nname = \"other\"\nrun = \"sh tests/run.sh {{program}}\"\n"
+    ));
+    assert_eq!(p.run(&[]).code, 10);
+    let names = || -> Vec<String> {
+        let report = p.report();
+        let suites = report["suites"].as_array().expect("suites").iter();
+        suites
+            .map(|s| s["suite"]["name"].as_str().expect("a name").to_string())
+            .collect()
+    };
+    assert_eq!(names(), ["play", "other"]);
+    let day = p.report()["suites"][1]["ran_at"].clone();
+    let day = &day.as_str().expect("a time")[..10];
+
+    p.suites(PLAY);
+    let one = p.run(&["--suite", "play"]);
+    assert_eq!(one.code, 10, "{one:?}");
+    assert!(!one.out.contains("not kept"), "{one:?}");
+    assert_eq!(names(), ["play", "other"]);
+    let whole = p.run(&[]);
+    assert_eq!(whole.code, 10, "{whole:?}");
+    assert_eq!(
+        whole.line("own-tests: other: "),
+        format!(
+            "own-tests: other: its earlier result (it did not pass with the Rust, {day} UTC) is \
+             of a suite that is no longer in suites.toml, so it is not kept"
+        )
+    );
+    assert_eq!(names(), ["play"]);
 }
 
 #[test]
