@@ -223,8 +223,9 @@ Exit codes as above; for `migrate`, `10` also means blocked, truncated or format
 read the ledger, not stdout. Writing commands hold a writer lock on the target's ledger
 (`migration/.lock`, or `migration/tools/<id>/.lock` for a mapped tool; `project map`, `project
 accept` and `sync-runtime` take the project lock `migration/map/.lock` first); a second writer fails
-fast naming the holder. Ctrl-C kills every live sandboxed process group and the
-harness dies by the signal. Target and model code builds and runs under `sandbox-exec` (no network,
+fast naming the holder. Ctrl-C ends a test program, or a run of your own tests, with what it started
+(when that takes more than two seconds the command says so, and it waits a minute at most), kills
+every other live sandboxed process group, and the harness dies by the signal. Target and model code builds and runs under `sandbox-exec` (no network,
 no reads of your home folder, writes confined to the build folder, scrubbed environment, timeouts),
 and the symbol-set check rejects a candidate exporting more than the unit's symbols or a pre-main
 constructor. Since 2026-12-25 a program built from your project runs in a confinement that refuses
