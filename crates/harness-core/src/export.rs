@@ -361,7 +361,9 @@ pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInp
 }
 
 /// The result of a report on real inputs in the README's words: as it is
-/// (`now`), or, of a report that is out of date, as it was.
+/// (`now`), or, of runs that differed and a report that is out of date, as it
+/// was. Of any other result there is no such wording: nobody is told that an
+/// older program agreed.
 pub(crate) fn real_inputs_result(report: &crate::inputs_check::Report, now: bool) -> String {
     use crate::inputs_check::thousands;
     let c = &report.counts;
@@ -379,7 +381,6 @@ pub(crate) fn real_inputs_result(report: &crate::inputs_check::Report, now: bool
     let remark = crate::inputs_check::one_result_remark(report)
         .map(|remark| format!("; {remark}"))
         .unwrap_or_default();
-    let agree = if now { "agree" } else { "agreed" };
     if report.mixed_link.is_some() {
         "the program did not link".to_string()
     } else if c.different > 0 {
@@ -398,14 +399,13 @@ pub(crate) fn real_inputs_result(report: &crate::inputs_check::Report, now: bool
         "no run could be compared".to_string()
     } else if !not_compared.is_empty() {
         format!(
-            "{runs}: {of}, {} {agree}, {not_compared}{remark}",
+            "{runs}: {of}, {} agree, {not_compared}{remark}",
             thousands(c.identical)
         )
     } else if c.runs == 1 {
-        let agrees = if now { "agrees" } else { "agreed" };
-        format!("{runs}: {of}, it {agrees}")
+        format!("{runs}: {of}, it agrees")
     } else {
-        format!("{runs}: {of}, all {agree}{remark}")
+        format!("{runs}: {of}, all agree{remark}")
     }
 }
 

@@ -1020,12 +1020,15 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
         at.as_str().expect("a time")[..10].to_string()
     };
     let (first, last) = (day(&p, 0), day(&p, 1));
+    // As `run` counts them: one is in Rust, the program's start is still C.
+    ran.line("own-tests: play: with the program as it stands (1 of 2 pieces in Rust): passes");
+    let pieces = "1 of 2 pieces in Rust";
     let same = "the pieces' Rust is the same since";
     assert_eq!(
         status(&p),
         format!(
-            "status: own tests: play: passes ({first} UTC); {same}\n\
-             status: own tests: other: passes ({last} UTC); {same}"
+            "status: own tests: play: passes ({first} UTC; {pieces}); {same}\n\
+             status: own tests: other: passes ({last} UTC; {pieces}); {same}"
         )
     );
     // One suite run again here keeps the other's.
@@ -1059,7 +1062,7 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
     assert_eq!(suites.as_array().expect("suites").len(), 1);
     assert_eq!(suites[0]["suite"]["name"], "play");
     let line = format!(
-        "status: own tests: play: passes ({} UTC); {same}\n\
+        "status: own tests: play: passes ({} UTC; {pieces}); {same}\n\
          status: own tests: other: no result yet: harness own-tests run --suite other",
         day(&copy, 0)
     );

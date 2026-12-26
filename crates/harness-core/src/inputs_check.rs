@@ -717,6 +717,16 @@ impl Report {
         Ok(bytes)
     }
 
+    /// The pieces of the program as it stood, counted; `None` in a report
+    /// that does not say how many the plan held.
+    pub fn counted(&self) -> Option<Pieces> {
+        self.plan_pieces.map(|of| Pieces {
+            in_rust: self.pieces.iter().filter(|p| p.in_use == "rust").count(),
+            of,
+            stay_c: self.stay_c,
+        })
+    }
+
     /// Every run agreed (or was skipped), and the program as it stands
     /// linked.
     pub fn agrees(&self) -> bool {
@@ -750,8 +760,8 @@ pub enum State {
     Fresh,
     /// A piece's Rust changed, or a piece came into or left Rust, since.
     OutOfDate,
-    /// Not so, and a file that stood beside the inputs in some of its runs
-    /// ([`Shape::files`]) changed since, or is gone.
+    /// Not so, and a file that some of its ways put beside the inputs
+    /// ([`Shape::files`]) is not as it was ([`FilesSince`]).
     OtherFiles,
     /// There is no report.
     None,
@@ -874,23 +884,58 @@ pub fn state(root: &Path, report: Option<&Report>, pieces_now: &[(String, String
     if !since(&report.pieces, pieces_now).is_same() {
         return State::OutOfDate;
     }
-    match other_files(root, report) {
-        0 => State::Fresh,
-        _ => State::OtherFiles,
+    match files_since(root, report).is_same() {
+        true => State::Fresh,
+        false => State::OtherFiles,
     }
 }
 
-/// How many of the files that stood beside the inputs in some of `report`'s
-/// runs ([`Shape::files`]) are not as they were: changed, or gone.
-fn other_files(root: &Path, report: &Report) -> usize {
-    let mut files: Vec<&Beside> = Vec::new();
-    for file in report.shapes.iter().flat_map(|s| &s.files) {
-        if !files.contains(&file) {
-            files.push(file);
-        }
+/// What became, since a check, of the files its ways put beside the inputs
+/// ([`Shape::files`]): each file that is not as it was is in one of these.
+/// The report says of a file that could not be used then no more than that.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FilesSince {
+    /// They hold other bytes.
+    pub changed: usize,
+    /// They are not there any more.
+    pub gone: usize,
+    /// They are there, and cannot be used any more: a link, a folder, too
+    /// large, not to be read.
+    pub unusable: usize,
+    /// They could not be used then, and can be now.
+    pub usable: usize,
+}
+
+impl FilesSince {
+    /// Every file is as it was.
+    pub fn is_same(&self) -> bool {
+        *self == FilesSince::default()
     }
-    let other = files.iter().filter(|f| f.now(root).hash != f.hash);
-    other.count()
+}
+
+/// [`FilesSince`] of `report`, each of its files read once under `root`.
+pub(crate) fn files_since(root: &Path, report: &Report) -> FilesSince {
+    let mut since = FilesSince::default();
+    let mut seen: Vec<&Beside> = Vec::new();
+    let files = || report.shapes.iter().flat_map(|s| &s.files);
+    for file in files() {
+        if seen.iter().any(|f| f.file == file.file) {
+            continue;
+        }
+        seen.push(file);
+        let now = file.now(root);
+        let other = |f: &&Beside| f.file == now.file && f.hash != now.hash;
+        let Some(then) = files().find(other) else {
+            continue;
+        };
+        *match (&then.hash, now.bytes()) {
+            (None, _) => &mut since.usable,
+            (Some(_), Ok(_)) => &mut since.changed,
+            (Some(_), Err(crate::features::InputUnusable::Missing)) => &mut since.gone,
+            (Some(_), Err(_)) => &mut since.unusable,
+        } += 1;
+    }
+    since
 }
 
 /// What the report on disk is worth today.
@@ -914,9 +959,9 @@ pub struct ReportToday {
     pub state: State,
     /// What became of the pieces in Rust since.
     pub since: Since,
-    /// How many files put beside the inputs are not as they were: told
-    /// whatever became of the pieces, as [`State`] does not.
-    pub other_files: usize,
+    /// What became of the files to stand beside the inputs: told whatever
+    /// became of the pieces, as [`State`] does not.
+    pub files: FilesSince,
     /// Where it was made.
     pub made: crate::adopt::Made,
 }
@@ -935,7 +980,7 @@ pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]
     Today::Read(Box::new(ReportToday {
         state: state(&ctx.root, Some(&report), pieces_now),
         since: since(&report.pieces, pieces_now),
-        other_files: other_files(&ctx.root, &report),
+        files: files_since(&ctx.root, &report),
         made: crate::adopt::report_made(&ctx.root, &path).at(&report.ran_at),
         report,
     }))
@@ -1212,17 +1257,11 @@ pub fn one_result_remark(report: &Report) -> Option<String> {
 /// pieces the plan holds counts none; `None` too, unless one of its own pieces
 /// was C.
 fn partly_rust(report: &Report) -> Option<String> {
-    let in_rust = report.pieces.iter().filter(|p| p.in_use == "rust").count();
-    let Some(of) = report.plan_pieces else {
-        return (in_rust < report.pieces.len()).then(|| "the program as it stands".to_string());
+    let Some(pieces) = report.counted() else {
+        let c = report.pieces.iter().any(|p| p.in_use != "rust");
+        return c.then(|| "the program as it stands".to_string());
     };
-    (in_rust < of || report.stay_c > 0).then(|| {
-        as_it_stands_words(Pieces {
-            in_rust,
-            of,
-            stay_c: report.stay_c,
-        })
-    })
+    (pieces.in_rust < pieces.of || pieces.stay_c > 0).then(|| as_it_stands_words(pieces))
 }
 
 /// The two programs a report compared, in words: "the Rust program and the C
@@ -2271,13 +2310,48 @@ mod tests {
             State::OutOfDate,
             "the pieces first"
         );
-        // How many are others is told whatever became of the pieces.
-        assert_eq!(other_files(&root.0, &r), 1);
+        // What became of them is told whatever became of the pieces.
+        let same = FilesSince::default();
+        let since = |r: &Report| files_since(&root.0, r);
+        assert_eq!(since(&r), FilesSince { changed: 1, ..same });
         std::fs::write(&file, "one").unwrap();
-        assert_eq!(is(&r), State::Fresh);
+        assert_eq!((is(&r), since(&r)), (State::Fresh, same));
         std::fs::remove_file(&file).unwrap();
         assert_eq!(is(&r), State::OtherFiles);
-        assert_eq!(other_files(&root.0, &r), 1);
+        assert_eq!(since(&r), FilesSince { gone: 1, ..same });
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(is(&r), State::OtherFiles);
+        assert_eq!(
+            since(&r),
+            FilesSince {
+                unusable: 1,
+                ..same
+            }
+        );
+    }
+
+    /// A file that could not be used when the check ran is as it was until it
+    /// can be; one that several ways name is one file.
+    #[test]
+    fn a_file_that_could_not_be_used_then_and_can_be_now_is_another() {
+        let root = Tmp::new("beside-came");
+        let file = root.0.join("x.dict");
+        let way = || Shape {
+            files: vec![beside(&["x.dict"])[0].now(&root.0)],
+            ..shapes(&[], &[]).0[0].clone()
+        };
+        let mut r = report(&[]);
+        r.shapes = vec![way(), way()];
+        let r: Report = serde_json::from_slice(&r.to_bytes().unwrap()).unwrap();
+        assert!(!r.shapes[0].was_run());
+        let is = || (state(&root.0, Some(&r), &[]), files_since(&root.0, &r));
+        let same = FilesSince::default();
+        assert_eq!(is(), (State::Fresh, same));
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(is(), (State::Fresh, same), "it cannot be used still");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, "one").unwrap();
+        assert_eq!(is(), (State::OtherFiles, FilesSince { usable: 1, ..same }));
     }
 
     /// Two files of one name and the same bytes in different folders make two

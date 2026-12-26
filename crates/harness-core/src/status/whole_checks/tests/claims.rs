@@ -1,16 +1,17 @@
 //! Every word a line says is true, and nothing it has to say is left out.
 //!
 //! A line on own tests speaks of one result. [`OWN_CLAIMS`] holds every phrase
-//! such a line may hold, each with what has to be so for it; a word no claim
-//! knows fails. [`hold_own`] then asks that the line is full: the day, the
-//! pieces, what is different now, a finding as one, the command. The grid is
-//! every case one result can be: how it ended, what became of the pieces in
-//! Rust, of the suite's text, where it was made, whether the file holds a
-//! suite, with and without `--tool`. The numbers and the names in it are
-//! examples: none, one, two and seven pieces' C.
+//! such a line may hold, each with what has to be so for it, its tense too; a
+//! word no claim knows fails. [`hold_own`] then asks that the line is full: the
+//! day, how many pieces were in Rust, the accepted ones whose C was used, what
+//! is different now, a finding as one, the command. [`REAL_CLAIMS`] and
+//! [`hold_real`] do the same for real inputs.
 //!
-//! [`REAL_CLAIMS`] and [`hold_real`] do the same for real inputs, over what a
-//! check can come to, with examples of the counts and of the forms.
+//! The grids hold every state of one result the two functions can meet: how it
+//! ended, what became of the pieces in Rust, of the suite's text and of the
+//! files beside the inputs, where it was made, whether the file holds a suite,
+//! whether the report counts the pieces, with and without `--tool`. The
+//! numbers, the names and the forms of the command are examples.
 
 use super::*;
 use crate::features::Sample;
@@ -83,8 +84,19 @@ fn named(c: &[&str]) -> String {
     }
 }
 
+/// "1 of 10 pieces in Rust; 2 more stayed C", counted here from the record.
+fn in_rust(pieces: &[Piece], of: usize, stay_c: usize) -> String {
+    let n = pieces.iter().filter(|p| p.in_use == "rust").count();
+    let s = if of == 1 { "" } else { "s" };
+    let more = match stay_c {
+        0 => String::new(),
+        n => format!("; {n} more stayed C"),
+    };
+    format!("{n} of {of} piece{s} in Rust{more}")
+}
+
 /// Everything that is different now, each with its number.
-fn different(since: &Since, text: SuiteText, files: usize) -> Vec<String> {
+fn different(since: &Since, text: SuiteText, files: FilesSince) -> Vec<String> {
     let s = |n: usize| if n == 1 { "" } else { "s" };
     let Since {
         changed,
@@ -92,7 +104,16 @@ fn different(since: &Since, text: SuiteText, files: usize) -> Vec<String> {
         left,
         only_order,
     } = *since;
-    let is = if files == 1 { "is" } else { "are" };
+    let FilesSince {
+        changed: other,
+        gone,
+        unusable,
+        usable,
+    } = files;
+    let beside = |n: usize, became: &str| {
+        let words = format!("{n} file{} to stand beside the inputs {became}", s(n));
+        (n > 0, words)
+    };
     [
         (
             changed > 0,
@@ -105,13 +126,10 @@ fn different(since: &Since, text: SuiteText, files: usize) -> Vec<String> {
             text == SuiteText::Changed,
             "the suite changed in suites.toml".to_string(),
         ),
-        (
-            files > 0,
-            format!(
-                "{files} file{} put beside the inputs changed or {is} gone",
-                s(files)
-            ),
-        ),
+        beside(other, "changed"),
+        beside(gone, "went missing"),
+        beside(unusable, "became unusable"),
+        beside(usable, "became usable"),
     ]
     .into_iter()
     .filter_map(|(so, words)| so.then_some(words))
@@ -167,6 +185,19 @@ fn either(s: &SuiteToday, outcome: Outcome) -> bool {
 
 fn all_rust(s: &SuiteToday) -> bool {
     marked(&s.report.accepted).is_empty()
+}
+
+/// The line tells how it ended, of the Rust.
+fn told_of_the_rust(s: &SuiteToday) -> bool {
+    of_the_rust(s) && (now(s, s.report.outcome) || then(s, s.report.outcome))
+}
+
+fn own_in_rust(s: &SuiteToday) -> String {
+    in_rust(&s.report.accepted, s.report.pieces, s.report.stay_c)
+}
+
+fn own_counts(s: &SuiteToday, said: &str, words: &str) -> bool {
+    told_of_the_rust(s) && own_in_rust(s).contains(words) && said.contains(&own_in_rust(s))
 }
 
 /// These words, and after them exactly the pieces whose C it was.
@@ -295,11 +326,10 @@ const OWN_CLAIMS: &[Claim<SuiteToday>] = &[
     }),
     claim("passes", |s, _, _| now(s, Outcome::Passes) && all_rust(s)),
     claim("passed", |s, _, _| then(s, Outcome::Passes) && all_rust(s)),
-    // Of a last result whose outcome is not said: the program with the Rust
-    // was reached.
-    claim("without the Rust of", |s, said, w| {
-        here(s) && (of_the_rust(s) || ready(s)) && names_c(s, said, w)
-    }),
+    // How much of the program was Rust.
+    claim("piece in Rust", own_counts),
+    claim("pieces in Rust", own_counts),
+    claim("more stayed C", own_counts),
     claim("the Rust of", |_, said, _| said.contains(" changed")),
 ];
 
@@ -321,8 +351,7 @@ fn command_for(
     let holds_one = in_file.is_some_and(|names| !names.is_empty());
     let nothing_new = here(s)
         && match s.text {
-            SuiteText::Gone => !is_finding(s),
-            SuiteText::Changed | SuiteText::NotKnown => false,
+            SuiteText::Gone | SuiteText::Changed | SuiteText::NotKnown => false,
             SuiteText::Same => {
                 let no_rust = ready(s) && s.report.accepted.is_empty();
                 s.since == SAME && (of_the_rust(s) || no_rust)
@@ -353,7 +382,18 @@ fn hold_own(line: &str, s: &SuiteToday, command: Option<&str>) -> Result<(), Str
     } = s.since;
     let mut known: Vec<String> = c.iter().map(|c| c.to_string()).collect();
     known.push(s.report.ran_at[..10].to_string());
-    known.extend([changed, came, left, c.len().saturating_sub(6)].map(|n| n.to_string()));
+    let in_rust = s.report.accepted.len() - c.len();
+    let (of, stay_c) = (s.report.pieces, s.report.stay_c);
+    let numbers = [
+        changed,
+        came,
+        left,
+        c.len().saturating_sub(6),
+        in_rust,
+        of,
+        stay_c,
+    ];
+    known.extend(numbers.map(|n| n.to_string()));
     hold_claims(OWN_CLAIMS, s, said, &known)?;
 
     if s.text == SuiteText::Gone && !said.starts_with("gone from suites.toml; ") {
@@ -362,8 +402,12 @@ fn hold_own(line: &str, s: &SuiteToday, command: Option<&str>) -> Result<(), Str
     if !here(s) {
         return has(said, "its result ");
     }
-    hold_day_and_changes(said, &s.report.ran_at, &different(&s.since, s.text, 0))?;
-    if !c.is_empty() && (of_the_rust(s) || ready(s)) {
+    hold_day_and_changes(said, &s.report.ran_at, &different(&s.since, s.text, FILES))?;
+    if told_of_the_rust(s) {
+        has(said, &format!(" UTC; {})", own_in_rust(s)))?;
+    }
+    let told = now(s, s.report.outcome) || then(s, s.report.outcome);
+    if !c.is_empty() && told && (of_the_rust(s) || ready(s)) {
         has(said, &named(&c))?;
     }
     if is_finding(s) {
@@ -409,7 +453,7 @@ const EVERY_SINCE: [Since; 9] = [
     },
 ];
 
-const EVERY_OUTCOME: [Outcome; 9] = [
+pub(super) const EVERY_OUTCOME: [Outcome; 9] = [
     Outcome::Passes,
     Outcome::RustDoesNotPass,
     Outcome::NothingInRust,
@@ -430,6 +474,10 @@ const C: [&[&str]; 4] = [
 
 const TOOLS: [Option<&str>; 2] = [None, Some("t-src-main")];
 
+/// How many pieces the plan had beside those accepted, and how many more of the
+/// program stayed C.
+const PLANS: [(usize, usize); 4] = [(0, 0), (0, 1), (8, 0), (9, 2)];
+
 /// Every case of one result.
 fn every_result() -> Vec<SuiteToday> {
     let mut all = Vec::new();
@@ -442,7 +490,7 @@ fn every_result() -> Vec<SuiteToday> {
                 SuiteText::NotKnown,
             ] {
                 for made in [Made::Here, Made::CameWith, Made::NotKnown] {
-                    for c in C {
+                    for (c, (more, stay_c)) in C.iter().flat_map(|c| PLANS.map(|p| (c, p))) {
                         // Days that differ, so that one said for all fails.
                         let day = 10 + all.len() % 19;
                         all.push(with(suite("cli", outcome), |s| {
@@ -452,6 +500,8 @@ fn every_result() -> Vec<SuiteToday> {
                             if outcome == Outcome::NothingInRust {
                                 s.report.accepted.remove(0);
                             }
+                            s.report.pieces = s.report.accepted.len() + more;
+                            s.report.stay_c = stay_c;
                         }));
                     }
                 }
@@ -498,16 +548,16 @@ fn every_line_on_a_suite_is_true_and_full() {
         }
         held += 1;
     });
-    // Nine ways to end, nine of the pieces, three places, four of the C; of
-    // the text four, one of them twice; two tools.
-    assert_eq!(held, 9 * 9 * 3 * 4 * 5 * 2);
+    // Nine ways to end, nine of the pieces, three places, four of the C, four
+    // plans; of the text four, one of them twice; two tools.
+    assert_eq!(held, 9 * 9 * 3 * 4 * 4 * 5 * 2);
 }
 
 // ---- Many real inputs --------------------------------------------------------
 
 /// Made here, and nothing it was made of is another now.
 fn current(r: &ReportToday) -> bool {
-    r.made == Made::Here && r.since == SAME && r.other_files == 0
+    r.made == Made::Here && r.since == SAME && r.files == FILES
 }
 
 fn outdated(r: &ReportToday) -> bool {
@@ -522,6 +572,17 @@ fn linked(r: &ReportToday) -> bool {
 fn compared(r: &ReportToday) -> bool {
     let c = &r.report.counts;
     r.made == Made::Here && linked(r) && c.identical + c.different > 0
+}
+
+/// Of what is a finding: it is told whatever became since.
+fn finds(r: &ReportToday) -> bool {
+    !linked(r) || r.report.counts.different > 0
+}
+
+/// The line tells what the check came to: nothing is another now, or it is a
+/// finding.
+fn told(r: &ReportToday) -> bool {
+    r.made == Made::Here && (current(r) || finds(r))
 }
 
 /// "3 of 5,784 runs differ", and no other numbers.
@@ -540,44 +601,36 @@ fn differ(r: &ReportToday, said: &str, words: &str) -> bool {
 }
 
 fn runs_of(r: &ReportToday, said: &str, words: &str) -> bool {
-    compared(r) && number(said, words) == Some(r.report.counts.runs as usize)
+    told(r) && compared(r) && number(said, words) == Some(r.report.counts.runs as usize)
 }
 
 fn files_of(r: &ReportToday, said: &str, words: &str) -> bool {
-    compared(r) && number(said, words) == Some(r.report.counts.inputs_run)
+    told(r) && compared(r) && number(said, words) == Some(r.report.counts.inputs_run)
 }
 
 fn forms_of(r: &ReportToday, said: &str, words: &str) -> bool {
-    compared(r) && number(said, words) == Some(r.report.shapes.len())
+    told(r) && compared(r) && number(said, words) == Some(r.report.shapes.len())
 }
 
-/// All of them, now or then.
-fn all_agree(r: &ReportToday, _: &str, words: &str) -> bool {
-    let c = &r.report.counts;
-    let when = match words.ends_with("agreed") {
-        true => outdated(r),
-        false => current(r),
-    };
-    when && compared(r) && c.identical == c.runs
+/// All of them, and now: of an older program nobody is told that it agreed.
+fn all_agree(r: &ReportToday, _: &str, _: &str) -> bool {
+    current(r) && compared(r) && r.report.counts.identical == r.report.counts.runs
 }
 
 fn some_agree(r: &ReportToday, said: &str, words: &str) -> bool {
-    let c = &r.report.counts;
-    let when = match words.ends_with("agreed") {
-        true => outdated(r),
-        false => current(r),
-    };
-    when && compared(r) && number(said, words) == Some(c.identical as usize)
+    let agree = r.report.counts.identical as usize;
+    current(r) && compared(r) && number(said, words) == Some(agree)
 }
 
-/// How many forms every input gave one output in; none when a run differed.
+/// How many forms every input gives one output in, said in the present; none
+/// when a run differed, and none of an older program.
 fn one_output(r: &ReportToday) -> usize {
     let one = r
         .report
         .shapes
         .iter()
         .filter(|s| s.one_result == Some(true));
-    match compared(r) && r.report.counts.different == 0 {
+    match current(r) && compared(r) && r.report.counts.different == 0 {
         true => one.count(),
         false => 0,
     }
@@ -591,21 +644,45 @@ fn in_some_forms(r: &ReportToday) -> bool {
     one_output(r) > 0 && one_output(r) < r.report.shapes.len()
 }
 
-/// The pieces whose C was in a program that linked. An older report that lists
-/// the piece with the program's start does not tell whether it was.
+/// An older report that lists the piece with the program's start does not tell
+/// of a piece marked as C whether its Rust was in the program.
+fn doubt(r: &ReportToday) -> bool {
+    r.report.pieces.iter().any(|p| p.unit == "u-main") && !marked(&r.report.pieces).is_empty()
+}
+
+/// The pieces whose C was in a program that linked.
 fn real_names_c(r: &ReportToday, said: &str, words: &str) -> bool {
     let c = marked(&r.report.pieces);
-    let doubt = r.report.pieces.iter().any(|p| p.unit == "u-main");
-    r.made == Made::Here
+    told(r)
         && linked(r)
         && !c.is_empty()
-        && doubt == words.starts_with("perhaps")
-        && doubt == said.contains("perhaps")
+        && doubt(r) == words.starts_with("perhaps")
+        && doubt(r) == said.contains("perhaps")
         && said.contains(&format!("{words} {}", named(&c)))
 }
 
-fn other_files(r: &ReportToday, said: &str, words: &str) -> bool {
-    outdated(r) && r.other_files > 0 && number(said, words) == Some(r.other_files)
+/// How much of that program was Rust, where the record tells.
+fn real_in_rust(r: &ReportToday) -> Option<String> {
+    let of = r.report.plan_pieces?;
+    let tells = told(r) && linked(r) && !doubt(r);
+    tells.then(|| in_rust(&r.report.pieces, of, r.report.stay_c))
+}
+
+fn real_counts(r: &ReportToday, said: &str, words: &str) -> bool {
+    real_in_rust(r).is_some_and(|counts| counts.contains(words) && said.contains(&counts))
+}
+
+/// So many files, one or more, became what the words say.
+fn files_became(r: &ReportToday, said: &str, words: &str) -> bool {
+    let n = match words.rsplit(' ').next() {
+        Some("changed") => r.files.changed,
+        Some("missing") => r.files.gone,
+        Some("unusable") => r.files.unusable,
+        Some("usable") => r.files.usable,
+        _ => return false,
+    };
+    let one = words.starts_with("file ");
+    outdated(r) && n > 0 && one == (n == 1) && number(said, words) == Some(n)
 }
 
 /// Every phrase of a line on real inputs, and when it may be said.
@@ -620,9 +697,11 @@ const REAL_CLAIMS: &[Claim<ReportToday>] = &[
     // What is different now.
     claim("the pieces' Rust is the same since", |r, _, _| current(r)),
     claim("since then only the plan's order changed", |r, _, _| {
-        outdated(r) && r.since == ORDER && r.other_files == 0
+        outdated(r) && finds(r) && r.since == ORDER && r.files == FILES
     }),
-    claim("since then", |r, _, _| outdated(r)),
+    claim("since then", |r, _, _| outdated(r) && finds(r)),
+    claim("its last result", |r, _, _| outdated(r) && !finds(r)),
+    claim("from before", |r, _, _| outdated(r) && !finds(r)),
     claim("the plan's order changed", |r, _, _| r.since == ORDER),
     claim("piece came into Rust", |r, said, w| {
         r.since.came == 1 && number(said, w) == Some(1)
@@ -642,50 +721,69 @@ const REAL_CLAIMS: &[Claim<ReportToday>] = &[
     claim("pieces changed", |r, said, w| {
         r.since.changed > 1 && number(said, w) == Some(r.since.changed)
     }),
-    claim("file put beside the inputs changed or is gone", other_files),
+    claim("file to stand beside the inputs changed", files_became),
+    claim("files to stand beside the inputs changed", files_became),
+    claim("file to stand beside the inputs went missing", files_became),
     claim(
-        "files put beside the inputs changed or are gone",
-        other_files,
+        "files to stand beside the inputs went missing",
+        files_became,
     ),
+    claim(
+        "file to stand beside the inputs became unusable",
+        files_became,
+    ),
+    claim(
+        "files to stand beside the inputs became unusable",
+        files_became,
+    ),
+    claim(
+        "file to stand beside the inputs became usable",
+        files_became,
+    ),
+    claim(
+        "files to stand beside the inputs became usable",
+        files_became,
+    ),
+    // How much of the program was Rust.
+    claim("piece in Rust", real_counts),
+    claim("pieces in Rust", real_counts),
+    claim("more stayed C", real_counts),
     // What the runs came to.
     claim("the program did not link", |r, _, _| {
         r.made == Made::Here && !linked(r)
     }),
     claim("no run was made", |r, _, _| {
-        r.made == Made::Here && linked(r) && r.report.counts.runs == 0
+        current(r) && linked(r) && r.report.counts.runs == 0
     }),
     claim("no run could be compared", |r, _, _| {
-        r.made == Made::Here && linked(r) && r.report.counts.runs > 0 && !compared(r)
+        current(r) && linked(r) && r.report.counts.runs > 0 && !compared(r)
     }),
     claim("run differed", differ),
     claim("runs differed", differ),
     claim("run differs", differ),
     claim("runs differs", differ),
     claim("runs differ", differ),
-    claim("all agreed", all_agree),
-    claim("it agreed", all_agree),
     claim("all agree", all_agree),
     claim("it agrees", all_agree),
-    claim("agreed", some_agree),
     claim("agree", some_agree),
     claim("could not be compared", |r, said, w| {
         let n = r.report.counts.skipped_total();
-        compared(r) && n > 0 && number(said, w) == Some(n as usize)
+        told(r) && compared(r) && n > 0 && number(said, w) == Some(n as usize)
     }),
     // Of how many files, in how many forms.
     claim("one of the judge's own samples", |r, _, _| {
-        compared(r) && r.report.counts.inputs_run == 1
+        told(r) && compared(r) && r.report.counts.inputs_run == 1
     }),
     claim("all of them the judge's own samples", |r, _, _| {
-        compared(r) && (2..=Sample::ALL.len()).contains(&r.report.counts.inputs_run)
+        told(r) && compared(r) && (2..=Sample::ALL.len()).contains(&r.report.counts.inputs_run)
     }),
     claim("of them the judge's own samples", |r, said, w| {
         let samples = Sample::ALL.len();
-        r.report.counts.inputs_run > samples && number(said, w) == Some(samples)
+        told(r) && r.report.counts.inputs_run > samples && number(said, w) == Some(samples)
     }),
     claim("of them not run", |r, said, w| {
         let not = r.report.shapes.iter().filter(|s| !s.was_run()).count();
-        not > 0 && number(said, w) == Some(not)
+        told(r) && not > 0 && number(said, w) == Some(not)
     }),
     // One output for every input.
     claim(
@@ -694,7 +792,11 @@ const REAL_CLAIMS: &[Claim<ReportToday>] = &[
     ),
     claim(
         "run with -c, every input gave the same output",
-        |r, _, _| in_some_forms(r),
+        |r, _, _| in_some_forms(r) && one_output(r) == 1,
+    ),
+    claim(
+        "run with -c or with -c, every input gave the same output",
+        |r, _, _| in_some_forms(r) && one_output(r) == 2,
     ),
     claim("every input gave the same output", |r, _, _| {
         in_all_forms(r) && r.report.shapes.len() == 1
@@ -731,8 +833,9 @@ const REAL_CLAIMS: &[Claim<ReportToday>] = &[
 fn hold_real(line: &str, r: &ReportToday, tool: Option<&str>) -> Result<(), String> {
     let said = line.strip_prefix("real inputs: ").ok_or("of what?")?;
     let tool = tool.map_or_else(String::new, |t| format!(" --tool {t}"));
-    // Up to date, the command would tell nothing.
-    let said = match current(r) {
+    // While all is as it was the command tells nothing, unless the result says
+    // nothing of the Rust.
+    let said = match current(r) && (compared(r) || !linked(r)) {
         true if said.contains("harness") => return Err("a command that tells nothing".into()),
         true => said,
         false => {
@@ -757,7 +860,13 @@ fn hold_real(line: &str, r: &ReportToday, tool: Option<&str>) -> Result<(), Stri
         r.since.changed as u64,
         r.since.came as u64,
         r.since.left as u64,
-        r.other_files as u64,
+        r.files.changed as u64,
+        r.files.gone as u64,
+        r.files.unusable as u64,
+        r.files.usable as u64,
+        (r.report.pieces.len() - c.len()) as u64,
+        r.report.plan_pieces.unwrap_or(0) as u64,
+        r.report.stay_c as u64,
         c.len().saturating_sub(6) as u64,
     ];
     known.extend(numbers.map(thousands));
@@ -766,13 +875,20 @@ fn hold_real(line: &str, r: &ReportToday, tool: Option<&str>) -> Result<(), Stri
     if r.made != Made::Here {
         return Ok(());
     }
-    let different = different(&r.since, SuiteText::Same, r.other_files);
+    let different = different(&r.since, SuiteText::Same, r.files);
     hold_day_and_changes(said, &r.report.ran_at, &different)?;
-    if different.is_empty() {
-        has(said, "; the pieces' Rust is the same since")?;
+    if !told(r) {
+        return has(said, "is from before ");
+    }
+    match different.is_empty() {
+        true => has(said, "; the pieces' Rust is the same since")?,
+        false => has(said, "; since then ")?,
     }
     if !linked(r) {
         return has(said, "the program did not link");
+    }
+    if let Some(counts) = real_in_rust(r) {
+        has(said, &format!(" UTC; {counts})"))?;
     }
     if !c.is_empty() {
         has(said, &named(&c))?;
@@ -791,6 +907,9 @@ fn hold_real(line: &str, r: &ReportToday, tool: Option<&str>) -> Result<(), Stri
     if counts.skipped_total() > 0 {
         has(said, "could not be compared")?;
     }
+    if r.report.shapes.iter().any(|s| !s.was_run()) {
+        has(said, " of them not run")?;
+    }
     // One run shows no more than one behaviour, and says so itself.
     if one_output(r) > 0 && (counts.runs > 1) {
         has(said, "every input gave the same output")?;
@@ -798,31 +917,34 @@ fn hold_real(line: &str, r: &ReportToday, tool: Option<&str>) -> Result<(), Stri
     Ok(())
 }
 
-/// What a check can come to: how many runs differ, and how many could not be
-/// compared, of `runs`; and a program that did not link.
+/// What a check can come to: no run, and of one, a few and many none, one,
+/// some and all that differ or could not be compared; and a program that did
+/// not link.
 fn every_count() -> Vec<ReportToday> {
     let mut all = Vec::new();
-    for runs in [0, 1, 2, 4, 5_784, 130_000] {
-        for (different, skipped) in [
-            (0, 0),
-            (1, 0),
-            (runs, 0),
-            (0, 1),
-            (1, 1),
-            (0, runs),
-            (runs / 2, runs / 4),
-        ] {
-            if different + skipped > runs {
-                continue;
+    for (runs, different, skipped) in [
+        (0, 0, 0),
+        (1, 0, 0),
+        (1, 1, 0),
+        (1, 0, 1),
+        (2, 0, 0),
+        (2, 1, 1),
+        (4, 0, 0),
+        (4, 1, 0),
+        (4, 0, 1),
+        (4, 1, 1),
+        (4, 4, 0),
+        (4, 0, 4),
+        (5_784, 0, 0),
+        (130_000, 1_300, 84),
+    ] {
+        all.push(with_report(inputs(runs), |r| {
+            r.counts.different = different;
+            r.counts.identical = runs - different - skipped;
+            if skipped > 0 {
+                r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), skipped)]);
             }
-            all.push(with_report(inputs(runs), |r| {
-                r.counts.different = different;
-                r.counts.identical = runs - different - skipped;
-                if skipped > 0 {
-                    r.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), skipped)]);
-                }
-            }));
-        }
+        }));
     }
     all.push(with_report(inputs(4), |r| {
         r.mixed_link = Some("ld: no".into());
@@ -844,41 +966,135 @@ const FORMS: [&[Option<bool>]; 4] = [
     &[Some(true), Some(true)],
 ];
 
+/// The ways of running of each of [`FORMS`], as they are and with every kind of
+/// file beside the inputs, held to a folder: what became of each file is what
+/// the status works out there. A way whose file could not be used was not run.
+fn every_ways() -> Vec<(Vec<Shape>, FilesSince)> {
+    use crate::features::Input;
+    let root = std::env::temp_dir().join(format!(
+        "ruharness-status-whole-ways-{}-{}",
+        std::process::id(),
+        crate::hash::random_hex(4)
+    ));
+    std::fs::create_dir(&root).expect("a folder");
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("write");
+    for name in ["same", "other-1", "other-2", "gone", "folder"] {
+        write(name, "then");
+    }
+    let held = |name: &&str| {
+        let file = crate::beside::Beside::new(Input::File(name.to_string()));
+        file.now(&root)
+    };
+    // The files of a way that was run, of one that was not, and what becomes
+    // of them.
+    type Files = (&'static [&'static str], &'static [&'static str], FilesSince);
+    let kinds: [Files; 7] = [
+        (&[], &[], FILES),
+        (&["same"], &["never"], FILES),
+        (
+            &["other-1"],
+            &[],
+            FilesSince {
+                changed: 1,
+                ..FILES
+            },
+        ),
+        (&["gone", "same"], &[], FilesSince { gone: 1, ..FILES }),
+        (
+            &["folder"],
+            &[],
+            FilesSince {
+                unusable: 1,
+                ..FILES
+            },
+        ),
+        (&[], &["came-1"], FilesSince { usable: 1, ..FILES }),
+        (
+            &["other-1", "other-2", "gone", "folder"],
+            &["same", "came-1", "came-2"],
+            FilesSince {
+                changed: 2,
+                gone: 1,
+                unusable: 1,
+                usable: 2,
+            },
+        ),
+    ];
+    let form = inputs(1).report.shapes.remove(0);
+    let mut all = Vec::new();
+    for forms in FORMS {
+        for (run, not_run, since) in &kinds {
+            let mut ways: Vec<Shape> = (forms.iter())
+                .map(|one| Shape {
+                    one_result: *one,
+                    ..form.clone()
+                })
+                .collect();
+            for files in [run, not_run].into_iter().filter(|f| !f.is_empty()) {
+                ways.push(Shape {
+                    files: files.iter().map(held).collect(),
+                    ..form.clone()
+                });
+            }
+            all.push((ways, *since));
+        }
+    }
+    write("other-1", "now");
+    write("other-2", "now");
+    for name in ["gone", "folder"] {
+        std::fs::remove_file(root.join(name)).expect("remove");
+    }
+    std::fs::create_dir(root.join("folder")).expect("a folder");
+    write("came-1", "now");
+    write("came-2", "now");
+    for (ways, since) in &all {
+        let report = with_report(inputs(1), |r| r.shapes = ways.clone()).report;
+        assert_eq!(ic::files_since(&root, &report), *since);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    all
+}
+
 /// Gives `f` the line on every case of a report, with and without `--tool`.
 fn each_real_line(f: &mut dyn FnMut(&str, &ReportToday, Option<&str>)) {
-    let mut say = |r: &ReportToday| {
+    let mut say = |r: ReportToday| {
+        let today = Today::Read(Box::new(r));
+        let Today::Read(r) = &today else {
+            unreachable!()
+        };
         for tool in TOOLS {
-            let today = Today::Read(Box::new(r.clone()));
             let line = real_inputs_line(&today, Some("u-main"), REL, tool).expect("a line");
             f(&line, r, tool);
         }
     };
+    let every_ways = every_ways();
     for (i, report) in every_count().into_iter().enumerate() {
-        for forms in FORMS {
+        for (ways, files) in &every_ways {
             for c in C {
-                for start in [false, true] {
+                for (start, plan) in [
+                    (false, None),
+                    (false, Some((8, 0))),
+                    (false, Some((0, 1))),
+                    (true, None),
+                    (true, Some((8, 2))),
+                ] {
                     let read = with_report(report.clone(), |r| {
                         r.ran_at = format!("2026-12-{}T23:30:00Z", 10 + i % 19);
-                        r.shapes = (forms.iter())
-                            .map(|one| Shape {
-                                one_result: *one,
-                                ..r.shapes[0].clone()
-                            })
-                            .collect();
+                        r.shapes = ways.clone();
                         r.pieces.extend(c.iter().map(|u| piece(u, "c")));
                         if start {
                             r.pieces.push(piece("u-main", "rust"));
                         }
+                        r.plan_pieces = plan.map(|(more, _)| r.pieces.len() + more);
+                        r.stay_c = plan.map_or(0, |(_, stay_c)| stay_c);
                     });
                     for since in EVERY_SINCE {
-                        for other_files in [0, 1, 2] {
-                            say(&aged(read.clone(), since, other_files));
-                        }
+                        say(aged(read.clone(), since, *files));
                     }
                     for made in [Made::CameWith, Made::NotKnown] {
                         let mut other = read.clone();
                         other.made = made;
-                        say(&other);
+                        say(other);
                     }
                 }
             }
@@ -895,7 +1111,9 @@ fn every_line_on_real_inputs_is_true_and_full() {
         }
         held += 1;
     });
-    assert_eq!(held, every_count().len() * 4 * 4 * 2 * (9 * 3 + 2) * 2);
+    // Fifteen ends, four forms with seven kinds of files, four of the C, five
+    // of the plan; nine of the pieces, and two places more; two tools.
+    assert_eq!(held, 15 * 4 * 7 * 4 * 5 * (9 + 2) * 2);
 }
 
 /// Every line the page quotes is one of these, but for its day.
@@ -955,60 +1173,76 @@ fn the_claims_refuse_what_is_not_so() {
     let own = |s: &SuiteToday, said: &str| {
         hold_own(&format!("own tests: cli: {said}: {run}"), s, Some(run))
     };
+    let day = "(2026-12-20 UTC; 1 of 2 pieces in Rust)";
     // Of a finding, with a piece that came into Rust since.
     let came = finding(changed(0, 1, 0), &[]);
-    let good = "did not pass with the Rust (2026-12-20 UTC); since then 1 piece came into Rust";
-    assert_eq!(own(&came, good), Ok(()));
+    let since = "since then 1 piece came into Rust";
+    let good = format!("did not pass with the Rust {day}; {since}");
+    assert_eq!(own(&came, &good), Ok(()));
     for (bad, why) in [
         // The day left out, another day, a day that is nobody's.
         (
-            "did not pass with the Rust; since then 1 piece came into Rust",
+            format!("did not pass with the Rust; {since}"),
             "\"2026-12-20 UTC\" is left out",
         ),
         (
-            "did not pass with the Rust (2026-12-21 UTC); since then 1 piece came into Rust",
+            good.replace("12-20", "12-21"),
             "no claim is known for \"2026-12-21\"",
         ),
+        (good.replace(" UTC", ""), "\"2026-12-20 UTC\" is left out"),
+        // How many pieces were in Rust: left out, or others.
         (
-            "did not pass with the Rust (2026-12-20); since then 1 piece came into Rust",
-            "\"2026-12-20 UTC\" is left out",
+            good.replace("; 1 of 2 pieces in Rust", ""),
+            "\" UTC; 1 of 2 pieces in Rust)\" is left out",
+        ),
+        (
+            good.replace("1 of 2 pieces", "2 of 2 pieces"),
+            "\"pieces in Rust\" does not hold",
+        ),
+        (
+            good.replace("1 of 2", "all 2"),
+            "\"pieces in Rust\" does not hold",
+        ),
+        (
+            good.replace("in Rust)", "in Rust; 1 more stayed C)"),
+            "\"more stayed C\" does not hold",
         ),
         // What is different now: left out, another number, another thing.
         (
-            "did not pass with the Rust (2026-12-20 UTC)",
+            format!("did not pass with the Rust {day}"),
             "\"1 piece came into Rust\" is left out",
         ),
         (
-            "did not pass with the Rust (2026-12-20 UTC); since then 2 pieces came into Rust",
+            good.replace("1 piece came", "2 pieces came"),
             "\"pieces came into Rust\" does not hold",
         ),
         (
-            "did not pass with older Rust (2026-12-20 UTC); since then 1 piece came into Rust",
+            good.replace("the Rust (", "older Rust ("),
             "no claim is known for \"did\"",
         ),
         (
-            "did not pass with the Rust (2026-12-20 UTC); since then the Rust of 1 piece changed",
+            format!("did not pass with the Rust {day}; since then the Rust of 1 piece changed"),
             "\"piece changed\" does not hold",
         ),
         (
-            "did not pass with the Rust (2026-12-20 UTC); the pieces' Rust is the same since",
+            format!("did not pass with the Rust {day}; the pieces' Rust is the same since"),
             "\"the pieces' Rust is the same since\" does not hold",
         ),
         // A finding as none, or as one of today.
         (
-            "its last result (2026-12-20 UTC) is from before 1 piece came into Rust",
+            "its last result (2026-12-20 UTC) is from before 1 piece came into Rust".into(),
             "\"from before\" does not hold",
         ),
         (
-            "does not pass with the Rust (2026-12-20 UTC); since then 1 piece came into Rust",
+            good.replace("did not", "does not"),
             "\"does not pass with the Rust\" does not hold",
         ),
     ] {
-        assert_eq!(own(&came, bad), Err(why.to_string()), "{bad}");
+        assert_eq!(own(&came, &bad), Err(why.to_string()), "{bad}");
     }
     // The pieces: none named, not all of them, and more than there are.
     let c = finding(changed(1, 0, 0), &["u-b", "u-c"]);
-    let since = "(2026-12-20 UTC); since then the Rust of 1 piece changed";
+    let since = format!("{day}; since then the Rust of 1 piece changed");
     let good = format!("did not pass with the Rust, without that of u-b and u-c {since}");
     assert_eq!(own(&c, &good), Ok(()));
     for bad in ["", ", without that of u-b", ", without that of 2 pieces"] {
@@ -1034,71 +1268,173 @@ fn the_claims_refuse_what_is_not_so() {
     ] {
         assert_eq!(own(&never, bad), Err(why.to_string()), "{bad}");
     }
-    // Gone is said first; the command only where it helps, and always there.
-    let gone = with(came.clone(), |s| s.text = SuiteText::Gone);
-    let is = |said: &str, command| hold_own(&format!("own tests: cli: {said}"), &gone, command);
-    let good = "did not pass with the Rust (2026-12-20 UTC); since then 1 piece came into Rust";
-    assert_eq!(is(&format!("gone from suites.toml; {good}"), None), Ok(()));
-    assert!(is(good, None).is_err());
-    assert!(is(&format!("{good}; gone from suites.toml"), None).is_err());
-    assert!(is(&format!("gone from suites.toml; {good}"), Some(run)).is_err());
-    assert!(is(&format!("gone from suites.toml; {good}: {run}"), None).is_err());
+    // Gone is said first, and the command stands there whatever it came to.
+    let every = "harness own-tests run";
+    for outcome in EVERY_OUTCOME {
+        let gone = with(suite("cli", outcome), |s| {
+            (s.since, s.text) = (changed(0, 1, 0), SuiteText::Gone);
+        });
+        let good = match is_finding(&gone) {
+            true => format!("did not pass with the Rust {day}; since then 1 piece came into Rust"),
+            false => {
+                "its last result (2026-12-20 UTC) is from before 1 piece came into Rust".into()
+            }
+        };
+        let names =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+        let command = command_for(&gone, "cli", Some(&names(&["unit"])), None);
+        assert_eq!(command.as_deref(), Some(every));
+        assert_eq!(command_for(&gone, "cli", Some(&names(&[])), None), None);
+        let is = |said: String| {
+            hold_own(
+                &format!("own tests: cli: {said}"),
+                &gone,
+                command.as_deref(),
+            )
+        };
+        let first = "gone from suites.toml; ";
+        assert_eq!(is(format!("{first}{good}: {every}")), Ok(()));
+        assert_eq!(is(format!("{first}{good}")), Err("no command".into()));
+        assert!(is(format!("{first}{good}: {run}")).is_err());
+        assert!(is(format!("{good}: {every}")).is_err());
+        assert!(is(format!("{good}; gone from suites.toml: {every}")).is_err());
+    }
 
     // Real inputs: up to date, out of date, and a program that did not link.
     let all = "4 files, 3 of them the judge's own samples, in 1 form";
-    let day = "(2026-12-20 UTC)";
     let some = with_report(inputs(4), |r| {
         (r.counts.different, r.counts.identical) = (3, 1);
     });
-    let old = aged(some.clone(), changed(2, 0, 0), 0);
+    let old = aged(some.clone(), changed(2, 0, 0), FILES);
     let real = |r: &ReportToday, said: &str| {
-        let command = if current(r) {
-            ""
-        } else {
-            ": harness inputs check"
+        let command = match current(r) && (compared(r) || !linked(r)) {
+            true => "",
+            false => ": harness inputs check",
         };
         hold_real(&format!("real inputs: {said}{command}"), r, None)
+    };
+    let refused = |r: &ReportToday, cases: &[(String, &str)]| {
+        for (bad, why) in cases {
+            assert_eq!(real(r, bad), Err(why.to_string()), "{bad}");
+        }
     };
     let since = "since then the Rust of 2 pieces changed";
     let good = format!("3 of 4 runs differed ({all}) {day}; {since}");
     assert_eq!(real(&old, &good), Ok(()));
-    for (bad, why) in [
-        // The third review's line: no day, nothing of what is different.
-        (
-            "3 of 4 runs differed when last run".to_string(),
-            "no claim is known for \"when\"",
-        ),
-        (
-            format!("3 of 4 runs differed ({all}); {since}"),
-            "\"2026-12-20 UTC\" is left out",
-        ),
-        (
-            format!("3 of 4 runs differed ({all}) {day}"),
-            "\"the Rust of 2 pieces changed\" is left out",
-        ),
-        (
-            format!("3 of 5 runs differed ({all}) {day}; {since}"),
-            "\"runs differed\" does not hold",
-        ),
-        (
-            format!("3 of 4 runs differ ({all}) {day}; {since}"),
-            "\"runs differ\" does not hold",
-        ),
-        (
-            format!("4 runs: {all}, all agreed {day}; {since}"),
-            "\"all agreed\" does not hold",
-        ),
-        (
-            format!("no run could be compared {day}; {since}"),
-            "\"no run could be compared\" does not hold",
-        ),
-        (
-            format!("3 of 4 runs differed ({all}) {day}; since then only the plan's order changed"),
-            "\"since then only the plan's order changed\" does not hold",
-        ),
-    ] {
-        assert_eq!(real(&old, &bad), Err(why.to_string()), "{bad}");
-    }
+    refused(
+        &old,
+        &[
+            // The third review's line: no day, nothing of what is different.
+            (
+                "3 of 4 runs differed when last run".into(),
+                "no claim is known for \"when\"",
+            ),
+            (
+                format!("3 of 4 runs differed ({all}); {since}"),
+                "\"2026-12-20 UTC\" is left out",
+            ),
+            (
+                format!("3 of 4 runs differed ({all}) {day}"),
+                "\"the Rust of 2 pieces changed\" is left out",
+            ),
+            (
+                good.replace("3 of 4 runs", "3 of 5 runs"),
+                "\"runs differed\" does not hold",
+            ),
+            // How many pieces were in Rust: left out, or another number.
+            (
+                good.replace("; 1 of 2 pieces in Rust", ""),
+                "\" UTC; 1 of 2 pieces in Rust)\" is left out",
+            ),
+            (
+                good.replace("1 of 2 pieces", "2 of 2 pieces"),
+                "\"pieces in Rust\" does not hold",
+            ),
+            // The present, of what was.
+            (
+                good.replace("differed", "differ"),
+                "\"runs differ\" does not hold",
+            ),
+            (
+                good.replace(";", "; every input gave the same output;"),
+                "\"every input gave the same output\" does not hold",
+            ),
+            (
+                format!("4 runs: {all}, all agree {day}; {since}"),
+                "\"all agree\" does not hold",
+            ),
+            (
+                format!("no run could be compared {day}; {since}"),
+                "\"no run could be compared\" does not hold",
+            ),
+            (
+                format!(
+                    "3 of 4 runs differed ({all}) {day}; since then only the plan's order changed"
+                ),
+                "\"since then only the plan's order changed\" does not hold",
+            ),
+            (
+                "its last result (2026-12-20 UTC) is from before the Rust of 2 pieces changed"
+                    .into(),
+                "\"its last result\" does not hold",
+            ),
+        ],
+    );
+    // An old result that is no finding: no word of its outcome.
+    let agreed = aged(inputs(4), changed(2, 0, 0), FILES);
+    let good = "its last result (2026-12-20 UTC) is from before the Rust of 2 pieces changed";
+    assert_eq!(real(&agreed, good), Ok(()));
+    refused(
+        &agreed,
+        &[
+            (
+                format!("4 runs: {all}, all agreed (2026-12-20 UTC); {since}"),
+                "\"since then\" does not hold",
+            ),
+            (
+                good.replace("its last result", "all agreed, its last result"),
+                "\"all agree\" does not hold",
+            ),
+            (
+                good.replace("UTC)", "UTC; 1 of 2 pieces in Rust)"),
+                "\"pieces in Rust\" does not hold",
+            ),
+        ],
+    );
+    // Each file as it became: one that came is not gone, nor changed.
+    let usable = FilesSince { usable: 1, ..FILES };
+    let came = aged(some.clone(), SAME, usable);
+    let one = "1 file to stand beside the inputs";
+    let good = format!("3 of 4 runs differed ({all}) {day}; since then {one} became usable");
+    assert_eq!(real(&came, &good), Ok(()));
+    refused(
+        &came,
+        &[
+            (
+                good.replace(
+                    &format!("{one} became usable"),
+                    "1 file put beside the inputs changed or is gone",
+                ),
+                "no claim is known for \"put\"",
+            ),
+            (
+                good.replace("became usable", "went missing"),
+                "\"file to stand beside the inputs went missing\" does not hold",
+            ),
+            (
+                good.replace("became usable", "changed"),
+                "\"file to stand beside the inputs changed\" does not hold",
+            ),
+            (
+                good.replace("1 file to", "2 files to"),
+                "\"files to stand beside the inputs became usable\" does not hold",
+            ),
+            (
+                format!("3 of 4 runs differed ({all}) {day}; since then the plan's order changed"),
+                "\"the plan's order changed\" does not hold",
+            ),
+        ],
+    );
     let c = |r: &mut Report| r.pieces.push(piece("u-b", "c"));
     let not_linked = with_report(inputs(4), |r| {
         r.mixed_link = Some("ld: no".into());
@@ -1106,9 +1442,9 @@ fn the_claims_refuse_what_is_not_so() {
         c(r);
     });
     let same = "the pieces' Rust is the same since";
-    let good = format!("the program did not link {day}; {same}");
+    let good = format!("the program did not link (2026-12-20 UTC); {same}");
     assert_eq!(real(&not_linked, &good), Ok(()));
-    let bad = format!("the program did not link {day}, without the Rust of u-b; {same}");
+    let bad = format!("the program did not link (2026-12-20 UTC), without the Rust of u-b; {same}");
     let why = "\"without the Rust of\" does not hold".to_string();
     assert_eq!(real(&not_linked, &bad), Err(why));
     let without = with_report(some, c);
@@ -1116,4 +1452,12 @@ fn the_claims_refuse_what_is_not_so() {
     assert_eq!(real(&without, &good), Ok(()));
     let bad = format!("3 of 4 runs differ ({all}) {day}; {same}");
     assert_eq!(real(&without, &bad), Err("\"u-b\" is left out".to_string()));
+    // Nothing of the Rust: the command is there though all is the same.
+    let nothing = format!("real inputs: no run was made {day}; {same}");
+    let r = inputs(0);
+    assert_eq!(
+        hold_real(&format!("{nothing}: harness inputs check"), &r, None),
+        Ok(())
+    );
+    assert_eq!(hold_real(&nothing, &r, None), Err("no command".into()));
 }

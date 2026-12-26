@@ -149,8 +149,8 @@ fn every_run_is_identical_and_the_report_is_written() {
         let ledger = harness_core::ledger::Ledger::of(&ctx);
         let report = harness_core::inputs_check::load(&ledger).expect("the report is on disk");
         format!(
-            "status: real inputs: {runs}, in 5 forms, all agree ({} UTC); the pieces' Rust is the \
-             same since",
+            "status: real inputs: {runs}, in 5 forms, all agree ({} UTC; 1 of 11 pieces in Rust); the \
+             pieces' Rust is the same since",
             &report.ran_at[..10]
         )
     };

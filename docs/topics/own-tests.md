@@ -47,13 +47,13 @@ For each suite it first shows what it is about to run, as your file has it: the 
 
 The command ends with 0 when every suite it ran passes, with 10 when there is a finding, and with 1 when a suite could not say. With `--suite` it runs one, and the others are not looked at: a finding they had is still in the report. A run without it also takes the results of suites you removed from your file out of the report, and says what each was: a suite you take out for a while has no result when you put it back. Its logs stay, in `own-tests/logs/<suite>/`. The results are in `own-tests/report.json` and the full output of each run in `own-tests/logs/`, beside your file. Nothing of your project changes outside `migration/`; there it writes those two and build files (in `.own-tests/` and `.c-program/`, both in `migration/build/` for a project with one program and in `migration/tools/t-src-main/build/` for a tool, and in each Rust piece's `target/` and `Cargo.lock`).
 
-`harness state status` tells you later, in one line for each suite, what its last result was, on which day, which pieces' C was in the program, and everything that is different now. A result is what the last run of the suite came to, also when its command could not be started. For example:
+`harness state status` tells you later, in one line for each suite, what its last result was: a finding, or a result that is still of the same Rust and the same suite, with its day, how many pieces were in Rust in that program, by name the accepted ones whose C was used all the same, and what it can see to be different now. A result is what the last run of the suite came to, also when its command could not be started. For example:
 
 ```
-status: own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then the Rust of 2 pieces changed: harness own-tests run --suite cli
+status: own tests: cli: did not pass with the Rust (2026-12-20 UTC; 3 of 10 pieces in Rust); since then the Rust of 2 pieces changed: harness own-tests run --suite cli
 ```
 
-It compares the pieces' Rust and your file of suites; when you change the tests themselves, or the C, run them again. A pass of other Rust is not told as one: the line says that the last result is from before the change. A result that came with a copied project is not shown as yours: the line says that it came along, and the next run does not keep it.
+It compares the pieces' Rust and your file of suites; when you change the tests themselves, or the C, run them again. A pass of other Rust is not told as one: the line says that the last result is from before the change. A result of a suite you took out of your file stays there, and is said to, until a run without `--suite` takes it out. A result that came with a copied project is not shown as yours: the line says that it came along, and the next run does not keep it.
 
 ## More in a suite
 

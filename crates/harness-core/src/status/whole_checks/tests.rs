@@ -97,7 +97,7 @@ fn own_tests_that_pass_are_said_with_what_was_compared() {
     );
     assert_eq!(
         own(suite("cli", Passes)),
-        "own tests: cli: passes (2026-12-20 UTC); the pieces' Rust is the same since"
+        "own tests: cli: passes (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since"
     );
     // A pass is never said of Rust that was not in the program.
     let without = |c: &[&str]| {
@@ -107,20 +107,20 @@ fn own_tests_that_pass_are_said_with_what_was_compared() {
     };
     assert_eq!(
         own(without(&["u-b"])),
-        "own tests: cli: passes without the Rust of u-b (2026-12-20 UTC); the pieces' Rust is \
+        "own tests: cli: passes without the Rust of u-b (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is \
          the same since"
     );
     let six = ["u-b", "u-c", "u-d", "u-e", "u-f", "u-g"];
     assert_eq!(
         own(without(&six)),
         "own tests: cli: passes without the Rust of u-b, u-c, u-d, u-e, u-f and u-g (2026-12-20 \
-         UTC); the pieces' Rust is the same since"
+         UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since"
     );
     let eight = [&six[..], &["u-h", "u-i"]].concat();
     assert_eq!(
         own(without(&eight)),
         "own tests: cli: passes without the Rust of u-b, u-c, u-d, u-e, u-f, u-g and 2 more \
-         (2026-12-20 UTC); the pieces' Rust is the same since"
+         (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since"
     );
 }
 
@@ -150,9 +150,9 @@ fn each_suite_has_a_line_of_its_own() {
     };
     let lines = |tool: &str| {
         [
-            "own tests: unit: passes (2026-12-20 UTC); the pieces' Rust is the same since".into(),
+            "own tests: unit: passes (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since".into(),
             format!("own tests: New: no result yet: harness own-tests run --suite New{tool}"),
-            "own tests: cli: does not pass with the Rust (2026-12-20 UTC); the pieces' Rust is \
+            "own tests: cli: does not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is \
              the same since"
                 .into(),
             format!(
@@ -166,9 +166,12 @@ fn each_suite_has_a_line_of_its_own() {
             ),
             format!(
                 "own tests: old-one: gone from suites.toml; did not pass with the Rust \
-                 (2026-12-20 UTC); the pieces' Rust is the same since: harness own-tests run{tool}"
+                 (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since: harness own-tests run{tool}"
             ),
-            "own tests: older: gone from suites.toml; its last result is of 2026-12-20 UTC".into(),
+            format!(
+                "own tests: older: gone from suites.toml; its last result is of 2026-12-20 UTC: \
+                 harness own-tests run{tool}"
+            ),
         ]
     };
     assert_eq!(own_of(gone(suites()), Some(&file), None), lines(""));
@@ -192,19 +195,19 @@ fn a_finding_is_said_in_full() {
     let finding = || suite("cli", Outcome::RustDoesNotPass);
     assert_eq!(
         own(finding()),
-        "own tests: cli: does not pass with the Rust (2026-12-20 UTC); the pieces' Rust is the \
+        "own tests: cli: does not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the \
          same since"
     );
     // With other Rust, and with other lines of the suite, it is an old one.
     assert_eq!(
         own(with(finding(), |s| s.since = changed(3, 1, 2))),
-        "own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then the Rust of 3 \
+        "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then the Rust of 3 \
          pieces changed, 1 piece came into Rust and 2 pieces left Rust: harness own-tests run \
          --suite cli"
     );
     assert_eq!(
         own(with(finding(), |s| s.text = SuiteText::Changed)),
-        "own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then the suite \
+        "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then the suite \
          changed in suites.toml: harness own-tests run --suite cli"
     );
 }
@@ -220,12 +223,12 @@ fn an_old_finding_says_what_changed_and_no_more() {
     };
     assert_eq!(
         old(SuiteText::Same),
-        "own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then only the plan's \
+        "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then only the plan's \
          order changed: harness own-tests run --suite cli"
     );
     assert_eq!(
         old(SuiteText::Changed),
-        "own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then the plan's order \
+        "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then the plan's order \
          changed and the suite changed in suites.toml: harness own-tests run --suite cli"
     );
 }
@@ -243,7 +246,7 @@ fn rust_that_only_came_or_left_makes_none_older() {
         assert_eq!(
             own(old(RustDoesNotPass)),
             format!(
-                "own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then {words}: \
+                "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); since then {words}: \
                  harness own-tests run --suite cli"
             )
         );
@@ -262,7 +265,7 @@ fn rust_that_only_came_or_left_makes_none_older() {
             gone(RustDoesNotPass),
             [format!(
                 "own tests: cli: gone from suites.toml; did not pass with the Rust (2026-12-20 \
-                 UTC); since then {words}"
+                 UTC; 1 of 2 pieces in Rust); since then {words}"
             )]
         );
         assert_eq!(
@@ -289,18 +292,18 @@ fn a_finding_says_when_a_piece_was_c() {
     assert_eq!(
         own(of(SAME)),
         "own tests: cli: does not pass with the Rust, without that of u-b and u-c (2026-12-20 \
-         UTC); the pieces' Rust is the same since"
+         UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since"
     );
     assert_eq!(
         own(of(changed(1, 0, 0))),
         "own tests: cli: did not pass with the Rust, without that of u-b and u-c (2026-12-20 \
-         UTC); since then the Rust of 1 piece changed: harness own-tests run --suite cli"
+         UTC; 1 of 2 pieces in Rust); since then the Rust of 1 piece changed: harness own-tests run --suite cli"
     );
 }
 
 /// That a suite is gone from the file is said of its result first. Running
-/// every suite takes a finding out of the report; with none in the file the
-/// command would run nothing, and is not given.
+/// every suite takes it out of the report, whatever it came to; with none in
+/// the file the command would run nothing, and is not given.
 #[test]
 fn a_suite_gone_from_the_file_is_said_so_first() {
     let finding = |since| {
@@ -315,7 +318,7 @@ fn a_suite_gone_from_the_file_is_said_so_first() {
         (ORDER, "since then only the plan's order changed"),
     ] {
         let line = format!(
-            "own tests: cli: gone from suites.toml; did not pass with the Rust (2026-12-20 UTC); \
+            "own tests: cli: gone from suites.toml; did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); \
              {words}"
         );
         assert_eq!(
@@ -326,6 +329,26 @@ fn a_suite_gone_from_the_file_is_said_so_first() {
             ]
         );
         assert_eq!(own_of(vec![finding(since)], Some(&[]), None), [line]);
+    }
+    let old = "its last result (2026-12-20 UTC) is from before 2 pieces came into Rust";
+    for outcome in claims::EVERY_OUTCOME {
+        if outcome == Outcome::RustDoesNotPass {
+            continue;
+        }
+        for (since, words) in [
+            (SAME, "its last result is of 2026-12-20 UTC"),
+            (changed(0, 2, 0), old),
+        ] {
+            let gone = with(suite("cli", outcome), |s| {
+                (s.since, s.text) = (since, SuiteText::Gone);
+            });
+            let line = format!("own tests: cli: gone from suites.toml; {words}");
+            assert_eq!(
+                own_of(vec![gone.clone()], Some(&["unit"]), None)[1],
+                format!("{line}: {run}")
+            );
+            assert_eq!(own_of(vec![gone], Some(&[]), None), [line]);
+        }
     }
     let came = with(finding(SAME), |s| s.made = Made::CameWith);
     assert_eq!(
@@ -349,9 +372,8 @@ fn a_result_of_other_rust_is_old_and_no_pass() {
     );
     assert_eq!(
         old(changed(3, 1, 2), &["u-b"]),
-        "own tests: cli: its last result (2026-12-20 UTC), without the Rust of u-b, is from \
-         before the Rust of 3 pieces changed, 1 piece came into Rust and 2 pieces left Rust: \
-         harness own-tests run --suite cli"
+        "own tests: cli: its last result (2026-12-20 UTC) is from before the Rust of 3 pieces \
+         changed, 1 piece came into Rust and 2 pieces left Rust: harness own-tests run --suite cli"
     );
     assert_eq!(
         old(ORDER, &[]),
@@ -393,9 +415,9 @@ fn the_file_of_suites_is_held_to_what_ran() {
         ),
         [
             "own tests: suites.toml cannot be read: harness own-tests run --tool t-src-main",
-            "own tests: cli: did not pass with the Rust (2026-12-20 UTC); the pieces' Rust is the \
+            "own tests: cli: did not pass with the Rust (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the \
              same since",
-            "own tests: unit: passed (2026-12-20 UTC); the pieces' Rust is the same since",
+            "own tests: unit: passed (2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since",
             "own tests: env: did not pass with the C (2026-12-20 UTC), so nothing is said of the \
              Rust",
             "own tests: slow: its last result (2026-12-20 UTC) is from before the Rust of 1 piece \
@@ -518,20 +540,26 @@ fn inputs(runs: u64) -> ReportToday {
         },
         state: State::Fresh,
         since: SAME,
-        other_files: 0,
+        files: FilesSince::default(),
         made: Made::Here,
     }
 }
 
-/// The same report, `since` later, `other_files` put beside the inputs not
-/// being as they were.
-fn aged(mut r: ReportToday, since: Since, other_files: usize) -> ReportToday {
-    r.state = match (since == SAME, other_files) {
-        (true, 0) => State::Fresh,
-        (true, _) => State::OtherFiles,
+const FILES: FilesSince = FilesSince {
+    changed: 0,
+    gone: 0,
+    unusable: 0,
+    usable: 0,
+};
+
+/// The same report, `since` later, the files beside the inputs being `files`.
+fn aged(mut r: ReportToday, since: Since, files: FilesSince) -> ReportToday {
+    r.state = match (since == SAME, files == FILES) {
+        (true, true) => State::Fresh,
+        (true, false) => State::OtherFiles,
         (false, _) => State::OutOfDate,
     };
-    (r.since, r.other_files) = (since, other_files);
+    (r.since, r.files) = (since, files);
     r
 }
 
@@ -557,7 +585,7 @@ fn differ(r: &mut Report, n: u64) {
 #[test]
 fn real_inputs_are_said_in_the_readmes_words() {
     let of = "5,784 files, 3 of them the judge's own samples, in 1 form";
-    let day = "(2026-12-20 UTC); the pieces' Rust is the same since";
+    let day = "(2026-12-20 UTC; 1 of 2 pieces in Rust); the pieces' Rust is the same since";
     assert_eq!(
         real(inputs(5_784), |_| {}),
         format!("real inputs: 5,784 runs: {of}, all agree {day}")
@@ -585,7 +613,7 @@ fn real_inputs_are_said_in_the_readmes_words() {
         }),
         "real inputs: 5,784 runs: 5,784 files, 3 of them the judge's own samples, in 2 forms, all \
          agree; in each way it was run, every input gave the same output: this program does not \
-         seem to read its input, so these runs show 2 behaviours, not 5,784 (2026-12-20 UTC); the \
+         seem to read its input, so these runs show 2 behaviours, not 5,784 (2026-12-20 UTC; 1 of 2 pieces in Rust); the \
          pieces' Rust is the same since"
     );
     assert_eq!(
@@ -597,16 +625,17 @@ fn real_inputs_are_said_in_the_readmes_words() {
     );
     assert_eq!(
         real(inputs(4), |r| skip(r, 4)),
-        format!("real inputs: no run could be compared {day}")
+        format!("real inputs: no run could be compared {day}: harness inputs check")
     );
     assert_eq!(
         real(inputs(0), |_| {}),
-        format!("real inputs: no run was made {day}")
+        format!("real inputs: no run was made {day}: harness inputs check")
     );
 }
 
 /// A piece whose C was in the program is named; in an older report of the
-/// program cargo built, the record leaves open whether it was. Of a program
+/// program cargo built, the record leaves open whether it was, and so how many
+/// were in Rust. Of a program
 /// that did not link nothing is said of pieces: the one marked as C may be
 /// the one whose Rust did not build.
 #[test]
@@ -617,7 +646,7 @@ fn real_inputs_are_not_said_of_rust_that_was_not_in_the_program() {
     assert_eq!(
         real(inputs(4), c),
         format!(
-            "real inputs: {all} (2026-12-20 UTC), without the Rust of u-b and u-c; the pieces' \
+            "real inputs: {all} (2026-12-20 UTC; 1 of 2 pieces in Rust), without the Rust of u-b and u-c; the pieces' \
              Rust is the same since"
         )
     );
@@ -646,9 +675,12 @@ fn real_inputs_are_not_said_of_rust_that_was_not_in_the_program() {
     }
 }
 
+/// The rule of own tests: an old result that is no finding says no outcome,
+/// an old finding is said in full, as it was.
 #[test]
 fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
     let of = "4 files, 3 of them the judge's own samples, in 1 form";
+    let day = "(2026-12-20 UTC; 1 of 2 pieces in Rust)";
     // The same with `--tool`, and whatever the numbers are.
     for (tool, run) in [
         (None, "harness inputs check"),
@@ -657,33 +689,46 @@ fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
         let old = |since, files, change: &dyn Fn(&mut Report)| {
             real_of(aged(inputs(4), since, files), tool, change)
         };
+        for no_finding in [
+            &(|_: &mut Report| {}) as &dyn Fn(&mut Report),
+            &|r| skip(r, 1),
+            &|r| skip(r, 4),
+            &|r| r.shapes[0].one_result = Some(true),
+            &|r| r.pieces.push(piece("u-b", "c")),
+        ] {
+            assert_eq!(
+                old(changed(3, 0, 0), FILES, no_finding),
+                format!(
+                    "real inputs: its last result (2026-12-20 UTC) is from before the Rust of 3 \
+                     pieces changed: {run}"
+                )
+            );
+        }
+        let two = FilesSince {
+            changed: 2,
+            ..FILES
+        };
         assert_eq!(
-            old(changed(3, 0, 0), 0, &|_| {}),
+            old(changed(1, 2, 0), two, &|r| differ(r, 3)),
             format!(
-                "real inputs: 4 runs: {of}, all agreed (2026-12-20 UTC); since then the Rust of 3 \
-                 pieces changed: {run}"
+                "real inputs: 3 of 4 runs differed ({of}) {day}; since then the Rust of 1 piece \
+                 changed, 2 pieces came into Rust and 2 files to stand beside the inputs \
+                 changed: {run}"
             )
         );
         assert_eq!(
-            old(changed(1, 2, 0), 2, &|r| differ(r, 3)),
+            old(ORDER, FILES, &|r| differ(r, 1)),
             format!(
-                "real inputs: 3 of 4 runs differed ({of}) (2026-12-20 UTC); since then the Rust \
-                 of 1 piece changed, 2 pieces came into Rust and 2 files put beside the inputs \
-                 changed or are gone: {run}"
+                "real inputs: 1 of 4 runs differed ({of}) {day}; since then only the plan's order \
+                 changed: {run}"
             )
         );
         assert_eq!(
-            old(ORDER, 0, &|r| differ(r, 1)),
+            old(changed(0, 1, 0), FILES, &|r| r.mixed_link =
+                Some("ld: no".into())),
             format!(
-                "real inputs: 1 of 4 runs differed ({of}) (2026-12-20 UTC); since then only the \
-                 plan's order changed: {run}"
-            )
-        );
-        assert_eq!(
-            old(SAME, 1, &|r| skip(r, 1)),
-            format!(
-                "real inputs: 4 runs: {of}, 3 agreed, 1 could not be compared (2026-12-20 UTC); \
-                 since then 1 file put beside the inputs changed or is gone: {run}"
+                "real inputs: the program did not link (2026-12-20 UTC); since then 1 piece came \
+                 into Rust: {run}"
             )
         );
         let from = |made| {
@@ -700,6 +745,68 @@ fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
             format!("real inputs: a report not known to have been made on this computer: {run}")
         );
     }
+}
+
+/// How much of the program was Rust, from the record: no accepted piece's C
+/// was used, and most of the program was C all the same.
+#[test]
+fn a_line_says_how_many_pieces_were_in_rust() {
+    for (of, stay_c, words) in [
+        (10, 0, "1 of 10 pieces in Rust"),
+        (1, 0, "1 of 1 piece in Rust"),
+        (1, 1, "1 of 1 piece in Rust; 1 more stayed C"),
+        (3, 2, "1 of 3 pieces in Rust; 2 more stayed C"),
+    ] {
+        let of_suite = |outcome, since| {
+            own(with(suite("cli", outcome), |s| {
+                (s.report.pieces, s.report.stay_c, s.since) = (of, stay_c, since);
+            }))
+        };
+        assert_eq!(
+            of_suite(Outcome::Passes, SAME),
+            format!(
+                "own tests: cli: passes (2026-12-20 UTC; {words}); the pieces' Rust is the same \
+                 since"
+            )
+        );
+        assert_eq!(
+            of_suite(Outcome::RustDoesNotPass, changed(1, 0, 0)),
+            format!(
+                "own tests: cli: did not pass with the Rust (2026-12-20 UTC; {words}); since then \
+                 the Rust of 1 piece changed: harness own-tests run --suite cli"
+            )
+        );
+        assert_eq!(
+            real(inputs(4), |r| (r.plan_pieces, r.stay_c) =
+                (Some(of), stay_c)),
+            format!(
+                "real inputs: 4 runs: 4 files, 3 of them the judge's own samples, in 1 form, all \
+                 agree (2026-12-20 UTC; {words}); the pieces' Rust is the same since"
+            )
+        );
+    }
+    // An older report does not hold how many the plan had.
+    assert_eq!(
+        real(inputs(4), |r| r.plan_pieces = None),
+        "real inputs: 4 runs: 4 files, 3 of them the judge's own samples, in 1 form, all agree \
+         (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+}
+
+/// A day is one of a time as the reports write it, and of nothing else.
+#[test]
+fn what_is_no_time_has_no_day() {
+    for at in ["", "yesterday, or so", "2026-12-20", "2026-13-45T99:00:00Z"] {
+        assert_eq!(day(at), "no date", "{at}");
+    }
+    assert_eq!(day("2026-12-20T23:30:00Z"), "2026-12-20 UTC");
+    assert_eq!(
+        own(with(suite("cli", Outcome::Passes), |s| {
+            (s.report.ran_at, s.since) = ("yesterday, or so".into(), changed(1, 0, 0));
+        })),
+        "own tests: cli: its last result (no date) is from before the Rust of 1 piece changed: \
+         harness own-tests run --suite cli"
+    );
 }
 
 /// A project adopted here, two accepted pieces `u-a` and `u-b` in it, on disk.
@@ -922,6 +1029,83 @@ fn own_tests_are_held_to_the_project_as_it_is() {
     let _ = std::fs::remove_dir_all(&p.ctx.root);
 }
 
+/// The files to stand beside the inputs, each read where it lies: one that was
+/// not there when the check ran, so that its way was not run, is said to have
+/// come and not to have gone.
+#[test]
+fn the_files_beside_the_inputs_are_said_as_they_became() {
+    let p = OnDisk::new("beside");
+    let root = &p.ctx.root;
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("write");
+    let beside = |name: &str| {
+        let file = crate::features::Input::File(name.into());
+        crate::beside::Beside::new(file).now(root)
+    };
+    let mut report = inputs(8).report;
+    (report.counts.runs, report.counts.identical) = (24, 24);
+    report.pieces = p.accepted();
+    report.ran_at = crate::ledger::now_utc();
+    write("a.dict", "one");
+    write("b.dict", "one");
+    let way = |files: &[&str]| Shape {
+        files: files.iter().map(|name| beside(name)).collect(),
+        ..report.shapes[0].clone()
+    };
+    report.shapes = vec![way(&[]), way(&["a.dict", "b.dict"]), way(&["c.dict"])];
+    assert!(report.shapes[1].was_run() && !report.shapes[2].was_run());
+    skip(&mut report, 8);
+    let say = |change: &dyn Fn(&mut Report)| {
+        let mut report = report.clone();
+        change(&mut report);
+        let path = ic::report_path(&Ledger::of(&p.ctx));
+        std::fs::write(path, report.to_bytes().expect("bytes")).expect("report");
+        let mut lines = p.lines();
+        assert_eq!(lines.len(), 1);
+        lines.remove(0).replace(&report.ran_at[..10], "2026-12-20")
+    };
+    let day = "(2026-12-20 UTC; 2 of 2 pieces in Rust)";
+    let of = "8 files, 3 of them the judge's own samples, in 3 forms, 1 of them not run";
+    assert_eq!(
+        say(&|_| {}),
+        format!(
+            "real inputs: 24 runs: {of}, 16 agree, 8 could not be compared {day}; the pieces' \
+             Rust is the same since"
+        )
+    );
+    write("c.dict", "one");
+    assert_eq!(
+        say(&|_| {}),
+        "real inputs: its last result (2026-12-20 UTC) is from before 1 file to stand beside the \
+         inputs became usable: harness inputs check"
+    );
+    assert_eq!(
+        say(&|r| r.mixed_link = Some("ld: no".into())),
+        "real inputs: the program did not link (2026-12-20 UTC); since then 1 file to stand \
+         beside the inputs became usable: harness inputs check"
+    );
+    write("a.dict", "two");
+    std::fs::remove_file(root.join("b.dict")).expect("remove");
+    assert_eq!(
+        say(&|r| differ(r, 1)),
+        format!(
+            "real inputs: 1 of 24 runs differed ({of}), 8 could not be compared {day}; since then \
+             1 file to stand beside the inputs changed, 1 file to stand beside the inputs went \
+             missing and 1 file to stand beside the inputs became usable: harness inputs check"
+        )
+    );
+    // A folder where the file was: it is there, and no run can use it.
+    std::fs::create_dir(root.join("b.dict")).expect("a folder");
+    write("a.dict", "one");
+    assert_eq!(
+        say(&|r| {
+            r.shapes.pop();
+        }),
+        "real inputs: its last result (2026-12-20 UTC) is from before 1 file to stand beside the \
+         inputs became unusable: harness inputs check"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// Both lines from what is on disk, the check on real inputs first, and
 /// nothing where neither left a report.
 #[test]
@@ -935,16 +1119,16 @@ fn the_lines_come_from_the_reports_on_disk() {
     let path = ic::report_path(&Ledger::of(&p.ctx));
     std::fs::write(&path, report.to_bytes().expect("bytes")).expect("report");
     let lines = p.lines();
-    let day = &report.ran_at[..10];
+    let day = format!("{} UTC; 2 of 2 pieces in Rust", &report.ran_at[..10]);
     assert_eq!(
         lines,
         [
             format!(
                 "real inputs: 7 runs: 7 files, 3 of them the judge's own samples, in 1 form, all \
-                 agree ({day} UTC); the pieces' Rust is the same since"
+                 agree ({day}); the pieces' Rust is the same since"
             ),
-            format!("own tests: cli: passes ({day} UTC); the pieces' Rust is the same since"),
-            format!("own tests: unit: passes ({day} UTC); the pieces' Rust is the same since")
+            format!("own tests: cli: passes ({day}); the pieces' Rust is the same since"),
+            format!("own tests: unit: passes ({day}); the pieces' Rust is the same since")
         ]
     );
     // What cannot be read is a line, never an error.

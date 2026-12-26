@@ -152,23 +152,29 @@ pub struct Pieces {
 /// Rust)", and while pieces outside the count stay C, never "all": "(19 of 19
 /// pieces in Rust; 1 more stays C)".
 pub fn as_it_stands_words(pieces: Pieces) -> String {
-    let Pieces {
-        in_rust,
-        of,
-        stay_c,
-    } = pieces;
-    let more = match stay_c {
-        0 if of > 1 && in_rust == of => {
-            return format!("the program as it stands (all {of} pieces in Rust)")
-        }
-        0 => String::new(),
-        1 => "; 1 more stays C".into(),
-        n => format!("; {n} more stay C"),
+    let words = match pieces {
+        Pieces {
+            in_rust,
+            of,
+            stay_c: 0,
+        } if of > 1 && in_rust == of => format!("all {of} pieces in Rust"),
+        _ => pieces.words(["stays", "stay"]),
     };
-    format!(
-        "the program as it stands ({in_rust} of {of} piece{} in Rust{more})",
-        if of == 1 { "" } else { "s" }
-    )
+    format!("the program as it stands ({words})")
+}
+
+impl Pieces {
+    /// "18 of 19 pieces in Rust", "19 of 19 pieces in Rust; 1 more stays C",
+    /// with `stays` for one that stays C and for several.
+    pub(crate) fn words(self, stays: [&str; 2]) -> String {
+        let more = match self.stay_c {
+            0 => String::new(),
+            1 => format!("; 1 more {} C", stays[0]),
+            n => format!("; {n} more {} C", stays[1]),
+        };
+        let s = if self.of == 1 { "" } else { "s" };
+        format!("{} of {} piece{s} in Rust{more}", self.in_rust, self.of)
+    }
 }
 
 /// The lines that say which pieces in Rust are not yet checked here: how
