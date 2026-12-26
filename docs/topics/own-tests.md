@@ -81,7 +81,7 @@ A test that needs more does not pass with the C here either, and its log usually
 - a program that opens an application, or uses the clipboard or the keychain;
 - a test that needs your user's name: `whoami` and `id -un` print your user's number (such as `501`) and end with 0, and Python's `getpass.getuser()` fails unless `env` sets `USER`;
 - a test that locks a file (`chflags`), sets an access rule on one (`chmod +a`) or reads a file's extended attributes (`xattr`, `ditto`). Python's `shutil.copy2` and `copytree` set the lock flags of the copy and fail too; `shutil.copy` works;
-- a copy, made the way Rust's `std::fs::copy` makes one, of a file that lies outside the run's own folders (a system file such as `/etc/hosts`): it is refused with "Operation not permitted" (seen by hand, 2026-12-25): Rust asks for a clone first and does not go on to read and write when that is refused;
+- Rust's `std::fs::copy` of some system files to a name that is new: `/etc/hosts` is refused with "Operation not permitted" (seen by hand, 2026-12-25). Rust asks macOS for a clone first, a run may clone only what lies in its own folders, and when that is refused Rust does not go on to read and write. A file of the system's own sealed disk (`/usr`, `/bin`) copies fine, for a clone cannot go from one disk to another and there Rust does go on (seen for `/usr/share/dict/README` and `/bin/ls`); so does a copy over a file that is already there. `cp` copies `/etc/hosts` too;
 - a program that needs a pretend terminal, such as `expect` or `script`;
 - a `git` command about your project: the copy has no `.git`;
 - a link in your project that points outside it: in a run it leads nowhere, unless it gives the full path of a system file.
