@@ -343,7 +343,7 @@ impl Scratch {
     /// Empty it, and lay out what a run starts from but its program.
     fn lay_out(&self, root: &Path) -> Result<copy::Copied, Error> {
         for dir in ["project", "home", "tmp", PROGRAM_DIR] {
-            copy::remove(&self.0.join(dir))?;
+            crate::clear::remove(&self.0.join(dir))?;
         }
         for dir in ["home", "tmp", PROGRAM_DIR] {
             let dir = self.0.join(dir);
@@ -371,10 +371,13 @@ impl Scratch {
 
     /// Remove it now, and say so when it cannot be.
     fn remove(self, told: &mut dyn FnMut(OwnTestsTold<'_>)) {
-        if let Err(e) = copy::remove(&self.0) {
+        if let Err(e) = crate::clear::remove(&self.0) {
             told(OwnTestsTold::Note(format!(
                 "the runs' own folder could not be removed ({e}): you can remove it yourself"
             )));
+            // Said here: not tried and said a second time.
+            crate::featuremap::forget_live_dir(&self.0);
+            std::mem::forget(self);
         }
     }
 }

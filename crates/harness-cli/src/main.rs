@@ -1123,6 +1123,7 @@ fn install_signal_handler() {
                     std::io::stderr(),
                     "harness: {name} — killed {killed} live process group(s); terminating"
                 );
+                tell_not_removed();
                 report::result(128 + sig, Some(name));
                 let _ = tx.send(());
             });
@@ -1193,8 +1194,21 @@ fn main() -> ExitCode {
             1
         }
     };
+    tell_not_removed();
     report::result(i32::from(code), None);
     ExitCode::from(code)
+}
+
+/// Say on stderr, in one line, which folder of its own the harness could not
+/// remove; no exit code hangs on it.
+fn tell_not_removed() {
+    if let Some(words) = harness_oracle::not_removed() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "harness: {}",
+            report::terminal_safe(&words)
+        );
+    }
 }
 
 /// The first command that made `root`'s ledger records it as made on this

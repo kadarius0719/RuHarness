@@ -61,7 +61,7 @@ pub(crate) fn asking(
     let raw = build.join(name);
     if raw.exists() {
         let canon = crate::inside(&unit.id, "question dir", &raw, &build)?;
-        std::fs::remove_dir_all(&canon).map_err(|e| Error::io(&canon, e))?;
+        crate::clear::remove(&canon)?;
     }
     std::fs::create_dir_all(&raw).map_err(|e| Error::io(&raw, e))?;
     let dir = crate::inside(&unit.id, "question dir", &raw, &build)?;

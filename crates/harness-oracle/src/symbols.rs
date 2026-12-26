@@ -800,7 +800,7 @@ pub(crate) fn baseline_table(ctx: &SymbolCtx<'_>, panic_abort: bool) -> Result<B
     // the cache file itself was lost; a new toolchain builds anew anyway.
     // Best effort: the list is written, so a folder that cannot be removed
     // (or is gone already) never fails the check.
-    let _ = std::fs::remove_dir_all(&target_dir);
+    crate::clear::remove_or_note(&target_dir);
     Ok(baseline)
 }
 

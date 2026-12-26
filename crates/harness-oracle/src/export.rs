@@ -702,12 +702,7 @@ fn empty(dir: &Path) -> Result<(), Error> {
     for entry in std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))? {
         let entry = entry.map_err(|e| Error::io(dir, e))?;
         let path = entry.path();
-        let is_dir = entry.file_type().map_err(|e| Error::io(&path, e))?.is_dir();
-        if is_dir {
-            std::fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e))?;
-        } else {
-            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
-        }
+        crate::clear::remove(&path)?;
     }
     Ok(())
 }

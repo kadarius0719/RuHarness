@@ -168,7 +168,7 @@ fn set_up_and_run(
     // The scratch folder goes on every way out (its programs and samples
     // are of no use once the trial is said), and the ledger's `build/`
     // with it when nothing else is there (a first accept made it).
-    let _ = std::fs::remove_dir_all(&build);
+    crate::clear::remove_or_note(&build);
     let _ = std::fs::remove_dir(&build_root);
     outcome
 }

@@ -163,9 +163,7 @@ fn run_inner(ctx: &BoundaryCtx<'_>, report: &mut Option<BoundaryReport>) -> Resu
 
     // 2. A fresh bd/ with the runtime, the probe and (soon) the wrapper.
     let bd = ctx.build.join("bd");
-    if bd.exists() {
-        std::fs::remove_dir_all(&bd).map_err(|e| Error::io(&bd, e))?;
-    }
+    crate::clear::remove(&bd)?;
     std::fs::create_dir_all(&bd).map_err(|e| Error::io(&bd, e))?;
     let bd = bd.canonicalize().map_err(|e| Error::io(&bd, e))?;
     if !bd.starts_with(ctx.build) {

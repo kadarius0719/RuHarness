@@ -128,7 +128,7 @@ pub(crate) fn whole_c(
         }
     }
     watch.part(PART_BUILT);
-    remove_entry(&dir)?;
+    crate::clear::remove(&dir)?;
     build_and_keep(all, out, &key, &root, &dir)
 }
 
@@ -177,7 +177,7 @@ pub(crate) fn link_c(all: &AllC<'_>, out: &Path) -> Result<bool, Error> {
             Ok(true)
         }
         None => {
-            remove_entry(&dir)?;
+            crate::clear::remove(&dir)?;
             build_and_keep(all, out, &key, &root, &dir)?;
             Ok(false)
         }
@@ -196,21 +196,11 @@ fn kept_root(build_root: &Path) -> Result<PathBuf, Error> {
     let raw = build_root.join(KEPT_DIR);
     if let Ok(m) = std::fs::symlink_metadata(&raw) {
         if m.file_type().is_symlink() || !m.is_dir() {
-            std::fs::remove_file(&raw).map_err(|e| Error::io(&raw, e))?;
+            crate::clear::remove(&raw)?;
         }
     }
     std::fs::create_dir_all(&raw).map_err(|e| Error::io(&raw, e))?;
     inside("whole-program", "kept C program folder", &raw, build_root)
-}
-
-/// Remove `path`, whatever it is (a link itself, never its target);
-/// nothing there is no error.
-fn remove_entry(path: &Path) -> Result<(), Error> {
-    match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path).map_err(|e| Error::io(path, e)),
-        Ok(_) => std::fs::remove_file(path).map_err(|e| Error::io(path, e)),
-        Err(_) => Ok(()),
-    }
 }
 
 /// The all-C build at `out`, `objects_after` saying what becomes of
@@ -386,7 +376,7 @@ fn build_and_keep(
 ) -> Result<Option<Kept>, Error> {
     let read = compiles_read(all)?;
     let staging = build::object_folder(out)?;
-    remove_entry(&staging)?;
+    crate::clear::remove(&staging)?;
     let staging = build::object_folder(out)?;
     let objects = match read {
         Some(_) => build(all, out, AfterLink::Keep)?,
@@ -400,7 +390,7 @@ fn build_and_keep(
     let program_copy = staging.join(PROGRAM);
     std::fs::copy(out, &program_copy).map_err(|e| Error::io(&program_copy, e))?;
     if hash::file_hash(&program_copy)? != program.digest {
-        remove_entry(&staging)?;
+        crate::clear::remove(&staging)?;
         return Ok(None);
     }
     let mut marker = format!("{HEADER}\nkey {key}\n");
@@ -422,12 +412,12 @@ fn build_and_keep(
     for entry in std::fs::read_dir(root).map_err(|e| Error::io(root, e))? {
         let entry = entry.map_err(|e| Error::io(root, e))?;
         if entry.file_name().to_str() != Some(name.as_str()) {
-            remove_entry(&entry.path())?;
+            crate::clear::remove(&entry.path())?;
         }
     }
-    remove_entry(dir)?;
+    crate::clear::remove(dir)?;
     if std::fs::rename(&staging, dir).is_err() {
-        remove_entry(&staging)?;
+        crate::clear::remove(&staging)?;
         return Ok(None);
     }
     let objects = all
@@ -527,7 +517,7 @@ fn read_kept(dir: &Path, key: &str, c_files: &[PathBuf]) -> Result<Option<Kept>,
 /// Copy the kept program to `out` (whatever is there removed first, a
 /// link never followed): `false` when the copy is not the program as built.
 fn take_program(kept: &Kept, out: &Path) -> Result<bool, Error> {
-    remove_entry(out)?;
+    crate::clear::remove(out)?;
     std::fs::copy(&kept.program.path, out).map_err(|e| Error::io(out, e))?;
     Ok(hash::file_hash(out)? == kept.program.digest)
 }

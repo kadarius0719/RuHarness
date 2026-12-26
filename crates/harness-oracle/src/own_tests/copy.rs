@@ -147,38 +147,10 @@ fn set_times(path: &Path, modified: Option<SystemTime>) {
     }
 }
 
-/// Empty and remove the folder `dir`, folders a test made unwritable too.
-pub(crate) fn remove(dir: &Path) -> Result<(), Error> {
-    if std::fs::symlink_metadata(dir).is_err() {
-        return Ok(());
-    }
-    make_writable(dir);
-    std::fs::remove_dir_all(dir).map_err(|e| Error::io(dir, e))
-}
-
-/// `path` and every folder under it readable and writable by its owner; a link
-/// that is there when it is looked at is not followed. A process that outlived
-/// the run could put one there after the look (docs/SCHEMAS.md, "The
-/// confinements of what the harness runs"). Best effort.
-fn make_writable(path: &Path) {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return;
-    };
-    if !meta.is_dir() {
-        return;
-    }
-    if meta.mode() & 0o700 != 0o700 {
-        let mode = std::fs::Permissions::from_mode(meta.mode() & 0o777 | 0o700);
-        let _ = std::fs::set_permissions(path, mode);
-    }
-    for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
-        make_writable(&entry.path());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clear::remove;
     use crate::testutil::TempDir;
 
     fn write(path: &Path, text: &str) {

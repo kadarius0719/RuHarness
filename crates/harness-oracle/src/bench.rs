@@ -179,9 +179,7 @@ impl Scorer {
         std::fs::create_dir_all(&bench).map_err(|e| Error::io(&bench, e))?;
         let bench_lock = BenchLock::acquire(&bench.join("LOCK"))?;
         let snapshot = bench.join("snapshot");
-        if snapshot.exists() {
-            std::fs::remove_dir_all(&snapshot).map_err(|e| Error::io(&snapshot, e))?;
-        }
+        crate::clear::remove(&snapshot)?;
         let prefix = format!("{HELDOUT_DIR}/");
         for f in lock.files.iter().filter(|f| f.path.starts_with(&prefix)) {
             let src = suite_dir.join(&f.path);

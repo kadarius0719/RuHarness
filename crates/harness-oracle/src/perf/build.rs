@@ -51,10 +51,8 @@ fn build_folder(ledger: &Ledger, name: &str, fresh: bool) -> Result<PathBuf, Err
     let build_root = build_root(ledger)?;
     let raw = build_root.join(name);
     match std::fs::symlink_metadata(&raw) {
-        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
-            std::fs::remove_file(&raw).map_err(|e| Error::io(&raw, e))?
-        }
-        Ok(_) if fresh => std::fs::remove_dir_all(&raw).map_err(|e| Error::io(&raw, e))?,
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => crate::clear::remove(&raw)?,
+        Ok(_) if fresh => crate::clear::remove(&raw)?,
         Ok(_) => {}
         Err(_) => {}
     }
@@ -97,9 +95,7 @@ pub(crate) fn perf_logs(ledger: &Ledger) -> Result<PathBuf, Error> {
 pub(crate) fn sub_folder(parent: &Path, name: &str) -> Result<PathBuf, Error> {
     let raw = parent.join(name);
     match std::fs::symlink_metadata(&raw) {
-        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
-            std::fs::remove_file(&raw).map_err(|e| Error::io(&raw, e))?
-        }
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => crate::clear::remove(&raw)?,
         _ => {}
     }
     if !raw.is_dir() {
@@ -334,7 +330,7 @@ pub(crate) fn build_program_with(
     // of the program's objects behind (a failed one keeps them to look at),
     // unless the caller keeps them.
     if let (Ok(()), Some(dir), AfterLink::Remove) = (&linked, &obj_dir, how.objects_after) {
-        std::fs::remove_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        crate::clear::remove(dir)?;
     }
     Ok(linked.map(|()| objects))
 }

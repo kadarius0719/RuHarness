@@ -58,9 +58,7 @@ impl Relinked<'_> {
     /// Remove the compiled parts of the search, and nothing else.
     pub(crate) fn done(self) -> Result<(), Error> {
         for dir in self.kept.into_inner().folders {
-            if dir.exists() {
-                std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-            }
+            crate::clear::remove(&dir)?;
         }
         Ok(())
     }

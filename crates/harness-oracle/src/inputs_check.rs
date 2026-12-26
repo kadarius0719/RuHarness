@@ -636,13 +636,7 @@ fn fresh_dir(build: &Path, name: &str) -> Result<PathBuf, Error> {
 /// places its two programs the same way.
 pub(crate) fn fresh_dir_for(build: &Path, name: &str, who: &str) -> Result<PathBuf, Error> {
     let dir = build.join(name);
-    match std::fs::symlink_metadata(&dir) {
-        Ok(m) if m.file_type().is_dir() => {
-            std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?
-        }
-        Ok(_) => std::fs::remove_file(&dir).map_err(|e| Error::io(&dir, e))?,
-        Err(_) => {}
-    }
+    crate::clear::remove(&dir)?;
     std::fs::create_dir(&dir).map_err(|e| Error::io(&dir, e))?;
     crate::inside(who, "build folder", &dir, build)
 }

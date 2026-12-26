@@ -83,6 +83,7 @@ mod boundary_run;
 mod build_to;
 mod capabilities;
 mod checked_build;
+mod clear;
 mod confine;
 mod cut;
 mod deps;
@@ -131,6 +132,7 @@ mod watched;
 
 pub use boundary::{BoundaryReport, ParamFigures};
 pub use build_to::{build_to, BuildToOutcome, BuildToRequest, BuiltPrograms, BUILD_TO_BUILD_DIR};
+pub use clear::not_removed;
 pub use cut::{keep_cuts, CutsKept};
 #[doc(hidden)]
 pub use cut::{with_spoiled_cuts, Spoiled as SpoiledCuts};

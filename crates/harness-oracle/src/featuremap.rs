@@ -822,7 +822,7 @@ static LIVE_DIRS: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
 pub fn remove_live_scratch_dirs() -> usize {
     let live = LIVE_DIRS.lock().unwrap_or_else(|e| e.into_inner());
     for dir in live.iter() {
-        let _ = crate::own_tests::copy::remove(dir);
+        crate::clear::remove_or_note(dir);
     }
     let n = live.len();
     std::mem::forget(live);
@@ -858,7 +858,12 @@ pub(crate) fn is_live_dir(dir: &Path) -> bool {
 /// the registry stays locked for good (see [`remove_live_scratch_dirs`]):
 /// nothing to forget.
 pub(crate) fn drop_live_dir(dir: &Path) {
-    let _ = crate::own_tests::copy::remove(dir);
+    crate::clear::remove_or_note(dir);
+    forget_live_dir(dir);
+}
+
+/// Forget a folder [`make_live_dir`] made, as it stands.
+pub(crate) fn forget_live_dir(dir: &Path) {
     if crate::exec::cancelled() {
         return;
     }
@@ -944,13 +949,7 @@ fn scratch_dir(ledger: &Ledger, name: &str) -> Result<PathBuf, Error> {
     std::fs::create_dir_all(&build_root_raw).map_err(|e| Error::io(&build_root_raw, e))?;
     let build_root = inside(name, "ledger build dir", &build_root_raw, root)?;
     let raw = build_root.join(name);
-    match std::fs::symlink_metadata(&raw) {
-        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
-            std::fs::remove_file(&raw).map_err(|e| Error::io(&raw, e))?
-        }
-        Ok(_) => std::fs::remove_dir_all(&raw).map_err(|e| Error::io(&raw, e))?,
-        Err(_) => {}
-    }
+    crate::clear::remove(&raw)?;
     std::fs::create_dir(&raw).map_err(|e| Error::io(&raw, e))?;
     inside(name, "features build dir", &raw, &build_root)
 }
