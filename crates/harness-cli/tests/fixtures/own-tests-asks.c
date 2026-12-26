@@ -1,4 +1,4 @@
-/* Three things a run may not do, each asked for in a form that does no harm where
+/* Things a run may not do, each asked for in a form that does no harm where
  * it is let through (tests/own_tests.rs runs this outside the confinement too).
  *
  *   asks                   prints the priority of the process that started it
@@ -7,6 +7,9 @@
  *                          thousandth of a second (searchfs), and holds a
  *                          shared lock on a system file nobody locks, let go
  *                          at once
+ *   asks program <file>    opens the file for reading only and asks, by the name
+ *                          of the number it is open under (`/dev/fd/<n>`), for
+ *                          the mode and the times it ALREADY has
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +19,7 @@
 #include <sys/attr.h>
 #include <sys/file.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 struct name {
@@ -64,11 +68,24 @@ static int lock(void) {
   return 0;
 }
 
+static int by_number(const char *path) {
+  char name[32];
+  struct stat s;
+  int f = open(path, O_RDONLY);
+  if (f < 0 || fstat(f, &s) != 0) return 1;
+  const struct timespec same[2] = {s.st_atimespec, s.st_mtimespec};
+  snprintf(name, sizeof name, "/dev/fd/%d", f);
+  printf("mode by number: %d\n", chmod(name, s.st_mode & 07777) == 0 ? 0 : errno);
+  printf("times by number: %d\n", utimensat(AT_FDCWD, name, same, 0) == 0 ? 0 : errno);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) {
     printf("%d\n", getpriority(PRIO_PROCESS, (id_t)getppid()));
     return 0;
   }
+  if (strcmp(argv[1], "program") == 0) return by_number(argv[2]);
   errno = 0;
   int same = setpriority(PRIO_PROCESS, (id_t)atoi(argv[1]), atoi(argv[2]));
   printf("priority of another: %d\n", same == 0 ? 0 : errno);

@@ -4,7 +4,8 @@
  * only because a line of this, or a test that runs a real program, fails
  * without it.
  *
- *   works <input>          one line for each thing: "ok <name>", or "NO <name>"
+ *   works <input>          one line for each thing: "ok <name>", or "NO <name>";
+ *                          and two of what it may not change (`by_number`)
  *   works <input> forks    the things of a program that makes a second process
  *                          (scenario and perf let none be made)
  *   works <input> library  <input> is a library: loaded where it lies, and a
@@ -382,6 +383,26 @@ static int own_output(void) {
          put("/dev/stderr", "through /dev/stderr\n");
 }
 
+/* What it may not change by the name of a number: a file it has open for reading
+ * only. Its own program, asked for the mode and the times it already has, so
+ * that nothing changes in no confinement either, where both are done. */
+static void by_number(void) {
+  char path[PROC_PIDPATHINFO_MAXSIZE], name[32];
+  struct stat s;
+  int f = proc_pidpath(getpid(), path, sizeof path) > 0 ? open(path, O_RDONLY) : -1;
+  if (f < 0 || fstat(f, &s)) {
+    printf("NO its program open (%s)\n", strerror(errno));
+    return;
+  }
+  const struct timespec same[2] = {s.st_atimespec, s.st_mtimespec};
+  snprintf(name, sizeof name, "/dev/fd/%d", f);
+  printf("its program's mode by number: %s\n",
+         chmod(name, s.st_mode & 07777) ? strerror(errno) : "done");
+  printf("its program's times by number: %s\n",
+         utimensat(AT_FDCWD, name, same, 0) ? strerror(errno) : "done");
+  close(f);
+}
+
 /* A program that makes a second process, waits for one and ends one. */
 static int forks(void) {
   int s = 0, p[2];
@@ -500,6 +521,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   ASK(ALWAYS)
+  by_number();
   if (strcmp(input, "-") != 0) ASK(WITH_INPUT)
   return 0;
 }

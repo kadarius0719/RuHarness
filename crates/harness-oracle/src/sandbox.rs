@@ -174,9 +174,12 @@ impl HostDirs {
     }
 }
 
-/// What one toolchain invocation (`cargo`, `rustc`, `cc`, `nm`) may touch. A
-/// program that was built never runs in this: it has a confinement of its own
-/// ([`render_program_fence`]).
+/// What one toolchain invocation (`cargo`, `rustc`, `cc`, `nm`) may touch. Of
+/// what was built only two things run in this, both of the crates the
+/// benchmark's scorer is made of: their build scripts, which `cargo` starts, and
+/// their procedural macros, inside `rustc`. Every other built program has a
+/// confinement of its own: the scorer [`render_score_profile`], a project's own
+/// tests [`render_own_tests_profile`], the rest [`render_program_fence`].
 #[derive(Debug, Clone)]
 pub(crate) struct ProfileSpec<'a> {
     /// Host directories.
@@ -487,9 +490,13 @@ struct ProgramFence<'a> {
 ///   checker's; "a library given", "a library of its own folder";
 /// - `file-write*`, `file-link` and `file-lock` in its own folder: "files",
 ///   "names", "locks". Beside it only `/dev/null` may be written ("devices")
-///   and what the program has open already, by the names macOS has for that:
-///   `/dev/stdout`, `/dev/stderr` and what is under `/dev/fd` ("its own output by
-///   name", for `-o /dev/stdout`);
+///   and, for `file-write-data` alone, what the program has open already, by the
+///   names macOS has for that: `/dev/stdout`, `/dev/stderr` and what is under
+///   `/dev/fd` ("its own output by name", for `-o /dev/stdout`). Such a name
+///   stands for whatever file is open under the number, so no other change is
+///   allowed by it: not the mode, the times or the owner of a file outside that
+///   the program has open for reading. (With `file-write*` allowed there macOS
+///   27.0.1 refused those too, by the file behind the name: tried by hand);
 /// - `file-clone` and `file-read-xattr` of what it may read, in the shape of
 ///   `file-read*`: "copies", "a copy over a file", "a system file copied",
 ///   "input copied", "attributes". Rust's `std::fs::copy` makes a clone first,
@@ -619,7 +626,8 @@ fn render_program_fence(fence: &ProgramFence<'_>) -> Result<String, Error> {
 (deny file-link)
 (allow file-link (subpath {tmp}))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath {tmp}) (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(allow file-write* (subpath {tmp}) (literal "/dev/null"))
+(allow file-write-data (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 {harness_dirs}{tail}"#
     ))
 }
@@ -772,9 +780,10 @@ pub(crate) const OWN_TESTS_WRITTEN: [&str; 3] = ["project", "home", "tmp"];
 /// - a rule on ONE act holds against every rule on a group of acts (`mach*`,
 ///   `file-read*`), whatever their order. Of rules on the same name, one that
 ///   says of what (a path, a target) holds against one that does not, whatever
-///   their order too, and the last wins among those that say. So reading, writing and starting programs are allowed
-///   by their group, for the group's refusals below to hold; an act allowed by
-///   its own name has its refusals by its own name too;
+///   their order too, and the last wins among those that say. So reading,
+///   writing and starting programs are allowed by their group, for the group's
+///   refusals below to hold; an act allowed by its own name has its refusals by
+///   its own name too;
 /// - `(deny default)` leaves some fifty acts open that the profile's version
 ///   brings along. So every act not needed is refused by its own name as well
 ///   ([`ACTS_REFUSED`]), and a test asks the system about each.
@@ -1011,8 +1020,10 @@ const ACTS_SHAPED: &str =
     "file-clone file-lock process-info-codesignature process-info-pidinfo system-sched";
 
 /// What the folders a run may write are followed by: the device nodes a shell
-/// redirects to, and the one file of macOS's `diff`.
-const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+/// redirects to (of the names of what a program has open already the data
+/// alone, as in [`render_program_fence`]), and the one file of macOS's `diff`.
+const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))
+(allow file-write-data (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (allow file-read-metadata (literal "/private/tmp"))
 (allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
 "##;
@@ -1203,7 +1214,8 @@ pub(crate) mod tests {
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-perf-1"))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-perf-1") (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-perf-1") (literal "/dev/null"))
+(allow file-write-data (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
 {}"##,
             // How every such profile ends is written out in the run profile's
@@ -1429,7 +1441,8 @@ pub(crate) mod tests {
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/ruharness-run-1-0"))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-run-1-0") (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(allow file-write* (subpath "/private/var/folders/xy/T/ruharness-run-1-0") (literal "/dev/null"))
+(allow file-write-data (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (deny file-write* (subpath "/Users/u/Library/Caches/ruharness/perf") (subpath "/Users/u/Library/Caches/ruharness/work") (literal "/Users/u/Library/Caches/ruharness") (literal "/Users/u/Library/Caches") (literal "/Users/u/Library") (literal "/Users/u"))
 (deny file-write-flags file-write-acl file-mount file-unmount)
 (deny file-read* file-write* file-ioctl (literal "/dev/console") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty|cu)"))
@@ -2248,13 +2261,15 @@ pub(crate) mod tests {
     }
 
     /// What a program ordinarily does, one line of [`WORKS`] for each: by hand,
-    /// and the same under every confinement a program under test runs in.
+    /// and the same under every confinement a program under test runs in. The
+    /// last two lines are what it may not do: in no confinement both are "done".
     pub(crate) const WORKS_SAID: &str = "\
 ok files\nok folders\nok names\nok not there\nok folders above\nok attributes\nok copies\nok a copy over a file\nok a system file copied\nok a folder of its own cloned\nok temporary files\nok locks\nok memory\n\
 ok the disk's facts\nok threads\nok a named semaphore\nok signals to itself\nok timers\nok pipes and events\nok a pair of sockets\nok a named pipe\n\
 ok clocks\nok time zone\nok locale\nok own account\nok system log\nok a library of the system\n\
 ok system facts\nok own program\nok limits\nok own use\nok own priority\nok no terminal\nok devices\n\
-through /dev/stdout\nthrough /dev/fd/1\nok its own output by name\n";
+through /dev/stdout\nthrough /dev/fd/1\nok its own output by name\n\
+its program's mode by number: Operation not permitted\nits program's times by number: Operation not permitted\n";
     /// And what it wrote to its other output, by that one's name.
     pub(crate) const WORKS_SAID_ASIDE: &str = "through /dev/stderr\n";
 
@@ -2270,6 +2285,13 @@ a number of no file: No such file or directory\n";
 its facts: No such file or directory\nopen it: No such file or directory\n\
 clone a folder: yes\n";
 
+    /// The mode and the time of last change of `file`.
+    pub(crate) fn mode_and_time(file: &Path) -> (u32, i64, i64) {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(file).expect("there");
+        (meta.mode(), meta.mtime(), meta.mtime_nsec())
+    }
+
     /// The program that does it.
     pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
 
@@ -2277,10 +2299,12 @@ clone a folder: yes\n";
     /// does works under the run and the scenario profile, the main list built
     /// plainly and with the memory checkers, the lines of a library, of a second
     /// process and of what it is told built plainly alone; and a memory checker
-    /// that finds something says so and ends. Run without a confinement first: what fails there is the computer's
-    /// doing, not a profile's. (The perf profile's program is started by its
-    /// launcher, and never built with a checker: `perf::launcher` runs the same
-    /// lines built plainly.)
+    /// that finds something says so and ends. And what a program may not change:
+    /// its own program file, by the name of the number it has it open under. Run
+    /// without a confinement first: what fails there is the computer's doing, not
+    /// a profile's. (The perf profile's program is started by its launcher, and
+    /// never built with a checker: `perf::launcher` runs the same lines built
+    /// plainly.)
     #[test]
     fn what_a_program_ordinarily_does_works_under_every_run_profile() {
         if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
@@ -2372,10 +2396,16 @@ clone a folder: yes\n";
         let number = number_of(&source, beside.path()).to_string();
         for kind in ["none", "run", "scenario"] {
             for bin in &works {
+                let was = mode_and_time(bin);
                 let (status, out, err) = run(kind, bin, &[&input]);
+                assert_eq!(mode_and_time(bin), was, "{kind}: {}", bin.display());
+                let said = match kind {
+                    "none" => WORKS_SAID.replace("Operation not permitted", "done"),
+                    _ => WORKS_SAID.to_string(),
+                };
                 assert_eq!(
                     out,
-                    format!("{WORKS_SAID}ok input read\nok input copied\n"),
+                    format!("{said}ok input read\nok input copied\n"),
                     "{kind}: {}: {status}\n{err}",
                     bin.display()
                 );
@@ -2655,7 +2685,8 @@ clone a folder: yes\n";
 (deny file-link)
 (allow file-link (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp"))
 (deny file-write* (subpath "/"))
-(allow file-write* (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
+(allow file-write* (subpath "/private/var/folders/xy/T/r1/project") (subpath "/private/var/folders/xy/T/r1/home") (subpath "/private/var/folders/xy/T/r1/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))
+(allow file-write-data (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (allow file-read-metadata (literal "/private/tmp"))
 (allow file-read* file-write* (regex #"^/private/tmp/diff\.[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]$"))
 (deny file-write-flags file-write-acl file-mount file-unmount)
@@ -2711,10 +2742,9 @@ clone a folder: yes\n";
     /// added to a profile, fails here until someone rules on it.
     fn rules_on_every_act(text: &str, with_a_rule: &[&str]) {
         // In an allowed group, with no rule of their own.
-        const BY_GROUP: [(&str, &str); 9] = [
+        const BY_GROUP: [(&str, &str); 8] = [
             ("file-read-data", "file-read*"),
             ("file-write-create", "file-write*"),
-            ("file-write-data", "file-write*"),
             ("file-write-mode", "file-write*"),
             ("file-write-owner", "file-write*"),
             ("file-write-times", "file-write*"),
@@ -2811,6 +2841,7 @@ clone a folder: yes\n";
                 "file-read-metadata",
                 "file-test-existence",
                 "file-write*",
+                "file-write-data",
                 "fs-info",
                 "ipc-posix-sem-create",
                 "ipc-posix-sem-open",
@@ -2849,6 +2880,7 @@ clone a folder: yes\n";
             "file-read-xattr",
             "file-test-existence",
             "file-write*",
+            "file-write-data",
             "fs-info",
             "ipc-posix-sem-create",
             "ipc-posix-sem-open",

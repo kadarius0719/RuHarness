@@ -731,6 +731,11 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         asked(&[&std::process::id().to_string(), &priority]),
         "priority of another: 0\nsearch of the disk: 0\nlock on a system file: 0"
     );
+    // Of this test's own program, for the mode and the times it already has.
+    assert_eq!(
+        asked(&["program", asks.to_str().expect("text")]),
+        "mode by number: 0\ntimes by number: 0"
+    );
     // A place that would take the connection, were there a network.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
     listener.set_nonblocking(true).expect("nonblocking");
@@ -796,6 +801,7 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
          python3 tests/names.py 'the project' '{root}/src/two/main.c'\n\
          python3 tests/names.py 'the program' \"$1\"\n\
          cc -o asks tests/asks.c && ./asks {pid} {priority}\n\
+         ./asks program \"$1\"\n\
          ask() { x=$(ls -d \"$2\" 2>&1); y=$(cat \"$2\" 2>&1); \
          echo \"$1: ${x##*: }, ${y##*: }\"; }\n",
     ));
@@ -853,6 +859,8 @@ fn a_suite_reaches_nothing_of_the_computer_but_its_own_folders() {
         "priority of another: 1",
         "search of the disk: 1",
         "lock on a system file: 1",
+        "mode by number: 1",
+        "times by number: 1",
         // These two stay so without the profile's rules on links and clones:
         // macOS refuses by itself a link whose new name would allow what the
         // old one does not, and a clone of what may not be read. That the rules

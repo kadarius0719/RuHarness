@@ -2522,7 +2522,9 @@ mod tests {
     /// Without a second process: a fork is what a measured run ends on.
     #[test]
     fn what_a_program_ordinarily_does_works_in_a_measured_run() {
-        use crate::sandbox::tests::{number_of, TOLD, WORKS, WORKS_SAID, WORKS_SAID_ASIDE};
+        use crate::sandbox::tests::{
+            mode_and_time, number_of, TOLD, WORKS, WORKS_SAID, WORKS_SAID_ASIDE,
+        };
         if !cfg!(target_os = "macos") {
             return;
         }
@@ -2541,7 +2543,9 @@ mod tests {
                 args,
                 ..opts(60, true)
             };
+            let was = mode_and_time(&works);
             let m = run_with(&l, &works, &o);
+            assert_eq!(mode_and_time(&works), was);
             assert_eq!(
                 String::from_utf8_lossy(&m.stdout),
                 said,
