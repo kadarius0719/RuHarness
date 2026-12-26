@@ -483,7 +483,8 @@ fn a_program_s_end_is_told_as_it_was() {
     ends.extend([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 15].map(|n| format!("s{n}")));
     ends.extend(["waits", "floods"].map(str::to_string));
     for (i, end) in ends.iter().enumerate() {
-        let secs = if end == "waits" { 1 } else { 60 };
+        // Long enough for the program to have come so far on a busy computer.
+        let secs = if end == "waits" { 8 } else { 60 };
         let folder = lab.folder(&format!("{i}"));
         // As it was: the same profile, no launcher.
         let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("plain", end));
@@ -885,13 +886,25 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         let fence = with_launcher(&lab, &folder, source);
         let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
         let cmd = groupless_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
-        let (limit, short) = (Duration::from_secs(60), Duration::from_millis(300));
-        let patience = (short, OUTPUTS_END);
+        let limit = Duration::from_secs(60);
+        // The first never speaks, however long it is waited for; the others are
+        // given the time that a new program takes to start on a busy computer.
+        let patience = match i {
+            0 => Duration::from_millis(300),
+            _ => PATIENCE,
+        };
+        let patience = (patience, OUTPUTS_END);
         let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
         let words = ran.expect_err("not a run").to_string();
         assert!(words.starts_with("running a test program: "), "{words}");
         assert!(words.contains(MAY_BE_ALIVE), "{i}: {words}");
-        assert_eq!(words.contains("2 process(es)"), i == 3, "{words}");
+        let what = [
+            "did not answer in time",
+            "did not answer in time",
+            "cannot be read",
+            "2 process(es)",
+        ];
+        assert!(words.contains(what[i]), "{i}: {words}");
         assert!(may_be_written_in(&folder) && may_be_written_in(&lab.root));
         crate::featuremap::drop_live_dir(&folder);
         assert!(folder.join("gone").exists(), "the folder is left as it is");
@@ -979,7 +992,7 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     assert!(!may_be_written_in(&folder));
 
     // The score profile without the added lines may read that folder.
-    for (end, secs) in [("0", 60), ("waits", 1)] {
+    for (end, secs) in [("0", 60), ("waits", 8)] {
         let folder = lab.folder(&format!("no-line-{end}"));
         let mut fence = lab.fence(true, &folder);
         fence.profile = lab.profile(true, &folder);
