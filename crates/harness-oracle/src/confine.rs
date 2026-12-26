@@ -1226,12 +1226,17 @@ int main(void) {
             !root.join("mark").exists(),
             "nothing written in the project"
         );
-        // The plain run keeps the runner's folder (whole programs).
+        // The plain run keeps the runner's folder (whole programs), which in a
+        // confinement it can neither list nor write.
         let plain = c.run(&bin, &[], &[]).expect("set up");
         if host.is_none() {
             let out = text(&plain.expect("runs").stdout);
             assert!(out.contains(&format!("cwd {}\n", root.display())), "{out}");
             std::fs::remove_file(root.join("mark")).expect("written unsandboxed");
+        } else {
+            let out = text(&plain.expect("runs").stdout);
+            assert!(out.ends_with("\nentries 0\n"), "{out}");
+            assert!(!root.join("mark").exists(), "written in the project");
         }
     }
 

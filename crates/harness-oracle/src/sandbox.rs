@@ -1834,7 +1834,9 @@ pub(crate) mod tests {
             ("file-read-data", "/dev/console"),
             ("file-read-data", home.as_str()),
             ("file-write-create", &format!("{home}/x")),
-            ("file-clone", &format!("{home}/x")),
+            // What macOS asks for beside the act itself when a file is cloned:
+            // the act alone would be let through.
+            ("file-read-xattr", &format!("{home}/x")),
             ("file-clone", "/private/etc/pam.d"),
         ] {
             plain.push(question(act, "path", of));
