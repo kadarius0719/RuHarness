@@ -7012,7 +7012,7 @@ refuse whatever they do not allow, three allow whatever they do not refuse:
 | **scenario** (`render_scenario_profile`) | the whole program, all in C or with the Rust in it, in a feature's scenario, a watched run, `inputs check` | refused |
 | **perf** (`render_perf_profile`) | the whole program while its speed is measured, and the launcher's second half (`perfgo`) that starts it | refused |
 | **own tests** (`render_own_tests_profile`) | a project's own test command, on a copy of the project | refused |
-| **tool** (`render_profile`) | `cc`, `cargo`, `rustc`, `nm` and the other tools; never a program they built | allowed |
+| **tool** (`render_profile`) | `cc`, `cargo`, `rustc`, `nm` and the other tools; of the programs they build only the build scripts of the crates the benchmark's scorer is made of | allowed |
 | **map** (`render_map_profile`) | the C compiler while the project map is made | allowed |
 | **score** (`render_score_profile`) | the program that scores a benchmark case (`harness bench`), and nothing else | allowed |
 
@@ -7024,26 +7024,31 @@ below says so of that list and of that macOS.
 ## One program under test: run, scenario, perf
 
 The three are one text with few differences, made by one function on the own-tests profile's lists.
-The rule: a program built from the project can do nothing to what lies outside its run, and can
-learn nothing of it but what the table says. An act is allowed only because something a program
-ordinarily does fails without it. What a program ordinarily does is a C program of thirty-odd lines
-of output (`crates/harness-oracle/src/sandbox/works.c`), one for each thing; tests run it in every
-one of these profiles, built plainly and with the memory checkers, and the same program with no
-confinement. The harness's own tests of `verify`, the features, `inputs check` and `perf` run their
-programs in them as well.
+The rule: a program built from the project can do nothing to what lies outside its run, but for what
+is said at the end under "What such a program could still do", and can learn nothing of it but what
+the table and that paragraph say. An act is allowed only because something a program ordinarily does
+fails without it. What a program ordinarily does is a C program of thirty-odd lines of output
+(`crates/harness-oracle/src/sandbox/works.c`), one for each thing. Tests run it with no confinement
+and in run and scenario, built plainly and with the memory checkers, and in perf built plainly (no
+program is measured with a checker in it); its two lines of a second process only with no
+confinement and in run, and its two of a given input not in perf, where an input is a copy in the
+run's own folder. The harness's own tests of `verify`, the features, `inputs check` and `perf` run
+their programs in them as well.
 
 | Allowed | Where, or of what | Fails without it |
 |---|---|---|
 | read files and their metadata, ask whether a file is there, load a library (`file-read-data`, `file-read-metadata`, `file-test-existence`, `file-map-executable`) | everywhere but `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the home, cargo and rustup folders, `TMPDIR` and the project; of those only the program itself, the inputs it is given and the run's own folder, and the metadata of the folders above that one (never of the home folder) | every program; time zones, a locale, a library in `/opt/homebrew` |
 | start a program (`process-exec*`) | the program itself; in perf `perfgo` too | the run |
 | make a second process (`process-fork`) | run alone | a test program that forks |
-| write, a second name, a clone, a lock, extended attributes (`file-write*`, `file-link`, `file-clone`, `file-lock`, `file-read-xattr`) | the run's own folder; `/dev/null` for writing; a given input may be cloned | files, `link`, `clonefile`, `flock`, `getxattr`; Rust's `std::fs::copy` |
-| ask about a disk (`fs-info`) | any disk, by the path of something on it that the run may ask about | `statfs` |
+| write, a second name, a lock (`file-write*`, `file-link`, `file-lock`) | the run's own folder; `/dev/null` for writing | files, `link`, `flock` |
+| clone a file, read its extended attributes (`file-clone`, `file-read-xattr`) | what it may read, as in the first row: a system file, the program itself, a given input, its own folder's | `clonefile`, `getxattr`; Rust's `std::fs::copy` |
+| ask about the disks (`fs-info`) | all of them: `statfs` by the path of something the run may ask about, `getfsstat` with no path the list of every mounted disk | `statfs` |
 | named semaphores (`ipc-posix-sem-*`) | any, by name | `sem_open`, the one semaphore of C that macOS has (`sem_init` is not there) |
-| signals, a priority (`signal`, `system-sched`) | itself; in run also what it forked | `raise`, `kill`; `nice` |
+| signals (`signal`) | itself; in run also what it forked | `raise`, `kill` |
+| a priority (`system-sched`) | itself, in all three | `nice` |
 | ask about a process (`process-info-pidinfo`, `process-info-rusage`) | itself; the first in run also of what it forked | its own path; `proc_pid_rusage` |
-| one service of the system (`mach-lookup`, `mach-derive-port`) | `com.apple.system.opendirectoryd.libinfo` | `getpwuid`, `getpwnam` |
-| read the system's settings (`sysctl-read`) | all but other programs' arguments | the number of processors; the memory checker |
+| one service of the system (`mach-lookup`, `mach-derive-port`) | `com.apple.system.opendirectoryd.libinfo`, which answers for every account of this computer | `getpwuid`, `getpwnam` |
+| read what the system tells of itself (`sysctl-read`) | all but other programs' arguments: more than settings, see below | the number of processors; the memory checker |
 | system calls (`syscall-unix`, `syscall-mach`, `syscall-mig`, `system-fcntl`, `system-mac-syscall`) | all but the numbers that ask for control of a process and those of System V shared memory, semaphores and queues | every program; the memory checker |
 | have its own faults sent to itself (`mach-task-exception-port-set`) | run alone, itself | the boundary check, which says of a Rust that did so that it tampered with the guard |
 
@@ -7056,26 +7061,75 @@ device drivers; mounting; and starting anything but itself, by itself or through
 scenario and perf a second process too: the call fails in the first and ends the program in the
 second.
 
-Beyond the own-tests profile are five things: that one service, reading extended attributes in the
-run's own folder, `proc_pid_rusage` of oneself, in run the program's own faults, and in run reading
-the folders beside its own in the temporary folder whose name begins `ruharness-turns-`. The
-harness's own tests make them, to tell a program that it is to wait as on a busy machine; nothing
-else does.
+Beyond the own-tests profile are six things: that one service; reading the extended attributes of
+what the run may read; a clone of any file it may read (there only of the run's own); asking
+`proc_pid_rusage` of itself; in run the program's own faults; and in run reading the folders beside
+its own in the temporary folder whose name begins `ruharness-turns-`. The harness's own tests make
+those, to tell a program that it is to wait as on a busy machine; nothing else does.
 
-**Asked, not tried.** A test asks the system (`sandbox_check`) about each act refused by its name,
+**A clone** gives nothing that reading does not, but the file's extended attributes. It is allowed
+wherever reading is because Rust's `std::fs::copy` makes one first and, where that is "not
+permitted", does not go on to read and write: it gives the error back, and a right Rust piece would
+fail where its C passes. A clone keeps the file's flags: one of a locked file is locked too, and the
+harness then cannot remove that run's folder, which stays in the temporary folder. **A copy over a
+file that is there** (the same `std::fs::copy`, which then calls `fcopyfile`) succeeds and brings
+the contents, the mode, the times and the extended attributes, but neither flags (hidden, locked,
+stored compressed) nor access rules, whose acts stay refused; and of a file macOS stores compressed,
+as many of its own are, `std::fs::copy` returns the true number of bytes here and 0 in no
+confinement.
+
+**Asked, and tried.** A test asks the system (`sandbox_check`) about each act refused by its name,
 and about reading, writing, linking, cloning and locking by path, of a program held in each of the
 three, and wants "no"; of a program in no confinement the same questions are answered "yes", but for
-a few acts macOS keeps from every ordinary program. The system calls refused by number cannot be
-asked about: they stand in the text and no more. Another test sends signal 0, which is checked like
-any other and does nothing, from one run to another run of the same program. Nothing else was tried
-that would reach outside: not the clipboard, not the terminal, not control of a process, not System
-V pieces, not another program's files. And of each of the three the whole text is held by a test.
+a few acts macOS keeps from every ordinary program. An act allowed in one shape only, or of itself
+only, answers "no" when it is asked about plainly; one allowed everywhere but in the fenced folders
+(a clone, extended attributes) answers "yes", and is asked about by path. A second process is asked
+about in run ("yes") and scenario ("no"), not in perf, where the question itself ends the program.
+The system calls refused by number cannot be asked about: they stand in the text and no more. And of
+each of the three the whole text is held by a test.
 
-**What such a program could still do**: use the processor and the memory until its limit; fill the
-disk through its own folder; read the system's files and what is readable outside the folders named
-above (`/Applications`, `/Library`, `/opt/homebrew`), the names of this computer's accounts, the
-plain list of its processes (numbers, names, owners) and its settings; and use, remove or leave
-behind named semaphores, those of the same user's other programs too, by their names.
+Tried by tests, from inside, each on something of the test's own or without effect: signal 0, which
+is checked like any other and does nothing, from one run to another run of the same program, and in
+perf to the program that started it and to the harness; from scenario a real `SIGCONT`, which does
+nothing to a program that is running, to the test that started it; from run a connection to a port
+of this computer on which the test itself listens; starting `/usr/bin/true` (run) and a program of
+the test's own that the profile does not name (perf); making a second process (scenario and perf);
+opening the C's recorded output and `harness.toml` (run) and the other side's program (perf) in a
+test's own project; from run listing the home folder and the cargo or rustup folder, and making a
+file in a test project's build folder and beside the harness's own test program; and looking up, in
+all three, the services that open apps, and in perf those of Apple events and jobs too (the look-up
+only: nothing is asked of them). All are refused. The rest was only asked, never tried: the
+clipboard, the terminal, control of a process, another process's priority, System V pieces, shared
+memory, device drivers, a write to another program's files. The other names of a fenced file were
+tried by hand on macOS 27.0.1, in all three, with two names in a folder of the harness's own, one of
+a file that is there and one of none: other letter case (`/USERS/…`), the disk's other name
+(`/System/Volumes/Data/…`) and the file's number (`/.vol/<disk>/<number>`), asked with `access`,
+`stat`, `open`, `listxattr` and `clonefile`. Every answer was "not permitted", so none tells whether
+a file is there. Other ways to name one were not tried.
+
+**What such a program could still do**: use the processor and the memory until its time limit; fill
+the disk through its own folder; read the system's files and what is readable outside the folders
+named above (`/Applications`, `/Library`, `/opt/homebrew`), extended attributes included; and use,
+remove or leave behind named semaphores, those of the same user's other programs too, by their
+names.
+
+**In run, where it may make a second process, it could leave one behind.** The harness ends the
+process group of a test program that passes its limit, and does not when the program ends by itself.
+So a child that has closed its output can outlive a run that ended, and one that has left the group
+(`setsid`, which nothing refuses) can outlive the limit too. It stays in the confinement, and no
+limit holds it: it can go on using the processor and the memory until it ends or the computer is
+restarted. A program can use up the process slots of the person's account the same way. In scenario
+and perf no second process is made.
+
+**What such a program could learn**, beside what it can read: of every account of this computer the
+whole record (the login name, the full name, the home folder's path, the groups), and on a computer
+joined to a company's directory a look-up may go on to that directory's server (not tried here);
+every mounted disk with its name, its size and where it comes from, which for a network share should
+be its server's name (`getfsstat` listed all this computer's own disks; no share was there to see);
+the plain list of the processes (numbers, names, owners); and from `sysctl`, beside the computer's
+model, name and settings, its network cards with their addresses, its routes and the list of its
+open connections (each was seen to be told). The arguments of another program are refused; its own
+it may read.
 
 **The launcher of perf** does not ask the system about the profile before each run, as the own-tests
 helper does: its text is part of what every stored measurement was made with, and a changed launcher
@@ -7090,19 +7144,44 @@ services that do them); signals to a process outside; control of another process
 `system-suspend-resume`, and by the numbers of the calls that ask for it; the terminal, reading,
 writing and its settings; the clipboard's service; System V shared memory, semaphores and queues;
 the camera and the microphone; `revoke`; `searchfs`. All but the first two since 2026-12-25; a test
-asks about each, but for the calls refused by number, which stand in the text and no more, and none
-is tried but the signal: signal 0, from one process of the test to another. What each may read and
-write is said under "Trust boundaries" of the oracle; the scorer reads and writes as a run did
-before that day: nothing under the home folder or the target but the runner, its inputs and its own
-folder, writes to that folder alone.
+asks about each, but for the calls refused by number, which stand in the text and no more, and two
+are tried: signal 0, from one process of the test to another, and in the tool profile looking up the
+service that opens apps. What each may read and write is said under "Trust boundaries" of the
+oracle; the scorer reads and writes as a run did before that day: nothing under the home folder or
+the target but the runner, its inputs and its own folder, writes to that folder alone.
 
-Left open in the three, because that no tool needs it is not plain: every other service of the
-system, the keychain's among them; notifications; POSIX shared memory and semaphores by name;
-whether a file that may not be read is there; a second name for a file that may not be read; the
-question about another process's path and arguments; writing the person's settings through the
-system (`user-preference-write`); device drivers; and for the tools the shared temporary folders,
-which they write. A crate's build script would run in the tool profile: the harness refuses a crate
-that has one.
+Left open in the three, because that no tool needs it is not plain:
+
+- every other service of the system, the keychain's among them, and offering one to other programs
+  under a name (`mach-register`); asking the system for an administrator's right
+  (`authorization-right-obtain`), on which macOS may show its password dialog;
+- notifications; shared memory and semaphores by name (POSIX);
+- reading and writing the person's settings through the system (`user-preference-read`,
+  `user-preference-write`);
+- whether a file that may not be read is there; a second name for a file that may not be read;
+  handing on to another process the leave to use a file (`file-issue-extension`);
+- of another process: its path, its arguments, its open files and its use of the computer
+  (`process-info*`); its priority (`system-sched`); its special and its exception ports
+  (`mach-task-special-port-*`, `mach-task-exception-port-set`), though the calls for both take the
+  process's control port, which is refused above; what the system keeps for it by its number
+  (`process-info-setcontrol`, `process-info-dirtycontrol`, `system-memorystatus-control`, the state
+  of its code signature);
+- device drivers and input devices (`iokit-*`, `hid-control`); terminals of its own making
+  (`pseudo-tty`); mounting and unmounting a disk;
+- what macOS itself keeps for the administrator, which no line here refuses a second time: the
+  clock, a restart, the kernel's extensions and settings, disk quotas and snapshots, the start-up
+  memory (`nvram`), the accounting and audit of the system;
+- for the tools the shared temporary folders, which they write;
+- for the tools and the map's compiler, starting any program of the system, those that run as
+  another user (set-user-id, `sudo` among them) and the process inspectors (`lldb`, `leaks`,
+  `sample`) included. The scorer may start only its own runner.
+
+A crate's build script would run in the tool profile, with all that. Of the crates of a piece, of
+the program and of the baseline none has one: the harness refuses such a crate before it is built.
+The benchmark's scorer is another matter: `harness bench` builds it with `cargo build --workspace`
+from the corpus and the crates fetched beside it, and some of those have a build script, which runs
+in the tool profile. They are third-party code the person fetched by hand, neither the project's nor
+a model's.
 
 # A check-up of this computer: `harness doctor` (2026-12-14; additive)
 
