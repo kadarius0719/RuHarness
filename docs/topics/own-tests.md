@@ -77,7 +77,7 @@ A test that needs more does not pass with the C here either, and its log usually
 - a server on a local port, a program that listens on a socket with a file name (a Unix socket), a download, `sudo`, `ps`, `pgrep`;
 - a memory checker or a debugger that looks into another process (`leaks`, `lldb`, `sample`): refused, because macOS would ask for your password. For the same reason `ASAN_OPTIONS` and `UBSAN_OPTIONS` are set to `symbolize=0`: a sanitizer still reports, with addresses in place of names. If you set them in `env`, keep `symbolize=0` in them. A program that catches its own crashes through macOS's exception ports (a few language runtimes do) may not start either;
 - a program that shares memory with another by name (`shm_open`, Python's `shared_memory`), or uses old-style (System V) shared memory, semaphores or message queues. A mapped file works, and so do named semaphores;
-- a program that writes machine code into memory and runs it, as some language runtimes do;
+- a program that asks for the special memory (`MAP_JIT`) to write machine code into and run it, as some language runtimes do (whether ordinary memory can be made runnable afterwards was not tried);
 - a program that opens an application, or uses the clipboard or the keychain;
 - a test that needs your user's name: `whoami` and `id -un` print your user's number (such as `501`) and end with 0, and Python's `getpass.getuser()` fails unless `env` sets `USER`;
 - a test that locks a file (`chflags`), sets an access rule on one (`chmod +a`) or reads a file's extended attributes (`xattr`, `ditto`). Python's `shutil.copy2` and `copytree` set the lock flags of the copy and fail too; `shutil.copy` works;
