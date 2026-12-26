@@ -314,7 +314,8 @@ fn the_status_leaves_the_adoption_file_alone() {
     for more in [&[][..], &["--json"][..]] {
         let said = status(more);
         assert!(
-            said.contains("own tests: a result is not known to have been made on this computer\n"),
+            said.contains("own tests: a result is not known to have been made on this computer")
+                && !said.contains("own-tests run"),
             "{said}"
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
