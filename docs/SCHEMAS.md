@@ -7349,9 +7349,9 @@ in the confinement, until they end by themselves or the computer is restarted (n
 Only when the helper has said that every process of the run is gone does the harness read the rest of
 the output, look at the run's folder, read a record back and remove the folder.
 
-While a run is live, or is not known to have ended, the harness leaves those two folders alone, at an
-error and at a stop signal too: the helper asks about the empty ones to the end, and of what is not
-there every process is refused the reading. A stop signal waits until no run is live, a project's own
+While a run is live, or is not known to have ended, the harness leaves the run's own folder and that
+of its two empty folders alone, at an error and at a stop signal too: the helper asks about the empty
+ones to the end, and of what is not there every process is refused the reading. A stop signal waits until no run is live, a project's own
 tests among them: for a moment, or, on a computer so busy that a helper needs all its time, for at most
 a minute, which is more than a helper that is not stuck may take
 (`a_stop_waits_as_long_as_a_run_s_helper_may_take`, `live_runs.rs`). When a run is live after two
