@@ -7280,7 +7280,8 @@ clone of a locked file (seen by hand), and maybe after one of a file whose acces
 it is deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`), or after a program has
 made folders very deep inside one another (both inferred, not tried). What a program puts
 in its folder's place goes with the run, whatever it is: a folder with all it holds, anything else (a
-plain file, a pipe, a socket, a link) by its name alone, and what a link points to keeps its content
+plain file, a pipe, a socket, a link) by its name alone, and what a link that is there when the
+harness looks points to keeps its content
 and its permissions (`whatever_stands_in_a_folder_s_place_goes_and_no_link_is_followed` and
 `rights_are_given_to_no_folder_behind_a_link`, `clear.rs`). Folders that a program shut are opened up
 for it a level at a time, and those of a level share one start of `/bin/chmod -h` as far as their names
@@ -7298,10 +7299,12 @@ handle is given by setting the mode anew, so such a folder would also lose a sti
 it had.) The removal that follows goes into no link inside the folder it removes, so nothing behind
 one there is removed. It does follow a link in the place of a folder above the one it removes: then
 whatever has the same name behind that link is removed, a folder with all it holds (as before, and not
-tried either). The listing by name is older than the shared start. What grew is the moment between the
-look at a folder and the listing of it and, for the folders listed early in a wide level, the moment
-between that listing and the look at the folders found in them (for those listed late it mostly became
-shorter). When something cannot be removed no
+tried either). The listing by name is older than the shared start. What can have grown is the moment
+between the look at a folder and the listing of it and, in a wide level, the moment between that
+listing and the look at the first folder found in it: both now take in work on the other folders of
+the level. For the folders found after the first, that second moment may be longer or shorter than it
+was: what lies below those found before them, with its starts of `chmod`, is no longer walked in
+between. When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
 (`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`). Folders that were left on purpose, for
 processes of a run may still be there (below), have a line of their own before that one: it names each,
