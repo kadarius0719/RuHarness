@@ -478,9 +478,13 @@ struct ProgramFence<'a> {
 ///   acts), and where one is not permitted Rust reads and writes nothing
 ///   instead: it gives the error back. A clone keeps a file's flags too, so one
 ///   of a locked file stays behind in the run's folder. A folder is cloned only
-///   inside its own ("a folder of its own cloned"): macOS looks at the folder
-///   named and not at what is in it (inferred: a clone of a folder is one call),
-///   so one that holds a folder fenced would bring that one with it;
+///   inside its own ("a folder of its own cloned"): macOS asks about the folder
+///   named and not about what is in it, so a clone of one that holds a folder
+///   fenced brings that one with it, to be read in the copy. Seen by the test
+///   `a_clone_of_the_folder_above_brings_the_closed_one`, which builds the case
+///   under the score profile with the refusal taken out; not tried in run,
+///   scenario and perf, where every place a test may write is fenced whole, nor
+///   on any folder of the person's;
 /// - `fs-info`: "the disk's facts"; `system-fcntl`, `syscall-unix`,
 ///   `syscall-mach`, `syscall-mig` but for the numbers refused: no program
 ///   starts without; `system-mac-syscall`: a memory checker's build;
@@ -983,8 +987,10 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 ///   its password dialog on the person's screen;
 /// - changing a person's account (macOS said no to that before, and with no
 ///   confinement too);
-/// - the clone of a whole folder: it would bring what may not be read in it
-///   (inferred, as at [`render_program_fence`]).
+/// - the clone of a whole folder: it brings what may not be read in it. Seen by
+///   the test `a_clone_of_the_folder_above_brings_the_closed_one`, under the
+///   score profile without that line; with it the clone is refused. Tried on a
+///   folder that the test makes and on none of the person's.
 ///
 /// What else reaches outside is listed in docs/SCHEMAS.md and left: that a
 /// tool never needs it is not plain.
@@ -1884,6 +1890,98 @@ pub(crate) mod tests {
             ("map", render_map_profile(&map).expect("renders")),
             ("score", render_score_profile(run).expect("renders")),
         ]
+    }
+
+    /// Reads a file, clones a folder into the one it starts in as `copy`, and
+    /// reads the file in the copy: `closed <file> <folder> <the file in copy>`.
+    const CLOSED: &str = "#include <errno.h>\n#include <stdio.h>\n#include <string.h>\n\
+         #include <sys/clonefile.h>\n\
+         static void look(const char *what, const char *path) {\n\
+         char line[64] = \"\"; FILE *f = fopen(path, \"r\");\n\
+         printf(\"%s: %s\\n\", what, f && fgets(line, sizeof line, f) ? line : strerror(errno)); }\n\
+         int main(int c, char **v) {\n\
+         if (c != 4) return 2;\n\
+         look(\"the closed file\", v[1]);\n\
+         printf(\"the folder above: %s\\n\",\n\
+         clonefile(v[2], \"copy\", 0) == 0 ? \"cloned\" : strerror(errno));\n\
+         look(\"the file in the copy\", v[3]);\n\
+         return 0; }\n";
+
+    /// Live (macOS): why no profile lets a folder be cloned from outside. macOS
+    /// asks about the folder named and not about what is in it: without the
+    /// refusal a program clones the folder above one closed for reading, and
+    /// reads the closed file in the copy. With it, as the harness renders the
+    /// profile, neither. Built under the score profile, whose closed folder is
+    /// the home folder it is given and which may write its own folder alone;
+    /// every folder here is one this test makes.
+    #[test]
+    fn a_clone_of_the_folder_above_brings_the_closed_one() {
+        if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
+            return;
+        }
+        let tmp = crate::testutil::TempDir::new("clone-above");
+        let dir = tmp.path().canonicalize().expect("tmp");
+        let (outer, run) = (dir.join("outer"), dir.join("run"));
+        let closed = outer.join("p");
+        std::fs::create_dir_all(&closed).expect("closed folder");
+        std::fs::create_dir(&run).expect("run folder");
+        std::fs::write(closed.join("secret"), "the secret").expect("closed file");
+        let (src, bin) = (dir.join("closed.c"), dir.join("closed"));
+        std::fs::write(&src, CLOSED).expect("source");
+        let cc = std::process::Command::new("/usr/bin/cc")
+            .arg("-o")
+            .args([&bin, &src])
+            .status()
+            .expect("cc");
+        assert!(cc.success());
+        let host = HostDirs {
+            home: closed.clone(),
+            ..HostDirs::from_env().expect("host")
+        };
+        let profile = render_score_profile(&RunSpec {
+            host: &host,
+            target_root: &closed,
+            bin: &bin,
+            read_files: &[],
+            tmpdir: &run,
+        })
+        .expect("renders");
+        let said = |profile: &str| {
+            let argv = [
+                &bin,
+                &closed.join("secret"),
+                &outer,
+                &run.join("copy/p/secret"),
+            ]
+            .map(|p| p.to_string_lossy().into_owned());
+            let argv = wrap(profile, &argv);
+            let out = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(&run)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("starts");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr)
+        };
+        assert_eq!(
+            said(&profile),
+            "the closed file: Operation not permitted\n\
+             the folder above: Operation not permitted\n\
+             the file in the copy: No such file or directory\n"
+        );
+        let left = std::fs::read_dir(&run).expect("run folder").count();
+        assert_eq!(left, 0, "something of the folder was cloned");
+
+        // The control: what macOS does without that one line.
+        let line = "(deny file-clone (vnode-type DIRECTORY))\n";
+        assert_eq!(profile.matches(line).count(), 1);
+        assert_eq!(
+            said(&profile.replace(line, "")),
+            "the closed file: Operation not permitted\n\
+             the folder above: cloned\n\
+             the file in the copy: the secret\n"
+        );
     }
 
     /// Live (macOS): no signal leaves a run, not even to another run of the same

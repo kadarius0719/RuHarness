@@ -7084,10 +7084,14 @@ one call, and a folder that holds a fenced one is not itself fenced: with a proj
 `/opt/work/p`, a clone of `/opt/work` would put the project where the run may read it. So a clone of
 anything that is a folder is refused, but inside the run's own folder. Tried in all three by a test,
 on a small folder of the system (`/private/etc/pam.d`): "not permitted" there and "cloned" with no
-confinement; by hand also through a link to it in the run's own folder, the same. The case itself, a
-folder above a fenced one, was not tried: every place on this computer where the harness's tests may
-write lies in a folder fenced whole, so it could be built only by writing where they may not. That
-macOS would ask about the folder named and not about what is in it is inferred.
+confinement; by hand also through a link to it in the run's own folder, the same. macOS asks about
+the folder named and not about what is in it: a test builds the case under the score profile, with a
+folder of its own that holds one the profile closes for reading. With the refusal taken out of the
+text the folder above is cloned and the closed file is read in the copy; with it the clone is "not
+permitted" and nothing is copied. In run, scenario and perf the case was not tried: every place on
+this computer where the harness's tests may write lies in a folder fenced whole there, so it could
+be built only by writing where they may not. Nor was it tried, under any profile, on a folder of the
+person's: a test clones only the folders it made and the small one of the system.
 
 **Asked, and tried.** A test asks the system (`sandbox_check`) about each act refused by its name,
 and about reading, writing, linking, cloning, locking and loading as a library by path, of a program
