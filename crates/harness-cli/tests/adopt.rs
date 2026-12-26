@@ -262,6 +262,65 @@ fn a_write_that_came_with_the_copy_is_not_written_here() {
     assert_eq!(left, [marker_path], "nothing written there");
 }
 
+/// `state status` asks where a report was made, and writes nothing of the
+/// answer down: an adoption file of the test's own, which no other test
+/// changes, as a harness from before the reports were listed left it.
+#[test]
+fn the_status_leaves_the_adoption_file_alone() {
+    let root = tmp("status-reads");
+    copy_dir(&repo().join("targets/zopfli"), &root);
+    let report = serde_json::json!({
+        "schema": "ruharness-own-tests", "schema_version": 1, "tool": null,
+        "suites": [{
+            "suite": {"name": "cli", "first": [], "run": "sh t.sh {program}", "program": null,
+                      "env": {}, "minutes": 30},
+            "ran_at": "2020-01-01T00:00:00Z", "outcome": "passes", "program": "zopfli",
+            "pieces": 11, "accepted": [], "runs": []
+        }]
+    });
+    std::fs::create_dir_all(root.join("migration/own-tests")).unwrap();
+    std::fs::write(
+        root.join("migration/own-tests/report.json"),
+        report.to_string(),
+    )
+    .unwrap();
+    let own = tmp("status-reads-file");
+    let file = own.join("adopted.toml");
+    let status = |more: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+            .args(["state", "status", "--target", root.to_str().unwrap()])
+            .args(more)
+            .env(harness_core::adopt::ADOPTED_ENV, &file)
+            .output()
+            .expect("spawn harness");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        said
+    };
+    assert!(status(&["--adopt"]).contains("own tests: a result came with this project: "));
+
+    let listed = std::fs::read_to_string(&file).unwrap();
+    let mine = |l: &&str| !l.starts_with("reports_listed") && !l.contains("own-tests/report.json");
+    let before: String = listed
+        .lines()
+        .filter(mine)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(listed.lines().count(), before.lines().count() + 2);
+    std::fs::write(&file, &before).unwrap();
+    let written = |file: &Path| std::fs::metadata(file).unwrap().modified().unwrap();
+    let when = written(&file);
+    for more in [&[][..], &["--json"][..]] {
+        let said = status(more);
+        assert!(
+            said.contains("own tests: a result is not known to have been made on this computer: "),
+            "{said}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(written(&file), when);
+    }
+}
+
 #[test]
 fn the_projects_own_migration_folder_is_not_adopted() {
     let root = tmp("own");
