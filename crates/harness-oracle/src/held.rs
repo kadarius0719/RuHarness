@@ -204,8 +204,8 @@ impl What {
                  run and its folder is left as it is; restarting the computer ends them"
             }
             What::ScorerBuild => {
-                "processes the build started may still be running, so what was built is not used, \
-                 and the folders it could write are left as they are; restart the computer, which \
+                "processes the build started may still be running, so what was built is not used \
+                 by this command, and the folders it could write are left as they are; restart the computer, which \
                  ends them, before you run this again"
             }
         }

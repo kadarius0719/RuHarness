@@ -744,6 +744,8 @@ impl Runner {
         let shown = argv.join(" ");
         let pinned = pinned_toolchain();
         let mut env = tool_env(&pinned, extra_env);
+        // It would win over a fence's own: no runner has both, and a fence's
+        // profile would not let its tools write there.
         if let Some(tmp) = &self.tool_tmpdir {
             env.push(("TMPDIR", tmp.as_os_str()));
         }

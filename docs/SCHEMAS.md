@@ -1605,7 +1605,7 @@ shadowing forging green — all fixed below).
   check). The mode applied is recorded in the verdict (`inputs.toolchain` gains
   `sandbox: <mode>`). A built program runs in a profile of its own, which refuses what it
   does not allow ("The confinements of what the harness runs", below). A timeout kills a tool's
-  whole process group, and of a test program or the scorer's runner every process it
+  whole process group, and of a test program, the scorer's runner or the scorer's build every process it
   started, also one that left the group (the same section). Where
   no sandbox exists (`sandbox: none`), EVERY command that builds or runs target- or
   model-derived code — `verify` and `migrate`, with any provider (an `external`
@@ -7539,13 +7539,14 @@ marked as made with another.
 
 ## The tools, the map's compiler, the benchmark's scorer and its build
 
-These allow what they do not refuse. The scorer's build has the tool profile with four things other
+These allow what they do not refuse. The scorer's build has the tool profile with five things other
 (`render_scorer_build_profile`): in the place of the shared temporary folders and the person's it may
 write one temporary folder of its own, which is its `TMPDIR`, is made for that build and goes with it;
 it may start no program that runs as another user or group by its mark (set-user-id, set-group-id); it
-may not mount or unmount; and the home folder itself may not be listed, also where the suite is that
-folder or holds it (what lies in the suite may be read there as ever). What is said of the tool profile
-below holds for it but for these four; but where "the three" stands below it is the tool's, the map's
+may not mount or unmount; it may give no second name to a file outside the folders it may write; and
+the home folder itself may not be listed, also where the suite is that folder or holds it (what lies in
+the suite may be read there as ever). What is said of the tool profile
+below holds for it but for these five; but where "the three" stands below it is the tool's, the map's
 and the scorer's, and what was asked or tried of them by hand was not asked or tried again of the
 scorer's build.
 
@@ -7596,12 +7597,12 @@ Left open in the three, because the tools need it, or because it is not plain th
   semaphores by name (POSIX: `ipc-posix-shm-*`, `ipc-posix-sem-*`);
 - reading and writing the person's settings through the system (`user-preference-read`,
   `user-preference-write`), and reading those a company sets (`managed-preference-read`);
-- of a file that may not be read: whether it is there (`file-test-existence`), and with it the
-  file's name to who guesses its number (`fsgetpath`; the test under score is told it): a name, not
-  the contents; a second name for it (`file-link`), which no line here refuses and macOS itself
-  does, as the test under score sees (not tried in tool and map); loading it as a library
-  (`file-map-executable`) and a lock on it (`file-lock`), as far as the act goes: both take a file
-  that is open, and to open it is refused (not tried);
+- of a file that may not be read: whether it is there (`file-test-existence`), and with it the file's
+  name to who guesses its number (`fsgetpath`; the test under score is told it): a name, not the
+  contents; a second name for it (`file-link`), which no line here refuses (the scorer's build has one,
+  below) and macOS itself does, as the test under score sees (not tried in tool and map); loading it as
+  a library (`file-map-executable`) and a lock on it (`file-lock`), as far as the act goes: both take a
+  file that is open, and to open it is refused (not tried);
 - a clone of a file that may be read (`file-clone`); it goes where the program may write. Where
   reading is refused by a folder's or a file's name (but for the terminal's devices) a clone is
   refused by the same names since 2026-12-25, and a clone of a folder everywhere. That does not rest
@@ -7669,13 +7670,20 @@ file there it was not asked.
 
 ### Whose code runs where a tool is started (2026-12-26)
 
-The list was made by reading the code. For each start it holds that the harness starts only the names
-on its list of allowed tools (`tools_outside_the_allowlist_never_spawn`, `exec.rs`), from its own work
-folder, so that no cargo setting and no toolchain file of a project is read
+The list was made by reading the code, twice, for every place that starts a program. For the starts in
+the tool, the map and the scorer's-build confinement, and for the scorer's own questions (the row after
+its build), it holds that the harness starts only the names on its list of allowed tools
+(`tools_outside_the_allowlist_never_spawn`, `exec.rs`), from its own work folder, so that no cargo
+setting and no toolchain file of a project is read
 (`cargo_never_reads_a_projects_config_or_toolchain_file`), and that of the `PATH` what lies in the
-project is dropped (`a_project_cc_on_the_path_never_runs`): what runs is the first tool of that name
-on the rest of the person's `PATH`. A flag for the compiler must be on a closed list
-(`a_flag_outside_the_grammar_is_refused_by_name`).
+project (of the scorer: in the suite) is dropped (`a_project_cc_on_the_path_never_runs`): what runs is
+the first tool of that name on the rest of the person's `PATH`. A flag that a project gives the compiler
+must be on a closed list (`a_flag_outside_the_grammar_is_refused_by_name`). The last two rows are
+started by their full paths, in no confinement and on no such list: the compiler of the helpers is the
+`clang` in a folder of Apple's developer tools that only the system may write (`find_compiler`,
+`perf/launcher.rs`), given no `PATH`, and asked for its version it starts in the folder the command was
+started from; `claude` is the first on the `PATH`, and `harness-mcp` the one beside this `harness` or
+else the first on the `PATH`, both started in the check-up's own new folder.
 
 | Start | Tools | Confinement | What could bring other code, and what keeps it out |
 |---|---|---|---|
@@ -7684,13 +7692,19 @@ on the rest of the person's `PATH`. A flag for the compiler must be on a closed 
 | the whole program with the Rust in it, for the last piece and for `inputs check` | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` on each, before cargo starts (`a_piece_made_a_procedural_macro_is_never_given_to_cargo`, `tests/program_main.rs`) |
 | `harness export`'s trial build | `cc`, `cargo` | tool | each piece's crate is checked, and the harness writes every manifest of the copy anew |
 | the speed builds | `cc`, `cargo`, `rustc` | tool | every piece's crate: `check_unit_crate` |
-| the C alone: the check of a test program, the layout of structs, a cut, the map's trial link, the features map | `cc` | tool | C is read, not run |
+| the C alone: the check of a test program, the layout of structs, a cut, the map's trial link, the features map | `cc`; and `nm`, on the test program, after a report of the memory checker | tool | C is read, not run |
 | the versions of the tools, for speed | `cc`, `rustc` | tool | nothing is built |
 | `harness doctor` | `cc`, `cargo`, `rustc`, `nm` | tool | the harness's own few lines |
 | the libraries of a benchmark case, for the scorer | `cc` | tool | C is read, and a built Rust library is linked; neither is run there |
 | the project map's compiles, and its links | `cc` | map | C is read; the linked programs are deleted without being run |
 | **the scorer, built twice** (the second time for the memory checker) | `cargo`, which starts `rustc`, `cc` and what the crates bring | scorer's build | **nothing does**: build scripts and procedural macros of the fetched crates run, by design |
-| the versions of `rustc` and `cc`, the place of the memory checker's library, for the scorer; the compiler of the harness's own small helpers; the versions of `claude` and `harness-mcp` in `doctor` | those named | none | nothing of the project's is given to them |
+| the versions of `rustc` and `cc`, and the place of the memory checker's library, for the scorer | `cc`, `rustc` | none | nothing of the project's or the suite's is given to them |
+| the harness's own small helpers | Apple's `clang` | none | the harness's own C |
+| the versions of `claude` and `harness-mcp`, in `doctor` | `claude`, `harness-mcp` | none | nothing is given to them but `--version` |
+
+Not in the table, for they are no tools: the programs that were built, in confinements of their own
+(above); the harness's helpers; `/bin/kill`, `/bin/chmod` and `/usr/sbin/sysctl`; and what the cockpit
+starts, `harness` itself, `claude` for the chat, the person's editor, `ps`, `kill` and `date`.
 
 `check_unit_crate` (`unit_crate.rs`) refuses a build script, dependencies and patches in cargo's
 spellings of them, a source outside the crate, and since 2026-12-26 a library that is a procedural
@@ -7716,32 +7730,49 @@ the project's code nor a model's. Since 2026-12-26 each of the two builds is a r
 program's ("none outlives the run", above):
 
 - *Ended with it*: whatever the build started is gone before the harness goes on, one that left its
-  group too. When that cannot be said, it is an error, and what was built is not used.
-- *What it may write*: the target folder it builds into (`.bench/scorer-target-<12>`, or the one with
-  `-asan`), its cargo home (`.bench/cargo-home`) and its temporary folder, beside `/dev/null` and
+  group too. When that cannot be said, it is an error, and what was built is not used by that command.
+  The next command does not know of it (read). It empties the cargo home and gives the kept target
+  folder to cargo, which takes what it finds finished there as built. So restart the computer first, as
+  the error says. When the command is run again without that, a process that is still alive could
+  (inferred from the code and the rules, which name the folders by their paths; not tried) write into
+  the new cargo home and the target folder while the new build runs; put another runner in the place of
+  one after the harness looked at it, which still runs only in the scorer's confinement (read), so that
+  the score could be false; and, while the old cargo home is emptied, do what the paragraph on removal,
+  above, says of a process that is still alive when folders are opened up.
+- *Which files it may write*: the target folder it builds into (`.bench/scorer-target-<12>`, or the one
+  with `-asan`), its cargo home (`.bench/cargo-home`) and its temporary folder, beside `/dev/null` and
   `/dev/dtracehelper`. Until then it could also write the shared temporary folders and the person's.
-  macOS's `cc` keeps there, in a file `xcrun_db`, where it found which tool. We take it that what
-  stands in that file could decide which program a later `cc` starts; that is inferred, and it was
-  neither tried nor looked into. The scorer's build can no longer write it; the other starts of the
-  tool profile can.
+  macOS's `cc` keeps there, in a file `xcrun_db`, where it found which tool. We take it that what stands
+  in that file could decide which program a later `cc` starts; that is inferred, and it was neither
+  tried nor looked into. The scorer's build can no longer write it; the other starts of the tool profile
+  can. This is of files alone: what the tool profile leaves open ("Left open in the three", above: the
+  person's settings through the system, services, named semaphores and the rest) is open to the fetched
+  code in this build too, but for the five things named at the head of this part.
+- *Second names*: it may give a file a second name (`file-link`) only when that file lies in one of its
+  three folders, for `cargo` does so with what it built. The system was asked, and it was tried on files
+  a test made (`a_scorer_s_build_writes_its_own_folders_and_no_shared_one`, `held/tests.rs`). With the
+  line taken out macOS refused that one try too, so the line matters only where macOS would not; whether
+  there is such a case is not known.
 - *What it leaves*: the cargo home is taken away before each build and made anew, empty; a link in its
-  place goes by its name alone (`the_cargo_home_is_made_anew_and_no_link_there_is_followed`). Where
-  the person's temporary folder lies in one of the four folders of `.bench` that the harness empties
-  for a build or a build may write (`snapshot`, `cargo-home`, the two target folders), it is an error
-  that says to set `TMPDIR` to another, before anything is removed
-  (`a_temporary_folder_that_a_build_may_write_is_an_error`). The
-  target folders are kept, so that a second build is short. A link in the place of one of them is an
-  error that names it, before anything is started. (Until 2026-12-26 one that led into a shared
-  temporary folder would have had the next build made there, and the runner started from there; one that
-  led elsewhere, a build that failed. Read from the code and the rules, not tried.) A runner that a link leads out of the folder it was built into is not run
-  (`a_link_in_the_place_of_what_was_built_is_an_error`). All in `bench.rs`.
+  place goes by its name alone (`the_cargo_home_is_made_anew_and_no_link_there_is_followed`). Where the
+  person's temporary folder lies in one of the four folders of `.bench` that the harness empties for a
+  build or a build may write (`snapshot`, `cargo-home`, the two target folders), it is an error that
+  says to set `TMPDIR` to another, before anything is removed
+  (`a_temporary_folder_that_a_build_may_write_is_an_error`). The target folders are kept, so that a
+  second build is short. A link in the place of one of them is an error that names it, before anything
+  is started. (Until 2026-12-26 one that led into a shared temporary folder would have had the next
+  build made there, and the runner started from there; one that led elsewhere, a build that failed. Read
+  from the code and the rules, not tried.) A runner that a link leads out of the folder it was built
+  into is not run (`a_link_in_the_place_of_what_was_built_is_an_error`). All in `bench.rs`.
 
 `what_a_scorer_s_build_starts_and_leaves` (`bench.rs`) shows this for both builds, with a small program
 of the test's in the place of `cargo`. No test builds the real scorer, whose crates are not in the
 repository. It was built by hand on 2026-12-26, by `harness bench score` on a copy of the suite, in the
 confinement as it was and in this one: both of its builds passed in both, and two cases then scored
 alike, one of them with the runner built for the memory checker. The command, from nothing built to its
-end, took 190 seconds as it was and 185 now (one run of each, so the difference says nothing). With a
+end, took 190 seconds as it was and 185 now (one run of each, so the difference says nothing). With the
+rule on second names, which came after that, it was built once more, from a new copy: both builds passed
+again, in 202 seconds with other work on the computer, and the two cases scored as before. With a
 small workspace made for it, one build script and one macro, the same command took 1.1 to 1.8 seconds as
 it was and 1.2 to 1.3 now when nothing was built (three runs of each), and 0.13 in all six when all was.
 

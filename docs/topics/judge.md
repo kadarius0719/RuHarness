@@ -41,7 +41,7 @@ Every check passes: **GREEN**, and the command ends with exit code 0. Anything e
   - `… run this again`: the run was stopped from outside. Run it again.
   - `… processes the program started may still be running …`: the judge could not make sure that everything was ended, so it says nothing of that run and leaves the run's folder as it is. Restart the computer when you like, then run the check again.
 
-The benchmark's scorer (`harness bench score`, `harness bench check`) is built from other people's crates, and some of their code runs during that build. What it started is ended with the build in the same way; an error there begins `building the benchmark's scorer: …` and is read like the ones above.
+The benchmark's scorer (`harness bench score`, `harness bench check`) is built from other people's crates, and some of their code runs during that build. What it started is ended with the build in the same way; an error there begins `building the benchmark's scorer: …`, or `the benchmark's scorer was not built, for …` where the helper cannot be made ready, and is read like the ones above. One is different: where it says that processes the build started may still be running, restart the computer before you run the command again.
 
 When you stop a command (Ctrl-C), what was running is ended first, with everything it started, a test program and your own tests alike. That is a matter of a moment; on a very busy computer it can take a minute, and after two seconds the command says so: `harness: stopping: what was running is being ended, with everything it started. This may take a minute.`
 

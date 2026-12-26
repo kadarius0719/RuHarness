@@ -1,11 +1,13 @@
 //! The runs that end themselves, every process of them: a project's own tests
-//! (`own_tests`) and the test programs of [`crate::held`]. How many are live,
+//! (`own_tests`) and those of [`crate::held`], a piece's test program, the
+//! benchmark's scorer and its build. How many are live,
 //! for which a signal to the harness waits; and the folders of those whose
 //! processes are not known to have ended, which the harness leaves alone
 //! (docs/SCHEMAS.md, "The confinements of what the harness runs").
 //!
-//! Those are the run's own folder and the folder of the marks by which its
-//! processes are told from others: whoever ends the run asks the system about
+//! Those are the run's own folder, of the scorer's build the two that it may
+//! write beside it and that stay from one build to the next, and the folder of
+//! the marks by which its processes are told from others: whoever ends the run asks the system about
 //! the marks to the end, and of a folder that is not there every process is
 //! refused the reading, so nothing would be found any more.
 
@@ -91,8 +93,9 @@ fn not_ended() -> MutexGuard<'static, BTreeMap<PathBuf, usize>> {
     NOT_ENDED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a run whose processes are not known to have ended has its folder, or
-/// that of its marks, at `dir` or in it: the harness must leave it alone.
+/// Whether a run whose processes are not known to have ended has one of its
+/// folders at `dir` or in it (its own, that of its marks, and of the scorer's
+/// build the two that stay): the harness must leave it alone.
 pub(crate) fn may_be_written_in(dir: &Path) -> bool {
     not_ended().keys().any(|run| run.starts_with(dir))
 }
