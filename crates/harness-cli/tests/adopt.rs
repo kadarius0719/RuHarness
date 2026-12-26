@@ -298,7 +298,8 @@ fn the_status_leaves_the_adoption_file_alone() {
         said
     };
     // No command after either: the project has no file of suites to run.
-    assert!(status(&["--adopt"]).contains("own tests: a result came with this project\n"));
+    assert!(status(&["--adopt"])
+        .contains("own tests: cli: gone from suites.toml; its result came with this project\n"));
 
     let listed = std::fs::read_to_string(&file).unwrap();
     let mine = |l: &&str| !l.starts_with("reports_listed") && !l.contains("own-tests/report.json");
@@ -314,8 +315,10 @@ fn the_status_leaves_the_adoption_file_alone() {
     for more in [&[][..], &["--json"][..]] {
         let said = status(more);
         assert!(
-            said.contains("own tests: a result is not known to have been made on this computer")
-                && !said.contains("own-tests run"),
+            said.contains(
+                "own tests: cli: gone from suites.toml; its result is not known to have been made \
+                 on this computer"
+            ) && !said.contains("own-tests run"),
             "{said}"
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);

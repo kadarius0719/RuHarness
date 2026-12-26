@@ -144,17 +144,20 @@ fn every_run_is_identical_and_the_report_is_written() {
         let line = run.stdout.lines().find(|l| l.contains(" real inputs: "));
         line.expect("a line on real inputs").to_string()
     };
-    let agree = |runs: usize, root: &Path| {
+    let agree = |runs: &str, root: &Path| {
         let ctx = harness_core::TargetContext::load(root).expect("loads");
         let ledger = harness_core::ledger::Ledger::of(&ctx);
         let report = harness_core::inputs_check::load(&ledger).expect("the report is on disk");
         format!(
-            "status: real inputs: {runs} runs, all agree ({} UTC); the pieces' Rust is the same \
-             since",
+            "status: real inputs: {runs}, in 5 forms, all agree ({} UTC); the pieces' Rust is the \
+             same since",
             &report.ran_at[..10]
         )
     };
-    assert_eq!(line_of(&root), agree(20, &root));
+    assert_eq!(
+        line_of(&root),
+        agree("20 runs: 4 files, 3 of them the judge's own samples", &root)
+    );
     let copy = common::Scratch::new(root.with_extension("copy"));
     // The one that does not adopt what it copies.
     common::copy_dir(&root, &copy);
@@ -196,7 +199,13 @@ fn every_run_is_identical_and_the_report_is_written() {
     assert_eq!(check["different"], 0);
     assert_eq!(check["path"], "migration/inputs-check.json");
     assert_eq!(kinds.last(), Some(&"result"));
-    assert_eq!(line_of(&copy), agree(15, &copy));
+    assert_eq!(
+        line_of(&copy),
+        agree(
+            "15 runs: 3 files, all of them the judge's own samples",
+            &copy
+        )
+    );
 }
 
 /// A watching that comes to nothing (the copy of the C does not build, for an

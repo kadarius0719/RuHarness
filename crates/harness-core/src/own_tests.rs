@@ -913,12 +913,9 @@ pub enum Today {
 pub struct ReportToday {
     /// Each suite the report has a result of, in its order.
     pub suites: Vec<SuiteToday>,
-    /// The suites of the person's file it has no result of, in the file's
-    /// order. Empty when the file cannot be read.
-    pub no_result: Vec<String>,
-    /// How many suites the person's file holds; `None` when it cannot be
-    /// read.
-    pub in_file: Option<usize>,
+    /// The names of the suites in the person's file, in its order; `None`
+    /// when it cannot be read.
+    pub in_file: Option<Vec<String>>,
 }
 
 /// One suite's last result, and what became since of what it ran. Its fields
@@ -976,10 +973,6 @@ pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]
     let file = suites_now(&ledger);
     let made = crate::adopt::report_made(&ctx.root, &path);
     let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    let no_result = (file.iter().flatten())
-        .filter(|s| !(report.suites.iter()).any(|r| is(&r.suite.name, &s.name)))
-        .map(|s| s.name.clone())
-        .collect();
     let suites = report.suites.into_iter().map(|report| SuiteToday {
         made: made.at(&report.ran_at),
         since: crate::inputs_check::since(&report.accepted, pieces_now),
@@ -995,8 +988,7 @@ pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]
     });
     Today::Read(ReportToday {
         suites: suites.collect(),
-        no_result,
-        in_file: file.as_ref().map(Vec::len),
+        in_file: file.map(|file| file.into_iter().map(|s| s.name).collect()),
     })
 }
 

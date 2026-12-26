@@ -874,16 +874,23 @@ pub fn state(root: &Path, report: Option<&Report>, pieces_now: &[(String, String
     if !since(&report.pieces, pieces_now).is_same() {
         return State::OutOfDate;
     }
+    match other_files(root, report) {
+        0 => State::Fresh,
+        _ => State::OtherFiles,
+    }
+}
+
+/// How many of the files that stood beside the inputs in some of `report`'s
+/// runs ([`Shape::files`]) are not as they were: changed, or gone.
+fn other_files(root: &Path, report: &Report) -> usize {
     let mut files: Vec<&Beside> = Vec::new();
     for file in report.shapes.iter().flat_map(|s| &s.files) {
         if !files.contains(&file) {
             files.push(file);
         }
     }
-    match files.iter().all(|f| f.now(root).hash == f.hash) {
-        true => State::Fresh,
-        false => State::OtherFiles,
-    }
+    let other = files.iter().filter(|f| f.now(root).hash != f.hash);
+    other.count()
 }
 
 /// What the report on disk is worth today.
@@ -907,6 +914,9 @@ pub struct ReportToday {
     pub state: State,
     /// What became of the pieces in Rust since.
     pub since: Since,
+    /// How many files put beside the inputs are not as they were: told
+    /// whatever became of the pieces, as [`State`] does not.
+    pub other_files: usize,
     /// Where it was made.
     pub made: crate::adopt::Made,
 }
@@ -925,6 +935,7 @@ pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]
     Today::Read(Box::new(ReportToday {
         state: state(&ctx.root, Some(&report), pieces_now),
         since: since(&report.pieces, pieces_now),
+        other_files: other_files(&ctx.root, &report),
         made: crate::adopt::report_made(&ctx.root, &path).at(&report.ran_at),
         report,
     }))
@@ -2260,10 +2271,13 @@ mod tests {
             State::OutOfDate,
             "the pieces first"
         );
+        // How many are others is told whatever became of the pieces.
+        assert_eq!(other_files(&root.0, &r), 1);
         std::fs::write(&file, "one").unwrap();
         assert_eq!(is(&r), State::Fresh);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(is(&r), State::OtherFiles);
+        assert_eq!(other_files(&root.0, &r), 1);
     }
 
     /// Two files of one name and the same bytes in different folders make two

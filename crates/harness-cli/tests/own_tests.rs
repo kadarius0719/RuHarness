@@ -1020,14 +1020,13 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
         at.as_str().expect("a time")[..10].to_string()
     };
     let (first, last) = (day(&p, 0), day(&p, 1));
-    let days = match first == last {
-        true => format!("{first} UTC"),
-        false => format!("{first} to {last}"),
-    };
     let same = "the pieces' Rust is the same since";
     assert_eq!(
         status(&p),
-        format!("status: own tests: 2 of 2 suites pass ({days}); {same}")
+        format!(
+            "status: own tests: play: passes ({first} UTC); {same}\n\
+             status: own tests: other: passes ({last} UTC); {same}"
+        )
     );
     // One suite run again here keeps the other's.
     assert!(!p.run(&["--suite", "play"]).out.contains("not kept"));
@@ -1041,7 +1040,10 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
     let copy = Project { tmp, root };
     assert_eq!(
         status(&copy),
-        "status: own tests: 2 results came with this project: harness own-tests run"
+        "status: own tests: play: its result came with this project: harness own-tests run \
+         --suite play\n\
+         status: own tests: other: its result came with this project: harness own-tests run \
+         --suite other"
     );
     let ran = copy.run(&["--suite", "play"]);
     assert_eq!(ran.code, 0, "{ran:?}");
@@ -1057,8 +1059,8 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
     assert_eq!(suites.as_array().expect("suites").len(), 1);
     assert_eq!(suites[0]["suite"]["name"], "play");
     let line = format!(
-        "status: own tests: other has no result yet; 1 other passes ({} UTC): harness own-tests \
-         run",
+        "status: own tests: play: passes ({} UTC); {same}\n\
+         status: own tests: other: no result yet: harness own-tests run --suite other",
         day(&copy, 0)
     );
     assert_eq!(status(&copy), line);
@@ -1073,7 +1075,8 @@ fn a_report_that_came_with_a_project_is_said_so_and_not_kept() {
     let of: Vec<_> = (events.iter())
         .filter(|e| e.to_string().contains(" own tests: "))
         .collect();
-    assert_eq!((of.len(), of[0]["k"].as_str()), (1, Some("message")));
+    assert_eq!(of.len(), 2);
+    assert!(of.iter().all(|e| e["k"] == "message"), "{of:?}");
 
     // No report makes the status fail.
     let report = copy.root.join("migration/own-tests/report.json");

@@ -351,6 +351,18 @@ pub struct ReadmeRealInputs {
 /// ([`crate::inputs_check::Report`]): the runs, as how many files in how many
 /// forms of the command, and "all" only when every one was compared.
 pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInputs {
+    let agree = report.mixed_link.is_none()
+        && report.counts.different == 0
+        && (report.counts.identical > 0 || report.counts.runs == 0);
+    ReadmeRealInputs {
+        agree,
+        result: real_inputs_result(report, true),
+    }
+}
+
+/// The result of a report on real inputs in the README's words: as it is
+/// (`now`), or, of a report that is out of date, as it was.
+pub(crate) fn real_inputs_result(report: &crate::inputs_check::Report, now: bool) -> String {
     use crate::inputs_check::thousands;
     let c = &report.counts;
     let runs = plural(c.runs, "run", "runs");
@@ -367,39 +379,34 @@ pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInp
     let remark = crate::inputs_check::one_result_remark(report)
         .map(|remark| format!("; {remark}"))
         .unwrap_or_default();
-    let (agree, result) = if report.mixed_link.is_some() {
-        (false, "the program did not link".to_string())
+    let agree = if now { "agree" } else { "agreed" };
+    if report.mixed_link.is_some() {
+        "the program did not link".to_string()
     } else if c.different > 0 {
-        let differ = if c.different == 1 {
-            "differs"
-        } else {
-            "differ"
+        let differ = match (now, c.different) {
+            (false, _) => "differed",
+            (true, 1) => "differs",
+            (true, _) => "differ",
         };
         let and = if not_compared.is_empty() {
             String::new()
         } else {
             format!(", {not_compared}")
         };
-        (
-            false,
-            format!("{} of {runs} {differ} ({of}){and}", thousands(c.different)),
-        )
+        format!("{} of {runs} {differ} ({of}){and}", thousands(c.different))
     } else if c.identical == 0 && c.runs > 0 {
-        (false, "no run could be compared".to_string())
+        "no run could be compared".to_string()
     } else if !not_compared.is_empty() {
-        (
-            true,
-            format!(
-                "{runs}: {of}, {} agree, {not_compared}{remark}",
-                thousands(c.identical)
-            ),
+        format!(
+            "{runs}: {of}, {} {agree}, {not_compared}{remark}",
+            thousands(c.identical)
         )
     } else if c.runs == 1 {
-        (true, format!("{runs}: {of}, it agrees"))
+        let agrees = if now { "agrees" } else { "agreed" };
+        format!("{runs}: {of}, it {agrees}")
     } else {
-        (true, format!("{runs}: {of}, all agree{remark}"))
-    };
-    ReadmeRealInputs { agree, result }
+        format!("{runs}: {of}, all {agree}{remark}")
+    }
 }
 
 /// "1 run", "5,784 runs".

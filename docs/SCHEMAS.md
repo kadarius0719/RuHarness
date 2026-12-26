@@ -735,8 +735,8 @@ Human stdout is NOT a contract — machine consumers read the ledger files.
   when something a migration needs is missing. See "`harness doctor`" at the end.
 - `harness state status [--target DIR]` — the staleness detector: recomputes file
   hashes vs facts.jsonl, unit `source_hash` vs tree, verdict input digests vs tree;
-  prints per-unit fresh/verified-but-stale/contradiction. A line each on the last check on real
-  inputs and the last run of the project's own tests: "What the status says of the two checks of
+  prints per-unit fresh/verified-but-stale/contradiction. A line on the last check on real
+  inputs and one for each suite of the project's own tests: "What the status says of the two checks of
   the whole program".
 - `--tool ID` beside `--target` on each of these (and every other subcommand that opens a
   target): the mapped tool `migration/tools/<ID>/` to open — see "Finding a target: `--target`
@@ -7066,83 +7066,75 @@ out. A run not made this time leaves no log of an earlier one. `logs/.gitignore`
 
 # What the status says of the two checks of the whole program (2026-12-26; additive)
 
-`harness state status` prints one line on the last `harness inputs check` and one on the last
-`harness own-tests run`, in this order, after the line on the program as it stands and before the
-line on the written program. Each is there only when its report is, readable or not. Without facts or
-without a plan the status ends earlier and says neither. They are made by
+`harness state status` prints one line on the last `harness inputs check` and one for each suite of the
+project's own tests, in this order, after the line on the program as it stands and before the line on
+the written program. Each is there only when its report is, readable or not. Without facts or without a
+plan the status ends earlier and says neither. They are made by
 `harness_core::status::whole_check_lines` from the reports, the plan, the accepted pieces' Rust,
-`suites.toml`, the files a way of `inputs check` puts beside its inputs, and the adoption file;
-nothing is run or written, and no report changes the exit status. Under `--json` they are `message`
-events.
+`suites.toml`, the files a way of `inputs check` puts beside its inputs, and the adoption file; nothing
+is run or written, and no report changes the exit status. Under `--json` they are `message` events.
+
+**The lines are not shortened.** Each says in full what the record holds: what was found, its day (the
+report's, which is UTC's), which pieces' C was in the program, and everything that is different now,
+each with its number. It is as long as that takes. Only a list of pieces ends after six names, with how
+many more there are, and a name after 32 characters, with `…`.
 
 **What is compared** is the pieces' Rust: the report's list of pieces in Rust with each one's digest,
-against the same list today (`inputs_check::since`: how many changed, came into Rust, left it, or
-that no more than their order is another). For own tests also the suite as written against
+against the same list today (`inputs_check::since`: how many changed, came into Rust, left it, or, when
+none of these, that their order is another). For own tests also the suite as written against
 `suites.toml`, for real inputs also the `files` put beside each input. Not seen: a change to the C
 alone; a change to the tests, to what they read or to a program that helps them (nothing of them is
-recorded); a change of the inputs themselves; Rust that could not be read then and cannot be read
-now. "The same since" is said of the pieces' Rust and of nothing else. A line can lack those words for
-want of room. A result made here of Rust that changed is said to be old; or its suite is said to be
-gone from `suites.toml`, and that the Rust changed too only where there is room; or it is among those
-the line says it does not show.
+recorded); a change of the inputs themselves; Rust that could not be read then and cannot be read now;
+another order of the plan beside any other change of the pieces. "The same since" is said of the pieces'
+Rust and of nothing else.
 
-**Every word of a line is true of every result it speaks of.** A line short of room says less, never
-more and never other. "Older Rust", "the Rust of" a day and "the Rust changed" are said only where a
-piece that was in Rust has other Rust now: a piece that came into Rust or left it is said to have done
-that, or no more than "the last change". "With the Rust", with nothing after it, is said only where no
-piece's C was in the program. A command stands at the end only where running it would tell something,
-or take a result out of the report. `status/whole_checks/tests/claims.rs` has these and the others in a
-table, and holds every line there can be against it.
+**Real inputs**: `<result> (<day> UTC)[, <pieces>]; <what is different>[: <command>]`. The result is in
+the words of the exported README's row (`export::real_inputs_result`), in the past tense when anything
+is different now. The pieces whose C was in the program are named, but never of a program that did not
+link: there the C marked beside a piece may be what its Rust not building came to. "Perhaps" stands
+before them when the report also lists the piece with the program's start, for an older report does not
+tell (`in_use`, above). The command is there unless all is as it was.
 
-A day is the one the report holds, UTC's. A line is at most 100 columns with its `status: ` where
-what it has to say can be said in that: it says less, leaves "UTC" out, gives the first of several days alone, cuts a long name with `…`, and in the
-end says how many suites it does not show, and leaves the day out. Longer than that are: the line on
-an own-tests report of a newer version; a line with a long command or path, which are never cut
-(`--target`, a long `--tool`); and a line on real inputs that beside its counts names a piece with a
-long name, or says of some forms alone that every input gave the same output, or says two of these:
-that some runs could not be compared, that every input gave the same output, which pieces' Rust was
-not in the program.
-
-**Real inputs**, in the words of the exported README's row where they fit (`d` is the day):
-
-| The report | `status: real inputs: …` |
+| The report | For example |
 |---|---|
-| made here, all as it was | `5,784 runs, all agree (d UTC); the pieces' Rust is the same since`; `…, and every input gave the same output`; `5,784 runs, 5,700 agree, 84 could not be compared (d UTC)`; `3 of 5,784 runs differ (d UTC); …`; `3 of 5,784 runs differ, 84 could not be compared (d UTC)`, the second number only where it has room; `no run could be compared (d UTC); …`; `no run was made (d UTC); …`; `the program did not link (d UTC); …` |
-| the same, and the C of a piece was in the program | `…, without the Rust of u-b`, or `of 2 pieces`; `perhaps without …` when the report also lists the piece with the program's start, for an older report does not tell (`in_use`, above) |
-| the pieces in Rust are not as they were, or a file put beside the inputs is not | `not run since the last change (run d UTC): harness inputs check`; `not run since the plan's order changed (run d): …`; `3 of 4 runs differed before the last change (d): …`; `99 of 5,784 runs differed before the plan's order changed: …`, and short of room for that `before the last change` |
-| came with the project | `a report came with this project: harness inputs check` |
-| not known to have been made here | `a report not known to have been made on this computer: harness inputs check` |
-| cannot be read, or is of a newer version | `its record could not be read: migration/inputs-check.json` |
+| made here, all as it was | `real inputs: 5,784 runs: 5,784 files, 3 of them the judge's own samples, in 1 form, all agree (2026-12-20 UTC); the pieces' Rust is the same since`; `real inputs: 1 of 4 runs differs (4 files, 3 of them the judge's own samples, in 1 form), 1 could not be compared (2026-12-20 UTC); the pieces' Rust is the same since` |
+| nothing to compare | `real inputs: no run could be compared (2026-12-20 UTC); the pieces' Rust is the same since`; `real inputs: no run was made (2026-12-20 UTC); the pieces' Rust is the same since`; `real inputs: the program did not link (2026-12-20 UTC); the pieces' Rust is the same since` |
+| the C of a piece was in the program | `real inputs: 4 runs: 4 files, 3 of them the judge's own samples, in 1 form, all agree (2026-12-20 UTC), without the Rust of u-b and u-c; the pieces' Rust is the same since` |
+| something is different now | `real inputs: 4 runs: 4 files, 3 of them the judge's own samples, in 1 form, all agreed (2026-12-20 UTC); since then the Rust of 2 pieces changed: harness inputs check`; `real inputs: 1 of 4 runs differed (4 files, 3 of them the judge's own samples, in 1 form) (2026-12-20 UTC); since then the Rust of 3 pieces changed, 1 piece came into Rust, 2 pieces left Rust and 1 file put beside the inputs changed or is gone: harness inputs check --tool t-src-main`; `real inputs: 1 of 4 runs differed (4 files, 3 of them the judge's own samples, in 1 form) (2026-12-20 UTC); since then only the plan's order changed: harness inputs check` |
+| came with the project | `real inputs: a report came with this project: harness inputs check` |
+| not known to have been made here | `real inputs: a report not known to have been made on this computer: harness inputs check` |
+| cannot be read, or is of a newer version | `real inputs: its record could not be read: migration/inputs-check.json` |
 
-**Own tests.** What comes first in this table comes first in the line, whatever the order of the
-suites; suites that stand alike are told together, and a result of other Rust is never counted among
-those that pass.
+**Own tests**: `<suite>: <what is said of it>[: <command>]`, one line for each suite of `suites.toml` in
+its order, then one for each result of a suite that is no longer in it. A suite's result is what its last
+call of `own-tests run` came to, also when its command was never started; that is why no line says it
+ran. "Passes" is `own-tests run`'s own word, above: no line says how many tests there are, nor that an
+output is the same.
 
-| The suite's last result | `status: own tests: …` |
+| The suite's last result | What is said, for example |
 |---|---|
-| does not pass, all as it was | `cli does not pass with the Rust (d); the pieces' Rust is the same since`; beside another `cli does not pass with the Rust (d UTC); 1 other passes`; `cli does not pass with the Rust, without that of u-b (d UTC)` when its C was used, short of room `… with some of the Rust`; `cli and env do not pass with all or some of the Rust (d UTC)` when that is so of one of them |
-| did not pass, and the Rust of a piece changed since | `cli did not pass with the Rust of d UTC: harness own-tests run`; short of room `cli did not pass with older Rust`; when a piece's C was in the program `cli did not pass with some of the Rust of d UTC`, short of room `cli did not pass when last run` |
-| did not pass, and pieces only came into Rust or left it since | `cli did not pass before 1 piece came into Rust: harness own-tests run`; `cli did not pass (d), before 1 piece left Rust: …`; short of room `cli did not pass when last run` |
-| did not pass, and the plan's order alone changed since | `cli did not pass before the plan's order changed: harness own-tests run`; short of room `cli did not pass when last run` |
-| did not pass, and its text alone changed since | `cli did not pass with the Rust, as written d UTC: harness own-tests run`; when a piece's C was in the program `cli did not pass with some of the Rust (d UTC)`; short of room `cli did not pass when last run` |
-| did not pass, the Rust is the same, and `suites.toml` cannot be read | `cli did not pass when last run (d UTC): harness own-tests run`; when a piece's C was in the program `cli did not pass with some of the Rust (d UTC)` |
-| several of the five above, for different causes | `cli and env did not pass when last run (d UTC): harness own-tests run` |
-| did not pass, and its suite is gone from `suites.toml` | `cli, gone from suites.toml, did not pass (d): harness own-tests run`, which takes it out of the report; `… did not pass with older Rust: …` when the Rust changed and there is room. When the file holds no suite there is no command, for nothing would run, and more room: `… did not pass with the Rust (d UTC)`, `… with some of the Rust (d UTC)`, `… with the Rust of d UTC`, `… with some of the Rust of d UTC`, `… did not pass before 1 piece came into Rust`, `… did not pass before the plan's order changed` |
-| any other, and the pieces in Rust are not as they were | `run d UTC, before the Rust of 3 pieces changed: harness own-tests run`; `before 1 piece came into Rust`, `before 2 pieces left Rust`, `before 3 pieces came or left`, `before 6 pieces changed, came or left` (only what happened is named), `before the plan's order changed`; beside other suites `cli ran d, before …`. Short of room, and of several to which different things happened: `before the Rust changed` when the Rust of a piece changed for each, else `before the last change` |
-| any other, and its text changed since | `cli changed in suites.toml since it ran (d UTC): harness own-tests run` |
-| said nothing of the Rust | `cli does not pass with the C (d): harness own-tests run`; `passes with the stand-in`, `had not ended with the stand-in`, `could not be prepared`, `ran out of time with the C`, `could not be started`, `ran with no piece's Rust in the program`; of several `2 suites say nothing of the Rust (d UTC): …` |
-| there is none, and the suite is in `suites.toml` | `cli has no result yet: harness own-tests run` |
-| came with the project | `a result came with this project: harness own-tests run`; `2 results came with this project: …`; no command when the file holds no suite |
-| not known to have been made here | `a result is not known to have been made on this computer: harness own-tests run`; where that has no room `it is not known where a result was made: …` |
-| `suites.toml` cannot be read | `suites.toml cannot be read: harness own-tests run` (the command says where it is wrong) |
-| ready, with no piece in Rust then or now | `cli is ready, with no piece in Rust yet (d UTC)` |
-| passes, and the C of a piece was in the program | `cli passes without the Rust of u-b (d); the Rust is the same since`; short of room `cli passes without some of the Rust` |
-| passes, all as it was | `cli passes (d UTC); the pieces' Rust is the same since`; `2 of 2 suites pass (d UTC); …`; after another `; 1 other passes` |
-| any other, and its suite is gone from `suites.toml` | `cli is gone from suites.toml (last run d UTC)`; when something became of the pieces in Rust since, and there is room, that in the words of the row "any other, and the pieces in Rust are not as they were": `(last run d, before 1 piece came into Rust)`, `(last run d, before the Rust changed)`, `(last run d, before the last change)` |
+| passes or does not pass with the Rust, and all is as it was | the outcome: `own tests: cli: passes (2026-12-20 UTC); the pieces' Rust is the same since`; `own tests: cli: passes without the Rust of u-b (2026-12-20 UTC); the pieces' Rust is the same since`; `own tests: cli: does not pass with the Rust (2026-12-20 UTC); the pieces' Rust is the same since`; `own tests: cli: does not pass with the Rust, without that of u-b and u-c (2026-12-20 UTC); the pieces' Rust is the same since` |
+| says nothing of the Rust, and all is as it was | that: `own tests: cli: does not pass with the C (2026-12-20 UTC), so nothing is said of the Rust: harness own-tests run --suite cli`; so too "passes with a program that only fails", "had not ended with a program that only fails when its time was up", "could not be prepared", "had not ended with the C when its time was up", "could not be started"; `own tests: cli: is ready, and the Rust of u-b was not in the program (2026-12-20 UTC), so nothing is said of it: harness own-tests run --suite cli` |
+| ready, with no piece in Rust then or now | `own tests: cli: is ready, with no piece in Rust yet (2026-12-20 UTC)` |
+| did not pass with the Rust, and something is different now | the finding, and what is different: `own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then the Rust of 3 pieces changed, 1 piece came into Rust and 2 pieces left Rust: harness own-tests run --suite cli`; `own tests: cli: did not pass with the Rust, without that of u-b (2026-12-20 UTC); since then the suite changed in suites.toml: harness own-tests run --suite cli --tool t-src-main`; `own tests: cli: did not pass with the Rust (2026-12-20 UTC); since then only the plan's order changed: harness own-tests run --suite cli` |
+| any other, and something is different now | no outcome, for it was of other Rust or of another suite: `own tests: cli: its last result (2026-12-20 UTC) is from before the Rust of 2 pieces changed: harness own-tests run --suite cli`; `own tests: cli: its last result (2026-12-20 UTC), without the Rust of u-b, is from before the plan's order changed and the suite changed in suites.toml: harness own-tests run --suite cli` |
+| its suite is gone from `suites.toml` | that first: `own tests: cli: gone from suites.toml; did not pass with the Rust (2026-12-20 UTC); the pieces' Rust is the same since: harness own-tests run`; `own tests: cli: gone from suites.toml; its last result is of 2026-12-20 UTC`; `own tests: cli: gone from suites.toml; its last result (2026-12-20 UTC) is from before 1 piece came into Rust` |
+| came with the project, or is not known to have been made here | that, and nothing it found: `own tests: cli: its result came with this project: harness own-tests run --suite cli`; `own tests: cli: its result is not known to have been made on this computer: harness own-tests run --suite cli` |
+| there is none, and the suite is in the file | `own tests: cli: no result yet: harness own-tests run --suite cli` |
+| `suites.toml` cannot be read | first `own tests: suites.toml cannot be read: harness own-tests run`, for the command says where it is wrong; then a line for each result, no command at its end. What it came to is said in the past tense, and only when the pieces' Rust is the same or it is a finding: `own tests: cli: passed (2026-12-20 UTC); the pieces' Rust is the same since` |
 
-Of the report itself: `the report cannot be read: migration/own-tests/report.json`; `the report is of
-a newer version than this harness reads: …`; `the report holds no result`. "Passes" is `own-tests
-run`'s own word, above: no line says how many tests there are, nor that an output is the same.
+The command stands at the end where it would tell something, or take a result out of the report: for a
+suite of the file the run of that suite; for a gone suite's finding, and for a gone suite's result from
+elsewhere, the run of every suite. When the file holds no suite there is none, for nothing would run.
+
+Of the report itself: `own tests: the report cannot be read: migration/own-tests/report.json`; `own tests: the report is of a newer version than this harness reads: migration/own-tests/report.json`; `own tests: the report holds no result`.
+
+`status/whole_checks/tests/claims.rs` holds two tables of every phrase these lines may use, each with
+what has to be so for it, and asks of each line that it is full: the day, the pieces, everything that is
+different, the finding, the command. For own tests it holds the line on every case of one result; the
+numbers and names in it are examples. For real inputs it holds the lines on every such case with
+examples of the counts and the forms. A test holds every line quoted here to those, and to the lines on
+a whole report.
 
 # The confinements of what the harness runs (2026-12-25)
 

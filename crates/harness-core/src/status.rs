@@ -14,7 +14,7 @@ use crate::TargetContext;
 use serde::Serialize;
 
 mod whole_checks;
-pub use whole_checks::{own_tests_line, real_inputs_line, whole_check_lines};
+pub use whole_checks::{own_tests_lines, real_inputs_line, whole_check_lines};
 
 /// Whether a unit's latest verdict exists and could be read.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
