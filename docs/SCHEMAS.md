@@ -6930,7 +6930,8 @@ and the folders stay. They stay as well when processes were said to be left, whe
 not tell, or when the helper's record has no word on it. Folders that stay are there after the command
 too, which names them at its end (`a_run_is_live_until_its_output_has_ended`, `own_tests/run.rs`: with
 a stand-in helper that gives its word, the folders are kept while the harness waits, then kept no
-longer or left; the ten seconds themselves and the second try are not in that test). When the system does not
+longer or left; the ten seconds themselves and the second try are not in that test, and the second
+try is in `a_run_not_known_to_have_ended_keeps_its_folders`, there). When the system does not
 give the end of the run's shell, nothing is said of the run and the error says so
 (`an_end_that_is_not_learned_is_an_error`, `own_tests/run.rs`). The limit counts the time the
 computer was awake. Of the helper's earlier versions in the cache the newest is kept, and
@@ -7286,8 +7287,9 @@ for it a level at a time, and those of a level share one start of `/bin/chmod -h
 fit in 128 KiB, so a run that leaves very many does not hold the harness by the start of a program for
 each (`folders_that_were_shut_share_one_program`, `clear.rs`). All folders of a level, shut or not,
 are looked at before that start and listed by their names after it, so a process that is still alive
-(one that a compiler left; a run's are ended) has a moment longer than with a start for each to put a
-link in the place of one of them, or of a folder above one. What was found by reading that could then
+(one that a compiler left, or a program run with no confinement; those of a confined run are ended,
+but for what "What is not covered" names below) has a moment longer than with a start for each to put
+a link in the place of one of them, or of a folder above one. What was found by reading that could then
 happen, none of it tried: with a link above, something of the person's own that has the same name
 behind it gets its owner's rights, and, when it is a folder, so do the folders below it whose owner
 lacked one; with a link in a folder's own place, the folders inside the one it points to, and below
@@ -7295,9 +7297,11 @@ those, whose owner lacked a right get it, and that one itself does not. (A right
 handle is given by setting the mode anew, so such a folder would also lose a sticky or set-group bit
 it had.) The removal that follows goes into no link inside the folder it removes, so nothing behind
 one there is removed. It does follow a link in the place of a folder above the one it removes: then
-the folder of the same name behind that link is removed with all it holds (as before, and not tried
-either). The listing by name is older than the shared start: what grew is the moment between the look
-at a folder and the listing of it. When something cannot be removed no
+whatever has the same name behind that link is removed, a folder with all it holds (as before, and not
+tried either). The listing by name is older than the shared start. What grew is the moment between the
+look at a folder and the listing of it and, for the folders listed early in a wide level, the moment
+between that listing and the look at the folders found in them (for those listed late it mostly became
+shorter). When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
 (`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`). Folders that were left on purpose, for
 processes of a run may still be there (below), have a line of their own before that one: it names each,
