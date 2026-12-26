@@ -7702,16 +7702,17 @@ else the first on the `PATH`, both started in the check-up's own new folder.
 | the harness's own small helpers | Apple's `clang` | none | the harness's own C |
 | the versions of `claude` and `harness-mcp`, in `doctor` | `claude`, `harness-mcp` | none | nothing is given to them but `--version` |
 
-Not in the table, for they are no tools: the programs that were built, in confinements of their own
-(above); the harness's helpers; `/bin/kill`, `/bin/chmod` and `/usr/sbin/sysctl`; and what the cockpit
-starts, `harness` itself, `claude` for the chat, the person's editor, `ps`, `kill` and `date`.
+Not in the table, for the harness does not start them as tools: the programs that were built and the
+command of a project's own tests, in confinements of their own (above); the harness's helpers;
+`/bin/kill`, `/bin/chmod` and `/usr/sbin/sysctl`; and what the cockpit starts, `harness` itself,
+`claude` for the chat, the person's editor, `ps`, `kill` and `date`.
 
 `check_unit_crate` (`unit_crate.rs`) refuses a build script, dependencies and patches in cargo's
 spellings of them, a source outside the crate, and since 2026-12-26 a library that is a procedural
 macro (`proc-macro` and `proc_macro` under `[lib]`, and `proc-macro` inside `crate-type` or
-`crate_type`, also beside others with a comma between them): the compiler loads such a crate and runs its code when it builds one that uses it, as
-the program's crate uses every piece's. That was seen by hand with two crates made for it. No piece
-the harness wrote was ever one.
+`crate_type`, also beside others with a comma between them): the compiler loads such a crate and runs
+its code when it builds one that uses it, as the program's crate uses every piece's. That was seen by
+hand with two crates made for it. No piece the harness wrote was ever one.
 
 **The person's own cargo settings** (`~/.cargo/config.toml`) are read by cargo in every one of these
 starts of it, the scorer's too, though that has a cargo home of its own which is empty: cargo looks for
