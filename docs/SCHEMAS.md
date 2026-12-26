@@ -4482,6 +4482,7 @@ writes to it.
 | `migration/build/.perf/**` (fresh each run), `migration/build/.perf-out/**`, `migration/build/perf-logs/` (last 20) (gitignored) | `perf run` |
 | `units/<id>/<crate>/target/**`, `Cargo.lock` | `perf run` (builds, as `verify` does) |
 | `~/Library/Caches/ruharness/perf/perf-launcher-2-<hash>/` (outside the target) | `perf run` (only when stale) |
+| `~/Library/Caches/ruharness/perf/held-runner-<hash>/` (outside the target) | the first command that runs a test program in the run or the score confinement (only when stale) |
 
 ## The ledger's fixed names (docs/PROJECT-MAP-DESIGN.md §3.7)
 
@@ -6902,7 +6903,9 @@ not read an empty folder the harness makes beside it
 (`$TMPDIR/ruharness-own-tests-beside-<random>/`, removed with the run's). A program shut in by other
 rules could answer the first two the same way; only this run's rules allow its random folder and
 refuse the neighbour. The neighbour must be there: of a path that is not, the system answers "may
-not" for every program. Before each run it proves that on a process of its own, and refuses to go on
+not" for every program. The two refusals are asked first and the reading last (since 2026-12-26):
+asked the other way round, a program of the person's that was just putting itself into a sandbox of its
+own could answer as the run does, and be ended. Before each run it proves that on a process of its own, and refuses to go on
 when it fails. Of the same process it asks the system whether it may take control of another one:
 `mach-priv-task-port`, `mach-task-name`, `mach-task-inspect`, `mach-task-read`,
 `mach-task-special-port-get`, `mach-task-special-port-set`, `mach-task-exception-port-set` and
@@ -7241,23 +7244,67 @@ macOS itself may write a crash report into the person's Library folder, as it do
 And the run's own folder stays in the temporary folder when the harness cannot remove it: after a
 clone of a locked file (seen by hand), and maybe after one of a file whose access rules forbid that
 it is deleted, for a caller may ask that a clone keeps them (`CLONE_ACL`), or after a program has
-made folders very deep inside one another (both inferred, not tried). And what a program puts in its
-folder's place stays when it is a plain file or a pipe: the harness removes with a call that removes
-a folder, or a link without following it, and gives an error for anything else (the call alone tried
-by hand, 2026-12-25: "Not a directory" for a plain file and for a pipe, both still there afterwards),
-and after a run the error is dropped.
+made folders very deep inside one another (both inferred, not tried). What a program puts
+in its folder's place goes with the run, whatever it is: a folder with all it holds, anything else (a
+plain file, a pipe, a socket, a link) by its name alone, and what a link points to keeps its content
+and its permissions (`whatever_stands_in_a_folder_s_place_goes_and_no_link_is_followed` and
+`rights_are_given_to_no_folder_behind_a_link`, `clear.rs`). When something cannot be removed no
+result hangs on it, and the command says so at its end, in one line on its error output
+(`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`).
 
-**In run, where it may make a second process, it could leave one behind.** The harness ends the
-process group of a test program that passes its limit, and does not when the program ends by itself.
-So a child can outlive a run that ended, whether it has closed the program's output or holds it open
-(the harness then waits two seconds at most for the output to end, and goes on; it does not end the
-child), and one that has left the group (`setsid`, which nothing refuses) can outlive the limit too.
-It stays in the confinement, and no limit holds it: until it ends or the computer is restarted it
-can go on using the processor and the memory, and the disk with them. The harness removes the run's
-folder when the run ends. But the rule on writing names that folder by its path, the folder itself
-included: such a child can make it again under the same name and write in it, and nothing removes it
-a second time (inferred from the rules, not tried). A program can use up the process slots of the
-person's account the same way. In scenario and perf no second process is made.
+**In run and in the scorer's confinement, where it may make a second process, none outlives the
+run** (since 2026-12-26; `held.rs`). The program is started by a small helper of the harness's
+(`heldrun.c`, built on first use into the harness's own cache, as perf's launcher is; `held-runner-`
+and a hash), as the leader of a session of its own. Before the program is let go the system is asked
+to say when it makes a process, in whatever way (`EVFILT_PROC` with `NOTE_FORK`).
+
+- *It made none*: nothing is searched and nothing is signalled.
+- *It made one*: when the program has ended it is not waited for yet, so its number and its group's
+  stay its own. That group is ended, and then every process that left it: these are found as those of
+  a project's own tests are ("The end of a run", above; the listing and the questions are one text,
+  `run_end.c`), until eight lists in a row hold none. A process is of the run when it may not read the
+  home folder, may not read one empty folder of the harness's, and may read another beside it that was
+  made for this run (`$TMPDIR/ruharness-marks-<random>/`, `beside` and `mine`, removed with the run).
+  Two lines at the end of the profile say the last two, in run and in score alike; the run can write
+  neither folder. The refusals are asked first: a program that puts itself into some other sandbox
+  while it is asked may read everything before and nothing after, and asked the other way round it
+  could answer as the run does
+  (`a_process_that_enters_another_sandbox_meanwhile_is_not_of_the_run`, `held/tests.rs`).
+
+The same is done at the limit, at too much output, at a signal to the harness, and when the harness is
+gone, also by SIGKILL: the helper watches it. Only then does the harness read the rest of the output,
+look at the run's folder, read a record back and remove the folder. The tests, all in
+`held/tests.rs`:
+
+| What | By the test |
+|---|---|
+| a second process made by `fork`, `vfork` or `posix_spawn`, one that left the group (`setpgid`, `setsid`, `posix_spawn` with either flag), a chain of twenty, and one whose program first took its own folder away: gone when the run has ended, in both profiles, shown by a pipe that every process of the run holds; each is known to have been made; a program that makes none is not searched after; a child that holds the output open is not waited for | `what_a_program_started_is_gone_when_its_run_has_ended` |
+| the exit code, twelve fatal signals, the limit and too much output reach the harness as they do without the helper, whether a process was left behind or not | `a_program_s_end_is_told_as_it_was` |
+| the harness told to stop, and the harness ended by SIGKILL | `a_run_ends_with_its_harness` |
+| a helper that is stuck, or ends without its record, or says what cannot be read, or that some could not be ended: an error, never a pass, and the run's folder is left alone | `a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays` |
+| a process of the run that the questions do not tell from others, or no folder to ask about: an error, and no process is signalled on such answers | `nothing_is_said_of_a_run_whose_processes_are_not_told_from_others` |
+| the helper cannot be built, or was changed: nothing is run | `without_its_launcher_no_test_program_is_run`, `a_changed_launcher_is_not_run` |
+
+There is no way past the helper: where it cannot be built or cannot ask the system, the program is not
+run, and the error says why. It is built, as perf's launcher is, only with a compiler that the system
+owns.
+
+What is not covered:
+
+- *a chain of processes that each start the next and end, faster than it is swept*: in theory it could
+  still be missed. It stays in the confinement, and no limit holds it: until it ends or the computer
+  is restarted it can use the processor, the memory and the disk (the rule on writing names the run's
+  folder by its path, so it can make that folder again; inferred from the rules, not tried);
+- *the tool and the map confinements* (the compilers, `cargo`, `nm`): what they leave behind is ended
+  only with their group, at the limit. Nearly every one of them makes processes (18 of the 22 tool
+  runs of one check of a small piece, counted by hand on 2026-12-26), so ending them this way would
+  cost that check about 1.2 seconds, 14 in 100. What runs there is the computer's own compilers, not a
+  program under test;
+- *a run with no confinement at all* (a computer without `sandbox-exec`, or `--allow-unsandboxed`):
+  nothing tells its processes from others there, and what the program leaves behind goes on;
+- *the process slots of the person's account*, which a program can use up until its limit.
+
+In scenario and perf no second process is made (the two tests in the table of what was tried, above).
 
 **After a run the harness, which is in no confinement, reads what the run left.** It looks at the
 run's folder after a piece's test program and before and after a scenario, and compares what was
@@ -7286,26 +7333,12 @@ another name, and the check says `files left differ (other names)`. Where the C'
 the check gives the two numbers (`3 vs 1`). No test shows these two. Where both sides shut it alike,
 what lies in it is not compared, and a pass counts the folder itself as one file that is identical.
 
-**What a child left behind could still make the harness do** was found by reading the code and not
-tried, and there may be more of the kind. It needs a second process, which a program may make in run
-and in the scorer's confinement, not in scenario or perf. The harness looks at what stands at a path
-and then goes into it or opens it: two steps, and between them such a child could put something else
-there.
-
-- A link in the place of a folder: the harness would list and read what lies behind, for its
-  comparison, or read a file there that has the very name of its record.
-- A named pipe in the place of a file: the harness would open it for reading, and such an open waits
-  until some program opens the pipe for writing. That it is not the file looked at is seen only
-  after the open, and nothing here has a time limit: the harness would wait. (Of a link in the place
-  of a file it opens what lies behind, sees that it is another file, and reads nothing of it.)
-- A link in the place of a folder, before the harness removes the run's. It first gives the owner's
-  rights to that folder and to every folder in it that lacks one of them. The folder behind the link
-  would then get the permissions of the folder looked at, which the program chose, with the owner's
-  rights added: from a folder left at `077` it gets `777`, open to every account. And the harness
-  goes on into it and adds the owner's rights to every folder below that lacks one. The removal
-  itself follows no link.
-
-In the own-tests confinement the helper ends the run's processes first ("The end of a run", above).
+**Between a look at something and its opening nothing can change any more**, for by then no process of
+the run is alive (above). The harness does not lean on that alone: a file that a run left is opened
+without following a link and without waiting, and what was opened is asked whether it is the plain file
+that was seen; what took its place is recorded as what it is, and a record that is none is no record. So
+a named pipe in the place of a file, whose opening would wait for a program to write to it, holds
+nothing up (`what_took_a_file_s_place_after_the_look_is_recorded_as_what_it_is`, `left.rs`).
 
 **What such a program could learn**, beside what it can read: of every account of this computer the
 whole record (the login name, the full name, the home folder's path, the groups), and on a computer
