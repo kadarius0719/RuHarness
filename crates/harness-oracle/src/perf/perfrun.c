@@ -12,7 +12,9 @@
  * capture pipes (or /dev/null) and the program inherits them.
  *
  * The record: `key value` lines, ASCII, at most 4 KiB, one write(), last line
- * `end`. `perfrun facts` writes only the facts lines and `end`, on stdout. */
+ * `end`. `perfrun facts` writes only the facts lines and `end`, on stdout.
+ *
+ * Built from this text after `send_signal.c`, by which every signal goes. */
 #ifndef __APPLE__
 #error "perfrun is built for macOS only"
 #endif
@@ -169,8 +171,8 @@ static uint64_t now_us(void) {
 /* The program's group and the program itself: the child may not have
  * called setsid() yet (build note 8). */
 static void kill_child(pid_t pid) {
-    kill(-pid, SIGKILL);
-    kill(pid, SIGKILL);
+    send_signal(pid, 1, SIGKILL);
+    send_signal(pid, 0, SIGKILL);
 }
 
 /* Wait for the harness's bye (`B`) or end-of-file, discarding a pending

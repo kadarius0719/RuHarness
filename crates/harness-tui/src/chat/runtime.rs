@@ -577,8 +577,11 @@ fn lock(procs: &Procs) -> std::sync::MutexGuard<'_, Vec<Proc>> {
 /// when the signal was sent (a group already empty counts: nothing left
 /// to end).
 fn kill_group(pid: u32, sig: &str) -> bool {
+    let Some(args) = harness_core::signal_target::kill_args(sig, pid, true) else {
+        return false;
+    };
     Command::new("/bin/kill")
-        .args([format!("-{sig}"), "--".into(), format!("-{pid}")])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

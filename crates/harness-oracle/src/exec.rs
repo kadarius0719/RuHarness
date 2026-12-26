@@ -19,6 +19,7 @@
 
 use crate::sandbox;
 use harness_core::error::Error;
+use harness_core::signal_target::kill_args;
 use harness_core::verdict::{SPAWNING, WAITING_FOR};
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1187,11 +1188,15 @@ pub(crate) fn scrubbed_command(
 /// Best-effort SIGKILL of the whole process group led by `pgid` (a child
 /// spawned with `process_group(0)`), so grandchildren die with the child.
 /// Spawned as `/bin/kill -KILL -- -<pgid>`; any failure is ignored (the
-/// group may already be gone).
+/// group may already be gone). A number that names no one group is refused
+/// ([`kill_args`]).
 #[cfg(unix)]
 pub(crate) fn kill_process_group(pgid: u32) {
+    let Some(args) = kill_args("KILL", pgid, true) else {
+        return;
+    };
     let _ = Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{pgid}")])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1199,11 +1204,15 @@ pub(crate) fn kill_process_group(pgid: u32) {
 }
 
 /// Best-effort SIGTERM of one process (`/bin/kill -TERM <pid>`; no
-/// `unsafe`): perfrun's own end (docs/PERF-DESIGN.md §3.3 step 6).
+/// `unsafe`): perfrun's own end (docs/PERF-DESIGN.md §3.3 step 6). A number
+/// that names no one process is refused ([`kill_args`]).
 #[cfg(unix)]
 pub(crate) fn terminate(pid: u32) {
+    let Some(args) = kill_args("TERM", pid, false) else {
+        return;
+    };
     let _ = Command::new("/bin/kill")
-        .args(["-TERM", &pid.to_string()])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1439,6 +1448,52 @@ mod tests {
 
     fn sv(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// The one function by which the C of the harness sends a signal refuses
+    /// what `kill` would read as more than one process, or one group, of ours.
+    /// Built with a stand-in in the place of `kill`, which only writes down
+    /// what it was asked: nothing is sent, whatever the function does.
+    #[test]
+    fn no_signal_in_c_goes_to_a_number_that_names_no_one_process() {
+        let source = include_str!("send_signal.c");
+        assert_eq!(source.matches("return kill(").count(), 1);
+        let source = source.replace("return kill(", "return written_down(");
+        let main = "#include <stdio.h>
+             static int written_down(pid_t to, int sig) { printf(\"%d %d\\n\", (int)to, sig); return 0; }
+             int main(void) {
+               const pid_t none[] = {0, 1, -1, -2, -70000, -2147483647 - 1};
+               for (int i = 0; i < 6; i++)
+                 for (int group = 0; group < 2; group++)
+                   if (send_signal(none[i], group, SIGKILL) != -1 || errno != EINVAL) return 1;
+               return send_signal(70000, 0, SIGTERM) || send_signal(70000, 1, SIGKILL);
+             }\n";
+        // The stand-in is declared before the function, and defined after it.
+        let source = format!(
+            "#include <sys/types.h>\nstatic int written_down(pid_t to, int sig);\n{source}{main}"
+        );
+        let tmp = crate::testutil::TempDir::new("no-signal");
+        let (c, bin) = (tmp.path().join("t.c"), tmp.path().join("t"));
+        std::fs::write(&c, source).expect("written");
+        let built = Command::new("cc").arg("-o").arg(&bin).arg(&c).status();
+        assert!(built.expect("cc").success());
+        let out = Command::new(&bin).output().expect("runs");
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "70000 15\n-70000 9\n");
+        // And no other line of the harness's C calls `kill`.
+        for text in [
+            crate::perf::launcher::PERFRUN_C,
+            crate::perf::launcher::PERFGO_C,
+            crate::own_tests::TESTRUN_C,
+        ] {
+            let calls = text
+                .match_indices("kill(")
+                .filter(|(at, _)| {
+                    !text[..*at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                })
+                .count();
+            assert_eq!(calls, usize::from(text.contains("static int send_signal(")));
+        }
     }
 
     /// Test shorthand for an unsandboxed built-binary run.

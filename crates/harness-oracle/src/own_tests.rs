@@ -15,6 +15,8 @@
 pub(crate) mod copy;
 mod log;
 mod run;
+#[cfg(test)]
+pub(crate) use run::TESTRUN_C;
 
 pub(crate) use run::wait_for_live_runs;
 

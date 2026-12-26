@@ -19,7 +19,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// perfrun's source, embedded.
-pub(crate) const PERFRUN_C: &str = include_str!("perfrun.c");
+pub(crate) const PERFRUN_C: &str =
+    concat!(include_str!("../send_signal.c"), include_str!("perfrun.c"));
 /// perfgo's source, embedded.
 pub(crate) const PERFGO_C: &str = include_str!("perfgo.c");
 
@@ -1600,19 +1601,23 @@ mod tests {
 
     #[test]
     fn the_sources_are_pinned_to_the_launcher_version() {
-        // A change to either source must change PERF_LAUNCHER (a new cache
-        // folder); this pins the sources' hash — update both together.
+        // A change to either source that may change what a run measures must
+        // change PERF_LAUNCHER, which every kept measurement names; this pins
+        // the sources' hash. The cache folder's name holds that hash, so any
+        // change builds the launcher anew. (Last changed without a new
+        // version on 2026-12-26: a signal goes by `send_signal`.)
         let digest = harness_core::hash::bytes_hash(format!("{PERFRUN_C}\0{PERFGO_C}").as_bytes());
         let h = digest.trim_start_matches(harness_core::hash::HASH_PREFIX);
         assert_eq!(
             (harness_core::perf::PERF_LAUNCHER, &h[..16]),
             ("perf-launcher-2", PINNED_SOURCES),
-            "perfrun.c or perfgo.c changed: bump PERF_LAUNCHER and PINNED_SOURCES"
+            "perfrun.c or perfgo.c changed: update PINNED_SOURCES, and PERF_LAUNCHER where a \
+             run may measure otherwise"
         );
     }
 
     /// The sources' hash at [`harness_core::perf::PERF_LAUNCHER`].
-    const PINNED_SOURCES: &str = "dafbfe6534c4eb17";
+    const PINNED_SOURCES: &str = "9e8bd6a5483ecbfe";
 
     #[test]
     fn a_record_is_read_strictly() {

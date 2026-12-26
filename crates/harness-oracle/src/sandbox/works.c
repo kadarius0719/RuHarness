@@ -421,7 +421,7 @@ static int ends_its_child(void) {
     sleep(30);
     _exit(1);
   }
-  return child > 0 && kill(child, SIGTERM) == 0 && waitpid(child, &s, 0) == child &&
+  return child > 0 && send_signal(child, 0, SIGTERM) == 0 && waitpid(child, &s, 0) == child &&
          WIFSIGNALED(s) && WTERMSIG(s) == SIGTERM;
 }
 

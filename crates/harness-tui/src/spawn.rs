@@ -122,12 +122,7 @@ impl Running {
         // error (the child's group is killed and reaped), never a panic
         // while the slot is locked and the child is not yet in it.
         let fail = |child: &mut Child, e: std::io::Error| {
-            let _ = Command::new("/bin/kill")
-                .args(["-KILL", "--", &format!("-{}", child.id())])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let _ = signal_group(child, "KILL");
             let _ = child.wait();
             e
         };
@@ -255,6 +250,21 @@ impl Running {
     }
 }
 
+/// `/bin/kill -<signal> -- -<pgid>` of the group the unreaped `child` leads:
+/// whether it was sent.
+fn signal_group(child: &Child, signal: &str) -> std::io::Result<bool> {
+    let Some(args) = harness_core::signal_target::kill_args(signal, child.id(), true) else {
+        return Ok(false);
+    };
+    let status = Command::new("/bin/kill")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    Ok(status.success())
+}
+
 /// `/bin/kill -INT -- -<pgid>` of the child in `slot` — its whole process
 /// group (the child leads it: a wrapper script's own children, such as the
 /// real CLI under a `sh` that does not `exec`, are reached too, while the
@@ -270,13 +280,7 @@ pub fn interrupt(slot: &ChildSlot) -> std::io::Result<bool> {
     if child.try_wait()?.is_some() {
         return Ok(false);
     }
-    let status = Command::new("/bin/kill")
-        .args(["-INT", "--", &format!("-{}", child.id())])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    Ok(status.success())
+    signal_group(child, "INT")
 }
 
 /// [`interrupt`] for a path that must never block (a panic hook, which may
@@ -294,13 +298,7 @@ pub fn try_interrupt(slot: &ChildSlot) -> std::io::Result<bool> {
     if child.try_wait()?.is_some() {
         return Ok(false);
     }
-    let status = Command::new("/bin/kill")
-        .args(["-INT", "--", &format!("-{}", child.id())])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    Ok(status.success())
+    signal_group(child, "INT")
 }
 
 /// The client's signal path (docs/TUI-DESIGN.md §4 "The TUI's own

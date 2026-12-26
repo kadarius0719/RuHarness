@@ -374,8 +374,12 @@ fn announce_kept_edits() {
 /// the system may have reused).
 fn forward(child: &mut Child, sig: i32) {
     if matches!(child.try_wait(), Ok(None)) {
+        let args = harness_core::signal_target::kill_args(&sig.to_string(), child.id(), false);
+        let Some(args) = args else {
+            return;
+        };
         let _ = std::process::Command::new("/bin/kill")
-            .args([format!("-{sig}"), child.id().to_string()])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

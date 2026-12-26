@@ -49,6 +49,7 @@ pub mod risk;
 pub mod ruled_out;
 pub mod runtime_view;
 pub mod rust_varied;
+pub mod signal_target;
 pub mod sources;
 pub mod status;
 #[doc(hidden)]

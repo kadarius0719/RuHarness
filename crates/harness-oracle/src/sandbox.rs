@@ -2293,7 +2293,10 @@ clone a folder: yes\n";
     }
 
     /// The program that does it.
-    pub(crate) const WORKS: &str = include_str!("sandbox/works.c");
+    pub(crate) const WORKS: &str = concat!(
+        include_str!("send_signal.c"),
+        include_str!("sandbox/works.c")
+    );
 
     /// Live (macOS, sandbox-exec): what a program of a C project ordinarily
     /// does works under the run and the scenario profile, the main list built

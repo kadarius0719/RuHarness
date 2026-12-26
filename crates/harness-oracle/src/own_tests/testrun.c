@@ -47,6 +47,8 @@
  *
  * kills what is left of a run whose testrun was itself killed; it ends with 0
  * only when nothing of the run is left.
+ *
+ * Built from this text after `send_signal.c`, by which every signal goes.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -172,7 +174,7 @@ static int kill_pass(const struct marks *m) {
   qsort(pids, (size_t)count, sizeof *pids, higher_first);
   for (int i = 0; i < count; i++) {
     if (of_the_run(pids[i], m)) {
-      kill(pids[i], SIGKILL);
+      send_signal(pids[i], 0, SIGKILL);
       found++;
     }
   }
@@ -272,7 +274,7 @@ static const char *canary(const char *profile, const struct marks *m,
   int proved = found && gone;
   /* Once it was waited for, its number may be another process's. */
   if (!gone) {
-    kill(pid, SIGKILL);
+    send_signal(pid, 0, SIGKILL);
     waitpid(pid, NULL, 0);
   }
   if (!proved) return "a process of the run was not found, or not killed";
@@ -331,11 +333,11 @@ static int run(int argc, char **argv) {
     }
   }
   int64_t took = now_ms() - began;
-  kill(-child, SIGKILL);
+  send_signal(child, 1, SIGKILL);
   /* By its own number too: told to stop at once, it may have no group yet, and
    * no confinement either, so that neither line beside this one finds it. It
    * was not waited for: the number is still its own. */
-  kill(child, SIGKILL);
+  send_signal(child, 0, SIGKILL);
   int left = sweep(m);
   int ended = 0;
   waitpid(child, &ended, 0);

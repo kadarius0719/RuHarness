@@ -18,7 +18,8 @@ use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The helper's C.
-const TESTRUN_C: &str = include_str!("testrun.c");
+pub(crate) const TESTRUN_C: &str =
+    concat!(include_str!("../send_signal.c"), include_str!("testrun.c"));
 /// The folder of the built helper in the harness's private cache begins so,
 /// the hash of its source and its compiler after it.
 const HELPER_DIR: &str = "own-tests-runner-";
@@ -573,13 +574,12 @@ mod tests {
         }
         let tmp = TempDir::new("own-tests-stop");
         let late = tmp.path().join("testrun");
+        let source = tmp.path().join("testrun.c");
+        std::fs::write(&source, TESTRUN_C).expect("written");
         let built = Command::new("/usr/bin/cc")
             .args(["-DTESTRUN_LATE_MS=2000", "-o"])
             .arg(&late)
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/src/own_tests/testrun.c"
-            ))
+            .arg(&source)
             .status();
         assert!(built.expect("cc").success());
         let (folder, beside) = (tmp.path().join("r1"), tmp.path().join("beside"));

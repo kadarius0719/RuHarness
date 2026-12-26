@@ -16,8 +16,9 @@ pub mod words;
 pub mod workloads;
 
 /// The launcher's version (§3.3): `perfrun` and `perfgo`'s sources are
-/// pinned to it by a test beside them; a new version builds a new cache
-/// folder.
+/// pinned to it by a test beside them. Every kept measurement names it, so it
+/// is raised when a change to them may change what a run measures; the cache
+/// folder's name holds their hash too, so any change builds a new one.
 pub const PERF_LAUNCHER: &str = "perf-launcher-2";
 
 /// The command perf's writer lock records — a lock holder whose command
