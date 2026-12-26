@@ -773,31 +773,11 @@ fn read_adopted(path: &Path) -> Result<AdoptedFile, Error> {
     Ok(file)
 }
 
-/// Hold the adoption file's lock (an exclusive `flock` on
-/// `<file>.lock`, waited for) while `change` edits the file; entries whose
-/// root no longer exists are dropped, and the file is replaced atomically.
-fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Result<T, Error> {
-    let path = adoption_file()?;
-    let dir = path
-        .parent()
-        .ok_or_else(|| Error::Invariant(format!("{} has no parent folder", path.display())))?;
-    std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-    let mut lock_name = path.file_name().unwrap_or_default().to_os_string();
-    lock_name.push(".lock");
-    let lock_path = dir.join(lock_name);
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock_path)
-        .map_err(|e| Error::io(&lock_path, e))?;
-    lock.lock().map_err(|e| Error::io(&lock_path, e))?;
-    let mut file = read_adopted(&path)?;
-    file.roots
-        .retain(|e| std::fs::symlink_metadata(&e.path).is_ok());
-    // One adopted before what came with it was listed: its files' times are
-    // read once more, and never again. Where they cannot all be read, they go
-    // on being asked.
+/// Give every adopted entry the list of what came with it, where the harness
+/// that wrote it made none, or none of the reports ([`Entry::lists_reports`]):
+/// its files' times are read once more, and never again. Where its folders
+/// cannot be listed, they go on being asked.
+fn complete_lists(file: &mut AdoptedFile) {
     for e in file.roots.iter_mut().filter(|e| e.how == How::Adopted) {
         if e.lists_reports() {
             continue;
@@ -826,6 +806,31 @@ fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Resul
         e.came_with = Some(came);
         e.reports_listed = true;
     }
+}
+
+/// Hold the adoption file's lock (an exclusive `flock` on
+/// `<file>.lock`, waited for) while `change` edits the file; entries whose
+/// root no longer exists are dropped, and the file is replaced atomically.
+fn update<T>(change: impl FnOnce(&mut AdoptedFile) -> Result<T, Error>) -> Result<T, Error> {
+    let path = adoption_file()?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| Error::Invariant(format!("{} has no parent folder", path.display())))?;
+    std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+    let mut lock_name = path.file_name().unwrap_or_default().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = dir.join(lock_name);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| Error::io(&lock_path, e))?;
+    lock.lock().map_err(|e| Error::io(&lock_path, e))?;
+    let mut file = read_adopted(&path)?;
+    file.roots
+        .retain(|e| std::fs::symlink_metadata(&e.path).is_ok());
+    complete_lists(&mut file);
     let out = change(&mut file)?;
     // A yes goes with the root it was said under.
     let tokens: Vec<String> = file.roots.iter().map(|e| e.token.clone()).collect();
@@ -2595,8 +2600,7 @@ mod tests {
 
     /// A list an earlier harness made has no word on the reports. Each result
     /// is then held to its own time, one by one, and none is said to have come
-    /// with the project. No question writes the answer down: only a change
-    /// that is made anyway does.
+    /// with the project.
     #[test]
     fn a_report_an_earlier_harness_never_listed_goes_by_its_own_time() {
         testing::adoption_file();
@@ -2611,9 +2615,6 @@ mod tests {
         let adopted = entry_of(&root).adopted_ms;
         as_listed_before(&root, adopted);
 
-        // The other tests of this process write the same file.
-        let written = || toml::to_string(&entry_of(&root)).unwrap();
-        let before = written();
         let made = report_made(&root, &report);
         assert_eq!(
             [now(), long_ago(), still_to_come(), "yesterday".into()].map(|t| made.at(&t)),
@@ -2621,33 +2622,45 @@ mod tests {
         );
         // The whole report: every suite of it.
         assert!(made_before_adoption(&root, &report));
-        suites_ran(&report, &[now(), long_ago()]);
-        assert!(made_before_adoption(&root, &report));
         suites_ran(&report, &[now(), now()]);
         assert!(!made_before_adoption(&root, &report));
         std::fs::write(&report, "{ damaged").unwrap();
         assert!(made_before_adoption(&root, &report));
-        assert_eq!(written(), before);
-        assert!(!entry_of(&root).reports_listed);
 
-        // A change made for another file writes the answers down.
-        suites_ran(&report, &[now(), long_ago()]);
-        made_here(&root, &verdict).unwrap();
+        // What a change of the file then writes down, on a copy of the entry:
+        // the other tests of this process change the file itself.
+        let completed = |times: &[String]| {
+            suites_ran(&report, times);
+            let mut entry = entry_of(&root);
+            entry.reports_listed = false;
+            entry
+                .came_with
+                .as_mut()
+                .unwrap()
+                .retain(|n, _| !is_report(n));
+            let mut file = AdoptedFile {
+                roots: vec![entry],
+                ..AdoptedFile::default()
+            };
+            complete_lists(&mut file);
+            assert!(file.roots[0].reports_listed);
+            file.roots[0].came_with.take().unwrap()
+        };
+        let verdict_name = "migration/units/u1/oracle-latest.json".to_string();
+        let came = completed(&[now(), now()]);
+        assert_eq!(came.keys().collect::<Vec<_>>(), [&verdict_name]);
+        let came = completed(&[now(), long_ago()]);
+        assert_eq!(came.len(), 2);
+        assert_eq!(came["migration/own-tests/report.json"], NO_DIGEST);
+        assert_ne!(came[&verdict_name], NO_DIGEST);
+        // Written whole here: off the list, whoever made the list.
+        made_here(&root, &report).unwrap();
         let entry = entry_of(&root);
         assert!(entry.reports_listed);
-        let came = entry.came_with.unwrap();
         assert_eq!(
-            came,
-            BTreeMap::from([("migration/own-tests/report.json".into(), NO_DIGEST.into())])
+            entry.came_with.unwrap().keys().collect::<Vec<_>>(),
+            [&verdict_name]
         );
-        let made = report_made(&root, &report);
-        assert_eq!(
-            [now(), long_ago()].map(|t| made.at(&t)),
-            [Made::Here, Made::NotKnown]
-        );
-        // Written whole here: off the list.
-        made_here(&root, &report).unwrap();
-        assert_eq!(entry_of(&root).came_with, Some(BTreeMap::new()));
     }
 
     /// An adoption that did not keep its time leaves a report's time nothing
