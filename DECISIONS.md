@@ -159,6 +159,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-25 — **Every count of a program's pieces says the status' number (gate `q55b`)** — "46 of 47" where the status says "46 of 46"; one count for `build --to`, `own-tests`, `inputs check` and the status; "all" and "the Rust program" only when no piece stays C, `stay_c` beside the count; `inputs check` had called a program with a piece in C the Rust program; known and not mended.
 - 2026-12-25 — **A program under test runs in a confinement that refuses by default (gate `q56`)** — the judge's test programs, the whole program in a scenario and the measured program on the own-tests profile's lists, held against all 210 acts macOS 27.0.1 knows; the tools', the map's and the scorer's still allow by default, with plain refusals added; a clone of a folder brings what is closed inside it, and what `main` allowed until then; the harness no longer follows a link a run left; ten reads, nine of them no, and a gate started too early; what a real program loses in it; zstd: 46 pieces, 48 scenarios, 29,520 runs and both of its own suites as before; leftovers on the disk; known and not mended, first the second process that outlives a run (`q57`).
 - 2026-12-26 — **When a run has ended, nothing of it is alive (gate `q57`)** — a launcher ends every process of a test program's run, and of the scorer's, before the harness looks at, reads or removes what it left; a witness proves the system's answers first; every doubt is an error, never a verdict; a guard on every signal, a removal that follows no link; a fault on `main` since `q55` (the search after own tests could have ended a program of the person's), mended; three reads of the code, two of them no; a near-miss of the builder's; a piece's check needs a compiler the system owns; zstd as before; known and not mended: six things for `q57b`, two older signals to a group, the compilers not covered.
+- 2026-12-26 — **A run that may be alive keeps what it is known by, and a stop waits for it (gate `q57b`)** — while a run is live, or not known to have ended, its folder and its two empty folders stay, for a project's own tests too; a stop waits up to 60 seconds, where it was 25, and says so after two; a folder left on purpose has a line of its own; closed folders are opened up together; two reviewers said yes, and the session's own two sentences on the page were refused four times; zstd as before, and why the checks took longer; known and not mended, first: the harness removes by a full path, and a link above the folder is followed (`q58`).
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -11457,3 +11458,99 @@ was opened.
 macOS comes (the way rests on `sandbox_check`'s answers and on a process not being able to enter a second sandbox; a
 test holds each); the person wants the compilers covered; a computer without the system's compiler has to check a
 piece.
+
+## 2026-12-26 — A run that may be alive keeps what it is known by, and a stop waits for it (gate `q57b`)
+
+**Seen.** Six things gate `q57`'s entry lists: a stop waited 25 seconds where the launcher may take 37, then removed
+the two empty folders by which a run's processes are known; one `/bin/chmod` was started for every closed folder; no
+test held a run's whole text; a folder kept on purpose "could not be removed", said the last line; the page was silent
+on harness and launcher both ended by SIGKILL; three tests leaned on eight seconds. The session's decision.
+
+**The rule of the round:** while a run is live, or is not known to have ended, the harness removes neither its folder
+nor that of its two empty folders; a stop waits at least as long as a helper that is not stuck may take; the programs
+removal starts do not grow one for one with the closed folders. No verdict, record or digest changes, nothing that
+passes fails, and no line that sends a signal or picks its target changes.
+
+**Decided and built.** The same Opus builder, branch `q57b`: sixteen commits, `4285f567..ad75eb7f`, on `main` as
+`af722a9f..257b7cdc`. 15 files, 1,127 lines added, 266 removed; no new crate, no `unsafe`.
+- *One place for live runs* (`live_runs.rs`, new), of test programs and own tests: the count, the folders nothing may
+  remove, the bounds. A helper has 45 seconds to end a run, the harness 15 more to take over: a stop waits 60 at most,
+  not 25. A test reads the helpers' own bounds out of their C (37 and 40 seconds) and fails when they outgrow it.
+- *A project's own tests:* nothing kept their run's two folders when it was not known to have ended (found by the
+  builder). Now they stay; at a stop their helper gets 45 seconds (it had 15); the run is live while the harness waits
+  for its output, 10 seconds (it was 30, no reason given). By reasoning, not measured: only a computer that stalls for
+  ten seconds now gets an error, never a wrong pass.
+- *Removal* (`clear.rs`): the closed folders of a level that cannot be opened share a start of `/bin/chmod`, up to 128
+  KiB of names. The builder's measure, 2,000 such folders, three times each: before 1.78 to 1.81 s, after 0.24 to
+  0.25.
+- *What a person reads:* "a folder was left as it is, for processes of a program that ran there may still be running.
+  Restarting the computer ends them; then you can remove it yourself: …"; and once, after two seconds of a stop,
+  "harness: stopping: what was running is being ended, with everything it started. This may take a minute."
+- *Tests:* 14 new, one for a run's whole text. The three now wait for the program's word, not eight seconds.
+
+**A finding by asking, no rule changed.** macOS answers (`sandbox_check`, never tried) that a program under test may
+read the extended attributes of `/dev/tty` and `/dev/console` in run, scenario and perf; other terminal devices were
+not asked about. The session sees no harm in it: a judgement, not a test.
+
+**The reads,** by fresh Opus agents, read only; no gate before both had said yes. First reviewer
+(`4285f567..cd65edc9`): yes, "it can go to the gate as is"; the main thing it named: own tests stopped counting as
+live before their output ended, so a stop just then removed their folders. That and four smaller things are the last
+six commits. Second reviewer, on those: yes, with two sentences of `docs/SCHEMAS.md` to mend. The session mended them
+while the gate ran, and five readers in turn held its words against the code: no to `434d7053`, `50f92b65`,
+`709c92e7`, `20f3cfd6`, yes to `e85bdb23`. The first of them found the heaviest thing under "Known".
+
+**Where the session was wrong.** Its brief lacked four things it asked for after reading the diff. Its own sentences
+on the page were refused four times; the first said "Nothing behind such a link is removed" with no list of the paths
+beside it, against the kickoff's rule. It wanted `--` between `chmod`'s right and the names, where macOS takes it for
+a name (a test now holds it before the right). Its line at a stop promised "a minute at most"; the removal after the
+wait has no bound. It ran the older `q57` program on the real trial (below) against the kickoff's "Never an older
+one", and thought of that afterwards; nothing came of it. It told the person at about 07:42 that a compile step's
+leftover could be "a build script, for example", and corrected that overstatement at about 07:59.
+
+**What changes for a person.** A slow stop can take a minute, not 25 seconds, and says so; mostly it is a moment, as
+before. The own-tests error "their output did not end" comes after 10 seconds, not 30. Also new: the two lines above.
+
+**The gate.** `q57b` on `257b7cdc`, the code both reviewers cleared, all eight crates, 07:33:51 to 08:18:22, clean, no
+test run again alone: core 634, llm 490, oracle 932, cli 385, tui 1,026, mcp 102, scan 160, detect 13 passed. Pushed
+at 08:18:49 as `5bf3ed55`, with five commits to `docs/SCHEMAS.md` and one to `README.md` on top.
+
+**On the zstd trial,** the gate's build, 08:19:11 to 09:12:29: all 46 pieces GREEN; 29,520 runs (820 inputs in 36
+ways) the same in Rust and C, 7,078 with an error on both sides; both of its own suites end with 0 with the Rust
+(`play` 21.4 s, with the C 21.7; `cli` 65 s, 62), not with the stand-in; `export` and the status as after the `q57`
+proof. The 46 checks took 29 min 21 s, there 26 min 4 s, nearly all of it in the step "features" (27.0 s a piece
+against 22.9; `q56`: 28.1). On one piece, a fresh `q57` build and the new one, four times each in turn, took 26.4 to
+26.9 s and 26.6 to 27.1 for that step (`q57` at 05:16: 23.0 s). So on that piece the two are equally fast, and the
+difference was the computer's state; it measures nothing more. *Not shown:* the round's own work: no run was slow to
+end, no stop was sent, no folder kept or shut. That rests on the tests and two reads, on one computer (macOS 27.0.1).
+
+**Known, and not mended.**
+- *The harness removes by a folder's full path, and only the path's last name is guarded against a link.* The
+  heaviest, older than `q57`; read, not tried; nothing shows it happened. A process still alive (a compiler's, or of a
+  run with no confinement) could put a link in the place of a folder above: what has the same name behind it would be
+  removed, a folder with all it holds, or get its owner's rights. Two removals fit: `bd` in a piece's build folder,
+  and the folders of an own-tests run. It takes a program written to do it. By reading, foreign code runs beside the
+  compilers in one place, the build of the benchmark's scorer (`bench.rs`), from crates the person fetched; a piece
+  can bring none (`unit_crate.rs`). Ruling: round `q58` ends all that this build started, and cheaply the group of
+  every other tool run, today forgotten when the tool ends by itself. Every compiler in full (1.2 to 1.4 s a check,
+  reckoned) stays the person's question. Handles alone would not do, for the harness also writes by path.
+- Two comments in `clear.rs` promise too much while a process is alive (left: `main` is the reviewed code). After a
+  stop of own tests the old last line says `killed 0 live process group(s)`; it never counted them. Their error on the
+  output does not say that processes may still run; the line on the folders does.
+- No test holds that the second search and the wait for the output share one ten seconds, that own tests waiting for
+  output are in a stop's count, the new last line through a whole command, or a stop longer than two seconds.
+- After a stop the run's thread sleeps five seconds past the longest wait, as before: a longer removal could be cut
+  off. Own tests start their helper without the lock test programs have; if it is killed from outside just before its
+  command is confined, the run counts as ended (inferred, older).
+- The two devices above, and gate `q57`'s: the two older group signals, the two helpers' session, the compilers.
+
+**The builder's slips.** It expected "no" for the two devices: one failed test, two folders left. Its second commit
+has a line clippy refuses, mended in the fourth. It wrote "nothing else" on the page unchecked, gave `chmod` names
+without looking at `--`, kept own tests' folders only half-way (the first reviewer's find), and said the cockpit shows
+the line on a folder only after a failure; it does after exit 0 too.
+
+**Left on the person's disk;** nothing was deleted: the builder's worktree (build folder 10.6 GB, scratch 524 KB; it
+goes on there); in the temporary folder two `ruharness-oracle-run-asks-…` and 11 older `ruharness-oracle-own-tests-…`;
+`ruharness-bin-q57` (61 MB), `ruharness-bin-next`; the session's `target/scratch/q57-compare` (921 MB); helper builds;
+branches, worktrees. The question on the temporary folder is open.
+
+**Revisit when** a person cannot explain a long stop or a kept folder, or the round on the confinements opens.

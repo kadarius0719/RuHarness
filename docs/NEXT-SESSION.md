@@ -9,38 +9,38 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, checked and written out again (`q57`). 48 scenarios (the limit); 29,520 runs, which
+- **zstd, 46 of 46**, checked and written out again (`q57b`). 48 scenarios (the limit); 29,520 runs, which
   are 820 files in 36 forms, 7,078 ending in the same error on both sides; nothing differs. Say with it:
   the session wrote the scenarios and inputs; the scenarios and the 7,200 watched runs were seen to run
   914 of 1,563 functions, and none in the files of four pieces; `unsafe` used 2,130 times in code; most
   options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
 - **zstd's own tests pass with the Rust** (`harness own-tests`, gate `q55`): its main script (default
   form, 55 sections) and all 64 command-line tests, as with the C, and not with a stand-in that only
-  fails. That counts exit codes, four runs, one Mac; no large-data tests, fuzzers or library tests.
-- **Newest gate, `q57`:** when the run of a test program has ended, every process it started is ended before the
-  harness looks at, reads or removes what it left; a doubt is an error, never a verdict. The compilers are not
-  covered. A piece's check now needs a compiler the system owns (Apple's). zstd as before with it.
-- **Gate `q56`:** a program under test (run, scenario, perf) runs in a confinement that refuses by default,
-  as own-tests; the tools', the map's and the scorer's still allow by default.
-- **The trial runs the `q57` build.** Never an older one: its records would not be read.
+  fails. That counts exit codes, five runs, one Mac; no large-data tests, fuzzers or library tests.
+- **Newest gate, `q57b`:** a run that may be alive keeps its folders and the marks its processes are known by; a stop
+  waits for it, a minute at most, and says so after two seconds. zstd as before with it.
+- **Before it:** a test program's processes are ended with its run, the compilers' are not; a doubt is an error,
+  never a verdict; a check needs Apple's own compiler (`q57`). A program under test runs in a confinement that
+  refuses by default, as own-tests; the tools', the map's and the scorer's still allow by default (`q56`).
+- **The trial runs the `q57b` build.** Never an older one: its records would not be read.
 - **Older plans**, in `docs/reviews/`: `2026-12-16-where-we-stand.md`, `2026-12-18-ours-against-rust-anything.md`.
-- Gate `q57` (`456b2aab`): core 634, llm 490, oracle 919, cli 384, tui 1,026, mcp 102, scan 160, detect 13.
+- Gate `q57b` (`257b7cdc`): core 634, llm 490, oracle 932, cli 385, tui 1,026, mcp 102, scan 160, detect 13.
 
 ## Next, in order
 
-1. **Round `q57b`** (gate `q57`'s entry, "Known"; with the builder since 06:08 on 2026-12-26): the stop signal's
-   wait and the two mark folders; a bound on removing closed folders; a pinned text with the two lines; the last line
-   on a kept folder; sentences; three tests of 8 s. Debts, not in it: two older group signals; two helpers' session.
+1. **Round `q58`** (gate `q57b`'s entry, "Known": removal follows a link above; brief written, not started): the build
+   of a benchmark's scorer, where alone foreign code runs beside the compilers, is ended as a test program's run is;
+   the page lists whose code runs in every tool and map start. Beside it: every other tool run's group ended cheaply,
+   two older group signals, two helpers' session; the rest is in that entry.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Own-tests report** read by `state status`, the export's README, the cockpit ("Run my project's own tests").
-4. **The confinements:** tool, map and score turned too (with `fsgetpath`); the door for the harness's own
-   tests (`ruharness-turns-…`); each, own-tests too, widened one act at a time where a real project needs it.
+4. **The confinements:** tool, map and score turned too (with `fsgetpath`); the door for the harness's own tests
+   (`ruharness-turns-…`); `/dev/tty`'s and `/dev/console`'s extended attributes; own-tests too, widened by need.
 5. **Left of the zstd comparison** (gate `q54`): decompressing what a run before it compressed, the program's
    name, a folder; and, the 48 places being full, `-d` with `-D`, `--patch-from`, `--train-cover`.
 6. **The guide's check on the pushed commit,** also when only documents changed after a gate.
-7. **The adoption list, two faults a person can meet** (`DECISIONS.md`, 2026-12-23, gate `q49`):
-   keep an entry whose folder is missing (today it is dropped, its yeses with it); two commands at
-   once on a NEW project: the second is told `--adopt`, which would delete build folders.
+7. **The adoption list, two faults** (`DECISIONS.md`, gate `q49`): keep an entry whose folder is missing (now dropped,
+   its yeses too); two at once on a NEW project: the second is told `--adopt`, which would delete build folders.
 8. **Left of `__FILE__`:** which of two flags gcc takes; files a test program leaves are not looked into.
 9. **Still open from zstd's writers:** C's three standard streams as values; `malloc` through a
    helper that zeroes; "logic may not release C memory" where C frees inside the creating call.
@@ -58,17 +58,17 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Waiting on the person
 
-- **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence
-  texts `Cargo.toml` names (MIT and Apache-2.0; which name on the copyright line)? May the
-  cockpit or the command call a model itself?
+- **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence texts `Cargo.toml` names
+  (MIT and Apache-2.0; which name on the copyright line)? May the cockpit or the command call a model itself?
 - **To keep or drop, not asked yet,** the session's drafts, as the 32 they kept were: twelve scenarios on
   standard input; three of `dictionary`; `tuning/small-blocks`; the suites file of zstd's own tests (`q55`).
 - **Speed on zstd, told 2026-12-25, theirs to decide:** gate `q55`'s entry has the numbers (Next, item 2).
-- **Told 2026-12-26, no answer:** end what a compiler leaves running too? About 1.2 to 1.4 s a check of a piece.
-- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest `q57-run-end`), four
+- **Told 2026-12-26, no answer:** end every compiler's run in full too? About 1.2 to 1.4 s a check of a piece
+  (reckoned). Round `q58` does the one place where foreign code runs, and costs a check nothing.
+- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest `q57b`), four
   of another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
   `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of
-  gate `q55`'s entry, and what the entries of `q56` and `q57` list.
+  gate `q55`'s entry, and what the entries of `q56`, `q57` and `q57b` list.
 - **Asked 2026-12-25, not answered:** the temporary folder holds 265,843 entries of our tests (588 MiB):
   remove the 263,366 empty folders with `rmdir`, and see a list of the rest? Nothing goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
