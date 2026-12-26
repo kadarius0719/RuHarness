@@ -7300,11 +7300,11 @@ it had.) The removal that follows goes into no link inside the folder it removes
 one there is removed. It does follow a link in the place of a folder above the one it removes: then
 whatever has the same name behind that link is removed, a folder with all it holds (as before, and not
 tried either). The listing by name is older than the shared start. What can have grown is the moment
-between the look at a folder and the listing of it and, in a wide level, the moment between that
-listing and the look at the first folder found in it: both now take in work on the other folders of
-the level. For the folders found after the first, that second moment may be longer or shorter than it
-was: what lies below those found before them, with its starts of `chmod`, is no longer walked in
-between. When something cannot be removed no
+between the look at a folder and the listing of it, and the moment between that listing and the look
+at the first folder found in it: both can now take in work on the other folders of the level, and the
+second the reading of the rest of the folder's own names. For the folders found after the first, that
+second moment may be longer or shorter than it was: what lies below those found before them, with its
+starts of `chmod`, is no longer walked in between. When something cannot be removed no
 result hangs on it, and the command says so at its end, in one line on its error output
 (`what_could_not_be_removed_is_said_in_one_line`, `clear.rs`). Folders that were left on purpose, for
 processes of a run may still be there (below), have a line of their own before that one: it names each,
