@@ -1,5 +1,6 @@
 use super::*;
 use crate::exec::{groupless_command, scrubbed_command};
+use crate::live_runs::{let_go, may_be_written_in};
 use crate::sandbox::{render_run_profile, render_score_profile, RunSpec};
 use crate::testutil::TempDir;
 use std::os::unix::fs::OpenOptionsExt;
@@ -346,7 +347,7 @@ fn the_witness_is_gone_too() {
     assert!(words.contains("the witness did not start"), "{words}");
     assert!(words.contains(MAY_BE_ALIVE), "{words}");
     assert_eq!(gone.read(), (b"hw".to_vec(), true));
-    NOT_ENDED.lock().expect("no panic").remove(&folder);
+    let_go(&fence.folders());
 }
 
 /// The system has no room for a witness, for a while and for good: it is tried
@@ -391,7 +392,7 @@ fn a_witness_waits_for_room_for_a_process() {
     );
     assert!(words.contains(MAY_BE_ALIVE), "{words}");
     assert!(gone.read().1, "its group was ended");
-    NOT_ENDED.lock().expect("no panic").remove(&folder);
+    let_go(&fence.folders());
 }
 
 /// It ends with 3 and leaves a process that stays until something comes on the
@@ -465,7 +466,7 @@ fn an_end_that_is_not_learned_is_an_error_and_nothing_is_signalled() {
         }
         let heard: &[u8] = if way == "leaves" { b"heard" } else { b"" };
         assert_eq!(said, heard, "{way}");
-        NOT_ENDED.lock().expect("no panic").remove(&folder);
+        let_go(&fence.folders());
     }
 }
 
@@ -856,7 +857,7 @@ fn with_launcher(lab: &Lab, folder: &Path, source: &str) -> Fence {
 
 /// A launcher that says nothing, ends without its record, or says what cannot be
 /// read: never a run that ended, always an error that says that processes may
-/// be alive, and the run's folder is left alone.
+/// be alive, and the run's folder is left alone, that of its marks too.
 #[test]
 fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
     if !confined() {
@@ -908,9 +909,85 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         assert!(may_be_written_in(&folder) && may_be_written_in(&lab.root));
         crate::featuremap::drop_live_dir(&folder);
         assert!(folder.join("gone").exists(), "the folder is left as it is");
+        // Whatever makes the harness leave the one makes it leave the other.
+        let (folders, marks) = (fence.folders(), fence.marks.0.clone());
+        assert!(may_be_written_in(&marks));
+        drop(fence);
+        assert!(marks.join("mine").exists() && marks.join("beside").exists());
         // This test knows that nothing ran there.
-        NOT_ENDED.lock().expect("no panic").remove(&folder);
+        let_go(&folders);
+        crate::featuremap::drop_live_dir(&marks);
+        assert!(!marks.exists());
     }
+}
+
+/// While a run is live nothing that its end depends on is removed: neither its
+/// own folder nor that of its two marks, about which its launcher asks to the
+/// end. When it has ended both go. The launcher here is a stand-in that says no
+/// more, until this test lets it.
+#[test]
+fn a_live_run_keeps_its_folder_and_its_marks() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-kept");
+    let source = r#"
+        #include <fcntl.h>
+        #include <string.h>
+        #include <unistd.h>
+        int main(void) {
+          const char *s = "started\nended\nstatus 0\nforked 0\nwitness 0\nlists 0\nleft 0\nend\n";
+          char c;
+          int here = open("gone", O_WRONLY), until = open("until", O_RDONLY);
+          if (here < 0 || until < 0 || write(here, "h", 1) != 1) return 1;
+          read(until, &c, 1);
+          write(0, s, strlen(s));
+          return 0;
+        }"#;
+    let folder = lab.folder("run");
+    let made = Command::new("/usr/bin/mkfifo")
+        .arg(folder.join("until"))
+        .status();
+    assert!(made.expect("mkfifo starts").success());
+    // Open for both, so that no end of a pipe waits for the other.
+    let pipe = |name: &str| {
+        let mut how = std::fs::OpenOptions::new();
+        let pipe = how.read(true).write(true).open(folder.join(name));
+        pipe.expect("the pipe")
+    };
+    let (mut here, mut until) = (pipe("gone"), pipe("until"));
+    let fence = with_launcher(&lab, &folder, source);
+    let marks = fence.marks.0.clone();
+    std::thread::scope(|all| {
+        let done = here.try_clone().expect("the pipe");
+        let (lab, fence) = (&lab, &fence);
+        let ran = all.spawn(move || {
+            let ran = lab.run(fence, "plain", "0", 60);
+            let _ = std::io::Write::write_all(&mut &done, b"e");
+            ran
+        });
+        let mut said = [0u8; 1];
+        here.read_exact(&mut said).expect("the pipe");
+        assert_eq!(&said, b"h", "the launcher runs");
+        // What the stop handler does with each folder it knows.
+        for dir in [&folder, &marks] {
+            assert!(may_be_written_in(dir), "{}", dir.display());
+            crate::featuremap::drop_live_dir(dir);
+        }
+        let there = [
+            marks.join("mine"),
+            marks.join("beside"),
+            folder.join("gone"),
+        ]
+        .map(|p| p.exists());
+        std::io::Write::write_all(&mut until, b"x").expect("told");
+        assert_eq!(there, [true; 3]);
+        ran.join().expect("no panic").expect("it ended");
+    });
+    assert!(!may_be_written_in(&folder) && !may_be_written_in(&marks));
+    drop(fence);
+    crate::featuremap::drop_live_dir(&folder);
+    assert!(!marks.exists() && !folder.exists());
 }
 
 /// The launcher says that all are gone, and one that has the program's output
@@ -966,7 +1043,7 @@ fn an_output_that_does_not_end_is_a_process_of_the_run() {
         assert!(may_be_written_in(&folder), "{name}");
         crate::featuremap::drop_live_dir(&folder);
         assert!(folder.join("gone").exists(), "the folder is left as it is");
-        NOT_ENDED.lock().expect("no panic").remove(&folder);
+        let_go(&fence.folders());
         drop(pipe);
     }
 }
@@ -1003,7 +1080,7 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
         assert!(words.contains(MAY_BE_ALIVE), "{end}: {words}");
         assert!(gone.read().1, "{end}: its group was ended");
         assert!(may_be_written_in(&folder));
-        NOT_ENDED.lock().expect("no panic").remove(&folder);
+        let_go(&fence.folders());
     }
     // One that makes no process is not asked about.
     let folder = lab.folder("no-line-plain");

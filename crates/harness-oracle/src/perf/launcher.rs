@@ -1568,8 +1568,9 @@ pub(crate) fn run_measured(spec: &RunSpec<'_>) -> Result<Measured, Error> {
             Ok(m)
         }
         ReadEnd::Eof | ReadEnd::TooLong => {
-            // 5. perfrun ended (or broke the record): its program's pid is
-            // still reserved — kill its group now.
+            // 5. perfrun ended (or broke the record): kill its program's group
+            // now. The number is the program's own while the program is there;
+            // perfrun, which held it beyond that, may be gone.
             exec::kill_process_group(program_pid);
             drop(program_reg);
             exec::kill_process_group(perfrun_pid);

@@ -862,10 +862,11 @@ pub(crate) fn drop_live_dir(dir: &Path) {
     forget_live_dir(dir);
 }
 
-/// Remove `dir`, unless a run that has its folder there is not known to have
-/// ended ([`crate::held`]): then it is left as it is, and that is said.
+/// Remove `dir`, unless a run that has its folder there, or that of its marks, is
+/// not known to have ended ([`crate::live_runs`]): then it is left as it is, and
+/// that is said.
 fn remove_unless_in_use(dir: &Path) {
-    if crate::held::may_be_written_in(dir) {
+    if crate::live_runs::may_be_written_in(dir) {
         crate::clear::note(
             dir,
             "processes of the program that ran there may still be running",

@@ -16,12 +16,12 @@
 //! nobody "may read" what is not there. These two it may not write.
 
 use crate::exec::{self, drain, take, ChildEnd, ChildOutput};
+use crate::live_runs::{self, LiveRun};
 use crate::perf::build::Hashed;
 use crate::perf::launcher::{built_helper, cache_root, Keeper, OneHelper};
 use crate::sandbox::{self, HostDirs};
 use harness_core::error::Error;
 use harness_core::verdict::SPAWNING;
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 use std::net::Shutdown;
@@ -49,12 +49,12 @@ const KEEPER: Keeper = Keeper {
 };
 
 /// How long the launcher may take to start a program, and to end what it left
-/// and say so (its own bounds are 37 s): then it is taken for stuck.
-const PATIENCE: Duration = Duration::from_secs(45);
+/// and say so: then it is taken for stuck.
+const PATIENCE: Duration = live_runs::TO_END_A_RUN;
 
 /// How long the outputs of a run may take to end once the launcher said that all
 /// its processes are gone. Long: a busy computer must not make an error of it.
-const OUTPUTS_END: Duration = Duration::from_secs(10);
+pub(crate) const OUTPUTS_END: Duration = Duration::from_secs(10);
 
 /// How often the harness looks at the clock and at how much was printed.
 const LOOK: Duration = Duration::from_millis(50);
@@ -104,7 +104,7 @@ fn launcher(host: &HostDirs) -> Result<Arc<Launcher>, Error> {
 }
 
 /// The folder of one run's two marks, `mine` and `beside`, both empty; removed
-/// with the run.
+/// with the run, and left where the run's own folder is ([`live_runs`]).
 #[derive(Debug)]
 struct Marks(PathBuf);
 
@@ -177,6 +177,12 @@ impl Fence {
         })
     }
 
+    /// What stays while a process of the run may be alive: its own folder, and
+    /// the marks by which it is known.
+    fn folders(&self) -> Vec<PathBuf> {
+        vec![self.folder.clone(), self.marks.0.clone()]
+    }
+
     /// What is asked about, as the launcher takes it.
     fn marks(&self) -> [PathBuf; 3] {
         [self.marks.mine(), self.home.clone(), self.marks.beside()]
@@ -206,20 +212,6 @@ impl Fence {
     }
 }
 
-/// The folders of runs whose processes are not known to have ended: those now
-/// running, and those whose launcher could not say so.
-static NOT_ENDED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-/// Whether a run whose processes are not known to have ended has its folder at
-/// `dir` or in it: the harness must leave it alone.
-pub(crate) fn may_be_written_in(dir: &Path) -> bool {
-    NOT_ENDED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|run| run.starts_with(dir))
-}
-
 /// How many runs are live now.
 pub(crate) fn live() -> usize {
     LIVE.load(Ordering::SeqCst)
@@ -227,42 +219,23 @@ pub(crate) fn live() -> usize {
 
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// A run's entry in [`NOT_ENDED`] and in the count of live ones, and beside
-/// the runs of a project's own tests, for which a signal to the harness waits:
+/// A run's entry in the count of live ones here, and beside the runs of a
+/// project's own tests ([`LiveRun`]), for which a signal to the harness waits:
 /// such a run ends itself, all its processes with it, once the harness is
 /// cancelled.
-struct Going {
-    folder: PathBuf,
-    /// Nothing of the run can be alive: none was started, or all ended.
-    ended: bool,
-    _live: crate::own_tests::Live,
-}
+struct Going(LiveRun);
 
 impl Going {
-    fn enter(folder: &Path) -> Result<Going, Error> {
-        let live = crate::own_tests::Live::enter()?;
+    fn enter(fence: &Fence) -> Result<Going, Error> {
+        let run = LiveRun::enter(fence.folders())?;
         LIVE.fetch_add(1, Ordering::SeqCst);
-        NOT_ENDED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(folder.to_path_buf());
-        Ok(Going {
-            folder: folder.to_path_buf(),
-            ended: true,
-            _live: live,
-        })
+        Ok(Going(run))
     }
 }
 
 impl Drop for Going {
     fn drop(&mut self) {
         LIVE.fetch_sub(1, Ordering::SeqCst);
-        if self.ended {
-            NOT_ENDED
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&self.folder);
-        }
     }
 }
 
@@ -314,9 +287,7 @@ pub(crate) fn run(
     let patience = (PATIENCE, OUTPUTS_END);
     let ran = run_live(fence, cmd, shown, timeout, max_output, patience);
     if exec::cancelled() {
-        // The signal handler removes the folders and ends the process: this
-        // thread must not end it first. Bounded, for a caller without one.
-        std::thread::sleep(Duration::from_secs(30));
+        live_runs::wait_for_the_harness_to_end();
         return Err(Error::Interrupted);
     }
     ran
@@ -343,7 +314,7 @@ fn run_live(
             fence.launcher.program.path.display()
         )));
     }
-    let mut going = Going::enter(&fence.folder)?;
+    let mut going = Going::enter(fence)?;
     let (mut child, ours) = {
         // Under the lock, as every program is started: none that is started
         // beside this one takes an end of the socket along.
@@ -358,7 +329,7 @@ fn run_live(
             Err(e) => return Ok(Held::NotStarted(format!("{SPAWNING}{shown}`: {e}"))),
         }
     };
-    going.ended = false;
+    going.0.ended = false;
     // The harness's copy of the launcher's end closes with it, so the socket
     // ends when the launcher does.
     drop(cmd);
@@ -418,7 +389,7 @@ fn run_live(
                      the program's output open; {MAY_BE_ALIVE}"
                 )));
             }
-            going.ended = true;
+            going.0.ended = true;
             if !ended && stopped.is_none() {
                 return Err(fault(
                     "the run was stopped from outside: run this again".to_string(),
@@ -427,11 +398,11 @@ fn run_live(
             record
         }
         Said::Unstarted(why) => {
-            going.ended = true;
+            going.0.ended = true;
             return Ok(Held::NotStarted(format!("{SPAWNING}{shown}`: {why}")));
         }
         Said::Fault { why, alive } => {
-            going.ended = !alive;
+            going.0.ended = !alive;
             let more = if alive {
                 MAY_BE_ALIVE
             } else {

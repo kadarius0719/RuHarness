@@ -6800,7 +6800,8 @@ but for `migration/` and `.git` at its top: files with their permissions and tim
 never followed; a socket, a named pipe or a device is left out and said; a file locked in the
 project (Finder's "Locked", `chflags uchg`) is copied without its lock), `program/<name>`, and empty
 `home/` and `tmp/`. It is emptied and laid out again for each run, so the three have the same paths,
-and removed at the end, by Ctrl-C too. Two copies that differ (the project was changed meanwhile)
+and removed at the end, by Ctrl-C too (not when processes of a run may still be there: then it and
+the empty folder beside it stay, and the command says so). Two copies that differ (the project was changed meanwhile)
 end the command: nothing can be compared. The lines run in `project/`, one after another in shells
 of their own, standard output and standard error in one pipe. A `first` line that does not end with
 0 ends the run. The limit is one for the whole run, and the time is charged to the line it ran out
@@ -7325,6 +7326,12 @@ Before the program is let go the system is asked to say when it makes a process,
 The same is done at the limit, at too much output, at a signal to the harness, and when the harness is
 gone, also by SIGKILL: the helper watches it. (After a SIGKILL nobody is left to remove anything: the
 run's processes end, but its folder and that of its two empty folders stay in the temporary folder.)
+While a run is live, or is not known to have ended, the harness leaves those two folders alone, at an
+error and at a stop signal too: the helper asks about the empty ones to the end, and of what is not
+there every process is refused the reading. A stop signal waits until no run is live, a project's own
+tests among them: for a moment, or, on a computer so busy that a helper needs all its time, for at most
+a minute, which is more than a helper that is not stuck may take
+(`a_stop_waits_as_long_as_a_run_s_helper_may_take`, `live_runs.rs`).
 Only then does the harness read the rest of the output, look at the run's folder, read a record back
 and remove the folder. The tests, all in `held/tests.rs`:
 
@@ -7340,7 +7347,8 @@ and remove the folder. The tests, all in `held/tests.rs`:
 | the helper says that all are gone, and the output or the error output stays open: an error, and the run's folder is left alone | `an_output_that_does_not_end_is_a_process_of_the_run` |
 | the exit code, twelve fatal signals, the limit and too much output reach the harness as they do without the helper, whether a process was left behind or not | `a_program_s_end_is_told_as_it_was` |
 | the harness told to stop, and the harness ended by SIGKILL | `a_run_ends_with_its_harness` |
-| a helper that is stuck, or ends without its record, or says what cannot be read, or that some could not be ended: an error, never a pass, and the run's folder is left alone | `a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays` |
+| a helper that is stuck, or ends without its record, or says what cannot be read, or that some could not be ended: an error, never a pass, and the run's folder and that of the two empty ones are left alone | `a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays` |
+| while a run is live both folders are left alone, and when it has ended both are removed | `a_live_run_keeps_its_folder_and_its_marks` |
 | rules under which the witness answers as no process of the run would: an error, whether the program ended at once or was stopped at its limit; its group is ended, for that number is its own, and no process is signalled on such answers. No folder to ask about: an error, and nothing is started | `nothing_is_said_of_a_run_whose_processes_are_not_told_from_others` |
 | the system has no room for the witness: one that comes later is recognised; when none can be made, the error | `a_witness_waits_for_room_for_a_process` |
 | the helper cannot be built, or was changed, or the two empty folders or the socket to it cannot be made: nothing is run | `without_its_launcher_no_test_program_is_run`, `a_changed_launcher_is_not_run`, `without_its_marks_no_test_program_is_run`, `a_run_without_a_socket_is_none_that_may_be_alive` |

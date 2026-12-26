@@ -269,7 +269,7 @@ pub fn kill_live_process_groups() -> usize {
     // helper is no group to kill here, or what left its group would be left
     // behind.
     let held = crate::held::live();
-    crate::own_tests::wait_for_live_runs();
+    crate::live_runs::wait_for_all();
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(unix)]
     for (_, pgid) in live.iter() {

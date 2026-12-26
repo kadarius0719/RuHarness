@@ -103,6 +103,7 @@ mod kept_c;
 mod layouts;
 mod left;
 mod link_failure;
+mod live_runs;
 mod objsyms;
 mod other_pieces;
 mod out_folder;

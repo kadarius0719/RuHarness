@@ -3,6 +3,7 @@
 
 use super::log::{Log, MAX_LOG_BYTES};
 use crate::exec;
+use crate::live_runs::{self, LiveRun};
 use crate::perf::build::Hashed;
 use crate::perf::launcher::{built_helper, cache_root, Keeper, OneHelper};
 use crate::sandbox::HostDirs;
@@ -14,7 +15,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Condvar, Mutex};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// The helper's C.
@@ -103,44 +104,6 @@ fn helper_in(root: &Path, owner: u32) -> Result<Helper, Error> {
     })
 }
 
-/// How many runs that end themselves are live, a project's own tests and the
-/// test programs of `crate::held`, and the end of one.
-static LIVE_RUNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
-
-/// Wait until no run is live, at most as long as a run may take to end
-/// itself: the signal handler's part, once the harness is cancelled (which
-/// every live run sees, and none starts after). The scratch folder is removed
-/// after it, when nothing writes there any more.
-pub(crate) fn wait_for_live_runs() {
-    let live = LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = LIVE_RUNS
-        .1
-        .wait_timeout_while(live, Duration::from_secs(25), |live| *live > 0);
-}
-
-/// A live run's entry in [`LIVE_RUNS`].
-pub(crate) struct Live;
-
-impl Live {
-    /// [`Error::Interrupted`] once cancelled; asked under the lock, so the
-    /// signal handler either sees this run or ran before it.
-    pub(crate) fn enter() -> Result<Live, Error> {
-        let mut live = LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner());
-        if exec::cancelled() {
-            return Err(Error::Interrupted);
-        }
-        *live += 1;
-        Ok(Live)
-    }
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        *LIVE_RUNS.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-        LIVE_RUNS.1.notify_all();
-    }
-}
-
 /// One run.
 pub(crate) struct RunSpec<'a> {
     pub helper: &'a Helper,
@@ -220,10 +183,7 @@ pub(crate) struct Ran {
 pub(crate) fn run(spec: &RunSpec<'_>) -> Result<Ran, Error> {
     let ran = run_live(spec);
     if exec::cancelled() {
-        // The signal handler removes the scratch folder and ends the process:
-        // this thread must not end it first. Bounded, for a caller that has
-        // no such handler.
-        std::thread::sleep(Duration::from_secs(30));
+        live_runs::wait_for_the_harness_to_end();
         return Err(Error::Interrupted);
     }
     ran
@@ -271,10 +231,12 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let live = Live::enter()?;
+    let folders = vec![spec.folder.to_path_buf(), spec.beside.to_path_buf()];
+    let mut live = LiveRun::enter(folders.clone())?;
     let mut child = cmd
         .spawn()
         .map_err(|e| internal("starting the helper", e))?;
+    live.ended = false;
     // The harness's copy of the helper's end closes with it, so the socket
     // ends when the helper does.
     drop(cmd);
@@ -312,6 +274,7 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
             .is_ok_and(|status| status.success());
     }
     let _ = child.wait();
+    live.ended = swept && record.as_deref().is_none_or(none_left);
     drop(live);
     if !swept {
         return Err(Error::Invariant(LEFT_BEHIND.into()));
@@ -328,7 +291,11 @@ fn run_live(spec: &RunSpec<'_>) -> Result<Ran, Error> {
     // Every process that could write to it is gone.
     let log = log_read
         .recv_timeout(Duration::from_secs(30))
-        .map_err(|_| Error::Invariant("running your tests: their output did not end".into()))?;
+        .map_err(|_| {
+            // Whoever holds it can only be of the run.
+            live_runs::keep(&folders);
+            Error::Invariant("running your tests: their output did not end".into())
+        })?;
     let (log, cut) = log.finish();
     Ok(Ran {
         end: record.0,
@@ -352,7 +319,7 @@ fn record(mut socket: UnixStream, limit: Duration) -> Option<String> {
         if exec::cancelled() && !told {
             told = true;
             let _ = socket.shutdown(Shutdown::Write);
-            until = Some(Instant::now() + Duration::from_secs(15));
+            until = Some(Instant::now() + live_runs::TO_END_A_RUN);
         }
         if got.len() > MAX || until.is_some_and(|until| Instant::now() >= until) {
             return None;
@@ -371,6 +338,15 @@ fn record(mut socket: UnixStream, limit: Duration) -> Option<String> {
         }
     }
     String::from_utf8(got).ok()
+}
+
+/// Whether the helper's record says that no process of the run is left: it said
+/// so, or the run was never begun.
+fn none_left(text: &str) -> bool {
+    let mut lines = text.lines().rev();
+    lines
+        .find(|line| line.starts_with("left ") || line.starts_with("error "))
+        .is_some_and(|line| line == "left 0" || line.starts_with("error "))
 }
 
 /// What `text` says of a run with `first` lines before its command, or why it
@@ -701,6 +677,51 @@ mod tests {
         std::fs::write(&script, text).expect("written");
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("mode");
         assert_eq!(made(&with(&script), "./kept"), as_ever);
+    }
+
+    /// A helper that ends without its record: when a second search says that none
+    /// of the run is left its two folders may go, and when it cannot, both stay.
+    #[test]
+    fn a_run_not_known_to_have_ended_keeps_its_folders() {
+        let tmp = TempDir::new("own-tests-kept");
+        for (name, code) in [("found-none", 0), ("could-not", 1)] {
+            let helper = tmp.path().join(name);
+            let text = format!("#!/bin/sh\n[ \"$1\" = sweep ] && exit {code}\nexit 9\n");
+            std::fs::write(&helper, text).expect("written");
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700))
+                .expect("mode");
+            let helper = Helper {
+                testrun: Hashed::new(&helper).expect("hashed"),
+                _shared: File::open(&helper).expect("opened"),
+            };
+            let folders = ["run", "beside"].map(|dir| tmp.path().join(format!("{name}-{dir}")));
+            for dir in &folders {
+                std::fs::create_dir(dir).expect("folder");
+            }
+            let words = run(&RunSpec {
+                helper: &helper,
+                profile: "",
+                folder: &folders[0],
+                beside: &folders[1],
+                cwd: tmp.path(),
+                env: &BTreeMap::new(),
+                first: &[],
+                run: "true",
+                limit: Duration::from_secs(60),
+            })
+            .expect_err("no record")
+            .to_string();
+            assert_eq!(words.contains("may still run"), code == 1, "{words}");
+            for dir in &folders {
+                assert_eq!(live_runs::may_be_written_in(dir), code == 1, "{name}");
+                crate::featuremap::drop_live_dir(dir);
+                assert_eq!(dir.exists(), code == 1, "{name}");
+            }
+            if code == 1 {
+                live_runs::let_go(&folders);
+            }
+        }
     }
 
     /// A helper whose file is not as it was built is built anew, but its folder is
@@ -1061,6 +1082,15 @@ mod tests {
             ),
         ] {
             assert_eq!(parse_record(&text, 1), Err(why.to_string()), "{text}");
+        }
+        for (text, none) in [
+            ("begin\nline 0 0\nleft 0\nend\n", true),
+            ("lost No child processes\nleft 0\nend\n", true),
+            ("error fork: no more\nend\n", true),
+            ("begin\nleft 2\nend\n", false),
+            ("begin\nend\n", false),
+        ] {
+            assert_eq!(none_left(text), none, "{text}");
         }
     }
 }
