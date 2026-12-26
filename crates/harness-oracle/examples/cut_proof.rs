@@ -18,15 +18,16 @@ mod cut_proof;
 #[path = "../src/sandbox.rs"]
 mod sandbox;
 
-use cut_proof::{compile, link, prove, CFile};
+use cut_proof::{compile, left_in, link, prove, CFile};
 use std::collections::BTreeMap;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// How a run ended and all it said. The program's own files are read back
-/// too: what it wrote is part of what it did.
+/// too ([`left_in`]): what it wrote is part of what it did.
 #[derive(PartialEq, Eq, Debug, Clone)]
 struct Ran {
     code: Option<i32>,
@@ -68,7 +69,18 @@ fn run(
         tmpdir: &tmp,
     })
     .expect("profile");
-    let to = |name: &str| std::fs::File::create(tmp.join(name)).expect("stream");
+    // Read back and emptied through these, never by name: the program may write
+    // this folder, and could put a link in a file's place.
+    let stream = |name: &str| {
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(tmp.join(name))
+            .expect("stream")
+    };
+    let (mut stdout, mut stderr) = (stream("stdout"), stream("stderr"));
+    let to = |stream: &std::fs::File| stream.try_clone().expect("stream");
     let mut child = Command::new(sandbox::SANDBOX_EXEC)
         .args(["-p", &profile])
         .arg(program)
@@ -78,8 +90,8 @@ fn run(
         .env("TMPDIR", &tmp)
         .current_dir(&cwd)
         .stdin(Stdio::null())
-        .stdout(to("stdout"))
-        .stderr(to("stderr"))
+        .stdout(to(&stdout))
+        .stderr(to(&stderr))
         .spawn()
         .expect("sandbox-exec");
     let began = Instant::now();
@@ -94,24 +106,22 @@ fn run(
         }
         std::thread::sleep(Duration::from_millis(1));
     };
-    let mut files = BTreeMap::new();
-    for entry in std::fs::read_dir(&cwd).expect("run folder") {
-        let entry = entry.expect("entry");
-        let bytes = std::fs::read(entry.path()).unwrap_or_default();
-        files.insert(entry.file_name().to_string_lossy().into_owned(), bytes);
-        // Only the copies this run made in its own folder.
-        std::fs::File::create(entry.path()).ok();
-    }
-    let read = |name: &str| std::fs::read(tmp.join(name)).expect("stream");
-    let ran = status.map(|status| Ran {
+    let files = left_in(&cwd);
+    let read = |stream: &mut std::fs::File| {
+        let mut said = Vec::new();
+        stream.rewind().expect("stream");
+        stream.read_to_end(&mut said).expect("stream");
+        // The folders stay, their files empty: nothing is deleted here.
+        stream.set_len(0).expect("stream");
+        said
+    };
+    let (stdout, stderr) = (read(&mut stdout), read(&mut stderr));
+    status.map(|status| Ran {
         code: status.code(),
-        stdout: read("stdout"),
-        stderr: read("stderr"),
+        stdout,
+        stderr,
         files,
-    });
-    // The folders stay, empty: nothing is deleted here.
-    to("stdout");
-    ran
+    })
 }
 
 /// The files and flags of an accepted tool (`harness.toml`).

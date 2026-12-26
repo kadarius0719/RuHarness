@@ -6,7 +6,7 @@ mod common;
 mod cut_proof;
 
 use common::TempDir;
-use cut_proof::{link, prove, CFile};
+use cut_proof::{left_in, link, prove, CFile};
 use std::path::Path;
 use std::process::Command;
 
@@ -106,4 +106,51 @@ fn a_small_program_cut_in_parts_is_the_same_program() {
         assert!(!one.stdout.is_empty());
         assert_eq!(one, two);
     }
+}
+
+/// What a run left is read and emptied where it is a plain file, and nothing
+/// else is touched: not what a link leads to, and no pipe is waited for.
+#[test]
+fn what_a_run_left_is_emptied_and_no_link_is_followed() {
+    use std::os::unix::fs::symlink;
+    let scratch = TempDir::new("cut-left");
+    let outside = scratch.path().join("outside");
+    let (dir, moved) = (
+        scratch.path().join("run/files"),
+        scratch.path().join("moved"),
+    );
+    for folder in [&outside, &dir.join("folder"), &moved] {
+        std::fs::create_dir_all(folder).expect("folder");
+    }
+    let kept = outside.join("kept");
+    std::fs::write(&kept, "kept").expect("written");
+    std::fs::write(dir.join("plain"), "text").expect("written");
+    symlink(&kept, dir.join("link")).expect("link");
+    let pipe = Command::new("/usr/bin/mkfifo")
+        .arg(dir.join("pipe"))
+        .status();
+    assert!(pipe.expect("mkfifo").success());
+    let left = |dir: &Path| -> Vec<(String, String)> {
+        left_in(dir)
+            .into_iter()
+            .map(|(name, bytes)| (name, String::from_utf8(bytes).expect("text")))
+            .collect()
+    };
+    let said = |pairs: [(&str, &str); 4]| pairs.map(|(a, b)| (a.to_string(), b.to_string()));
+    let rest = [
+        ("folder", "(a folder)"),
+        ("link", "(a link)"),
+        ("pipe", "(no plain file)"),
+    ];
+    let [folder, link, pipe] = rest;
+    assert_eq!(left(&dir), said([folder, link, pipe, ("plain", "text")]));
+    assert_eq!(left(&dir), said([folder, link, pipe, ("plain", "")]));
+    // The folder itself, or the one it lies in, put elsewhere by the program.
+    symlink(&outside, moved.join("files")).expect("link");
+    symlink(scratch.path().join("run"), scratch.path().join("link")).expect("link");
+    for dir in [moved.join("files"), scratch.path().join("link/files")] {
+        let one = ("its folder".to_string(), "(no folder any more)".to_string());
+        assert_eq!(left(&dir), [one]);
+    }
+    assert_eq!(std::fs::read_to_string(&kept).expect("there"), "kept");
 }

@@ -230,6 +230,49 @@ pub fn prove(file: &CFile, others: &[PathBuf], max_bytes: usize, dir: &Path) -> 
     Proved { cut: done, objects }
 }
 
+/// What a program that has ended left in its folder `dir`, by name: the bytes of
+/// each plain file, which is then emptied (nothing is deleted here). Whoever
+/// looks is in no confinement and the program was, so nothing is followed: a
+/// link, a pipe, a folder or anything else is left as it is, and said; and so is
+/// `dir`, or the folder it lies in, when it is no folder any more. The program
+/// must have been one process: what still runs could change a file between the
+/// look at it and its opening.
+pub fn left_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let kind = |path: &Path| std::fs::symlink_metadata(path).map(|meta| meta.file_type());
+    let mut left = BTreeMap::new();
+    let mut leave = |name: String, what: &str| {
+        println!("left as it is, {what}: {name} in {}", dir.display());
+        left.insert(name, format!("({what})").into_bytes());
+    };
+    for folder in dir.parent().into_iter().chain([dir]) {
+        if !kind(folder).is_ok_and(|kind| kind.is_dir()) {
+            leave("its folder".into(), "no folder any more");
+            return left;
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        leave("its folder".into(), "not to be listed");
+        return left;
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.expect("entry").path();
+        let name = path.file_name().expect("a name").to_string_lossy();
+        match kind(&path) {
+            Ok(kind) if kind.is_file() => files.push((name.into_owned(), path)),
+            Ok(kind) if kind.is_symlink() => leave(name.into_owned(), "a link"),
+            Ok(kind) if kind.is_dir() => leave(name.into_owned(), "a folder"),
+            Ok(_) => leave(name.into_owned(), "no plain file"),
+            Err(_) => leave(name.into_owned(), "not to be looked at"),
+        }
+    }
+    for (name, path) in files {
+        left.insert(name, std::fs::read(&path).unwrap_or_default());
+        std::fs::File::create(&path).ok();
+    }
+    left
+}
+
 pub fn link(objects: &[PathBuf], out: &Path) {
     let ran = Command::new("cc")
         .arg("-o")
