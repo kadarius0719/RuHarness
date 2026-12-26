@@ -2,7 +2,7 @@
 //! build and every run of target- or model-derived code is wrapped in
 //! `/usr/bin/sandbox-exec` with a generated SBPL profile.
 //!
-//! Seven profiles, of two kinds. Three allow what they do not refuse; what
+//! Eight profiles, of two kinds. Four allow what they do not refuse; what
 //! they all refuse beside their own is [`NO_STARTS_THROUGH_THE_SYSTEM`] and
 //! [`PLAIN_REFUSALS`]:
 //! - the **tool profile** ([`render_profile`]) for `cc`/`cargo`/`rustc`/`nm`:
@@ -10,6 +10,10 @@
 //!   root, the Rust toolchain dirs and the harness's work folder (every tool
 //!   child's working folder), writes confined to explicitly listed
 //!   locations and temp;
+//! - the **scorer build's profile** ([`render_scorer_build_profile`]) for the
+//!   two builds of the benchmark's scorer, in which code of the crates it is
+//!   made of runs: the tool profile with one temporary folder of the build's
+//!   own in the place of the shared ones, and three lines more;
 //! - the **map profile** ([`render_map_profile`], docs/PROJECT-MAP-DESIGN.md
 //!   §3.9) for the project map's compiler: network denied, reads of
 //!   `/Users`, `/Volumes`, `/private/tmp` and `/private/var/tmp` denied
@@ -174,12 +178,13 @@ impl HostDirs {
     }
 }
 
-/// What one toolchain invocation (`cargo`, `rustc`, `cc`, `nm`) may touch. Of
-/// what was built only two things run in this, both of the crates the
-/// benchmark's scorer is made of: their build scripts, which `cargo` starts, and
-/// their procedural macros, inside `rustc`. Every other built program has a
-/// confinement of its own: the scorer [`render_score_profile`], a project's own
-/// tests [`render_own_tests_profile`], the rest [`render_program_fence`].
+/// What one toolchain invocation (`cargo`, `rustc`, `cc`, `nm`) may touch. No
+/// start with [`render_profile`]'s text is meant to run what was built
+/// (docs/SCHEMAS.md lists the starts, and what could still run there). The build
+/// scripts and the procedural macros of the crates the benchmark's scorer is
+/// made of run in [`render_scorer_build_profile`]; the scorer in
+/// [`render_score_profile`], a project's own tests in
+/// [`render_own_tests_profile`], the rest in [`render_program_fence`].
 #[derive(Debug, Clone)]
 pub(crate) struct ProfileSpec<'a> {
     /// Host directories.
@@ -195,6 +200,35 @@ pub(crate) struct ProfileSpec<'a> {
 /// Render the SBPL profile for `spec`. SBPL is last-match-wins, so each
 /// `deny` is followed by the narrower `allow`s that carve exceptions from it.
 pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
+    tool_profile(spec, None)
+}
+
+/// The profile of a build of the benchmark's scorer: [`render_profile`]'s, but
+/// that of the temporary folders it may write `own_tmp` alone, new for this
+/// build and its `TMPDIR`, for code runs in it that is no tool's; and at the end
+/// - no program that changes its user when it starts: such a process could not be
+///   ended with the others of the build;
+/// - no disk or folder put in the place of another: the launcher asks about two
+///   folders by their paths ([`crate::held`]);
+/// - the home folder itself may not be read, also where the suite is that folder
+///   or holds it: it is by that answer that the launcher tells a process of the
+///   build from one in no confinement.
+pub(crate) fn render_scorer_build_profile(
+    spec: &ProfileSpec<'_>,
+    own_tmp: &Path,
+) -> Result<String, Error> {
+    let mut out = tool_profile(spec, Some(own_tmp))?;
+    out.push_str(&format!(
+        "(deny process-exec* (file-mode #o4000) (file-mode #o2000))\n\
+         (deny file-mount file-unmount)\n(deny file-read-data (literal {}))\n",
+        sbpl_string(&spec.host.home)?
+    ));
+    Ok(out)
+}
+
+/// The text of both: the temporary folder a child may write is `own_tmp`, or
+/// the shared ones and the person's.
+fn tool_profile(spec: &ProfileSpec<'_>, own_tmp: Option<&Path>) -> Result<String, Error> {
     let home = spec.host.home.as_path();
     let mut out = String::new();
     out.push_str("(version 1)\n(allow default)\n(deny network*)\n");
@@ -210,7 +244,8 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
     // under the home folder too (review: a TMPDIR there broke every build).
     // Only one the home denial hides and no read root holds already; never
     // a TMPDIR that is the home folder or holds it.
-    let tmp = spec.host.tmpdir.as_deref().filter(|t| !home.starts_with(t));
+    let tmp = own_tmp.or(spec.host.tmpdir.as_deref());
+    let tmp = tmp.filter(|t| !home.starts_with(t));
     for dir in spec.write_dirs.iter().map(PathBuf::as_path).chain(tmp) {
         if dir.starts_with(home) && !read_roots.iter().any(|r| dir.starts_with(r)) {
             read_roots.push(dir);
@@ -280,8 +315,10 @@ pub(crate) fn render_profile(spec: &ProfileSpec<'_>) -> Result<String, Error> {
     }
     // Temp dirs (canonical spellings: /tmp and /var are symlinks into
     // /private on macOS) and the two device nodes toolchains write to.
-    out.push_str(" (subpath \"/private/tmp\") (subpath \"/private/var/folders\")");
-    if let Some(tmp) = &spec.host.tmpdir {
+    if own_tmp.is_none() {
+        out.push_str(" (subpath \"/private/tmp\") (subpath \"/private/var/folders\")");
+    }
+    if let Some(tmp) = own_tmp.or(spec.host.tmpdir.as_deref()) {
         out.push_str(&format!(" (subpath {})", sbpl_string(tmp)?));
     }
     out.push_str(" (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n");
@@ -1040,10 +1077,11 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 /// Not asked about: `/dev/ptmx`, the other devices whose names begin with `tty`,
 /// `pty` or `cu`, writing and setting `/dev/console`, and signals; nor the calls
 /// refused by number, which cannot be asked about.
-/// Tried by a test: signal 0, between two processes of its own, in all three;
-/// and, under the score profile, the clone of a folder the test makes. Tried by
-/// hand, in all three: the clone of a small folder of the system, of which the
-/// test only asks. Nothing else was tried. `cargo` ends the compilers it
+/// Tried by a test: signal 0, between two processes of its own, in all four that
+/// end with these lines; and, under the score profile, the clone of a folder the
+/// test makes. Tried by hand, in the tool, the map and the score profile: the
+/// clone of a small folder of the system, of which the test only asks. Nothing
+/// else was tried. `cargo` ends the compilers it
 /// started, in the same confinement: that signal stays.
 /// - a signal to a process outside;
 /// - control of a process, by name and by number;
@@ -1287,6 +1325,51 @@ pub(crate) mod tests {
 (deny mach-lookup (global-name-prefix \"com.apple.coreservices.\") (global-name-prefix \"com.apple.CoreServices.\") (global-name \"com.apple.coreservicesd\") (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.xpc.smd\") (global-name \"com.apple.xpc.loginitemregisterd\"))
 ".to_string() + PLAIN_BY_HAND;
         assert_eq!(text, expected);
+    }
+
+    /// The scorer build's text is the tool profile's but for the temporary
+    /// folders and its last three lines.
+    #[test]
+    fn the_scorer_build_s_profile_is_pinned() {
+        let host = host();
+        let write_dirs = vec![PathBuf::from("/Users/u/t/.bench/scorer-target-0123")];
+        let spec = ProfileSpec {
+            host: &host,
+            target_root: Path::new("/Users/u/t"),
+            write_dirs: &write_dirs,
+            write_files: &[],
+        };
+        let shared = "(subpath \"/private/tmp\") (subpath \"/private/var/folders\") \
+                      (subpath \"/private/var/folders/xy/T\")";
+        let tool = render_profile(&spec).expect("renders");
+        assert_eq!(tool.matches(shared).count(), 1, "{tool}");
+        let last = "\
+(deny process-exec* (file-mode #o4000) (file-mode #o2000))
+(deny file-mount file-unmount)
+(deny file-read-data (literal \"/Users/u\"))
+";
+        let own = "/private/var/folders/xy/T/ruharness-scorer-build-1";
+        let expected = tool.replace(shared, &format!("(subpath \"{own}\")")) + last;
+        let text = render_scorer_build_profile(&spec, Path::new(own)).expect("renders");
+        assert_eq!(text, expected);
+        // Under the home folder it may be read back; the person's is not named.
+        let mut host = host.clone();
+        host.tmpdir = Some(PathBuf::from("/Users/u/tmp"));
+        let (spec, own) = (
+            ProfileSpec {
+                host: &host,
+                ..spec
+            },
+            "/Users/u/tmp/one",
+        );
+        let text = render_scorer_build_profile(&spec, Path::new(own)).expect("renders");
+        assert!(
+            text.contains(
+                "(allow file-read* (subpath \"/Users/u/t\") (subpath \"/Users/u/tmp/one\")"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("(subpath \"/Users/u/tmp\")"), "{text}");
     }
 
     /// Review: a TMPDIR under the home folder, and a write dir outside the
@@ -1737,7 +1820,7 @@ pub(crate) mod tests {
     }
 
     /// Live (macOS): the system's own answers about a program in the run, the
-    /// scenario and the perf profile, and after them in the three that allow what
+    /// scenario and the perf profile, and after them in the four that allow what
     /// they do not refuse. Asked plainly about each act on the lists of what the
     /// first three refuse ([`ACTS_REFUSED`], [`ACTS_SHAPED`],
     /// [`PROGRAM_REFUSED`]) it says no, but for two: a clone and extended
@@ -1985,7 +2068,7 @@ pub(crate) mod tests {
             assert!(wrong.is_empty(), "the {name} profile: {wrong:?}");
         }
 
-        // The three that allow what they do not refuse say no to what no tool
+        // The four that allow what they do not refuse say no to what no tool
         // needs (`PLAIN_REFUSALS`), to the network, to starting anything through
         // the system and to the home folder.
         let mut plain: Vec<[String; 3]> = [
@@ -2037,7 +2120,7 @@ pub(crate) mod tests {
         }
         let open = answers(None, &plain);
         assert_eq!(said_no(&plain, &open), ["opendirectory-user-modify"]);
-        for (name, profile) in the_three_that_allow(&spec) {
+        for (name, profile) in the_four_that_allow(&spec) {
             let said = answers(Some(&profile), &plain);
             assert_eq!(said.len(), plain.len(), "{name}");
             let wrong: Vec<_> = plain.iter().zip(&said).filter(|(_, yes)| **yes).collect();
@@ -2069,14 +2152,15 @@ pub(crate) mod tests {
             .map(|(act, of, _)| question(act, "path", of))
             .collect();
         assert!(answers(None, &questions).iter().all(|yes| *yes));
-        for (name, profile) in the_three_that_allow(&spec) {
+        for (name, profile) in the_four_that_allow(&spec) {
             let expected = of_files.each_ref().map(|(_, _, yes)| *yes);
             assert_eq!(answers(Some(&profile), &questions), expected, "{name}");
         }
     }
 
-    /// The toolchain's profile, the map's and the scorer's, for `run`'s folders.
-    fn the_three_that_allow(run: &RunSpec<'_>) -> [(&'static str, String); 3] {
+    /// The toolchain's profile, that of the scorer's build, the map's and the
+    /// scorer's, for `run`'s folders.
+    fn the_four_that_allow(run: &RunSpec<'_>) -> [(&'static str, String); 4] {
         let tool = ProfileSpec {
             host: run.host,
             target_root: run.target_root,
@@ -2090,6 +2174,10 @@ pub(crate) mod tests {
         };
         [
             ("tool", render_profile(&tool).expect("renders")),
+            (
+                "scorer build",
+                render_scorer_build_profile(&tool, run.tmpdir).expect("renders"),
+            ),
             ("map", render_map_profile(&map).expect("renders")),
             ("score", render_score_profile(run).expect("renders")),
         ]
@@ -2294,7 +2382,7 @@ pub(crate) mod tests {
         ]
         .map(|(name, profile)| (name, profile.expect("renders")))
         .into_iter()
-        .chain(the_three_that_allow(&spec))
+        .chain(the_four_that_allow(&spec))
         {
             let mut first = start(Some(&profile), &[]);
             let mut said = [0u8; 3];

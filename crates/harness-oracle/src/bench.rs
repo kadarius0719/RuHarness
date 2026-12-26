@@ -10,7 +10,8 @@
 //! - **Frozen, offline scorer build (R7).** `cargo build --frozen` against the
 //!   vendored dependency sources (`<suite>/.scorer-vendor`, checksum-verified
 //!   by cargo against the committed `heldout/Cargo.lock`), with an empty
-//!   harness-owned `CARGO_HOME`, inside the tool sandbox (network denied).
+//!   harness-owned `CARGO_HOME`, in a confinement of its own (network denied),
+//!   and every process it left ended before what it built is used.
 //! - **Confined vector runs (R2).** Each case side gets a fresh run root in
 //!   the SYSTEM temp dir holding only copies of the vectors and the one dylib;
 //!   the runner runs under the score profile: it may `exec` only itself (cando's
@@ -216,7 +217,6 @@ impl Scorer {
                 vendor_raw.display()
             ))
         })?;
-        let cargo_home = empty_cargo_home(&bench)?;
         // One target dir per corpus.lock: a changed lock can never reuse
         // runners built from other bytes (see the pinned mtimes above).
         let lock_digest = hash::file_hash(&suite_dir.join("corpus.lock"))?;
@@ -233,28 +233,13 @@ impl Scorer {
             _ => None,
         };
         let snapshot_root = snapshot.join(HELDOUT_DIR);
-        let build_profile = match &host {
-            Some(host) => Some(sandbox::render_profile(&ProfileSpec {
-                host,
-                target_root: &suite_dir,
-                write_dirs: &[cargo_home.clone(), target_dir.clone()],
-                write_files: &[],
-            })?),
-            None => None,
+        let build = |argv: &[String], target_dir: &Path| {
+            build_scorer(argv, target_dir, &bench, &suite_dir, host.as_ref())
         };
-        // cargo starts in the harness's work folder, never in the snapshot:
-        // the manifest and every path are given absolute.
-        let builder = Runner::targetless(
-            &suite_dir,
-            &["cargo", "cc", "rustc"],
-            BUILD_TIMEOUT,
-            build_profile.clone(),
-        )?;
         let vendor_str = crate::path_str(&vendor)?;
-        builder.tool_with_env(
+        build(
             &scorer_build_argv(&snapshot_root, &target_dir, vendor_str)?,
-            build_profile.as_deref(),
-            &[("CARGO_HOME", cargo_home.as_os_str())],
+            &target_dir,
         )?;
         // The profile is rendered per case (its run root is the write dir).
         let tools =
@@ -267,15 +252,6 @@ impl Scorer {
                 None => Sanitized::Skipped("unsupported-platform"),
                 Some(triple) => {
                     a_folder(&asan_dir)?;
-                    let profile = match &host {
-                        Some(host) => Some(sandbox::render_profile(&ProfileSpec {
-                            host,
-                            target_root: &suite_dir,
-                            write_dirs: &[cargo_home.clone(), asan_dir.clone()],
-                            write_files: &[],
-                        })?),
-                        None => None,
-                    };
                     // Checked by `asan_runtime`: `[A-Za-z0-9._/+-]` only, so the
                     // path cannot break out of the TOML string (R-A6).
                     let runtime_str = crate::path_str(&runtime)?;
@@ -292,11 +268,7 @@ impl Scorer {
                          \"-C\", \"link-arg=-Wl,-rpath,{runtime_dir}\"]"
                         ),
                     ]);
-                    builder.tool_with_env(
-                        &argv,
-                        profile.as_deref(),
-                        &[("CARGO_HOME", cargo_home.as_os_str())],
-                    )?;
+                    build(&argv, &asan_dir)?;
                     Sanitized::Ready {
                         runners: asan_dir.join(&triple).join("release"),
                     }
@@ -774,6 +746,47 @@ fn asan_kind(stderr: &str) -> Option<String> {
     })
 }
 
+/// One build of the scorer into `target_dir`: `argv`, in a run of its own
+/// ([`Fence::for_scorer_build`]), for code of the crates the scorer is made of
+/// runs in it. It may write three folders: `target_dir`, a cargo home made anew
+/// for it, and a temporary folder of its own, which goes with it. When this
+/// returns no process of it is alive, or it is an error that says that some may
+/// be. (On a computer without a sandbox nothing confines it, and nothing tells
+/// what it left.)
+fn build_scorer(
+    argv: &[String],
+    target_dir: &Path,
+    bench: &Path,
+    suite_dir: &Path,
+    host: Option<&HostDirs>,
+) -> Result<(), Error> {
+    let cargo_home = empty_cargo_home(bench)?;
+    let tmp = RunRoot::create("tmp")?;
+    // cargo starts in the harness's work folder, never in the snapshot: the
+    // manifest and every path are given absolute.
+    let builder = Runner::targetless(suite_dir, &["cargo", "cc", "rustc"], BUILD_TIMEOUT, None)?;
+    let env = [("CARGO_HOME", cargo_home.as_os_str())];
+    match host {
+        Some(host) => {
+            let writes = [cargo_home.clone(), target_dir.to_path_buf()];
+            let spec = ProfileSpec {
+                host,
+                target_root: suite_dir,
+                write_dirs: &writes,
+                write_files: &[],
+            };
+            let profile = sandbox::render_scorer_build_profile(&spec, tmp.path())?;
+            let fence = Fence::for_scorer_build(profile, host, tmp.path(), &writes)?;
+            builder.tool_in_fence(argv, &fence, &env)
+        }
+        None => {
+            let tmpdir = ("TMPDIR", tmp.path().as_os_str());
+            builder.tool_with_env(argv, None, &[env[0], tmpdir])
+        }
+    }
+    .map(drop)
+}
+
 /// The `CARGO_HOME` of the scorer's build in the folder `bench`, made anew and
 /// empty: whatever an earlier build left in its place goes, by its name alone
 /// when it is a link, for the crates of that build could write there. Cargo
@@ -1096,6 +1109,244 @@ mod tests {
             let words = built_runner(runners, name).expect_err(name).to_string();
             assert!(words.contains("that is not run"), "{words}");
         }
+    }
+
+    /// In the place of `cargo`: it writes into the target folder it is given what
+    /// it finds, and does what the file `way` there says. A process that it leaves
+    /// holds the named pipe `gone` there open.
+    const CARGO: &str = r#"
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  char way[32] = "", link_to[1024] = "", c;
+  const char *home = getenv("CARGO_HOME"), *tmp = getenv("TMPDIR");
+  int told[2];
+  alarm(60);
+  for (int i = 1; i + 1 < argc; i++)
+    if (strcmp(argv[i], "--target-dir") == 0 && chdir(argv[i + 1]) != 0) return 90;
+  FILE *f = fopen("way", "r");
+  if (f == NULL || fscanf(f, "%31s %1023s", way, link_to) != 2) return 91;
+  struct stat at;
+  int entries = -2;
+  if (lstat(home, &at) != 0 || !S_ISDIR(at.st_mode)) return 92;
+  DIR *dir = opendir(home);
+  while (dir != NULL && readdir(dir) != NULL) entries++;
+  f = fopen("said", "w");
+  if (f == NULL) return 93;
+  fprintf(f, "%d\n%s\n", entries, tmp);
+  fclose(f);
+  /* A link in the place of the cargo home, for the next build to find. */
+  if (rmdir(home) != 0 || symlink(link_to, home) != 0) return 94;
+  if (strcmp(way, "fails") == 0) {
+    fprintf(stderr, "error: it does not build\n");
+    return 101;
+  }
+  int gone = open("gone", O_WRONLY);
+  if (gone < 0 || pipe(told) != 0) return 95;
+  if (strcmp(way, "nothing") != 0) {
+    pid_t pid = fork();
+    if (pid < 0) return 96;
+    if (pid == 0 && strcmp(way, "session") == 0 && setsid() < 0) _exit(1);
+    if (pid == 0 && strcmp(way, "grandchild") == 0) {
+      if (setsid() < 0) _exit(1);
+      pid = fork();
+      if (pid != 0) _exit(pid < 0);
+    }
+    if (pid == 0) { /* what is left: it says so, and stays */
+      alarm(60);
+      write(gone, "h", 1);
+      write(told[1], "h", 1);
+      for (;;) pause();
+    }
+    if (read(told[0], &c, 1) != 1) return 97;
+  }
+  return 0;
+}
+"#;
+
+    /// A suite of no case whose scorer is [`CARGO`]'s to build: the suite's
+    /// folder, its two target folders, and the folder a link is to lead to.
+    struct StandIn {
+        dir: PathBuf,
+        targets: [PathBuf; 2],
+        other: PathBuf,
+        suite: Suite,
+        lock: CorpusLock,
+    }
+
+    impl StandIn {
+        fn new(root: &Path, way: &str) -> StandIn {
+            let (dir, other) = (root.join(way), root.join(format!("{way}-other")));
+            for folder in [&dir.join("heldout"), &dir.join(".scorer-vendor"), &other] {
+                std::fs::create_dir_all(folder).expect("folder");
+            }
+            std::fs::write(other.join("config.toml"), "kept").expect("file");
+            std::fs::write(dir.join("heldout/Cargo.toml"), "x").expect("file");
+            let upstream = harness_core::bench::Upstream {
+                repo: "none".into(),
+                tag: "none".into(),
+                commit: "none".into(),
+            };
+            let lock = CorpusLock {
+                upstream: upstream.clone(),
+                files: vec![harness_core::bench::LockedFile {
+                    k: "file".into(),
+                    path: "heldout/Cargo.toml".into(),
+                    upstream: String::new(),
+                    hash: hash::file_hash(&dir.join("heldout/Cargo.toml")).expect("hash"),
+                }],
+            };
+            lock.store(&dir.join("corpus.lock")).expect("stored");
+            let key = hash::file_hash(&dir.join("corpus.lock")).expect("hash");
+            let key = &key.trim_start_matches("blake3:")[..12];
+            let targets = ["", "-asan"].map(|end| {
+                let target = dir.join(format!(".bench/scorer-target-{key}{end}"));
+                std::fs::create_dir_all(&target).expect("folder");
+                let says = format!("{way} {}", other.display());
+                std::fs::write(target.join("way"), says).expect("file");
+                let made = std::process::Command::new("/usr/bin/mkfifo")
+                    .arg(target.join("gone"))
+                    .status();
+                assert!(made.expect("mkfifo starts").success());
+                target
+            });
+            let suite = Suite {
+                schema_version: 1,
+                name: "stand-in".into(),
+                upstream,
+                batteries: Vec::new(),
+                cases: Vec::new(),
+                excluded: Vec::new(),
+            };
+            StandIn {
+                dir,
+                targets,
+                other,
+                suite,
+                lock,
+            }
+        }
+
+        fn prepare(&self) -> Result<Scorer, Error> {
+            Scorer::prepare(&self.dir, &self.suite, &self.lock)
+        }
+
+        /// What `cargo` wrote into the target folder `which`: how much was in
+        /// its cargo home, and its temporary folder.
+        fn said(&self, which: usize) -> Option<(String, PathBuf)> {
+            let said = std::fs::read_to_string(self.targets[which].join("said")).ok()?;
+            let (home, tmp) = said.trim_end().split_once('\n').expect("two lines");
+            Some((home.to_string(), PathBuf::from(tmp)))
+        }
+    }
+
+    /// The harness of the test below, for which `cargo` is the stand-in. It does
+    /// nothing when it is run as a test of its own.
+    #[test]
+    fn the_harness_that_builds_a_scorer() {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let Some(root) = std::env::var_os("RUHARNESS_BENCH_STAND_IN") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        for way in ["nothing", "group", "session", "grandchild"] {
+            let one = StandIn::new(&root, way);
+            // Twice, for what a build left is there at the next command's start.
+            for _ in 0..2 {
+                let mut pipes = one.targets.each_ref().map(|target| {
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .custom_flags(libc::O_NONBLOCK)
+                        .open(target.join("gone"))
+                        .expect("the pipe")
+                });
+                let scorer = one.prepare().expect(way);
+                let both = matches!(scorer.sanitized, Sanitized::Ready { .. });
+                drop(scorer);
+                for (which, pipe) in pipes.iter_mut().enumerate().take(1 + usize::from(both)) {
+                    // What it left said that it was there, and is gone.
+                    let mut held = Vec::new();
+                    let ended = pipe.read_to_end(&mut held).is_ok();
+                    let was: &[u8] = if way == "nothing" { b"" } else { b"h" };
+                    assert_eq!((&held[..], ended), (was, true), "{way}, build {which}");
+                    let (entries, tmp) = one.said(which).expect("cargo ran");
+                    assert_eq!(entries, "0", "{way}, build {which}: its cargo home");
+                    assert!(tmp.starts_with(std::env::temp_dir().canonicalize().expect("tmp")));
+                    assert!(!tmp.exists(), "{way}: its temporary folder went with it");
+                }
+                let (first, second) = (one.said(0), one.said(1));
+                assert!(!both || first.expect("said").1 != second.expect("said").1);
+                let kept = std::fs::read_to_string(one.other.join("config.toml"));
+                assert_eq!(kept.expect("still there"), "kept", "{way}");
+            }
+        }
+
+        // One that fails is told as a tool's failure always was.
+        let one = StandIn::new(&root, "fails");
+        let words = one.prepare().expect_err("it fails").to_string();
+        assert!(
+            words.contains("`cargo build --release --frozen "),
+            "{words}"
+        );
+        assert!(
+            words.ends_with("failed (exit status: 101):\nerror: it does not build\n"),
+            "{words}"
+        );
+
+        // A link in the place of either target folder: nothing is started.
+        for which in [0, 1] {
+            let one = StandIn::new(&root, &format!("link-{which}"));
+            let at = &one.targets[which];
+            std::fs::rename(at, one.dir.join("before")).expect("moved");
+            std::os::unix::fs::symlink(&one.other, at).expect("link");
+            let words = one.prepare().expect_err("a link").to_string();
+            let named = format!("{}, and a link is in its place", at.display());
+            assert!(words.contains(&named), "{words}");
+            assert!(one.said(0).is_none() && one.said(1).is_none());
+            assert_eq!(std::fs::read_dir(&one.other).expect("read").count(), 1);
+        }
+    }
+
+    /// Both builds of the scorer, with a stand-in for `cargo` that this test
+    /// made: what a build starts is gone when it returns, whether it stayed in
+    /// the build's group, went to a session of its own, or was left by a process
+    /// that ended; each build has a temporary folder of its own and an empty
+    /// cargo home, though the one before left a link there; and a target folder
+    /// that is a link is an error before `cargo` is started. (No test builds a
+    /// real scorer: its crates are not in the repository.)
+    #[test]
+    fn what_a_scorer_s_build_starts_and_leaves() {
+        if sandbox::sandbox_mode() != "sandbox-exec" {
+            return;
+        }
+        let tmp = crate::testutil::TempDir::new("bench-stand-in");
+        let (tools, suites) = (tmp.path().join("tools"), tmp.path().join("suites"));
+        for dir in [&tools, &suites] {
+            std::fs::create_dir(dir).expect("folder");
+        }
+        let source = tmp.path().join("cargo.c");
+        std::fs::write(&source, CARGO).expect("source");
+        let made = std::process::Command::new("cc")
+            .args(["-w", "-o"])
+            .args([&tools.join("cargo"), &source])
+            .status();
+        assert!(made.expect("cc starts").success());
+        let path = std::env::var_os("PATH").expect("PATH");
+        let path = std::iter::once(tools).chain(std::env::split_paths(&path));
+        let out = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "bench::tests::the_harness_that_builds_a_scorer"])
+            .env("PATH", std::env::join_paths(path).expect("PATH"))
+            .env("RUHARNESS_BENCH_STAND_IN", &suites)
+            .output()
+            .expect("it starts");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
     }
 
     /// Fix pass 3's check: a scoring run's folder is registered for the

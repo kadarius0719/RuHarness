@@ -688,6 +688,51 @@ impl Runner {
         profile: Option<&str>,
         extra_env: &[(&str, &std::ffi::OsStr)],
     ) -> Result<Vec<u8>, Error> {
+        self.tool_output(argv, extra_env, |env, shown| {
+            self.spawn_in(
+                argv,
+                profile,
+                TOOL_ENV,
+                env,
+                shown,
+                &self.work,
+                false,
+                Ends::default(),
+                Wait::Tool,
+            )
+        })
+    }
+
+    /// [`Runner::tool_with_env`] for a tool that runs code which is not a
+    /// tool's (the build of the benchmark's scorer): in its `fence`, whose
+    /// folder is its `TMPDIR`. When this returns, no process of the run is
+    /// alive, or it is an error that says that some may be ([`crate::held`]).
+    pub(crate) fn tool_in_fence(
+        &self,
+        argv: &[String],
+        fence: &Fence,
+        extra_env: &[(&str, &std::ffi::OsStr)],
+    ) -> Result<Vec<u8>, Error> {
+        let mut extra_env = extra_env.to_vec();
+        extra_env.push(("TMPDIR", fence.folder().as_os_str()));
+        self.tool_output(argv, &extra_env, |env, shown| {
+            let cmd = groupless_command(&fence.command(argv)?, TOOL_ENV, &self.work)?;
+            let cmd = self.with_env(cmd, TOOL_ENV, env);
+            match held::run(fence, cmd, shown, self.timeout, self.max_output)? {
+                Held::Ran(out, _) => Ok(out),
+                Held::NotStarted(why) => Err(Error::Invariant(why)),
+            }
+        })
+    }
+
+    /// The output of the allowlisted tool `argv`, which `run` starts, given its
+    /// environment beside [`TOOL_ENV`] and its command line for a person.
+    fn tool_output(
+        &self,
+        argv: &[String],
+        extra_env: &[(&str, &std::ffi::OsStr)],
+        run: impl FnOnce(&[(&str, &std::ffi::OsStr)], &str) -> Result<ChildOutput, Error>,
+    ) -> Result<Vec<u8>, Error> {
         let exe = argv
             .first()
             .ok_or_else(|| Error::Invariant("oracle: empty argv".into()))?;
@@ -702,17 +747,7 @@ impl Runner {
         if let Some(tmp) = &self.tool_tmpdir {
             env.push(("TMPDIR", tmp.as_os_str()));
         }
-        let out = self.spawn_in(
-            argv,
-            profile,
-            TOOL_ENV,
-            &env,
-            &shown,
-            &self.work,
-            false,
-            Ends::default(),
-            Wait::Tool,
-        )?;
+        let out = run(&env, &shown)?;
         match out.end {
             ChildEnd::Exited(status) if status.success() => Ok(out.stdout),
             ChildEnd::Exited(_)

@@ -1,19 +1,21 @@
 //! A run of a program that may make a second process: a piece's test program
-//! (the run profile) and the scorer's runner (the score profile). It is
-//! started by a launcher of the harness's own (`heldrun.c`), whose end is the
-//! run's end: by then every process of the run was ended, and only then the
-//! harness reads on, looks at the run's folder and removes it
-//! (docs/SCHEMAS.md, "The confinements of what the harness runs").
+//! (the run profile), the scorer's runner (the score profile), and the build of
+//! the scorer, in which code of the crates it is made of runs (their build
+//! scripts and procedural macros; the scorer build's profile). It is started by a
+//! launcher of the harness's own (`heldrun.c`), whose end is the run's end: by
+//! then every process of the run was ended, and only then the harness reads on,
+//! looks at the run's folder and removes it (docs/SCHEMAS.md, "The confinements
+//! of what the harness runs").
 //!
 //! The launcher tells a process of the run from any other by three questions
 //! to the system (`testrun.c` says why three): whether it may read an empty
 //! folder made for this run, the person's home folder, and an empty folder
 //! beside the first. The answers of the run are "yes, no, no". Two lines that
 //! this module adds to whatever profile it is given say so ([`Fence::new`]), so
-//! one way holds for the run profile and the score profile, though the first
-//! allows only what it names and the second refuses only what it names. The run's
-//! own folder would not do for the first question: the run may take it away, and
-//! nobody "may read" what is not there. These two it may not write.
+//! one way holds for the three, though the run profile allows only what it names
+//! and the two others refuse only what they name. The run's own folder would not
+//! do for the first question: the run may take it away, and nobody "may read"
+//! what is not there. These two it may not write.
 
 use crate::exec::{self, drain, take, ChildEnd, ChildOutput};
 use crate::live_runs::{self, LiveRun, OUTPUTS_END};
@@ -68,7 +70,7 @@ static LAUNCHERS: Mutex<Vec<(PathBuf, Arc<Launcher>)>> = Mutex::new(Vec::new());
 
 /// The launcher, built when the cache holds none of this version. There is no
 /// other way to run such a program: without it, nothing is run.
-fn launcher(host: &HostDirs) -> Result<Arc<Launcher>, Error> {
+fn launcher(host: &HostDirs, what: What) -> Result<Arc<Launcher>, Error> {
     let mut known = LAUNCHERS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, launcher)) = known.iter().find(|(at, _)| *at == host.perf_cache) {
         return Ok(Arc::clone(launcher));
@@ -86,8 +88,8 @@ fn launcher(host: &HostDirs) -> Result<Arc<Launcher>, Error> {
         .map_err(|e| match e {
             Error::Interrupted => e,
             e => Error::Invariant(format!(
-                "no test program was run, for {} cannot be made ready: {e}. Put that right, then \
-                 run this again",
+                "{}, for {} cannot be made ready: {e}. Put that right, then run this again",
+                what.not_done(),
                 KEEPER.program
             )),
         })?;
@@ -133,16 +135,63 @@ impl Drop for Marks {
     }
 }
 
+/// What runs in a fence, as the harness's errors say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum What {
+    /// A piece's test program, or the scorer's runner.
+    TestProgram,
+    /// The build of the benchmark's scorer.
+    ScorerBuild,
+}
+
+impl What {
+    /// How the harness's words begin when the launcher did not do its part.
+    fn running(self) -> &'static str {
+        match self {
+            What::TestProgram => "running a test program: ",
+            What::ScorerBuild => "building the benchmark's scorer: ",
+        }
+    }
+
+    fn not_done(self) -> &'static str {
+        match self {
+            What::TestProgram => "no test program was run",
+            What::ScorerBuild => "the benchmark's scorer was not built",
+        }
+    }
+
+    /// Said when processes of the run may be there still.
+    fn may_be_alive(self) -> &'static str {
+        match self {
+            What::TestProgram => {
+                "processes the program started may still be running, so nothing is said of this \
+                 run and its folder is left as it is; restarting the computer ends them"
+            }
+            What::ScorerBuild => {
+                "processes the build started may still be running, so what was built is not used, \
+                 and the folders it could write are left as they are; restart the computer, which \
+                 ends them, before you run this again"
+            }
+        }
+    }
+}
+
 /// The confinement of one run, and how its processes are told from others.
 #[derive(Debug)]
 pub(crate) struct Fence {
     launcher: Arc<Launcher>,
+    what: What,
     /// What it was given, and two lines more.
     profile: String,
-    /// The run's own folder, the only place it may write.
+    /// The run's own folder: the only place it may write, but for `also`. It is
+    /// new for this run, and goes with it.
     folder: PathBuf,
-    /// The person's home folder: a process of the run may not read it, in
-    /// either profile, and a process in no sandbox may.
+    /// The folders beside it that the run may write and the harness keeps from
+    /// one run to the next: of the scorer's build the target folder and the
+    /// cargo home, of any other none.
+    also: Vec<PathBuf>,
+    /// The person's home folder: a process of the run may not read it, in any of
+    /// the three profiles, and a process in no sandbox may.
     home: PathBuf,
     marks: Marks,
 }
@@ -150,13 +199,35 @@ pub(crate) struct Fence {
 impl Fence {
     /// `profile`, rendered for a run in `folder`, with two lines more: one
     /// empty folder that it may read, and one that it may not.
-    pub(crate) fn new(mut profile: String, host: &HostDirs, folder: &Path) -> Result<Fence, Error> {
-        let launcher = launcher(host)?;
+    pub(crate) fn new(profile: String, host: &HostDirs, folder: &Path) -> Result<Fence, Error> {
+        Fence::around(What::TestProgram, profile, host, folder, &[])
+    }
+
+    /// [`Fence::new`] for a build of the benchmark's scorer, `profile` being
+    /// [`sandbox::render_scorer_build_profile`]'s: `folder` is the build's own
+    /// temporary folder, and it may write the folders `also` too.
+    pub(crate) fn for_scorer_build(
+        profile: String,
+        host: &HostDirs,
+        folder: &Path,
+        also: &[PathBuf],
+    ) -> Result<Fence, Error> {
+        Fence::around(What::ScorerBuild, profile, host, folder, also)
+    }
+
+    fn around(
+        what: What,
+        mut profile: String,
+        host: &HostDirs,
+        folder: &Path,
+        also: &[PathBuf],
+    ) -> Result<Fence, Error> {
+        let launcher = launcher(host, what)?;
         let marks = Marks::make().map_err(|e| match e {
             Error::Interrupted => e,
             e => Error::Invariant(format!(
-                "{RUNNING}the two empty folders beside the run's cannot be made: {e}; nothing was \
-                 run"
+                "{}the two empty folders beside the run's cannot be made: {e}; nothing was run",
+                what.running()
             )),
         })?;
         profile.push_str(&format!(
@@ -166,17 +237,26 @@ impl Fence {
         ));
         Ok(Fence {
             launcher,
+            what,
             profile,
             folder: folder.to_path_buf(),
+            also: also.to_vec(),
             home: host.home.clone(),
             marks,
         })
     }
 
-    /// What stays while a process of the run may be alive: its own folder, and
-    /// the marks by which it is known.
+    /// The run's own folder.
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// What stays while a process of the run may be alive: every folder it may
+    /// write, and the marks by which it is known.
     fn folders(&self) -> Vec<PathBuf> {
-        vec![self.folder.clone(), self.marks.0.clone()]
+        let mut folders = vec![self.folder.clone(), self.marks.0.clone()];
+        folders.extend(self.also.iter().cloned());
+        folders
     }
 
     /// What is asked about, as the launcher takes it.
@@ -260,14 +340,6 @@ pub(crate) enum Held {
     NotStarted(String),
 }
 
-/// How the harness's words begin when the launcher did not do its part.
-const RUNNING: &str = "running a test program: ";
-/// Said when processes of the run may be there still.
-const MAY_BE_ALIVE: &str =
-    "processes the program started may still be running, so nothing is said \
-                            of this run and its folder is left as it is; restarting the computer \
-                            ends them";
-
 /// Make the run `cmd` ([`Fence::command`], its folder and its environment set,
 /// by [`exec::groupless_command`])
 /// and give back how the program ended, as [`exec::run_with_timeout`] would.
@@ -282,6 +354,13 @@ pub(crate) fn run(
 ) -> Result<Held, Error> {
     let patience = (PATIENCE, OUTPUTS_END);
     let ran = run_live(fence, cmd, shown, timeout, max_output, patience);
+    // The run's own folder and its marks are said to be left when they are not
+    // removed; these nobody removes now.
+    for dir in fence.also.iter().filter(|_| ran.is_err()) {
+        if live_runs::may_be_written_in(dir) {
+            crate::clear::left_alone(dir);
+        }
+    }
     if exec::cancelled() {
         live_runs::wait_for_the_harness_to_end();
         return Err(Error::Interrupted);
@@ -297,7 +376,8 @@ fn run_live(
     max_output: usize,
     (patience, outputs_end): (Duration, Duration),
 ) -> Result<Held, Error> {
-    let fault = |why: String| Error::Invariant(format!("{RUNNING}{why}"));
+    let fault = |why: String| Error::Invariant(format!("{}{why}", fence.what.running()));
+    let may_be_alive = fence.what.may_be_alive();
     if fence.launcher.program.check().is_err() {
         LAUNCHERS
             .lock()
@@ -366,7 +446,7 @@ fn run_live(
     let _ = child.wait();
     let Some(said) = said else {
         return Err(fault(format!(
-            "{} ended, or did not answer in time, before it said how the run ended; {MAY_BE_ALIVE}",
+            "{} ended, or did not answer in time, before it said how the run ended; {may_be_alive}",
             KEEPER.program
         )));
     };
@@ -382,7 +462,7 @@ fn run_live(
             if !ends {
                 return Err(fault(format!(
                     "every process of the run was said to have ended, and something still holds \
-                     the program's output open; {MAY_BE_ALIVE}"
+                     the program's output open; {may_be_alive}"
                 )));
             }
             going.0.ended = true;
@@ -400,7 +480,7 @@ fn run_live(
         Said::Fault { why, alive } => {
             going.0.ended = !alive;
             let more = if alive {
-                MAY_BE_ALIVE
+                may_be_alive
             } else {
                 "nothing was run"
             };
@@ -408,12 +488,12 @@ fn run_live(
         }
         Said::Left(n) => {
             return Err(fault(format!(
-                "{n} process(es) the program started could not be ended; {MAY_BE_ALIVE}"
+                "{n} process(es) the program started could not be ended; {may_be_alive}"
             )))
         }
         Said::Nothing => {
             return Err(fault(format!(
-                "what {} said of the run cannot be read; {MAY_BE_ALIVE}",
+                "what {} said of the run cannot be read; {may_be_alive}",
                 KEEPER.program
             )))
         }

@@ -1,7 +1,9 @@
 use super::*;
 use crate::exec::{groupless_command, scrubbed_command};
 use crate::live_runs::{let_go, may_be_written_in};
-use crate::sandbox::{render_run_profile, render_score_profile, RunSpec};
+use crate::sandbox::{
+    render_run_profile, render_score_profile, render_scorer_build_profile, ProfileSpec, RunSpec,
+};
 use crate::testutil::TempDir;
 use std::os::unix::fs::OpenOptionsExt;
 
@@ -116,6 +118,22 @@ const WAYS: [&str; 11] = [
     "a-file",
 ];
 
+/// Whose confinement a run gets: a test program's, the scorer's, or that of the
+/// scorer's build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Run,
+    Score,
+    Build,
+}
+
+const KINDS: [Kind; 3] = [Kind::Run, Kind::Score, Kind::Build];
+
+/// What is said of a test program's run that may not have ended.
+fn may_be_alive() -> &'static str {
+    What::TestProgram.may_be_alive()
+}
+
 /// Whether this computer has the confinement these tests are about.
 fn confined() -> bool {
     sandbox::sandbox_mode() == "sandbox-exec"
@@ -153,7 +171,7 @@ impl Lab {
         dir
     }
 
-    fn profile(&self, score: bool, folder: &Path) -> String {
+    fn profile(&self, kind: Kind, folder: &Path) -> String {
         let spec = RunSpec {
             host: &self.host,
             target_root: self.tmp.path(),
@@ -161,15 +179,34 @@ impl Lab {
             read_files: &[],
             tmpdir: folder,
         };
-        match score {
-            true => render_score_profile(&spec),
-            false => render_run_profile(&spec),
+        let tool = ProfileSpec {
+            host: &self.host,
+            target_root: self.tmp.path(),
+            write_dirs: &self.also(folder),
+            write_files: &[],
+        };
+        match kind {
+            Kind::Run => render_run_profile(&spec),
+            Kind::Score => render_score_profile(&spec),
+            Kind::Build => render_scorer_build_profile(&tool, folder),
         }
         .expect("renders")
     }
 
-    fn fence(&self, score: bool, folder: &Path) -> Fence {
-        Fence::new(self.profile(score, folder), &self.host, folder).expect("a fence")
+    fn fence(&self, kind: Kind, folder: &Path) -> Fence {
+        let (profile, also) = (self.profile(kind, folder), self.also(folder));
+        match kind {
+            Kind::Build => Fence::for_scorer_build(profile, &self.host, folder, &also),
+            _ => Fence::new(profile, &self.host, folder),
+        }
+        .expect("a fence")
+    }
+
+    /// What a scorer's build in `folder` may write beside it, as the harness has
+    /// it: a target folder that stays. (No test needs it to be there.)
+    fn also(&self, folder: &Path) -> [PathBuf; 1] {
+        let name = folder.file_name().expect("a name").to_string_lossy();
+        [self.root.join(format!("{name}-target"))]
     }
 
     fn argv(&self, way: &str, end: &str) -> Vec<String> {
@@ -262,20 +299,20 @@ fn ran(held: Result<Held, Error>) -> (ChildOutput, Record) {
 }
 
 /// Whichever way a second process is made and wherever it goes, it is gone when
-/// the run has ended, in both profiles; the launcher knows of each that it was
-/// made, and searches for nothing when none was.
+/// the run has ended, in the three profiles; the launcher knows of each that it was
+/// made, and searches for nothing when none was. So it is of a scorer's build.
 #[test]
 fn what_a_program_started_is_gone_when_its_run_has_ended() {
     if !confined() {
         return;
     }
     let lab = Lab::new("held-ways");
-    for score in [false, true] {
+    for kind in KINDS {
         for way in WAYS {
-            let what = format!("{way}, score {score}");
-            let folder = lab.folder(&format!("{way}-{score}"));
+            let what = format!("{way}, {kind:?}");
+            let folder = lab.folder(&format!("{way}-{kind:?}"));
             let gone = Gone::open(&folder);
-            let (out, record) = ran(lab.run(&lab.fence(score, &folder), way, "0", 60));
+            let (out, record) = ran(lab.run(&lab.fence(kind, &folder), way, "0", 60));
             assert!(
                 matches!(out.end, ChildEnd::Exited(s) if s.success()),
                 "{what}: {out:?}"
@@ -302,10 +339,10 @@ fn what_a_program_left_as_it_ended_is_found() {
         return;
     }
     let lab = Lab::new("held-at-once");
-    for i in 0..20 {
+    for i in 0..30 {
         let folder = lab.folder(&format!("run-{i}"));
         let gone = Gone::open(&folder);
-        let fence = lab.fence(i % 2 == 1, &folder);
+        let fence = lab.fence(KINDS[i % 3], &folder);
         let (out, record) = ran(lab.run(&fence, "at-once", "0", 60));
         let ended = matches!(out.end, ChildEnd::Exited(s) if s.success());
         assert!(ended && record.forked && record.witnessed, "{i}: {out:?}");
@@ -314,7 +351,7 @@ fn what_a_program_left_as_it_ended_is_found() {
     }
 }
 
-/// The whole text a run is given, in both profiles: what was rendered for it, and
+/// The whole text a run is given, in the three profiles: what was rendered for it, and
 /// two lines more, written out here.
 #[test]
 fn a_run_is_given_the_rendered_text_and_two_lines() {
@@ -322,21 +359,21 @@ fn a_run_is_given_the_rendered_text_and_two_lines() {
         return;
     }
     let lab = Lab::new("held-text");
-    for score in [false, true] {
-        let folder = lab.folder(&format!("run-{score}"));
-        let rendered = lab.profile(score, &folder);
-        let fence = lab.fence(score, &folder);
+    for kind in KINDS {
+        let folder = lab.folder(&format!("run-{kind:?}"));
+        let rendered = lab.profile(kind, &folder);
+        let fence = lab.fence(kind, &folder);
         let marks = fence.marks.0.to_str().expect("UTF-8");
         assert!(marks.starts_with('/') && marks.contains("/ruharness-marks-"));
         let two = format!(
             "(allow file-read-data (literal \"{marks}/mine\"))\n\
              (deny file-read-data (literal \"{marks}/beside\"))\n"
         );
-        assert_eq!(fence.profile, format!("{rendered}{two}"), "score {score}");
+        assert_eq!(fence.profile, format!("{rendered}{two}"), "{kind:?}");
         // And it is this text that the sandbox gets.
         let argv = fence.command(&lab.argv("plain", "0")).expect("a command");
         let at = argv.iter().position(|arg| arg == "-p").expect("a profile");
-        assert_eq!(argv[at + 1], fence.profile, "score {score}");
+        assert_eq!(argv[at + 1], fence.profile, "{kind:?}");
     }
 }
 
@@ -392,7 +429,7 @@ fn the_witness_is_gone_too() {
         let gone = Gone::open(&folder);
         let fence = match &source {
             Some(source) => with_launcher(&lab, &folder, source),
-            None => lab.fence(false, &folder),
+            None => lab.fence(Kind::Run, &folder),
         };
         let launcher = crate::path_str(&fence.launcher.program.path).expect("UTF-8");
         assert!(fence.witness().expect("a line").contains(launcher));
@@ -408,7 +445,7 @@ fn the_witness_is_gone_too() {
     let words = run_with_the_pipe(&lab, &fence).expect_err("no result");
     let words = words.to_string();
     assert!(words.contains("the witness did not start"), "{words}");
-    assert!(words.contains(MAY_BE_ALIVE), "{words}");
+    assert!(words.contains(may_be_alive()), "{words}");
     assert_eq!(gone.read(), (b"hw".to_vec(), true));
     let_go(&fence.folders());
 }
@@ -453,7 +490,7 @@ fn a_witness_waits_for_room_for_a_process() {
         words.contains("the witness could not be started"),
         "{words}"
     );
-    assert!(words.contains(MAY_BE_ALIVE), "{words}");
+    assert!(words.contains(may_be_alive()), "{words}");
     assert!(gone.read().1, "its group was ended");
     let_go(&fence.folders());
 }
@@ -514,7 +551,7 @@ fn an_end_that_is_not_learned_is_an_error_and_nothing_is_signalled() {
             words.contains("waiting for the program: No child"),
             "{way}: {words}"
         );
-        assert!(words.contains(MAY_BE_ALIVE), "{way}: {words}");
+        assert!(words.contains(may_be_alive()), "{way}: {words}");
         assert!(may_be_written_in(&folder), "{way}");
         // What it left was not signalled: it hears the test, and says so.
         std::io::Write::write_all(&mut until, b"x").expect("told");
@@ -550,7 +587,7 @@ fn a_program_s_end_is_told_as_it_was() {
         let folder = lab.folder(&format!("{i}"));
         // As it was: the same profile, no launcher.
         let as_it_was = |secs| {
-            let argv = sandbox::wrap(&lab.profile(false, &folder), &lab.argv("plain", end));
+            let argv = sandbox::wrap(&lab.profile(Kind::Run, &folder), &lab.argv("plain", end));
             let cmd = scrubbed_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
             let gone = Gone::open(&folder);
             let (limit, wait) = (Duration::from_secs(secs), exec::Wait::Built);
@@ -559,7 +596,7 @@ fn a_program_s_end_is_told_as_it_was() {
         };
         let as_it_is = |way: &str, secs| {
             let gone = Gone::open(&folder);
-            let run = ran(lab.run(&lab.fence(false, &folder), way, end, secs));
+            let run = ran(lab.run(&lab.fence(Kind::Run, &folder), way, end, secs));
             let (said, ended) = gone.read();
             assert!(ended, "{end} after {way}: a process is left");
             (said, run)
@@ -634,12 +671,12 @@ int main(void) {
 /// profile, and the harness itself starts it. Its group is ended with it.
 fn without_a_launcher(
     lab: &Lab,
-    score: bool,
+    kind: Kind,
     folder: &Path,
     args: [&str; 2],
     secs: u64,
 ) -> ChildOutput {
-    let argv = sandbox::wrap(&lab.profile(score, folder), &lab.argv(args[0], args[1]));
+    let argv = sandbox::wrap(&lab.profile(kind, folder), &lab.argv(args[0], args[1]));
     let cmd = scrubbed_command(&argv, exec::BUILT_ENV, folder).expect("a command");
     let (limit, wait) = (Duration::from_secs(secs), exec::Wait::Built);
     exec::run_with_timeout(cmd, "program", limit, 1 << 20, true, wait).expect("it runs")
@@ -657,8 +694,8 @@ fn a_program_leads_a_group_and_no_session_as_it_did() {
     let mut lab = Lab::new("held-groups");
     lab.program = built(&lab.root, "groups", GROUPS);
     let folder = lab.folder("run");
-    let before = without_a_launcher(&lab, false, &folder, ["", ""], 60);
-    let (now, _) = ran(lab.run(&lab.fence(false, &folder), "", "", 60));
+    let before = without_a_launcher(&lab, Kind::Run, &folder, ["", ""], 60);
+    let (now, _) = ran(lab.run(&lab.fence(Kind::Run, &folder), "", "", 60));
     let told = "leads its group: 1, its session: 0\n\
                 itself: setpgid(0, 0): 0\n\
                 itself: setpgrp(): its number\n\
@@ -729,12 +766,12 @@ fn a_program_that_stops_is_stopped_as_it_was() {
         let sig = sig.to_string();
         let as_it_was = |secs| {
             let pipe = Gone::open(&folder);
-            let out = without_a_launcher(&lab, false, &folder, [who, &sig], secs);
+            let out = without_a_launcher(&lab, Kind::Run, &folder, [who, &sig], secs);
             (pipe.read().0, out)
         };
         let as_it_is = |secs| {
             let pipe = Gone::open(&folder);
-            let run = ran(lab.run(&lab.fence(false, &folder), who, &sig, secs));
+            let run = ran(lab.run(&lab.fence(Kind::Run, &folder), who, &sig, secs));
             let (said, ended) = pipe.read();
             assert!(ended, "{what}: a process is left");
             (said, run)
@@ -802,21 +839,21 @@ fn the_harness_with_a_terminal() {
         format!("for reading: {answer}\nfor writing: {answer}\nfor both: {answer}\n")
     };
     assert_eq!(String::from_utf8_lossy(&free.stdout), all("it is open"));
-    for score in [false, true] {
-        let folder = lab.folder(&format!("run-{score}"));
-        let before = without_a_launcher(&lab, score, &folder, ["", ""], 60);
-        let (now, _) = ran(lab.run(&lab.fence(score, &folder), "", "", 60));
+    for kind in KINDS {
+        let folder = lab.folder(&format!("run-{kind:?}"));
+        let before = without_a_launcher(&lab, kind, &folder, ["", ""], 60);
+        let (now, _) = ran(lab.run(&lab.fence(kind, &folder), "", "", 60));
         let refused = all("Operation not permitted");
         for (which, out) in [("before", before), ("now", now)] {
             let said = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(said, refused, "{which}, score {score}");
-            assert!(out.stderr.is_empty(), "{which}, score {score}");
+            assert_eq!(said, refused, "{which}, {kind:?}");
+            assert!(out.stderr.is_empty(), "{which}, {kind:?}");
         }
     }
 }
 
 /// A program that opens the terminal of whoever started the harness is refused
-/// in the same words with the launcher as without, in both profiles, though the
+/// in the same words with the launcher as without, in the three profiles, though the
 /// launcher's session has no terminal.
 #[test]
 fn the_terminal_answers_as_it_did() {
@@ -869,7 +906,11 @@ fn the_harness_that_is_ended() {
             std::process::exit(if ended == 1 { 7 } else { 8 });
         }
     });
-    let ran = lab.run(&lab.fence(false, &folder), "setsid", "waits", 600);
+    let kind = match std::env::var_os("RUHARNESS_HELD_BUILD") {
+        Some(_) => Kind::Build,
+        None => Kind::Run,
+    };
+    let ran = lab.run(&lab.fence(kind, &folder), "setsid", "waits", 600);
     panic!("the run ended: {ran:?}");
 }
 
@@ -882,18 +923,24 @@ fn a_run_ends_with_its_harness() {
     if !confined() {
         return;
     }
-    for killed in [true, false] {
-        end_a_harness(killed);
+    for kind in [Kind::Run, Kind::Build] {
+        for killed in [true, false] {
+            end_a_harness(kind, killed);
+        }
     }
 }
 
-fn end_a_harness(killed: bool) {
+fn end_a_harness(kind: Kind, killed: bool) {
     let lab = Lab::new("held-killed");
     let folder = lab.folder("run");
     // What the ended harness could not remove goes with this test's folder.
     let its_tmp = lab.root.join("tmp");
     std::fs::create_dir(&its_tmp).expect("a folder");
-    let mut harness = Command::new(std::env::current_exe().expect("this program"))
+    let mut harness = Command::new(std::env::current_exe().expect("this program"));
+    if kind == Kind::Build {
+        harness.env("RUHARNESS_HELD_BUILD", "1");
+    }
+    let mut harness = harness
         .args(["--exact", "held::tests::the_harness_that_is_ended"])
         .env("RUHARNESS_HELD_TEST", &folder)
         .env("TMPDIR", &its_tmp)
@@ -932,7 +979,7 @@ fn end_a_harness(killed: bool) {
 
 /// A fence around `lab`'s program with another launcher than its own.
 fn with_launcher(lab: &Lab, folder: &Path, source: &str) -> Fence {
-    let mut fence = lab.fence(false, folder);
+    let mut fence = lab.fence(Kind::Run, folder);
     let program = built(&lab.root, "stand-in", source);
     fence.launcher = Arc::new(Launcher {
         program: Hashed::new(&program).expect("hashed"),
@@ -984,7 +1031,7 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         let ran = run_live(&fence, cmd, "program", limit, 1 << 20, patience);
         let words = ran.expect_err("not a run").to_string();
         assert!(words.starts_with("running a test program: "), "{words}");
-        assert!(words.contains(MAY_BE_ALIVE), "{i}: {words}");
+        assert!(words.contains(may_be_alive()), "{i}: {words}");
         let what = [
             "did not answer in time",
             "did not answer in time",
@@ -1005,6 +1052,176 @@ fn a_launcher_that_does_not_answer_is_an_error_and_the_folder_stays() {
         crate::featuremap::drop_live_dir(&marks);
         assert!(!marks.exists());
     }
+}
+
+/// Of a scorer's build it is said in words of its own, and all it could write is
+/// left as it is and named: its temporary folder, the folders that stay from one
+/// build to the next, and the marks.
+#[test]
+fn a_build_that_may_be_alive_keeps_all_it_could_write() {
+    if !confined() {
+        return;
+    }
+    let lab = Lab::new("held-build-silent");
+    let folder = lab.folder("run");
+    let mut fence = lab.fence(Kind::Build, &folder);
+    let program = built(&lab.root, "stand-in", "int main(void) { return 0; }");
+    fence.launcher = Arc::new(Launcher {
+        program: Hashed::new(&program).expect("hashed"),
+        _shared: None,
+    });
+    let ran = lab.run(&fence, "plain", "0", 60);
+    let words = ran.expect_err("not a run").to_string();
+    let begins = "building the benchmark's scorer: ";
+    assert!(words.starts_with(begins), "{words}");
+    assert!(
+        words.contains(What::ScorerBuild.may_be_alive()) && !words.contains("test program: "),
+        "{words}"
+    );
+    let [target] = lab.also(&folder);
+    let folders = fence.folders();
+    assert_eq!(
+        folders,
+        [&folder, &fence.marks.0, &target].map(Clone::clone)
+    );
+    assert!(folders.iter().all(|dir| may_be_written_in(dir)));
+    assert!(crate::clear::is_left_alone(&target));
+    let marks = fence.marks.0.clone();
+    drop(fence);
+    crate::featuremap::drop_live_dir(&folder);
+    for dir in [&folder, &marks] {
+        assert!(dir.is_dir() && crate::clear::is_left_alone(dir));
+    }
+    // This test knows that nothing ran there.
+    let_go(&folders);
+    crate::featuremap::drop_live_dir(&marks);
+    assert!(!marks.exists());
+
+    // Without the launcher there is no build, and it is said of the build.
+    let mut host = lab.host.clone();
+    host.perf_cache = PathBuf::from("/private/tmp/ruharness-no-such/Caches/ruharness/perf");
+    let refused = Fence::for_scorer_build(String::new(), &host, &folder, &[]);
+    let words = refused.expect_err("refused").to_string();
+    assert!(words.contains("scorer was not built, for "), "{words}");
+    assert!(!words.contains("no test program"), "{words}");
+}
+
+/// It asks the system, of itself, whether it may write the folders it is given,
+/// and does no more there. Of each name in the file `names` it asks of the
+/// folder it lies in, then tries to make it, and to take the folder away. Last,
+/// it starts the program it is given first.
+const TOUCHES: &str = r#"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+int sandbox_check(pid_t pid, const char *operation, int type, ...);
+extern const int SANDBOX_CHECK_NO_REPORT;
+static const char *told(int answer) { return answer < 0 ? strerror(errno) : "yes"; }
+static const char *asked(const char *there) {
+  int no = sandbox_check(getpid(), "file-write-create", 1 | SANDBOX_CHECK_NO_REPORT, there);
+  return no ? "no" : "yes";
+}
+int main(int argc, char **argv) {
+  for (int i = 2; i < argc; i++) printf("%s", asked(argv[i]));
+  puts(" of the shared ones");
+  FILE *names = fopen("names", "r");
+  char name[1024], folder[1024];
+  while (names != NULL && fgets(name, sizeof name, names) != NULL) {
+    name[strcspn(name, "\n")] = 0;
+    strcpy(folder, name);
+    *strrchr(folder, '/') = 0;
+    printf("asked %s, ", asked(folder));
+    int made = open(name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    printf("a file: %s, ", told(made));
+    /* What it could make goes with the test's folder; of a folder that is not
+       empty the refusal is another. */
+    printf("the folder: %s\n", told(rmdir(folder)));
+  }
+  fflush(stdout);
+  execl(argv[1], argv[1], (char *)0);
+  printf("set-id: %s\n", strerror(errno));
+  return 0;
+}
+"#;
+
+/// A scorer's build may write its own temporary folder and the folders that are
+/// kept for it, and nothing in the folder that its temporary one and the marks
+/// lie in: so it cannot take away the marks by which it is known, nor leave
+/// something for a later start in a folder that others share. The system is
+/// asked, and it is tried, on folders of this test and on the marks of its own
+/// run; of the folders this computer shares it is only asked. And it starts no program that changes its user.
+#[test]
+fn a_scorer_s_build_writes_its_own_folders_and_no_shared_one() {
+    if !confined() {
+        return;
+    }
+    let mut lab = Lab::new("held-touches");
+    lab.program = built(&lab.root, "touches", TOUCHES);
+    // This test's own program, made to change its user (to the same one).
+    let set_id = built(&lab.root, "set-id", "int main(void) { return 0; }");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o4755);
+    std::fs::set_permissions(&set_id, mode).expect("its mode");
+    let folder = lab.folder("run");
+    let [target] = lab.also(&folder);
+    let shared = lab.root.join("shared");
+    for dir in [&target, &shared, &shared.join("empty")] {
+        std::fs::create_dir(dir).expect("a folder");
+    }
+    let fence = lab.fence(Kind::Build, &folder);
+    let names = [
+        folder.join("new"),
+        target.join("new"),
+        fence.marks.mine().join("new"),
+        fence.marks.beside().join("new"),
+        fence.marks.0.join("new"),
+        shared.join("empty/new"),
+    ]
+    .map(|name| format!("{}\n", name.display()));
+    std::fs::write(folder.join("names"), names.concat()).expect("written");
+    let person_s = std::env::temp_dir().canonicalize().expect("there");
+    let (tmp, folders) = (Path::new("/private/tmp"), Path::new("/private/var/folders"));
+    let argv = [&lab.program, &set_id, &person_s, tmp, folders]
+        .map(|p: &Path| p.to_str().expect("UTF-8").to_string());
+    let argv = fence.command(&argv).expect("a command");
+    let cmd = groupless_command(&argv, exec::BUILT_ENV, &folder).expect("a command");
+    let limit = Duration::from_secs(60);
+    let (out, _) = ran(run(&fence, cmd, "program", limit, 1 << 20));
+    let not = "Operation not permitted";
+    let own = "asked yes, a file: yes, the folder: Directory not empty\n";
+    let no = format!("asked no, a file: {not}, the folder: {not}\n");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("nonono of the shared ones\n{own}{own}{no}{no}{no}{no}set-id: {not}\n")
+    );
+    assert!(fence.marks.mine().is_dir() && fence.marks.beside().is_dir());
+}
+
+/// Where the suite is the person's home folder, or holds it, the run may read
+/// what is in it, and its processes are told from others all the same.
+#[test]
+fn a_build_in_the_home_folder_is_told_from_others() {
+    if !confined() {
+        return;
+    }
+    let mut lab = Lab::new("held-home");
+    // This test's own folder stands in for the home folder.
+    lab.host.home = lab.root.clone();
+    let folder = lab.folder("run");
+    let gone = Gone::open(&folder);
+    let fence = lab.fence(Kind::Build, &folder);
+    assert_eq!(fence.home, lab.tmp.path());
+    let (out, record) = ran(lab.run(&fence, "setsid", "0", 60));
+    assert_eq!(
+        out.stdout,
+        b"before
+after
+"
+    );
+    assert!(record.witnessed);
+    assert_eq!(gone.read(), (b"h".to_vec(), true));
 }
 
 /// While a run is live nothing that its end depends on is removed: neither its
@@ -1126,7 +1343,7 @@ fn an_output_that_does_not_end_is_a_process_of_the_run() {
             words.contains("the program's output open"),
             "{name}: {words}"
         );
-        assert!(words.contains(MAY_BE_ALIVE), "{name}: {words}");
+        assert!(words.contains(may_be_alive()), "{name}: {words}");
         assert!(may_be_written_in(&folder), "{name}");
         crate::featuremap::drop_live_dir(&folder);
         assert!(folder.join("gone").exists(), "the folder is left as it is");
@@ -1147,7 +1364,7 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     }
     let lab = Lab::new("held-marks");
     let folder = lab.folder("no-beside");
-    let fence = lab.fence(false, &folder);
+    let fence = lab.fence(Kind::Run, &folder);
     std::fs::remove_dir(fence.marks.beside()).expect("it was empty");
     let words = lab.run(&fence, "fork", "0", 60).expect_err("not run");
     let words = words.to_string();
@@ -1159,8 +1376,8 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
     for end in ["0", "waits"] {
         let folder = lab.folder(&format!("no-line-{end}"));
         let one = |secs| {
-            let mut fence = lab.fence(true, &folder);
-            fence.profile = lab.profile(true, &folder);
+            let mut fence = lab.fence(Kind::Score, &folder);
+            fence.profile = lab.profile(Kind::Score, &folder);
             let gone = Gone::open(&folder);
             let run = lab.run(&fence, "fork", end, secs);
             let (said, ended) = gone.read();
@@ -1177,13 +1394,13 @@ fn nothing_is_said_of_a_run_whose_processes_are_not_told_from_others() {
         };
         let words = run.expect_err("no result").to_string();
         assert!(words.contains("not told from others"), "{end}: {words}");
-        assert!(words.contains(MAY_BE_ALIVE), "{end}: {words}");
+        assert!(words.contains(may_be_alive()), "{end}: {words}");
         assert!(kept, "{end}");
     }
     // One that makes no process is not asked about.
     let folder = lab.folder("no-line-plain");
-    let mut fence = lab.fence(true, &folder);
-    fence.profile = lab.profile(true, &folder);
+    let mut fence = lab.fence(Kind::Score, &folder);
+    fence.profile = lab.profile(Kind::Score, &folder);
     let _gone = Gone::open(&folder);
     let (_, record) = ran(lab.run(&fence, "plain", "0", 60));
     assert!(!record.forked && record.lists == 0);
@@ -1222,11 +1439,11 @@ fn no_process_of_a_run_can_enter_a_second_sandbox() {
     let free = Command::new(&lab.program).output().expect("it runs");
     let given = "0: ; it could read: 1, and can: 0\n";
     assert_eq!(String::from_utf8_lossy(&free.stdout), given);
-    for score in [false, true] {
-        let folder = lab.folder(&format!("run-{score}"));
-        let (out, _) = ran(lab.run(&lab.fence(score, &folder), "", "", 60));
+    for kind in KINDS {
+        let folder = lab.folder(&format!("run-{kind:?}"));
+        let (out, _) = ran(lab.run(&lab.fence(kind, &folder), "", "", 60));
         let refused = "-1: Operation not permitted; it could read: 1, and can: 1\n";
-        assert_eq!(String::from_utf8_lossy(&out.stdout), refused, "{score}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), refused, "{kind:?}");
     }
 }
 
@@ -1239,7 +1456,7 @@ fn the_harness_without_room_for_a_socket() {
     }
     let lab = Lab::new("held-room");
     let folder = lab.folder("run");
-    let fence = lab.fence(false, &folder);
+    let fence = lab.fence(Kind::Run, &folder);
     let mut open: Vec<File> = std::iter::from_fn(|| File::open("/dev/null").ok()).collect();
     assert!(open.pop().is_some());
     let words = lab.run(&fence, "plain", "0", 60).expect_err("not run");
@@ -1293,7 +1510,11 @@ fn without_its_marks_no_test_program_is_run() {
         return;
     }
     // Built here, where there is a temporary folder.
-    launcher(&HostDirs::from_env().expect("HOME is set")).expect("the launcher");
+    launcher(
+        &HostDirs::from_env().expect("HOME is set"),
+        What::TestProgram,
+    )
+    .expect("the launcher");
     let tmp = TempDir::new("held-no-tmp");
     let test = "held::tests::the_harness_without_a_temporary_folder";
     let out = Command::new(std::env::current_exe().expect("this program"))
@@ -1407,7 +1628,7 @@ fn a_process_that_has_ended_is_not_of_the_run() {
         include_str!("../send_signal.c"),
         include_str!("../run_end.c")
     );
-    let fence = lab.fence(false, &lab.folder("run"));
+    let fence = lab.fence(Kind::Run, &lab.folder("run"));
     let out = Command::new(built(&lab.root, "ended", &source))
         .args(fence.marks())
         .output()
