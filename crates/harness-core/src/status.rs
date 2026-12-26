@@ -13,6 +13,9 @@ use crate::verdict::Verdict;
 use crate::TargetContext;
 use serde::Serialize;
 
+mod whole_checks;
+pub use whole_checks::{own_tests_line, real_inputs_line, whole_check_lines};
+
 /// Whether a unit's latest verdict exists and could be read.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -1308,8 +1311,7 @@ fn compute(
             if !v.inputs.rust_crate.is_empty() {
                 if let Some(crate_dir) = unit.oracle_param_str("rust_crate") {
                     let dir = ledger.unit_dir(&unit.id).join(crate_dir);
-                    let now = hash::unit_crate_file_set_hash(&ctx.root, &dir)
-                        .unwrap_or_else(|_| "blake3:unreadable".into());
+                    let now = lookup.rust_digest(ctx, &dir);
                     if now != v.inputs.rust_crate {
                         stale.push("rust-crate".into());
                     }

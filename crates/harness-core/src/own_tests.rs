@@ -24,11 +24,13 @@
 //! report ([`Report`]) and every sentence said of them. The builds and the
 //! runs are the oracle's (`harness_oracle::own_tests`).
 
+use crate::adopt::{Made, ReportMade};
 use crate::build_to::Pieces;
 use crate::error::Error;
 use crate::inputs_check::Piece;
 use crate::ledger::Ledger;
 use crate::perf::workloads::{integer, line_column, Spanned};
+use crate::text::safe_line;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -808,6 +810,21 @@ impl Report {
         }
     }
 
+    /// Take out every result not known to have been made on this computer
+    /// (`made`: of this report, asked before anything is written over it),
+    /// and give them back, each with where it was made: this report is
+    /// written as this computer's.
+    pub fn take_out_not_made_here(&mut self, made: ReportMade) -> Vec<(SuiteReport, Made)> {
+        let mut out = Vec::new();
+        for suite in std::mem::take(&mut self.suites) {
+            match made.at(&suite.ran_at) {
+                Made::Here => self.suites.push(suite),
+                elsewhere => out.push((suite, elsewhere)),
+            }
+        }
+        out
+    }
+
     /// Its bytes on disk: pretty JSON, one newline at the end.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut bytes = serde_json::to_vec_pretty(self)
@@ -852,6 +869,125 @@ impl Report {
         }
         Ok(report)
     }
+}
+
+// ---- What the report is worth today ----------------------------------------
+
+/// What the report on disk is worth today.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Today {
+    /// There is no report.
+    None,
+    /// There is one, and it cannot be read.
+    Unreadable,
+    /// There is one, of a version newer than this harness reads.
+    Newer,
+    /// It was read.
+    Read(ReportToday),
+}
+
+/// A report that was read, held to the project as it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportToday {
+    /// Each suite the report has a result of, in its order.
+    pub suites: Vec<SuiteToday>,
+    /// The suites of the person's file it has no result of, in the file's
+    /// order. Empty when the file cannot be read.
+    pub no_result: Vec<String>,
+    /// How many suites the person's file holds; `None` when it cannot be
+    /// read.
+    pub in_file: Option<usize>,
+}
+
+/// One suite's last result, and what became since of what it ran. Its fields
+/// are apart because they are independent: a result can be a finding, of Rust
+/// that changed, by a suite the file no longer has.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SuiteToday {
+    /// The result.
+    pub report: SuiteReport,
+    /// Where it was made.
+    pub made: Made,
+    /// What became of the pieces in Rust since.
+    pub since: crate::inputs_check::Since,
+    /// What became of the suite in the person's file.
+    pub text: SuiteText,
+}
+
+impl SuiteToday {
+    /// The accepted pieces whose C was used because their Rust did not build
+    /// then: the result says nothing of their Rust.
+    pub fn not_in_it(&self) -> Vec<&str> {
+        without_rust(&self.report)
+    }
+}
+
+/// What became of a suite in the person's file since it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuiteText {
+    /// It says what ran.
+    Same,
+    /// It says something else.
+    Changed,
+    /// It is no longer there.
+    Gone,
+    /// The file cannot be read.
+    NotKnown,
+}
+
+/// What `ctx`'s report is worth today, `pieces_now` being the pieces in Rust
+/// now ([`crate::inputs_check::pieces_now`]). It reads, and runs and writes
+/// nothing; whatever is on disk, it never fails. A change to the C, to the
+/// tests or to a file they read is not seen: the report records none of them.
+pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]) -> Today {
+    let ledger = Ledger::of(ctx);
+    let path = report_path(&ledger);
+    if matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Today::None;
+    }
+    let report = match Report::load(&path, None) {
+        Ok(report) => report,
+        Err(Error::SchemaTooNew { .. }) => return Today::Newer,
+        Err(_) => return Today::Unreadable,
+    };
+    let file = suites_now(&ledger);
+    let made = crate::adopt::report_made(&ctx.root, &path);
+    let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let no_result = (file.iter().flatten())
+        .filter(|s| !(report.suites.iter()).any(|r| is(&r.suite.name, &s.name)))
+        .map(|s| s.name.clone())
+        .collect();
+    let suites = report.suites.into_iter().map(|report| SuiteToday {
+        made: made.at(&report.ran_at),
+        since: crate::inputs_check::since(&report.accepted, pieces_now),
+        text: match &file {
+            None => SuiteText::NotKnown,
+            Some(file) => match file.iter().find(|s| is(&s.name, &report.suite.name)) {
+                None => SuiteText::Gone,
+                Some(now) if *now == report.suite => SuiteText::Same,
+                Some(_) => SuiteText::Changed,
+            },
+        },
+        report,
+    });
+    Today::Read(ReportToday {
+        suites: suites.collect(),
+        no_result,
+        in_file: file.as_ref().map(Vec::len),
+    })
+}
+
+/// The suites of the person's file now, none when there is no file; `None`
+/// when it cannot be read.
+fn suites_now(ledger: &Ledger) -> Option<Vec<Suite>> {
+    let path = ledger.dir().join(DIR).join(SUITES_FILE);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        _ => {}
+    }
+    let bytes = crate::ledger::read_regular(&path, MAX_SUITES_BYTES).ok()?;
+    parse(std::str::from_utf8(&bytes).ok()?).ok()
 }
 
 /// The report's path in `ledger`.
@@ -1240,15 +1376,27 @@ pub fn verdict_lines(report: &SuiteReport, ledger_rel: &str, last: &[String]) ->
     lines
 }
 
+/// Said of a result that is taken out of the report because it is not known
+/// to have been made on this computer.
+pub fn not_kept_words(suite: &SuiteReport, made: Made) -> String {
+    let day = safe_line(suite.ran_at.get(..10).unwrap_or("no date"));
+    let why = match made {
+        Made::CameWith => "came with this project",
+        Made::NotKnown | Made::Here => "is not known to have been made on this computer",
+    };
+    format!("its earlier result ({day} UTC) {why}, so it is not kept")
+}
+
+/// The accepted pieces of `report` whose C was used.
+fn without_rust(report: &SuiteReport) -> Vec<&str> {
+    let c = report.accepted.iter().filter(|p| p.in_use != "rust");
+    c.map(|p| p.unit.as_str()).collect()
+}
+
 /// The accepted pieces whose C was used because their Rust does not build
 /// now: a pass, or a finding, says nothing of them.
 fn not_in_it(report: &SuiteReport, passes: bool) -> Option<String> {
-    let c: Vec<&str> = report
-        .accepted
-        .iter()
-        .filter(|p| p.in_use != "rust")
-        .map(|p| p.unit.as_str())
-        .collect();
+    let c = without_rust(report);
     let (first, more) = c.split_first()?;
     Some(format!(
         "{first}{}: accepted, but the Rust does not build now, so the C was used and this {} \

@@ -2907,6 +2907,11 @@ fn cmd_status(target: TargetArg) -> Result<u8> {
     // A program whose start the scan could not read: no piece will ever
     // hold it, said where the person reads where the program stands.
     say_start_gap(&ctx, &facts, &plan_doc, "status");
+    // What the two checks of the whole program last found, each only when it
+    // left a report: read from the reports, nothing started.
+    for line in harness_core::status::whole_check_lines(&ctx, &lookup) {
+        out(format!("status: {line}"));
+    }
     // Where the program was exported, and whether it still stands as
     // written: only when an export left its record.
     if let Some(line) = harness_core::status::export_line_now(&ctx) {

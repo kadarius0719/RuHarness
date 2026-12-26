@@ -1,0 +1,752 @@
+//! Every line, each state once, the expected texts written by hand.
+
+use super::*;
+use crate::inputs_check::{Counts, Report, ReportToday, Shape, Today};
+use crate::own_tests::{Suite, SuiteReport};
+use std::path::PathBuf;
+
+const REL: &str = "migration";
+const SAME: Since = Since {
+    changed: 0,
+    came: 0,
+    left: 0,
+    only_order: false,
+};
+
+fn changed(changed: usize, came: usize, left: usize) -> Since {
+    Since {
+        changed,
+        came,
+        left,
+        only_order: false,
+    }
+}
+
+fn piece(unit: &str, in_use: &str) -> Piece {
+    Piece {
+        unit: unit.into(),
+        rust: "blake3:00".into(),
+        in_use: in_use.into(),
+    }
+}
+
+/// A suite's result, made here on 2026-12-20, of Rust that is still the same.
+fn suite(name: &str, outcome: Outcome) -> SuiteToday {
+    SuiteToday {
+        report: SuiteReport {
+            suite: Suite {
+                name: name.into(),
+                first: Vec::new(),
+                run: "sh t.sh {program}".into(),
+                program: None,
+                env: BTreeMap::new(),
+                minutes: 30,
+            },
+            ran_at: "2026-12-20T23:30:00Z".into(),
+            outcome,
+            program: "p".into(),
+            pieces: 2,
+            stay_c: 0,
+            accepted: vec![piece("u-a", "rust")],
+            runs: Vec::new(),
+        },
+        made: Made::Here,
+        since: SAME,
+        text: SuiteText::Same,
+    }
+}
+
+fn with(mut s: SuiteToday, change: impl FnOnce(&mut SuiteToday)) -> SuiteToday {
+    change(&mut s);
+    s
+}
+
+fn own_of(suites: Vec<SuiteToday>, no_result: &[&str], in_file: Option<usize>) -> String {
+    let today = ot::Today::Read(ot::ReportToday {
+        suites,
+        no_result: no_result.iter().map(|s| s.to_string()).collect(),
+        in_file,
+    });
+    let line = own_tests_line(&today, REL, None).expect("a line");
+    let columns = format!("status: {line}").chars().count();
+    assert!(columns <= 100, "{columns}: {line}");
+    line
+}
+
+/// The line on these suites, every one of them in the file.
+fn own(suites: Vec<SuiteToday>) -> String {
+    let n = suites.len();
+    own_of(suites, &[], Some(n))
+}
+
+#[test]
+fn own_tests_that_pass_are_said_with_what_was_compared() {
+    use Outcome::Passes;
+    assert_eq!(own_tests_line(&ot::Today::None, REL, None), None);
+    assert_eq!(
+        own(vec![suite("cli", Passes)]),
+        "own tests: cli passes (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    let later = with(suite("unit", Passes), |s| {
+        s.report.ran_at = "2026-12-26T00:10:00Z".into();
+    });
+    assert_eq!(
+        own(vec![suite("cli", Passes), later]),
+        "own tests: 2 of 2 suites pass (2026-12-20 to 2026-12-26); the pieces' Rust is the \
+         same since"
+    );
+    // A pass is never said of Rust that was not in the program.
+    let without = |c: &[&str]| {
+        with(suite("cli", Passes), |s| {
+            s.report.accepted.extend(c.iter().map(|u| piece(u, "c")));
+        })
+    };
+    assert_eq!(
+        own(vec![without(&["u-b"])]),
+        "own tests: cli passes without the Rust of u-b (2026-12-20); the Rust is the same since"
+    );
+    assert_eq!(
+        own(vec![without(&["u-b", "u-c"]), suite("unit", Passes)]),
+        "own tests: cli passes without the Rust of 2 pieces (2026-12-20 UTC); 1 other passes"
+    );
+}
+
+#[test]
+fn a_finding_leads_the_line_by_its_name() {
+    use Outcome::{Passes, RustDoesNotPass};
+    let finding = |name: &str| suite(name, RustDoesNotPass);
+    assert_eq!(
+        own(vec![suite("unit", Passes), finding("cli")]),
+        "own tests: cli does not pass with the Rust (2026-12-20 UTC); 1 other passes"
+    );
+    assert_eq!(
+        own(vec![finding("cli"), finding("unit"), finding("long")]),
+        "own tests: cli and 2 more do not pass with the Rust (2026-12-20); the Rust is the same \
+         since"
+    );
+    assert_eq!(
+        own(vec![with(finding("cli"), |s| {
+            s.report.accepted.push(piece("u-b", "c"));
+        })]),
+        "own tests: cli does not pass with the Rust, without that of u-b (2026-12-20 UTC)"
+    );
+    // With other Rust, and with other lines of the suite, it is an old one.
+    assert_eq!(
+        own(vec![with(finding("cli"), |s| s.since = changed(2, 0, 0))]),
+        "own tests: cli did not pass with the Rust of 2026-12-20: harness own-tests run"
+    );
+    assert_eq!(
+        own(vec![with(finding("cli"), |s| s.text = SuiteText::Changed)]),
+        "own tests: cli did not pass with the Rust, as written 2026-12-20: harness own-tests run"
+    );
+    // Taking a suite out of the file does not take its finding away.
+    assert_eq!(
+        own_of(
+            vec![with(finding("cli"), |s| s.text = SuiteText::Gone)],
+            &[],
+            Some(0)
+        ),
+        "own tests: cli did not pass with the Rust (2026-12-20 UTC), and is no longer in \
+         suites.toml"
+    );
+}
+
+#[test]
+fn a_result_of_other_rust_is_old_and_no_pass() {
+    use Outcome::Passes;
+    let old = |since: Since| own(vec![with(suite("cli", Passes), |s| s.since = since)]);
+    assert_eq!(
+        old(changed(3, 0, 0)),
+        "own tests: run 2026-12-20 UTC, before the Rust of 3 pieces changed: harness own-tests run"
+    );
+    assert_eq!(
+        old(changed(0, 1, 0)),
+        "own tests: run 2026-12-20 UTC, before 1 piece came into Rust: harness own-tests run"
+    );
+    assert_eq!(
+        old(changed(0, 0, 2)),
+        "own tests: run 2026-12-20 UTC, before 2 pieces left Rust: harness own-tests run"
+    );
+    assert_eq!(
+        old(changed(3, 1, 2)),
+        "own tests: run 2026-12-20, before 6 pieces changed, came or left: harness own-tests run"
+    );
+    assert_eq!(
+        before(&[changed(3, 1, 2)])[0],
+        "before the Rust of 3 pieces changed, 1 piece came into Rust and 2 pieces left Rust"
+    );
+    assert_eq!(
+        old(Since {
+            only_order: true,
+            ..SAME
+        }),
+        "own tests: run 2026-12-20 UTC, before the plan's order changed: harness own-tests run"
+    );
+    // Beside one that still stands, which alone is counted among the passes.
+    assert_eq!(
+        own(vec![
+            suite("unit", Passes),
+            with(suite("cli", Passes), |s| s.since = changed(1, 0, 0)),
+        ]),
+        "own tests: cli ran 2026-12-20, before the Rust changed; 1 not shown: harness own-tests run"
+    );
+}
+
+#[test]
+fn the_file_of_suites_is_held_to_what_ran() {
+    use Outcome::Passes;
+    let cli = |text| with(suite("cli", Passes), |s| s.text = text);
+    assert_eq!(
+        own(vec![cli(SuiteText::Changed)]),
+        "own tests: cli changed in suites.toml since it ran (2026-12-20 UTC): harness own-tests run"
+    );
+    assert_eq!(
+        own_of(vec![cli(SuiteText::Gone)], &[], Some(0)),
+        "own tests: cli (2026-12-20 UTC) is no longer in suites.toml"
+    );
+    assert_eq!(
+        own_of(vec![suite("cli", Passes)], &["unit"], Some(2)),
+        "own tests: unit has no result yet; 1 other passes (2026-12-20 UTC): harness own-tests run"
+    );
+    assert_eq!(
+        own_of(Vec::new(), &["unit", "cli"], Some(2)),
+        "own tests: 2 suites have no result yet: harness own-tests run"
+    );
+    assert_eq!(
+        own_of(Vec::new(), &[], Some(0)),
+        "own tests: the report holds no result"
+    );
+    assert_eq!(
+        own_of(vec![cli(SuiteText::NotKnown)], &[], None),
+        "own tests: suites.toml cannot be read: harness own-tests run"
+    );
+}
+
+#[test]
+fn a_suite_that_says_nothing_of_the_rust_is_no_pass() {
+    use Outcome::*;
+    for (outcome, words) in [
+        (CDoesNotPass, "does not pass with the C (2026-12-20)"),
+        (StandInPasses, "passes with the stand-in (2026-12-20)"),
+        (
+            StandInOutOfTime,
+            "had not ended with the stand-in (2026-12-20)",
+        ),
+        (NotPrepared, "could not be prepared (2026-12-20)"),
+        (OutOfTime, "ran out of time with the C (2026-12-20)"),
+        (NotStarted, "could not be started (2026-12-20)"),
+        (
+            NothingInRust,
+            "ran with no piece's Rust in the program (2026-12-20)",
+        ),
+    ] {
+        assert_eq!(
+            own(vec![suite("cli", outcome)]),
+            format!("own tests: cli {words}: harness own-tests run")
+        );
+    }
+    assert_eq!(
+        own(vec![suite("cli", CDoesNotPass), suite("unit", OutOfTime)]),
+        "own tests: 2 suites say nothing of the Rust (2026-12-20 UTC): harness own-tests run"
+    );
+    assert_eq!(
+        own(vec![with(suite("cli", NothingInRust), |s| s
+            .report
+            .accepted
+            .clear())]),
+        "own tests: cli is ready, with no piece in Rust yet (2026-12-20 UTC)"
+    );
+}
+
+#[test]
+fn a_result_made_elsewhere_is_no_result_of_this_computers() {
+    use Outcome::{Passes, RustDoesNotPass};
+    let made = |made, outcome| with(suite("cli", outcome), |s| s.made = made);
+    assert_eq!(
+        own(vec![made(Made::CameWith, RustDoesNotPass)]),
+        "own tests: a result came with this project, not made on this computer: harness own-tests \
+         run"
+    );
+    assert_eq!(
+        own(vec![
+            made(Made::CameWith, Passes),
+            made(Made::CameWith, Passes)
+        ]),
+        "own tests: 2 results came with this project: harness own-tests run"
+    );
+    assert_eq!(
+        own(vec![made(Made::NotKnown, Passes)]),
+        "own tests: a result is not known to have been made on this computer: harness own-tests run"
+    );
+    // The words and the command are never cut, whatever the tool is called.
+    let today = ot::Today::Read(ot::ReportToday {
+        suites: vec![made(Made::NotKnown, Passes)],
+        no_result: Vec::new(),
+        in_file: Some(1),
+    });
+    let long = "t-src-a-tool-with-a-long-name";
+    assert_eq!(
+        own_tests_line(&today, "migration/tools/t", Some(long)).unwrap(),
+        format!(
+            "own tests: a result is not known to have been made on this computer: harness \
+             own-tests run --tool {long}"
+        )
+    );
+    assert_eq!(
+        own_tests_line(&today, "migration/tools/t-src-main", Some("t-src-main")).unwrap(),
+        "own tests: it is not known where a result was made: harness own-tests run --tool t-src-main"
+    );
+}
+
+#[test]
+fn a_report_that_cannot_be_read_is_said_so() {
+    assert_eq!(
+        own_tests_line(&ot::Today::Unreadable, REL, None).unwrap(),
+        "own tests: the report cannot be read: migration/own-tests/report.json"
+    );
+    assert_eq!(
+        own_tests_line(&ot::Today::Newer, REL, None).unwrap(),
+        "own tests: the report is of a newer version than this harness reads: \
+         migration/own-tests/report.json"
+    );
+    assert_eq!(
+        real_inputs_line(&Today::Unreadable, None, REL, None).unwrap(),
+        "real inputs: its record could not be read: migration/inputs-check.json"
+    );
+    assert_eq!(real_inputs_line(&Today::None, None, REL, None), None);
+}
+
+/// Whatever a full file's results are and however long its names, a line is
+/// at most 100 columns and leads with the finding.
+#[test]
+fn eight_suites_with_long_names_stay_in_one_line() {
+    use Outcome::*;
+    let name = |i: usize| format!("{i}{}", "n".repeat(31));
+    let mut suites = vec![
+        suite(&name(0), Passes),
+        suite(&name(1), RustDoesNotPass),
+        with(suite(&name(2), RustDoesNotPass), |s| {
+            s.since = changed(1, 1, 1)
+        }),
+        with(suite(&name(3), Passes), |s| s.since = changed(9, 0, 0)),
+        suite(&name(4), CDoesNotPass),
+        with(suite(&name(5), Passes), |s| s.text = SuiteText::Changed),
+        with(suite(&name(6), Passes), |s| s.text = SuiteText::Gone),
+    ];
+    let line = own_of(suites.clone(), &[&name(7)], Some(7));
+    assert_eq!(
+        line,
+        "own tests: 1nnnnnnnnnnn… does not pass with the Rust (2026-12-20); 7 not shown"
+    );
+    // Whichever comes first.
+    while !suites.is_empty() {
+        suites.remove(usize::from(suites.len() > 1));
+        own_of(suites.clone(), &[&name(7)], Some(7));
+    }
+}
+
+fn inputs(runs: u64) -> ReportToday {
+    let shape = Shape {
+        args: vec!["-c".into(), "{input}".into()],
+        ..crate::inputs_check::shapes(&["-c".into()], &[]).0.remove(0)
+    };
+    ReportToday {
+        report: Report {
+            schema: crate::inputs_check::SCHEMA_NAME.into(),
+            schema_version: 1,
+            ran_at: "2026-12-20T23:30:00Z".into(),
+            programs: crate::inputs_check::Programs {
+                c: "c".into(),
+                mixed: Some("m".into()),
+            },
+            pieces: vec![piece("u-a", "rust")],
+            mixed_link: None,
+            run_timeout_secs: 10,
+            shapes: vec![shape],
+            shapes_left_out: 0,
+            counts: Counts {
+                inputs_run: runs as usize,
+                runs,
+                identical: runs,
+                ..Counts::default()
+            },
+            differences: Vec::new(),
+            named: None,
+            no_library: Vec::new(),
+            plan_pieces: Some(2),
+            stay_c: 0,
+        },
+        state: State::Fresh,
+        since: SAME,
+        made: Made::Here,
+    }
+}
+
+fn real(mut r: ReportToday, change: impl FnOnce(&mut ReportToday)) -> String {
+    change(&mut r);
+    let line = real_inputs_line(&Today::Read(Box::new(r)), Some("u-main"), REL, None).unwrap();
+    let columns = format!("status: {line}").chars().count();
+    assert!(columns <= 100, "{columns}: {line}");
+    line
+}
+
+#[test]
+fn real_inputs_are_said_in_the_readmes_words_where_they_fit() {
+    assert_eq!(
+        real(inputs(5_784), |_| {}),
+        "real inputs: 5,784 runs, all agree (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    let two = |r: &mut ReportToday| r.report.counts.inputs_run = 2;
+    assert_eq!(
+        real(inputs(2), two),
+        "real inputs: 2 runs, all agree (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    assert_eq!(
+        real(inputs(1), |_| {}),
+        "real inputs: 1 run, it agrees (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    assert_eq!(
+        real(inputs(5_784), |r| {
+            r.report.counts.identical = 5_700;
+            r.report.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 84)]);
+        }),
+        "real inputs: 5,784 runs, 5,700 agree, 84 could not be compared (2026-12-20 UTC)"
+    );
+    assert_eq!(
+        real(inputs(5_784), |r| r.report.shapes[0].one_result =
+            Some(true)),
+        "real inputs: 5,784 runs, all agree, and every input gave the same output (2026-12-20 UTC)"
+    );
+    assert_eq!(
+        real(inputs(5_784), |r| r.report.counts.different = 3),
+        "real inputs: 3 of 5,784 runs differ (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    assert_eq!(
+        real(inputs(4), |r| {
+            r.report.counts.identical = 0;
+            r.report.counts.skipped = BTreeMap::from([("c-timed-out".to_string(), 4)]);
+        }),
+        "real inputs: no run could be compared (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    assert_eq!(
+        real(inputs(4), |r| r.report.mixed_link = Some("ld: no".into())),
+        "real inputs: the program did not link (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+    assert_eq!(
+        real(inputs(0), |_| {}),
+        "real inputs: no run was made (2026-12-20 UTC); the pieces' Rust is the same since"
+    );
+}
+
+/// A piece whose C was in the program is named; in an older report of the
+/// program cargo built, the record leaves open whether it was.
+#[test]
+fn real_inputs_are_not_said_of_rust_that_was_not_in_the_program() {
+    let c = |r: &mut ReportToday| r.report.pieces.push(piece("u-b", "c"));
+    assert_eq!(
+        real(inputs(5_784), c),
+        "real inputs: 5,784 runs, all agree (2026-12-20 UTC), without the Rust of u-b"
+    );
+    assert_eq!(
+        real(inputs(5_784), |r| {
+            c(r);
+            r.report.pieces.push(piece("u-main", "rust"));
+        }),
+        "real inputs: 5,784 runs, all agree (2026-12-20 UTC), perhaps without the Rust of u-b"
+    );
+}
+
+#[test]
+fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
+    let old = |state, since| {
+        move |r: &mut ReportToday| {
+            r.state = state;
+            r.since = since;
+        }
+    };
+    assert_eq!(
+        real(inputs(4), old(State::OutOfDate, changed(3, 0, 0))),
+        "real inputs: not run since the last change (run 2026-12-20 UTC): harness inputs check"
+    );
+    assert_eq!(
+        real(inputs(4), old(State::OtherFiles, SAME)),
+        "real inputs: not run since the last change (run 2026-12-20 UTC): harness inputs check"
+    );
+    assert_eq!(
+        real(inputs(4), |r| {
+            old(State::OutOfDate, changed(3, 0, 0))(r);
+            r.report.counts.different = 3;
+        }),
+        "real inputs: 3 of 4 runs differed before the last change (2026-12-20): harness inputs \
+         check"
+    );
+    assert_eq!(
+        real(inputs(4), |r| r.made = Made::CameWith),
+        "real inputs: a report came with this project: harness inputs check"
+    );
+    assert_eq!(
+        real(inputs(4), |r| r.made = Made::NotKnown),
+        "real inputs: a report not known to have been made on this computer: harness inputs check"
+    );
+}
+
+/// A project adopted here, two accepted pieces `u-a` and `u-b` in it, on disk.
+struct OnDisk {
+    ctx: TargetContext,
+}
+
+impl OnDisk {
+    fn new(tag: &str) -> OnDisk {
+        OnDisk::with_report(tag, None)
+    }
+
+    /// One that brought `report` of own tests along.
+    fn with_report(tag: &str, report: Option<&str>) -> OnDisk {
+        crate::adopt::testing::adoption_file();
+        let root = std::env::temp_dir().join(format!(
+            "ruharness-status-whole-{tag}-{}-{}",
+            std::process::id(),
+            crate::hash::random_hex(4)
+        ));
+        let dir = root.join("migration");
+        std::fs::create_dir_all(dir.join("own-tests")).expect("ledger");
+        if let Some(report) = report {
+            std::fs::write(dir.join("own-tests/report.json"), report).expect("report");
+        }
+        std::fs::write(dir.join("facts.jsonl"), "").expect("facts");
+        let config = "schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"";
+        let root = root.canonicalize().expect("root");
+        crate::adopt::adopt(&root).expect("adopt");
+        let project = OnDisk {
+            ctx: TargetContext {
+                ledger: root.join("migration"),
+                root,
+                tool: None,
+                config: toml::from_str(config).expect("config"),
+            },
+        };
+        project
+            .rust("u-a", "1")
+            .rust("u-b", "1")
+            .plan("u-a", "u-b", "verified");
+        project
+    }
+
+    fn rust(&self, unit: &str, text: &str) -> &OnDisk {
+        let dir = Ledger::of(&self.ctx).unit_dir(unit).join("rs/src");
+        std::fs::create_dir_all(&dir).expect("crate");
+        std::fs::write(dir.join("lib.rs"), text).expect("lib.rs");
+        self
+    }
+
+    /// `second` depends on `first`, which puts it after it.
+    fn plan(&self, first: &str, second: &str, status: &str) -> &OnDisk {
+        let unit = |id: &str, status: &str, on: &str| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nstatus = \"{status}\"\nsymbols = []\nfiles = []\n\
+                 depends_on = [{on}]\n[unit.oracle]\nkind = \"x\"\nrust_crate = \"rs\"\n\n"
+            )
+        };
+        let text = format!(
+            "schema_version = 1\n\n{}{}",
+            unit(first, "verified", ""),
+            unit(second, status, &format!("\"{first}\""))
+        );
+        std::fs::write(Ledger::of(&self.ctx).plan_path(), text).expect("plan");
+        self
+    }
+
+    fn pieces(&self) -> Vec<(String, String)> {
+        ic::pieces_now(&self.ctx)
+    }
+
+    fn accepted(&self) -> Vec<Piece> {
+        let piece = |(unit, rust)| Piece {
+            unit,
+            rust,
+            in_use: "rust".into(),
+        };
+        self.pieces().into_iter().map(piece).collect()
+    }
+
+    fn own(&self) -> PathBuf {
+        ot::report_path(&Ledger::of(&self.ctx))
+    }
+
+    fn own_file(&self, name: &str) -> PathBuf {
+        let dir = self.own().parent().expect("a folder").to_path_buf();
+        std::fs::create_dir_all(&dir).expect("folder");
+        dir.join(name)
+    }
+
+    /// The suites `cli` and `unit` ran now, of the Rust as it is.
+    fn ran(&self) -> &OnDisk {
+        self.own_file("report.json");
+        let mut report = ot::Report::load(&self.own(), None).expect("reads");
+        for name in ["cli", "unit"] {
+            let mut suite = suite(name, Outcome::Passes).report;
+            suite.ran_at = crate::ledger::now_utc();
+            suite.accepted = self.accepted();
+            report.put(suite);
+        }
+        std::fs::write(self.own(), report.to_bytes().expect("bytes")).expect("report");
+        self
+    }
+
+    fn suites(&self, names: &[&str], run: &str) -> &OnDisk {
+        let text = names
+            .iter()
+            .map(|n| format!("[[suite]]\nname = \"{n}\"\nrun = \"{run}\"\n"));
+        std::fs::write(self.own_file("suites.toml"), text.collect::<String>()).expect("suites");
+        self
+    }
+
+    /// Each suite's name, where it was made, what became of the Rust and of
+    /// the text.
+    fn today(&self) -> Vec<(String, Made, Since, SuiteText)> {
+        match ot::today(&self.ctx, &self.pieces()) {
+            ot::Today::Read(read) => (read.suites.into_iter())
+                .map(|s| (s.report.suite.name, s.made, s.since, s.text))
+                .collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let plan = crate::Plan::load(&Ledger::of(&self.ctx).plan_path()).expect("plan");
+        whole_check_lines(&self.ctx, &Lookup::new(&plan))
+    }
+}
+
+/// The report on disk held to the project on disk, each state once.
+#[test]
+fn own_tests_are_held_to_the_project_as_it_is() {
+    const RUN: &str = "sh t.sh {program}";
+    let p = OnDisk::new("own");
+    assert_eq!(ot::today(&p.ctx, &p.pieces()), ot::Today::None);
+    p.ran().suites(&["cli", "unit"], RUN);
+    let both = |made, since, text| {
+        ["cli", "unit"]
+            .map(|n| (n.to_string(), made, since, text))
+            .to_vec()
+    };
+    let same = both(Made::Here, SAME, SuiteText::Same);
+    assert_eq!(p.today(), same);
+
+    // The Rust: one piece's changed, one taken back, both again as they were.
+    p.rust("u-a", "2");
+    assert_eq!(
+        p.today(),
+        both(Made::Here, changed(1, 0, 0), SuiteText::Same)
+    );
+    p.rust("u-a", "1").plan("u-a", "u-b", "pending");
+    assert_eq!(
+        p.today(),
+        both(Made::Here, changed(0, 0, 1), SuiteText::Same)
+    );
+    p.ran().plan("u-a", "u-b", "verified");
+    assert_eq!(
+        p.today(),
+        both(Made::Here, changed(0, 1, 0), SuiteText::Same)
+    );
+    p.ran().plan("u-b", "u-a", "verified");
+    let order = Since {
+        only_order: true,
+        ..SAME
+    };
+    assert_eq!(p.today(), both(Made::Here, order, SuiteText::Same));
+    p.plan("u-a", "u-b", "verified");
+    assert_eq!(p.today(), same);
+
+    // The file: rewritten, a suite gone and one new, not to be read, gone.
+    p.suites(&["cli", "unit"], "sh other.sh {program}");
+    assert_eq!(p.today(), both(Made::Here, SAME, SuiteText::Changed));
+    p.suites(&["CLI", "new"], RUN);
+    let ot::Today::Read(read) = ot::today(&p.ctx, &p.pieces()) else {
+        panic!("not read");
+    };
+    let texts: Vec<_> = read.suites.iter().map(|s| s.text).collect();
+    assert_eq!(texts, [SuiteText::Changed, SuiteText::Gone]);
+    assert_eq!(
+        (read.no_result, read.in_file),
+        (vec!["new".into()], Some(2))
+    );
+    p.suites(&["cli"], "no program \\q");
+    assert_eq!(p.today(), both(Made::Here, SAME, SuiteText::NotKnown));
+
+    // The report: damaged, newer, and as it came with the project.
+    let text = std::fs::read_to_string(p.own()).expect("report");
+    std::fs::write(p.own(), "{ damaged").expect("write");
+    assert_eq!(ot::today(&p.ctx, &p.pieces()), ot::Today::Unreadable);
+    let newer = text.replace("\"schema_version\": 1", "\"schema_version\": 99");
+    assert_ne!(newer, text);
+    std::fs::write(p.own(), newer).expect("write");
+    assert_eq!(ot::today(&p.ctx, &p.pieces()), ot::Today::Newer);
+    let _ = std::fs::remove_dir_all(&p.ctx.root);
+    let p = OnDisk::with_report("own-came", Some(&text));
+    p.suites(&["cli", "unit"], RUN);
+    assert_eq!(p.today(), both(Made::CameWith, SAME, SuiteText::Same));
+
+    // One run before the adoption, in a file that is not the one that came.
+    let mut report = ot::Report::load(&p.own(), None).expect("reads");
+    report.suites[0].ran_at = "2020-01-01T00:00:00Z".into();
+    std::fs::write(p.own(), report.to_bytes().expect("bytes")).expect("write");
+    let made: Vec<Made> = p.today().into_iter().map(|s| s.1).collect();
+    assert_eq!(made, [Made::NotKnown, Made::Here]);
+    let made = crate::adopt::report_made(&p.ctx.root, &p.own());
+    let out = report.take_out_not_made_here(made);
+    assert_eq!(report.suites.len(), 1);
+    assert_eq!(report.suites[0].suite.name, "unit");
+    assert_eq!(
+        (out[0].0.suite.name.as_str(), out[0].1),
+        ("cli", Made::NotKnown)
+    );
+    assert_eq!(
+        ot::not_kept_words(&out[0].0, out[0].1),
+        "its earlier result (2020-01-01 UTC) is not known to have been made on this computer, so \
+         it is not kept"
+    );
+    assert_eq!(
+        ot::not_kept_words(&out[0].0, Made::CameWith),
+        "its earlier result (2020-01-01 UTC) came with this project, so it is not kept"
+    );
+    let _ = std::fs::remove_dir_all(&p.ctx.root);
+}
+
+/// Both lines from what is on disk, the check on real inputs first, and
+/// nothing where neither left a report.
+#[test]
+fn the_lines_come_from_the_reports_on_disk() {
+    let p = OnDisk::new("lines");
+    assert_eq!(p.lines(), Vec::<String>::new());
+    p.ran().suites(&["cli", "unit"], "sh t.sh {program}");
+    let mut report = inputs(7).report;
+    report.pieces = p.accepted();
+    report.ran_at = crate::ledger::now_utc();
+    let path = ic::report_path(&Ledger::of(&p.ctx));
+    std::fs::write(&path, report.to_bytes().expect("bytes")).expect("report");
+    let lines = p.lines();
+    let day = &report.ran_at[..10];
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "real inputs: 7 runs, all agree ({day} UTC); the pieces' Rust is the same since"
+            ),
+            format!(
+                "own tests: 2 of 2 suites pass ({day} UTC); the pieces' Rust is the same since"
+            )
+        ]
+    );
+    // What cannot be read is a line, never an error.
+    std::fs::write(&path, "[]").expect("write");
+    std::fs::write(p.own(), "").expect("write");
+    assert_eq!(
+        p.lines(),
+        [
+            "real inputs: its record could not be read: migration/inputs-check.json",
+            "own tests: the report cannot be read: migration/own-tests/report.json"
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&p.ctx.root);
+}
