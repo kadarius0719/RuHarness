@@ -22,15 +22,19 @@ Download RuHarness and go into its folder.
 ```bash
 git clone https://github.com/kadarius0719/RuHarness.git ~/code/RuHarness && cd ~/code/RuHarness
 ```
-Build the `harness` program; it is done when the last line ends in `` (executable `harness`) ``.
+Build the three programs: `harness` (the commands), `harness-tui` (the cockpit) and `harness-mcp` (lets the cockpit's chat read your project); it is done when the last line ends in `` (executable `harness-mcp`) ``.
 ```bash
-cargo install --locked --path crates/harness-cli
+cargo install --locked --path crates/harness-cli && cargo install --locked --path crates/harness-tui && cargo install --locked --path crates/harness-mcp
 ```
 Check that everything is there (a few seconds); a line starting `doctor: MISSING` says what to install, and a `doctor: note` line is fine for this page.
 ```bash
 harness doctor
 ```
-Look for: `doctor: this computer is ready to migrate a C program` as the last line.
+Look for one of these as the last line:
+
+- `doctor: this computer is ready to migrate a C program`: go on. It found something that can write the Rust; if that is Claude Code, it did not check that you are signed in.
+- `doctor: this computer can map, plan and judge a C program, but nothing here can write the Rust yet: …`: go on too. On this page you write the answers yourself, so no model is needed.
+- `1 thing is missing; fix it and run harness doctor again` (or `2 things are missing; …`): do what the `doctor: MISSING` lines say, then paste the box again.
 
 See it work before anything else (about half a minute, no model and no account): the demo writes a small made-up C program into a new folder, `harness-demo`, where you stand, and moves it to Rust. The Rust was written beforehand, and the first answer is wrong on purpose.
 ```bash
@@ -158,6 +162,16 @@ cd ~/lzg-map && sed -i '' 's/0x0100_000b/0x0100_000a/' migration/tools/t-lzg/uni
 The harness read liblzg's C and cut it into pieces.
 You gave it a test program and a Rust version of one piece by hand, which a model would normally write.
 The judge ran the C and your Rust through that test, compared what they print, and caught the digit you changed.
+
+## Now your own program
+
+Go to your project's folder and open the cockpit.
+```bash
+cd ~/path/to/your-project && harness-tui
+```
+Before you press Space, read [Your own program](../README.md#your-own-program): two things to look at first, then what each screen asks you. [Will my program fit?](topics/map.md#will-my-program-fit) says which programs do not fit yet.
+
+## Where to read on
 
 If a screen does not match, the full walk with every screen and what to do is docs/TESTING-GUIDE.md (Part 0 for setup, Part 12 for this path, Troubleshooting at the end);
 the ideas are in docs/TUTORIAL.md;
