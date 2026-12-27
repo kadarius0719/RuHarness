@@ -643,6 +643,23 @@ pub enum LoadWhy {
     Reaped,
     /// `g`: the pairs are re-read, and the outcome is said.
     Key,
+    /// `g` and a command's end, in one request not yet started.
+    KeyAtEnd,
+}
+
+impl LoadWhy {
+    /// The reason of one request made for `self` and for `other`.
+    fn and(self, other: LoadWhy) -> LoadWhy {
+        match (self.min(other), self.max(other)) {
+            (LoadWhy::Reaped, LoadWhy::Key) => LoadWhy::KeyAtEnd,
+            (_, strongest) => strongest,
+        }
+    }
+
+    /// The person asked for it.
+    fn by_key(self) -> bool {
+        self >= LoadWhy::Key
+    }
 }
 
 /// A read finished: which reason to apply it with, or `None` when it must
@@ -668,6 +685,32 @@ pub fn fold_loaded(asked: &mut Vec<(u64, LoadWhy)>, seq: u64) -> Option<LoadWhy>
         }
         None => Some(why),
     }
+}
+
+/// Start the read the app asked for ([`App::read_to_start`]), and hand it the
+/// one that finished: the requests in flight fold (the loader answers the
+/// latest), so each finished read carries the strongest reason asked for up to
+/// it, and one that a later read supersedes is dropped ([`fold_loaded`]).
+/// Whether a finished read was handed to the app (the screen may differ; a
+/// read starting or ending shows in `app.loading`, the frame's face).
+pub fn pump_loads(
+    app: &mut App,
+    loader: &mut crate::load::Loader,
+    whys: &mut Vec<(u64, LoadWhy)>,
+) -> bool {
+    if let Some(why) = app.read_to_start() {
+        let seq = loader.request(&app.config.target);
+        whys.push((seq, why));
+    }
+    let mut applied = false;
+    if let Some(loaded) = loader.poll() {
+        if let Some(why) = fold_loaded(whys, loaded.seq) {
+            app.on_loaded(loaded.result, why);
+            applied = true;
+        }
+    }
+    app.loading = loader.loading();
+    applied
 }
 
 /// What a dialog is for.
@@ -1376,7 +1419,8 @@ pub struct App {
     pub load_request: Option<LoadWhy>,
     /// A read is under way (set by the event loop).
     pub loading: bool,
-    /// A command ended, and no read after its end was good yet.
+    /// A command ended, and the read after its end has not said yet what came
+    /// of it ([`App::chat_after_read`]).
     end_to_read: bool,
     /// The open diff wrapped at `.0` columns (a view cache).
     pub diff_rows: Option<(usize, Vec<ratatui::text::Line<'static>>)>,
@@ -2100,12 +2144,12 @@ impl App {
             if why >= LoadWhy::Reaped {
                 self.reload_project();
             }
-            if why == LoadWhy::Key {
+            if why.by_key() {
                 self.notice = notice("re-read");
             }
             return;
         }
-        self.load_request = Some(self.load_request.map_or(why, |w| w.max(why)));
+        self.load_request = Some(self.load_request.map_or(why, |w| w.and(why)));
     }
 
     /// Re-read the ledger now, on this thread (the preflight, the snapshot,
@@ -2143,7 +2187,7 @@ impl App {
         let read = match result {
             Ok(read) => read,
             Err(e) => {
-                let asked = why == LoadWhy::Key;
+                let asked = why.by_key();
                 let new = self.last_load_error.as_deref() != Some(e.as_str());
                 if self.last_load_error.replace(e.clone()).is_none() {
                     self.start_note_unread();
@@ -2165,7 +2209,6 @@ impl App {
         };
         self.read_is_good();
         self.project_wait_seen(self.screen_now());
-        self.end_to_read = false;
         self.snapshot = read.snapshot;
         self.walk = read.walk;
         self.holder = read.holder;
@@ -2202,7 +2245,7 @@ impl App {
         if let Some(n) = self.plan_before.take() {
             self.plan_notice = Some(plan_notice_words(n, self.snapshot.piece_count()));
         }
-        if why == LoadWhy::Key {
+        if why.by_key() {
             self.notice = notice("re-read");
         }
         if reaped {

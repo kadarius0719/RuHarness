@@ -2030,6 +2030,7 @@ impl App {
     /// land): the owed outcome goes to the chat — or, its request gone, to
     /// the chat's next message, or to the transcript only (§3.3).
     pub(super) fn chat_after_read(&mut self, failed: Option<&str>) {
+        self.end_to_read = false;
         for owed in std::mem::take(&mut self.asks.outcome) {
             self.chat_owed(owed, failed);
         }

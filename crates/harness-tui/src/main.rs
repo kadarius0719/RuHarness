@@ -23,7 +23,7 @@
 
 #![forbid(unsafe_code)]
 
-use harness_tui::app::{Act, App, Command, Config, LayoutMode, LoadWhy};
+use harness_tui::app::{pump_loads, Act, App, Command, Config, LayoutMode, LoadWhy};
 use harness_tui::chat::{self, runtime::Procs};
 use harness_tui::frames::Pacer;
 use harness_tui::handedit;
@@ -749,30 +749,6 @@ fn finish_edit(
     };
     *guard(&KEPT_EDITS) = app.kept_paths();
     result
-}
-
-/// Start the loads the app asked for, and hand it the ones that finished:
-/// the requests in flight fold (the loader answers the latest), so each
-/// finished load carries the strongest reason asked for up to it — and one
-/// that a later reaped or asked-for read supersedes is dropped
-/// (`app::fold_loaded`).
-/// Whether a finished load was handed to the app (the screen may differ;
-/// a read starting or ending shows in `app.loading`, the frame's face).
-fn pump_loads(app: &mut App, loader: &mut Loader, whys: &mut Vec<(u64, LoadWhy)>) -> bool {
-    if let Some(why) = app.load_request.filter(|why| !app.read_later(*why)) {
-        app.load_request = None;
-        let seq = loader.request(&app.config.target);
-        whys.push((seq, why));
-    }
-    let mut applied = false;
-    if let Some(loaded) = loader.poll() {
-        if let Some(why) = harness_tui::app::fold_loaded(whys, loaded.seq) {
-            app.on_loaded(loaded.result, why);
-            applied = true;
-        }
-    }
-    app.loading = loader.loading();
-    applied
 }
 
 /// Quit (docs/CHAT-PANE-DESIGN.md §1.4): the chat's turn interrupted and

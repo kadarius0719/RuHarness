@@ -202,9 +202,19 @@ impl App {
 
     /// A `g` while a run waits and a read is on its way: its read is made
     /// after that one. The loader would drop the one on its way for it, and
-    /// a run that is stopping would wait for both.
-    pub fn read_later(&self, why: LoadWhy) -> bool {
+    /// a run that is stopping would wait for both. Not one that a command's
+    /// end is in too: the read on its way began before that end, and what
+    /// came of the command is said by one that began after it.
+    pub(super) fn read_later(&self, why: LoadWhy) -> bool {
         why == LoadWhy::Key && self.loading && self.run_stands()
+    }
+
+    /// The request to give to the loader now, taken; none while there is no
+    /// request, or it is made later ([`App::read_later`]).
+    pub(super) fn read_to_start(&mut self) -> Option<LoadWhy> {
+        let why = self.load_request.filter(|why| !self.read_later(*why))?;
+        self.load_request = None;
+        Some(why)
     }
 
     /// A read failed while a run stands still: one that is stopping waits

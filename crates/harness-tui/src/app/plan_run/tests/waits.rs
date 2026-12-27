@@ -8,6 +8,7 @@
 use super::*;
 use crate::view::tests::unread::{fails, lands, Mistake};
 
+mod orders;
 mod says;
 
 /// What the run's own line says while it waits.
@@ -2376,4 +2377,54 @@ fn leaving_the_tools_screen_stops_a_run_that_sent_nothing() {
         assert_eq!(a.plan_run_step(quiet()), Command::None);
         assert!(!a.chat.has_conversation(), "nothing was sent");
     }
+}
+
+/// Leaving the tool's screen with something of the chat's still untold: the
+/// screen is left only with that chat ended, so that no chat waits for an
+/// outcome where no read would tell it. The command had ended, and the read
+/// after its end has failed while the run waits, or is only asked for yet.
+#[test]
+fn leaving_the_tools_screen_leaves_no_chat_that_waits_to_be_told() {
+    for failed in [true, false] {
+        let tag = format!("plan-waits-leave-owed-{failed}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        a.project = Some(crate::app::project_view::ProjectState {
+            shown: false,
+            ..crate::app::project_view::ProjectState::read(&a.config.target)
+        });
+        at_the_test_program(&mut a, &log);
+        // While the command runs the screen is not left.
+        a.choose(&crate::menu::item("Back", Action::BackToProject, None));
+        assert!(!a.in_project_view() && matches!(a.mode, Mode::Normal));
+        exits(&mut a, 1);
+        let _mistake = Mistake::in_config(&a);
+        if failed {
+            fails(&mut a, LoadWhy::Reaped);
+        }
+        assert!(!a.asks.outcome.is_empty(), "it is owed");
+        a.choose(&crate::menu::item("Back", Action::BackToProject, None));
+        assert!(!a.in_project_view(), "it asks: the chat ends with it");
+        a.leave_tool(true);
+        assert!(a.in_project_view() && a.plan_run.is_none());
+        assert!(!a.chat.has_conversation(), "no chat waits for it");
+    }
+}
+
+/// What a command came to is said by a read that began after it ended: a good
+/// one that began before leaves the read after the end to be made, and the
+/// chat untold.
+#[test]
+fn a_read_begun_before_the_end_leaves_the_one_after_it_to_be_made() {
+    let tmp = TmpDir::new("plan-waits-end-to-read");
+    let (mut a, log) = started("plan-waits-end-to-read", &tmp);
+    at_the_test_program(&mut a, &log);
+    a.loading = true;
+    exits(&mut a, 1);
+    let good = || crate::load::read(&a.config.target).unwrap();
+    let (before, after) = (good(), good());
+    assert!(a.on_loaded(Ok(before), LoadWhy::Tick));
+    assert!(a.end_to_read && !a.asks.outcome.is_empty());
+    assert!(a.on_loaded(Ok(after), LoadWhy::Reaped));
+    assert!(!a.end_to_read && a.asks.outcome.is_empty());
 }
