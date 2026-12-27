@@ -50,6 +50,9 @@ impl App {
         inputs::CardContext {
             inputs_dir: self.inputs_dir(),
             config_file: self.inputs_config_file(),
+            space_to_features: self
+                .advice(&Selection::Inputs)
+                .is_some_and(|a| a.at == Some(Selection::Features)),
         }
     }
 

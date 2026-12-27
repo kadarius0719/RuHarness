@@ -280,7 +280,7 @@ impl App {
 
     /// The check on real inputs ended and the read after it landed: the runs
     /// compared agree — on to the write; else the run ends, saying what it
-    /// found or why it did not finish.
+    /// found or how it ended.
     fn plan_run_inputs_ended(&mut self, mut f: Finishing) {
         let read = &self.snapshot.inputs;
         let found = read.fresh().map(|r| (r.counts.runs, r.counts.different));
@@ -320,6 +320,8 @@ impl App {
                 "No real-input run was made: the program was not written.".into(),
                 None,
             ),
+            // It did not finish; or it did, and its report does not stand for
+            // the program as it is now (a piece's Rust changed meanwhile).
             _ => {
                 let (code, signal) = self
                     .run
@@ -332,12 +334,12 @@ impl App {
                         n.refusal()
                     ),
                     Some(n) => format!(
-                        "The check on real inputs did not finish ({}) — read the log (L); the \
-                         program was not written.",
+                        "The run could not go on from the check on real inputs ({}) — read the \
+                         log (L); the program was not written.",
                         n.outcome_words(code, signal.as_deref())
                     ),
-                    None => "The check on real inputs did not finish — the program was not \
-                             written."
+                    None => "The run could not go on from the check on real inputs — read the \
+                             log (L); the program was not written."
                         .into(),
                 };
                 (words, None)

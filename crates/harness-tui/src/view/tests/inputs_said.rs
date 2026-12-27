@@ -133,7 +133,7 @@ fn a_report_from_elsewhere_is_told_without_its_result() {
             what,
             &Seen {
                 row: Row::Elsewhere,
-                word: "run here",
+                word: "run again",
                 card: &format!(
                     "a report {from}. What it found is not shown, and does not count. Check the \
                      real inputs here, on this computer. Your own inputs go in"
@@ -346,8 +346,8 @@ fn a_piece_whose_c_was_in_the_program_is_named_wherever_it_agrees() {
             row: Row::PieceInC,
             word: "less Rust",
             card: &format!(
-                "{last} A piece named there is accepted in Rust, and its C was in that program. \
-                 Re-check that piece, then check the real inputs again."
+                "{last} Each piece whose Rust it was without is accepted, and its C was in that \
+                 program. Re-check each such piece, then check the real inputs again."
             ),
             next: &format!("open {U} — its C was in the program that was compared"),
             action: Action::OpenUnit(U.into()),
@@ -401,7 +401,15 @@ fn one_way_and_a_piece_in_c_are_both_said() {
         app.snapshot.inputs.state_words(),
         format!("831 runs agree, {tail}")
     );
-    assert!(joined(&card(&mut app)).contains("But the program was run one way only, with -c."));
+    // Space opens the piece here: the card does not say it goes to Features.
+    let all = joined(&card(&mut app));
+    assert!(
+        all.contains("But the program was run one way only, with -c."),
+        "{all}"
+    );
+    let ways = "To add ways, state your features on the Features row.";
+    assert!(all.contains(ways), "{all}");
+    assert!(!all.contains("Space goes there"), "{all}");
     // The status line after such a check.
     let pending = app.act_argv(Act::CheckInputs, None, None, None).unwrap();
     app.on_spawned(&pending);
@@ -415,6 +423,99 @@ fn one_way_and_a_piece_in_c_are_both_said() {
         last.starts_with(&format!("Check on real inputs — 831 runs agree, {tail}")),
         "{last}"
     );
+}
+
+/// In every state of a report whose card says to state features on the Features
+/// row, it says that Space goes there when Space does, and only then; pressed,
+/// Space goes where it says. With more than one program's start there is no
+/// features step to go to.
+#[test]
+fn the_card_says_space_goes_to_the_features_row_only_where_it_does() {
+    let mut app = with_report(
+        &crate::app::tests::app_of_without_features("targets/zopfli", "said-space"),
+        |_| {},
+    );
+    let read = app.snapshot.inputs.clone();
+    let ic::Today::Read(mut base) = read.today.clone() else {
+        panic!("{:?}", read.today);
+    };
+    // Of a program with its start in Rust, as a finished one is.
+    base.report.pieces.push(Piece {
+        unit: super::inputs::START.into(),
+        rust: "blake3:start".into(),
+        in_use: "rust".into(),
+    });
+    let none = harness_core::features::FeatureSnapshot::None;
+    let mut met: Vec<(Row, bool)> = Vec::new();
+    for (today, start) in every_report(&base) {
+        let today = ic::Today::Read(Box::new(today));
+        let read = (read.clone()).with_today(today, start, "migration", &none);
+        for no_single_main in [false, true] {
+            app.snapshot.inputs = read.clone();
+            app.features.no_single_main = no_single_main;
+            let state = read.row();
+            let what = format!("{state:?}, no single main: {no_single_main}");
+            let lines = crate::inputs::card(&read, &app.inputs_card_context());
+            let says = |words: &str| lines.iter().any(|l| l.text.contains(words));
+            assert_eq!(
+                says("state your features on the Features row"),
+                read.one_way().is_some(),
+                "{what}"
+            );
+            if read.one_way().is_none() {
+                assert!(!says("Space goes there"), "{what}");
+                continue;
+            }
+            let goes = says("Space goes there");
+            let next = app.advice(&Selection::Inputs).unwrap();
+            assert_eq!(goes, next.at == Some(Selection::Features), "{what}");
+            if met.contains(&(state, goes)) {
+                continue;
+            }
+            met.push((state, goes));
+            // Pressed, in a cockpit of its own.
+            let mut one = crate::app::tests::app_of_path(&app.config.target);
+            one.snapshot.inputs = read.clone();
+            one.features.no_single_main = no_single_main;
+            one.select(Selection::Inputs);
+            key(&mut one, ' ');
+            assert_eq!(one.selection == Selection::Features, goes, "{what}");
+        }
+    }
+    for state in [
+        (Row::Agree, true),
+        (Row::Agree, false),
+        (Row::PieceInC, false),
+        (Row::Perhaps, false),
+    ] {
+        assert!(met.contains(&state), "{state:?}: {met:?}");
+    }
+    assert_eq!(met.len(), 4, "{met:?}");
+}
+
+/// At 80 columns the line under the panes says of a report from elsewhere, and
+/// of an old one that found nothing, where to read how it stands: its card says
+/// no more than that.
+#[test]
+fn at_80_columns_the_hint_says_how_the_last_check_stands() {
+    let app = zopfli("said-hint");
+    let from_elsewhere = with_report(&app, |r| r.ran_at = LONG_AGO.into());
+    let old = with_report(&app, OLDER[0].1);
+    for (mut one, state) in [(from_elsewhere, Row::Elsewhere), (old, Row::RunAgain)] {
+        assert_eq!(one.snapshot.inputs.row(), state);
+        one.select(Selection::Inputs);
+        let screen = text(&render(&mut one, 80, 40));
+        assert!(
+            screen.contains("Real inputs: i says how the last check stands."),
+            "{state:?}: {screen}"
+        );
+        assert!(!screen.contains("came to"), "{state:?}: {screen}");
+        for result in ["831", "agree"] {
+            let said = crate::explain::explain(&one, &Selection::Inputs);
+            let now = said.card.iter().find(|l| l.starts_with("Now: ")).unwrap();
+            assert!(!now.contains(result), "{state:?}: {now}");
+        }
+    }
 }
 
 /// A report with no run, and one that cannot be read: neither is a check that
@@ -829,6 +930,6 @@ fn a_tick_withheld_for_another_reason_is_the_check_again() {
     let all = joined(&card(&mut app));
     let shown = format!("{}. Check the real inputs again.", capital(&words));
     assert!(all.contains(&shown), "{all}");
-    assert!(!all.contains("piece named there"), "{all}");
+    assert!(!all.contains("Re-check each"), "{all}");
     assert_eq!(app.inputs_advice().action, Some(check()));
 }

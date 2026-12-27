@@ -1961,15 +1961,17 @@ fn inputs(app: &App) -> Explained {
         format!("Your program as C and with your Rust in it, on real files: {state}."),
         format!("Real inputs: {state}."),
     ];
-    // What a report came to is said whole or not at all: never cut.
+    // What is said of a report is said whole or not at all: never cut. Of one
+    // from elsewhere, or an old one that found nothing, the card does not say
+    // what it came to.
     if read.said.is_some() {
-        forms.push("Real inputs: i says what the last check came to.".into());
+        forms.push("Real inputs: i says how the last check stands.".into());
     }
     let hint = fit(&forms);
     let card = vec![
         "Real inputs: the program is built twice, all C and with your accepted pieces' Rust in \
-         it, and both are run on the same files; an accepted piece whose C was used all the same \
-         is named."
+         it, and both are run on the same files; accepted pieces whose C was used all the same \
+         are named, past six only counted."
             .into(),
         format!(
             "The files: three built-in samples, then your own inputs ({}), then the project's \

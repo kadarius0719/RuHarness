@@ -161,9 +161,10 @@ impl Row {
             Row::NoneCompared => "skipped",
             Row::Differ | Row::NoLink => "differ",
             // Each the check again; the card says which of them it is.
-            Row::RunAgain | Row::Perhaps | Row::NoRun | Row::Unreadable => "run again",
+            Row::RunAgain | Row::Elsewhere | Row::Perhaps | Row::NoRun | Row::Unreadable => {
+                "run again"
+            }
             Row::Differed => "differed",
-            Row::Elsewhere => "run here",
             Row::MoreWays => "more ways",
         }
     }
@@ -576,6 +577,8 @@ pub struct CardContext {
     pub inputs_dir: String,
     /// The tool's configuration file, relative to the project.
     pub config_file: String,
+    /// The row's Next step is on the Features row: Space goes there.
+    pub space_to_features: bool,
 }
 
 /// The card's lines (after [`INTRO`], which the screen draws first), by
@@ -659,8 +662,8 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
             if let Some(r) = read.fresh() {
                 match row {
                     Row::PieceInC => out.push(line(
-                        "A piece named there is accepted in Rust, and its C was in that program. \
-                         Re-check that piece, then check the real inputs again.",
+                        "Each piece whose Rust it was without is accepted, and its C was in that \
+                         program. Re-check each such piece, then check the real inputs again.",
                         Tone::Plain,
                     )),
                     Row::Perhaps => out.push(line(
@@ -684,7 +687,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 }
                 let one_way = read.one_way();
                 if let Some(why) = one_way {
-                    out.extend(one_way_lines(r, why));
+                    out.extend(one_way_lines(r, why, cx));
                 }
                 out.extend(notes(r));
                 if one_way.is_none() {
@@ -759,9 +762,10 @@ fn last_check(said: &Said, tone: Tone) -> CardLine {
 
 /// The card's lines when every run agreed but the program was run one way
 /// only: the one way (as `Ways it was run:` words it), and, without features,
-/// why and what to do (the Next line's Space goes to the Features row's own
-/// step).
-fn one_way_lines(r: &Report, why: OneWay) -> Vec<CardLine> {
+/// why and what to do; that Space goes to the Features row is said only where
+/// it does ([`CardContext::space_to_features`]): on another row that says so,
+/// it opens a piece or the check.
+fn one_way_lines(r: &Report, why: OneWay, cx: &CardContext) -> Vec<CardLine> {
     let way = (ic::ways_run(r).first().map(|s| s.words())).unwrap_or_default();
     let mut out = vec![line(
         format!("But the program was run one way only, with {way}."),
@@ -777,7 +781,10 @@ fn one_way_lines(r: &Report, why: OneWay) -> Vec<CardLine> {
             Tone::Plain,
         ));
         out.push(line(
-            "To add ways, state your features on the Features row: Space goes there.",
+            match cx.space_to_features {
+                true => "To add ways, state your features on the Features row: Space goes there.",
+                false => "To add ways, state your features on the Features row.",
+            },
             Tone::Plain,
         ));
     }

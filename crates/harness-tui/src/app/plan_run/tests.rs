@@ -5522,6 +5522,48 @@ fn a_check_without_a_run_leaves_the_program_unwritten() {
     assert!(!beside(&a.config.target).exists());
 }
 
+/// A check that finished, of Rust that changed meanwhile, and one that did not
+/// finish: the run goes on from neither. One sentence, true of both, with how
+/// the check ended; nothing is written.
+#[test]
+fn a_check_the_run_cannot_go_on_from_leaves_the_program_unwritten() {
+    for (finished, code, how) in [
+        (true, 0, "831 runs agree"),
+        (false, 101, "failed (exit 101)"),
+    ] {
+        let tag = format!("plan-fin-on-{code}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+        to_the_last_recheck(&mut a, &log);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+        if finished {
+            let _ = with_report(&a, |r| r.pieces[0].rust = "blake3:before".into());
+            event(
+                &mut a,
+                r#"{"k":"inputs-check","runs":831,"identical":831,"identical_both_error":0,"skipped":0,"different":0,"linked":true,"path":"x"}"#,
+            );
+            event(&mut a, r#"{"k":"result","exit":0}"#);
+        }
+        reaped(&mut a, code);
+        finished_now(&mut a);
+        let row = match finished {
+            true => crate::inputs::Row::RunAgain,
+            false => crate::inputs::Row::NotRun,
+        };
+        assert_eq!(a.snapshot.inputs.row(), row);
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
+        assert!(a.plan_run.is_none());
+        let words = format!(
+            "The run could not go on from the check on real inputs ({how}) — read the log (L); \
+             the program was not written."
+        );
+        assert!(last(&a).ends_with(&words), "{}", last(&a));
+        assert!(!last(&a).contains("did not finish"), "{}", last(&a));
+        assert!(!beside(&a.config.target).exists());
+    }
+}
+
 /// A folder typed on the Program row while the run went on: the run writes
 /// to the folder its dialog named, never to the one typed. A run whose
 /// dialog named no folder writes nothing.

@@ -1171,8 +1171,9 @@ impl App {
         // run.
         let on_inputs = matches!(sel, Selection::Inputs);
         if on_inputs {
-            // Its Next step names the piece behind the first difference:
-            // the jump to it.
+            // Its Next step may name a piece, the one behind the first
+            // difference or the first accepted one whose C was in the
+            // program: the jump to it.
             if let Some(Action::OpenUnit(id)) = self.advice(sel).and_then(|n| n.action) {
                 items.push(item(format!("Open piece {id}"), Action::OpenUnit(id), None));
             }
