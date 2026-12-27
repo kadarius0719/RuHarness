@@ -13,13 +13,14 @@ use crate::start::{Mood, Row, Start, State, StationState};
 use crate::tree::Selection;
 use std::time::Instant;
 
-/// The keys while the begin chain works.
-fn chain_keys() -> Vec<(String, String)> {
-    keys(&[
+/// The keys while the begin chain works; no Esc once it was pressed (`stop`).
+fn chain_keys(stop: bool) -> Vec<(String, String)> {
+    let all = [
         ("Esc", "stop after this step"),
         ("d", "watch every step"),
         ("q", "quit"),
-    ])
+    ];
+    keys(&all[usize::from(stop)..])
 }
 
 /// The keys of a screen that waits for the person.
@@ -223,7 +224,7 @@ impl App {
             rows,
             action: None,
             note: stop.then(|| "stopping after this step".to_string()),
-            keys: chain_keys(),
+            keys: chain_keys(stop),
             frame: 0,
             motion: true,
         }

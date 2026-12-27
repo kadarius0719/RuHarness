@@ -208,6 +208,11 @@ fn esc_stops_it_after_the_step_in_hand() {
     assert!(app.start.chain.as_ref().is_some_and(|c| c.stop));
     let s = screen(&mut app, "the chain, Esc pressed");
     assert!(s.contains("stopping after this step"), "{s}");
+    // Pressed again it changes nothing: its key is gone, the others stay.
+    assert!(
+        !s.contains("Esc") && s.contains("d  watch every step"),
+        "{s}"
+    );
     app.on_child_exit(ExitStatus::from_raw(0));
     assert_eq!(app.start_chain_step(), Command::None);
     assert!(app.start.chain.is_none());
