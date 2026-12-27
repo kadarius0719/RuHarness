@@ -503,9 +503,10 @@ impl App {
         let unread = self.unread().is_some();
         let program = self.rust_program_row();
         let to_write = matches!(program, ProgramRow::ToWrite | ProgramRow::Changed);
+        let held = self.snapshot.held_back();
         // While the project cannot be read, without what Space does at other
-        // times; and the way to the write only while there is one to make.
-        let said = |words: &str| match (unread, to_write) {
+        // times; and the way to a write that is held back only while one is.
+        let said = |words: &str| match (unread, to_write && !held.is_empty()) {
             (true, _) => without_space_endings(words),
             (false, true) => words.to_string(),
             (false, false) => without_the_write(words),
@@ -538,7 +539,6 @@ impl App {
         }
         // The run ended before the write, and what held it back still stands,
         // whether or not the person has written the program since.
-        let held = self.snapshot.held_back();
         let stands = !unread
             && !held.is_empty()
             && (rec.ended.iter().flat_map(|e| &e.end))

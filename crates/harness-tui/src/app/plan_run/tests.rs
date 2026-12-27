@@ -5860,16 +5860,35 @@ fn a_run_stops_before_the_write_and_says_why() {
             "{name}: {screen}"
         );
         a.mode = Mode::Normal;
-        // A piece's Rust changed since: the write is to make again.
+        let report = |a: &App| {
+            let rec = plan_report::read(&root, None).unwrap();
+            let lines = a.plan_report_lines(&rec, Some(0), std::time::SystemTime::now());
+            lines.join("\n")
+        };
+        // A piece falls due a re-check: the program is not finished for now, so it
+        // is neither to write nor said to be written.
+        u001_behind(&mut a);
+        let lines = report(&a);
+        assert!(lines.contains(&stopped), "{name}: {lines}");
+        for gone in ["To write it", "yours to decide", "the program is written"] {
+            assert!(!lines.contains(gone), "{name}: {gone}: {lines}");
+        }
+        // A piece's Rust changed since: the write is to make again, and is offered
+        // while something holds it back.
         write_record(&root, &beside(&root), "zopfli_bin", true, 0);
-        // Once the tests pass and a run is compared, the report asks for nothing.
+        a.request_load(LoadWhy::Tick);
+        assert!(a.load_now());
+        finished_now(&mut a);
+        assert!(report(&a).contains(&held), "{name}: {}", report(&a));
+        // Once the tests pass and a run is compared, the report asks for nothing
+        // and offers no write "all the same".
         write_own_tests(&root, "passes", true);
         a = with_report(&a, |_| {});
         finished_now(&mut a);
-        let rec = plan_report::read(&root, None).unwrap();
-        let lines = a.plan_report_lines(&rec, Some(0), std::time::SystemTime::now());
-        let lines = lines.join("\n");
-        assert!(lines.contains(&held), "{name}: {lines}");
+        assert_eq!(a.rust_program_row(), crate::rust_program::Row::Changed);
+        let lines = report(&a);
+        assert!(lines.contains(&stopped), "{name}: {lines}");
+        assert!(!lines.contains("To write it"), "{name}: {lines}");
         assert!(lines.contains("Nothing needs you"), "{name}: {lines}");
         assert!(!lines.contains("own-tests run"), "{name}: {lines}");
     }
