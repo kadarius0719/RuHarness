@@ -74,7 +74,7 @@ harness doctor
 |---|---|
 | `this computer is ready to migrate a C program` | Go on. Something that can write the Rust was found; if that is Claude Code, whether it is signed in was not checked. |
 | `this computer can map, plan and judge a C program, but nothing here can write the Rust yet: …` | Go on too: the demo needs no model. Before your own program, set up one of the ways the line names. |
-| `1 thing is missing; …` or `2 things are missing; …` | Look at the lines that start `doctor: MISSING`, put that right, and run it again. |
+| `1 thing is missing; …`, or a larger number: `3 things are missing; …` | Look at the lines that start `doctor: MISSING`, put that right, and run it again. |
 
 **See the judge at work,** in half a minute, with no model and no account:
 
