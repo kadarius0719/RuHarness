@@ -8145,10 +8145,12 @@ check, and the line says that it is made again for that: `run: every piece is in
 many real inputs (its report is of a program perhaps without the Rust of u-caller, so it is made again)`.
 Only a report from before 2026-12-24, of the program cargo built, leaves it open. The cockpit's own run
 goes by the same rule (`harness_core::status::real_inputs_stand`) and gives the same reasons in its log.
-It never passes over the check where `run` would make it, and is stricter in three places: it makes
-the check again where the features describe more ways now, where no run could be compared, and where
-no run was made; and in the last two it does not write the program. A report in which no run could be
-compared holds no difference, and the run goes on from it as from one that agrees.
+It never passes over the check where `run` would make it, with one exception: with the whole-program
+check off, `run` is refused there and writes nothing, and the cockpit's run goes straight to the write.
+It is stricter in three places: it makes the check again where the features describe more ways now,
+where no run could be compared, and where no run was made; and in the last two it does not write the
+program. A report in which no run could be compared holds no difference, and the run goes on from it as
+from one that agrees.
 The line before the program is
 written, or that names the command, says what the run looked at, and no more: `run: the
 check on many real inputs agrees — now the program is written`, or `run: on many real inputs, no run could
