@@ -48,7 +48,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **A Mac** | All we have run was on one Mac, with Apple silicon. |
+| **A Mac** | Every C program we moved was moved on one Mac, with Apple silicon. |
 | **Apple's developer tools** | `xcode-select --install` puts them there. |
 | **Rust 1.90 or newer** | From [rustup](https://rustup.rs), not from Homebrew. If yours is older: `rustup update stable`. |
 | **Something that writes the Rust** | Not for the demo, only for your own program: [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`), or [another way](docs/topics/models.md#without-claude-code). |
@@ -146,7 +146,7 @@ Read on: [Will my program fit?](docs/topics/map.md#will-my-program-fit) · [The 
 **Not yet, or never tried:**
 
 - Nobody outside this project has used it.
-- Other computers: all of this was run on one Mac. Windows was not tried. On Linux there is no safety box (the locked-down space where a model's code runs), and our automatic tests there have failed since September 2026.
+- Other computers: every program above was moved on one Mac. Windows was not tried. On Linux there is no safety box (the locked-down space where a model's code runs), and our automatic tests there have failed since September 2026.
 - A C library as a finished Rust crate, with no program around it, was never made.
 - `harness run` with a model answering by itself was never done on a real program, and an Anthropic API key was never tried. The answers came from the cockpit's chat, or from question and answer files.
 - zstd's Rust is a faithful translation, not safe Rust, and no person has reviewed it.
