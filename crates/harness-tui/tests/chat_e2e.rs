@@ -16,6 +16,9 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod seen;
+use seen::{seen, Seen};
+
 const RIGHT: &[u8] = b"\x1b[C";
 const DOWN: &[u8] = b"\x1b[B";
 const TAB: &[u8] = b"\t";
@@ -456,16 +459,17 @@ impl Run {
         }
     }
 
-    /// The cockpit's pid (the shell `script` runs execs it).
-    fn tui_pid(&self) -> u32 {
+    /// The cockpit (the shell `script` runs execs it).
+    fn cockpit(&self) -> Seen {
         wait_for("the cockpit's pid", 10, || {
             let out = Command::new("pgrep")
                 .args(["-P", &self.script.0.id().to_string()])
                 .output()
                 .unwrap();
-            String::from_utf8_lossy(&out.stdout)
+            let pid = String::from_utf8_lossy(&out.stdout)
                 .lines()
-                .find_map(|l| l.trim().parse().ok())
+                .find_map(|l| l.trim().parse().ok())?;
+            seen(pid, &self.script.0).ok()
         })
     }
 
@@ -597,12 +601,7 @@ fn quit_term_and_hup_end_the_chats_group() {
                 r.confirm();
             }
             sig => {
-                let tui = r.tui_pid();
-                assert!(Command::new("/bin/kill")
-                    .args([format!("-{sig}"), tui.to_string()])
-                    .status()
-                    .unwrap()
-                    .success());
+                r.cockpit().signal(sig, false).unwrap();
             }
         }
         r.ended();
@@ -719,12 +718,7 @@ fn the_editors_term_ends_the_chat_too() {
     r.press(DOWN);
     r.press(b"e");
     wait_for("the editor", 10, || r.shows("EDITOR-RUNS").then_some(()));
-    let tui = r.tui_pid();
-    assert!(Command::new("/bin/kill")
-        .args(["-TERM", &tui.to_string()])
-        .status()
-        .unwrap()
-        .success());
+    r.cockpit().signal("TERM", false).unwrap();
     r.ended();
     gone(&[pid], &[dir]);
     let _ = std::fs::remove_file(&tmp_editor);

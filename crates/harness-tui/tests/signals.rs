@@ -17,6 +17,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod seen;
+use seen::{seen, Seen};
+
 /// The arrow keys, as a terminal sends them.
 const RIGHT: &[u8] = b"\x1b[C";
 const DOWN: &[u8] = b"\x1b[B";
@@ -147,12 +150,11 @@ fn wait_for<T>(what: &str, secs: u64, mut probe: impl FnMut() -> Option<T>) -> T
 
 /// Ends whatever the test started, whatever happens. The terminal (`script`)
 /// is the test's own child, held here: ended and waited for. The others are
-/// not its children: each pid is killed only while it still runs the program
-/// it ran when recorded (a pid that died and was reused by another program is
-/// left alone).
+/// not its children: each is killed only while it is still the process found
+/// ([`Seen::signal`]).
 struct Reaper {
     script: std::process::Child,
-    others: Vec<(u32, String)>,
+    others: Vec<Seen>,
 }
 
 impl Reaper {
@@ -163,8 +165,18 @@ impl Reaper {
         }
     }
 
-    fn push(&mut self, pid: u32) {
-        self.others.push((pid, comm_of(pid)));
+    fn push(&mut self, it: &Seen) {
+        self.others.push(it.clone());
+    }
+
+    /// The cockpit, the terminal's child, ended with the test too.
+    fn cockpit(&mut self) -> Seen {
+        let it = wait_for("the cockpit process", 10, || {
+            let pid = children_of(self.script.id()).into_iter().next()?;
+            seen(pid, &self.script).ok()
+        });
+        self.push(&it);
+        it
     }
 }
 
@@ -172,14 +184,9 @@ impl Drop for Reaper {
     fn drop(&mut self) {
         // Nothing is sent once it was waited for.
         let _ = self.script.kill();
-        for (pid, comm) in &self.others {
-            if comm.is_empty() || comm_of(*pid) != *comm {
-                continue;
-            }
-            let _ = Command::new("/bin/kill")
-                .args(["-KILL", &pid.to_string()])
-                .stderr(Stdio::null())
-                .status();
+        for it in &self.others {
+            // One that is gone gets nothing, as it should.
+            let _ = it.signal("KILL", false);
         }
         let _ = self.script.wait();
     }
@@ -351,10 +358,8 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
         std::thread::sleep(Duration::from_millis(300));
     };
     wait_for("the cockpit to draw", 30, || saw("Files").then_some(()));
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
+    let tui = reaper.cockpit();
+    let tui_pid = tui.pid;
     // The first unit, open it, down to its crate, then its attempt; hand
     // edit.
     press(b"J");
@@ -386,22 +391,31 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     press(b"y");
     // The override runs: the harness is the cockpit's child, and the spinning
     // C driver the child of the launcher that the harness started for it.
-    let harness_pid = wait_for("the spawned harness", 30, || {
-        children_of(tui_pid)
+    let harness = wait_for("the spawned harness", 30, || {
+        let pid = children_of(tui_pid)
             .into_iter()
-            .find(|p| comm_of(*p).ends_with("harness"))
+            .find(|p| comm_of(*p).ends_with("harness"))?;
+        seen(pid, &tui).ok()
     });
-    reaper.push(harness_pid);
+    reaper.push(&harness);
+    let harness_pid = harness.pid;
     let drivers = wait_for("the spinning driver", 240, || {
-        let d: Vec<u32> = children_of(harness_pid)
+        let launchers = children_of(harness_pid)
             .into_iter()
-            .flat_map(children_of)
-            .filter(|p| comm_of(*p).ends_with("drv_c"))
+            .filter_map(|p| seen(p, &harness).ok());
+        let d: Vec<Seen> = launchers
+            .flat_map(|l| {
+                children_of(l.pid)
+                    .into_iter()
+                    .filter(|p| comm_of(*p).ends_with("drv_c"))
+                    .filter_map(|p| seen(p, &l).ok())
+                    .collect::<Vec<_>>()
+            })
             .collect();
         (!d.is_empty()).then_some(d)
     });
     for d in &drivers {
-        reaper.push(*d);
+        reaper.push(d);
     }
     // The harness leads its own group: the hangup cannot reach it.
     let pgid = |pid: u32| {
@@ -415,17 +429,15 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     assert_ne!(pgid(tui_pid), pgid(harness_pid));
     // Hang up the cockpit's group (a closed terminal).
     let before = screen.lock().unwrap().len();
-    assert!(Command::new("/bin/kill")
-        .args(["-HUP", &format!("-{}", pgid(tui_pid))])
-        .status()
-        .unwrap()
-        .success());
+    tui.signal("HUP", true).unwrap();
     wait_for("the cockpit to die", 10, || (!alive(tui_pid)).then_some(()));
     wait_for("the harness to die", 10, || {
         (!alive(harness_pid)).then_some(())
     });
     for d in &drivers {
-        wait_for("the driver group to die", 10, || (!alive(*d)).then_some(()));
+        wait_for("the driver group to die", 10, || {
+            (!alive(d.pid)).then_some(())
+        });
     }
     // The cockpit left the terminal usable (cursor shown, bracketed paste
     // off) and named the hand edit it kept (the override was interrupted
@@ -620,10 +632,8 @@ while :; do sleep 0.1; done
     wait_for("the cockpit to draw", 30, || {
         squeezed(&screen).contains("Files").then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
+    let tui = reaper.cockpit();
+    let tui_pid = tui.pid;
     // The unit's crate.
     press(b"J");
     press(RIGHT);
@@ -640,12 +650,9 @@ while :; do sleep 0.1; done
     let editor_pid: u32 = wait_for("the second editor", 20, || {
         std::fs::read_to_string(&ready).ok()?.trim().parse().ok()
     });
-    reaper.push(editor_pid);
-    assert!(Command::new("/bin/kill")
-        .args(["-TERM", &tui_pid.to_string()])
-        .status()
-        .unwrap()
-        .success());
+    // The number is the script's own word: under the cockpit, or not used.
+    reaper.push(&seen(editor_pid, &tui).unwrap());
+    tui.signal("TERM", false).unwrap();
     wait_for("the editor to end (forwarded TERM)", 10, || {
         (!alive(editor_pid)).then_some(())
     });
@@ -743,10 +750,7 @@ fn the_keyboard_scans_the_project_end_to_end() {
     wait_for("the cockpit to draw", 30, || {
         saw("Next: 1 file changed").then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
+    let tui_pid = reaper.cockpit().pid;
     press(b"\r");
     wait_for("the menu", 10, || {
         saw("Enter choose · Esc close").then_some(())
@@ -797,10 +801,7 @@ fn no_mouse_never_turns_the_mouse_on() {
     wait_for("the cockpit to draw", 30, || {
         squeezed(&screen).contains("Files").then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
+    let tui_pid = reaper.cockpit().pid;
     // Let the loop run a while — it turns the mouse on (or not) after its
     // first pass — before quitting.
     std::thread::sleep(Duration::from_millis(600));
@@ -832,7 +833,9 @@ fn a_term_right_after_the_editor_restores_and_names_the_edit() {
     std::fs::create_dir_all(&edits).unwrap();
     let editor = case.0.join("editor.sh");
     // Saves, then asks for a TERM to its parent (the cockpit) a moment after
-    // it has exited.
+    // it has exited. The one signal here not checked in the moment of sending:
+    // the cockpit is the script's parent, and its terminal still holds it while
+    // the test waits for it to end.
     std::fs::write(
         &editor,
         format!(
@@ -860,11 +863,13 @@ fn a_term_right_after_the_editor_restores_and_names_the_edit() {
     wait_for("the cockpit to draw", 30, || {
         squeezed(&screen).contains("Files").then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
+    let tui = wait_for("the cockpit process", 10, || {
         let shell = children_of(reaper.script.id()).into_iter().next()?;
-        children_of(shell).into_iter().next()
+        let shell = seen(shell, &reaper.script).ok()?;
+        seen(children_of(shell.pid).into_iter().next()?, &shell).ok()
     });
-    reaper.push(tui_pid);
+    reaper.push(&tui);
+    let tui_pid = tui.pid;
     press(b"J");
     press(RIGHT);
     press(DOWN);
@@ -1081,10 +1086,7 @@ fn the_mouse_scans_the_project_end_to_end() {
     wait_for("the cockpit to draw", 30, || {
         saw("Next: 1 file changed").then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
+    let tui_pid = reaper.cockpit().pid;
     // The project is the tree's first row (inside the Files border). A
     // double click opens its menu — sent again until it does: a slow frame
     // on a loaded machine may have made the pair too far apart (review
@@ -1204,15 +1206,9 @@ fn every_fatal_signal_restores_the_terminal() {
     wait_for("the mouse on", 30, || {
         screen.lock().unwrap().contains(MOUSE_ON).then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
-    assert!(Command::new("/bin/kill")
-        .args(["-USR1", &tui_pid.to_string()])
-        .status()
-        .unwrap()
-        .success());
+    let tui = reaper.cockpit();
+    let tui_pid = tui.pid;
+    tui.signal("USR1", false).unwrap();
     wait_for("the cockpit to die", 10, || (!alive(tui_pid)).then_some(()));
     let _ = reaper.script.wait();
     wait_for("the restore", 5, || {
@@ -1263,10 +1259,7 @@ fn the_keyboard_maps_the_features_end_to_end() {
     wait_for("the cockpit to draw", 30, || {
         saw("Next: Map the features").then_some(())
     });
-    let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(reaper.script.id()).into_iter().next()
-    });
-    reaper.push(tui_pid);
+    let tui_pid = reaper.cockpit().pid;
     press(b"\r");
     wait_for("the menu", 10, || {
         saw("Enter choose · Esc close").then_some(())
