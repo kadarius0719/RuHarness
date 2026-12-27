@@ -34,7 +34,7 @@ Look for one of these as the last line:
 
 - `doctor: this computer is ready to migrate a C program`: go on. It found something that can write the Rust; if that is Claude Code, it did not check that you are signed in.
 - `doctor: this computer can map, plan and judge a C program, but nothing here can write the Rust yet: …`: go on too. On this page you write the answers yourself, so no model is needed.
-- `1 thing is missing; fix it and run harness doctor again` (or `2 things are missing; …`): do what the `doctor: MISSING` lines say, then paste the box again.
+- `doctor: 1 thing is missing; fix it and run harness doctor again`, or a larger number (`doctor: 3 things are missing; …`): do what the `doctor: MISSING` lines say, then paste the box again.
 
 See it work before anything else (about half a minute, no model and no account): the demo writes a small made-up C program into a new folder, `harness-demo`, where you stand, and moves it to Rust. The Rust was written beforehand, and the first answer is wrong on purpose.
 ```bash
