@@ -381,9 +381,9 @@ impl App {
         (words, unknown)
     }
 
-    /// The check on real inputs ended and the read after it landed: the runs
-    /// compared agree — on to the write; else the run ends, saying what it
-    /// found or how it ended.
+    /// The check on real inputs ended and the read after it landed: with no run
+    /// that differs, on to the write, which says what holds it back; else the run
+    /// ends, saying what the check found or how it ended.
     fn plan_run_inputs_ended(&mut self, mut f: Finishing) {
         let read = &self.snapshot.inputs;
         let found = read.fresh().map(|r| (r.counts.runs, r.counts.different));
