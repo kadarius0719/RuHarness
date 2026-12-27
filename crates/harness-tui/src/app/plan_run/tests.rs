@@ -5856,6 +5856,50 @@ fn a_run_stops_before_the_write_and_says_why() {
     }
 }
 
+/// Nothing compared, and nothing to write either: an earlier write holds the
+/// very Rust the run accepted, or a piece fell due a re-check while the check
+/// was on. The end says what the check came to, and neither that the program
+/// was not written nor how to write it.
+#[test]
+fn an_end_with_nothing_to_write_says_only_what_the_check_came_to() {
+    for written in [true, false] {
+        let tag = format!("plan-held-none-{written}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+        let root = a.config.target.clone();
+        to_the_last_recheck(&mut a, &log);
+        if written {
+            write_marker(&beside(&root), "zopfli_bin");
+            write_record(&root, &beside(&root), "zopfli_bin", false, 0);
+            a.request_load(LoadWhy::Tick);
+            assert!(a.load_now());
+            finished_now(&mut a);
+        }
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+        a.log_pass();
+        let _ = with_report(&a, all_skipped);
+        event(
+            &mut a,
+            r#"{"k":"inputs-check","runs":831,"identical":0,"identical_both_error":0,"skipped":831,"different":0,"linked":true,"path":"x"}"#,
+        );
+        event(&mut a, r#"{"k":"result","exit":0}"#);
+        reaped(&mut a, 0);
+        finished_now(&mut a);
+        if !written {
+            u001_behind(&mut a);
+        }
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(a.plan_run.is_none());
+        assert!(
+            last(&a).ends_with("No real-input run could be compared."),
+            "{}",
+            last(&a)
+        );
+        assert!(!last(&a).contains("written"), "{}", last(&a));
+    }
+}
+
 /// A run that ends before the write with nothing held back is no good end
 /// either: no name was given, or Esc came. Its log line has no good colour.
 #[test]
