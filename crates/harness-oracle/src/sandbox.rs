@@ -1081,8 +1081,9 @@ const OWN_TESTS_ELSEWHERE: &str = r##" (literal "/dev/null") (literal "/dev/zero
 "##;
 
 /// The refusals the profiles that still allow what they do not refuse have
-/// beside those of their own: the toolchain's, the map's compiler's and the
-/// benchmark scorer's. Each is an act that reaches outside and that no
+/// beside those of their own, all four: the toolchain's, that of the build of
+/// the benchmark's scorer (which is made from it), the map's compiler's and the
+/// scorer's. Each is an act that reaches outside and that no
 /// compiler, linker or `cargo` makes. Asked about, with `sandbox_check` on macOS
 /// 27.0.1, before it was refused here (yes, but where said) and by a test since
 /// (no): the acts refused by name; of the terminal's devices reading, writing

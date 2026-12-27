@@ -1,8 +1,10 @@
 /*
- * heldrun: one run of a program under test that may make a second process: a
- * piece's test program in the run profile, the scorer's runner in the score
- * profile (docs/SCHEMAS.md, "The confinements of what the harness runs"). The
- * harness starts it, outside the sandbox, and takes its end as the run's end.
+ * heldrun: one run of a program that may make a second process: a piece's test
+ * program in the run profile, the runner of the benchmark's scorer in the score
+ * profile, and `cargo` as it builds that scorer, with all it starts, in the
+ * scorer build's profile (docs/SCHEMAS.md, "The confinements of what the harness
+ * runs"). The harness starts it, outside the sandbox, and takes its end as the
+ * run's end.
  *
  *   heldrun run <inside> <outside> <beside> <witness> <argv...>
  *

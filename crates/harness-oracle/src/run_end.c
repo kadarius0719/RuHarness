@@ -1,9 +1,9 @@
 /* The end of a run's processes: how one of them is told from any other process
  * of the person's, and the killing of all that are left. `testrun.c` (a
  * project's own tests; its first comment says why three questions) and
- * `heldrun.c` (a built test program, the scorer's runner) are both built from
- * this text, after `send_signal.c`: there is one listing and one set of
- * questions. */
+ * `heldrun.c` (a built test program, the runner of the benchmark's scorer, the
+ * build of that scorer) are both built from this text, after `send_signal.c`:
+ * there is one listing and one set of questions. */
 #include <errno.h>
 #include <libproc.h>
 #include <signal.h>

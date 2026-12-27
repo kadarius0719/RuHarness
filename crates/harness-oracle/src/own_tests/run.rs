@@ -73,8 +73,9 @@ pub(crate) struct Helper {
 
 /// The helper, built when the cache holds none of this version. It runs
 /// outside the sandbox (it is what puts a run into it), so it is built from
-/// the harness's own source by a compiler only the system may change, and
-/// kept where no tool and no run may write ([`cache_root`]).
+/// the harness's own source by a compiler that belongs to the system and that by
+/// its mode only the system or an administrator's account may write, and kept
+/// where no tool and no run may write ([`cache_root`]).
 pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
     cache_root(host, &HELPER)
         .and_then(|(root, owner)| helper_in(&root, owner))
@@ -88,8 +89,9 @@ pub(crate) fn helper(host: &HostDirs) -> Result<Helper, Error> {
         })
 }
 
-/// [`helper`] in the resolved, private cache root `root`. Its earlier
-/// versions go, as perf's launchers do.
+/// [`helper`] in the resolved, private cache root `root`. Of its other versions
+/// the newest stays, and any that a run holds; the rest go, as perf's launchers
+/// do.
 fn helper_in(root: &Path, owner: u32) -> Result<Helper, Error> {
     let what = OneHelper {
         name: "testrun",

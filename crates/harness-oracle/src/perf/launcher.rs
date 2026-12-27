@@ -992,8 +992,11 @@ pub(crate) struct OneHelper<'a> {
 /// `what`, built when the resolved, private cache root `root` holds none of
 /// this version, and a shared lock on it. It runs outside the sandbox (it is
 /// what puts a run into it), so it is built from the harness's own source by a
-/// compiler only the system may change, and kept where no tool and no run may
-/// write ([`cache_root`]). Its earlier versions go ([`remove_stale`]).
+/// compiler that belongs to the system, as every folder above it does, and that
+/// by its mode only the system or an administrator's account may write
+/// ([`root_owned`]), and kept where no tool and no run may write
+/// ([`cache_root`]). Of its other versions the newest stays, and any that a run
+/// holds; the rest go ([`remove_stale`]).
 pub(crate) fn built_helper(
     root: &Path,
     owner: u32,
@@ -3497,7 +3500,17 @@ mod tests {
             assert!(!left(gone), "{gone} is removed");
         }
         drop(held);
-        remove_stale(root, &current, LAUNCHERS);
+        // A child that another test's thread is just starting may hold a copy of
+        // the open file, and the lock with it, until its own program begins: so
+        // it is asked again, for a short while.
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            remove_stale(root, &current, LAUNCHERS);
+            if !left("perf-launcher-1-aaaa") || Instant::now() >= until {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!left("perf-launcher-1-aaaa"), "removed once free");
         assert!(left("perf-launcher-1-dddd") && left("perf-launcher-2-cccc"));
     }
