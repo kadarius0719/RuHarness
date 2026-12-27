@@ -323,9 +323,10 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
             "run: nothing was run (--list)",
         ]
     );
+    let out = TempDir::new("run-export");
+    a_check_that_speaks_against_it_holds_the_write_back(again, out.path());
     // With a folder, the same command goes on: the check agrees already,
     // and the program is written there.
-    let out = TempDir::new("run-export");
     let folder = out.path().join("demo-rs");
     let written = run(again, &["--to", folder.to_str().unwrap(), "--name", "demo"]);
     assert_eq!(written.code, 0, "{}{}", written.stdout, written.stderr);
@@ -372,6 +373,138 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
     harness_core::not_judged::store_verdict(&ledger, "u-mix", &verdict).unwrap();
 
     a_finished_program_says_which_pieces_still_ask_for_something(root);
+}
+
+/// A run of the finished program `root` writes no program, whether or not a
+/// folder is given or an earlier export is on record, while the check on many
+/// real inputs compared nothing or the project's own tests have a finding on
+/// record; `harness export` writes it. At the end the records are as they were.
+///
+/// Both records are written here, not made by a check: this program's runs all
+/// end, so none is skipped, and a program whose every run is skipped costs ten
+/// seconds a run, while its first piece could not be judged in the first place.
+fn a_check_that_speaks_against_it_holds_the_write_back(root: &Path, out: &Path) {
+    let inputs = root.join("migration/inputs-check.json");
+    let agreed = std::fs::read_to_string(&inputs).unwrap();
+    let mut nothing: serde_json::Value = serde_json::from_str(&agreed).unwrap();
+    let runs = nothing["counts"]["runs"].as_u64().unwrap();
+    assert!(runs > 0, "{agreed}");
+    nothing["counts"]["identical"] = 0.into();
+    nothing["counts"]["identical_both_error"] = 0.into();
+    nothing["counts"]["skipped"] = serde_json::json!({"c-timed-out": runs});
+    let nothing = nothing.to_string();
+    let own = |outcome: &str| {
+        let report = serde_json::json!({
+            "schema": "ruharness-own-tests", "schema_version": 1, "tool": null,
+            "suites": [{
+                "suite": {"name": "cli", "first": [], "run": "sh t.sh {program}",
+                          "program": null, "env": {}, "minutes": 30},
+                "ran_at": harness_core::ledger::now_utc(), "outcome": outcome,
+                "program": "demo", "pieces": 4,
+                "accepted": serde_json::from_str::<serde_json::Value>(&agreed).unwrap()["pieces"],
+                "runs": []
+            }]
+        });
+        common::write(
+            &root.join("migration/own-tests/report.json"),
+            &report.to_string(),
+        );
+    };
+
+    // The last two lines, after the one that the check is passed over: the same
+    // each time, with a folder and without. `bare`: the command that writes the
+    // program where this run was given none.
+    let given = out.join("held");
+    let held = |bare: &str, already: &str, why: &str, ways: &str| {
+        let folder = given.to_str().unwrap();
+        let typed = format!("harness export --to {folder} --name demo");
+        for (extra, export) in [
+            (&[][..], bare),
+            (&["--to", folder, "--name", "demo"][..], typed.as_str()),
+        ] {
+            let r = run(root, extra);
+            assert_eq!(r.code, 10, "{}{}", r.stdout, r.stderr);
+            assert_eq!(
+                run_lines(&r.stdout),
+                [
+                    "run: every piece is in Rust and accepted — nothing to move".to_string(),
+                    format!(
+                        "run: every piece is in Rust, and the check on many real inputs {already}"
+                    ),
+                    format!("run: {why}"),
+                    format!(
+                        "run: {ways}`{export}` writes it all the same when its own check on the \
+                         judge's three samples agrees"
+                    ),
+                ]
+            );
+            assert!(!r.stdout.contains("export: "), "{}", r.stdout);
+            assert!(!given.exists());
+        }
+    };
+    let made = "was made already: no run could be compared";
+    let inputs_way = "`harness inputs check` says why and tries again; ";
+    let found = "1 suite of the project's own tests passed with the C and did not pass with the \
+                 Rust";
+    let every_state = |bare: &str| {
+        let held = |already: &str, why: &str, ways: &str| held(bare, already, why, ways);
+        std::fs::write(&inputs, &nothing).unwrap();
+        own("passes");
+        held(
+            made,
+            "on many real inputs, no run could be compared; a run writes no program while that is \
+             so",
+            inputs_way,
+        );
+        // With no suite left to run, the command that runs them is not named.
+        own("rust-does-not-pass");
+        let both = format!(
+            "on many real inputs, no run could be compared; {found}; a run writes no program \
+             while that is so"
+        );
+        held(made, &both, inputs_way);
+        let suites = root.join("migration/own-tests/suites.toml");
+        common::write(
+            &suites,
+            "schema_version = 1\n\n[[suite]]\nname = \"cli\"\nrun = \"sh t.sh {program}\"\n",
+        );
+        let ways =
+            format!("{inputs_way}`harness own-tests run` runs the project's own tests again; ");
+        held(made, &both, &ways);
+        std::fs::write(&inputs, &agreed).unwrap();
+        let why = format!(
+            "the check on many real inputs agrees; {found}; a run writes no program while such a \
+             result is on record"
+        );
+        let agrees = "agrees already";
+        held(agrees, &why, "`harness own-tests run` runs them again; ");
+        common::write(&suites, "schema_version = 1\n");
+        held(agrees, &why, "");
+    };
+    every_state("harness export --to <folder>");
+
+    // The person's own way writes it, and says what the tests found.
+    let by_hand = out.join("by-hand");
+    let r = harness_in(
+        root,
+        &[
+            "export",
+            "--to",
+            by_hand.to_str().unwrap(),
+            "--name",
+            "demo",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    assert!(r.stdout.contains(found), "{}", r.stdout);
+    let record = root.join("migration/export.json");
+    let written = std::fs::read(&record).unwrap();
+    // With that export on record a run writes none again.
+    every_state("harness export");
+    assert_eq!(std::fs::read(&record).unwrap(), written);
+
+    // The tests pass again: nothing speaks against the write.
+    own("passes");
 }
 
 /// A piece in Rust that is behind is said in one line by a run that has

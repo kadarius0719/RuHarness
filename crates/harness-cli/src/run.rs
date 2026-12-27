@@ -13,7 +13,8 @@ use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
 use harness_core::not_judged::KeptFor;
 use harness_core::plan_run::{self, Asks, Step, Taken};
-use harness_core::reach::{self, OwnTests};
+use harness_core::reach::OwnTests;
+use harness_core::status::{self, HeldBack};
 use harness_core::waiting::KEPT_ASKS_ONLY;
 use harness_core::{Error, Facts, Plan, TargetContext};
 use serde::Serialize;
@@ -33,8 +34,8 @@ pub struct RunArgs {
     pub allow_unsandboxed: bool,
     pub list: bool,
     /// Where to write the program once every piece is in Rust, none waits for a
-    /// check, and the check on many real inputs found no difference
-    /// (`export --to`).
+    /// check, the check on many real inputs found no difference and nothing holds
+    /// the write back ([`status::holds_the_write_back`]) (`export --to`).
     pub to: Option<std::path::PathBuf>,
     /// The program's name for that (`export --name`).
     pub name: Option<String>,
@@ -709,7 +710,9 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
 /// export is on record, the program written by `harness export`; else the
 /// command that writes it. A difference ends it with the check's own lines
 /// and 10. While pieces are `behind`, the program is not written: the export
-/// would refuse.
+/// would refuse. Then what the checks came to may hold the write back
+/// ([`status::holds_the_write_back`]): that ends it with 10 too, whether or not
+/// a folder was given, and the export stays the person's own way to write it.
 fn finish(
     ctx: &TargetContext,
     ledger: &Ledger,
@@ -721,11 +724,10 @@ fn finish(
     if !checked_already {
         let code = crate::inputs::cmd_check(args.target.clone(), args.allow_unsandboxed, None)?;
         if code != 0 {
-            out(
-                "run: the check on many real inputs found a difference (the lines above say \
-                 where): the program is not written"
-                    .into(),
-            );
+            out(format!(
+                "run: {}",
+                stopped_by_the_check(harness_core::inputs_check::load(ledger).as_ref())
+            ));
             return Ok(code);
         }
     }
@@ -744,17 +746,24 @@ fn finish(
         );
         return Ok(0);
     }
+    let checks = Checks::of(ctx, ledger);
+    if !checks.held.is_empty() {
+        for line in held_back_lines(ctx, ledger, args, &checks) {
+            out(line);
+        }
+        return Ok(EXIT_ORACLE_RED);
+    }
     if args.to.is_none() && harness_core::export::load_record(ledger).is_none() {
         out(format!(
             "run: {} — next, write the program: `{}`",
-            checks_words(ctx, ledger),
+            checks.words,
             export_command(ctx, ledger, args)
         ));
         return Ok(0);
     }
     out(format!(
         "run: {} — now the program is written",
-        checks_words(ctx, ledger)
+        checks.words
     ));
     crate::export::cmd_export(
         args.target.clone(),
@@ -764,32 +773,112 @@ fn finish(
     )
 }
 
-/// What `run` looked at of the whole program, before it is written, and no more:
-/// the check on many real inputs, and what the project's own tests found, in the
-/// words `harness export` ends with ([`reach::own_tests_found`]). No run on real
-/// inputs agreed where none could be compared: that is said as it is.
-fn checks_words(ctx: &TargetContext, ledger: &Ledger) -> String {
-    use harness_core::{adopt::Made, inputs_check as ic, own_tests as ot};
-    let (now, rel) = (ic::pieces_now(ctx), ctx.ledger_rel());
-    let mut today = ic::today(ctx, &now);
-    let mut nothing = None;
-    if let ic::Today::Read(read) = &mut today {
-        // `finish` has just established it, or written the report.
-        read.made = Made::Here;
-        nothing = ic::nothing_compared(&read.report);
+/// Why the check on many real inputs that ended red ends the run, from the
+/// report it wrote. No more than this run is spoken of: the folder of an earlier
+/// export may hold a program.
+fn stopped_by_the_check(report: Option<&harness_core::inputs_check::Report>) -> &'static str {
+    if report.is_some_and(|report| report.mixed_link.is_some()) {
+        "the program with the Rust does not link (the lines above say why): this run writes no \
+         program"
+    } else {
+        "the check on many real inputs found a difference (the lines above say where): this run \
+         writes no program"
     }
-    let real = match nothing {
-        Some(words) => format!("on many real inputs, {words}"),
-        None => format!(
-            "the check on many real inputs agrees{}",
-            without_rust_of(ctx, &today)
-        ),
+}
+
+/// What `run` looked at of the whole program, before it is written: the check on
+/// many real inputs, and what the project's own tests found.
+struct Checks {
+    /// What they came to and no more, a finding of own tests in the words
+    /// `harness export` ends with ([`harness_core::reach::own_tests_found`]). No
+    /// run on real inputs agreed where none could be compared: that is said as it
+    /// is.
+    words: String,
+    /// What of it holds the write back; empty when nothing does.
+    held: Vec<HeldBack>,
+}
+
+impl Checks {
+    fn of(ctx: &TargetContext, ledger: &Ledger) -> Checks {
+        use harness_core::{adopt::Made, inputs_check as ic, own_tests as ot};
+        let (now, rel) = (ic::pieces_now(ctx), ctx.ledger_rel());
+        let mut today = ic::today(ctx, &now);
+        let own = OwnTests::of(&ot::today(ctx, &now), ot::suites_file(ledger), &rel);
+        let report = match &mut today {
+            ic::Today::Read(read) => {
+                // `finish` has just established it, or written the report.
+                read.made = Made::Here;
+                Some(&read.report)
+            }
+            _ => None,
+        };
+        let held = status::holds_the_write_back(report, &own);
+        let agrees = || {
+            format!(
+                "the check on many real inputs agrees{}",
+                without_rust_of(ctx, &today)
+            )
+        };
+        let mut words = match held.first() {
+            Some(HeldBack::NothingCompared(nothing)) => {
+                format!("on many real inputs, {nothing}")
+            }
+            _ => agrees(),
+        };
+        for found in &held {
+            if let HeldBack::OwnTests(found) = found {
+                words.push_str(&format!("; {found}"));
+            }
+        }
+        Checks { words, held }
+    }
+}
+
+/// Why this run writes no program though every piece is in Rust, and the ways
+/// on: the command of each check that holds it back, and `harness export`, which
+/// writes it all the same. It writes nothing before its own check agrees. The
+/// own tests' command is named only where it has a suite to run.
+fn held_back_lines(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    args: &RunArgs,
+    checks: &Checks,
+) -> [String; 2] {
+    let one = checks.held.len() == 1;
+    let while_so = match checks.held.first() {
+        Some(HeldBack::OwnTests(_)) => "while such a result is on record",
+        _ => "while that is so",
     };
-    let own = OwnTests::of(&ot::today(ctx, &now), ot::suites_file(ledger), &rel);
-    match reach::own_tests_found(&own) {
-        Some(found) => format!("{real}; {found}"),
-        None => real,
+    let mut ways: Vec<String> = Vec::new();
+    for held in &checks.held {
+        match held {
+            HeldBack::NothingCompared(_) => ways.push(format!(
+                "`{}` says why and tries again",
+                crate::hint(ctx, "inputs check")
+            )),
+            HeldBack::OwnTests(_) => {
+                if harness_core::own_tests::suites_file(ledger).names_a_suite() {
+                    ways.push(format!(
+                        "`{}` runs {} again",
+                        crate::hint(ctx, "own-tests run"),
+                        if one {
+                            "them"
+                        } else {
+                            "the project's own tests"
+                        }
+                    ));
+                }
+            }
+        }
     }
+    ways.push(format!(
+        "`{}` writes it all the same when its own check on the judge's three samples agrees",
+        export_command(ctx, ledger, args)
+    ));
+    [
+        format!("run: {}; a run writes no program {while_so}", checks.words),
+        format!("run: {}", ways.join("; ")),
+    ]
 }
 
 /// ", without the Rust of …" or ", perhaps without the Rust of …", as the status
@@ -1403,6 +1492,7 @@ mod tests {
         );
         let ledger = Ledger::of(&ctx);
         let agrees = "the check on many real inputs agrees";
+        let checks_words = |ctx: &TargetContext, ledger: &Ledger| Checks::of(ctx, ledger).words;
         assert_eq!(checks_words(&ctx, &ledger), agrees);
         // No run compared: passed over as before, and never said to agree.
         write_of(&harness_core::ledger::now_utc(), 0);
@@ -1418,6 +1508,22 @@ mod tests {
         assert_eq!(
             checks_words(&ctx, &ledger),
             "on many real inputs, no run could be compared"
+        );
+        // One that ended red ends the run: a program that did not link is not
+        // called a difference.
+        let mut red = ic::load(&ledger).unwrap();
+        let ends = "this run writes no program";
+        assert_eq!(
+            stopped_by_the_check(Some(&red)),
+            format!(
+                "the check on many real inputs found a difference (the lines above say where): \
+                 {ends}"
+            )
+        );
+        red.mixed_link = Some("ld: no".into());
+        assert_eq!(
+            stopped_by_the_check(Some(&red)),
+            format!("the program with the Rust does not link (the lines above say why): {ends}")
         );
         // What the project's own tests found is said as `harness export` says it,
         // whether the real inputs agreed or none could be compared.

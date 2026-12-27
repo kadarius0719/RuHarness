@@ -353,8 +353,10 @@ enum Cmd {
     /// date, the model provider fails, or three pieces in a row are not
     /// moved. Once every piece is in Rust: the check on many real inputs,
     /// then the program written when a folder is given (`--to`) or an
-    /// earlier export is on record. Run it again to go on from where it
-    /// stopped
+    /// earlier export is on record. It is not written while that check finds
+    /// a difference or could compare no run, or while the project's own
+    /// tests have a finding on record: `harness export` is then the way to
+    /// write it all the same. Run it again to go on from where it stopped
     Run {
         #[command(flatten)]
         target: TargetArg,
@@ -371,9 +373,9 @@ enum Cmd {
         /// out and why; run nothing
         #[arg(long)]
         list: bool,
-        /// Once every piece is in Rust and the check on many real inputs
-        /// agrees, write the program into this folder (as `harness export
-        /// --to`); without it, the folder of an earlier export, if any
+        /// Once every piece is in Rust and no check holds the program back,
+        /// write it into this folder (as `harness export --to`); without it,
+        /// the folder of an earlier export, if any
         #[arg(long, value_name = "DIR")]
         to: Option<PathBuf>,
         /// The program's name for that (as `harness export --name`)
