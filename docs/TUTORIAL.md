@@ -436,7 +436,7 @@ Common options of `migrate`: `--model <name>` names who answers; `--provider <na
 | `0` | success, or GREEN |
 | `1` | the harness refused or stopped with an error; the message says why. It also means "waiting for an answer" at a hand-off (section 6). |
 | `2` | the command was typed wrong |
-| `10` | a check said no, and the last lines say which: for example the judge said RED, the check on real inputs found a difference, or `harness run` wrote no program because a check speaks against it |
+| `10` | the command ran to its end and the result is not a yes; its last lines say what. For example the judge said RED, the check on real inputs found a difference, a piece was not moved, or `harness run` wrote no program because a check speaks against it |
 | `130` | stopped with Ctrl-C; the harness stopped everything it had started |
 
 **The cockpit's keys.** The help's first page (`?`) shows the seven you need to start — `↑ ↓` choose a row, `Enter` what you can do with it, `Tab` the next pane, `Esc` close or step back, `i` what the selected row is, `?` the help, `q` quit — and the three marks you meet first (`◇` no test program yet, `✓` done, `⚠` needs attention); `↓` then lists them all:
