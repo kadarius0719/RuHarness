@@ -952,7 +952,6 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             );
             let tmp = TmpDir::new("plan-says");
             let (mut a, log) = finishing_run("plan-says", &tmp, RunChoice::Accept);
-            let _chats = Chats::of(&a);
             (cell.to)(&mut a, &log);
             let _mistake = (!reads).then(|| {
                 let m = Mistake::in_config(&a);

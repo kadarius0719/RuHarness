@@ -718,6 +718,25 @@ pub fn try_kill_all(procs: &Procs) -> bool {
     true
 }
 
+/// Tests: the processes of a list end and are collected with this guard, so
+/// with what holds it, also when the test panics. One that is not collected
+/// counts against the computer's limit until the whole test program ends.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct Collects(pub(crate) Procs);
+
+#[cfg(test)]
+impl Drop for Collects {
+    fn drop(&mut self) {
+        kill_all(&self.0);
+        // One not gone within its short wait: ended and waited for here.
+        for mut p in lock(&self.0).drain(..) {
+            let _ = p.child.kill();
+            let _ = p.child.wait();
+        }
+    }
+}
+
 /// The live handle of one chat process (the loop's; its [`Proc`] is in
 /// [`Procs`]).
 #[derive(Debug)]
@@ -1317,6 +1336,7 @@ mod tests {
         let tmp = crate::testutil::TmpDir::new("chat-proc");
         let dir = create_dir(&tmp.0).unwrap();
         let procs = Procs::default();
+        let _collects = Collects(procs.clone());
         let pidfile = tmp.0.join("grandchild");
         let script = format!(
             "sleep 30 & echo $! > '{}'; read line; echo \"got $line\"; echo oops >&2; \
@@ -1350,6 +1370,7 @@ mod tests {
     fn a_stubborn_or_stopped_runtime_is_killed() {
         let tmp = crate::testutil::TmpDir::new("chat-stubborn");
         let procs = Procs::default();
+        let _collects = Collects(procs.clone());
         let env = vars(&[("PATH", "/usr/bin:/bin")]);
         let t0 = Instant::now();
         let stubborn = Runtime::spawn(
@@ -1361,8 +1382,6 @@ mod tests {
             &procs,
         )
         .unwrap();
-        // Ended below; killed when the test ends however it ends.
-        let _stubborn = crate::testutil::KillOnDrop::new(stubborn.pid);
         let mut e = Ending::new(
             stubborn,
             t0,
@@ -1379,7 +1398,6 @@ mod tests {
             &procs,
         )
         .unwrap();
-        let _stopped = crate::testutil::KillOnDrop::new(stopped.pid);
         std::thread::sleep(Duration::from_millis(100));
         let mut e = Ending::new(
             stopped,
@@ -1397,6 +1415,7 @@ mod tests {
     fn the_bounded_end_kills_every_chat() {
         let tmp = crate::testutil::TmpDir::new("chat-bounded");
         let procs = Procs::default();
+        let _collects = Collects(procs.clone());
         let env = vars(&[("PATH", "/usr/bin:/bin")]);
         let mut pids = Vec::new();
         let mut dirs = Vec::new();
@@ -1426,6 +1445,7 @@ mod tests {
     fn a_reaped_entry_leaves_and_a_zombie_leader_is_seen() {
         let tmp = crate::testutil::TmpDir::new("chat-zombie");
         let procs = Procs::default();
+        let _collects = Collects(procs.clone());
         let env = vars(&[("PATH", "/usr/bin:/bin")]);
         let rt =
             Runtime::spawn(1, sh("exit 0"), create_dir(&tmp.0).unwrap(), &env, &procs).unwrap();
@@ -1440,6 +1460,7 @@ mod tests {
     fn the_writer_never_blocks_the_loop() {
         let tmp = crate::testutil::TmpDir::new("chat-writer");
         let procs = Procs::default();
+        let _collects = Collects(procs.clone());
         let env = vars(&[("PATH", "/usr/bin:/bin")]);
         let rt =
             Runtime::spawn(1, sh("sleep 30"), create_dir(&tmp.0).unwrap(), &env, &procs).unwrap();

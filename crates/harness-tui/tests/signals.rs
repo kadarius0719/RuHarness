@@ -145,26 +145,34 @@ fn wait_for<T>(what: &str, secs: u64, mut probe: impl FnMut() -> Option<T>) -> T
     }
 }
 
-/// Kills whatever the test started, whatever happens — each pid only while
-/// it still runs the program it ran when recorded (a pid that died and was
-/// reused by another program is left alone).
-struct Reaper(Vec<(u32, String)>);
+/// Ends whatever the test started, whatever happens. The terminal (`script`)
+/// is the test's own child, held here: ended and waited for. The others are
+/// not its children: each pid is killed only while it still runs the program
+/// it ran when recorded (a pid that died and was reused by another program is
+/// left alone).
+struct Reaper {
+    script: std::process::Child,
+    others: Vec<(u32, String)>,
+}
 
 impl Reaper {
-    fn new(pid: u32) -> Reaper {
-        let mut r = Reaper(Vec::new());
-        r.push(pid);
-        r
+    fn new(script: std::process::Child) -> Reaper {
+        Reaper {
+            script,
+            others: Vec::new(),
+        }
     }
 
     fn push(&mut self, pid: u32) {
-        self.0.push((pid, comm_of(pid)));
+        self.others.push((pid, comm_of(pid)));
     }
 }
 
 impl Drop for Reaper {
     fn drop(&mut self) {
-        for (pid, comm) in &self.0 {
+        // Nothing is sent once it was waited for.
+        let _ = self.script.kill();
+        for (pid, comm) in &self.others {
             if comm.is_empty() || comm_of(*pid) != *comm {
                 continue;
             }
@@ -173,6 +181,7 @@ impl Drop for Reaper {
                 .stderr(Stdio::null())
                 .status();
         }
+        let _ = self.script.wait();
     }
 }
 
@@ -282,7 +291,7 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
         c.args(["-q", "-c", &format!("/bin/sh -c \"{inner}\""), "/dev/null"]);
         c
     };
-    let mut script = script
+    let script = script
         .env("EDITOR", &editor)
         .env("TMPDIR", &tmp)
         .env_remove("VISUAL")
@@ -292,11 +301,11 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
         .stderr(Stdio::null())
         .spawn()
         .expect("script(1)");
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     let screen = Arc::new(Mutex::new(String::new()));
     {
         let screen = screen.clone();
-        let mut stdout = script.stdout.take().unwrap();
+        let mut stdout = reaper.script.stdout.take().unwrap();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             let mut carry = Vec::new();
@@ -335,7 +344,7 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
             .skip(n.saturating_sub(3000))
             .collect::<String>()
     };
-    let mut keys = script.stdin.take().unwrap();
+    let mut keys = reaper.script.stdin.take().unwrap();
     let mut press = |bytes: &[u8]| {
         keys.write_all(bytes).unwrap();
         keys.flush().unwrap();
@@ -343,7 +352,7 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
     };
     wait_for("the cockpit to draw", 30, || saw("Files").then_some(()));
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     // The first unit, open it, down to its crate, then its attempt; hand
@@ -466,7 +475,7 @@ fn a_hangup_cancels_the_running_harness_and_its_sandboxed_group() {
         holder.contains(&format!("\"pid\":{harness_pid}")),
         "the holder line: {holder:?}"
     );
-    let _ = script.wait();
+    let _ = reaper.script.wait();
     // The interrupted edit's dir lives under `tmp` (TMPDIR): the guard
     // removes both.
     drop(reaper);
@@ -593,7 +602,7 @@ while :; do sleep 0.1; done
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let (mut script, screen, mut keys) = cockpit(
+    let (script, screen, mut keys) = cockpit(
         &format!("--target '{}' --harness /usr/bin/true", target.display()),
         &[
             ("EDITOR", &editor),
@@ -602,7 +611,7 @@ while :; do sleep 0.1; done
             ("TMPDIR", &edits),
         ],
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     let mut press = |bytes: &[u8]| {
         keys.write_all(bytes).unwrap();
         keys.flush().unwrap();
@@ -612,7 +621,7 @@ while :; do sleep 0.1; done
         squeezed(&screen).contains("Files").then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     // The unit's crate.
@@ -641,7 +650,7 @@ while :; do sleep 0.1; done
         (!alive(editor_pid)).then_some(())
     });
     wait_for("the cockpit to die", 10, || (!alive(tui_pid)).then_some(()));
-    let status = script.wait().unwrap();
+    let status = reaper.script.wait().unwrap();
     let _ = status;
     // Both edits are on disk and named.
     let dirs: Vec<PathBuf> = std::fs::read_dir(&edits)
@@ -713,7 +722,7 @@ fn the_keyboard_scans_the_project_end_to_end() {
     std::fs::write(&lib, format!("{c}/* edited outside */\n")).unwrap();
     let facts = target.join("migration/facts.jsonl");
     let before = std::fs::read_to_string(&facts).unwrap();
-    let (mut script, screen, mut keys) = cockpit(
+    let (script, screen, mut keys) = cockpit(
         &format!(
             "--target '{}' --harness '{}'",
             target.display(),
@@ -721,7 +730,7 @@ fn the_keyboard_scans_the_project_end_to_end() {
         ),
         &[],
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     // What the screen shows now (the cockpit's pty is 40 × 140).
     let saw = |needle: &str| {
         on_screen(&screen, 40, 140).contains(&needle.split_whitespace().collect::<String>())
@@ -735,7 +744,7 @@ fn the_keyboard_scans_the_project_end_to_end() {
         saw("Next: 1 file changed").then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     press(b"\r");
@@ -757,7 +766,7 @@ fn the_keyboard_scans_the_project_end_to_end() {
     wait_for("the cockpit to quit", 10, || {
         (!alive(tui_pid)).then_some(())
     });
-    let status = script.wait().unwrap();
+    let status = reaper.script.wait().unwrap();
     assert!(status.success(), "{status:?}");
     // A plain quit leaves the mouse off, last (the reader may still hold
     // the last bytes: waited for — review PROC-B-7).
@@ -777,19 +786,19 @@ fn the_keyboard_scans_the_project_end_to_end() {
 fn no_mouse_never_turns_the_mouse_on() {
     let case = Case::new("e2e-nomouse");
     let target = case.target();
-    let (mut script, screen, mut keys) = cockpit(
+    let (script, screen, mut keys) = cockpit(
         &format!(
             "--target '{}' --harness /usr/bin/true --no-mouse",
             target.display()
         ),
         &[],
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     wait_for("the cockpit to draw", 30, || {
         squeezed(&screen).contains("Files").then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     // Let the loop run a while — it turns the mouse on (or not) after its
@@ -800,7 +809,7 @@ fn no_mouse_never_turns_the_mouse_on() {
     wait_for("the cockpit to quit", 10, || {
         (!alive(tui_pid)).then_some(())
     });
-    let status = script.wait().unwrap();
+    let status = reaper.script.wait().unwrap();
     assert!(status.success(), "{status:?}");
     wait_for("the mouse reset on the way out", 5, || {
         mouse_left_off(&screen.lock().unwrap()).then_some(())
@@ -837,12 +846,12 @@ fn a_term_right_after_the_editor_restores_and_names_the_edit() {
         std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let stty = case.0.join("stty.txt");
-    let (mut script, screen, mut keys) = cockpit_then(
+    let (script, screen, mut keys) = cockpit_then(
         &format!("--target '{}' --harness /usr/bin/true", target.display()),
         &[("EDITOR", &editor), ("TMPDIR", &edits)],
         Some(&stty),
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     let mut press = |bytes: &[u8]| {
         keys.write_all(bytes).unwrap();
         keys.flush().unwrap();
@@ -852,7 +861,7 @@ fn a_term_right_after_the_editor_restores_and_names_the_edit() {
         squeezed(&screen).contains("Files").then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        let shell = children_of(script.id()).into_iter().next()?;
+        let shell = children_of(reaper.script.id()).into_iter().next()?;
         children_of(shell).into_iter().next()
     });
     reaper.push(tui_pid);
@@ -864,7 +873,7 @@ fn a_term_right_after_the_editor_restores_and_names_the_edit() {
     wait_for("the cockpit to die by the TERM", 10, || {
         (!alive(tui_pid)).then_some(())
     });
-    let _ = script.wait();
+    let _ = reaper.script.wait();
     wait_for("the kept-edit notice", 5, || {
         squeezed(&screen)
             .contains("ahandeditthatwasnotrecordediskeptin")
@@ -1051,7 +1060,7 @@ fn the_mouse_scans_the_project_end_to_end() {
     std::fs::write(&lib, format!("{c}/* edited outside */\n")).unwrap();
     let facts = target.join("migration/facts.jsonl");
     let before = std::fs::read_to_string(&facts).unwrap();
-    let (mut script, screen, mut keys) = cockpit(
+    let (script, screen, mut keys) = cockpit(
         &format!(
             "--target '{}' --harness '{}'",
             target.display(),
@@ -1059,7 +1068,7 @@ fn the_mouse_scans_the_project_end_to_end() {
         ),
         &[],
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     let saw = |needle: &str| {
         on_screen(&screen, 40, 140).contains(&needle.split_whitespace().collect::<String>())
     };
@@ -1073,7 +1082,7 @@ fn the_mouse_scans_the_project_end_to_end() {
         saw("Next: 1 file changed").then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     // The project is the tree's first row (inside the Files border). A
@@ -1172,7 +1181,7 @@ fn the_mouse_scans_the_project_end_to_end() {
     wait_for("the cockpit to quit", 10, || {
         (!alive(tui_pid)).then_some(())
     });
-    let status = script.wait().unwrap();
+    let status = reaper.script.wait().unwrap();
     assert!(status.success(), "{status:?}");
     wait_for("the mouse off after quitting", 5, || {
         mouse_left_off(&screen.lock().unwrap()).then_some(())
@@ -1187,16 +1196,16 @@ fn the_mouse_scans_the_project_end_to_end() {
 fn every_fatal_signal_restores_the_terminal() {
     let case = Case::new("e2e-usr1");
     let target = case.target();
-    let (mut script, screen, _keys) = cockpit(
+    let (script, screen, _keys) = cockpit(
         &format!("--target '{}' --harness /usr/bin/true", target.display()),
         &[],
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     wait_for("the mouse on", 30, || {
         screen.lock().unwrap().contains(MOUSE_ON).then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     assert!(Command::new("/bin/kill")
@@ -1205,7 +1214,7 @@ fn every_fatal_signal_restores_the_terminal() {
         .unwrap()
         .success());
     wait_for("the cockpit to die", 10, || (!alive(tui_pid)).then_some(()));
-    let _ = script.wait();
+    let _ = reaper.script.wait();
     wait_for("the restore", 5, || {
         let s = screen.lock().unwrap();
         (mouse_left_off(&s) && s.rfind("\u{1b}[?1049l") > s.rfind("\u{1b}[?1049h")).then_some(())
@@ -1234,7 +1243,7 @@ fn the_keyboard_maps_the_features_end_to_end() {
          input = \"sample:text\"\n",
     )
     .unwrap();
-    let (mut script, screen, mut keys) = cockpit(
+    let (script, screen, mut keys) = cockpit(
         &format!(
             "--target '{}' --harness '{}'",
             target.display(),
@@ -1242,7 +1251,7 @@ fn the_keyboard_maps_the_features_end_to_end() {
         ),
         &[],
     );
-    let mut reaper = Reaper::new(script.id());
+    let mut reaper = Reaper::new(script);
     let saw = |needle: &str| {
         on_screen(&screen, 40, 140).contains(&needle.split_whitespace().collect::<String>())
     };
@@ -1255,7 +1264,7 @@ fn the_keyboard_maps_the_features_end_to_end() {
         saw("Next: Map the features").then_some(())
     });
     let tui_pid = wait_for("the cockpit process", 10, || {
-        children_of(script.id()).into_iter().next()
+        children_of(reaper.script.id()).into_iter().next()
     });
     reaper.push(tui_pid);
     press(b"\r");
@@ -1277,6 +1286,6 @@ fn the_keyboard_maps_the_features_end_to_end() {
     wait_for("the cockpit to quit", 10, || {
         (!alive(tui_pid)).then_some(())
     });
-    assert!(script.wait().unwrap().success());
+    assert!(reaper.script.wait().unwrap().success());
     drop(reaper);
 }

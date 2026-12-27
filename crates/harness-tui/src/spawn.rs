@@ -332,6 +332,20 @@ mod tests {
         ["/bin/sh", "-c", script].map(OsString::from).to_vec()
     }
 
+    /// The command of a slot ends, its group with it, and is collected with
+    /// this guard, so with the test, also when it panics.
+    struct Collects(ChildSlot);
+
+    impl Drop for Collects {
+        fn drop(&mut self) {
+            if let Some(mut child) = lock(&self.0).take() {
+                let _ = signal_group(&child, "KILL");
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
     fn run_to_end(running: &mut Running) -> (Vec<ChildMsg>, ExitStatus) {
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut msgs = Vec::new();
@@ -349,6 +363,7 @@ mod tests {
     #[test]
     fn events_stderr_and_the_exit_arrive_and_the_slot_empties() {
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let mut running = Running::spawn(
             sh(r#"echo '{"k":"message","text":"hi"}'; echo oops >&2; echo 'plain'; exit 3"#),
             slot.clone(),
@@ -376,6 +391,7 @@ mod tests {
     #[test]
     fn input_reaches_stdin_and_is_closed() {
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let text = "ab\"c\n".repeat(40_000);
         let mut running = Running::spawn_with_input(
             sh("wc -c | tr -d ' ' >&2"),
@@ -402,6 +418,7 @@ mod tests {
     #[test]
     fn a_command_is_over_only_when_reaped_after_eof() {
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let mut running = Running::spawn(
             sh(r#"echo '{"k":"result","exit":0}'; exec >&- 2>&-; sleep 1"#),
             slot,
@@ -439,6 +456,7 @@ mod tests {
     #[test]
     fn the_child_leads_its_own_process_group() {
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let mut running = Running::spawn(sh("exec sleep 5"), slot.clone()).unwrap();
         let out = Command::new("ps")
             .args(["-o", "pgid=", "-p", &running.pid().to_string()])
@@ -453,18 +471,19 @@ mod tests {
 
     /// Both children loop until signalled — and never outlive the test
     /// process (each loop ends once its parent is gone, even after a
-    /// SIGKILL of the test binary); each is also killed when the test ends,
-    /// passing or failing (a failing run once left them looping for days).
+    /// SIGKILL of the test binary); each is also ended and collected when the
+    /// test ends, passing or failing (a failing run once left them looping for
+    /// days).
     #[test]
     fn the_signal_path_interrupts_and_waits_within_its_budget() {
         // A child that exits on INT: reaped within the budget.
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let mut running = Running::spawn(
             sh("trap 'exit 42' INT; while kill -0 $PPID 2>/dev/null; do sleep 0.05; done"),
             slot.clone(),
         )
         .unwrap();
-        let _first = crate::testutil::KillOnDrop::new(running.pid());
         std::thread::sleep(Duration::from_millis(200));
         let status = interrupt_and_wait(&slot, Duration::from_secs(2)).expect("ended in time");
         assert_eq!(status.code(), Some(42));
@@ -476,21 +495,17 @@ mod tests {
         assert_eq!(run_to_end(&mut running).1.code(), Some(42));
         // A child that ignores INT: the path gives up after the budget.
         let slot = ChildSlot::default();
-        let running = Running::spawn(
+        let _collects = Collects(slot.clone());
+        let _running = Running::spawn(
             sh("trap '' INT; while kill -0 $PPID 2>/dev/null; do sleep 0.05; done"),
             slot.clone(),
         )
         .unwrap();
-        let _second = crate::testutil::KillOnDrop::new(running.pid());
         std::thread::sleep(Duration::from_millis(200));
         let start = Instant::now();
         assert_eq!(interrupt_and_wait(&slot, Duration::from_millis(300)), None);
         let waited = start.elapsed();
         assert!(waited >= Duration::from_millis(300) && waited < Duration::from_secs(2));
-        // Ended here on the passing path (the guard is for a failing one).
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &running.pid().to_string()])
-            .status();
         // No child at all.
         assert_eq!(
             interrupt_and_wait(&ChildSlot::default(), Duration::from_millis(50)),
@@ -504,6 +519,7 @@ mod tests {
     #[test]
     fn the_interrupt_reaches_the_whole_process_group() {
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let mut running = Running::spawn(sh("sleep 30; echo never"), slot).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let sleeper = loop {
@@ -539,6 +555,7 @@ mod tests {
     #[test]
     fn one_command_at_a_time() {
         let slot = ChildSlot::default();
+        let _collects = Collects(slot.clone());
         let mut first = Running::spawn(sh("exec sleep 5"), slot.clone()).unwrap();
         assert!(Running::spawn(sh("true"), slot.clone()).is_err());
         first.interrupt().unwrap();

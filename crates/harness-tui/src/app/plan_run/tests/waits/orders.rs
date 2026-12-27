@@ -356,7 +356,6 @@ fn walk(n: usize, o: Order) -> Vec<String> {
     let tag = format!("plan-orders-{n:04}");
     let tmp = TmpDir::new(&tag);
     let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
-    let _chats = Chats::of(&a);
     // Each command ends with neither its yes nor its no, so that a sentence of
     // it can add that the project could not be read then.
     type On = fn(&mut App, &Path);

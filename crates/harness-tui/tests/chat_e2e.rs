@@ -83,21 +83,27 @@ fn executable(path: &Path, text: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// Kills what the test started, whatever happens (the chat's processes are
-/// the cockpit's to end — this only cleans up after a failure).
+/// The terminal (`script`) the cockpit runs in, the test's own child: ended
+/// and waited for with the test, whatever happens. A cockpit still in it then
+/// loses its terminal and ends its chat by itself, as it does for a person:
+/// the test signals neither.
+struct Terminal(Child);
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        // Nothing is sent once it was waited for.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The test's folder, removed when it passed.
 struct Cleanup {
     dir: PathBuf,
-    pids: Vec<u32>,
 }
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        for pid in &self.pids {
-            let _ = Command::new("/bin/kill")
-                .args(["-KILL", &pid.to_string()])
-                .stderr(Stdio::null())
-                .status();
-        }
         harness_core::test_folders::remove_unless_failed(&self.dir);
     }
 }
@@ -106,10 +112,11 @@ impl Drop for Cleanup {
 struct Run {
     tmp: PathBuf,
     log: PathBuf,
-    script: Child,
+    script: Terminal,
     screen: Arc<Mutex<String>>,
     keys: ChildStdin,
-    cleanup: Cleanup,
+    /// Dropped last: the terminal has ended by then.
+    _cleanup: Cleanup,
 }
 
 /// A scratch copy of zopfli whose u001 is planned again (its crate, verdicts
@@ -280,10 +287,7 @@ impl Run {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let tmp = tmp.canonicalize().unwrap();
-        let cleanup = Cleanup {
-            dir: tmp.clone(),
-            pids: Vec::new(),
-        };
+        let cleanup = Cleanup { dir: tmp.clone() };
         let target = if scalefactors {
             let t = tmp.join("case");
             copy_dir(
@@ -346,7 +350,7 @@ impl Run {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let mut script = cmd
+        let script = cmd
             .env("TMPDIR", &tmp)
             .env_remove("VISUAL")
             .env_remove("CLAUDECODE")
@@ -356,9 +360,10 @@ impl Run {
             .stderr(Stdio::null())
             .spawn()
             .expect("script(1)");
+        let mut script = Terminal(script);
         let screen = Arc::new(Mutex::new(String::new()));
         let sink = screen.clone();
-        let mut out = script.stdout.take().unwrap();
+        let mut out = script.0.stdout.take().unwrap();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             while let Ok(n) = out.read(&mut buf) {
@@ -370,16 +375,15 @@ impl Run {
                     .push_str(&String::from_utf8_lossy(&buf[..n]));
             }
         });
-        let keys = script.stdin.take().unwrap();
-        let mut run = Run {
+        let keys = script.0.stdin.take().unwrap();
+        let run = Run {
             tmp,
             log,
             script,
             screen,
             keys,
-            cleanup,
+            _cleanup: cleanup,
         };
-        run.cleanup.pids.push(run.script.id());
         run.wait_screen("the cockpit", "Files");
         run
     }
@@ -456,7 +460,7 @@ impl Run {
     fn tui_pid(&self) -> u32 {
         wait_for("the cockpit's pid", 10, || {
             let out = Command::new("pgrep")
-                .args(["-P", &self.script.id().to_string()])
+                .args(["-P", &self.script.0.id().to_string()])
                 .output()
                 .unwrap();
             String::from_utf8_lossy(&out.stdout)
@@ -479,7 +483,6 @@ impl Run {
             let pids = self.pids();
             (pids.len() > before).then(|| *pids.last().unwrap())
         });
-        self.cleanup.pids.push(pid);
         let dir = wait_for("the chat's directory", 20, || {
             std::fs::read_to_string(self.log.join("cwd"))
                 .ok()
@@ -507,7 +510,7 @@ impl Run {
 
     fn ended(&mut self) {
         let _ = wait_for("the cockpit's end", 20, || {
-            self.script.try_wait().ok().flatten()
+            self.script.0.try_wait().ok().flatten()
         });
     }
 }
@@ -585,7 +588,6 @@ fn quit_term_and_hup_end_the_chats_group() {
                 .parse()
                 .ok()
         });
-        r.cleanup.pids.push(grandchild);
         assert!(alive(grandchild));
         r.wait_screen("the turn's end", "of subscription usage");
         match way {

@@ -52,23 +52,6 @@ const NOTHING: Place = Place {
     unknown: Some("u-cache"),
 };
 
-/// The stand-ins of a case's chats, each a process of the test's: they end and
-/// are collected with the case, also when it panics. One that is not collected
-/// counts against the computer's limit until the whole test ends.
-struct Chats(crate::chat::runtime::Procs);
-
-impl Chats {
-    fn of(a: &App) -> Chats {
-        Chats(a.chat.procs.clone())
-    }
-}
-
-impl Drop for Chats {
-    fn drop(&mut self) {
-        crate::chat::runtime::kill_all(&self.0);
-    }
-}
-
 /// The command in hand says its end, its yes (0) or its no (10), and ends; the
 /// read after it is asked for, not made.
 fn says_and_exits(a: &mut App, code: i32) {
@@ -2406,7 +2389,6 @@ fn leaving_the_tools_screen_leaves_no_chat_that_waits_to_be_told() {
         let tag = format!("plan-waits-leave-owed-{failed}");
         let tmp = TmpDir::new(&tag);
         let (mut a, log) = started(&tag, &tmp);
-        let _chats = Chats::of(&a);
         a.project = Some(crate::app::project_view::ProjectState {
             shown: false,
             ..crate::app::project_view::ProjectState::read(&a.config.target)
@@ -2517,7 +2499,6 @@ fn nothing_said_of_a_stopping_runs_piece_outlives_that() {
             let tag = format!("plan-waits-stops-over-{good}-{card}");
             let tmp = TmpDir::new(&tag);
             let (mut a, log) = started(&tag, &tmp);
-            let _chats = Chats::of(&a);
             let mistake = stopping_with_an_answer_kept(&mut a, &log);
             let tries = |a: &App| {
                 let Mode::Menu(m) = &a.mode else {
@@ -2597,7 +2578,6 @@ fn nothing_said_of_a_stopping_runs_piece_outlives_that() {
 fn a_chat_told_at_the_stop_is_at_the_question_though_the_project_is_unread() {
     let tmp = TmpDir::new("plan-waits-told-at-stop");
     let (mut a, log) = started("plan-waits-told-at-stop", &tmp);
-    let _chats = Chats::of(&a);
     a.focus = Focus::Files;
     at_the_rust(&mut a, &log);
     rust_try(&mut a, "u-cache", TRY, "in-progress");
@@ -2672,7 +2652,6 @@ fn a_g_with_a_commands_end_is_told_that_it_read_again() {
         let tag = format!("plan-waits-g-at-end-{g}");
         let tmp = TmpDir::new(&tag);
         let (mut a, log) = started(&tag, &tmp);
-        let _chats = Chats::of(&a);
         at_the_test_program(&mut a, &log);
         exits(&mut a, 1);
         a.notice = None;

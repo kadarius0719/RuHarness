@@ -551,6 +551,9 @@ pub struct Chat {
     /// its `init` seen with this model ([`Chat::test_live`]).
     #[cfg(test)]
     test_sink: Option<(PathBuf, String)>,
+    /// Tests: every process this chat started ends and is collected with it.
+    #[cfg(test)]
+    _collects: runtime::Collects,
 }
 
 /// The transcript's line between two chats.
@@ -622,6 +625,8 @@ impl Chat {
             _ => None,
         };
         Chat {
+            #[cfg(test)]
+            _collects: runtime::Collects(procs.clone()),
             bins,
             env,
             sign_in,

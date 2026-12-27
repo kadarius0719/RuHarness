@@ -110,6 +110,35 @@ fn end(c: &mut Chat) {
     }
 }
 
+/// Every process a test's chat started, the live one and one still ending,
+/// is ended and collected when the chat goes, also when the test panics: the
+/// list a process leaves only once it was waited for is empty then.
+#[test]
+fn a_tests_chats_are_collected_with_it_also_on_a_panic() {
+    let tmp = TmpDir::new("chat-collected");
+    for panics in [false, true] {
+        let mut c = chat(&tmp, &fixtures().join("round.jsonl"), "");
+        let procs = c.procs.clone();
+        c.test_live(&tmp.0, "a-model");
+        c.end(
+            Instant::now(),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        );
+        c.test_live(&tmp.0, "a-model");
+        assert_eq!(procs.lock().unwrap().len(), 2);
+        let test = std::panic::AssertUnwindSafe(move || {
+            let _c = c;
+            // Quiet: no message of a panic that is meant.
+            if panics {
+                std::panic::resume_unwind(Box::new("meant"));
+            }
+        });
+        assert_eq!(std::panic::catch_unwind(test).is_err(), panics);
+        assert!(procs.lock().unwrap().is_empty(), "panics: {panics}");
+    }
+}
+
 /// A full hand-off round, replayed: the reads are allowed at once, each act
 /// is held for the app and answered by it; the chat's read of the request's
 /// last page is noted; the conversation ends in the model's summary.
