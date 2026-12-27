@@ -1,14 +1,19 @@
 //! The real-inputs check as the cockpit shows it (docs/topics/judge.md
 //! "Many real inputs"): what the read model takes from the ledger once per
 //! read ([`read`]), the row's state ([`InputsRead::row`]) and the plain
-//! words of its row, its card and its status line. No word here names a
-//! command or a file kind of the harness's own; the report's own word
-//! functions (`harness_core::inputs_check`) say what they already say.
+//! words of its row, its card and its status line. What a report came to, its
+//! day, what is different since and the pieces whose C was in the program are
+//! said in the words of `harness state status` ([`status::real_inputs_said`]),
+//! and nothing the status would not tell of a report is shown, coloured as good
+//! or gone by. No word here names a command or a file kind of the harness's
+//! own.
 
+use harness_core::adopt::Made;
 use harness_core::config::TargetContext;
 use harness_core::features::FeatureSnapshot;
-use harness_core::inputs_check::{self as ic, Report, State};
+use harness_core::inputs_check::{self as ic, Report, State, Today};
 use harness_core::ledger::Ledger;
+use harness_core::status::{self, Said, Worth};
 
 /// The row's name in the tree, before its state.
 pub const ROW_NAME: &str = "Inputs";
@@ -36,10 +41,17 @@ pub const SHOWN_LINK_LINES: usize = 6;
 /// What one read of the project knows about the check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputsRead {
-    /// The last report, when there is one this harness reads.
-    pub report: Option<Report>,
-    /// Whether it still describes the program.
-    pub state: State,
+    /// The last report as it stands today: where it was made, and what is
+    /// different since. What it found is read through [`InputsRead::fresh`]
+    /// alone.
+    pub today: Today,
+    /// What `harness state status` says of it ([`status::real_inputs_said`]);
+    /// `None` without a report.
+    pub said: Option<Said>,
+    /// Why the check is made again though its report is up to date and holds
+    /// no difference ([`status::real_inputs_stand`]): it is from elsewhere, or
+    /// leaves open that an accepted piece's C was in the program.
+    pub again: Option<String>,
     /// The tool's whole-program check is set up (its arguments are in its
     /// configuration): the check runs the program those ways.
     pub whole_program_on: bool,
@@ -60,8 +72,9 @@ pub struct InputsRead {
 impl Default for InputsRead {
     fn default() -> Self {
         InputsRead {
-            report: None,
-            state: State::None,
+            today: Today::None,
+            said: None,
+            again: None,
             whole_program_on: false,
             in_rust: 0,
             features_stated: false,
@@ -107,71 +120,84 @@ pub enum Row {
     NotRun,
     /// The check cannot run yet.
     NotYet(NotYet),
-    /// Up to date, and every run agreed.
+    /// Up to date, and every run that could be compared agreed.
     Agree,
+    /// So too, but the C of an accepted piece was in the program.
+    PieceInC,
+    /// So too, but the report leaves open whether it was: check again.
+    Perhaps,
     /// Up to date, and every run was skipped: nothing was compared.
     NoneCompared,
+    /// Up to date, and no run was made.
+    NoRun,
     /// Up to date, and a run differed.
     Differ,
     /// Up to date, and the program with the Rust pieces did not link.
     NoLink,
-    /// A piece's Rust changed since the report.
+    /// Something the check was made of is different now; or the status does
+    /// not count it as clean, for a reason that has no row of its own.
     RunAgain,
+    /// So too, and it had found a difference, or did not link.
+    Differed,
+    /// The report was not made on this computer, or is not known to have
+    /// been: what it found is not told.
+    Elsewhere,
+    /// There is a report, and it cannot be read.
+    Unreadable,
     /// Up to date, every run agreed, but the person's features now
     /// describe a way the check did not run (stated since): check again.
     MoreWays,
 }
 
 impl Row {
-    /// Its word on the tree's row (the row's label is at most 19 columns).
+    /// Its word on the tree's row (the row's label is at most 19 columns;
+    /// an 80-column window has 18 for it, and a longer one loses its dash
+    /// there, `Inputs… check here`).
     pub fn word(self) -> &'static str {
         match self {
             Row::NotRun => "not run",
             Row::NotYet(_) => "not yet",
             Row::Agree => "all agree",
+            Row::PieceInC => "piece in C",
             Row::NoneCompared => "skipped",
             Row::Differ | Row::NoLink => "differ",
-            Row::RunAgain => "run again",
+            // Each the check again; the card says which of them it is.
+            Row::RunAgain | Row::Perhaps | Row::NoRun | Row::Unreadable => "run again",
+            Row::Differed => "differed",
+            Row::Elsewhere => "check here",
             Row::MoreWays => "more ways",
         }
     }
 }
 
-/// The read of `ctx`'s check: its report and state, computed with the
-/// command's own list of the pieces in Rust and their crates' digests
-/// ([`ic::pieces_now`]: every accepted piece, the one holding `main`
+/// The read of `ctx`'s check: its report as it stands today ([`ic::today`]),
+/// held to the command's own list of the pieces in Rust and their crates'
+/// digests ([`ic::pieces_now`]: every accepted piece, the one holding `main`
 /// included — once it is accepted the program as it stands is the one
-/// cargo builds, and the report lists it) so the cockpit and the command
-/// never disagree. The digests are hashed only when a report exists;
-/// without one, the pieces are counted the same way, unhashed. `features`
-/// are the person's features as this read found them ([`more_ways`]).
+/// cargo builds, and the report lists it), and what the status says of it, so
+/// the cockpit and the command never disagree. The digests are hashed, once,
+/// only when a report exists; without one, the pieces are counted the same way,
+/// unhashed. `features` are the person's features as this read found them
+/// ([`more_ways`]).
 pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) -> InputsRead {
-    let whole_program_on = ctx.config.oracle.contains_key("whole_program");
-    let report = ic::load(ledger);
-    let (in_rust, state) = match &report {
-        Some(r) => {
-            let now = ic::pieces_now(ctx);
-            (now.len(), ic::state(&ctx.root, Some(r), &now))
-        }
-        None => (count_in_rust(ledger), State::None),
-    };
     // A features file there, valid or not (as the features read tells "no
     // file" from one that cannot be used): one look, no parse.
     let features_stated =
         std::fs::symlink_metadata(harness_core::features::features_path(ledger)).is_ok();
-    let more_ways = report.as_ref().and_then(|r| more_ways(r, features));
-    let name_may_be_wrong = report
-        .as_ref()
-        .is_some_and(|r| start(ledger).is_some_and(|start| ic::name_may_be_wrong(r, &start)));
-    InputsRead {
-        report,
-        state,
-        whole_program_on,
-        in_rust,
+    let mut read = InputsRead {
+        whole_program_on: ctx.config.oracle.contains_key("whole_program"),
         features_stated,
-        more_ways,
-        name_may_be_wrong,
+        ..InputsRead::default()
+    };
+    let there = std::fs::symlink_metadata(ic::report_path(ledger));
+    if matches!(&there, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        read.in_rust = count_in_rust(ledger);
+        return read;
     }
+    let now = ic::pieces_now(ctx);
+    read.in_rust = now.len();
+    let today = ic::today(ctx, &now);
+    read.with_today(today, start(ledger).as_deref(), &ctx.ledger_rel(), features)
 }
 
 /// The plan's piece holding the program's start, judged as the program.
@@ -239,6 +265,28 @@ fn count_in_rust(ledger: &Ledger) -> usize {
 }
 
 impl InputsRead {
+    /// This read with `today`'s report and all that is worked out of it;
+    /// `start`, `ledger_rel` as for [`status::real_inputs_said`].
+    pub(crate) fn with_today(
+        mut self,
+        today: Today,
+        start: Option<&str>,
+        ledger_rel: &str,
+        features: &FeatureSnapshot,
+    ) -> InputsRead {
+        // The command it ends with is not shown: the row's Next step is that
+        // act.
+        self.said = status::real_inputs_said(&today, start, ledger_rel, None);
+        self.again = status::real_inputs_stand(&today, start).err().flatten();
+        self.today = today;
+        let of_report = self.fresh().map(|report| {
+            let wrong = start.is_some_and(|start| ic::name_may_be_wrong(report, start));
+            (more_ways(report, features), wrong)
+        });
+        (self.more_ways, self.name_may_be_wrong) = of_report.unwrap_or_default();
+        self
+    }
+
     /// Why the check cannot run now, the first reason first.
     pub fn not_yet(&self) -> Option<NotYet> {
         if self.in_rust == 0 {
@@ -250,41 +298,67 @@ impl InputsRead {
         }
     }
 
-    /// The report, when it is up to date.
+    /// The report, when what it found may be told as it is: it was made on
+    /// this computer, and what it was made of is the same now.
     pub fn fresh(&self) -> Option<&Report> {
-        self.report.as_ref().filter(|_| self.state == State::Fresh)
+        match &self.today {
+            Today::Read(read) if read.made == Made::Here && read.state == State::Fresh => {
+                Some(&read.report)
+            }
+            _ => None,
+        }
     }
 
     /// The row's state.
     pub fn row(&self) -> Row {
-        if let Some(r) = self.fresh() {
-            return if r.mixed_link.is_some() {
-                Row::NoLink
-            } else if r.counts.different > 0 {
-                Row::Differ
-            } else if r.counts.identical == 0 && r.counts.runs > 0 {
-                Row::NoneCompared
-            } else if self.more_ways.is_some() {
-                Row::MoreWays
-            } else {
-                Row::Agree
-            };
+        // A row whose step is the check, while it cannot run, says that.
+        let check = |row| self.not_yet().map_or(row, Row::NotYet);
+        let Some(said) = &self.said else {
+            return check(Row::NotRun);
+        };
+        let Some(r) = self.fresh() else {
+            return check(match said.worth {
+                Worth::Elsewhere => Row::Elsewhere,
+                Worth::Finding { .. } => Row::Differed,
+                _ if self.today == Today::Unreadable => Row::Unreadable,
+                Worth::Clean | Worth::Other => Row::RunAgain,
+            });
+        };
+        if r.mixed_link.is_some() {
+            Row::NoLink
+        } else if r.counts.different > 0 {
+            Row::Differ
+        } else if ic::nothing_compared(r).is_some() {
+            match r.counts.runs {
+                0 => check(Row::NoRun),
+                _ => Row::NoneCompared,
+            }
+        } else if self.again.is_some() {
+            check(Row::Perhaps)
+        } else if self.more_ways.is_some() {
+            Row::MoreWays
+        } else if said.worth == Worth::Clean {
+            Row::Agree
+        } else if !said.without.is_empty() {
+            // The status names the piece.
+            Row::PieceInC
+        } else {
+            check(Row::RunAgain)
         }
-        match self.not_yet() {
-            Some(why) => Row::NotYet(why),
-            None if self.report.is_some() => Row::RunAgain,
-            None => Row::NotRun,
-        }
+    }
+
+    /// The runs of an up-to-date report agreed, whatever else the row says of
+    /// it: the rows that say so, each with [`InputsRead::agree_tail`].
+    fn agrees(&self) -> Option<&Report> {
+        self.fresh()
+            .filter(|_| matches!(self.row(), Row::Agree | Row::PieceInC | Row::Perhaps))
     }
 
     /// Every run agreed on an up-to-date report, but the program was run
     /// one way only (one way in the report, none left out): why, from the
     /// report and the features on disk. `None` in every other state.
     pub fn one_way(&self) -> Option<OneWay> {
-        if self.row() != Row::Agree {
-            return None;
-        }
-        let r = self.fresh()?;
+        let r = self.agrees()?;
         let [way] = ic::ways_run(r)[..] else {
             return None;
         };
@@ -300,18 +374,33 @@ impl InputsRead {
         })
     }
 
+    /// What stands after every sentence that says the check agrees: that the
+    /// program was run one way only, and the accepted pieces whose C was, or
+    /// may have been, in it, as the status names them (`, run one way only,
+    /// without the Rust of u-b`); empty when there is neither.
+    pub fn agree_tail(&self) -> String {
+        let Some(said) = self.said.as_ref().filter(|_| self.agrees().is_some()) else {
+            return String::new();
+        };
+        let one_way = self.one_way().map_or("", |_| ONE_WAY_TAIL);
+        format!("{one_way}{}", said.without)
+    }
+
+    /// The first accepted piece whose C was in the program that was compared,
+    /// in the plan's order.
+    pub fn first_in_c(&self) -> Option<&str> {
+        let piece = self.fresh()?.pieces.iter().find(|p| p.in_use != "rust")?;
+        Some(&piece.unit)
+    }
+
     /// The row's word: [`Row::word`], or [`ONE_WAY_WORD`] when every run
     /// agreed but the program was run one way only; never `all` when some
     /// runs could not be compared.
     pub fn word(&self) -> &'static str {
-        if self.one_way().is_some() {
-            ONE_WAY_WORD
-        } else if self.row() == Row::Agree
-            && self.fresh().is_some_and(|r| r.counts.skipped_total() > 0)
-        {
-            "agree"
-        } else {
-            self.row().word()
+        match self.row() {
+            Row::Agree if self.one_way().is_some() => ONE_WAY_WORD,
+            Row::Agree if self.fresh().is_some_and(|r| r.counts.skipped_total() > 0) => "agree",
+            row => row.word(),
         }
     }
 
@@ -322,39 +411,33 @@ impl InputsRead {
 
     /// The row's state in a few words, for its hint line and card.
     pub fn state_words(&self) -> String {
+        let said = || self.said.as_ref().map(Said::words).unwrap_or_default();
         match self.row() {
             Row::NotRun => "not checked yet".into(),
             Row::NotYet(NotYet::NoPiece) => "nothing to compare yet: no piece is in Rust".into(),
             Row::NotYet(NotYet::WholeProgramOff) => {
                 "not set up yet: the whole-program check is off".into()
             }
-            Row::Agree => self
+            Row::Agree | Row::PieceInC | Row::Perhaps => self
                 .fresh()
                 .map(|r| {
                     format!(
                         "{}{}",
                         agree_words(r.counts.runs, r.counts.identical),
-                        if self.one_way().is_some() {
-                            ONE_WAY_TAIL
-                        } else {
-                            ""
-                        }
+                        self.agree_tail()
                     )
                 })
                 .unwrap_or_default(),
-            Row::NoneCompared => "no run could be compared".into(),
+            Row::NoneCompared | Row::NoRun => self
+                .fresh()
+                .and_then(ic::nothing_compared)
+                .unwrap_or_default()
+                .into(),
             Row::Differ => self.fresh().map(differ_words).unwrap_or_default(),
             Row::NoLink => "the program with your Rust pieces does not link".into(),
-            Row::RunAgain => format!("{} changed since the last check", self.what_changed()),
+            Row::RunAgain | Row::Differed | Row::Unreadable => said(),
+            Row::Elsewhere => format!("{}: check the real inputs here", said()),
             Row::MoreWays => self.more_ways_words().unwrap_or_default(),
-        }
-    }
-
-    /// What makes a report that is there one to make again.
-    fn what_changed(&self) -> &'static str {
-        match self.state {
-            State::OtherFiles => "a file put beside the inputs",
-            _ => "a piece's Rust",
         }
     }
 
@@ -376,22 +459,6 @@ pub fn runs_count(n: u64) -> String {
     format!("{} run{}", ic::thousands(n), if n == 1 { "" } else { "s" })
 }
 
-/// `831 runs (831 inputs, 1 way)`, as the report's summary counts them.
-pub fn runs_words(report: &Report) -> String {
-    let c = &report.counts;
-    let inputs = c.inputs_run as u64;
-    let ways = report.shapes.len() as u64;
-    format!(
-        "{} ({} input{}, {} way{}{})",
-        runs_count(c.runs),
-        ic::thousands(inputs),
-        if inputs == 1 { "" } else { "s" },
-        ic::thousands(ways),
-        if ways == 1 { "" } else { "s" },
-        ic::not_run_words(report)
-    )
-}
-
 /// `3 of 831 runs differ` (`1 of 831 runs differs`).
 pub fn differ_words(report: &Report) -> String {
     let c = &report.counts;
@@ -405,13 +472,6 @@ pub fn differ_words(report: &Report) -> String {
             "differ"
         }
     )
-}
-
-/// The report's one summary line without the command's prefix, its first
-/// letter capitalised.
-pub fn summary(report: &Report) -> String {
-    let line = ic::summary_line(report);
-    capitalised(line.strip_prefix(COMMAND_PREFIX).unwrap_or(&line))
 }
 
 /// A line the check printed, without the command's prefix and its first
@@ -439,7 +499,8 @@ const OLDER_NAME: &str =
      difference may be the wrong one. Run the check again.";
 
 /// How a run of the check ended, from its `inputs-check` event's counts:
-/// `831 runs agree`, `3 of 831 runs differ`, or the link that failed.
+/// `831 runs agree`, `3 of 831 runs differ`, or the link that failed; never
+/// that runs agree where there was none.
 pub fn ending_words(runs: u64, identical: u64, different: u64, linked: bool) -> String {
     if !linked {
         "the program with your Rust pieces does not link".into()
@@ -450,7 +511,9 @@ pub fn ending_words(runs: u64, identical: u64, different: u64, linked: bool) -> 
             runs_count(runs),
             if different == 1 { "differs" } else { "differ" }
         )
-    } else if identical == 0 && runs > 0 {
+    } else if runs == 0 {
+        "no run was made".into()
+    } else if identical == 0 {
         "no run could be compared".into()
     } else {
         agree_words(runs, identical)
@@ -510,8 +573,6 @@ fn line(text: impl Into<String>, tone: Tone) -> CardLine {
 /// What the card needs besides the read: words the screen computes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardContext {
-    /// When the report ran, worded as the cockpit words times.
-    pub when: String,
     /// The person's own inputs folder, relative to the project.
     pub inputs_dir: String,
     /// The tool's configuration file, relative to the project.
@@ -519,9 +580,12 @@ pub struct CardContext {
 }
 
 /// The card's lines (after [`INTRO`], which the screen draws first), by
-/// state.
+/// state. Whatever a report came to is one line, the status's words
+/// ([`last_check`]); what follows it is read from the report only where
+/// [`InputsRead::fresh`] gives it.
 pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
     let mut out = Vec::new();
+    let row = read.row();
     let own_inputs = || {
         line(
             format!(
@@ -531,7 +595,18 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
             Tone::Plain,
         )
     };
-    match read.row() {
+    if let Some(said) = &read.said {
+        out.push(last_check(
+            said,
+            match row {
+                Row::Agree => Tone::Good,
+                Row::Differ | Row::NoLink => Tone::Bad,
+                Row::MoreWays | Row::NotYet(_) => Tone::Plain,
+                _ => Tone::Attention,
+            },
+        ));
+    }
+    match row {
         Row::NotRun => {
             out.push(line("Not checked yet.", Tone::Plain));
             out.push(own_inputs());
@@ -547,34 +622,32 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 out.extend(set_up_lines(cx));
             }
         }
-        Row::RunAgain => {
-            if let Some(r) = &read.report {
-                let mut r = r.clone();
-                if read.name_may_be_wrong {
-                    r.named = None;
-                }
-                out.push(line(
-                    format!(
-                        "{} changed since the last check ({}), which said: {}.",
-                        capitalised(read.what_changed()),
-                        cx.when,
-                        summary(&r).trim_end_matches('.')
-                    ),
-                    Tone::Attention,
-                ));
-            }
+        Row::Elsewhere => {
+            out.push(line(
+                "What it found is not shown, and does not count. Check the real inputs here, on \
+                 this computer.",
+                Tone::Plain,
+            ));
+            out.push(own_inputs());
         }
+        Row::Unreadable => {
+            out.push(line(
+                "Check the real inputs again: that writes a new record in its place.",
+                Tone::Plain,
+            ));
+            out.push(own_inputs());
+        }
+        Row::RunAgain | Row::Differed => {
+            out.push(line("Check the real inputs again.", Tone::Plain));
+            out.push(own_inputs());
+        }
+        Row::NoRun => out.push(own_inputs()),
         Row::MoreWays => {
             if let (Some(r), Some(now)) = (read.fresh(), read.more_ways) {
                 out.push(line(
-                    format!("Last check: {} — {}.", cx.when, runs_words(r)),
-                    Tone::Plain,
-                ));
-                out.push(line(all_agree(r, "agreed", "run"), Tone::Plain));
-                out.push(line(
                     format!(
                         "But your features now describe {}, and that check ran the program {}: \
-                         check the real inputs again to run every file each way.",
+                         check the real inputs again to run those too.",
                         ways_words(now),
                         ways_words(ic::ways_run(r).len())
                     ),
@@ -583,55 +656,46 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
                 out.push(own_inputs());
             }
         }
-        Row::Agree | Row::NoneCompared => {
+        Row::Agree | Row::PieceInC | Row::Perhaps | Row::NoneCompared => {
             if let Some(r) = read.fresh() {
-                out.push(line(
-                    format!("Last check: {} — {}.", cx.when, runs_words(r)),
-                    Tone::Plain,
-                ));
-                if let Some(why) = read.one_way() {
-                    out.extend(one_way_lines(r, why));
-                    if let Some(remark) = ic::one_result_remark(r) {
-                        out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
-                    }
-                    out.extend(notes(r));
-                    out.push(own_inputs());
-                    return out;
-                }
-                if read.row() == Row::Agree {
-                    out.push(line(all_agree(r, "agree", "one"), Tone::Good));
-                    // A program that gave one output whatever its input:
-                    // said plainly, in no state colour.
-                    if let Some(remark) = ic::one_result_remark(r) {
-                        out.push(line(format!("{}.", capitalised(&remark)), Tone::Plain));
-                    }
-                } else {
+                match row {
+                    Row::PieceInC => out.push(line(
+                        "A piece named there is accepted in Rust, and its C was in that program. \
+                         Re-check that piece, then check the real inputs again.",
+                        Tone::Plain,
+                    )),
+                    Row::Perhaps => out.push(line(
+                        "An older version of the tool made this check, and its record leaves that \
+                         open. Check the real inputs again.",
+                        Tone::Plain,
+                    )),
                     // The C's own reasons, by their tokens; a file that could
                     // not be used or read is none of them. The notes say why.
-                    let of_the_c =
-                        (r.counts.skipped.iter()).all(|(why, n)| *n == 0 || why.starts_with("c-"));
-                    out.push(line(
-                        if of_the_c && r.counts.skipped_total() > 0 {
-                            "No run could be compared: the C program gave no steady answer on any \
-                             of them."
-                        } else {
-                            "No run could be compared."
-                        },
-                        Tone::Attention,
-                    ));
+                    Row::NoneCompared
+                        if (r.counts.skipped.iter())
+                            .all(|(why, n)| *n == 0 || why.starts_with("c-"))
+                            && r.counts.skipped_total() > 0 =>
+                    {
+                        out.push(line(
+                            "The C program gave no steady answer on any of them.",
+                            Tone::Plain,
+                        ));
+                    }
+                    _ => {}
+                }
+                let one_way = read.one_way();
+                if let Some(why) = one_way {
+                    out.extend(one_way_lines(r, why));
                 }
                 out.extend(notes(r));
-                out.extend(ways(r));
+                if one_way.is_none() {
+                    out.extend(ways(r));
+                }
                 out.push(own_inputs());
             }
         }
         Row::Differ => {
             if let Some(r) = read.fresh() {
-                out.push(line(
-                    format!("Last check: {} — {}.", cx.when, runs_words(r)),
-                    Tone::Plain,
-                ));
-                out.push(line(format!("{}.", differ_words(r)), Tone::Bad));
                 for (n, d) in r.differences.iter().take(SHOWN_DIFFERENCES).enumerate() {
                     out.push(line(
                         format!("{}. {}", n + 1, ic::difference_words(r, d)),
@@ -669,11 +733,7 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
         }
         Row::NoLink => {
             if let Some(r) = read.fresh() {
-                out.push(line(format!("Last check: {}.", cx.when), Tone::Plain));
-                out.push(line(
-                    "The program with your Rust pieces in it does not link:",
-                    Tone::Bad,
-                ));
+                out.push(line("What the linker said:", Tone::Plain));
                 let words = r.mixed_link.as_deref().unwrap_or("");
                 let lines: Vec<&str> = words.lines().filter(|l| !l.trim().is_empty()).collect();
                 for l in lines.iter().take(SHOWN_LINK_LINES) {
@@ -691,42 +751,30 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
     out
 }
 
-/// "The Rust program and the C program agree on every one that could be
-/// compared.": the two programs as the report's own line names them
-/// ([`ic::compared_words`]), so one with a piece in C is never said to be the
-/// Rust program. `verb` "agree" or "agreed", `each` what every run is called;
-/// one that was skipped says nothing of the two.
-fn all_agree(r: &Report, verb: &str, each: &str) -> String {
-    let compared = match r.counts.skipped_total() {
-        0 => "",
-        _ => " that could be compared",
-    };
-    format!(
-        "{} {verb} on every {each}{compared}.",
-        capitalised(&ic::compared_words(r))
-    )
+/// What the status says of the last check's report, whole, as a sentence: the
+/// one line that says what a check came to, its day, what is different since
+/// and the pieces whose C was in the program.
+fn last_check(said: &Said, tone: Tone) -> CardLine {
+    line(format!("{}.", capitalised(&said.words())), tone)
 }
 
-/// The card's first lines after `Last check:` when every run agreed but
-/// the program was run one way only: that every file agreed, the one way
-/// (as `Ways it was run:` words it), and, without features, why and what
-/// to do (the Next line's Space goes to the Features row's own step).
+/// The card's lines when every run agreed but the program was run one way
+/// only: the one way (as `Ways it was run:` words it), and, without features,
+/// why and what to do (the Next line's Space goes to the Features row's own
+/// step).
 fn one_way_lines(r: &Report, why: OneWay) -> Vec<CardLine> {
     let way = (ic::ways_run(r).first().map(|s| s.words())).unwrap_or_default();
-    let mut out = vec![
-        line(all_agree(r, "agree", "file"), Tone::Good),
-        line(
-            format!("But the program was run one way only, with {way}."),
-            match why {
-                OneWay::NoFeatures => Tone::Attention,
-                OneWay::AsSetUp => Tone::Plain,
-            },
-        ),
-    ];
+    let mut out = vec![line(
+        format!("But the program was run one way only, with {way}."),
+        match why {
+            OneWay::NoFeatures => Tone::Attention,
+            OneWay::AsSetUp => Tone::Plain,
+        },
+    )];
     if why == OneWay::NoFeatures {
         out.push(line(
-            "That is because you have stated no features yet: each feature that runs the program \
-             on a file adds a way, and every file is then run each way.",
+            "That is because you have stated no features yet: a feature that runs the program on \
+             a file can add a way.",
             Tone::Plain,
         ));
         out.push(line(
@@ -768,7 +816,7 @@ fn notes(r: &Report) -> Vec<CardLine> {
     if c.identical_both_error > 0 {
         out.push(line(
             format!(
-                "{} of them ended with an error on both sides.",
+                "{} of the runs that agree ended with an error on both sides.",
                 ic::thousands(c.identical_both_error)
             ),
             Tone::Plain,
@@ -865,6 +913,7 @@ mod tests {
         assert_eq!(ending_words(831, 828, 3, true), "3 of 831 runs differ");
         assert_eq!(ending_words(831, 830, 1, true), "1 of 831 runs differs");
         assert_eq!(ending_words(5, 0, 0, true), "no run could be compared");
+        assert_eq!(ending_words(0, 0, 0, true), "no run was made");
         assert_eq!(
             ending_words(0, 0, 0, false),
             "the program with your Rust pieces does not link"
@@ -877,10 +926,16 @@ mod tests {
             Row::NotRun,
             Row::NotYet(NotYet::NoPiece),
             Row::Agree,
+            Row::PieceInC,
+            Row::Perhaps,
             Row::NoneCompared,
+            Row::NoRun,
             Row::Differ,
             Row::NoLink,
             Row::RunAgain,
+            Row::Differed,
+            Row::Elsewhere,
+            Row::Unreadable,
             Row::MoreWays,
         ] {
             let label = format!("{ROW_NAME} — {}", row.word());

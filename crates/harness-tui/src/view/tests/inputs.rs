@@ -43,8 +43,8 @@ fn zopfli_one_way(tag: &str) -> App {
 }
 
 /// A report of the check over `app`'s pieces in Rust now: 831 runs, every
-/// one the same, run each way the features on disk describe; `f` changes
-/// it before it is written. The app re-read.
+/// one the same, run each way the features on disk describe, made here just
+/// now; `f` changes it before it is written. The app re-read.
 pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     let ctx = harness_core::config::TargetContext::open(&app.config.target, None).unwrap();
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
@@ -57,7 +57,8 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     let mut r = Report {
         schema: ic::SCHEMA_NAME.into(),
         schema_version: ic::SCHEMA_VERSION,
-        ran_at: "2026-12-13T09:30:00Z".into(),
+        // Since the copy was adopted: made on this computer.
+        ran_at: harness_core::ledger::now_utc(),
         programs: ic::Programs {
             c: "blake3:c".into(),
             mixed: Some("blake3:m".into()),
@@ -96,11 +97,19 @@ pub(crate) fn with_report(app: &App, f: impl FnOnce(&mut Report)) -> App {
     crate::app::tests::app_of_path(&app.config.target)
 }
 
+/// The day of `app`'s report, as the screens say it.
+pub(super) fn day(app: &App) -> String {
+    match &app.snapshot.inputs.today {
+        ic::Today::Read(read) => format!("{} UTC", &read.report.ran_at[..10]),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// The piece of zopfli that holds `main`.
-const START: &str = "u-zopfli_bin";
+pub(super) const START: &str = "u-zopfli_bin";
 
 /// zopfli with that piece accepted.
-fn start_in_rust(tag: &str) -> App {
+pub(super) fn start_in_rust(tag: &str) -> App {
     let app = zopfli(tag);
     let root = app.config.target.clone();
     let ledger = harness_core::ledger::Ledger::new(&root);
@@ -143,7 +152,7 @@ fn a_name_that_may_be_wrong_in_an_older_report_is_not_repeated() {
         other_is_c(r);
     });
     let all = joined(&card(&mut app));
-    assert!(all.contains("3 of 831 runs differ."), "{all}");
+    assert!(all.contains("3 of 831 runs differ ("), "{all}");
     assert!(all.contains(doubt), "{all}");
     assert!(!all.contains("goes away"), "{all}");
     assert!(!all.contains(START), "{all}");
@@ -151,7 +160,7 @@ fn a_name_that_may_be_wrong_in_an_older_report_is_not_repeated() {
         all.contains("Next: Check the whole program on real inputs again"),
         "{all}"
     );
-    assert!(!all.contains("A piece's Rust changed"), "{all}");
+    assert!(!all.contains("since then"), "{all}");
     let next = app.advice(&Selection::Inputs).unwrap();
     assert_eq!(next.action, Some(Action::Act(crate::app::Act::CheckInputs)));
     app.select(Selection::Inputs);
@@ -167,7 +176,11 @@ fn a_name_that_may_be_wrong_in_an_older_report_is_not_repeated() {
         r.pieces[0].rust = "blake3:older".into();
     });
     let all = joined(&card(&mut app));
-    assert!(all.contains("which said: 3 of 831 runs differ"), "{all}");
+    assert!(all.contains("3 of 831 runs differed ("), "{all}");
+    assert!(
+        all.contains("; since then the Rust of 1 piece changed."),
+        "{all}"
+    );
     assert!(!all.contains("goes away"), "{all}");
 
     // Every other piece Rust: the start is named as ever.
@@ -198,12 +211,11 @@ fn a_finished_programs_report_is_up_to_date() {
     let ctx = harness_core::config::TargetContext::open(&root, None).unwrap();
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
     let read = crate::inputs::read(&ctx, &ledger, &features);
-    let listed = read
-        .report
-        .as_ref()
-        .is_some_and(|r| r.pieces.iter().any(|p| p.unit == start));
-    assert!(listed, "the report lists the program's start");
-    assert!(matches!(read.state, ic::State::Fresh));
+    let report = read.fresh().expect("the report is up to date");
+    assert!(
+        report.pieces.iter().any(|p| p.unit == start),
+        "the report lists the program's start"
+    );
     // Run every way its features describe: every run agreed.
     assert_eq!(read.word(), "all agree");
     let (line, _) = row(&mut app, "— all agree");
@@ -220,7 +232,7 @@ fn runs_that_could_not_be_compared_are_not_said_to_agree() {
         r.counts.skipped.insert("c-timed-out".into(), 3);
     });
     let read = app.snapshot.inputs.clone();
-    assert!(matches!(read.state, ic::State::Fresh));
+    assert!(read.fresh().is_some());
     assert_eq!(read.word(), "agree");
     let (line, _) = row(&mut app, "Inputs — agree");
     assert!(!line.contains("all"), "{line}");
@@ -245,11 +257,17 @@ fn no_run_compared_blames_the_c_program_only_for_its_own_skips() {
         assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::NoneCompared);
         app.select(Selection::Inputs);
         app.focus = Focus::View;
-        joined(&card(&mut app))
+        let head = format!(
+            "No run could be compared ({}); the pieces' Rust is the same since. ",
+            day(&app)
+        );
+        let all = joined(&card(&mut app));
+        let (_, after) = all.split_once(&head).unwrap_or_else(|| panic!("{all}"));
+        after.to_string()
     };
-    let blamed = "No run could be compared: the C program gave no steady answer on any of them.";
+    let blamed = "The C program gave no steady answer on any of them. 831 skipped: ";
     let all = words(&[("c-crashed", 800), ("c-timed-out", 31)]);
-    assert!(all.contains(blamed), "{all}");
+    assert!(all.starts_with(blamed), "{all}");
     for (skips, reasons) in [
         (
             &[("input-unreadable", 831)][..],
@@ -261,17 +279,14 @@ fn no_run_compared_blames_the_c_program_only_for_its_own_skips() {
         ),
     ] {
         let all = words(skips);
-        assert!(
-            all.contains("No run could be compared. 831 skipped: "),
-            "{all}"
-        );
+        assert!(all.starts_with("831 skipped: "), "{all}");
         assert!(all.contains(reasons), "{all}");
         assert!(!all.contains("steady"), "{all}");
     }
 }
 
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
-fn differ(r: &mut Report) {
+pub(super) fn differ(r: &mut Report) {
     r.counts.identical = 828;
     r.counts.different = 3;
     for (i, input) in ["samples/a.txt", "samples/b.txt", "test/big.txt"]
@@ -298,13 +313,15 @@ fn differ(r: &mut Report) {
 }
 
 /// The tree's Inputs row at 80 columns, and the colour of its state words.
-fn row(app: &mut App, words: &str) -> (String, Option<Color>) {
+pub(super) fn row(app: &mut App, words: &str) -> (String, Option<Color>) {
     app.select(Selection::Project);
     let buffer = render(app, 80, 40);
     let screen = text(&buffer);
     let line = screen
         .lines()
-        .find(|l| l.contains("Inputs —"))
+        // A word too long for the pane at 80 columns stands whole, without its
+        // dash (`Inputs… check here`).
+        .find(|l| l.contains("Inputs —") || l.contains("Inputs…"))
         .unwrap_or_else(|| panic!("no Inputs row:\n{screen}"))
         .to_string();
     let fg = (0..buffer.area.height).find_map(|y| {
@@ -317,7 +334,7 @@ fn row(app: &mut App, words: &str) -> (String, Option<Color>) {
 }
 
 /// The View pane at 80 columns with the Inputs row selected: its lines.
-fn card(app: &mut App) -> Vec<String> {
+pub(super) fn card(app: &mut App) -> Vec<String> {
     app.select(Selection::Inputs);
     app.focus = Focus::View;
     let screen = text(&render(app, 80, 40));
@@ -329,7 +346,7 @@ fn card(app: &mut App) -> Vec<String> {
 }
 
 /// Joined, single-spaced.
-fn joined(lines: &[String]) -> String {
+pub(super) fn joined(lines: &[String]) -> String {
     lines
         .join(" ")
         .split_whitespace()
@@ -338,11 +355,11 @@ fn joined(lines: &[String]) -> String {
 }
 
 /// The style's foreground.
-fn fg(style: ratatui::style::Style) -> Option<Color> {
+pub(super) fn fg(style: ratatui::style::Style) -> Option<Color> {
     Some(style.fg.unwrap_or(Color::Reset))
 }
 
-/// The row in its five states at 80 columns, each in its colour; never a
+/// The row in five of its states at 80 columns (the rest: `inputs_said`), each in its colour; never a
 /// word of the command's own.
 #[test]
 fn the_row_says_its_state_in_its_colour() {
@@ -411,12 +428,13 @@ fn the_card_in_each_state() {
     let mut app = with_report(&zopfli_one_way("in-card-agree"), |_| {});
     let lines = card(&mut app);
     let all = joined(&lines);
-    assert!(all.contains("831 runs (831 inputs, 1 way)."), "{all}");
     assert!(
-        all.contains(
-            "The Rust program and the C program agree on every file. But the program was run \
-             one way only, with -c."
-        ),
+        all.contains(&format!(
+            "831 runs: 831 files, 3 of them the judge's own samples, in 1 form, all \
+             agree ({}); the pieces' Rust is the same since. But the program was run one way \
+             only, with -c.",
+            day(&app)
+        )),
         "{all}"
     );
     // Every run agreed, run each way the features describe. Nothing to do
@@ -426,7 +444,15 @@ fn the_card_in_each_state() {
     // map them again.)
     let mut app = with_report(&zopfli("in-card-agree-all"), |_| {});
     let all = joined(&card(&mut app));
-    assert!(all.contains("831 runs (831 inputs, 5 ways)."), "{all}");
+    assert!(
+        all.contains(&format!(
+            "831 runs: 831 files, 3 of them the judge's own samples, in 5 forms, \
+             all agree ({}); the pieces' Rust is the same since. 12 of the runs that agree \
+             ended with an error on both sides. Ways it was run:",
+            day(&app)
+        )),
+        "{all}"
+    );
     assert!(all.contains("Next: Open u-cache, "), "{all}");
     assert!(!all.contains("Nothing to do"), "{all}");
     app.select(Selection::Inputs);
@@ -440,7 +466,14 @@ fn the_card_in_each_state() {
     let mut app = with_report(&zopfli("in-card-differ"), differ);
     let lines = card(&mut app);
     let all = joined(&lines);
-    assert!(all.contains("3 of 831 runs differ."), "{all}");
+    assert!(
+        all.contains(&format!(
+            "3 of 831 runs differ (831 files, 3 of them the judge's own samples, in \
+             5 forms) ({}); the pieces' Rust is the same since. 1. ",
+            day(&app)
+        )),
+        "{all}"
+    );
     assert!(all.contains("samples/a.txt"), "{all}");
     assert!(
         all.contains("The first one goes away when u001-katajainen is C again."),
@@ -461,7 +494,7 @@ fn the_card_in_each_state() {
     });
     let lines = card(&mut app);
     let all = joined(&lines);
-    assert!(all.contains("3 of 831 runs differ."), "{all}");
+    assert!(all.contains("3 of 831 runs differ ("), "{all}");
     assert!(
         all.contains(
             "Which piece is behind the first difference could not be found: u001-katajainen's \
@@ -493,7 +526,11 @@ fn the_card_in_each_state() {
     });
     let all = joined(&card(&mut app));
     assert!(
-        all.contains("The program with your Rust pieces in it does not link:"),
+        all.contains(&format!(
+            "The program did not link ({}); the pieces' Rust is the same since. \
+             What the linker said:",
+            day(&app)
+        )),
         "{all}"
     );
     assert!(
@@ -506,10 +543,15 @@ fn the_card_in_each_state() {
     });
     let all = joined(&card(&mut app));
     assert!(
-        all.contains("A piece's Rust changed since the last check"),
+        all.contains(&format!(
+            "Its last result ({}) is from before the Rust of 1 piece changed. Check \
+             the real inputs again.",
+            day(&app)
+        )),
         "{all}"
     );
-    assert!(all.contains("which said:"), "{all}");
+    // What an older program came to is not said.
+    assert!(!all.contains("agree"), "{all}");
     assert!(
         all.contains("Next: Check the whole program on real inputs again"),
         "{all}"
@@ -673,36 +715,26 @@ fn the_tool_rows_next_step_in_three_states() {
     );
 }
 
-/// The card calls the program the Rust program only when no piece of it
-/// stayed C: else it says how much of it was Rust, in the words of the check's
-/// own line, whatever the card has to say of the runs.
+/// The card never calls the program the Rust program: it says how much of the
+/// program that was compared was Rust, in the status's words, whatever it has
+/// to say of the runs; and of a report that is out of date it says none of it.
 #[test]
-fn a_program_with_a_piece_in_c_is_not_called_the_rust_program() {
+fn the_card_says_how_much_of_the_program_was_rust() {
     let with_one_in_c = |r: &mut Report| {
         r.plan_pieces = Some(r.pieces.len());
         r.stay_c = 1;
     };
-    let named = "piece in Rust; 1 more stays C) and the all-C program";
-    let said =
-        |app: &App, change: &dyn Fn(&mut Report)| joined(&card(&mut with_report(app, change)));
     // Run every way, run one way, and with more ways to run since.
     let every_way = zopfli("in-card-stays-c");
     let one_way = zopfli_one_way("in-card-stays-c-one");
     let more = |r: &mut Report| r.shapes.truncate(1);
-    for (app, change, words) in [
-        (&every_way, None, "agree on every one."),
-        (&one_way, None, "agree on every file."),
-        (&every_way, Some(&more), "agreed on every run."),
+    for (app, change) in [
+        (&every_way, None),
+        (&one_way, None),
+        (&every_way, Some(&more)),
     ] {
-        let finished = said(app, &|r| {
-            change.inspect(|change| change(r));
-        });
-        assert!(
-            finished.contains(&format!("The Rust program and the C program {words}")),
-            "{finished}"
-        );
         for skipped in [0, 3] {
-            let all = said(app, &|r| {
+            let mut app = with_report(app, |r| {
                 change.inspect(|change| change(r));
                 with_one_in_c(r);
                 if skipped > 0 {
@@ -710,68 +742,59 @@ fn a_program_with_a_piece_in_c_is_not_called_the_rust_program() {
                     r.counts.skipped.insert("c-timed-out".into(), skipped);
                 }
             });
+            let all = joined(&card(&mut app));
             assert!(!all.contains("Rust program"), "{all}");
-            assert!(all.contains("The program as it stands (1 of 1 "), "{all}");
-            let words = match skipped {
-                0 => words.to_string(),
-                _ => words.replace('.', " that could be compared."),
+            let agree = match skipped {
+                0 => "all agree",
+                _ => "828 agree, 3 could not be compared",
             };
-            assert!(all.contains(&format!("{named} {words}")), "{all}");
+            let words = format!(
+                ", {agree} ({}; 1 of 1 piece in Rust; 1 more stayed C); the pieces' Rust is the \
+                 same since.",
+                day(&app)
+            );
+            assert!(all.contains(&words), "{words}\n{all}");
         }
     }
-    // Out of date: what it said then.
-    let all = said(&every_way, &|r| {
+    let mut app = with_report(&every_way, |r| {
         with_one_in_c(r);
         r.pieces[0].rust = "blake3:older".into();
     });
-    assert!(all.contains("which said: "), "{all}");
-    assert!(
-        all.contains(&format!("{named} agree on every one")),
-        "{all}"
-    );
+    let all = joined(&card(&mut app));
+    assert!(!all.contains("stayed C"), "{all}");
+    assert!(!all.contains("agree"), "{all}");
 }
 
 /// A program that gave the C program one output whatever its input: the
-/// card says so in one plain line after the agree line, at 80 columns, in
-/// no state colour; a report that does not know (written before it was
-/// recorded) or found the outputs different says nothing of it.
+/// card says so right after that the runs agree, at 80 columns; a report that
+/// does not know (written before it was recorded) or found the outputs
+/// different says nothing of it.
 #[test]
 fn a_program_that_reads_no_input_is_said_on_the_card() {
     let mut app = with_report(&zopfli_one_way("in-card-one-output"), |r| {
         r.shapes[0].one_result = Some(true);
         r.counts.identical_both_error = 0;
     });
-    app.select(Selection::Inputs);
-    app.focus = Focus::View;
-    let buffer = render(&mut app, 80, 40);
-    let screen = text(&buffer);
+    let all = joined(&card(&mut app));
     if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+        let screen = text(&render(&mut app, 80, 40));
         eprintln!("===== Inputs, one output on every input =====\n{screen}");
     }
-    let all = joined(&card(&mut app));
     assert!(
-        all.contains(
-            "The Rust program and the C program agree on every file. But the program was run \
-             one way only, with -c. Every input gave the same output: this program does not seem to read its input, so these runs show one \
-             behaviour, not 831."
-        ),
+        all.contains(&format!(
+            "in 1 form, all agree; every input gave the same output: this program does not seem \
+             to read its input, so these runs show one behaviour, not 831 ({}); the pieces' Rust \
+             is the same since. But the program was run one way only, with -c.",
+            day(&app)
+        )),
         "{all}"
     );
-    let y = screen
-        .lines()
-        .position(|l| l.contains("Every input gave the same"))
-        .unwrap();
-    for r in runs(&buffer, y as u16) {
-        if r.text.contains("Every input") {
-            assert_eq!(r.fg, Color::Reset, "{}", r.text);
-        }
-    }
     for one_result in [None, Some(false)] {
         let mut app = with_report(&zopfli_one_way("in-card-not-one"), |r| {
             r.shapes[0].one_result = one_result;
         });
         let all = joined(&card(&mut app));
-        assert!(all.contains("agree on every file."), "{all}");
+        assert!(all.contains("in 1 form, all agree ("), "{all}");
         assert!(!all.contains("same output"), "{all}");
     }
 }

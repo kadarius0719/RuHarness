@@ -45,18 +45,9 @@ impl App {
         format!("{}/{}", self.snapshot.ledger_rel(), ic::INPUTS_DIR)
     }
 
-    /// The card's context: `when` the report ran, worded as the cockpit
-    /// words a time (`offset`: the local clock's, seconds east of UTC).
-    pub fn inputs_card_context(&self, offset: Option<i32>) -> inputs::CardContext {
-        let when = self
-            .snapshot
-            .inputs
-            .report
-            .as_ref()
-            .map(|r| super::plan_report::clock_words(&r.ran_at, offset, self.runlog.wall_now()))
-            .unwrap_or_default();
+    /// The card's context.
+    pub fn inputs_card_context(&self) -> inputs::CardContext {
         inputs::CardContext {
-            when,
             inputs_dir: self.inputs_dir(),
             config_file: self.inputs_config_file(),
         }
@@ -98,8 +89,11 @@ impl App {
         };
         let check = || Some(Action::Act(Act::CheckInputs));
         match read.row() {
-            Row::NotRun => say(inputs::CHECK_NEXT.into(), check()),
-            Row::RunAgain => say(format!("{} again", inputs::CHECK_NEXT), check()),
+            Row::NotRun | Row::Unreadable => say(inputs::CHECK_NEXT.into(), check()),
+            Row::Elsewhere => say(format!("{}, on this computer", inputs::CHECK_NEXT), check()),
+            Row::RunAgain | Row::Differed | Row::Perhaps | Row::NoRun => {
+                say(format!("{} again", inputs::CHECK_NEXT), check())
+            }
             Row::MoreWays => say(self.inputs_more_ways_next().unwrap_or_default(), check()),
             Row::NotYet(NotYet::NoPiece) => Advice {
                 text: "nothing to compare yet — no piece is in Rust".into(),
@@ -122,6 +116,14 @@ impl App {
                     ..Advice::default()
                 }
                 .at(Selection::Features)
+            }
+            // The piece whose C it was: its own re-check is there.
+            Row::PieceInC => {
+                let piece = read.first_in_c().unwrap_or_default().to_string();
+                say(
+                    format!("open {piece} — its C was in the program that was compared"),
+                    Some(Action::OpenUnit(piece)),
+                )
             }
             // Nothing to do here: the row takes the tool's next step (the
             // cold walk of 2026-12-15: "Nothing to do — … — press Space");
@@ -169,9 +171,10 @@ impl App {
     }
 
     /// The tool row's step once every piece that can move is in Rust: the
-    /// check, when it can run and its report is missing or out of date;
-    /// the differences, when it is up to date and found some (Space then
-    /// selects the Inputs row). `None` when it agrees or cannot run.
+    /// check, when it can run and there is no report that tells how the
+    /// program does here and now; the differences, when it is up to date and
+    /// found some (Space then selects the Inputs row). `None` when it agrees
+    /// or cannot run.
     pub fn inputs_tool_advice(&self) -> Option<Advice> {
         let read = &self.snapshot.inputs;
         let at_inputs = |text: String| {
@@ -184,7 +187,13 @@ impl App {
             )
         };
         match read.row() {
-            Row::NotRun | Row::RunAgain => Some(Advice {
+            Row::NotRun
+            | Row::RunAgain
+            | Row::Differed
+            | Row::Elsewhere
+            | Row::Unreadable
+            | Row::Perhaps
+            | Row::NoRun => Some(Advice {
                 text: inputs::CHECK_NEXT.into(),
                 action: Some(Action::Act(Act::CheckInputs)),
                 ..Advice::default()
@@ -211,18 +220,20 @@ impl App {
             Row::NoneCompared => {
                 at_inputs("no run on real inputs could be compared — open the Inputs row".into())
             }
-            Row::Agree | Row::NotYet(_) => None,
+            Row::Agree | Row::PieceInC | Row::NotYet(_) => None,
         }
     }
 
-    /// After the project is read again on a check's end: when every run
-    /// agreed but the program was run one way only, the status line says so
-    /// (`831 runs agree, run one way only`), never more than the row.
-    pub(crate) fn inputs_last_one_way(&mut self) {
+    /// After the project is read again on a check's end: when the runs
+    /// agreed, the status line says what stands after that in full, as the
+    /// row does ([`inputs::InputsRead::agree_tail`]): `831 runs agree, run one
+    /// way only, without the Rust of u-b`.
+    pub(crate) fn inputs_last_in_full(&mut self) {
         let Some(run) = self.run.as_ref().filter(|r| r.act == Act::CheckInputs) else {
             return;
         };
-        if self.snapshot.inputs.one_way().is_none() {
+        let tail = self.snapshot.inputs.agree_tail();
+        if tail.is_empty() {
             return;
         }
         let Some(c) = run.narrator.inputs_counts() else {
@@ -233,43 +244,46 @@ impl App {
         }
         let ending = inputs::ending_words(c.runs, c.identical, c.different, c.linked);
         if let Some(last) = self.last.as_mut() {
-            if !last.contains(inputs::ONE_WAY_TAIL) {
-                *last = last.replacen(&ending, &format!("{ending}{}", inputs::ONE_WAY_TAIL), 1);
+            if !last.contains(&tail) {
+                *last = last.replacen(&ending, &format!("{ending}{tail}"), 1);
             }
         }
     }
 
-    /// The finished tool's extra words when the check is up to date and
-    /// every run agreed: `831 real-input runs agree with the C` — and, as
-    /// the row and the status line say, `, run one way only` when the check
-    /// ran the program one way only (never more than the row).
-    pub fn inputs_done_words(&self) -> Option<String> {
+    /// The words of a check that is up to date, was made on this computer and
+    /// whose runs agreed: `831 real-input runs agree with the C`, then what
+    /// the row and the status line say after it ([`inputs::InputsRead::agree_tail`]):
+    /// that the program was run one way only, and the accepted pieces whose C
+    /// was, or may have been, in it.
+    pub fn inputs_agree_words(&self) -> Option<String> {
         let read = &self.snapshot.inputs;
-        (read.row() == Row::Agree)
-            .then(|| read.fresh())
+        if !matches!(read.row(), Row::Agree | Row::PieceInC | Row::Perhaps) {
+            return None;
+        }
+        let c = &read.fresh()?.counts;
+        Some(format!(
+            "{}{} real-input {} with the C{}",
+            // A run that could not be compared agrees with nothing.
+            if c.identical < c.runs {
+                format!("{} of ", ic::thousands(c.identical))
+            } else {
+                String::new()
+            },
+            ic::thousands(c.runs),
+            if c.runs == 1 {
+                "run agrees"
+            } else {
+                "runs agree"
+            },
+            read.agree_tail()
+        ))
+    }
+
+    /// [`App::inputs_agree_words`] when the check counts as done: no accepted
+    /// piece's C was, or may have been, in the program.
+    pub fn inputs_done_words(&self) -> Option<String> {
+        (self.snapshot.inputs.row() == Row::Agree)
+            .then(|| self.inputs_agree_words())
             .flatten()
-            .map(|r| {
-                let c = &r.counts;
-                format!(
-                    "{}{} real-input {} with the C{}",
-                    // A run that could not be compared agrees with nothing.
-                    if c.identical < c.runs {
-                        format!("{} of ", ic::thousands(c.identical))
-                    } else {
-                        String::new()
-                    },
-                    ic::thousands(c.runs),
-                    if c.runs == 1 {
-                        "run agrees"
-                    } else {
-                        "runs agree"
-                    },
-                    if read.one_way().is_some() {
-                        inputs::ONE_WAY_TAIL
-                    } else {
-                        ""
-                    }
-                )
-            })
     }
 }

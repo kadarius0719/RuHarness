@@ -593,6 +593,16 @@ impl App {
         (done, self.snapshot.piece_count())
     }
 
+    /// The real inputs' station once the program is past it: done only when
+    /// their check counts as done ([`App::inputs_done_words`]).
+    fn start_real_passed(&self) -> StationState {
+        match self.snapshot.inputs.row() {
+            crate::inputs::Row::Agree => StationState::Done,
+            crate::inputs::Row::Differ | crate::inputs::Row::NoLink => StationState::Trouble,
+            _ => StationState::Ahead,
+        }
+    }
+
     /// a. A plan run is on.
     fn start_running(&self, now: Instant) -> Start {
         let peek = self.plan_run_peek().unwrap_or_default();
@@ -602,7 +612,10 @@ impl App {
         let count = Some(format!("{done} of {all}"));
         use StationState::{Ahead, Done, Here};
         let (states, at) = match peek.finishing {
-            Some((super::Act::WriteProgram, _)) => ([Done, Done, Done, Done, Here], 4.0),
+            // Past the real inputs: checked, or not a check that can run here.
+            Some((super::Act::WriteProgram, _)) => {
+                ([Done, Done, Done, self.start_real_passed(), Here], 4.0)
+            }
             Some(_) => ([Done, Done, Done, Here, Ahead], 3.0),
             None => {
                 let (ended, n) = self
@@ -731,7 +744,10 @@ impl App {
         let plan = self.start_run_plan();
         let cells = self.start_cells(&plan);
         let (done, all) = self.start_count();
-        let mut st = stations([StationState::Done; 5], Some(format!("{done} of {all}")));
+        // Written, whatever the real inputs came to.
+        let mut states = [StationState::Done; 5];
+        states[3] = self.start_real_passed();
+        let mut st = stations(states, Some(format!("{done} of {all}")));
         st[2].label[0] = "moved".into();
         st[4].label = ["written".into(), String::new()];
         let mut rows = vec![
@@ -767,10 +783,11 @@ impl App {
         rows.push(fact("Not proved", NOT_PROVED, State::Dim));
         rows.push(Row::More(NOT_PROVED_MORE.into()));
         // An action only when the cockpit's own Next step has one (writing
-        // it again after a change), in its words.
+        // it again after a change, the differences on real inputs to read),
+        // in its words.
         let action = self
             .next_step()
-            .filter(|a| a.action.is_some())
+            .filter(crate::next::Advice::has_step)
             .map(|a| format!("{}{}", a.line(), crate::next::SPACE_SUFFIX));
         Start {
             name: self.start_name(),
@@ -1274,7 +1291,7 @@ impl App {
                 Command::None
             }
             Screen::End => {
-                let Some(next) = self.next_step().filter(|a| a.action.is_some()) else {
+                let Some(next) = self.next_step().filter(crate::next::Advice::has_step) else {
                     self.start.note = Some(
                         "Nothing is left to do: the program is in Rust and written — d shows every piece and its checks"
                             .into(),
@@ -1283,8 +1300,11 @@ impl App {
                 };
                 match self.space_step(&next) {
                     super::SpaceStep::Item(it) => self.choose(&it),
+                    // A step on another row: the tool row's Space goes there.
                     _ => {
                         self.start_close();
+                        self.focus = Focus::Files;
+                        self.select(Selection::Project);
                         self.space()
                     }
                 }

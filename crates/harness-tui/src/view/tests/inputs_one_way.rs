@@ -1,6 +1,6 @@
 //! The real-inputs check that ran the program one way only (a real
 //! project: one way instead of 25, and the row read "all agree"): the row
-//! says `one way`, its card says every file agreed, the one way, and —
+//! says `one way`, its card says that all runs agreed, the one way, and —
 //! when the person has stated no features — that this is why and what to
 //! do; its Next line leads to the Features row's own step; the status line
 //! after such a check says no more than the row. Several ways still read
@@ -12,7 +12,7 @@ use crate::app::{Act, App, Focus, Mode};
 use crate::inputs::{OneWay, ONE_WAY_WORD};
 use crate::spawn::ChildMsg;
 use crate::tree::Selection;
-use crate::view::tests::inputs::{one_way_features, with_report};
+use crate::view::tests::inputs::{day, one_way_features, with_report};
 use crate::view::tests::{render, runs, text};
 use harness_core::inputs_check::Shape;
 use ratatui::crossterm::event::KeyCode;
@@ -135,7 +135,7 @@ fn chat_on(app: &mut App) {
     crate::app::propose::tests::with_chat(app);
 }
 
-/// No features stated: the row reads `one way`, the View says every file
+/// No features stated: the row reads `one way`, the View says that all runs
 /// agreed, the one way, why and what to do, in its first lines; the Next
 /// line leads to the Features row.
 #[test]
@@ -164,23 +164,25 @@ fn one_way_for_want_of_features() {
         ),
         "{all}"
     );
-    // Its first lines after the time of the check.
-    let after = all.split("831 runs (831 inputs, 1 way). ").nth(1).unwrap();
+    let last = format!(
+        "831 runs: 831 files, 3 of them the judge's own samples, in 1 form, all \
+         agree ({}); the pieces' Rust is the same since. ",
+        day(&app)
+    );
+    let after = all.split(&last).nth(1).unwrap_or_else(|| panic!("{all}"));
     assert!(
         after.starts_with(
-            "The Rust program and the C program agree on every file. But the program was run \
-             one way only, with -c. That is because you have stated no features yet: each \
-             feature that runs the program on a file adds a way, and every file is then run \
-             each way. To add ways, state your features on the Features row: Space goes there."
+            "But the program was run one way only, with -c. That is because you have stated no \
+             features yet: a feature that runs the program on a file can add a way. To add ways, \
+             state your features on the Features row: Space goes there."
         ),
         "{after}"
     );
     // The one way is said once, not listed again.
     assert!(!all.contains("Ways it was run:"), "{all}");
-    assert!(!all.contains("agree on every one"), "{all}");
     // Colour: the agreement good, the one way the colour of a row that
     // wants a look.
-    let good = colour_of(&mut app, "The Rust program and the C").unwrap();
+    let good = colour_of(&mut app, "831 runs: 831 files").unwrap();
     let one = colour_of(&mut app, "But the program was run").unwrap();
     assert_ne!(good, Color::Reset);
     assert_ne!(one, Color::Reset);
@@ -249,10 +251,11 @@ fn one_way_as_set_up_says_only_that() {
     show("View, one way as set up", &screen);
     let all = joined(&view_lines(&screen));
     assert!(
-        all.contains(
-            "The Rust program and the C program agree on every file. But the program was run \
-             one way only, with -c."
-        ),
+        all.contains(&format!(
+            "in 1 form, all agree ({}); the pieces' Rust is the same since. But the program was \
+             run one way only, with -c.",
+            day(&app)
+        )),
         "{all}"
     );
     assert!(!all.contains("stated no features"), "{all}");
@@ -278,9 +281,12 @@ fn several_ways_still_read_all_agree() {
     let screen = view_at_80(&mut app);
     show("View, two ways", &screen);
     let all = joined(&view_lines(&screen));
-    assert!(all.contains("1,662 runs (831 inputs, 2 ways)."), "{all}");
     assert!(
-        all.contains("The Rust program and the C program agree on every one."),
+        all.contains(&format!(
+            "1,662 runs: 831 files, 3 of them the judge's own samples, in 2 forms, \
+             all agree ({}); the pieces' Rust is the same since.",
+            day(&app)
+        )),
         "{all}"
     );
     assert!(all.contains("Ways it was run: -c --zlib -c"), "{all}");
@@ -421,7 +427,7 @@ fn features_stated_after_a_one_way_check_ask_for_the_check_again() {
     assert!(
         all.contains(&format!(
             "But your features now describe {n} ways, and that check ran the program one way: \
-             check the real inputs again to run every file each way."
+             check the real inputs again to run those too."
         )),
         "{all}"
     );
@@ -530,11 +536,14 @@ fn a_file_beside_the_inputs_makes_a_way_and_makes_it_old() {
     assert_eq!(app.snapshot.inputs.row(), crate::inputs::Row::RunAgain);
     assert_eq!(
         app.snapshot.inputs.state_words(),
-        "a file put beside the inputs changed since the last check"
+        format!(
+            "its last result ({}) is from before 1 file to stand beside the inputs changed",
+            day(&app)
+        )
     );
     let words = joined(&view_lines(&view_at_80(&mut app)));
     assert!(
-        words.contains("A file put beside the inputs changed since the last check ("),
+        words.contains("is from before 1 file to stand beside the inputs changed. Check the"),
         "{words}"
     );
     assert!(!words.contains("Rust changed"), "{words}");
@@ -573,7 +582,8 @@ fn a_way_whose_file_is_missing_is_not_shown_as_run() {
     );
     let words = joined(&view_lines(&view_at_80(&mut app)));
     for said in [
-        "1,662 runs (831 inputs, 2 ways, 1 of them not run).",
+        "1,662 runs: 831 files, 3 of them the judge's own samples, in 2 forms, 1 of \
+         them not run, 831 agree, 831 could not be compared (",
         "But the program was run one way only, with -c.",
         "831 skipped: a file to stand beside the input could not be used.",
     ] {

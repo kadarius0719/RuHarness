@@ -363,7 +363,7 @@ impl App {
         };
         crate::app::finished_line(
             &done,
-            self.inputs_done_words().as_deref(),
+            self.inputs_agree_words().as_deref(),
             self.rust_program_done_words().as_deref(),
         )
     }

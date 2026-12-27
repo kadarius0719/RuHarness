@@ -1090,16 +1090,25 @@ fn tree_row(app: &App, row: &Row, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The colour of the Inputs row's state words: good when every run
-/// agreed, failing when one differed (or the program did not link), out of
-/// date (the colour of a row that wants a look) when it must run again,
-/// has more ways to run, or compared nothing; else the label's.
+/// The colour of the Inputs row's state words: good when the runs of a
+/// report that is up to date and made here agreed, each accepted piece's
+/// Rust in the program; failing when one differed (or the program did not
+/// link); out of date (the colour of a row that wants a look) for every
+/// other report; else the label's.
 fn inputs_row_style(row: crate::inputs::Row) -> Style {
     use crate::inputs::Row;
     match row {
         Row::Agree => good(),
         Row::Differ | Row::NoLink => bad(),
-        Row::RunAgain | Row::MoreWays | Row::NoneCompared => attention(),
+        Row::PieceInC
+        | Row::Perhaps
+        | Row::NoneCompared
+        | Row::NoRun
+        | Row::RunAgain
+        | Row::Differed
+        | Row::Elsewhere
+        | Row::Unreadable
+        | Row::MoreWays => attention(),
         Row::NotRun | Row::NotYet(_) => label_role(),
     }
 }
@@ -3668,14 +3677,13 @@ fn budget_rounded(
 /// focused row's full sentence below.
 /// The Inputs row's View, headed "Real inputs" (docs/topics/judge.md
 /// "Many real inputs"): its Next line, what the check is, then what it
-/// found — every word the report's or the read's; `offset` the local
-/// clock's, for the time of the last check.
-fn inputs_view(app: &App, width: usize, offset: Option<i32>) -> Vec<Line<'static>> {
+/// found — every word the report's or the read's.
+fn inputs_view(app: &App, width: usize) -> Vec<Line<'static>> {
     use crate::inputs::Tone as T;
     let mut lines = next_lines(app, &Selection::Inputs, width);
     lines.extend(wrapped(crate::inputs::INTRO, width, Style::default()));
     lines.push(Line::from(""));
-    let cx = app.inputs_card_context(offset);
+    let cx = app.inputs_card_context();
     for l in crate::inputs::card(&app.snapshot.inputs, &cx) {
         let style = match l.tone {
             T::Plain => Style::default(),
@@ -4773,10 +4781,7 @@ fn draw_view(frame: &mut Frame, app: &mut App, area: Rect) {
         Selection::Features => Some(features_view(app, width, &mut links)),
         Selection::Feature(id) => Some(feature_view(app, id, width, &mut links)),
         Selection::Speed => Some(speed_view(app, width, &mut links)),
-        Selection::Inputs => {
-            let offset = app.runlog.offset();
-            Some(inputs_view(app, width, offset))
-        }
+        Selection::Inputs => Some(inputs_view(app, width)),
         Selection::RustProgram => Some(rust_program_view(app, width)),
         _ => None,
     };
@@ -8170,6 +8175,9 @@ pub(crate) mod tests {
     pub(crate) mod inputs;
     /// The real-inputs check that ran the program one way only.
     mod inputs_one_way;
+    /// What is said of a report on real inputs in each of its states, in the
+    /// status's words.
+    mod inputs_said;
     /// The Log view (docs/RUN-LOG-DESIGN.md §3, §5).
     mod log_view;
     /// The run log while the cockpit waits (docs/RUN-LOG-DESIGN.md §B,

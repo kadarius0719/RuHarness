@@ -1539,9 +1539,9 @@ pub const ALL_IN_RUST_WORDS: &str =
     "Done — every piece is in Rust; the program builds with cargo alone";
 
 /// The finished tool's line: its words, then the real-inputs words when
-/// the check is up to date and every run agreed ("; 831 real-input runs
-/// agree with the C"), then where the program was written when that folder
-/// is up to date ("; written to ~/cmark-rust").
+/// the check is up to date and its runs agreed ("; 831 real-input runs
+/// agree with the C", [`App::inputs_agree_words`]), then where the program was
+/// written when that folder is up to date ("; written to ~/cmark-rust").
 pub fn finished_line(done: &str, inputs: Option<&str>, written: Option<&str>) -> String {
     let mut line = done.to_string();
     for words in [inputs, written].into_iter().flatten() {
@@ -2161,7 +2161,7 @@ impl App {
             self.notice = notice("re-read");
         }
         if why >= LoadWhy::Reaped {
-            self.inputs_last_one_way();
+            self.inputs_last_in_full();
             self.chat_after_read(None);
         }
         true
@@ -6590,12 +6590,12 @@ impl App {
             return say(words, None);
         }
         let done = self.finished_words(stay);
-        // Up to date and every run agreed, written and up to date: the
+        // Up to date and the runs agreed, written and up to date: the
         // finished tool says so too.
         say(
             finished_line(
                 &done,
-                self.inputs_done_words().as_deref(),
+                self.inputs_agree_words().as_deref(),
                 self.rust_program_done_words().as_deref(),
             ),
             None,

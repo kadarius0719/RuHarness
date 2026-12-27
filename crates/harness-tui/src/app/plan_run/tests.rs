@@ -1156,7 +1156,7 @@ fn the_offer_the_menu_item_and_the_dialog() {
              stands are re-checked.",
             &format!(
                 "With y, once the last piece is accepted the program is also checked on real \
-                 inputs and, when every run agrees, written to {} as zopfli_bin (a folder of its \
+                 inputs and, when the runs compared agree, written to {} as zopfli_bin (a folder of its \
                  own, outside this project).",
                 a.shown_path(&beside(&a.config.target), 40)
             ),
@@ -4944,7 +4944,7 @@ fn the_dialog_names_the_folder_only_when_the_run_can_finish_the_program() {
     assert_eq!(pieces.last().map(String::as_str), Some(MAIN));
     let sentence = format!(
         "With y, once the last piece is accepted the program is also checked on real inputs \
-         and, when every run agrees, written to {} as zopfli_bin (a folder of its own, outside \
+         and, when the runs compared agree, written to {} as zopfli_bin (a folder of its own, outside \
          this project).",
         a.shown_path(&beside(&a.config.target), 40)
     );
@@ -5360,6 +5360,166 @@ fn real_inputs_already_agreeing_go_straight_to_the_write() {
         "{}",
         last(&a)
     );
+}
+
+/// The run past its last re-check, the report on real inputs being what
+/// `change` makes of one made here just now.
+fn to_the_end_with(
+    tag: &str,
+    tmp: &TmpDir,
+    change: impl FnOnce(&mut harness_core::inputs_check::Report),
+) -> App {
+    let (mut a, log) = finishing_run(tag, tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    let _ = with_report(&a, change);
+    a.request_load(LoadWhy::Tick);
+    assert!(a.load_now());
+    finished_now(&mut a);
+    a
+}
+
+/// A report that does not stand for the check is not passed over: the run
+/// says why, as `harness run` does, and makes the check; nothing is written
+/// before it ran here.
+#[test]
+fn a_report_that_does_not_stand_is_made_again_before_anything_is_written() {
+    use crate::inputs::Row;
+    use harness_core::inputs_check::Report;
+    const U: &str = "u001-katajainen";
+    const LONG_AGO: &str = "2020-01-01T00:00:00Z";
+    let not_known =
+        " (its report is not known to have been made on this computer, so it is made again)";
+    let perhaps = format!(
+        " (its report is of a program perhaps without the Rust of {U}, so it is made again)"
+    );
+    type Case<'a> = (&'a str, fn(&mut Report), Row, &'a str);
+    let cases: [Case; 5] = [
+        (
+            "plan-fin-elsewhere",
+            |r| r.ran_at = LONG_AGO.into(),
+            Row::Elsewhere,
+            not_known,
+        ),
+        (
+            "plan-fin-perhaps",
+            |r| r.pieces.iter_mut().find(|p| p.unit == U).unwrap().in_use = "c".into(),
+            Row::Perhaps,
+            &perhaps,
+        ),
+        (
+            "plan-fin-old",
+            |r| r.pieces[0].rust = "blake3:older".into(),
+            Row::RunAgain,
+            "",
+        ),
+        (
+            "plan-fin-old-differed",
+            |r| {
+                r.counts.identical = 828;
+                r.counts.different = 3;
+                r.pieces[0].rust = "blake3:older".into();
+            },
+            Row::Differed,
+            "",
+        ),
+        (
+            "plan-fin-old-elsewhere-differed",
+            |r| {
+                r.ran_at = LONG_AGO.into();
+                r.counts.identical = 828;
+                r.counts.different = 3;
+            },
+            Row::Elsewhere,
+            "",
+        ),
+    ];
+    for (tag, change, row, why) in cases {
+        let tmp = TmpDir::new(tag);
+        let mut a = to_the_end_with(tag, &tmp, change);
+        assert_eq!(a.snapshot.inputs.row(), row, "{tag}");
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(
+            logged(
+                &a,
+                &format!(
+                    "the plan run: the program is finished — it checks the whole program on real \
+                     inputs{why}"
+                )
+            ),
+            "{tag}: {:?}",
+            a.runlog.events.iter().map(|e| &e.words).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            logged_times(&a, "the plan run: the real inputs already agree"),
+            0
+        );
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs, "{tag}");
+        assert_eq!(logged_times(&a, "the plan run: it writes"), 0, "{tag}");
+        assert!(!beside(&a.config.target).exists(), "{tag}");
+        a.log_pass();
+        inputs_end(&mut a, 0);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::WriteProgram, "{tag}");
+    }
+}
+
+/// A piece's C in the program that agreed: passed over as `harness run` passes
+/// over it, and named in the log line and the end line. (The read is another
+/// project's: a finished program's own report never says it for certain.)
+#[test]
+fn a_piece_in_c_is_passed_over_and_named() {
+    const U: &str = "u001-katajainen";
+    let other = crate::app::tests::app_of("targets/zopfli", "plan-fin-in-c-read");
+    let other = with_report(&other, |r| r.pieces[0].in_use = "c".into());
+    assert_eq!(other.snapshot.inputs.row(), crate::inputs::Row::PieceInC);
+    let tmp = TmpDir::new("plan-fin-in-c");
+    let mut a = to_the_end_with("plan-fin-in-c", &tmp, |_| {});
+    let clean = a.snapshot.inputs.clone();
+    a.snapshot.inputs = other.snapshot.inputs.clone();
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let words = format!("831 real-input runs agree with the C, without the Rust of {U}");
+    assert!(logged(
+        &a,
+        &format!("the plan run: the real inputs already agree — {words}")
+    ));
+    assert_eq!(spawned(&mut a).act, Act::WriteProgram, "no new check");
+    // Named, and so not done on the start screen while the program is written.
+    let real = |a: &App| a.start_model(Instant::now()).stations[3].state;
+    assert_eq!(real(&a), crate::start::StationState::Ahead);
+    a.snapshot.inputs = clean;
+    assert_eq!(real(&a), crate::start::StationState::Done);
+    a.snapshot.inputs = other.snapshot.inputs.clone();
+    let to = beside(&a.config.target);
+    write_ends(&mut a, 0, &written_events(&to));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(last(&a).contains(&format!("{words}. The program is written")));
+}
+
+/// A check that made no run says so, and nothing is written.
+#[test]
+fn a_check_without_a_run_leaves_the_program_unwritten() {
+    let tmp = TmpDir::new("plan-fin-norun");
+    let (mut a, log) = finishing_run("plan-fin-norun", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    let _ = with_report(&a, |r| r.counts = Default::default());
+    event(
+        &mut a,
+        r#"{"k":"inputs-check","runs":0,"identical":0,"identical_both_error":0,"skipped":0,"different":0,"linked":true,"path":"x"}"#,
+    );
+    event(&mut a, r#"{"k":"result","exit":0}"#);
+    reaped(&mut a, 0);
+    finished_now(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
+    assert!(a.plan_run.is_none());
+    assert!(
+        last(&a).ends_with("No real-input run was made: the program was not written."),
+        "{}",
+        last(&a)
+    );
+    assert!(!last(&a).contains("agree"), "{}", last(&a));
+    assert!(!beside(&a.config.target).exists());
 }
 
 /// A folder typed on the Program row while the run went on: the run writes

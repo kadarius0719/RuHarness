@@ -49,6 +49,18 @@ pub fn scratch_target(rel: &str, tag: &str) -> PathBuf {
     dst.canonicalize().unwrap()
 }
 
+/// A copy of the project at `root` as it came to this computer with
+/// everything in it, and the person adopted it here.
+pub fn brought_here(root: &Path, tag: &str) -> PathBuf {
+    let dst = std::env::temp_dir().join(format!("harness-tui-{tag}-{:010}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dst);
+    let dst = register(dst);
+    copy(root, &dst);
+    harness_core::adopt::testing::adoption_file();
+    harness_core::adopt::adopt(&dst).unwrap();
+    dst.canonicalize().unwrap()
+}
+
 /// Like [`scratch_target`], without the person's features
 /// (`migration/features`): the target before `features init`.
 pub fn scratch_target_without_features(rel: &str, tag: &str) -> PathBuf {

@@ -1,7 +1,7 @@
 //! The plan run's end once the program is finished (the person, 2026-12-08:
 //! a whole program must run in one go): after its last re-check, a run that
 //! chose Accept and accepted a piece itself checks the program on real
-//! inputs and, when every run agrees, writes it to the folder its dialog
+//! inputs and, when the runs compared agree, writes it to the folder its dialog
 //! named — each act started by the run itself, as it starts its re-check
 //! (the act's own argv and gates, no dialog). Anything else ends the run
 //! as before, the Next step offering what is left.
@@ -64,8 +64,8 @@ impl App {
         Some(if self.whole_program_set_up() {
             format!(
                 "With y, once the last piece is accepted the program is also checked on real \
-                 inputs and, when every run agrees, written to {shown} as {name} (a folder of its \
-                 own, outside this project)."
+                 inputs and, when the runs compared agree, written to {shown} as {name} (a folder \
+                 of its own, outside this project)."
             )
         } else {
             format!(
@@ -115,10 +115,14 @@ impl App {
             state: None,
         };
         // Step one: the real inputs, unless the check is not offered for
-        // this program or its report already says every run agrees.
+        // this program or its report stands: made here, up to date, and its
+        // runs agree. One that leaves open whether a piece's C was in the
+        // program does not (`harness run`'s rule,
+        // [`harness_core::status::real_inputs_stand`]).
         if self.inputs_not_yet().is_none() {
-            if self.snapshot.inputs.row() == InputsRow::Agree {
-                if let Some(words) = self.inputs_done_words() {
+            let read = &self.snapshot.inputs;
+            if matches!(read.row(), InputsRow::Agree | InputsRow::PieceInC) {
+                if let Some(words) = self.inputs_agree_words() {
                     self.plan_run_said(
                         format!("the plan run: the real inputs already agree — {words}"),
                         runlog::Tone::Plain,
@@ -126,10 +130,12 @@ impl App {
                     f.said.push(format!("{}.", capitalized(&words)));
                 }
             } else {
+                let why = (read.again.as_ref()).map_or_else(String::new, |why| format!(" ({why})"));
                 self.plan_run_said(
-                    "the plan run: the program is finished — it checks the whole program on real \
-                     inputs"
-                        .into(),
+                    format!(
+                        "the plan run: the program is finished — it checks the whole program on \
+                         real inputs{why}"
+                    ),
                     runlog::Tone::Plain,
                 );
                 if let Some(run) = self.plan_run.as_mut() {
@@ -272,18 +278,21 @@ impl App {
         self.plan_run_finish_done(f);
     }
 
-    /// The check on real inputs ended and the read after it landed: every
-    /// run agrees — on to the write; else the run ends, saying what it
+    /// The check on real inputs ended and the read after it landed: the runs
+    /// compared agree — on to the write; else the run ends, saying what it
     /// found or why it did not finish.
     fn plan_run_inputs_ended(&mut self, mut f: Finishing) {
         let read = &self.snapshot.inputs;
         let found = read.fresh().map(|r| (r.counts.runs, r.counts.different));
         let (words, state) = match (read.row(), found) {
-            (InputsRow::Agree, _) => {
-                let words = self.inputs_done_words().unwrap_or_default();
+            (row @ (InputsRow::Agree | InputsRow::PieceInC), _) => {
+                let words = self.inputs_agree_words().unwrap_or_default();
                 self.plan_run_said(
                     format!("the plan run: on real inputs, {words}"),
-                    runlog::Tone::Good,
+                    match row {
+                        InputsRow::Agree => runlog::Tone::Good,
+                        _ => runlog::Tone::Plain,
+                    },
                 );
                 f.said.push(format!("{}.", capitalized(&words)));
                 self.plan_run_to_write(f);
@@ -305,6 +314,10 @@ impl App {
             ),
             (InputsRow::NoneCompared, _) => (
                 "No real-input run could be compared: the program was not written.".into(),
+                None,
+            ),
+            (InputsRow::NoRun, _) => (
+                "No real-input run was made: the program was not written.".into(),
                 None,
             ),
             _ => {

@@ -1953,20 +1953,27 @@ fn speed(app: &App) -> Explained {
 fn inputs(app: &App) -> Explained {
     let read = &app.snapshot.inputs;
     let state = read.state_words();
-    let hint = fit(&[
+    let mut forms = vec![
         format!(
             "The whole program, as C and with your Rust pieces in it, run on many real files and \
              compared; {state}."
         ),
         format!("Your program as C and with your Rust in it, on real files: {state}."),
-    ]);
+        format!("Real inputs: {state}."),
+    ];
+    // What a report came to is said whole or not at all: never cut.
+    if read.said.is_some() {
+        forms.push("Real inputs: i says what the last check came to.".into());
+    }
+    let hint = fit(&forms);
     let card = vec![
-        "Real inputs: the program is built twice, all C and with every accepted piece's Rust in \
-         it, and both are run on the same files."
+        "Real inputs: the program is built twice, all C and with your accepted pieces' Rust in \
+         it, and both are run on the same files; an accepted piece whose C was used all the same \
+         is named."
             .into(),
         format!(
             "The files: three built-in samples, then your own inputs ({}), then the project's \
-             files, up to {}; each is run in every way your program is set up to run.",
+             files, up to {}; they are run in the ways your program is set up to run.",
             app.inputs_dir(),
             harness_core::inputs_check::thousands(harness_core::inputs_check::MAX_INPUTS as u64)
         ),
