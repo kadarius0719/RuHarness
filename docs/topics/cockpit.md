@@ -3,9 +3,13 @@
 The cockpit (`harness-tui`) moves a C program to Rust one piece at a time.
 You mostly press **Space**: it does the step the `Next:` line names. When
 that step is a choice, Space opens a short menu (`Two ways to go on —
-choose one:`). Nothing that builds, measures or changes your Rust runs
-until you confirm a dialog. **The judge** is the harness's own checks that
-the Rust behaves like the C.
+choose one:`). **The judge** is the harness's own checks that the Rust
+behaves like the C.
+
+**When does it ask first?** In the detail view (every step by hand), a step
+that builds, measures or changes your Rust opens a dialog, and runs once you
+confirm it. The start screen is quicker: the screen says what will happen,
+and one Space starts it, a whole run too, with no dialog in between.
 
 ## The start screen
 
@@ -13,7 +17,7 @@ The cockpit opens on one screen: where your program is on its way to Rust,
 the one thing to do next, and **Space** to do it. It shows one of four states:
 
 - **Begin**: nothing read yet. Space checks this computer, reads your C, accepts the one program that builds as it is, then scans it and makes its plan; `Esc` stops after the step in hand.
-- **Before you start**: a plan, and pieces a run can move. Space starts the run.
+- **Before you start** (**Go on**, once a piece is in Rust): a plan, and pieces a run can move. Space starts the run at once: it asks your model, and accepts each piece the judge passes.
 - **Running**: the run on, a cell per piece; `Esc` stops it.
 - **Done**: the program in Rust and written out; what is not proved says so.
 
