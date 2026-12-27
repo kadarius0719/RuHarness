@@ -114,6 +114,11 @@ impl App {
             said: Vec::new(),
             state: None,
         };
+        // The read after the last re-check failed: the rows are older.
+        if let Some(why) = self.plan_run_unread() {
+            self.plan_run_finish_unread(f, &why);
+            return;
+        }
         // Step one: the real inputs, unless the check is not offered for
         // this program or its report stands: made here, up to date, and its
         // runs agree. One that leaves open whether a piece's C was in the
@@ -278,10 +283,25 @@ impl App {
         self.plan_run_finish_done(f);
     }
 
+    /// The read after a step failed (`why`), so the rows tell of the project
+    /// as it was before that step: the run ends saying so, and goes by none
+    /// of them; nothing is written.
+    fn plan_run_finish_unread(&mut self, mut f: Finishing, why: &str) {
+        let words = format!("{}: the program was not written.", capitalized(why));
+        self.plan_run_said(format!("the plan run: {words}"), runlog::Tone::Warn);
+        f.said.push(words);
+        self.plan_run_finish_done(f);
+    }
+
     /// The check on real inputs ended and the read after it landed: the runs
     /// compared agree — on to the write; else the run ends, saying what it
-    /// found or how it ended.
+    /// found or how it ended; or that the project could not be read, when the
+    /// read after it failed.
     fn plan_run_inputs_ended(&mut self, mut f: Finishing) {
+        if let Some(why) = self.plan_run_unread() {
+            self.plan_run_finish_unread(f, &why);
+            return;
+        }
         let read = &self.snapshot.inputs;
         let found = read.fresh().map(|r| (r.counts.runs, r.counts.different));
         let (words, state) = match (read.row(), found) {
@@ -373,7 +393,9 @@ impl App {
 
     /// The write ended and the read after it landed: written, not written
     /// (it differs on a sample, or does not build), refused — said in the
-    /// act's own words — and the run ends.
+    /// act's own words — and the run ends. All of it is what the command said
+    /// and the folder the run was given: nothing is read from the rows, so a
+    /// read that failed after the write changes no word of it.
     fn plan_run_write_ended(&mut self, mut f: Finishing) {
         let (code, signal) = self
             .run

@@ -1562,10 +1562,16 @@ impl App {
         }
     }
 
+    /// The last read of the project failed, so what is on screen is older:
+    /// why, in the run's words.
+    fn plan_run_unread(&self) -> Option<String> {
+        (self.last_load_error.as_ref()).map(|e| format!("the project could not be read ({e})"))
+    }
+
     /// Why the current piece cannot be run on the plan as read, if so.
     fn plan_run_stale(&self, id: &str) -> Option<String> {
-        if let Some(e) = &self.last_load_error {
-            return Some(format!("the project could not be read ({e})"));
+        if let Some(why) = self.plan_run_unread() {
+            return Some(why);
         }
         let Some(since) = self.snapshot.since_scan() else {
             return Some("nothing is scanned".into());
