@@ -5410,7 +5410,7 @@ harness-tui --steps --target targets/lzg
 2. Press `↑` and `↓` to move through them. **You should see** the detail move with you, right under the highlighted check: what that check compared.
 3. Press `Esc`. **You should see** the unit's View again, as in Step 9.4.
 
-**What it means.** Each line is one test the judge ran. `Esc` steps back one level (while a run of the plan or a re-check is on and nothing is open over the panes, it stops that instead).
+**What it means.** Each line is one test the judge ran. Here `Esc` steps back one level.
 
 **If you do not see that.** Nothing opened at press 1: make sure `u-checksum` is highlighted (Step 9.4), then press `v` again. Still in the list after press 3: press `Esc` once more.
 
