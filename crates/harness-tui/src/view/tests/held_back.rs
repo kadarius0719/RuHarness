@@ -125,7 +125,7 @@ fn the_write_dialog_says_what_the_checks_say() {
         (
             Row::NoneCompared,
             Some(&all_skipped),
-            "Real inputs: no run could be compared.",
+            "Real inputs: no run could be compared; the Inputs row says why.",
         ),
         (
             Row::NoRun,
@@ -240,7 +240,7 @@ fn the_write_dialog_says_what_the_checks_say() {
     let mut p = app
         .act_argv(crate::app::Act::WriteProgram, None, None, None)
         .unwrap();
-    let said = format!("Real inputs: no run could be compared. {FOUND}.");
+    let said = format!("Real inputs: no run could be compared; the Inputs row says why. {FOUND}.");
     let (_, lines) = app.dialog_words(&p);
     assert_eq!(
         lines[1..],
@@ -251,7 +251,137 @@ fn the_write_dialog_says_what_the_checks_say() {
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert_eq!(lines[1], format!("{said} {BUILT_FIRST} {REPLACED}"));
     assert!(app.write_card_lines(&p).ends_with(&[
-        "Real inputs: no run could be compared.".to_string(),
+        "Real inputs: no run could be compared; the Inputs row says why.".to_string(),
         format!("{FOUND}.")
     ]));
+}
+
+/// Each way the write of a finished program is held back, on the tool row, on
+/// Space and on the start screen's end. Before the write the step is the write,
+/// after what holds it back, and its dialog opens; never the check again, which
+/// stays on the Inputs row. Once the program is written the line is an end, and
+/// says it beside "Done", as the end screen does, with no tick and no good
+/// colour of its own.
+#[test]
+fn the_tool_row_leads_past_what_holds_the_write_back() {
+    use crate::app::{Act, Mode, Purpose};
+    use crate::inputs::Row as Inputs;
+    use crate::menu::Action;
+    use crate::start::{Mood, Row, State, StationState};
+    use crate::tree::Selection;
+    use std::time::Instant;
+    const NONE: &str = "no real-input run could be compared";
+    type Change = fn(&mut Report);
+    let no_run: Change = |r| r.counts = Default::default();
+    let cases: [(&str, Change, bool, String); 4] = [
+        ("none", all_skipped, false, NONE.into()),
+        ("no-run", no_run, false, "no real-input run was made".into()),
+        ("own", |_| {}, true, FOUND.into()),
+        ("both", all_skipped, true, format!("{NONE}; {FOUND}")),
+    ];
+    for (name, change, own, why) in cases {
+        let app_of = |app: &crate::app::App| {
+            let mut app = with_report(app, change);
+            super::rust_program::all_in_rust(&mut app);
+            app.home = app.config.target.parent().map(std::path::Path::to_path_buf);
+            app
+        };
+        // Not written yet, and written before a piece's Rust changed.
+        let root = crate::testutil::scratch_target("targets/zopfli", &format!("held-row-{name}"));
+        super::rust_program::accept_start(&root);
+        if own {
+            write_own_tests(&root, "rust-does-not-pass", true);
+        }
+        let base = crate::app::tests::app_of_path(&root);
+        let folder = super::rust_program::beside(&root);
+        for how in ["to a folder", "again"] {
+            if how == "again" {
+                super::rust_program::write_marker(&folder, "zopfli_bin");
+                super::rust_program::write_record(&root, &folder, "zopfli_bin", true, 0);
+            }
+            let mut app = app_of(&base);
+            app.select(Selection::Project);
+            let next = app.next_step().unwrap();
+            assert_eq!(next.text, format!("{why} — write the Rust program {how}"));
+            assert_eq!(next.action, Some(Action::Act(Act::WriteProgram)), "{name}");
+            super::key(&mut app, ' ');
+            let Mode::Dialog(d) = &app.mode else {
+                panic!("{name}: {:?}", app.mode)
+            };
+            assert!(
+                matches!(&d.purpose, Purpose::Act(p) if p.act == Act::WriteProgram),
+                "{name}: {:?}",
+                d.purpose
+            );
+            // The start screen on it: the write is where the program stands, or,
+            // written before, its end.
+            app.mode = Mode::Normal;
+            let mut app = super::start_screen::up(app);
+            let model = app.start_model(Instant::now());
+            assert_ne!(model.stations[3].state, StationState::Here, "{name}");
+            if how == "to a folder" {
+                assert_eq!(model.stations[4].state, StationState::Here, "{name}");
+            }
+            super::key(&mut app, ' ');
+            assert!(
+                matches!(app.mode, Mode::Dialog(_)),
+                "{name}: {:?}",
+                app.mode
+            );
+        }
+        // Checking again is the Inputs row's own step.
+        let app = app_of(&base);
+        if app.snapshot.inputs.row() != Inputs::Agree {
+            let next = app.advice(&Selection::Inputs).unwrap();
+            assert_eq!(next.action, Some(Action::Act(Act::CheckInputs)), "{name}");
+        }
+
+        // Written by hand.
+        super::rust_program::write_record(&root, &folder, "zopfli_bin", false, 0);
+        let mut app = app_of(&base);
+        app.select(Selection::Project);
+        let next = app.next_step().unwrap();
+        let shown = app.shown_path(&folder, usize::MAX);
+        let end = format!("Done, but {why} — your program is in Rust, in {shown}");
+        assert_eq!(next.text, end);
+        assert!(next.is_done() && !next.has_step(), "{next:?}");
+        assert_eq!(app.tool_done(), end);
+        let mut app = super::start_screen::up(app);
+        let s = super::start_screen::screen(&mut app, &format!("the end, held back: {name}"));
+        let model = app.start_model(Instant::now());
+        assert_eq!(model.action, None, "{name}");
+        assert_eq!(model.mood, Mood::Still, "{name}");
+        for held in app.snapshot.held_back() {
+            let (label, words) = match held {
+                HeldBack::NothingCompared(words) => ("Real inputs", words.to_string()),
+                HeldBack::OwnTests(words) => ("Own tests", words),
+            };
+            let row = Row::Fact {
+                label: label.into(),
+                value: words,
+                state: State::Attention,
+            };
+            assert!(model.rows.contains(&row), "{name}: {:?}", model.rows);
+            assert!(s.contains(label), "{name}: {s}");
+        }
+        super::key(&mut app, ' ');
+        let note = app.start.note.clone().unwrap();
+        assert!(note.contains(&why) && !note.contains("Nothing"), "{note}");
+    }
+}
+
+/// A program of which a piece stays C is never written: its last line says what
+/// the checks came to all the same, and Space no longer goes round between the
+/// tool row and the check.
+#[test]
+fn a_tool_with_a_piece_in_c_ends_with_what_the_checks_came_to() {
+    let base = super::space::finished_without_report("held-stays");
+    write_own_tests(&base.config.target, "rust-does-not-pass", true);
+    let mut app = with_report(&base, all_skipped);
+    super::space::only_u001(&mut app);
+    let next = app.next_step().unwrap();
+    let words = format!("; no real-input run could be compared; {FOUND}");
+    assert!(next.is_done() && !next.has_step(), "{next:?}");
+    assert!(next.text.ends_with(&words), "{next:?}");
+    assert!(app.tool_done().ends_with(&words), "{}", app.tool_done());
 }

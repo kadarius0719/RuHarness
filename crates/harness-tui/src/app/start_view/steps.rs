@@ -400,6 +400,9 @@ impl App {
         let (done, all) = self.start_count();
         let moved = all > 0 && done == all;
         let real = self.inputs_done_words().is_some();
+        // A check that compared nothing is behind the program, and not done.
+        let nothing = (self.snapshot.inputs.fresh())
+            .is_some_and(|r| harness_core::inputs_check::nothing_compared(r).is_some());
         let written = matches!(self.rust_program_row(), crate::rust_program::Row::Written);
         let read = if all > 0 { Done } else { Here };
         let mv = match (all > 0, moved) {
@@ -410,11 +413,12 @@ impl App {
         let rl = match (moved, real) {
             (false, _) => Ahead,
             (true, true) => Done,
+            (true, false) if nothing => Ahead,
             (true, false) => Here,
         };
-        let wr = match (rl, written) {
-            (Done, true) => Done,
-            (Done, false) => Here,
+        let wr = match (moved && (real || nothing), written) {
+            (true, true) => Done,
+            (true, false) => Here,
             _ => Ahead,
         };
         let states = [Done, read, mv, rl, wr];

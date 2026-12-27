@@ -702,7 +702,7 @@ type Changed = (&'static str, Option<fn(&mut Report)>);
 
 /// The states whose step is the check, each of a report of the finished
 /// program.
-const ASKS_AGAIN: [Changed; 6] = [
+const ASKS_AGAIN: [Changed; 5] = [
     ("elsewhere", Some(|r| r.ran_at = LONG_AGO.into())),
     ("old", Some(|r| r.pieces[0].rust = "blake3:older".into())),
     (
@@ -713,7 +713,6 @@ const ASKS_AGAIN: [Changed; 6] = [
         }),
     ),
     ("perhaps", Some(in_c)),
-    ("no-run", Some(no_run)),
     ("unreadable", None),
 ];
 
@@ -1002,7 +1001,14 @@ fn what_counts_as_good_is_what_the_status_ticks() {
             let mut end = super::start_screen::up(app);
             let s = super::start_screen::screen(&mut end, &format!("end, {state:?}"));
             assert!(s.contains("is in Rust ✓"), "{what}: {s}");
-            assert_eq!(s.contains("Real inputs"), good_one, "{what}: {s}");
+            assert_eq!(s.contains("Real inputs   ✓"), good_one, "{what}: {s}");
+            // What holds a write back is said there too, and not as good.
+            assert_eq!(s.contains("Real inputs   ⚠"), nothing, "{what}: {s}");
+            assert_eq!(
+                s.contains("Real inputs"),
+                good_one || nothing,
+                "{what}: {s}"
+            );
             app = end;
         }
     }

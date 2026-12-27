@@ -874,6 +874,17 @@ impl App {
         if let Some(words) = self.inputs_done_words() {
             rows.push(fact("Real inputs", words, State::Good));
         }
+        // What holds a write back, beside "Done": the person wrote it all the
+        // same.
+        for held in self.snapshot.held_back() {
+            use harness_core::status::HeldBack;
+            rows.push(match held {
+                HeldBack::NothingCompared(nothing) => {
+                    fact("Real inputs", nothing, State::Attention)
+                }
+                HeldBack::OwnTests(found) => fact("Own tests", found, State::Attention),
+            });
+        }
         if let Some(t) = self
             .plan_report
             .as_ref()
@@ -907,7 +918,10 @@ impl App {
             under: "is in Rust ✓".into(),
             stations: st,
             at: 4.0,
-            mood: Mood::Glad,
+            mood: match self.snapshot.held_back().is_empty() {
+                true => Mood::Glad,
+                false => Mood::Still,
+            },
             cells,
             cells_line: format!("{done} of {all} pieces in Rust"),
             rows,
@@ -1419,10 +1433,16 @@ impl App {
             }
             Screen::End => {
                 let Some(next) = self.next_step().filter(crate::next::Advice::has_step) else {
-                    self.start.note = Some(
+                    let held = self.snapshot.held_back();
+                    self.start.note = Some(if held.is_empty() {
                         "Nothing is left to do: the program is in Rust and written — d shows every piece and its checks"
-                            .into(),
-                    );
+                            .into()
+                    } else {
+                        format!(
+                            "The program is in Rust and written, but {} — d shows every piece and its checks",
+                            crate::own_tests::reasons(&held)
+                        )
+                    });
                     return Command::None;
                 };
                 match self.space_step(&next) {

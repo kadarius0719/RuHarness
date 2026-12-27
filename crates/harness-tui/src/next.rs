@@ -85,6 +85,11 @@ pub const DONE_LEAD: &str = "Done as far as this version goes";
 /// Rust program written to its folder, nothing newer since.
 pub const FINISHED_LEAD: &str = "Done ✓ — your program is in Rust";
 
+/// The lead of the finish line while a check holds a write back
+/// ([`harness_core::status::holds_the_write_back`]): the program was written by
+/// the person all the same, and what the check found is said before where.
+pub const HELD_LEAD: &str = "Done, but ";
+
 /// What the Next line ends with when Space does its step.
 pub const SPACE_SUFFIX: &str = " — press Space";
 
@@ -121,6 +126,7 @@ impl Advice {
         self.text.starts_with(DONE_LEAD)
             || self.text.starts_with(TOOL_DONE)
             || self.text.starts_with(FINISHED_LEAD)
+            || self.text.starts_with(HELD_LEAD)
     }
 
     /// The View's line: "Next: " and the sentence, capitalised — not
@@ -375,10 +381,9 @@ impl App {
     /// The finish line once the program is written and nothing is newer
     /// ([`App::finished_program_words`]); else [`TOOL_DONE`], then `; 2 stay
     /// in C (i on each says why)` when pieces stay in C (counted as the
-    /// finished line counts them, [`App::pieces_that_stay_c`]), `; 831 real-input
-    /// runs agree with the C` when the real-inputs check is up to date and
-    /// agreed, and `; written to ~/cmark-rust` when the program's folder is
-    /// up to date.
+    /// finished line counts them, [`App::pieces_that_stay_c`]), then what the
+    /// checks of the whole program came to ([`App::checks_end_words`]), and
+    /// `; written to ~/cmark-rust` when the program's folder is up to date.
     pub fn tool_done(&self) -> String {
         if let Some(words) = self.finished_program_words() {
             return words;
@@ -390,7 +395,7 @@ impl App {
         };
         crate::app::finished_line(
             &done,
-            self.inputs_agree_words().as_deref(),
+            self.checks_end_words().as_deref(),
             self.rust_program_done_words().as_deref(),
         )
     }

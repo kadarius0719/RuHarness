@@ -174,8 +174,9 @@ impl App {
     /// The tool row's step once every piece that can move is in Rust: the
     /// check, when it can run and there is no report that tells how the
     /// program does here and now; the differences, when it is up to date and
-    /// found some (Space then selects the Inputs row). `None` when it agrees
-    /// or cannot run.
+    /// found some (Space then selects the Inputs row). `None` when it agrees,
+    /// when it compared nothing (checking again stays on the Inputs row: it came
+    /// to that on the program as it is) or cannot run.
     pub fn inputs_tool_advice(&self) -> Option<Advice> {
         let read = &self.snapshot.inputs;
         let at_inputs = |text: String| {
@@ -193,8 +194,7 @@ impl App {
             | Row::Differed
             | Row::Elsewhere
             | Row::Unreadable
-            | Row::Perhaps
-            | Row::NoRun => Some(Advice {
+            | Row::Perhaps => Some(Advice {
                 text: inputs::CHECK_NEXT.into(),
                 action: Some(Action::Act(Act::CheckInputs)),
                 ..Advice::default()
@@ -218,10 +218,7 @@ impl App {
             Row::NoLink => at_inputs(
                 "the program with your Rust pieces does not link — open the Inputs row".into(),
             ),
-            Row::NoneCompared => {
-                at_inputs("no run on real inputs could be compared — open the Inputs row".into())
-            }
-            Row::Agree | Row::PieceInC | Row::NotYet(_) => None,
+            Row::Agree | Row::PieceInC | Row::NoneCompared | Row::NoRun | Row::NotYet(_) => None,
         }
     }
 
@@ -278,6 +275,16 @@ impl App {
             },
             read.agree_tail()
         ))
+    }
+
+    /// What a finished tool's line says of the checks of the whole program: that
+    /// the runs on real inputs agree ([`App::inputs_agree_words`]), and what holds
+    /// a write back ([`crate::own_tests::reasons`]); `None` when neither.
+    pub fn checks_end_words(&self) -> Option<String> {
+        let held = self.snapshot.held_back();
+        let held = (!held.is_empty()).then(|| crate::own_tests::reasons(&held));
+        let words: Vec<String> = self.inputs_agree_words().into_iter().chain(held).collect();
+        (!words.is_empty()).then(|| words.join("; "))
     }
 
     /// [`App::inputs_agree_words`] when the check counts as done: no accepted

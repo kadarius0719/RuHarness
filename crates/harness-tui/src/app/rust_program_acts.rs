@@ -266,7 +266,11 @@ impl App {
         );
         let inputs = (!agrees).then(|| {
             let words = read.state_words();
-            format!("Real inputs: {}.", words.trim_end_matches('.'))
+            let why = match read.row() {
+                Inputs::NoneCompared => "; the Inputs row says why",
+                _ => "",
+            };
+            format!("Real inputs: {}{why}.", words.trim_end_matches('.'))
         });
         let held = self.snapshot.held_back();
         let found = crate::own_tests::finding(&held).map(|found| format!("{found}."));
@@ -403,15 +407,25 @@ impl App {
 
     /// The finish line, once every piece is in Rust and checked and the
     /// program is written to its folder with nothing newer since: `Done ✓ —
-    /// your program is in Rust, in ~/cjson-rust`. `None` otherwise.
+    /// your program is in Rust, in ~/cjson-rust`; while a check holds a write
+    /// back, `Done, but no real-input run could be compared — your program is in
+    /// Rust, in ~/cjson-rust`. `None` otherwise.
     pub fn finished_program_words(&self) -> Option<String> {
         if self.rust_program_row() != Row::Written {
             return None;
         }
         let r = self.snapshot.rust_program.still_there()?;
+        let held = self.snapshot.held_back();
+        let lead = match held.is_empty() {
+            true => crate::next::FINISHED_LEAD.to_string(),
+            false => format!(
+                "{}{} — your program is in Rust",
+                crate::next::HELD_LEAD,
+                crate::own_tests::reasons(&held)
+            ),
+        };
         Some(format!(
-            "{}, in {}",
-            crate::next::FINISHED_LEAD,
+            "{lead}, in {}",
             self.shown_path(Path::new(&r.to), usize::MAX)
         ))
     }
@@ -431,13 +445,25 @@ impl App {
     }
 
     /// The tool row's step once the program is finished and its real
-    /// inputs say nothing more: write it, or write it again. `None`
-    /// otherwise.
+    /// inputs say nothing more: write it, or write it again; while a check
+    /// holds a write back, what it found first (`no real-input run could be
+    /// compared — write the Rust program to a folder`). `None` otherwise.
     pub fn rust_program_tool_advice(&self) -> Option<Advice> {
         let text = match self.rust_program_row() {
             Row::ToWrite => WRITE_NEXT.to_string(),
             Row::Changed => self.write_again_next(),
             Row::Written | Row::NotYet => return None,
+        };
+        let held = self.snapshot.held_back();
+        let text = if held.is_empty() {
+            text
+        } else {
+            let how = match self.rust_program_row() {
+                Row::Changed => "again",
+                _ => "to a folder",
+            };
+            let why = crate::own_tests::reasons(&held);
+            format!("{why} — write the Rust program {how}")
         };
         Some(Advice {
             text,

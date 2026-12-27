@@ -1609,10 +1609,10 @@ fn crate_digest_now(unit: &harness_core::plan::Unit, dir: &Path) -> Result<Strin
 pub const ALL_IN_RUST_WORDS: &str =
     "Done — every piece is in Rust; the program builds with cargo alone";
 
-/// The finished tool's line: its words, then the real-inputs words when
-/// the check is up to date and its runs agreed ("; 831 real-input runs
-/// agree with the C", [`App::inputs_agree_words`]), then where the program was
-/// written when that folder is up to date ("; written to ~/cmark-rust").
+/// The finished tool's line: its words, then `inputs`, what the checks of the
+/// whole program came to ("; 831 real-input runs agree with the C",
+/// [`App::checks_end_words`]), then where the program was written when that
+/// folder is up to date ("; written to ~/cmark-rust").
 pub fn finished_line(done: &str, inputs: Option<&str>, written: Option<&str>) -> String {
     let mut line = done.to_string();
     for words in [inputs, written].into_iter().flatten() {
@@ -6766,7 +6766,8 @@ impl App {
         // real inputs"), when there is a check to run or its differences to
         // read; then the finished program written to a folder (docs/
         // SCHEMAS.md "`harness export`"), or written again after a change;
-        // never for an unfinished program.
+        // never for an unfinished program. A check that compared nothing comes
+        // to the same again: the step after it is the write, which says so.
         if let Some(a) = self
             .inputs_tool_advice()
             .or_else(|| self.rust_program_tool_advice())
@@ -6783,7 +6784,7 @@ impl App {
         say(
             finished_line(
                 &done,
-                self.inputs_agree_words().as_deref(),
+                self.checks_end_words().as_deref(),
                 self.rust_program_done_words().as_deref(),
             ),
             None,
