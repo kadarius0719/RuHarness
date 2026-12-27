@@ -104,8 +104,11 @@ here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` 
   layouts) and a plan page with "Start here". (history line 512, 567)
 - One numbering and one set of names across cockpit, commands, chat tools and docs, kept in
   step by a test. (history line 509, 565)
-- Editors: a native extension only when users ask; an "optimise" mode (Rust against faster
-  Rust); a "learn" mode. (history line 719)
+- Editors: a native extension only when users ask (history line 719). The person asked,
+  2026-12-27: a plugin for VS Code or Zed "would make it easier for folks to try out the
+  harness". From a researcher's reading that day, nothing tried: for VS Code a very small
+  extension (two commands and the registration of the chat's tools); for Zed, settings to
+  paste. A "learn" mode. The "optimise" mode has its own part below.
 - From reading Rustify and Rust Anything's source on the web, 2026-12-18 (never run; the
   person likes Rustify's one screen): a verdict before any porting ("what moving this would
   take", theirs is a speed ceiling, `1 / (1 - share of the run)`, against a target of 1.3x);
@@ -115,6 +118,42 @@ here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` 
   not do: their desktop app hands a whole program to the coding tool as one task (three
   attempts, 4,000 characters of feedback) and measures no speed for it; their speed switch
   for one function is one timing loop per side with no margin; their profiler refuses C.
+
+## After the move: a map of the Rust, and improving it
+
+The person, 2026-12-27: "once move to Rust, how to optimize and improve the Rust too", with
+"someway to map the Rust code, the libraries being used", and "build a code ontology as we
+build the Rust code" as the base for that stage. Nothing of it is built. A direction, not a
+design:
+
+- **The map** is made by ordinary code (a parser, the compiler, the judge), not by a model,
+  and kept as plain files in the project, one per piece, with a small fixed list of kinds:
+  program, piece, C function, Rust function, type, library; who calls whom; which check ran
+  it; what was measured. A model's words (a name, a guess about a pointer) are marked as a
+  claim. The tool reads the map and hands a model the few facts for one spot.
+- **It starts during the move:** which Rust function came from which C function is known when
+  a piece is written, and hard to find afterwards.
+- **First, what the checks reach.** On zstd the scenarios and the watched real runs were seen
+  to run 914 of the 1,563 functions the tool could watch. A function no check runs is not
+  offered for change. Plant faults on purpose and count how many the checks catch.
+- **Then, in this order, each change judged before it is kept:** build settings across
+  pieces; the C seams between pieces and duplicate types; raw pointers into references, with
+  a speed check each time, since safer can be slower; known slow patterns, only where time
+  was measured. Each trade-off is shown to the person, who decides.
+- **Where the time goes, with nothing attached to a process:** time the whole program with
+  one piece at a time back in C. Untried.
+- **In the way today** (a reader's findings of 2026-12-27, by reading the code and the
+  records): the writer's rules demand the C shapes; speed is measured against the C only,
+  piece by piece, and the finished program is never timed; "Make it faster" does not check
+  that the result is faster; writing the program out again replaces the folder without
+  looking for edits; on cJSON two revisions passed the judge and broke cJSON's own tests.
+- **Read on the papers' own pages, 2026-12-27:** a study of why machine-translated Rust is
+  slower than its C, which repairs only the busy functions and keeps a change only if output
+  and speed both pass ([arXiv 2610.23044](https://arxiv.org/abs/2610.23044)); and a re-test
+  that found wrong translations in all eleven published systems it could run, in 81 of 86
+  accepted ones because the system's own check never tried an input that shows the fault
+  ([arXiv 2611.23839](https://arxiv.org/abs/2611.23839)). What else a researcher gathered
+  that day came through summaries of pages and is not checked.
 
 ## The project's own tests, tools and documents
 
