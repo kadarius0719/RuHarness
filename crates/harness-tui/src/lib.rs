@@ -21,6 +21,7 @@ pub mod files;
 pub mod inputs;
 pub mod load;
 pub mod model;
+pub mod own_tests;
 pub mod pairs;
 pub mod parts;
 pub mod perfread;

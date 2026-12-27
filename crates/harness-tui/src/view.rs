@@ -8289,6 +8289,8 @@ pub(crate) mod tests {
     /// The goldens of the main screens, and the colours and themes they
     /// are drawn in.
     mod goldens;
+    /// What holds the write of the finished program back (2026-12-27).
+    pub(crate) mod held_back;
     /// The hint bar, the hint line, and dialogs shown whole.
     mod hints_and_dialogs;
     /// The whole program on many real inputs (2026-12-13).

@@ -8,6 +8,7 @@
 //! or gone by. No word here names a command or a file kind of the harness's
 //! own.
 
+use crate::own_tests::PiecesNow;
 use harness_core::adopt::Made;
 use harness_core::config::TargetContext;
 use harness_core::features::FeatureSnapshot;
@@ -178,8 +179,13 @@ impl Row {
 /// the cockpit and the command never disagree. The digests are hashed, once,
 /// only when a report exists; without one, the pieces are counted the same way,
 /// unhashed. `features` are the person's features as this read found them
-/// ([`more_ways`]).
-pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) -> InputsRead {
+/// ([`more_ways`]); `now` holds those digests for the read's other records.
+pub fn read(
+    ctx: &TargetContext,
+    ledger: &Ledger,
+    features: &FeatureSnapshot,
+    now: &PiecesNow,
+) -> InputsRead {
     // A features file there, valid or not (as the features read tells "no
     // file" from one that cannot be used): one look, no parse.
     let features_stated =
@@ -194,9 +200,9 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger, features: &FeatureSnapshot) ->
         read.in_rust = count_in_rust(ledger);
         return read;
     }
-    let now = ic::pieces_now(ctx);
+    let now = now.get_or_init(|| ic::pieces_now(ctx));
     read.in_rust = now.len();
-    let today = ic::today(ctx, &now);
+    let today = ic::today(ctx, now);
     read.with_today(today, start(ledger).as_deref(), &ctx.ledger_rel(), features)
 }
 

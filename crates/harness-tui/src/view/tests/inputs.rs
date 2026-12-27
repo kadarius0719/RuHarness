@@ -210,7 +210,7 @@ fn a_finished_programs_report_is_up_to_date() {
     let mut app = with_report(&app, |_| {});
     let ctx = harness_core::config::TargetContext::open(&root, None).unwrap();
     let features = harness_core::features::FeatureSnapshot::load(&ctx);
-    let read = crate::inputs::read(&ctx, &ledger, &features);
+    let read = crate::inputs::read(&ctx, &ledger, &features, &Default::default());
     let report = read.fresh().expect("the report is up to date");
     assert!(
         report.pieces.iter().any(|p| p.unit == start),

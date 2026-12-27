@@ -820,6 +820,8 @@ pub struct Snapshot {
     /// The finished program written to a folder of its own: where, and
     /// whether that folder is up to date ([`crate::rust_program::read`]).
     pub rust_program: crate::rust_program::ProgramRead,
+    /// What the project's own tests found ([`crate::own_tests::read`]).
+    pub own_tests: crate::own_tests::OwnTestsRead,
 }
 
 impl Snapshot {
@@ -831,6 +833,14 @@ impl Snapshot {
     /// The target's ledger.
     pub fn ledger(&self) -> Ledger {
         Ledger::at(&self.root, &self.ledger_dir)
+    }
+
+    /// What holds the write of the finished program back today
+    /// ([`status::holds_the_write_back`]), the real inputs' report read only
+    /// where it tells how the program does here and now
+    /// ([`crate::inputs::InputsRead::fresh`]).
+    pub fn held_back(&self) -> Vec<status::HeldBack> {
+        status::holds_the_write_back(self.inputs.fresh(), &self.own_tests.own)
     }
 
     /// The ledger folder relative to the root, `/`-joined (`migration`, or
@@ -859,7 +869,9 @@ impl Snapshot {
         let ctx = TargetContext::open(target, tool)?;
         let ledger = Ledger::of(&ctx);
         let features = FeatureSnapshot::load(&ctx);
-        let inputs = crate::inputs::read(&ctx, &ledger, &features);
+        let now = crate::own_tests::PiecesNow::new();
+        let inputs = crate::inputs::read(&ctx, &ledger, &features, &now);
+        let own_tests = crate::own_tests::read(&ctx, &ledger, &now);
         let mut snapshot = Snapshot {
             root: ctx.root.clone(),
             ledger_dir: ctx.ledger.clone(),
@@ -876,6 +888,7 @@ impl Snapshot {
             project_notice: harness_core::ledger::project_changed_notice(&ctx),
             inputs,
             rust_program: crate::rust_program::read(&ctx),
+            own_tests,
         };
         // perf's files: the live lock holder read here (as `unit_report`
         // does) — while a perf run holds it no input is hashed.

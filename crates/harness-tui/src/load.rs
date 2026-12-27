@@ -164,6 +164,7 @@ impl Read {
                 project_notice: None,
                 inputs: crate::inputs::InputsRead::default(),
                 rust_program: crate::rust_program::ProgramRead::default(),
+                own_tests: crate::own_tests::OwnTestsRead::default(),
             },
             walk: TreeWalk::default(),
             holder: None,
