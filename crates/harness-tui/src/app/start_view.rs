@@ -50,6 +50,10 @@ const NEEDS_YOU_LISTED: usize = 6;
 const STEP_BY_STEP_ON: &str =
     "It is at work: Esc stops it after the step in hand, d shows every step";
 
+/// The same while the run waits for a project that cannot be read.
+const STEP_BY_STEP_WAITS: &str =
+    "It waits until the project can be read: Esc stops it, d shows every step";
+
 /// The title of the card `i` opens.
 pub const PIECES_TITLE: &str = "The pieces";
 
@@ -583,6 +587,7 @@ impl App {
                 .start
                 .note
                 .clone()
+                .or_else(|| self.start_recheck_unread())
                 .or_else(|| self.unread_line().filter(|_| !busy))
                 .or_else(|| self.start_recheck_line());
         }
@@ -673,9 +678,15 @@ impl App {
             }
         };
         let mut rows = Vec::new();
+        let waits = self.run_stands();
         if let Some(run) = self.plan_run.as_ref() {
-            // Now: the piece and its step, and the time in it.
+            // Now: the piece and its step, and the time in it; while the run
+            // waits for the project, that it does.
             let now_words = match (peek.finishing, run.piece()) {
+                (None, Some(id)) if waits && !peek.rechecking => {
+                    format!("{id} waits until the project can be read")
+                }
+                _ if waits => "the run waits until the project can be read".into(),
                 (Some((_, words)), _) => s(words),
                 _ if peek.rechecking => "the last re-check".into(),
                 (None, Some(id)) if peek.accepting => format!("{id}: accepting it"),
@@ -724,7 +735,8 @@ impl App {
                 })
                 .collect();
             let left = run.pieces.len().saturating_sub(run.at);
-            if ended.len() >= 2 && !secs.is_empty() && left > 0 && peek.finishing.is_none() {
+            let paced = peek.finishing.is_none() && !waits;
+            if ended.len() >= 2 && !secs.is_empty() && left > 0 && paced {
                 let mean = secs.iter().sum::<f64>() / secs.len() as f64;
                 rows.push(fact(
                     "To go",
@@ -754,6 +766,8 @@ impl App {
             at,
             mood: if peek.paused {
                 Mood::Asleep
+            } else if waits {
+                Mood::Still
             } else {
                 Mood::Walking
             },
@@ -763,7 +777,14 @@ impl App {
             action: None,
             note,
             keys: keys(&[
-                ("Esc", "stop after this step"),
+                (
+                    "Esc",
+                    if waits {
+                        "stop the run"
+                    } else {
+                        "stop after this step"
+                    },
+                ),
                 ("d", "watch every step"),
                 ("q", "quit"),
             ]),
@@ -1304,7 +1325,10 @@ impl App {
         }
         match screen {
             Screen::Running | Screen::Rechecking => {
-                self.start.note = Some(STEP_BY_STEP_ON.into());
+                self.start.note = Some(match self.run_stands() {
+                    true => STEP_BY_STEP_WAITS.into(),
+                    false => STEP_BY_STEP_ON.into(),
+                });
                 Command::None
             }
             Screen::Recheck(due) => self.start_recheck_run(&due),

@@ -13,7 +13,9 @@
 //! show the report and each not-moved piece's card line again. A record
 //! with no end is a run the cockpit did not live to finish.
 
-use super::plan_run::{named, spent_tail, totals_words, PlanRun, RunChoice, Spent};
+use super::plan_run::{
+    named, spent_tail, totals_words, without_space_endings, PlanRun, RunChoice, Spent,
+};
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,6 +39,9 @@ pub const NEEDS_YOU: &str = "What needs you";
 pub const UNREAD_HEAD: &str = "Cannot read the project: shown as last read. g reads again.";
 /// The card's section of the pieces the run accepted.
 pub const ACCEPTED: &str = "In Rust and accepted";
+/// What the card says of the piece in hand when the run was stopped while the
+/// project could not be read.
+pub const NOT_KNOWN: &str = "what came of it was not known when the run was stopped";
 /// The card's section of the pieces the run did not decide.
 pub const NOT_REACHED: &str = "Not reached";
 
@@ -70,6 +75,12 @@ pub struct Piece {
     /// Dollars of usage, when the chat said a figure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usd: Option<f64>,
+    /// It was in hand when the run was stopped while the project could not be
+    /// read, so what came of it was not known (its outcome is
+    /// [`Outcome::Waiting`]). A cockpit that does not know this lists it as
+    /// not reached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_known: bool,
 }
 
 /// How the run ended.
@@ -148,6 +159,7 @@ impl Record {
                     reason: reason.filter(|_| outcome == Outcome::NotMoved),
                     secs: spent.map(|s| s.secs),
                     usd: spent.and_then(|s| s.usd),
+                    not_known: outcome == Outcome::Waiting && run.not_known.as_ref() == Some(id),
                 }
             })
             .collect();
@@ -397,6 +409,9 @@ impl App {
             return;
         };
         self.last_not_moved = rec.not_moved();
+        self.last_not_known = (rec.pieces.iter())
+            .find(|p| p.not_known)
+            .map(|p| p.id.clone());
         self.last_spent = rec.spent();
         self.plan_report = Some(rec);
     }
@@ -483,10 +498,17 @@ impl App {
                 .find(|(p, _)| p == id)
                 .map_or_else(String::new, |(_, s)| spent_tail(s))
         };
+        let unread = self.unread().is_some();
+        // While the project cannot be read, without what Space does at other
+        // times.
+        let said = |words: &str| match unread {
+            true => without_space_endings(words),
+            false => words.to_string(),
+        };
         let head = match &rec.ended {
             Some(e) if e.stopped => format!(
                 "{} — {started} to {}.",
-                e.words.trim_end().trim_end_matches('.'),
+                said(&e.words).trim_end().trim_end_matches('.'),
                 when(&e.at)
             ),
             Some(e) => match totals_words(&spent) {
@@ -500,7 +522,6 @@ impl App {
         };
         let mut lines = Vec::new();
         // The card covers the screen's own standing line.
-        let unread = self.unread().is_some();
         if unread {
             lines.push(UNREAD_HEAD.into());
             lines.push(String::new());
@@ -508,13 +529,22 @@ impl App {
         lines.push(head);
         // What its end said of the finished program, under the head.
         if let Some(e) = &rec.ended {
-            lines.extend(e.end.iter().cloned());
+            lines.extend(e.end.iter().map(|w| said(w)));
         }
         lines.push(String::new());
-        // What needs you: the green pieces waiting for an Accept, then the
-        // pieces not moved — each with what its card says to do now.
+        // What needs you: the piece of which it was not known what came of
+        // it, the green pieces waiting for an Accept, then the pieces not
+        // moved — each with what its card says to do now.
         let mut needs: Vec<(&str, &str)> = Vec::new();
         let mut since: Vec<String> = Vec::new();
+        let mut known_since = None;
+        if let Some(p) = rec.pieces.iter().find(|p| p.not_known) {
+            if self.accepted_now(&p.id) {
+                known_since = Some(p.id.as_str());
+            } else {
+                needs.push((&p.id, NOT_KNOWN));
+            }
+        }
         for want in [Outcome::Green, Outcome::NotMoved] {
             for p in rec.pieces.iter().filter(|p| p.outcome == want) {
                 if self.accepted_now(&p.id) {
@@ -549,6 +579,9 @@ impl App {
                 if since.len() == 1 { "was" } else { "were" }
             ));
         }
+        if let Some(id) = known_since {
+            lines.push(format!("  {id} is in Rust and accepted; {NOT_KNOWN}."));
+        }
         let accepted: Vec<&Piece> = rec
             .pieces
             .iter()
@@ -574,7 +607,7 @@ impl App {
         let waiting: Vec<&str> = rec
             .pieces
             .iter()
-            .filter(|p| p.outcome == Outcome::Waiting)
+            .filter(|p| p.outcome == Outcome::Waiting && !p.not_known)
             .map(|p| p.id.as_str())
             .collect();
         if !waiting.is_empty() {

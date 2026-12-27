@@ -1281,6 +1281,9 @@ pub struct App {
     /// The last plan run's time and usage per piece it sent a message for
     /// ([`plan_run::PlanRun::spent`], in memory like `last_not_moved`).
     pub last_spent: Vec<(String, plan_run::Spent)>,
+    /// The piece the last plan run had in hand when it was stopped while the
+    /// project could not be read, if what came of it was not known.
+    pub last_not_known: Option<String>,
     /// The last plan run's record of the open tool (docs/RUN-THE-PLAN-DESIGN.md,
     /// "Going on", step (c)): read from its file at the start and when a
     /// tool opens, kept current while a run writes it. The report's card is
@@ -1787,6 +1790,7 @@ impl App {
             ask_run: None,
             last_not_moved: Vec::new(),
             last_spent: Vec::new(),
+            last_not_known: None,
             plan_report: None,
             plan_record_failed: false,
             plan_report_noticed: false,
@@ -2125,7 +2129,11 @@ impl App {
                     self.start_note_unread();
                 }
                 self.read_failed(&e, asked || new, asked);
-                if why >= LoadWhy::Reaped {
+                // A run that is on waits: what its end came to is kept, for
+                // the chat too.
+                if why >= LoadWhy::Reaped && self.run_waits() {
+                    self.run_read_failed();
+                } else if why >= LoadWhy::Reaped {
                     self.chat_after_read(Some(&e));
                 }
                 self.cards_after_read();
@@ -2161,7 +2169,10 @@ impl App {
             None => true,
         });
         self.rebuild_rows();
-        self.refresh_view(why >= LoadWhy::Reaped);
+        // The read after a command's end, or the first good one after that
+        // read failed while a run waited for it.
+        let reaped = why >= LoadWhy::Reaped || self.asks.reaped_unread;
+        self.refresh_view(reaped);
         self.check_response();
         if let Some(n) = self.plan_before.take() {
             self.plan_notice = Some(plan_notice_words(n, self.snapshot.piece_count()));
@@ -2169,10 +2180,11 @@ impl App {
         if why == LoadWhy::Key {
             self.notice = notice("re-read");
         }
-        if why >= LoadWhy::Reaped {
+        if reaped {
             self.inputs_last_in_full();
             self.chat_after_read(None);
         }
+        self.chat_asks_later();
         self.cards_after_read();
         true
     }
@@ -3197,7 +3209,9 @@ impl App {
     }
 
     /// The 2 s watcher: while a command runs or a hand-off is outstanding,
-    /// ask for a read (on the loader). Never spawns.
+    /// ask for a read (on the loader), and while a run (or a request of the
+    /// chat's that came to it) waits for a project that cannot be read. Never
+    /// spawns.
     pub fn tick(&mut self) {
         if self.running || !self.awaiting.is_empty() {
             self.request_load(LoadWhy::Tick);
@@ -3206,6 +3220,9 @@ impl App {
         // gates of the chat's next request refuse until one lands
         // (docs/CHAT-PANE-DESIGN.md §3.3).
         if !self.asks.table.is_empty() && self.last_load_error.is_some() {
+            self.request_load(LoadWhy::Tick);
+        }
+        if self.run_waits() || (!self.asks.later.is_empty() && self.unread().is_some()) {
             self.request_load(LoadWhy::Tick);
         }
     }
@@ -4789,10 +4806,10 @@ impl App {
         // While the plan runs, the person's own acts wait (the run's pass
         // `act_gate` itself, docs/RUN-THE-PLAN-DESIGN.md).
         if self.plan_run.is_some() {
-            return Err(plan_run::PLAN_RUNNING.into());
+            return Err(self.plan_running().into());
         }
         if self.recheck_run.is_some() {
-            return Err(recheck_run::RECHECK_RUNNING.into());
+            return Err(self.recheck_running().into());
         }
         self.act_gate(p)
     }
@@ -6008,11 +6025,11 @@ impl App {
             return self.start_space();
         }
         if self.plan_run.is_some() {
-            self.notice = notice(plan_run::PLAN_RUNNING);
+            self.notice = notice(self.plan_running());
             return Command::None;
         }
         if self.recheck_run.is_some() {
-            self.notice = notice(recheck_run::RECHECK_RUNNING);
+            self.notice = notice(self.recheck_running());
             return Command::None;
         }
         if self.running {
@@ -6244,17 +6261,11 @@ impl App {
         };
         // While the plan runs, its line is the step.
         if self.plan_run.is_some() {
-            return say(
-                "The plan is running — Esc stops it after this step".into(),
-                None,
-            );
+            return say(plan_run::capitalized(self.plan_running()), None);
         }
         // While the pieces are re-checked, likewise.
         if self.recheck_run.is_some() {
-            return say(
-                "The pieces are being re-checked — Esc stops after the piece in hand".into(),
-                None,
-            );
+            return say(plan_run::capitalized(self.recheck_running()), None);
         }
         // The stale paths hold the missing files too (review ENG-6).
         let Some(since) = self.snapshot.since_scan() else {

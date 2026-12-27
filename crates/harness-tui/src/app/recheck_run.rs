@@ -27,6 +27,13 @@ use crate::files::Cause;
 pub const RECHECK_RUNNING: &str =
     "the pieces are being re-checked — Esc stops after the piece in hand";
 
+/// The same while the run waits for a project that cannot be read
+/// ([`App::run_stands`]): no piece is being checked, so Esc stops it at once.
+pub const RECHECK_WAITS: &str = "the re-check waits until the project can be read — Esc stops it";
+
+/// The end line's way out when the run was stopped.
+pub(super) const THE_REST: &str = "Space re-checks the rest";
+
 /// The tool row's Next line and menu item for `n` pieces waiting for their
 /// re-check here.
 pub fn recheck_here_words(n: usize) -> String {
@@ -81,6 +88,15 @@ pub struct RecheckRun {
     cancelled: bool,
     /// When it started.
     began: Instant,
+    /// The piece in hand's command ended, and the read after it failed.
+    ended_unread: bool,
+    /// The run was stopped while the project could not be read: why it could
+    /// not, on one line.
+    unread: Option<String>,
+    /// The piece in hand then, when its command had not said what came of it.
+    pub not_known: Option<String>,
+    /// The person quit.
+    quit: bool,
 }
 
 impl RecheckRun {
@@ -95,12 +111,23 @@ impl RecheckRun {
             esc: false,
             cancelled: false,
             began: now,
+            ended_unread: false,
+            unread: None,
+            not_known: None,
+            quit: false,
         }
     }
 
     /// The piece in hand.
     pub fn piece(&self) -> Option<&str> {
         self.pieces.get(self.at).map(|(id, _)| id.as_str())
+    }
+
+    /// The piece in hand's command ended and the read after it failed: kept,
+    /// and whether there was one. Asked only while no command runs.
+    pub(super) fn own_ended_unread(&mut self) -> bool {
+        self.ended_unread |= self.started;
+        self.started
     }
 
     /// How many passed.
@@ -163,6 +190,26 @@ impl RecheckRun {
         };
         let failed_words = say(&failed, "failed") + &say(&not_judged, "could not be judged");
         let left = n - self.done.len();
+        // Stopped while the project could not be read: that, and what is not
+        // known, in place of the way on, which is then another.
+        let unread = (self.unread.as_deref())
+            .map(|why| super::plan_run::unread_then(why, self.not_known.as_deref()));
+        if let (Some(unread), true) = (&unread, left > 0) {
+            let how = match (self.quit, self.cancelled) {
+                (true, _) => "you quit",
+                (_, true) => "you stopped the running command",
+                _ => "you pressed Esc",
+            };
+            let rest = match left - usize::from(self.not_known.is_some()) {
+                0 => String::new(),
+                n => format!(", {n} not re-checked yet"),
+            };
+            return format!(
+                "Re-check stopped ({how}) after {} of {n} pieces: {passed} checked \
+                 ✓{rest}{failed_words}. {unread}",
+                self.done.len()
+            );
+        }
         if left > 0 {
             let how = if self.cancelled {
                 "you stopped the running command"
@@ -171,17 +218,21 @@ impl RecheckRun {
             };
             return format!(
                 "Re-check stopped ({how}) after {} of {n} pieces: {passed} checked ✓, {left} not \
-                 re-checked yet{failed_words}; Space re-checks the rest",
+                 re-checked yet{failed_words}; {THE_REST}",
                 self.done.len()
             );
         }
-        if failed_words.is_empty() {
+        let line = if failed_words.is_empty() {
             format!(
                 "{n} piece{} checked ✓ on this computer ({took})",
                 if n == 1 { "" } else { "s" }
             )
         } else {
             format!("{passed} of {n} checked ✓{failed_words}")
+        };
+        match unread {
+            Some(unread) => format!("{line}. {unread}"),
+            None => line,
         }
     }
 }
@@ -268,9 +319,9 @@ impl App {
     pub(super) fn recheck_here_start(&mut self, shown: Vec<String>) {
         self.refresh_holder();
         let refusal = if self.recheck_run.is_some() {
-            Some(RECHECK_RUNNING.to_string())
+            Some(self.recheck_running().to_string())
         } else if self.plan_run.is_some() {
-            Some(plan_run::PLAN_RUNNING.to_string())
+            Some(self.plan_running().to_string())
         } else {
             self.busy().or_else(|| self.question_open_refusal())
         };
@@ -328,6 +379,16 @@ impl App {
             if self.running || self.load_request.is_some() || self.loading {
                 return Command::None;
             }
+            // The one look: while the project cannot be read the run waits,
+            // and nothing below decides or starts anything; only the person's
+            // stop ends it.
+            if self.unread().is_some() {
+                if run.esc || run.cancelled {
+                    self.recheck_stopped_unread();
+                    self.recheck_run_end(now);
+                }
+                return Command::None;
+            }
             if run.started {
                 let id = run.piece().unwrap_or_default().to_string();
                 let cancelled = run.cancelled;
@@ -373,6 +434,7 @@ impl App {
                     let note = (self.snapshot.unit(&id)).and_then(|u| u.report.not_judged.clone());
                     if let Some(run) = self.recheck_run.as_mut() {
                         run.started = true;
+                        run.ended_unread = false;
                         run.note_before = note;
                     }
                     return Command::Spawn(p);
@@ -435,7 +497,43 @@ impl App {
             .as_ref()
             .and_then(|r| r.exit.clone())
             .unwrap_or_else(|| "it did not finish".into());
-        Outcome::Failed(format!("its re-check did not finish ({exit})"))
+        // It ended with neither its yes nor its no while the project could
+        // not be read, usually because of that.
+        let unread = self.recheck_run.as_ref().is_some_and(|r| r.ended_unread)
+            && !matches!(self.ended_with(), Some(0 | plan_run::RED));
+        let why = match unread {
+            true => format!("; {}", plan_run::ENDED_UNREAD),
+            false => String::new(),
+        };
+        Outcome::Failed(format!("its re-check did not finish ({exit}{why})"))
+    }
+
+    /// The run is stopped while the project cannot be read: the piece in hand
+    /// by its command's own word (exit 0 it passed, exit 10 it was red), else
+    /// not known. One the person stopped was not re-checked, as ever.
+    fn recheck_stopped_unread(&mut self) {
+        let Some(why) = self.unread_line() else {
+            return;
+        };
+        let exit = self.ended_with();
+        let Some(run) = self.recheck_run.as_mut() else {
+            return;
+        };
+        run.unread = Some(why);
+        if !std::mem::take(&mut run.started) || (run.cancelled && !run.quit) {
+            return;
+        }
+        let id = run.piece().unwrap_or_default().to_string();
+        let outcome = match exit {
+            Some(0) => Outcome::Passed,
+            Some(plan_run::RED) => Outcome::Failed("its check was red".into()),
+            _ => {
+                run.not_known = Some(id);
+                return;
+            }
+        };
+        run.done.push((id, outcome));
+        run.at += 1;
     }
 
     /// The run's end: one line, said and kept as the last result.
@@ -465,6 +563,8 @@ impl App {
         self.last_waiting = false;
         // The status line says it ("Ready. Last: …"): no notice repeating it.
         self.notice = None;
+        // The chat hears what it is owed, as it does with no run on.
+        self.chat_told_unread();
     }
 
     /// Esc while the run is on: it stops after the piece in hand.
@@ -485,7 +585,11 @@ impl App {
         };
         run.cancelled = true;
         if now_too {
-            run.started = false;
+            run.quit = true;
+            self.recheck_stopped_unread();
+            if let Some(run) = self.recheck_run.as_mut() {
+                run.started = false;
+            }
             self.recheck_run_end(self.now);
         }
     }
@@ -493,7 +597,10 @@ impl App {
     /// The status line while the run is on, in at most `width` columns:
     /// the longest of its forms that fits, else the shortest.
     pub fn recheck_run_line_fit(&self, width: usize) -> Option<String> {
-        let lines = self.recheck_run.as_ref()?.lines();
+        let mut lines = self.recheck_run.as_ref()?.lines();
+        if self.run_stands() {
+            lines = vec!["The re-check waits until the project can be read · Esc stops it".into()];
+        }
         let fits = lines.iter().find(|l| l.chars().count() <= width);
         fits.or(lines.last()).cloned()
     }

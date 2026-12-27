@@ -1,0 +1,1460 @@
+//! A run of the plan while the project cannot be read (`harness.toml` saved
+//! with a mistake, a damaged plan): it waits. It decides nothing by the
+//! project as last read, starts and sends nothing, and writes nothing; what
+//! comes meanwhile is kept as it came; with the first read that succeeds it
+//! goes on by the project as it then is. Only the person's stop ends it
+//! before that, and then it says what its own command said, and no more.
+
+use super::*;
+use crate::view::tests::unread::{fails, lands, Mistake};
+
+/// What the run's own line says while it waits.
+const WAITS: &str = "The plan run waits until the project can be read · Esc stops it";
+
+/// A place in a run at which a read of the project fails.
+struct Place {
+    name: &'static str,
+    /// The run up to there, every read good.
+    to: fn(&mut App, &Path),
+    /// The command in hand ends: the read after it is the one that fails.
+    /// `None`: a read by itself fails.
+    ends: Option<fn(&mut App, &Path)>,
+    /// What comes after that read.
+    comes: fn(&mut App, &Path),
+    /// What the next good read finds, where the copy's files do not hold it.
+    then: fn(&mut App),
+    /// The requests of the chat's that came to nothing yet and are answered
+    /// once the run goes on, each with a word of its answer.
+    told: &'static [(&'static str, &'static str)],
+    /// The command ended with neither its yes nor its no: once the run goes
+    /// on, its sentence adds that the project could not be read then.
+    neither: bool,
+    /// What the run says when the person stops it with Esc while it waits,
+    /// between "you pressed Esc. " and "The project could not be read then".
+    stop: &'static str,
+    /// What came of it is not known then.
+    unknown: Option<&'static str>,
+}
+
+const NOTHING: Place = Place {
+    name: "",
+    to: |_, _| {},
+    ends: None,
+    comes: |_, _| {},
+    then: |_| {},
+    told: &[],
+    neither: false,
+    // Nothing decided yet: true of every place before a piece is green.
+    stop: "No piece was accepted. ",
+    unknown: Some("u-cache"),
+};
+
+/// The command in hand says its end, its yes (0) or its no (10), and ends; the
+/// read after it is asked for, not made.
+fn says_and_exits(a: &mut App, code: i32) {
+    event(a, &format!(r#"{{"k":"result","exit":{code}}}"#));
+    exits(a, code);
+}
+
+/// The command in hand ends by itself with `code`; the read after it is asked
+/// for, not made.
+fn exits(a: &mut App, code: i32) {
+    let _ = a.on_child_exit(ExitStatus::from_raw(code << 8));
+}
+
+fn message(a: &mut App) {
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "the message");
+}
+
+/// u-cache's test program is being made.
+fn at_the_test_program(a: &mut App, _log: &Path) {
+    message(a);
+    ask(a, "r1", "harness_gen_driver", "u-cache");
+    assert_eq!(spawned(a).act, Act::GenDriver);
+}
+
+/// It is made.
+fn test_program_made(a: &mut App, _log: &Path) {
+    attempt_event(a, "u-cache", "d-0123456789ab", "green");
+    crate::app::asks::tests::test_program_files(a, "u-cache");
+    exits(a, 0);
+}
+
+/// u-cache's Rust is being made.
+fn at_the_rust(a: &mut App, log: &Path) {
+    message(a);
+    test_program_step(a, log, "r1", "u-cache", "green");
+    ask(a, "r2", "harness_migrate", "u-cache");
+    assert_eq!(spawned(a).act, Act::Migrate);
+}
+
+/// What a command writes that read the settings before the mistake was saved
+/// in them: `writes`, the mistake away for that moment.
+fn read_before(a: &mut App, writes: impl FnOnce(&mut App)) {
+    let toml = a.config.config_file();
+    let now = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, now.replace("\n[oracle\n", "")).unwrap();
+    writes(a);
+    std::fs::write(&toml, now).unwrap();
+}
+
+/// Its Rust goes green.
+fn rust_made(a: &mut App, _log: &Path) {
+    read_before(a, |a| rust_try(a, "u-cache", TRY, "green"));
+    attempt_event(a, "u-cache", TRY, "green");
+    exits(a, 0);
+}
+
+/// Its Rust waits for the chat's answer, which the run may go on with.
+fn at_the_answer(a: &mut App, log: &Path) {
+    at_the_rust(a, log);
+    rust_try(a, "u-cache", TRY, "in-progress");
+    event(
+        a,
+        &format!(
+            r#"{{"k":"turn-start","unit":"u-cache","attempt":"{TRY}","index":1,"kind":"translate","request_key":"0123abcd"}}"#
+        ),
+    );
+    event(
+        a,
+        &format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/units/u-cache/traces/chat/0123abcd.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+    );
+    event(a, r#"{"k":"error","kind":"awaiting","message":"waiting"}"#);
+    reaped(a, 1);
+    assert!(told(log, "r2", "awaiting"));
+    let gen = a.chat.gen;
+    a.chat
+        .keys_read
+        .insert((gen, TRY.into(), "0123abcd".into()));
+}
+
+/// The chat answers it.
+fn answers(a: &mut App, _log: &Path) {
+    let gen = a.chat.gen;
+    ask_in(
+        a,
+        gen,
+        "r3",
+        "harness_answer",
+        json!({"unit": "u-cache", "attempt": TRY, "request_key": "0123abcd", "text": "t"}),
+    );
+}
+
+/// u-cache is green and its Accept is the run's next step.
+fn at_the_accept(a: &mut App, log: &Path) {
+    green_piece(a, log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.as_ref().unwrap().accepting.is_some());
+}
+
+fn accepting(a: &mut App, log: &Path) {
+    at_the_accept(a, log);
+    assert_eq!(spawned(a).act, Act::Accept);
+}
+
+/// The program finished but for u001-katajainen's re-check, as the read after
+/// the Accept finds it.
+fn one_to_re_check(a: &mut App) {
+    finished_now(a);
+    u001_behind(a);
+}
+
+/// The last re-check is the run's next step.
+fn at_the_recheck(a: &mut App, log: &Path) {
+    green_piece(a, log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(a, "u-cache", true);
+    one_to_re_check(a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.as_ref().unwrap().recheck.is_some());
+}
+
+fn rechecking(a: &mut App, log: &Path) {
+    at_the_recheck(a, log);
+    assert_eq!(spawned(a).act, Act::RecheckBehind);
+}
+
+/// The check on real inputs is the run's next step.
+fn at_the_inputs(a: &mut App, log: &Path) {
+    to_the_last_recheck(a, log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.as_ref().unwrap().finishing.is_some());
+}
+
+fn checking_inputs(a: &mut App, log: &Path) {
+    at_the_inputs(a, log);
+    assert_eq!(spawned(a).act, Act::CheckInputs);
+}
+
+/// The check ends: its report, its own line with the counts, its exit.
+fn inputs_checked(a: &mut App, different: u64) {
+    read_before(a, |a| {
+        let _ = with_report(a, |r| {
+            r.counts.identical = 831 - different;
+            r.counts.different = different;
+        });
+    });
+    event(
+        a,
+        &format!(
+            r#"{{"k":"inputs-check","runs":831,"identical":{},"identical_both_error":0,"skipped":0,"different":{different},"linked":true,"path":"x"}}"#,
+            831 - different
+        ),
+    );
+    says_and_exits(a, if different == 0 { 0 } else { 10 });
+}
+
+/// The write is the run's next step.
+fn at_the_write(a: &mut App, log: &Path) {
+    checking_inputs(a, log);
+    inputs_end(a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+}
+
+fn writing(a: &mut App, log: &Path) {
+    at_the_write(a, log);
+    assert_eq!(spawned(a).act, Act::WriteProgram);
+}
+
+/// Every place at which a run goes by the project, and every kind of thing
+/// that can come while it waits.
+fn places() -> Vec<Place> {
+    vec![
+        Place {
+            name: "before a piece's message",
+            // Nothing was asked of the chat: nothing came of the piece.
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the chat asks for its test program",
+            to: |a, _| message(a),
+            comes: |a, _| ask(a, "r1", "harness_gen_driver", "u-cache"),
+            ..NOTHING
+        },
+        Place {
+            name: "its test program is made",
+            to: at_the_test_program,
+            ends: Some(test_program_made),
+            told: &[("r1", "\"outcome\":\"green\"")],
+            ..NOTHING
+        },
+        Place {
+            name: "its test program is made, and the chat asks for its Rust",
+            to: at_the_test_program,
+            ends: Some(test_program_made),
+            comes: |a, _| ask(a, "r2", "harness_migrate", "u-cache"),
+            told: &[("r1", "\"outcome\":\"green\"")],
+            ..NOTHING
+        },
+        Place {
+            name: "its test program could not be made",
+            to: at_the_test_program,
+            ends: Some(|a, _| exits(a, 1)),
+            comes: |a, _| turn_ends(a),
+            told: &[("r1", "\"outcome\":\"failed\"")],
+            neither: true,
+            ..NOTHING
+        },
+        Place {
+            name: "its Rust is green and the chat's turn ends",
+            to: at_the_rust,
+            ends: Some(rust_made),
+            comes: |a, _| turn_ends(a),
+            told: &[("r2", "\"outcome\":\"green\"")],
+            ..NOTHING
+        },
+        Place {
+            name: "the chat answers its Rust's request",
+            to: at_the_answer,
+            comes: answers,
+            ..NOTHING
+        },
+        Place {
+            name: "the chat's answer is about to be judged",
+            to: |a, log| {
+                at_the_answer(a, log);
+                answers(a, log);
+                assert!(a.asks.waiting.is_some());
+            },
+            ..NOTHING
+        },
+        Place {
+            name: "the chat asks for what the run does not do",
+            to: |a, _| message(a),
+            comes: |a, _| {
+                ask(a, "x1", "harness_gen_driver", "u-hash");
+                turn_ends(a);
+            },
+            told: &[("x1", DECLINED_BY_RUN)],
+            ..NOTHING
+        },
+        Place {
+            name: "the chat asks, and withdraws it",
+            to: |a, _| message(a),
+            comes: |a, _| {
+                ask(a, "x1", "harness_gen_driver", "u-cache");
+                let gen = a.chat.gen;
+                a.on_chat_event(
+                    ChatEvent::Withdrawn {
+                        gen,
+                        request_id: "x1".into(),
+                    },
+                    Instant::now(),
+                );
+                // As the chat module drops it.
+                a.chat.held.remove("x1");
+                turn_ends(a);
+            },
+            ..NOTHING
+        },
+        Place {
+            name: "the chat's turn ends in an error",
+            to: |a, _| message(a),
+            comes: |a, _| turn_ends_in(a, "the turn failed: API Error: overloaded", false),
+            ..NOTHING
+        },
+        Place {
+            name: "the turn ends in the account's error, nothing green",
+            to: |a, _| message(a),
+            comes: |a, _| turn_ends_in(a, "claude is not signed in", true),
+            ..NOTHING
+        },
+        Place {
+            name: "the turn ends in the account's error, its Rust green",
+            to: at_the_rust,
+            ends: Some(rust_made),
+            comes: |a, _| turn_ends_in(a, "claude is not signed in", true),
+            told: &[("r2", "\"outcome\":\"green\"")],
+            ..NOTHING
+        },
+        Place {
+            name: "the usage limit, its reset near",
+            to: |a, _| {
+                at_wall(a, Some(0));
+                message(a);
+            },
+            comes: |a, _| turn_ends_at_limit(a, Some(WALL + 3600), None),
+            ..NOTHING
+        },
+        Place {
+            name: "the chat ends by itself",
+            to: |a, _| message(a),
+            comes: |a, _| {
+                a.chat.turn = false;
+                dies_by_itself(a);
+            },
+            ..NOTHING
+        },
+        Place {
+            name: "the chat cannot be used",
+            to: |a, _| message(a),
+            comes: |a, _| {
+                let gen = a.chat.gen;
+                let _ = a
+                    .chat
+                    .end(Instant::now(), Duration::ZERO, Duration::from_millis(300));
+                let problem = Problem {
+                    trouble: Trouble::Stopped,
+                    seen: "the harness tools did not start: harness-mcp is failed — the chat is \
+                           off"
+                        .into(),
+                    fix: None,
+                };
+                a.chat.problem = Some(problem.clone());
+                a.on_chat_event(ChatEvent::Ended { gen }, Instant::now());
+                a.on_chat_event(ChatEvent::Unavailable { problem }, Instant::now());
+            },
+            ..NOTHING
+        },
+        Place {
+            name: "a message the cockpit did not send",
+            to: |a, _| message(a),
+            comes: |a, _| runtime_says(a, FOREIGN_LINE),
+            ..NOTHING
+        },
+        Place {
+            name: "before its Accept",
+            to: at_the_accept,
+            // Decided green at a good read, before this one.
+            stop: "No piece was accepted. u-cache went green and waits for your Accept. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "its Accept holds",
+            to: accepting,
+            ends: Some(|a, _| {
+                promoted(a, "u-cache", TRY);
+                says_and_exits(a, 0);
+            }),
+            then: one_to_re_check,
+            // The Accept ended with exit 0: that is its yes.
+            stop: "1 piece was accepted. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "its Accept does not hold",
+            to: accepting,
+            ends: Some(|a, _| exits(a, 3)),
+            neither: true,
+            ..NOTHING
+        },
+        Place {
+            name: "before the last re-check",
+            to: at_the_recheck,
+            then: one_to_re_check,
+            stop: "1 piece was accepted. The last re-check was not started. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the last re-check is green",
+            to: rechecking,
+            ends: Some(|a, _| says_and_exits(a, 0)),
+            then: finished_now,
+            // Exit 0 is its yes; the piece is the one the run started it for.
+            stop: "1 piece was accepted. The last re-check was green for u001-katajainen. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the last re-check is red, and names the piece",
+            to: rechecking,
+            ends: Some(|a, _| {
+                event(
+                    a,
+                    r#"{"k":"message","text":"verify: u001-katajainen (1 of 1)"}"#,
+                );
+                says_and_exits(a, 10);
+            }),
+            then: one_to_re_check,
+            // Exit 10 is its no, and its own line named the piece it was at.
+            stop: "1 piece was accepted. The last re-check found u001-katajainen red. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the last re-check is red, and names none",
+            to: rechecking,
+            ends: Some(|a, _| says_and_exits(a, 10)),
+            then: one_to_re_check,
+            // Exit 10 says that a piece is red, not which.
+            stop: "1 piece was accepted. The last re-check found a piece red: read the log (L). ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the last re-check does not finish",
+            to: rechecking,
+            ends: Some(|a, _| exits(a, 1)),
+            then: one_to_re_check,
+            neither: true,
+            // Exit 1 is neither.
+            stop: "1 piece was accepted. ",
+            unknown: Some("the last re-check"),
+            ..NOTHING
+        },
+        Place {
+            name: "before the check on real inputs",
+            to: at_the_inputs,
+            then: finished_now,
+            // The re-check was decided at a good read. The dialog named a folder.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. The program was not written. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the real inputs agree",
+            to: checking_inputs,
+            ends: Some(|a, _| inputs_checked(a, 0)),
+            then: finished_now,
+            // The counts of the command's own line.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. On real inputs, 831 runs agree. The program was not written. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the real inputs differ",
+            to: checking_inputs,
+            ends: Some(|a, _| inputs_checked(a, 3)),
+            then: finished_now,
+            // The counts of the command's own line.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. On real inputs, 3 of 831 runs differ. The program was not written. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the check on real inputs does not finish",
+            to: checking_inputs,
+            ends: Some(|a, _| exits(a, 1)),
+            then: finished_now,
+            neither: true,
+            // Exit 1 and no line with counts.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. The program was not written. ",
+            unknown: Some("the check on real inputs"),
+            ..NOTHING
+        },
+        Place {
+            name: "before the write",
+            to: at_the_write,
+            then: finished_now,
+            // The check was decided at a good read.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. 831 real-input runs agree with the C. The program was not written. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the program is written",
+            to: writing,
+            ends: Some(|a, _| {
+                let root = a.config.target.clone();
+                for e in written_events(&beside(&root)) {
+                    event(a, &e);
+                }
+                write_marker(&beside(&root), "zopfli_bin");
+                write_record(&root, &beside(&root), "zopfli_bin", false, 0);
+                says_and_exits(a, 0);
+            }),
+            then: finished_now,
+            // The write's own words: where it wrote.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. 831 real-input runs agree with the C. The program is written to FOLDER: build it there with cargo build --release. ",
+            unknown: None,
+            ..NOTHING
+        },
+        Place {
+            name: "the write fails",
+            to: writing,
+            ends: Some(|a, _| exits(a, 1)),
+            then: finished_now,
+            neither: true,
+            // The write's own words: how it ended.
+            stop: "1 piece was accepted. The last re-check is green: u001-katajainen is checked on the program as it now stands. 831 real-input runs agree with the C. The program was not written: exit 1. ",
+            unknown: None,
+            ..NOTHING
+        },
+    ]
+}
+
+/// `text` without the names that differ between two copies of the project.
+fn plain(a: &App, tag: &str, text: &str) -> String {
+    let real = a.config.target.canonicalize().unwrap();
+    // A turn cut short says how long it took: here a second or two.
+    let mut text = text.to_string();
+    for n in 1..=9 {
+        text = text
+            .replace(&format!(" in {n} s:"), ":")
+            .replace(&format!(" ({n} s)"), "");
+    }
+    text.replace(real.to_str().unwrap(), "HERE")
+        .replace(a.config.target.to_str().unwrap(), "HERE")
+        .replace(tag, "TAG")
+}
+
+/// All that the run has decided and written: what it holds, its record on
+/// disk, the diary, and what is asked of the person.
+fn decided(a: &App) -> String {
+    let run = a.plan_run.as_ref().expect("the run stands");
+    format!(
+        "{} {:?} {:?} {:?} {:?} {:?} {} {}\n{}\n{:#?}\n{:?} {:?} {}",
+        run.at,
+        run.green,
+        run.accepted,
+        run.not_moved,
+        run.in_a_row,
+        run.accepting.as_ref().map(|a| a.started),
+        run.recheck.is_some(),
+        run.finishing.is_some(),
+        record_file(a),
+        a.runlog.events.iter().map(|e| &e.words).collect::<Vec<_>>(),
+        a.last,
+        a.asks.requests.iter().map(|r| &r.words).collect::<Vec<_>>(),
+        a.chat.gen,
+    )
+}
+
+/// The run waits: for as long as it is asked, whatever the project as last
+/// read says, nothing starts, nothing is sent, and what it has decided and
+/// written is as it was. Reads that fail meanwhile end nothing.
+fn stands(a: &mut App, log: &Path, what: &str) {
+    let before = decided(a);
+    // What was sent before is written by the chat's own process, in its time.
+    let mut sent_before = sent(log, 0).len();
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = sent(log, 0).len();
+        if now == sent_before {
+            break;
+        }
+        sent_before = now;
+    }
+    // Projects that would each have led the run elsewhere.
+    let older: [fn(&mut App); 4] = [
+        |_| {},
+        all_in_rust,
+        |a| {
+            for u in &mut a.snapshot.units {
+                u.report.verdict.green = Some(false);
+            }
+        },
+        |a| {
+            a.snapshot.units.clear();
+            a.files.units.clear();
+            a.snapshot.inputs = crate::inputs::InputsRead::default();
+        },
+    ];
+    for (i, change) in older.iter().enumerate() {
+        change(a);
+        let now = quiet() + Duration::from_secs(3 * i as u64);
+        assert_eq!(a.chat_step(now), Command::None, "{what}");
+        assert_eq!(a.plan_run_step(now), Command::None, "{what}");
+        assert_eq!(decided(a), before, "{what}: older project {i}");
+        // What the screens say of it. A run that waits for the usage limit
+        // too says that; no other place here has one.
+        let line = status(a);
+        assert_eq!(line, WAITS, "{what}");
+        let row = a.unread_standing(100).unwrap();
+        assert!(row.ends_with("The plan run waits."), "{what}: {row}");
+        // The next read by itself, about two seconds later: it fails too.
+        assert!(a.load_request.is_none(), "{what}");
+        a.tick();
+        assert_eq!(a.load_request, Some(LoadWhy::Tick), "{what}");
+        assert!(!a.load_now(), "{what}");
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(sent(log, 0).len(), sent_before, "{what}: nothing sent");
+}
+
+/// What the run does from here, step by step, up to the command it starts
+/// or four steps; then the diary's rows of it.
+fn goes_on(a: &mut App, tag: &str) -> Vec<String> {
+    let mut did = Vec::new();
+    for _ in 0..4 {
+        let now = quiet();
+        let c = match a.chat_step(now) {
+            Command::None => a.plan_run_step(now),
+            c => c,
+        };
+        match c {
+            Command::None => {}
+            Command::Spawn(p) => {
+                let argv = crate::app::tests::strs(&p.argv);
+                did.push(plain(a, tag, &format!("starts {:?} {argv:?}", p.act)));
+                break;
+            }
+            c => panic!("{c:?}"),
+        }
+        let said = match a.plan_run.as_ref() {
+            Some(r) => format!(
+                "{} {:?} {:?} {:?} {}",
+                r.at,
+                r.green,
+                r.accepted,
+                r.not_moved,
+                status(a)
+            ),
+            None => format!("{} {} {}", last(a), a.last_good, a.last_bad),
+        };
+        did.push(plain(a, tag, &said));
+    }
+    let diary: Vec<String> = (a.runlog.events.iter())
+        .filter(|e| e.words.starts_with("the plan run"))
+        .map(|e| plain(a, tag, &format!("{:?} {}", e.tone, e.words)))
+        .collect();
+    did.extend(diary);
+    did
+}
+
+/// A run of one piece and the program's end, up to `place`; the read there
+/// good, or (`Some`) one that fails and the mistake that makes it fail.
+fn at(place: &Place, tag: &str, tmp: &TmpDir, bad: bool) -> (App, PathBuf, Option<Mistake>) {
+    let (mut a, log) = finishing_run(tag, tmp, RunChoice::Accept);
+    (place.to)(&mut a, &log);
+    let mistake = bad.then(|| Mistake::in_config(&a));
+    match place.ends {
+        Some(ends) => ends(&mut a, &log),
+        None => a.request_load(LoadWhy::Tick),
+    }
+    assert_eq!(a.load_now(), !bad, "{}", place.name);
+    if !bad {
+        (place.then)(&mut a);
+    }
+    (place.comes)(&mut a, &log);
+    (a, log, mistake)
+}
+
+/// At every place of a run, with everything that can come there: a read that
+/// fails ends nothing. The run stands still for as long as the project cannot
+/// be read, and once it can be read it does, says and writes what it does
+/// when every read succeeds: the same steps, the same command, the same rows
+/// in the diary, the chat told the same.
+#[test]
+fn a_run_waits_at_every_place_and_then_goes_on_as_if_every_read_had_succeeded() {
+    for (i, place) in places().iter().enumerate() {
+        let what = place.name;
+        let tag = format!("plan-waits-{i:02}-a");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log, _) = at(place, &tag, &tmp, false);
+        let good = goes_on(&mut a, &tag);
+        let told: Vec<String> = (place.told.iter())
+            .map(|(id, _)| plain(&a, &tag, &wait_denial(&log, id)))
+            .collect();
+        for ((_, word), told) in place.told.iter().zip(&told) {
+            assert!(told.contains(word), "{what}: {told}");
+        }
+
+        let tag = format!("plan-waits-{i:02}-b");
+        let tmp = TmpDir::new(&tag);
+        let (mut b, log, mistake) = at(place, &tag, &tmp, true);
+        for (id, _) in place.told {
+            assert!(no_denial(&log, id), "{what}: {id} waits");
+        }
+        stands(&mut b, &log, what);
+        mistake.unwrap().mend();
+        // The read by itself is what sets it going.
+        b.tick();
+        assert!(b.load_now(), "{what}");
+        assert!(b.unread().is_none());
+        (place.then)(&mut b);
+        let mut after = goes_on(&mut b, &tag);
+        show(what, &after.join("\n"));
+        if place.neither {
+            let adds = "; the project could not be read when it ended";
+            assert!(after.iter().any(|l| l.contains(adds)), "{what}: {after:#?}");
+            for l in &mut after {
+                *l = l.replace(adds, "");
+            }
+        }
+        assert_eq!(after, good, "{what}");
+        let told_after: Vec<String> = (place.told.iter())
+            .map(|(id, _)| plain(&b, &tag, &wait_denial(&log, id)))
+            .collect();
+        assert_eq!(told_after, told, "{what}");
+        assert!(
+            b.asks.later.is_empty() && b.asks.outcome.is_empty(),
+            "{what}"
+        );
+        assert!(!b.asks.reaped_unread, "{what}");
+    }
+}
+
+/// The run's record says of u-cache that what came of it was not known.
+fn recorded_not_known(a: &App) -> bool {
+    record_file(a)["pieces"][0]["not_known"] == json!(true)
+}
+
+/// The person presses Esc while the run waits: it ends at its next step, says
+/// so, that the project could not be read then and why, and of the step in
+/// hand only what its own command said; else that what came of it was not
+/// known. That does not depend on what the project was last read to be;
+/// nothing is started, and the chat hears how its command ended.
+#[test]
+fn esc_ends_a_run_that_waits_saying_only_what_the_run_itself_holds() {
+    for (i, place) in places().iter().enumerate() {
+        for older in [false, true] {
+            let what = format!("{}, an older project: {older}", place.name);
+            let tag = format!("plan-waits-esc-{i:02}-{older}");
+            let tmp = TmpDir::new(&tag);
+            let (mut a, log, mistake) = at(place, &tag, &tmp, true);
+            if older {
+                all_in_rust(&mut a);
+                a.snapshot.inputs = crate::inputs::InputsRead::default();
+            }
+            a.focus = Focus::Files;
+            press(&mut a, KeyCode::Esc);
+            assert_eq!(a.plan_run_step(quiet()), Command::None, "{what}");
+            assert!(a.plan_run.is_none(), "{what}");
+            let why = a.unread_line().unwrap();
+            assert!(why.starts_with("parse error in harness.toml: line "));
+            let unknown = (place.unknown)
+                .map_or_else(String::new, |w| format!("; what came of {w} was not known"));
+            let want = format!(
+                "The plan run stopped at u-cache: you pressed Esc. {}The project could not be \
+                 read then ({why}){unknown}.",
+                place.stop.replace("FOLDER", &shown_folder(&a))
+            );
+            assert_eq!(last(&a), want, "{what}");
+            // The status line has it whole; no notice over the standing line.
+            assert!(a.notice.is_none(), "{what}: {}", said(&a));
+            // Its colour is the finding's it tells of: a program written, real
+            // inputs that differ; else that of any stop.
+            let written = place.name == "the program is written";
+            let differ = place.name == "the real inputs differ";
+            assert_eq!((a.last_good, a.last_bad), (written, differ), "{what}");
+
+            // The record, and the piece's card for as long as it is so.
+            let piece = place.unknown == Some("u-cache");
+            assert_eq!(recorded_not_known(&a), piece, "{what}");
+            assert!(a.last_not_moved.is_empty(), "{what}");
+            let on_card = a.plan_run_not_known_line("u-cache");
+            assert_eq!(on_card.is_some(), piece, "{what}");
+            let ended = record_file(&a)["ended"].clone();
+            assert_eq!(ended["words"], last(&a), "{what}");
+
+            // A command the chat asked for: how it ended, and that the
+            // project could not be read after it. A request that waited
+            // waits on.
+            for (id, word) in place.told {
+                if word.contains("outcome") {
+                    let told = wait_denial(&log, id);
+                    assert!(told.contains(word), "{what}: {told}");
+                    assert!(told.contains("could not be re-read"), "{what}: {told}");
+                } else {
+                    assert!(no_denial(&log, id), "{what}");
+                    assert_eq!(a.asks.later.len(), 1, "{what}");
+                }
+            }
+            assert_eq!(a.plan_run_step(quiet()), Command::None, "{what}");
+            assert_eq!(a.chat_step(quiet()), Command::None, "{what}");
+
+            // Read again: the project says what came of the piece.
+            mistake.unwrap().mend();
+            lands(&mut a);
+            assert!(a.plan_run.is_none() && a.asks.later.is_empty(), "{what}");
+            assert_eq!(a.plan_run_not_known_line("u-cache"), None, "{what}");
+            assert_eq!(last(&a), want, "{what}: it says what was so then");
+        }
+    }
+}
+
+/// Everything else that ends a run while it waits: the person's own words to
+/// the chat, New chat, leaving the tool's screen, quitting, stopping the
+/// chat. Its own sentence first, without what Space does at other times; then
+/// the same.
+#[test]
+fn every_other_stop_while_a_run_waits_says_its_own_sentence_first() {
+    type Stops = fn(&mut App);
+    /// The dialog that says the run stops, answered with its second button.
+    fn yes(a: &mut App) {
+        match &a.mode {
+            Mode::Dialog(c) => assert!(c.body.iter().any(|l| l == "The plan run stops.")),
+            other => panic!("{other:?} ({})", said(a)),
+        }
+        arm(a);
+        press(a, KeyCode::Right);
+        press(a, KeyCode::Enter);
+    }
+    let stops: [(&str, Stops, &str); 5] = [
+        (
+            "you-wrote",
+            |a| {
+                a.chat.input.insert("wait");
+                a.chat_send(Instant::now());
+            },
+            "you sent the chat a message",
+        ),
+        (
+            "new-chat",
+            |a| {
+                a.chat_ask_new();
+                yes(a);
+            },
+            "you started a new chat",
+        ),
+        (
+            "quit",
+            |a| {
+                press(a, KeyCode::Char('q'));
+                yes(a);
+            },
+            "you quit",
+        ),
+        (
+            "left",
+            |a| {
+                a.choose(&crate::menu::item("Back", Action::BackToProject, None));
+                yes(a);
+            },
+            "you left the tool's screen",
+        ),
+        (
+            "stopped",
+            |a| a.plan_run_stop(Stop::ChatStopped),
+            "you stopped the chat",
+        ),
+    ];
+    for (name, stop, says) in stops {
+        let tag = format!("plan-waits-stop-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, _log) = started(&tag, &tmp);
+        message(&mut a);
+        let _mistake = Mistake::in_config(&a);
+        fails(&mut a, LoadWhy::Tick);
+        a.focus = Focus::Files;
+        let why = a.unread_line().unwrap();
+        stop(&mut a);
+        assert!(a.plan_run.is_none(), "{name}: {}", said(&a));
+        show(name, &last(&a));
+        assert!(
+            last(&a).starts_with(&format!("The plan run stopped at u-cache: {says}")),
+            "{name}: {}",
+            last(&a)
+        );
+        assert!(
+            last(&a).ends_with(&format!(
+                " No piece went green. The project could not be read then ({why}); what came of \
+                 u-cache was not known."
+            )),
+            "{name}: {}",
+            last(&a)
+        );
+        assert!(!last(&a).contains("Space"), "{name}: {}", last(&a));
+        assert!(recorded_not_known(&a), "{name}");
+    }
+}
+
+/// A run whose dialog named no folder was never to write the program: stopped
+/// while it waits, it does not say that the program was not written.
+#[test]
+fn a_run_that_was_not_to_write_does_not_say_that_it_did_not() {
+    for (i, consent) in [Consent::NotOffered, Consent::NoName]
+        .into_iter()
+        .enumerate()
+    {
+        let tag = format!("plan-waits-no-folder-{i}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+        a.plan_run.as_mut().unwrap().finish = consent;
+        checking_inputs(&mut a, &log);
+        let _mistake = Mistake::in_config(&a);
+        inputs_checked(&mut a, 0);
+        assert!(!a.load_now());
+        a.focus = Focus::Files;
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(
+            last(&a).contains("On real inputs, 831 runs agree. The project could not be read"),
+            "{}",
+            last(&a)
+        );
+        assert!(!last(&a).contains("written"), "{}", last(&a));
+    }
+}
+
+/// The check on real inputs ended with its yes, and its line with the counts
+/// did not reach the run: it agreed, and no count is said. The report on disk
+/// has 831 runs; the run does not hold them.
+#[test]
+fn a_check_whose_counts_the_run_does_not_hold_says_no_count() {
+    let tmp = TmpDir::new("plan-waits-no-counts");
+    let (mut a, log) = finishing_run("plan-waits-no-counts", &tmp, RunChoice::Accept);
+    checking_inputs(&mut a, &log);
+    let _ = with_report(&a, |_| {});
+    let _mistake = Mistake::in_config(&a);
+    says_and_exits(&mut a, 0);
+    assert!(!a.load_now());
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(
+        last(&a).contains("The check on real inputs agreed. The program was not written."),
+        "{}",
+        last(&a)
+    );
+    assert!(!last(&a).contains("831"), "{}", last(&a));
+}
+
+/// The clocks. A run that only waited for the project does not use up the
+/// piece's hour; the chat's own reply does, and so does its silence: both are
+/// looked at when the run goes on, never while it waits.
+#[test]
+fn the_wait_is_not_the_pieces_time_and_the_chats_reply_is() {
+    let hours = Duration::from_secs(2 * 60 * 60);
+    // (the chat replies meanwhile, it was heard just now, what is said)
+    let cases = [
+        ("idle", false, true, None),
+        (
+            "replying",
+            true,
+            true,
+            Some("it took longer than 60 minutes"),
+        ),
+        (
+            "silent",
+            true,
+            false,
+            Some("the chat said nothing for 15 minutes"),
+        ),
+    ];
+    for (name, turn, heard, cut) in cases {
+        let tag = format!("plan-waits-clock-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, _log) = started(&tag, &tmp);
+        let t0 = quiet();
+        assert_eq!(a.plan_run_step(t0), Command::None, "the message");
+        a.chat.turn = turn;
+        a.chat.heard_at(t0);
+        let mistake = Mistake::in_config(&a);
+        fails(&mut a, LoadWhy::Tick);
+        // The loop looks many times a minute; here, every ten.
+        for i in 0..=12u32 {
+            let now = t0 + hours / 12 * i;
+            if heard {
+                a.chat.heard_at(now);
+            }
+            assert_eq!(a.plan_run_step(now), Command::None);
+            assert!(a.chat.alive(), "{name}: not cut while it waits");
+            assert!(a.plan_run.as_ref().unwrap().not_moved.is_empty(), "{name}");
+        }
+        mistake.mend();
+        lands(&mut a);
+        assert_eq!(a.plan_run_step(t0 + hours), Command::None);
+        let run = a.plan_run.as_ref().unwrap();
+        match cut {
+            None => assert!(run.not_moved.is_empty(), "{name}: {:?}", run.not_moved),
+            Some(why) => {
+                assert!(
+                    run.not_moved[0].1.starts_with(why),
+                    "{name}: {:?}",
+                    run.not_moved
+                );
+            }
+        }
+        if cut.is_none() {
+            // Its time goes on from where it was.
+            a.chat.turn = true;
+            let end = t0 + hours + PIECE_LIMIT;
+            a.chat.heard_at(end);
+            assert_eq!(a.plan_run_step(end), Command::None);
+            assert_eq!(a.plan_run.as_ref().unwrap().not_moved.len(), 1);
+        }
+    }
+}
+
+/// The usage limit's pause while the project cannot be read: the pause is
+/// said and counts down, and that the run goes on once the project can be
+/// read too; its time over, it waits for the project alone; read again, it
+/// goes on at once.
+#[test]
+fn a_paused_run_that_cannot_read_waits_for_both() {
+    let tmp = TmpDir::new("plan-waits-pause");
+    let (mut a, log) = started("plan-waits-pause", &tmp);
+    at_wall(&mut a, None);
+    message(&mut a);
+    turn_ends_at_limit(&mut a, Some(WALL + 2 * 3600), None);
+    let t0 = quiet();
+    a.plan_run_step(t0);
+    assert!(status(&a).contains("the run goes on in 2 h 1 min · Esc ends it"));
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    a.plan_run_step(t0 + Duration::from_secs(61 * 60));
+    assert_eq!(
+        status(&a),
+        "Paused: your Claude subscription's usage limit is reached — the run goes on in 1 h, once \
+         the project can be read · Esc ends it"
+    );
+    // The pause is over by the wall clock too: only the project is waited for.
+    a.runlog.set_wall_clock(Some(
+        std::time::UNIX_EPOCH + Duration::from_secs(WALL as u64 + 3 * 3600),
+    ));
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(status(&a), WAITS);
+    assert_eq!(messages(&log, 1).len(), 1, "nothing more is sent");
+    mistake.mend();
+    lands(&mut a);
+    for _ in 0..2 {
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+    }
+    let m = messages(&log, 2);
+    assert!(
+        m.len() == 2 && m[1].starts_with("Migrate u-cache."),
+        "{m:?}"
+    );
+}
+
+/// What is decided when the run goes on goes by the project as it then is,
+/// not as it was before the wait, nor as the command left it: the try went
+/// green, and was dropped before the project could be read again. The run
+/// does not call the piece green.
+#[test]
+fn the_run_goes_on_by_the_project_as_it_then_is() {
+    let tmp = TmpDir::new("plan-waits-then");
+    let (mut a, log) = finishing_run("plan-waits-then", &tmp, RunChoice::Accept);
+    at_the_rust(&mut a, &log);
+    let mistake = Mistake::in_config(&a);
+    rust_made(&mut a, &log);
+    assert!(!a.load_now());
+    turn_ends(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let ledger = Ledger::new(&a.config.target);
+    let of = attempts::attempt_dir(&ledger, "u-cache", TRY);
+    std::fs::rename(&of, tmp.0.join("dropped")).unwrap();
+    mistake.mend();
+    lands(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "no Accept");
+    assert!(
+        last(&a).contains("1 was not moved (u-cache)"),
+        "{}",
+        last(&a)
+    );
+}
+
+/// The check on real inputs found that every run agrees, and the read after it
+/// fails: the row on screen still tells of the project before the check (no
+/// report, one of older Rust, one that differed, one that agreed). The run
+/// goes by none of it while it waits, and by the check's own report after: it
+/// goes on to the write.
+#[test]
+fn real_inputs_are_decided_by_the_next_good_read_whatever_the_row_said_before() {
+    use crate::inputs::Row;
+    use harness_core::inputs_check::Report;
+    type Change = fn(&mut Report);
+    // The report there before, its row, and whether the run makes the check.
+    let before: [(&str, Change, Row, bool); 3] = [
+        (
+            "older",
+            |r| r.pieces[0].rust = "blake3:before".into(),
+            Row::RunAgain,
+            true,
+        ),
+        (
+            "differ",
+            |r| (r.counts.identical, r.counts.different) = (828, 3),
+            Row::Differ,
+            true,
+        ),
+        ("agree", |_| {}, Row::Agree, false),
+    ];
+    for (name, change, row, checks) in before {
+        let tag = format!("plan-waits-row-{name}");
+        let tmp = TmpDir::new(&tag);
+        let mut a = to_the_end_with(&tag, &tmp, change);
+        assert_eq!(a.snapshot.inputs.row(), row, "{name}");
+        if checks {
+            assert_eq!(a.plan_run_step(quiet()), Command::None);
+            assert_eq!(spawned(&mut a).act, Act::CheckInputs, "{name}");
+        }
+        let mistake = Mistake::in_config(&a);
+        if checks {
+            inputs_checked(&mut a, 0);
+        } else {
+            a.request_load(LoadWhy::Reaped);
+        }
+        assert!(!a.load_now(), "{name}");
+        assert_eq!(a.snapshot.inputs.row(), row, "{name}: as before");
+        for _ in 0..3 {
+            assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+            assert_eq!(status(&a), WAITS, "{name}");
+        }
+        assert!(!beside(&a.config.target).exists(), "{name}");
+        mistake.mend();
+        lands(&mut a);
+        finished_now(&mut a);
+        assert_eq!(a.snapshot.inputs.row(), Row::Agree, "{name}");
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+        let p = spawned(&mut a);
+        assert_write_argv(&a, &p);
+    }
+}
+
+/// A read that fails once, in the moment an Accept swaps the piece's folders,
+/// and then succeeds: the run ends nothing and says nothing of it, on screen,
+/// in its record or in the diary.
+#[test]
+fn one_failed_read_leaves_no_trace_in_the_run() {
+    let tmp = TmpDir::new("plan-waits-once");
+    let (mut a, log) = started_with("plan-waits-once", &tmp, RunChoice::Accept);
+    accepting(&mut a, &log);
+    promoted(&a, "u-cache", TRY);
+    let mistake = Mistake::in_config(&a);
+    says_and_exits(&mut a, 0);
+    assert!(!a.load_now());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    mistake.mend();
+    a.tick();
+    assert!(a.load_now());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let run = a.plan_run.as_ref().expect("the run goes on");
+    assert_eq!(
+        (run.accepted.as_slice(), run.at),
+        (["u-cache".to_string()].as_slice(), 1)
+    );
+    assert!(run.not_moved.is_empty());
+    let all = format!("{}{:?}{}", record_file(&a), a.runlog.events, status(&a));
+    assert!(
+        !all.contains("the plan run waits") && !all.contains("not be read then"),
+        "{all}"
+    );
+    assert_eq!(a.unread_standing(100), None);
+}
+
+/// Which reads the cockpit makes by itself, about every two seconds: while a
+/// run waits, with no command running; once it was stopped, while a request
+/// of the chat's still waits; and none after that.
+#[test]
+fn the_reading_by_itself_lasts_as_long_as_something_waits() {
+    let tmp = TmpDir::new("plan-waits-tick");
+    let (mut a, log) = started("plan-waits-tick", &tmp);
+    message(&mut a);
+    a.tick();
+    assert!(a.load_request.is_none(), "nothing waits");
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    ask(&mut a, "x1", "harness_gen_driver", "u-hash");
+    assert!(
+        transcript(&mut a).contains("asks for something — it waits until the project can be read")
+    );
+    let again = |a: &mut App| {
+        a.tick();
+        let asked = a.load_request.is_some();
+        assert!(!a.load_now());
+        asked
+    };
+    assert!(again(&mut a), "the run waits");
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(a.asks.later.len(), 1);
+    assert!(again(&mut a), "the chat's request waits");
+    assert!(no_denial(&log, "x1"));
+    // Read: the request is taken as if it came now, and it is the person's.
+    mistake.mend();
+    a.tick();
+    assert!(a.load_now());
+    assert!(a.asks.later.is_empty() && a.asks.shown().is_some());
+    let _mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    assert!(!again(&mut a), "nothing waits for the project");
+}
+
+/// Every end of a run says what Space does, and none of them says it while
+/// the project cannot be read, when Space reads it again: every stop, the
+/// refused write, the re-checks' end. What a run said that ends in none of
+/// these is left as it is.
+#[test]
+fn no_end_names_space_while_the_project_cannot_be_read() {
+    let three = || ["u-a".to_string(), "u-b".into(), "u-c".into()];
+    let kept = |k: [KeptFor; 3]| {
+        let [a, b, c] = three();
+        let [x, y, z] = k;
+        Stop::ThreeNotJudged([(a, x), (b, y), (c, z)])
+    };
+    let stops = vec![
+        Stop::Asked("Retry".into()),
+        Stop::Refused("x".into()),
+        Stop::Error("failed (exit 10)".into()),
+        Stop::Unavailable("not signed in".into()),
+        Stop::Stale("1 C file changed".into()),
+        Stop::ThreeInARow(three()),
+        kept([KeptFor::TheMemoryChecker, KeptFor::TheC, KeptFor::TheRust]),
+        kept([
+            KeptFor::TheMemoryChecker,
+            KeptFor::TheMemoryChecker,
+            KeptFor::TheMemoryChecker,
+        ]),
+        Stop::Esc,
+        Stop::ChatStopped,
+        Stop::Cancelled,
+        Stop::YouWrote,
+        Stop::NewChat,
+        Stop::Quit,
+        Stop::LeftScreen,
+        Stop::UsageLimit(Some("3 days 2 h".into())),
+        Stop::UsageLimit(None),
+    ];
+    // Every kind there is: a new one does not compile here before it is in
+    // the list above.
+    for s in &stops {
+        match s {
+            Stop::Asked(_)
+            | Stop::Refused(_)
+            | Stop::Error(_)
+            | Stop::Unavailable(_)
+            | Stop::Stale(_)
+            | Stop::ThreeInARow(_)
+            | Stop::ThreeNotJudged(_)
+            | Stop::Esc
+            | Stop::ChatStopped
+            | Stop::Cancelled
+            | Stop::YouWrote
+            | Stop::NewChat
+            | Stop::Quit
+            | Stop::LeftScreen
+            | Stop::UsageLimit(_) => {}
+        }
+        let whole = s.sentence();
+        let left = without_space_endings(&whole);
+        show("a stop, unread", &left);
+        assert!(!left.contains("Space"), "{left}");
+        assert!(whole.contains("Space") || left == whole, "{whole}");
+        let first = whole
+            .split(" — ")
+            .next()
+            .unwrap()
+            .split("; ")
+            .next()
+            .unwrap();
+        assert!(left.starts_with(first), "{left} / {whole}");
+    }
+    let write = format!(
+        "The program was not written: it exists — {}",
+        finish::ANOTHER_FOLDER
+    );
+    assert_eq!(
+        without_space_endings(&write),
+        "The program was not written: it exists"
+    );
+    let rest = "2 checked ✓, 1 not re-checked yet; Space re-checks the rest";
+    assert_eq!(
+        without_space_endings(rest),
+        "2 checked ✓, 1 not re-checked yet"
+    );
+    // The words of a cockpit this one does not know.
+    for other in ["The plan run stopped: Space starts it again.", ""] {
+        assert_eq!(without_space_endings(other), other);
+    }
+}
+
+/// The piece in hand when a run was stopped while it waited, afterwards: its
+/// card in the View says for as long as the project cannot be read that the
+/// run was stopped before it could read what came of it; the report lists it
+/// first under what needs you, and never among those not reached; its end
+/// words name no Space until the project is read. So too after a restart.
+/// Once the piece is in Rust and accepted, the report says both.
+#[test]
+fn the_piece_in_hand_at_such_a_stop_is_said_on_its_card_and_in_the_report() {
+    const LINE: &str = "The last plan run was stopped before it could read what came of it.";
+    const ROW: &str = "u-cache — what came of it was not known when the run was stopped";
+    let tmp = TmpDir::new("plan-waits-report");
+    let (mut a, log) = started("plan-waits-report", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    at_the_rust(&mut a, &log);
+    let mistake = Mistake::in_config(&a);
+    rust_made(&mut a, &log);
+    assert!(!a.load_now());
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    // The green its command reported is not the project's word: in no count.
+    assert!(last(&a).contains("No piece went green."), "{}", last(&a));
+    assert_eq!(a.selection, Selection::Unit("u-cache".into()));
+    let s = screen_of(&mut a, 120, 40);
+    show("the card's line", &s);
+    assert!(view_words(&s).contains(LINE), "{s}");
+    let opened = |a: &mut App| {
+        a.open_plan_report();
+        let lines = report_open(a);
+        report_closed(a);
+        lines
+    };
+    let lines = opened(&mut a);
+    show("the report", &lines.join("\n"));
+    assert_eq!(lines[0], plan_report::UNREAD_HEAD);
+    assert!(!lines.join("\n").contains("Space"), "{lines:#?}");
+    let at = |lines: &[String], of: &str| lines.iter().position(|l| l.contains(of));
+    let needs = at(&lines, plan_report::NEEDS_YOU).unwrap();
+    assert!(lines[needs + 1].contains(ROW), "{lines:#?}");
+    let not_reached = at(&lines, plan_report::NOT_REACHED).unwrap();
+    assert!(
+        !lines[not_reached..].iter().any(|l| l.contains("u-cache")),
+        "{lines:#?}"
+    );
+    assert_eq!(outcomes(&a)[0], ("u-cache".into(), "waiting".into()));
+
+    // Read again: the card's line goes, the report's row stays: it is what
+    // was so when the run was stopped.
+    mistake.mend();
+    lands(&mut a);
+    assert!(!view_words(&screen_of(&mut a, 120, 40)).contains(LINE));
+    assert!(at(&opened(&mut a), ROW).is_some());
+
+    // The cockpit started again, the project unread once more.
+    let target = a.config.target.clone();
+    drop(a);
+    let mut b = crate::app::tests::app_of_path(&target);
+    b.focus = Focus::Files;
+    let mistake = Mistake::in_config(&b);
+    fails(&mut b, LoadWhy::Tick);
+    b.select(Selection::Unit("u-cache".into()));
+    assert!(view_words(&screen_of(&mut b, 120, 40)).contains(LINE));
+    mistake.mend();
+
+    // The person accepted its Rust since.
+    promoted(&b, "u-cache", TRY);
+    lands(&mut b);
+    all_in_rust(&mut b);
+    let lines = opened(&mut b);
+    let both = "u-cache is in Rust and accepted; what came of it was not known when the run was \
+                stopped.";
+    assert!(at(&lines, both).is_some(), "{lines:#?}");
+    assert!(at(&lines, ROW).is_none(), "{lines:#?}");
+}
+
+/// A record of before this round has no word of a piece not known: it reads
+/// as it did, and such a record is written without the field.
+#[test]
+fn an_older_record_reads_as_before() {
+    let tmp = TmpDir::new("plan-waits-older");
+    let (mut a, _log) = started("plan-waits-older", &tmp);
+    a.plan_run.as_mut().unwrap().pieces.truncate(2);
+    a.focus = Focus::Files;
+    message(&mut a);
+    press(&mut a, KeyCode::Esc);
+    turn_ends(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    let file = a.config.target.join("migration/build/plan-run.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("not_known"), "{text}");
+    a.open_plan_report();
+    let before = report_open(&a);
+    let target = a.config.target.clone();
+    drop(a);
+    let mut b = crate::app::tests::app_of_path(&target);
+    assert_eq!(b.last_not_known, None);
+    b.focus = Focus::Files;
+    b.open_plan_report();
+    assert_eq!(report_open(&b), before);
+}
+
+/// The command stopped for the chat's answer and the read after it failed:
+/// the chat is told nothing yet, and the status line and the Log view say
+/// that it waits for the project, not that it is told. After a good read it
+/// is told.
+#[test]
+fn a_chat_that_owes_an_answer_waits_too_and_the_screens_say_so() {
+    let tmp = TmpDir::new("plan-waits-answer");
+    let (mut a, log) = started("plan-waits-answer", &tmp);
+    at_the_rust(&mut a, &log);
+    read_before(&mut a, |a| rust_try(a, "u-cache", TRY, "in-progress"));
+    for line in [
+        format!(
+            r#"{{"k":"turn-start","unit":"u-cache","attempt":"{TRY}","index":1,"kind":"translate","request_key":"0123abcd"}}"#
+        ),
+        format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/units/u-cache/traces/chat/0123abcd.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+        r#"{"k":"error","kind":"awaiting","message":"waiting"}"#.to_string(),
+    ] {
+        event(&mut a, &line);
+    }
+    let mistake = Mistake::in_config(&a);
+    a.chat.turn = true;
+    exits(&mut a, 1);
+    assert!(!a.load_now());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(no_denial(&log, "r2"));
+    a.notice = None;
+    let row = crate::view::chat_heartbeat(&a).unwrap();
+    show("the chat waits too", &screen_of(&mut a, 120, 24));
+    assert_eq!(
+        row,
+        "The chat waits until the project can be read — then turn 1 for u-cache goes on"
+    );
+    let (piece, now) = crate::view::log_now_row(&a).unwrap();
+    assert_eq!(piece.as_deref(), Some("u-cache"));
+    assert_eq!(
+        now,
+        "waiting until the project can be read — then turn 1 goes on"
+    );
+    mistake.mend();
+    a.tick();
+    assert!(a.load_now());
+    assert!(told(&log, "r2", "awaiting"));
+    let row = crate::view::chat_heartbeat(&a).unwrap_or_default();
+    assert!(!row.contains("until the project"), "{row}");
+}

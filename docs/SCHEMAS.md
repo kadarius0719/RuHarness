@@ -3521,7 +3521,10 @@ answering or without asking for anything, it ends with ` — it said: “…”`
 cut at 120 characters; when the model answered that it cannot translate it, or that no test
 program can check it, it ends the same way with the model's own reason, when it can be read;
 a bare exit code is said only when the project records nothing better of the act's try),"secs":<seconds of its chat's turns>,
-"usd":<dollars of usage>} (both when the run has them), … in the run's order],"ended":{"at":
+"usd":<dollars of usage> (both when the run has them),"not_known":true (on a `waiting` piece
+that was in hand when the run was stopped while the project could not be read, so what came of
+it was not known; added 2026-12-27; absent otherwise; a cockpit that does not know it lists the
+piece as not reached)}, … in the run's order],"ended":{"at":
 "<RFC 3339 UTC, milliseconds>","stopped":<false: it reached its end>,"words":"<its end or stop
 line, as the status line and the diary got it>","end":["<one sentence>", …] (optional: what a
 run that finished the program said after its pieces — its check on real inputs, the program

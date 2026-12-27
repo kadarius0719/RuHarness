@@ -27,11 +27,11 @@ pub(super) const PANES: &str =
 const NEXT: &str = "Next: Read the project again — press Space";
 
 /// A file of the project, saved with a mistake; its text before.
-pub(super) struct Mistake(PathBuf, String);
+pub(crate) struct Mistake(PathBuf, String);
 
 impl Mistake {
     /// The person's own settings file, an open bracket at its end.
-    pub(super) fn in_config(app: &App) -> Mistake {
+    pub(crate) fn in_config(app: &App) -> Mistake {
         let path = app.config.config_file();
         let good = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, format!("{good}\n[oracle\n")).unwrap();
@@ -39,7 +39,7 @@ impl Mistake {
     }
 
     /// The plan file, the first piece's status without its closing quote.
-    pub(super) fn in_plan(app: &App) -> Mistake {
+    pub(crate) fn in_plan(app: &App) -> Mistake {
         let path = app.config.ledger().plan_path();
         let good = std::fs::read_to_string(&path).unwrap();
         let at = good.find("status = \"").unwrap();
@@ -49,20 +49,20 @@ impl Mistake {
     }
 
     /// Put right.
-    pub(super) fn mend(self) {
+    pub(crate) fn mend(self) {
         std::fs::write(self.0, self.1).unwrap();
     }
 }
 
 /// The next read, for `why`, fails.
-pub(super) fn fails(app: &mut App, why: LoadWhy) {
+pub(crate) fn fails(app: &mut App, why: LoadWhy) {
     app.request_load(why);
     assert!(!app.load_now(), "the read fails");
     assert!(app.unread().is_some());
 }
 
 /// The next read, by itself (the 2 s tick's), lands.
-pub(super) fn lands(app: &mut App) {
+pub(crate) fn lands(app: &mut App) {
     app.request_load(LoadWhy::Tick);
     assert!(app.load_now(), "the read lands: {:?}", app.unread());
     assert!(app.unread().is_none());
@@ -78,7 +78,7 @@ pub(super) fn unread(app: &mut App) -> Mistake {
 }
 
 /// The status row under the first (the notice, the standing line).
-pub(super) fn row_two(app: &mut App, width: u16) -> String {
+pub(crate) fn row_two(app: &mut App, width: u16) -> String {
     row_two_of(app, width, 24)
 }
 
@@ -862,10 +862,7 @@ fn the_start_screen_says_so_and_only_reads_again() {
     let tmp = TmpDir::new("unread-start");
     let mut app = live("unread-start", &tmp);
     let before = screen(&mut app, "before");
-    assert!(
-        before.contains("▶  press Space to begin") || before.contains("▶"),
-        "{before}"
-    );
+    assert!(before.contains("▶  press Space to go on"), "{before}");
     press(&mut app, KeyCode::Char('i'));
     let pieces = card(&app);
     assert_eq!(pieces.0, PIECES_TITLE);
@@ -1003,7 +1000,8 @@ fn and_more_is_still_shown_by_i() {
 /// While something is going on the start screen (here the re-check of
 /// pieces made elsewhere) there is no action to stand in: its body's first
 /// row says it. On the tool's screen the standing line goes before the
-/// re-check's own line. True: the read failed while it goes on.
+/// re-check's own line, and says too that the re-check waits. True: the read
+/// failed, and no command runs: it does nothing until a read succeeds.
 #[test]
 fn while_something_is_going_the_start_screen_and_the_tool_say_so_too() {
     let (mut app, ids) = made_elsewhere("unread-going", 3);
@@ -1018,14 +1016,23 @@ fn while_something_is_going_the_start_screen_and_the_tool_say_so_too() {
             .contains("Project ⚠ cannot be read: shown as last read. i says why, g reads again."),
         "{s}"
     );
-    assert!(s.contains("Now           piece 1 of 3"), "{s}");
+    let now = format!(
+        "Now piece 1 of 3: {} waits until the project can be read",
+        ids[0]
+    );
+    assert!(words(&s).contains(&now), "{s}");
     assert!(!s.contains('▶'), "{s}");
     assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
-    // Space starts nothing: it says what the screen says today.
+    // Space starts nothing: it says that the re-check waits.
     assert_eq!(press(&mut app, KeyCode::Char(' ')), Command::None);
+    assert!(words(&screen(&mut app, "Space"))
+        .contains("It waits until the project can be read: Esc stops it, d shows every step"));
     app.start_close();
     app.notice = None;
-    assert_eq!(row_two(&mut app, 80), PANES);
+    assert_eq!(
+        row_two(&mut app, 80),
+        "Cannot read the project. i says why, g reads again. The re-check waits."
+    );
     mistake.mend();
     lands(&mut app);
     assert!(row_two(&mut app, 80).starts_with("Re-checking: piece 1 of 3"));
@@ -1110,11 +1117,13 @@ fn a_request_of_the_chat_already_waiting_goes_first_and_can_be_answered() {
     );
 }
 
-/// The same request, reviewed (Enter) instead of declined: it is refused,
-/// the chat told why, no command started; what the review would show goes by
-/// the plan, which cannot be read.
+/// The same request, Enter pressed on it instead of Esc: what the review
+/// would show goes by the plan, which cannot be read, so the request is kept
+/// and the person told why, with the way out; the chat is told nothing, and
+/// none of the pane's lines says that Enter reviews it. Read again, Enter
+/// opens the review.
 #[test]
-fn a_waiting_request_reviewed_meanwhile_is_refused_with_the_reason() {
+fn a_waiting_request_is_kept_when_it_cannot_be_reviewed() {
     for plan in [true, false] {
         let tmp = TmpDir::new("unread-request-run");
         let mut app = live_app(&format!("unread-request-run-{plan}"), &tmp);
@@ -1124,7 +1133,7 @@ fn a_waiting_request_reviewed_meanwhile_is_refused_with_the_reason() {
             "harness_gen_driver",
             json!({"unit": "u-hash"}),
         );
-        let _m = if plan {
+        let mistake = if plan {
             Mistake::in_plan(&app)
         } else {
             Mistake::in_config(&app)
@@ -1133,27 +1142,42 @@ fn a_waiting_request_reviewed_meanwhile_is_refused_with_the_reason() {
         app.focus = Focus::Chat;
         app.asks.requests.front_mut().unwrap().shown_at =
             Some(Instant::now() - Duration::from_secs(60));
+        let before = transcript(&mut app);
         assert_eq!(press(&mut app, KeyCode::Enter), Command::None);
         assert_eq!(app.mode, Mode::Normal);
-        assert!(app.asks.shown().is_none());
-        let why = app.unread_line().unwrap();
+        assert!(app.asks.shown().is_some(), "it is kept");
+        assert_eq!(transcript(&mut app), before, "nothing is refused");
         assert_eq!(
             said(&app),
-            format!(
-                "the chat's request is refused: the ledger could not be re-read ({why}) — the \
-                 person presses g to read it again"
-            )
+            "The request waits: the project cannot be read. Tab to the list, then i or g."
         );
+        app.notice = None;
+        let s = text(&render(&mut app, 120, 30));
+        show("the request kept", &s);
+        assert!(s.contains("[Review — later]"), "{s}");
+        assert!(s.contains("the request waits — or type"), "{s}");
+        assert!(
+            !s.contains("Enter reviews") && !s.contains("[Review Enter]"),
+            "{s}"
+        );
+        assert!(!s.contains("Enter review"), "the keys' row: {s}");
+        mistake.mend();
+        lands(&mut app);
+        app.asks.requests.front_mut().unwrap().shown_at =
+            Some(Instant::now() - Duration::from_secs(60));
+        let s = text(&render(&mut app, 120, 30));
+        assert!(s.contains("Enter reviews the request — or type"), "{s}");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.mode, Mode::Dialog(_)), "{}", said(&app));
     }
 }
 
-/// Its review already open when the read failed, and then Run. A damaged
-/// plan: the act's own check reads the plan, so it is refused, the reason on
-/// one line and the file named from the project. A mistake in `harness.toml`
-/// alone: that check does not read it, so the command starts, as a single
-/// act the person chose, and reads the file itself.
+/// Its review already open when the read failed, and then Run: nothing is
+/// started, whichever file cannot be read, and the request is kept on its
+/// line. Read again, its review and Run start it. True: the command was not
+/// spawned, and what the dialog showed was of the read before.
 #[test]
-fn a_waiting_requests_open_review_run_meanwhile() {
+fn a_waiting_requests_open_review_starts_nothing_meanwhile() {
     for plan in [true, false] {
         let tmp = TmpDir::new("unread-request-open");
         let mut app = live_app(&format!("unread-request-open-{plan}"), &tmp);
@@ -1168,30 +1192,33 @@ fn a_waiting_requests_open_review_run_meanwhile() {
             Some(Instant::now() - Duration::from_secs(60));
         press(&mut app, KeyCode::Enter);
         assert!(matches!(app.mode, Mode::Dialog(_)), "{}", said(&app));
-        let _m = if plan {
+        let mistake = if plan {
             Mistake::in_plan(&app)
         } else {
             Mistake::in_config(&app)
         };
         fails(&mut app, LoadWhy::Tick);
-        arm(&mut app);
-        press(&mut app, KeyCode::Right);
-        let done = press(&mut app, KeyCode::Enter);
+        let run = |app: &mut App| {
+            arm(app);
+            press(app, KeyCode::Right);
+            press(app, KeyCode::Enter)
+        };
+        assert_eq!(run(&mut app), Command::None);
         assert_eq!(app.mode, Mode::Normal);
-        if plan {
-            assert_eq!(done, Command::None);
-            let why = app.unread_line().unwrap();
-            assert!(why.starts_with("parse error in migration/plan.toml: line "));
-            assert_eq!(
-                said(&app),
-                format!(
-                    "Make u-hash's test program (asked in chat): the project cannot be read \
-                     safely: {why}"
-                )
-            );
-        } else {
-            assert!(matches!(done, Command::Spawn(_)), "{done:?} {}", said(&app));
-        }
+        assert_eq!(
+            said(&app),
+            "Nothing was started: the project cannot be read. Tab to the list, then i or g."
+        );
+        assert!(app.asks.shown().is_some(), "it is kept");
+        assert!(!transcript(&mut app).contains("refused"));
+        mistake.mend();
+        lands(&mut app);
+        app.asks.requests.front_mut().unwrap().shown_at =
+            Some(Instant::now() - Duration::from_secs(60));
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.mode, Mode::Dialog(_)), "{}", said(&app));
+        let done = run(&mut app);
+        assert!(matches!(done, Command::Spawn(_)), "{done:?} {}", said(&app));
     }
 }
 
@@ -1245,6 +1272,7 @@ pub(super) fn record(pieces: &[(&str, Outcome, Option<&str>)]) -> Record {
                 reason: reason.map(str::to_string),
                 secs: Some(60.0),
                 usd: None,
+                not_known: false,
             })
             .collect(),
         ended: Some(Ended {

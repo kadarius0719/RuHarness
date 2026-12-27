@@ -229,3 +229,191 @@ fn it_waits_for_the_command_and_the_read() {
     assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
     assert!(app.recheck_run.as_ref().is_some_and(|r| r.done.is_empty()));
 }
+
+// While the project cannot be read: the run waits.
+
+/// A run over `ids`, the digest of `app`'s own first piece as the dialog that
+/// starts a run takes it: its re-check can start.
+fn run_from(app: &App, ids: &[&str]) -> RecheckRun {
+    let mut run = run_of(ids);
+    let u = app.snapshot.unit(ids[0]).unwrap();
+    let dir = u.crate_dir.clone().unwrap();
+    run.pieces[0].1 = harness_core::program::crate_digest_of(&u.unit, &dir).unwrap();
+    run
+}
+
+/// The piece in hand is being re-checked, and the next cannot start (there is
+/// no such piece), so the run's end is reached without another command.
+fn in_hand(tag: &str) -> (App, String) {
+    let (mut app, green, _) = zopfli(tag);
+    app.recheck_run = Some(run_from(&app, &[&green, "u-nowhere"]));
+    let Command::Spawn(p) = app.recheck_run_step(Instant::now()) else {
+        panic!("its re-check starts: {:?}", app.notice)
+    };
+    app.on_spawned(&p);
+    (app, green)
+}
+
+/// It ends with `code`; the read after it fails, or not.
+fn ends(app: &mut App, code: i32, reads: bool) {
+    use std::os::unix::process::ExitStatusExt;
+    let _ = app.on_child_exit(std::process::ExitStatus::from_raw(code << 8));
+    assert_eq!(app.load_now(), reads);
+}
+
+/// What the read after a re-check that ended with `code` finds of `id`: red
+/// after exit 10; after exit 1 no verdict. (The copy's files hold the green
+/// one of before.)
+fn found(app: &mut App, id: &str, code: i32) {
+    let of = |u: &&mut crate::model::UnitView| u.unit.id == id;
+    let u = app.snapshot.units.iter_mut().find(of).unwrap();
+    match code {
+        0 => {}
+        10 => u.report.verdict.green = Some(false),
+        _ => u.report.verdict.green = None,
+    }
+}
+
+/// How the run ended: its line (but for the time it took), and the log's rows
+/// of it.
+fn ended(app: &App) -> (String, Vec<String>) {
+    assert!(app.recheck_run.is_none());
+    let rows = (app.runlog.events.iter())
+        .filter(|e| e.k == runlog::Kind::Cockpit)
+        .map(|e| e.words.clone())
+        .collect();
+    (app.last.clone().unwrap(), rows)
+}
+
+/// The run waits before its first piece, and after a piece's command whose
+/// read failed, for as long as no read succeeds: nothing starts, nothing is
+/// decided. Then it goes on as if every read had succeeded. A command that
+/// ended with neither its yes nor its no says besides that the project could
+/// not be read then.
+#[test]
+fn it_waits_while_the_project_cannot_be_read() {
+    use crate::view::tests::unread::{fails, lands, Mistake};
+    let (mut app, green, _) = zopfli("recheck-run-unread-first");
+    app.recheck_run = Some(run_from(&app, &[&green]));
+    let mistake = Mistake::in_config(&app);
+    fails(&mut app, LoadWhy::Tick);
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    assert!(app.recheck_run.as_ref().is_some_and(|r| !r.started));
+    app.tick();
+    assert_eq!(app.load_request, Some(LoadWhy::Tick), "it reads by itself");
+    assert!(!app.load_now());
+    mistake.mend();
+    lands(&mut app);
+    assert!(matches!(
+        app.recheck_run_step(Instant::now()),
+        Command::Spawn(_)
+    ));
+
+    for code in [0, 10, 1] {
+        let (mut good, id) = in_hand(&format!("recheck-run-read-{code}"));
+        ends(&mut good, code, true);
+        found(&mut good, &id, code);
+        assert_eq!(good.recheck_run_step(Instant::now()), Command::None);
+
+        let (mut app, id) = in_hand(&format!("recheck-run-unread-{code}"));
+        let mistake = Mistake::in_config(&app);
+        ends(&mut app, code, false);
+        let rows = app.runlog.events.len();
+        for _ in 0..3 {
+            assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+            let run = app.recheck_run.as_ref().expect("it waits");
+            assert!(run.done.is_empty() && run.piece() == Some(id.as_str()));
+            assert_eq!(app.runlog.events.len(), rows, "{code}");
+            app.tick();
+            assert!(!app.load_now(), "{code}");
+        }
+        mistake.mend();
+        lands(&mut app);
+        found(&mut app, &id, code);
+        assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+        let (line, mut rows) = ended(&app);
+        let (want, want_rows) = ended(&good);
+        assert_eq!(line, want, "{code}");
+        let adds = "; the project could not be read when it ended";
+        let added = rows.iter().filter(|r| r.contains(adds)).count();
+        assert_eq!(added, usize::from(code == 1), "{code}: {rows:#?}");
+        for r in &mut rows {
+            *r = r.replace(adds, "");
+        }
+        assert_eq!(rows, want_rows, "{code}");
+    }
+}
+
+/// Stopped while it waits: by Esc, or by quitting. The piece in hand is said
+/// by its command's own word (exit 0 it passed, exit 10 it was red), else
+/// that what came of it was not known, and it is in no count then; that the
+/// project could not be read, and why. Space re-checks nothing then, and is
+/// not named.
+#[test]
+fn stopped_while_it_waits_it_says_what_the_command_said() {
+    use crate::view::tests::unread::Mistake;
+    for (code, says, known) in [
+        (
+            0,
+            "after 1 of 2 pieces: 1 checked ✓, 1 not re-checked yet. ",
+            true,
+        ),
+        (
+            10,
+            "after 1 of 2 pieces: 0 checked ✓, 1 not re-checked yet — PIECE failed: open it to \
+             see why. ",
+            true,
+        ),
+        (
+            1,
+            "after 0 of 2 pieces: 0 checked ✓, 1 not re-checked yet. ",
+            false,
+        ),
+    ] {
+        for quit in [false, true] {
+            let what = format!("exit {code}, quit: {quit}");
+            let (mut app, id) = in_hand(&format!("recheck-run-stop-{code}-{quit}"));
+            let _mistake = Mistake::in_config(&app);
+            ends(&mut app, code, false);
+            if quit {
+                app.recheck_run_cancel(true);
+            } else {
+                app.recheck_run_esc();
+                assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+            }
+            assert!(app.recheck_run.is_none(), "{what}");
+            let why = app.unread_line().unwrap();
+            let how = if quit { "you quit" } else { "you pressed Esc" };
+            let unknown = match known {
+                true => String::new(),
+                false => format!("; what came of {id} was not known"),
+            };
+            assert_eq!(
+                app.last.as_deref().unwrap(),
+                format!(
+                    "Re-check stopped ({how}) {}The project could not be read then \
+                     ({why}){unknown}.",
+                    says.replace("PIECE", &id)
+                ),
+                "{what}"
+            );
+        }
+    }
+    // The last piece passed, and Esc: every piece is done, and it says so.
+    let (mut app, green, _) = zopfli("recheck-run-stop-last");
+    app.recheck_run = Some(run_from(&app, &[&green]));
+    let Command::Spawn(p) = app.recheck_run_step(Instant::now()) else {
+        panic!("its re-check starts")
+    };
+    app.on_spawned(&p);
+    let _mistake = Mistake::in_config(&app);
+    ends(&mut app, 0, false);
+    app.recheck_run_esc();
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    let line = app.last.clone().unwrap();
+    assert!(
+        line.starts_with("1 piece checked ✓ on this computer (")
+            && line.contains("). The project could not be read then (parse error in "),
+        "{line}"
+    );
+}

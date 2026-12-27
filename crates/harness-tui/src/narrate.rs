@@ -668,6 +668,12 @@ impl Narrator {
         format!("{} — {outcome} ({})", self.label, elapsed_words(took))
     }
 
+    /// The piece a `verify --behind` run was on last: the red one when it
+    /// ended red.
+    pub fn sweep_at(&self) -> Option<&str> {
+        self.sweep_on.as_deref()
+    }
+
     /// A `verify --behind` run that stopped at a piece: it wants a look.
     pub fn sweep_stopped(&self, code: Option<i32>, signal: Option<&str>) -> bool {
         let ending = self.ending(code, signal);

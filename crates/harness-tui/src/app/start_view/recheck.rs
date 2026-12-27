@@ -25,6 +25,8 @@ pub struct Rechecked {
     pub done: Vec<(String, Outcome)>,
     /// It stopped before every piece was done (Esc, a stopped command).
     pub stopped: bool,
+    /// It was stopped while the project could not be read.
+    pub unread: bool,
 }
 
 /// "it"/"them" for `n` pieces.
@@ -63,6 +65,7 @@ impl App {
             r.line = Some(line.to_string());
             r.done = run.done.clone();
             r.stopped = run.done.len() < run.pieces.len();
+            r.unread = self.last_load_error.is_some();
         }
     }
 
@@ -86,6 +89,14 @@ impl App {
     /// The end line of the re-check this screen started, once it ended.
     pub(super) fn start_recheck_line(&self) -> Option<String> {
         self.start.recheck.as_ref().and_then(|r| r.line.clone())
+    }
+
+    /// The same line of one stopped while the project could not be read, for
+    /// as long as it cannot be: it says why, and what is not known.
+    pub(super) fn start_recheck_unread(&self) -> Option<String> {
+        self.unread()?;
+        let r = self.start.recheck.as_ref().filter(|r| r.unread)?;
+        r.line.clone()
     }
 
     /// Which screen, when a re-check is due or on; `None` otherwise.
@@ -198,6 +209,7 @@ impl App {
         let Some(run) = self.recheck_run.as_ref() else {
             return self.start_recheck(&[]);
         };
+        let waits = self.run_stands();
         let n = run.pieces.len();
         let in_hand = run.piece();
         let left: Vec<String> = run
@@ -210,11 +222,11 @@ impl App {
         let (st, at) = self.start_recheck_stations();
         let mut rows = Vec::new();
         if let Some(id) = in_hand {
-            rows.push(fact(
-                "Now",
-                format!("piece {} of {n}: {id}", (run.at + 1).min(n)),
-                State::Plain,
-            ));
+            let mut words = format!("piece {} of {n}: {id}", (run.at + 1).min(n));
+            if waits {
+                words.push_str(" waits until the project can be read");
+            }
+            rows.push(fact("Now", words, State::Plain));
         }
         if let Some((id, o)) = run.done.last() {
             let (words, state) = match o {
@@ -237,14 +249,21 @@ impl App {
             under: "to Rust".into(),
             stations: st,
             at,
-            mood: Mood::Walking,
+            mood: if waits { Mood::Still } else { Mood::Walking },
             cells,
             cells_line,
             rows,
             action: None,
             note,
             keys: keys(&[
-                ("Esc", "stop after this piece"),
+                (
+                    "Esc",
+                    if waits {
+                        "stop the re-check"
+                    } else {
+                        "stop after this piece"
+                    },
+                ),
                 ("d", "watch every step"),
                 ("q", "quit"),
             ]),

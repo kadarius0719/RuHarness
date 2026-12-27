@@ -251,11 +251,14 @@ pub fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect, column: bool, str
                 )));
             }
         }
-        let review_ok = settled && !app.running;
+        // Not while a command runs, nor while the project cannot be read:
+        // the request waits.
+        let later = app.running || app.unread().is_some();
+        let review_ok = settled && !later;
         let style = |ok: bool| if ok { bold() } else { muted() };
         let mut labels: Vec<(String, &'static str, Style)> = vec![
             (
-                if app.running {
+                if later {
                     "[Review — later]".to_string()
                 } else {
                     "[Review Enter]".to_string()
@@ -337,7 +340,9 @@ pub fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect, column: bool, str
         bottom.push(about);
     }
     let input_top = bottom.len();
-    let placeholder = if app.asks.shown().is_some() {
+    let placeholder = if app.asks.shown().is_some() && app.unread().is_some() {
+        "the request waits — or type"
+    } else if app.asks.shown().is_some() {
         "Enter reviews the request — or type"
     } else {
         "type here — Enter sends"
@@ -424,7 +429,7 @@ pub fn chat_hints(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     if !app.chat.input.is_empty() {
         h.push(("Enter", "send"));
-    } else if app.asks.shown().is_some() && !app.running {
+    } else if app.asks.shown().is_some() && !app.running && app.unread().is_none() {
         h.push(("Enter", "review"));
     }
     let chat_act = app.running && app.run.as_ref().is_some_and(|r| r.pending.chat.is_some());

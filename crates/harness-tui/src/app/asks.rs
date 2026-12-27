@@ -235,6 +235,25 @@ pub struct Owed {
     pub response: Option<PathBuf>,
 }
 
+/// Why a Continue that waited asks after all: the plan run it was for was
+/// stopped while the project could not be read.
+pub(super) const RUN_STOPPED: &str = "the plan run stopped";
+
+/// A request of the chat's as it arrived ([`Asks::later`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Later {
+    /// The chat's generation.
+    pub gen: u64,
+    /// The request's id.
+    pub request_id: String,
+    /// The tool (its short name).
+    pub tool: String,
+    /// What it was called with.
+    pub input: Value,
+    /// The model of the message that made the call.
+    pub model: Option<String>,
+}
+
 /// The chat's requests, hand-offs and permissions.
 #[derive(Debug, Clone, Default)]
 pub struct Asks {
@@ -253,6 +272,14 @@ pub struct Asks {
     pub unsent: Vec<(u64, String)>,
     /// Chat acts' outcomes waiting for the read after their reap, in order.
     pub outcome: Vec<Owed>,
+    /// The read after a command's end failed while a run waits for the
+    /// project ([`App::run_waits`]): the first good read counts as the one
+    /// after that end, whatever asked for it.
+    pub reaped_unread: bool,
+    /// Requests of the chat's that came while a run waits for the project, as
+    /// they came, in order: neither answered nor shown until it can be read,
+    /// and the chat waits with them.
+    pub later: VecDeque<Later>,
     /// Bumped by every cause that ends a generation's continuation
     /// permissions (§3.4) and by the person's Cancel of a grant act: a
     /// grant act confirmed before a bump grants nothing.
@@ -461,12 +488,31 @@ impl App {
                 input,
                 model,
                 ..
-            } => self.chat_ask(gen, request_id, &tool, &input, model, now),
+            } => {
+                // While a run waits for the project no request of the chat's
+                // is answered; one behind another waits its turn.
+                if self.run_waits() || !self.asks.later.is_empty() {
+                    self.asks.later.push_back(Later {
+                        gen,
+                        request_id,
+                        tool,
+                        input,
+                        model,
+                    });
+                    self.chat_line(
+                        T::Warn,
+                        "asks for something — it waits until the project can be read",
+                    );
+                    return;
+                }
+                self.chat_ask(gen, request_id, &tool, &input, model, now);
+            }
             ChatEvent::Withdrawn { gen, request_id } => {
                 // A request of it withdrawn: its permissions end (§3.4) —
                 // and the plan run with them.
                 self.asks.end_permits(gen, "the chat withdrew a request");
                 self.plan_run_withdrawn(gen, &request_id);
+                self.drop_later(|l| l.gen == gen && l.request_id == request_id);
                 self.withdraw(|t| t.gen == gen && t.request_id == request_id, now);
             }
             ChatEvent::Read { .. } => {}
@@ -488,6 +534,9 @@ impl App {
                 // piece's trouble, not the run's end (nor a walk-through
                 // the person is not there to read).
                 if self.plan_run_chat_died(&problem) {
+                    return;
+                }
+                if self.plan_run_unavailable_kept() {
                     return;
                 }
                 self.plan_run_stop(Stop::Unavailable(problem.reason()));
@@ -515,6 +564,7 @@ impl App {
         self.asks.end_permits(gen, "the chat ended");
         self.asks.table.retain(|_, h| h.gen != gen);
         self.asks.parts.retain(|_, p| p.gen != gen);
+        self.drop_later(|l| l.gen == gen);
         self.withdraw(|t| t.gen == gen, now);
         let (theirs, rest): (Vec<_>, Vec<_>) =
             self.asks.unsent.drain(..).partition(|(g, _)| *g == gen);
@@ -548,6 +598,31 @@ impl App {
         if after < before || dialog {
             self.chat_line(T::Dim, "the request was withdrawn");
             self.asks.show_next(now);
+        }
+    }
+
+    /// The kept requests ([`Asks::later`]) that `theirs` picks went with the
+    /// chat that made them, or were withdrawn: said as of any other.
+    fn drop_later(&mut self, theirs: impl Fn(&Later) -> bool) {
+        let before = self.asks.later.len();
+        self.asks.later.retain(|l| !theirs(l));
+        if self.asks.later.len() < before {
+            self.chat_line(T::Dim, "the request was withdrawn");
+        }
+    }
+
+    /// The requests kept while a run waited for the project ([`Asks::later`]),
+    /// each taken as if it came now: once a read is good and the outcomes owed
+    /// before them are told.
+    pub(super) fn chat_asks_later(&mut self) {
+        // The clock of the screen: the last key's may be long ago, and a
+        // request line settles from when it is shown.
+        let now = self.screen_now();
+        while self.asks.outcome.is_empty() && self.unread().is_none() {
+            let Some(l) = self.asks.later.pop_front() else {
+                return;
+            };
+            self.chat_ask(l.gen, l.request_id, &l.tool, &l.input, l.model, now);
         }
     }
 
@@ -1636,6 +1711,11 @@ impl App {
             self.say("Review is after the running command");
             return;
         }
+        // It would be refused: it is kept instead, and the person told why.
+        if self.unread().is_some() {
+            self.say_unread_way("The request waits: the project cannot be read.");
+            return;
+        }
         let tag = r.tag().clone();
         // Built again now: what the dialog shows is what the gates see.
         let fresh = if r.pending.act == Act::Continue {
@@ -1725,12 +1805,16 @@ impl App {
     /// The waiting Continue becomes a Continue that asks — `why` in words
     /// ("held" when the person held it, else what ended the permission,
     /// review USE-15).
-    fn chat_asks_instead(&mut self, now: Instant, why: &str) {
+    pub(super) fn chat_asks_instead(&mut self, now: Instant, why: &str) {
         let Some(mut r) = self.asks.waiting.take() else {
             return;
         };
         if let Some(a) = r.pending.attempt.clone() {
-            self.asks.end_permit(&a, "you held a Continue of it");
+            let ended = match why {
+                RUN_STOPPED => RUN_STOPPED,
+                _ => "you held a Continue of it",
+            };
+            self.asks.end_permit(&a, ended);
         }
         if let Some(t) = r.pending.chat.as_mut() {
             t.permitted = false;
@@ -1753,6 +1837,11 @@ impl App {
         };
         let now = self.now;
         let ours = |r: &Request| r.tag().request_id == tag.request_id;
+        // The read failed while the dialog was open: nothing is started, and
+        // the request stays on its line.
+        if choice == Choice::Run && self.refused_unread() {
+            return Command::None;
+        }
         match choice {
             Choice::Run => match self.confirm_gate(&p) {
                 Ok(()) => {
@@ -1933,6 +2022,18 @@ impl App {
         for owed in std::mem::take(&mut self.asks.outcome) {
             self.chat_owed(owed, failed);
         }
+        self.asks.reaped_unread = false;
+    }
+
+    /// A run that waited for the project was stopped: an outcome kept while it
+    /// waited goes to the chat as it goes with no run on, saying that the
+    /// project could not be read again.
+    pub(super) fn chat_told_unread(&mut self) {
+        if let Some(e) = self.last_load_error.clone() {
+            if self.asks.reaped_unread {
+                self.chat_after_read(Some(&e));
+            }
+        }
     }
 
     fn chat_owed(&mut self, owed: Owed, failed: Option<&str>) {
@@ -2074,6 +2175,11 @@ impl App {
     /// not hold it.
     pub fn chat_waits_why(&self, now: Instant) -> Option<&'static str> {
         self.asks.waiting.as_ref()?;
+        // While a run waits for the project, so does its Continue: the one
+        // look of [`App::chat_step`].
+        if self.run_waits() {
+            return Some("the chat's migration continues once the project can be read");
+        }
         self.quiet_why(now)
     }
 

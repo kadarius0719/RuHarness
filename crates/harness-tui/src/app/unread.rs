@@ -1,8 +1,15 @@
 //! While the project cannot be read (its `harness.toml` saved with a
 //! mistake, a damaged plan file): the last read failed, and the cockpit
 //! shows the project as it was last read ([`App::on_loaded`] keeps it, and
-//! the reason). Nothing reads it again by itself, so this lasts until the
-//! person has put it right and pressed `g`, or a command's end reads again.
+//! the reason). It lasts until a read succeeds: the person's `g`, a command's
+//! end, and, every two seconds ([`App::tick`]), while a run waits for it, a
+//! command runs or an answer or a request of the chat is outstanding.
+//!
+//! A run of the plan or of re-checks that is going then waits
+//! ([`App::run_waits`]): one look at the top of its step
+//! ([`App::plan_run_step`], [`App::recheck_run_step`]), and what comes
+//! meanwhile is kept as it came. The first read that succeeds lets it go on;
+//! only the person's stop ends it before that.
 //!
 //! For as long as it lasts: one standing line on the screen
 //! ([`App::unread_standing`], the start screen's own, the last run's
@@ -12,13 +19,21 @@
 //! run of the plan, the run of re-checks, the set-up). The rows, the views
 //! and the counts stay as last read. A good read takes all of it away.
 
-use super::{notice, plan_report, App, Focus, Mode};
+use super::{notice, plan_report, plan_run, recheck_run, App, Focus, Mode};
 use crate::menu::Action;
 use crate::next::Advice;
 use std::path::Path;
 
 /// The standing line's start.
 pub const CANNOT_READ: &str = "Cannot read the project";
+
+/// What the standing line adds while a run waits for the project.
+const PLAN_WAITS: &str = "The plan run waits.";
+const RECHECK_WAITS: &str = "The re-check waits.";
+
+/// The start of the start screen's note when a read the person asked for
+/// there failed too.
+const STILL: &str = "Read again, and it still cannot be read: ";
 
 /// The one Next step.
 pub const READ_AGAIN: &str = "Read the project again";
@@ -92,6 +107,64 @@ impl App {
         from_folder(&line, &self.config.target)
     }
 
+    /// A run of the plan or of re-checks is on and the project cannot be
+    /// read: it decides nothing, and what comes for it is kept as it came.
+    pub(crate) fn run_waits(&self) -> bool {
+        (self.plan_run.is_some() || self.recheck_run.is_some()) && self.unread().is_some()
+    }
+
+    /// [`App::run_waits`], with no command of it running: it stands still, and
+    /// the screens say so.
+    pub(crate) fn run_stands(&self) -> bool {
+        !self.running && self.run_waits()
+    }
+
+    /// The plan's run is on, as the person's own acts are refused for it: it
+    /// runs, or it waits for the project.
+    pub(crate) fn plan_running(&self) -> &'static str {
+        if self.run_stands() {
+            plan_run::PLAN_WAITS
+        } else {
+            plan_run::PLAN_RUNNING
+        }
+    }
+
+    /// The same of the pieces' re-check.
+    pub(crate) fn recheck_running(&self) -> &'static str {
+        if self.run_stands() {
+            recheck_run::RECHECK_WAITS
+        } else {
+            recheck_run::RECHECK_RUNNING
+        }
+    }
+
+    /// The read after a command's end failed while a run waits: the chat is
+    /// told nothing yet of a command it asked for, and what the run's own
+    /// command came to is not decided. Kept that it was so.
+    pub(super) fn run_read_failed(&mut self) {
+        if self.running {
+            return;
+        }
+        let mut ended = !self.asks.outcome.is_empty();
+        if let Some(run) = self.plan_run.as_mut() {
+            ended |= run.own_ended_unread();
+        }
+        if let Some(run) = self.recheck_run.as_mut() {
+            ended |= run.own_ended_unread();
+        }
+        self.asks.reaped_unread |= ended;
+    }
+
+    /// The last command's words for the status line: while the project cannot
+    /// be read, a run's without what Space does at other times.
+    pub fn last_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let last = self.last.as_deref()?;
+        Some(match self.unread() {
+            Some(_) => plan_run::without_space_endings(last).into(),
+            None => last.into(),
+        })
+    }
+
     /// [`App::unread`] on one line ([`App::reason_line`]).
     pub fn unread_line(&self) -> Option<String> {
         self.unread().map(|why| self.reason_line(why))
@@ -124,14 +197,25 @@ impl App {
 
     /// The standing line in at most `width` columns, while the project
     /// cannot be read: whole from 80 columns on; narrower, the way to go on
-    /// is kept before the rest.
+    /// is kept before the rest. That a run waits for the project is said
+    /// before what the screen shows (both from 92 columns on).
     pub fn unread_standing(&self, width: usize) -> Option<String> {
         self.unread()?;
         let way = self.unread_way();
-        let forms = [
-            format!("{CANNOT_READ}: shown as last read. {way}"),
-            format!("{CANNOT_READ}. {way}"),
-        ];
+        let mut forms = Vec::new();
+        if self.run_stands() {
+            let waits = match self.plan_run {
+                Some(_) => PLAN_WAITS,
+                None => RECHECK_WAITS,
+            };
+            // No way to name while the person types: one space, not two.
+            let way = format!("{way} ");
+            let way = way.trim_start();
+            forms.push(format!("{CANNOT_READ}: shown as last read. {way}{waits}"));
+            forms.push(format!("{CANNOT_READ}. {way}{waits}"));
+        }
+        forms.push(format!("{CANNOT_READ}: shown as last read. {way}"));
+        forms.push(format!("{CANNOT_READ}. {way}"));
         let fits = |t: &&str| t.chars().count() <= width;
         let whole = forms.iter().map(|t| t.trim_end()).find(fits);
         Some(whole.unwrap_or(CANNOT_READ).to_string())
@@ -168,7 +252,7 @@ impl App {
 
     /// [`App::say_unread`] with the way out after `words`, where there is
     /// one to name.
-    fn say_unread_way(&mut self, words: &str) {
+    pub(super) fn say_unread_way(&mut self, words: &str) {
         let said = format!("{words} {}", self.unread_way());
         self.say_unread(said.trim_end().to_string());
     }
@@ -190,14 +274,14 @@ impl App {
     /// The set-up ends where it stands when the project cannot be read:
     /// said, with the way out, and nothing more started.
     pub(super) fn setup_unread(&mut self) {
-        let Some(why) = self.unread_line() else {
+        if self.unread().is_none() {
             return;
-        };
+        }
         self.setup = None;
         self.say_unread_way("The set-up stopped: the project cannot be read.");
         if self.start.up {
             self.start.chain = None;
-            self.start.note = Some(format!("The set-up stopped: {why}"));
+            self.start.note = Some("The set-up stopped: the project could not be read.".into());
         }
     }
 
@@ -209,9 +293,11 @@ impl App {
         self.notice = notice(format!("Open tool {id}: {line}"));
         if self.setup.take().is_some() && self.start.up {
             self.start.chain = None;
+            // A reason cut short ends in its own mark.
+            let end = if line.ends_with('…') { "" } else { "." };
             self.start.note = Some(format!(
-                "The set-up stopped: {id} cannot be opened: {line}. Put that right, then Space \
-                 goes on from here."
+                "The set-up stopped: {id} cannot be opened: {line}{end} Put that right, then \
+                 Space goes on from here."
             ));
         }
     }
@@ -224,7 +310,10 @@ impl App {
             self.say_unread(format!("unreadable: {line}"));
         }
         if asked && self.start.up {
-            self.start.note = Some(format!("Read again, and it still cannot be read: {line}"));
+            self.start.note = Some(format!("{STILL}{line}"));
+        } else if say && (self.start.note.as_deref()).is_some_and(|n| n.starts_with(STILL)) {
+            // For another reason now: the screen says the one that is so.
+            self.start.note = None;
         }
     }
 

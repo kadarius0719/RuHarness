@@ -2132,13 +2132,17 @@ fn each_pieces_trouble_is_not_moved_and_the_run_goes_on() {
         (
             "refused-at-the-gate",
             |a, log| {
+                // The plan is damaged since the last read, which was good:
+                // the gate reads it itself. (With a read that failed the run
+                // waits: `waits`.)
                 ask(a, "x1", "harness_gen_driver", "u-cache");
-                a.last_load_error = Some("the plan is torn".into());
+                let mistake = crate::view::tests::unread::Mistake::in_plan(a);
                 assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing spawned");
-                assert!(wait_denial(log, "x1").contains("the plan is torn"));
-                a.last_load_error = None;
+                assert!(wait_denial(log, "x1").contains("parse error in "));
+                mistake.mend();
             },
-            "a request for it was refused: the ledger could not be re-read (the plan is torn)",
+            "a request for it was refused: the project cannot be read safely: parse error in \
+             migration/plan.toml: line ",
         ),
         (
             "withdrawn",
@@ -3786,6 +3790,7 @@ fn the_report_drawn_at_80_columns() {
         reason: reason.map(str::to_string),
         secs,
         usd,
+        not_known: false,
     };
     a.plan_report = Some(Record {
         schema: plan_report::SCHEMA.into(),
@@ -4269,6 +4274,7 @@ fn the_report_drawn_with_the_chats_quote() {
                 reason: None,
                 secs: Some(114.0),
                 usd: Some(1.45),
+                not_known: false,
             },
             Piece {
                 id: "u-hash".into(),
@@ -4276,6 +4282,7 @@ fn the_report_drawn_with_the_chats_quote() {
                 reason: Some(reason),
                 secs: Some(526.0),
                 usd: Some(5.42),
+                not_known: false,
             },
         ],
         ended: Some(Ended {
@@ -4607,6 +4614,7 @@ fn the_report_drawn_with_the_models_reason() {
                 reason: None,
                 secs: Some(114.0),
                 usd: Some(1.45),
+                not_known: false,
             },
             Piece {
                 id: "u-hash".into(),
@@ -4614,6 +4622,7 @@ fn the_report_drawn_with_the_models_reason() {
                 reason: Some(reason),
                 secs: Some(1884.0),
                 usd: Some(16.48),
+                not_known: false,
             },
         ],
         ended: Some(Ended {
@@ -5662,178 +5671,6 @@ fn a_check_the_run_cannot_go_on_from_leaves_the_program_unwritten() {
     }
 }
 
-/// The person saves `harness.toml` with a mistake in it: the cockpit's next
-/// read fails, and what is on screen stays as it was.
-fn read_fails(a: &mut App, read: impl FnOnce(&mut App)) {
-    let toml = a.config.config_file();
-    let text = std::fs::read_to_string(&toml).unwrap();
-    std::fs::write(&toml, format!("{text}\n[oracle\n")).unwrap();
-    let before = a.snapshot.inputs.clone();
-    read(a);
-    assert!(!a.load_now(), "the read fails");
-    assert!(a.last_load_error.is_some());
-    assert_eq!(a.snapshot.inputs, before, "the rows are older");
-}
-
-/// The run ended saying that the project could not be read, and why, and that
-/// the program was not written; it names no result, and nothing is written.
-fn ended_unread(a: &App, what: &str) {
-    assert!(a.plan_run.is_none(), "{what}");
-    // The reason on one line: the settings file by its name in the project,
-    // where the mistake was saved, and the line.
-    let why = a.unread_line().unwrap();
-    assert!(
-        why.starts_with("parse error in harness.toml: line "),
-        "{why}"
-    );
-    let words = format!("The project could not be read ({why}): the program was not written.");
-    show(&format!("the end line, {what}"), &last(a));
-    assert!(last(a).ends_with(&words), "{what}: {}", last(a));
-    // The reason's own numbers are no result.
-    let said = last(a).replace(&why, "");
-    for untrue in ["831", "agree", "differ", "Inputs row", "not there"] {
-        assert!(!said.contains(untrue), "{what}: {said}");
-    }
-    assert!(!a.last_good && !a.last_bad, "{what}");
-    assert!(!beside(&a.config.target).exists(), "{what}");
-}
-
-/// The read after the check on real inputs fails, the check having found that
-/// every run agrees: the row still tells of the project before the check (no
-/// report, one of older Rust, one that differed), and the run goes by none of
-/// it. Nothing is written.
-#[test]
-fn a_read_that_fails_after_the_check_ends_the_run_saying_so() {
-    use crate::inputs::Row;
-    use harness_core::inputs_check::Report;
-    // The report there before the check, and its row.
-    type Before = (&'static str, Option<fn(&mut Report)>, Row);
-    let before: [Before; 3] = [
-        ("none", None, Row::NotRun),
-        (
-            "older",
-            Some(|r| r.pieces[0].rust = "blake3:before".into()),
-            Row::RunAgain,
-        ),
-        (
-            "differ",
-            Some(|r| (r.counts.identical, r.counts.different) = (828, 3)),
-            Row::Differ,
-        ),
-    ];
-    for (name, report, row) in before {
-        let tag = format!("plan-fin-unread-{name}");
-        let tmp = TmpDir::new(&tag);
-        let mut a = match report {
-            Some(change) => to_the_end_with(&tag, &tmp, change),
-            None => {
-                let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
-                to_the_last_recheck(&mut a, &log);
-                a
-            }
-        };
-        assert_eq!(a.snapshot.inputs.row(), row, "{name}");
-        assert_eq!(a.plan_run_step(quiet()), Command::None);
-        assert_eq!(spawned(&mut a).act, Act::CheckInputs, "{name}");
-        let _ = with_report(&a, |_| {});
-        read_fails(&mut a, |a| {
-            event(
-                a,
-                r#"{"k":"inputs-check","runs":831,"identical":831,"identical_both_error":0,"skipped":0,"different":0,"linked":true,"path":"x"}"#,
-            );
-            event(a, r#"{"k":"result","exit":0}"#);
-            let _ = a.on_child_exit(ExitStatus::from_raw(0));
-        });
-        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}: no write");
-        ended_unread(&a, name);
-    }
-}
-
-/// The last re-check's own read fails: the cockpit still holds u001-katajainen
-/// as waiting for that re-check, so the program would not count as finished.
-/// The run says that the project could not be read and that the program was
-/// not written; of the re-check it says only what the command's own end says;
-/// and it starts neither the check on real inputs nor the write.
-#[test]
-fn a_failed_read_after_the_last_re_check_is_said() {
-    let tmp = TmpDir::new("plan-fin-unread-recheck");
-    let (mut a, log) = finishing_run("plan-fin-unread-recheck", &tmp, RunChoice::Accept);
-    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
-    assert_eq!(a.plan_run_step(quiet()), Command::None);
-    accept_step(&mut a, "u-cache", true);
-    finished_now(&mut a);
-    u001_behind(&mut a);
-    assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert_eq!(spawned(&mut a).act, Act::RecheckBehind);
-    read_fails(&mut a, |a| {
-        event(a, r#"{"k":"result","exit":0}"#);
-        let _ = a.on_child_exit(ExitStatus::from_raw(0));
-    });
-    assert_eq!(a.behind_pieces(), ["u001-katajainen"], "as before the end");
-    assert_eq!(
-        a.program_missing().as_deref(),
-        Some("u001-katajainen needs a re-check first.")
-    );
-    let from = a.runlog.events.len();
-    assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing starts");
-    ended_unread(&a, "after the last re-check");
-    let why = a.unread_line().unwrap();
-    assert_eq!(
-        last(&a),
-        format!(
-            "The plan run is done: 1 piece is in Rust and accepted. The last re-check is green: \
-             u001-katajainen is checked on the program as it now stands. The project could not be \
-             read ({why}): the program was not written."
-        )
-    );
-    assert_eq!(a.plan_run_step(quiet()), Command::None, "nor later");
-    // The diary holds no act the run allowed since.
-    for e in a.runlog.events.iter().skip(from) {
-        assert!(!e.words.contains("confirmed"), "{}", e.words);
-    }
-}
-
-/// So too when the re-check's own read succeeded, and so did a later one, by
-/// which the program is finished and its real inputs agree: the read after
-/// those fails, before the run took its step. It does not go on to the write
-/// from that row.
-#[test]
-fn a_read_that_fails_before_the_check_ends_the_run_too() {
-    let tmp = TmpDir::new("plan-fin-unread-first");
-    let mut a = to_the_end_with("plan-fin-unread-first", &tmp, |_| {});
-    assert_eq!(a.snapshot.inputs.row(), crate::inputs::Row::Agree);
-    read_fails(&mut a, |a| a.request_load(LoadWhy::Reaped));
-    assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
-    ended_unread(&a, "before the check");
-}
-
-/// The write's end is told from what the command said alone: a read that fails
-/// after it changes nothing of the sentence.
-#[test]
-fn a_read_that_fails_after_the_write_changes_no_word_of_it() {
-    let tmp = TmpDir::new("plan-fin-unread-write");
-    let mut a = to_the_end_with("plan-fin-unread-write", &tmp, |_| {});
-    assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
-    let to = beside(&a.config.target);
-    read_fails(&mut a, |a| {
-        for e in written_events(&to) {
-            event(a, &e);
-        }
-        event(a, r#"{"k":"result","exit":0}"#);
-        let _ = a.on_child_exit(ExitStatus::from_raw(0));
-    });
-    assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert!(a.plan_run.is_none());
-    let words = format!(
-        "831 real-input runs agree with the C. The program is written to {}: build it there with \
-         cargo build --release.",
-        shown_folder(&a)
-    );
-    assert!(last(&a).ends_with(&words), "{}", last(&a));
-    assert!(a.last_good);
-}
-
 /// With the whole-program check off the run makes no check on real inputs and
 /// goes on to the write, which the command refuses for want of that check: the
 /// run says so, and nothing is written.
@@ -6291,3 +6128,5 @@ fn a_check_up_that_cannot_be_read_leaves_the_words() {
     assert!(a.checkup.is_none());
     assert_eq!(last(&a), before);
 }
+
+mod waits;

@@ -92,6 +92,12 @@ pub(crate) fn test_program_blocked(a: &mut App, unit: &str, source: Option<&str>
 /// Write `unit` a test program by hand (its `[unit.oracle]` and a
 /// `driver.c`), then read again.
 pub(crate) fn write_test_program(a: &mut App, unit: &str) {
+    test_program_files(a, unit);
+    assert!(a.reload(true));
+}
+
+/// The files of [`write_test_program`], the project not read again.
+pub(crate) fn test_program_files(a: &App, unit: &str) {
     let ledger = Ledger::new(&a.config.target);
     let plan_path = ledger.plan_path();
     let plan = std::fs::read_to_string(&plan_path).unwrap();
@@ -111,7 +117,6 @@ pub(crate) fn write_test_program(a: &mut App, unit: &str) {
     let dir = ledger.unit_dir(unit);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("driver.c"), "int main(void) { return 0; }\n").unwrap();
-    assert!(a.reload(true));
 }
 
 /// Make the recorded check of `unit`'s test program, in the plain project at

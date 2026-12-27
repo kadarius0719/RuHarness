@@ -202,7 +202,7 @@ fn the_set_up_ends_on_the_tools_screen() {
 }
 
 /// The Accept's tool opened and its scan started, as the event loop does.
-fn opened(app: &mut App, root: &Path) -> crate::app::Pending {
+pub(super) fn opened(app: &mut App, root: &Path) -> crate::app::Pending {
     assert_eq!(app.setup_step(), Command::OpenTool(ID.into()));
     let read = crate::load::read_tool(root, Some(ID)).unwrap();
     app.open_tool(ID.into(), read);
@@ -214,7 +214,7 @@ fn opened(app: &mut App, root: &Path) -> crate::app::Pending {
 }
 
 /// The start screen's chain, begun with Space, up to the tool it opens.
-fn to_the_tool(tag: &str) -> (TmpDir, PathBuf, App) {
+pub(super) fn to_the_tool(tag: &str) -> (TmpDir, PathBuf, App) {
     let (tmp, root) = project(tag);
     accepted(&root);
     let mut app = up(cockpit(&root));
@@ -242,11 +242,10 @@ fn the_set_up_ends_on_the_start_screen() {
     let s = screen(&mut app, "the chain's end");
     let w = words(&s);
     assert!(
-        w.contains("The set-up stopped: parse error in migration/tools/t-unlzg/harness.toml: line"),
-        "{s}"
-    );
-    assert!(
-        w.contains("Cannot read the project: shown as last read. i says why, Space reads again."),
+        w.contains(
+            "Cannot read the project: shown as last read. i says why, Space reads again. The \
+             set-up stopped: the project could not be read."
+        ),
         "{s}"
     );
     assert_eq!(press(&mut app, KeyCode::Char(' ')), Command::Reload);
@@ -399,7 +398,7 @@ fn the_chain_ends_before_its_scan_and_says_so() {
     assert!(app.start.chain.is_none());
     let w = words(&screen(&mut app, "the chain, before its scan"));
     assert!(
-        w.contains("The set-up stopped: parse error in migration/tools/t-unlzg/harness.toml: line"),
+        w.contains("The set-up stopped: the project could not be read."),
         "{w}"
     );
 }
@@ -502,9 +501,11 @@ fn a_tool_that_cannot_be_opened_ends_the_set_up() {
     assert_eq!(app.setup, Some(Setup::Open(ID.into())));
 }
 
-/// A run already going when the read fails is not stopped by it (the next
-/// round's): the guards are at the start only. The re-checks' step is as
-/// it was, and the plan run's record stands.
+/// A run already going when the read fails is not ended by it: the plan
+/// run and the run of re-checks both stand still, their steps start nothing,
+/// the plan run's record and the diary are as they were, and row two says
+/// that the run waits (`unread_waits.rs`; every step of the plan run is in
+/// `app/plan_run/tests/waits.rs`).
 #[test]
 fn a_run_already_going_is_not_ended_by_the_read_that_failed() {
     let tmp = TmpDir::new("unread-in-flight");
@@ -515,6 +516,44 @@ fn a_run_already_going_is_not_ended_by_the_read_that_failed() {
     answer(&mut app, 'y');
     assert!(app.plan_run.is_some(), "{}", said(&app));
     let _m = unread(&mut app);
+    let file = app
+        .config
+        .ledger()
+        .build_dir()
+        .join(harness_core::ledger::PLAN_RUN_FILE);
+    let before = (
+        std::fs::read_to_string(&file).unwrap(),
+        app.runlog.events.len(),
+    );
+    let later = Instant::now() + Duration::from_secs(2);
+    assert_eq!(app.plan_run_step(later), Command::None);
     assert!(app.plan_run.is_some());
-    assert_eq!(row_two(&mut app, 80), PANES);
+    let after = (
+        std::fs::read_to_string(&file).unwrap(),
+        app.runlog.events.len(),
+    );
+    assert_eq!(after, before);
+    assert_eq!(
+        row_two(&mut app, 80),
+        "Cannot read the project. i says why, g reads again. The plan run waits."
+    );
+    // The run of re-checks: its first piece is not started.
+    let (mut app, ids) = made_elsewhere("unread-in-flight-recheck", 3);
+    let pieces = ids.iter().map(|i| (i.clone(), "d".into())).collect();
+    app.recheck_run = Some(crate::app::recheck_run::RecheckRun::new(
+        pieces,
+        Instant::now(),
+    ));
+    let mistake = unread(&mut app);
+    let before = app.runlog.events.len();
+    assert_eq!(app.recheck_run_step(later), Command::None);
+    assert!(app.recheck_run.as_ref().is_some_and(|r| r.done.is_empty()));
+    assert_eq!(app.runlog.events.len(), before);
+    assert_eq!(
+        row_two(&mut app, 80),
+        "Cannot read the project. i says why, g reads again. The re-check waits."
+    );
+    mistake.mend();
+    lands(&mut app);
+    assert!(row_two(&mut app, 80).starts_with("Re-checking: piece 1 of 3"));
 }

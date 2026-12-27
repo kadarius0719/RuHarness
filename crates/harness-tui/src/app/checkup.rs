@@ -245,6 +245,6 @@ impl App {
         self.last_waiting = false;
         // What it found is in the middle of a long line: read on both rows.
         self.last_wraps = found;
-        self.say(line);
+        self.say(self.last_shown().map_or(line, Into::into));
     }
 }

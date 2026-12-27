@@ -16,7 +16,7 @@ const DIALOG_FOLDER_WIDTH: usize = 40;
 
 /// The way out of a write that was refused: the person's own write, where
 /// the folder can be changed.
-const ANOTHER_FOLDER: &str = "Space on the tool row lets you choose another folder";
+pub(super) const ANOTHER_FOLDER: &str = "Space on the tool row lets you choose another folder";
 
 /// `3 of 831 real-input runs differ` (`1 of 831 real-input runs differs`).
 fn real_input_differ_words(runs: u64, different: u64) -> String {
@@ -93,9 +93,7 @@ impl App {
 
     /// Past the last re-check (green, or none needed): a run that chose
     /// Accept, was not stopped by Esc, accepted a piece itself and left the
-    /// program finished goes on to its two steps; any other ends. Whether the
-    /// program is finished is asked of the project as read: a read that failed
-    /// is looked at before that, and ends the run saying so.
+    /// program finished goes on to its two steps; any other ends.
     pub(super) fn plan_run_finish_or_done(&mut self, recheck: Option<(String, bool)>) {
         let Some(run) = self.plan_run.as_ref() else {
             return;
@@ -115,12 +113,6 @@ impl App {
             said: Vec::new(),
             state: None,
         };
-        // The last read failed: what is on screen is older, and may still hold
-        // a piece as waiting for the re-check that just ended.
-        if let Some(why) = self.plan_run_unread() {
-            self.plan_run_finish_unread(f, &why);
-            return;
-        }
         if self.program_missing().is_some() {
             self.plan_run_done(f.recheck);
             return;
@@ -220,8 +212,11 @@ impl App {
             .and_then(|p| self.act_gate(&p).map(|()| p));
             return match gated {
                 Ok(p) => {
-                    if let Some(f) = self.plan_run.as_mut().and_then(|r| r.finishing.as_mut()) {
-                        f.started = true;
+                    if let Some(run) = self.plan_run.as_mut() {
+                        run.ended_unread = false;
+                        if let Some(f) = run.finishing.as_mut() {
+                            f.started = true;
+                        }
                     }
                     self.plan_run_said(
                         format!("the plan run confirmed: {}", p.label),
@@ -289,25 +284,64 @@ impl App {
         self.plan_run_finish_done(f);
     }
 
-    /// The read after a step failed (`why`), so the rows tell of the project
-    /// as it was before that step: the run ends saying so, and goes by none
-    /// of them; nothing is written.
-    fn plan_run_finish_unread(&mut self, mut f: Finishing, why: &str) {
-        let words = format!("{}: the program was not written.", capitalized(why));
-        self.plan_run_said(format!("the plan run: {words}"), runlog::Tone::Warn);
-        f.said.push(words);
-        self.plan_run_finish_done(f);
+    /// The end's step in hand (`f`) as `run` is stopped while the project
+    /// cannot be read: what its end said so far, then what the step's own
+    /// command said of it; and the step, when it said nothing. That the
+    /// program was not written is said by a run whose dialog named a folder
+    /// for it, and by no other.
+    pub(super) fn plan_run_finish_unread(
+        &self,
+        run: &PlanRun,
+        f: &Finishing,
+    ) -> (Vec<String>, Option<&'static str>) {
+        let mut words: Vec<String> = f.recheck.iter().map(|(w, _)| w.clone()).collect();
+        words.extend(f.said.iter().cloned());
+        let ended = self.run.as_ref().filter(|_| f.started && !self.running);
+        let mut unknown = None;
+        let not_written = match run.finish {
+            Consent::Named { .. } => "The program was not written.",
+            Consent::NoName | Consent::NotOffered => "",
+        };
+        let said = match (f.step, ended) {
+            (FinishStep::Write, Some(_)) => {
+                let (said, _) = self.plan_run_write_words(run);
+                words.push(without_space_endings(&said));
+                ""
+            }
+            (FinishStep::Write, None) if f.started => {
+                unknown = Some("the write of the Rust program");
+                ""
+            }
+            (FinishStep::Write, None) => not_written,
+            // The counts are the ones on the command's own line about its
+            // report: the report as the cockpit last read it may be an older
+            // one.
+            (FinishStep::Inputs, Some(r)) => {
+                match (r.narrator.inputs_counts(), self.ended_with()) {
+                    (Some(c), _) => words.push(format!(
+                        "On real inputs, {}.",
+                        crate::inputs::ending_words(c.runs, c.identical, c.different, c.linked)
+                    )),
+                    (None, Some(0)) => words.push("The check on real inputs agreed.".into()),
+                    (None, _) => unknown = Some("the check on real inputs"),
+                }
+                not_written
+            }
+            (FinishStep::Inputs, None) => {
+                unknown = f.started.then_some("the check on real inputs");
+                not_written
+            }
+        };
+        if !said.is_empty() {
+            words.push(said.to_string());
+        }
+        (words, unknown)
     }
 
     /// The check on real inputs ended and the read after it landed: the runs
     /// compared agree — on to the write; else the run ends, saying what it
-    /// found or how it ended; or that the project could not be read, when the
-    /// read after it failed.
+    /// found or how it ended.
     fn plan_run_inputs_ended(&mut self, mut f: Finishing) {
-        if let Some(why) = self.plan_run_unread() {
-            self.plan_run_finish_unread(f, &why);
-            return;
-        }
         let read = &self.snapshot.inputs;
         let found = read.fresh().map(|r| (r.counts.runs, r.counts.different));
         let (words, state) = match (read.row(), found) {
@@ -355,11 +389,13 @@ impl App {
                     .as_ref()
                     .and_then(|r| r.status.clone())
                     .unwrap_or_default();
+                let unread = self.plan_run_ended_unread("; ");
                 let ended = (self.run.as_ref())
                     .map(|r| (&r.narrator, r.narrator.ending(code, signal.as_deref())));
                 let words = match ended {
                     Some((n, Ending::Refused)) => format!(
-                        "The check on real inputs was refused: {} — the program was not written.",
+                        "The check on real inputs was refused: {}{unread} — the program was not \
+                         written.",
                         n.refusal()
                     ),
                     Some((_, Ending::Done | Ending::Red)) if read.said.is_some() => {
@@ -373,7 +409,8 @@ impl App {
                             .into()
                     }
                     Some((n, _)) => format!(
-                        "The check on real inputs did not end well ({}) — read the log (L); the \
+                        "The check on real inputs did not end well ({}{unread}) — read the log \
+                         (L); the \
                          program was not written.",
                         n.outcome_words(code, signal.as_deref())
                     ),
@@ -399,21 +436,44 @@ impl App {
 
     /// The write ended and the read after it landed: written, not written
     /// (it differs on a sample, or does not build), refused — said in the
-    /// act's own words — and the run ends. All of it is what the command said
-    /// and the folder the run was given: nothing is read from the rows, so a
-    /// read that failed after the write changes no word of it.
+    /// act's own words — and the run ends.
     fn plan_run_write_ended(&mut self, mut f: Finishing) {
+        let Some(run) = self.plan_run.as_ref() else {
+            return;
+        };
+        let (words, state) = self.plan_run_write_words(run);
+        self.plan_run_said(
+            format!("the plan run: {words}"),
+            match state {
+                Some(true) => runlog::Tone::Good,
+                Some(false) => runlog::Tone::Warn,
+                None => runlog::Tone::Plain,
+            },
+        );
+        f.said.push(words);
+        f.state = state;
+        self.plan_run_finish_done(f);
+    }
+
+    /// How `run`'s write ended, and the state it leaves: all of it is what
+    /// the command said and the folder the run was given, nothing is read
+    /// from the project.
+    fn plan_run_write_words(&self, run: &PlanRun) -> (String, Option<bool>) {
         let (code, signal) = self
             .run
             .as_ref()
             .and_then(|r| r.status.clone())
             .unwrap_or_default();
-        let folder = match self.plan_run.as_ref().map(|r| &r.finish) {
-            Some(Consent::Named { folder, .. }) => self.shown_path(folder, usize::MAX),
+        let folder = match &run.finish {
+            Consent::Named { folder, .. } => self.shown_path(folder, usize::MAX),
             _ => String::new(),
         };
         let signal = signal.as_deref();
-        let (words, state) = match self.run.as_ref().map(|r| &r.narrator) {
+        let unread = match run.ended_unread {
+            true => format!("; {ENDED_UNREAD}"),
+            false => String::new(),
+        };
+        match self.run.as_ref().map(|r| &r.narrator) {
             Some(n) if n.export_done(code, signal) => (
                 format!(
                     "The program is {}: build it there with {}.",
@@ -431,31 +491,20 @@ impl App {
             ),
             Some(n) if n.ending(code, signal) == Ending::Refused => (
                 format!(
-                    "The program was not written: {} — {ANOTHER_FOLDER}.",
+                    "The program was not written: {}{unread} — {ANOTHER_FOLDER}.",
                     n.refusal()
                 ),
                 None,
             ),
             Some(n) => (
                 format!(
-                    "The program was not written ({}) — read the log (L).",
+                    "The program was not written ({}{unread}) — read the log (L).",
                     n.outcome_words(code, signal)
                 ),
                 None,
             ),
             None => ("The program was not written.".into(), None),
-        };
-        self.plan_run_said(
-            format!("the plan run: {words}"),
-            match state {
-                Some(true) => runlog::Tone::Good,
-                Some(false) => runlog::Tone::Warn,
-                None => runlog::Tone::Plain,
-            },
-        );
-        f.said.push(words);
-        f.state = state;
-        self.plan_run_finish_done(f);
+        }
     }
 
     /// The run ends with its end's steps' words.
@@ -476,7 +525,7 @@ impl App {
     pub(crate) fn plan_run_peek(&self) -> Option<crate::app::start_view::RunPeek> {
         let run = self.plan_run.as_ref()?;
         Some(crate::app::start_view::RunPeek {
-            paused: run.pause.is_some() && run.accepting.is_none(),
+            paused: self.plan_run_paused_now(),
             finishing: run
                 .finishing
                 .as_ref()
@@ -485,7 +534,7 @@ impl App {
             accepting: run.accepting.is_some(),
             sent_at: run.sent_at.filter(|_| run.sent),
             step: run.piece().map(|id| self.plan_run_step_words(id)),
-            pause_lines: if run.pause.is_some() && run.accepting.is_none() {
+            pause_lines: if self.plan_run_paused_now() {
                 self.plan_run_lines().unwrap_or_default()
             } else {
                 Vec::new()

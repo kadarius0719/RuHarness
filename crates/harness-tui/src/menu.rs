@@ -1498,7 +1498,7 @@ impl App {
         if self.plan_run.is_some() {
             for it in &mut items {
                 if starts_something(&it.action) {
-                    it.greyed = Some(crate::app::plan_run::PLAN_RUNNING.into());
+                    it.greyed = Some(self.plan_running().into());
                 }
             }
         }
@@ -1506,7 +1506,7 @@ impl App {
         if self.recheck_run.is_some() {
             for it in &mut items {
                 if starts_something(&it.action) {
-                    it.greyed = Some(crate::app::recheck_run::RECHECK_RUNNING.into());
+                    it.greyed = Some(self.recheck_running().into());
                 }
             }
         }

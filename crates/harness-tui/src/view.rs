@@ -2117,6 +2117,11 @@ fn unit_summary(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> 
     {
         stands.extend(wrapped(&line, inner, Style::default()));
     }
+    // It was in hand when that run was stopped while the project could not
+    // be read: said until it can be.
+    if let Some(line) = app.plan_run_not_known_line(&unit.unit.id) {
+        stands.extend(wrapped(line, inner, Style::default()));
+    }
     // What checks a file piece: a test program made since 2026-11-29 makes
     // and reads files in a folder of its own; an older one ran where no file
     // could be opened, so the program's own runs, the features, are that
@@ -2937,6 +2942,9 @@ fn proposal_block(
             "Enter, then Edit from the chat's proposal… — opens it in your editor against your \
              {noun} file"
         )
+    } else if app.unread().is_some() {
+        // Enter opens the row's menu then: its first item is to read again.
+        format!("Enter, then Write your {noun} file — opens it in your editor to change and save")
     } else {
         format!("Enter: Write your {noun} file — opens it in your editor to change and save")
     };
@@ -3120,7 +3128,9 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
                 ],
                 width,
             )));
-            let what = if app.recheck_run.is_some() {
+            let what = if app.recheck_run.is_some() && app.run_stands() {
+                "their re-check on this computer waits until the project can be read".to_string()
+            } else if app.recheck_run.is_some() {
                 "being re-checked on this computer now".to_string()
             } else {
                 crate::app::recheck_run::recheck_here_words(ids.len())
@@ -5130,7 +5140,7 @@ fn activity_row(app: &mut App, area: Rect) -> Line<'static> {
             let reason = menu_reason_rows(app, width.saturating_sub(taken + 1));
             said_why = reason.is_some();
             let heartbeat = chat_heartbeat(app);
-            let text = match (app.chat_waits_why(app.now), &app.last) {
+            let text = match (app.chat_waits_why(app.now), app.last_shown()) {
                 // A focused greyed item's reason is never cut: it takes
                 // this row while the menu is open and goes on in the notice
                 // row (the whole-journey check, item 13).
@@ -5245,6 +5255,9 @@ pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
             elapsed_words(heard)
         ),
         WaitState::Told => format!("Chat is told the outcome, then answers {turn}{piece}"),
+        WaitState::Held => {
+            format!("The chat waits until the project can be read — then {turn}{piece} goes on")
+        }
         WaitState::Quiet { heard } => format!(
             "Chat quiet {} — its reply ended; the command has not been asked again",
             elapsed_words(heard)
@@ -5277,6 +5290,9 @@ enum WaitState {
     },
     /// The cockpit holds a request of the chat's: it is told the outcome.
     Told,
+    /// Likewise, and it is told nothing until the project can be read: a run
+    /// waits for that ([`App::run_waits`]).
+    Held,
     /// No reply runs and the command was not asked again.
     Quiet {
         /// Since Claude Code last printed anything.
@@ -5299,6 +5315,8 @@ fn chat_wait(app: &App) -> Option<ChatWait> {
             for_: d,
             heard: app.chat.heard_ago(now),
         }
+    } else if app.chat.turn && app.run_waits() {
+        WaitState::Held
     } else if app.chat.turn {
         WaitState::Told
     } else {
@@ -5342,6 +5360,9 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
                     elapsed_words(for_),
                     elapsed_words(heard)
                 ),
+                WaitState::Held => {
+                    format!("waiting until the project can be read — then {turn} goes on")
+                }
                 WaitState::Told => {
                     format!(
                         "waiting for the chat to answer {turn} — it is told how the command ended"
@@ -5356,6 +5377,13 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
                 }
             },
         ));
+    }
+    // A run that waits for the project.
+    if app.run_stands() {
+        let piece = (app.plan_run.as_ref().and_then(|r| r.piece()))
+            .or(app.recheck_run.as_ref().and_then(|r| r.piece()))
+            .map(str::to_string);
+        return Some((piece, "waiting until the project can be read".into()));
     }
     // The person's own hand-off: theirs to answer.
     if app.last_waiting {
@@ -5581,7 +5609,7 @@ fn last_rows(app: &App, width: usize) -> Option<(String, Option<String>)> {
     if !app.last_wraps || app.running || matches!(app.mode, Mode::Menu(_)) {
         return None;
     }
-    let last = app.last.as_ref()?;
+    let last = app.last_shown()?;
     if app.chat_waits_why(app.now).is_some() || chat_heartbeat(app).is_some() {
         return None;
     }
@@ -5600,7 +5628,7 @@ fn last_rows(app: &App, width: usize) -> Option<(String, Option<String>)> {
     };
     let untimed = match last.rsplit_once(" (") {
         Some((head, time)) if time.ends_with(')') => head,
-        _ => last.as_str(),
+        _ => &*last,
     };
     let short = display::line(&format!("Last: {untimed}"));
     let cut = || {
@@ -8274,9 +8302,12 @@ pub(crate) mod tests {
     mod tools;
     /// While the project cannot be read: the standing line, the card, the one
     /// Next step, and a good read taking it all away (2026-12-27).
-    mod unread;
+    pub(crate) mod unread;
     /// While the project cannot be read, nothing that goes by it starts.
     mod unread_starts;
+    /// While the project cannot be read, a run that is on waits, and the
+    /// screens say so.
+    mod unread_waits;
     /// Every Next line has a step Space can do; an answer cut short says
     /// what to raise (2026-12-16).
     mod ways_out;

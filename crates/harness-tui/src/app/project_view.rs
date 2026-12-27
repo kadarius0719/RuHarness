@@ -1394,7 +1394,7 @@ impl App {
             return Some("a command is running (one at a time)".into());
         }
         if self.recheck_run.is_some() {
-            return Some(super::recheck_run::RECHECK_RUNNING.into());
+            return Some(self.recheck_running().into());
         }
         if !self.kept_edits.is_empty() {
             return Some("a hand edit is kept — record or discard it first (E)".into());

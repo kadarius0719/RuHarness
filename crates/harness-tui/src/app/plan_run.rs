@@ -38,6 +38,14 @@ use harness_core::not_judged::KeptFor;
 /// What the person's own acts say while a run is on (greyed and refused).
 pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this step";
 
+/// The same while the run waits for a project that cannot be read
+/// ([`App::run_stands`]): no step is in hand, so Esc stops it at once.
+pub const PLAN_WAITS: &str = "the plan run waits until the project can be read — Esc stops it";
+
+/// What is added of a command that ended with neither its yes nor its no
+/// while the project could not be read (usually because of that).
+pub(super) const ENDED_UNREAD: &str = "the project could not be read when it ended";
+
 /// The chat's silence the run does not wait past: no output for this long
 /// while it owes some. The run stops that chat; its piece is not moved.
 pub const SILENCE: Duration = Duration::from_secs(15 * 60);
@@ -48,6 +56,9 @@ pub const SILENCE: Duration = Duration::from_secs(15 * 60);
 /// is in hand (a judge's run or an Accept is never cut short): then the run
 /// stops that piece's chat, and the piece is not moved.
 pub const PIECE_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+/// The exit status of a check that ended red: its no.
+pub(super) const RED: i32 = harness_core::error::EXIT_RED as i32;
 
 /// How near the usage limit's reset must be for a run to wait for it: five
 /// and a half hours. The Claude subscription's short window is five hours,
@@ -88,6 +99,19 @@ impl Pause {
             Some(at) => format!("at {at}"),
             None => format!("in {}", self.left),
         }
+    }
+
+    /// Its time has come, by either clock.
+    fn over(&self, now: Instant, wall: std::time::SystemTime) -> bool {
+        now >= self.until || wall >= self.until_wall
+    }
+
+    /// Keep the time left current: by whichever clock says less (the wall
+    /// clock after a sleep).
+    fn count_down(&mut self, now: Instant, wall: std::time::SystemTime) {
+        let by_wall = self.until_wall.duration_since(wall).unwrap_or_default();
+        let left = self.until.saturating_duration_since(now).min(by_wall);
+        self.left = left_words(now + left, now);
     }
 }
 
@@ -379,6 +403,47 @@ pub enum Stop {
 
 const AGAIN: &str = "Space on the tool row starts a new run over what is left";
 
+/// The way out of [`Stop::ThreeNotJudged`], after its first part.
+const AGAIN_WITHOUT: &str = "Space on the tool row starts a new run over what is left, without \
+                             them: it goes on with the later pieces";
+
+/// The way out of the usage limit, its reset said, and not said.
+const AGAIN_THEN: &str = "Space on the tool row starts a new run then";
+const AGAIN_WHEN: &str = "Space on the tool row starts a new run when it resets";
+
+/// The way out once something else is put right first.
+const AGAIN_NEW: &str = "Space on the tool row starts a new run";
+
+/// The way out of a plan out of date.
+const WHAT_FIRST: &str = "Space on the tool row shows what to do first";
+
+/// Every ending of a run's end words that says what Space does, a longer
+/// one before one that begins it.
+const SPACE_ENDINGS: [&str; 8] = [
+    AGAIN_WITHOUT,
+    AGAIN,
+    AGAIN_WHEN,
+    AGAIN_THEN,
+    AGAIN_NEW,
+    WHAT_FIRST,
+    finish::ANOTHER_FOLDER,
+    recheck_run::THE_REST,
+];
+
+/// `words` of a run's end without the endings that say what Space does
+/// ([`SPACE_ENDINGS`]), each with what joins it to the words before it: while
+/// the project cannot be read Space reads it again. Any other words are left
+/// as they are.
+pub(crate) fn without_space_endings(words: &str) -> String {
+    let mut out = words.to_string();
+    for ending in SPACE_ENDINGS {
+        for lead in ["; then ", ", then ", " — ", "; "] {
+            out = out.replace(&format!("{lead}{ending}"), "");
+        }
+    }
+    out
+}
+
 /// What three pieces in a row not moved may mean, until the check-up of
 /// this computer says ([`super::checkup`]).
 pub(crate) const SETUP_DOUBT: &str = "something may be wrong with the setup";
@@ -424,8 +489,7 @@ fn three_not_judged(three: &[(String, KeptFor); 3]) -> (String, String) {
         ),
         format!(
             "{first}open one and press i: its card says what stands in the way and, once that is \
-             gone, what judges it; {AGAIN}, without them: it goes on with the \
-             later pieces"
+             gone, what judges it; {AGAIN_WITHOUT}"
         ),
     )
 }
@@ -446,14 +510,9 @@ impl Stop {
             ),
             Stop::Unavailable(why) => (
                 format!("the chat cannot be used: {why}"),
-                "check the chat's connection (the tool row's menu), then Space on the tool row \
-                 starts a new run"
-                    .into(),
+                format!("check the chat's connection (the tool row's menu), then {AGAIN_NEW}"),
             ),
-            Stop::Stale(why) => (
-                format!("the plan is out of date: {why}"),
-                "Space on the tool row shows what to do first".into(),
-            ),
+            Stop::Stale(why) => (format!("the plan is out of date: {why}"), WHAT_FIRST.into()),
             Stop::ThreeInARow([a, b, c]) => (
                 format!(
                     "three pieces in a row could not be moved, {a}, {b} and {c} — {SETUP_DOUBT}"
@@ -469,16 +528,13 @@ impl Stop {
             Stop::Quit => ("you quit".into(), "start the cockpit again".into()),
             Stop::LeftScreen => (
                 "you left the tool's screen".into(),
-                "open the tool again, then Space on the tool row starts a new run".into(),
+                format!("open the tool again, then {AGAIN_NEW}"),
             ),
             Stop::UsageLimit(Some(w)) => (
                 format!("{LIMIT_REACHED} — it resets in {w}"),
-                "Space on the tool row starts a new run then".into(),
+                AGAIN_THEN.into(),
             ),
-            Stop::UsageLimit(None) => (
-                LIMIT_REACHED.into(),
-                "Space on the tool row starts a new run when it resets".into(),
-            ),
+            Stop::UsageLimit(None) => (LIMIT_REACHED.into(), AGAIN_WHEN.into()),
         }
     }
 
@@ -511,7 +567,7 @@ impl Stop {
     }
 }
 
-fn capitalized(s: &str) -> String {
+pub(super) fn capitalized(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
@@ -697,6 +753,25 @@ pub struct PlanRun {
     limit: Option<Option<i64>>,
     /// The run waits for the usage limit's reset.
     pause: Option<Pause>,
+    /// What came while the project could not be read and is decided by the
+    /// project: kept as it came until the run goes on. The reply of the
+    /// current piece's chat ended in an error of the person's account (its
+    /// words).
+    account: Option<String>,
+    /// Likewise: the chat said it cannot be used.
+    unavailable: bool,
+    /// The act whose trouble is [`Self::act_trouble`] ended with neither its
+    /// yes nor its no, and the read after it failed.
+    act_unread: bool,
+    /// The run's own command (an Accept, the last re-check, a step of its
+    /// end) ended, and the read after it failed.
+    ended_unread: bool,
+    /// When the run was last seen waiting for the project
+    /// ([`App::plan_run_waits`]).
+    waited: Option<Instant>,
+    /// The piece in hand when the run was stopped while the project could
+    /// not be read, and its command had not said what came of it.
+    pub not_known: Option<String>,
 }
 
 impl PlanRun {
@@ -712,6 +787,28 @@ impl PlanRun {
             .last_mut()
             .filter(|(p, _)| p == id && self.sent)
             .map(|(_, s)| s)
+    }
+
+    /// The run's own command (an Accept, the last re-check, a step of its
+    /// end) ended and the read after it failed: kept, and whether there was
+    /// one. Asked only while no command runs.
+    pub(super) fn own_ended_unread(&mut self) -> bool {
+        let ended = self.accepting.as_ref().is_some_and(|a| a.started)
+            || self.recheck.as_ref().is_some_and(|r| r.started)
+            || self.finishing.as_ref().is_some_and(|f| f.started);
+        self.ended_unread |= ended;
+        ended
+    }
+
+    /// The run is seen at `now`, waiting for the project or (`over`) going on
+    /// again: since it was last seen so, the piece's time ([`PIECE_LIMIT`])
+    /// did not run when its chat owed nothing (`idle`), for then the run only
+    /// waited. A reply that goes on meanwhile is the chat's own time.
+    fn seen_waiting(&mut self, now: Instant, idle: bool, over: bool) {
+        let since = std::mem::replace(&mut self.waited, (!over).then_some(now));
+        if let (Some(since), Some(at), true) = (since, self.sent_at.as_mut(), idle) {
+            *at += now.saturating_duration_since(since);
+        }
     }
 }
 
@@ -865,14 +962,23 @@ impl App {
     /// The status line's forms, longest first.
     fn plan_run_lines(&self) -> Option<Vec<String>> {
         let run = self.plan_run.as_ref()?;
+        let waits = self.run_stands();
         // Waiting for the reset (a green piece's Accept, in hand, says
         // its own step).
-        if let Some(p) = run.pause.as_ref().filter(|_| run.accepting.is_none()) {
-            let on = p.goes_on();
+        if let Some(p) = run.pause.as_ref().filter(|_| self.plan_run_paused_now()) {
+            let mut on = p.goes_on();
+            if waits {
+                on.push_str(", once the project can be read");
+            }
             return Some(vec![
                 format!("Paused: {LIMIT_REACHED} — the run goes on {on} · Esc ends it"),
                 format!("Paused at your Claude usage limit — the run goes on {on} · Esc ends it"),
                 format!("Paused: usage limit — goes on {on} · Esc ends it"),
+            ]);
+        }
+        if waits {
+            return Some(vec![
+                "The plan run waits until the project can be read · Esc stops it".into(),
             ]);
         }
         let (end, short_end) = if run.esc {
@@ -917,6 +1023,19 @@ impl App {
             format!("Piece {at} of {n}: {what_in_full} · {count} · {not_moved} · {short_end}"),
             format!("Piece {at} of {n}: {what_short} · {count} · {not_moved} · {short_end}"),
         ])
+    }
+
+    /// The run waits for the usage limit's reset and for nothing else: its
+    /// time has not come (once it has, a run that cannot go on yet waits for
+    /// the project alone), and no Accept is in hand.
+    fn plan_run_paused_now(&self) -> bool {
+        let Some(run) = self.plan_run.as_ref() else {
+            return false;
+        };
+        run.accepting.is_none()
+            && run.pause.as_ref().is_some_and(|p| {
+                !self.run_stands() || !p.over(self.screen_now(), self.runlog.wall_now())
+            })
     }
 
     /// What the loop compares to draw a frame after the run's step.
@@ -1038,7 +1157,7 @@ impl App {
     pub(super) fn plan_run_start(&mut self, shown: Vec<String>, choice: RunChoice) {
         self.refresh_holder();
         let refusal = if self.plan_run.is_some() {
-            Some(PLAN_RUNNING.to_string())
+            Some(self.plan_running().to_string())
         } else {
             self.busy()
                 .or_else(|| self.question_open_refusal())
@@ -1065,6 +1184,7 @@ impl App {
         self.last_good = false;
         // The last run's reasons go: this run says its own.
         self.last_not_moved.clear();
+        self.last_not_known = None;
         self.last_spent.clear();
         self.runlog.push(
             runlog::Kind::Cockpit,
@@ -1126,6 +1246,12 @@ impl App {
             finishing: None,
             limit: None,
             pause: None,
+            account: None,
+            unavailable: false,
+            act_unread: false,
+            ended_unread: false,
+            waited: None,
+            not_known: None,
         });
         // The last run's record goes: this run's replaces it.
         self.plan_record_now();
@@ -1133,12 +1259,19 @@ impl App {
 
     /// Esc while a run is on: it stops after the step in hand.
     pub(super) fn plan_run_esc(&mut self) {
+        let stands = self.run_stands();
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
         // Paused: no step is in hand, so the run ends at once.
         if run.pause.is_some() {
             self.plan_run_stop(Stop::Esc);
+            return;
+        }
+        // Waiting for the project: no step is in hand either, and the run's
+        // next step stops it, saying what is known of the piece.
+        if stands {
+            run.esc = true;
             return;
         }
         if run.esc {
@@ -1396,10 +1529,12 @@ impl App {
             "red" => Some(format!("{step} did not pass the checks")),
             _ => None,
         };
+        let unread = self.asks.reaped_unread;
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
         run.act_open = false;
+        run.act_unread = unread && matches!(word, "failed" | "refused");
         if word == "interrupted" {
             run.error = Some(words.clone());
         }
@@ -1431,12 +1566,7 @@ impl App {
         stopped: bool,
         (account, usage_limit): (bool, Option<Option<i64>>),
     ) {
-        let green = self
-            .plan_run
-            .as_ref()
-            .and_then(PlanRun::piece)
-            .map(str::to_string)
-            .is_some_and(|id| self.plan_run_green_try(&id).is_some());
+        let waits = self.run_waits();
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
@@ -1448,19 +1578,40 @@ impl App {
         }
         run.turn_ended = true;
         if let Some(e) = error {
-            let words = format!("the chat's reply ended in an error: {e}");
             if let Some(reset) = usage_limit {
                 run.limit = Some(reset);
-            } else if account && !green {
-                run.error = Some(words);
+            } else if account && waits {
+                // Whether the piece is green is the project's to say.
+                run.account = Some(e);
             } else {
-                run.turn_error
-                    .get_or_insert(format!("its reply ended in an error: {e}"));
-                run.trouble.get_or_insert(words);
+                self.plan_run_reply_error(&e, account);
             }
         }
         if stopped {
             self.plan_run_stop(Stop::ChatStopped);
+        }
+    }
+
+    /// The current piece's chat's reply ended in the error `e`, not the usage
+    /// limit's: one of the person's `account` stops the run unless this run
+    /// made the piece green; any other is the piece's trouble.
+    fn plan_run_reply_error(&mut self, e: &str, account: bool) {
+        let green = self
+            .plan_run
+            .as_ref()
+            .and_then(PlanRun::piece)
+            .map(str::to_string)
+            .is_some_and(|id| self.plan_run_green_try(&id).is_some());
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        let words = format!("the chat's reply ended in an error: {e}");
+        if account && !green {
+            run.error = Some(words);
+        } else {
+            run.turn_error
+                .get_or_insert(format!("its reply ended in an error: {e}"));
+            run.trouble.get_or_insert(words);
         }
     }
 
@@ -1496,6 +1647,20 @@ impl App {
             self.chat.problem = None;
         }
         true
+    }
+
+    /// The chat said it cannot be used, and not by a process that ended by
+    /// itself: while the run waits for the project, kept until it goes on
+    /// (`true`); at any other time the run's end, now.
+    pub(super) fn plan_run_unavailable_kept(&mut self) -> bool {
+        let waits = self.run_waits();
+        match self.plan_run.as_mut().filter(|_| waits) {
+            Some(run) => {
+                run.unavailable = true;
+                true
+            }
+            None => false,
+        }
     }
 
     /// The run stops the current piece's chat (silent too long, past the
@@ -1567,18 +1732,8 @@ impl App {
         }
     }
 
-    /// The last read of the project failed, so what is on screen is older:
-    /// why, in the run's words.
-    fn plan_run_unread(&self) -> Option<String> {
-        self.unread_line()
-            .map(|e| format!("the project could not be read ({e})"))
-    }
-
     /// Why the current piece cannot be run on the plan as read, if so.
     fn plan_run_stale(&self, id: &str) -> Option<String> {
-        if let Some(why) = self.plan_run_unread() {
-            return Some(why);
-        }
         let Some(since) = self.snapshot.since_scan() else {
             return Some("nothing is scanned".into());
         };
@@ -1615,6 +1770,19 @@ impl App {
         if self.running {
             return Command::None;
         }
+        // The one look: while the project cannot be read the run waits, and
+        // nothing below decides, starts or sends anything.
+        if self.unread().is_some() {
+            self.plan_run_waits(now);
+            return Command::None;
+        }
+        let kept = run.waited.is_some() || run.account.is_some() || run.unavailable;
+        if kept && self.plan_run_goes_on(now) {
+            return Command::None;
+        }
+        let Some(run) = self.plan_run.as_ref() else {
+            return Command::None;
+        };
         if run.finishing.is_some() {
             return self.plan_run_finish_step(now);
         }
@@ -1766,6 +1934,52 @@ impl App {
         Command::None
     }
 
+    /// The run's step while the project cannot be read: it waits. Nothing is
+    /// decided; what comes meanwhile is kept where it came (the outcome owed
+    /// to the chat and the chat's requests in [`super::asks::Asks`], the rest
+    /// in the run). Only the clocks are kept, and the person's Esc ends the
+    /// run once no read is on its way.
+    fn plan_run_waits(&mut self, now: Instant) {
+        let idle = !self.chat.owes_output();
+        let wall = self.runlog.wall_now();
+        let reading = self.load_request.is_some() || self.loading;
+        let Some(run) = self.plan_run.as_mut() else {
+            return;
+        };
+        run.seen_waiting(now, idle, false);
+        if let Some(p) = run.pause.as_mut() {
+            p.count_down(now, wall);
+        }
+        if run.esc && !reading {
+            self.plan_run_stop(Stop::Esc);
+        }
+    }
+
+    /// The first step after a wait: what came meanwhile and is the project's
+    /// to decide is decided now, by the project as it is. `true` when that
+    /// ended the run.
+    fn plan_run_goes_on(&mut self, now: Instant) -> bool {
+        let idle = !self.chat.owes_output();
+        let Some(run) = self.plan_run.as_mut() else {
+            return true;
+        };
+        run.seen_waiting(now, idle, true);
+        let account = run.account.take();
+        let unavailable = std::mem::take(&mut run.unavailable);
+        if let Some(e) = account {
+            self.plan_run_reply_error(&e, true);
+        }
+        // Put right meanwhile (the person's Check again): the piece's chat is
+        // gone, and that is decided as at any other time.
+        let why = self.chat_unavailable().filter(|_| unavailable);
+        if let Some(why) = why {
+            self.plan_run_stop(Stop::Unavailable(why));
+            self.chat_trouble_seen();
+            return true;
+        }
+        false
+    }
+
     /// Send the current piece's message to a new chat (the person's draft
     /// and the focus untouched), once nothing holds it: the old chat ends
     /// as with the person's New chat — whatever state the last piece left
@@ -1914,6 +2128,7 @@ impl App {
                 run.act_open = false;
                 run.act_trouble = None;
                 run.act_bare = false;
+                run.act_unread = false;
                 run.trouble = None;
                 run.turn_error = None;
                 run.foreign = false;
@@ -2080,6 +2295,7 @@ impl App {
                 run.error = None;
                 run.act_trouble = None;
                 run.act_bare = false;
+                run.act_unread = false;
                 run.trouble = None;
                 run.turn_error = None;
                 run.foreign = false;
@@ -2105,12 +2321,8 @@ impl App {
         let Some(p) = run.pause.as_mut() else {
             return;
         };
-        if now < p.until && wall < p.until_wall {
-            // The time left by whichever clock says less (the wall clock
-            // after a sleep).
-            let by_wall = p.until_wall.duration_since(wall).unwrap_or_default();
-            let left = p.until.saturating_duration_since(now).min(by_wall);
-            p.left = left_words(now + left, now);
+        if !p.over(now, wall) {
+            p.count_down(now, wall);
             return;
         }
         run.pause = None;
@@ -2280,7 +2492,11 @@ impl App {
                         .and_then(|a| outcome_reason("its Rust", &a.record.outcome)),
                     _ => None,
                 });
-            return recorded.flatten().unwrap_or(t);
+            let t = recorded.flatten().unwrap_or(t);
+            return match run.act_unread {
+                true => format!("{t}; {ENDED_UNREAD}"),
+                false => t,
+            };
         }
         if let Some(t) = run.trouble.clone() {
             return t;
@@ -2421,6 +2637,15 @@ impl App {
         ))
     }
 
+    /// The card's line for the piece in hand when the last run was stopped
+    /// while the project could not be read, for as long as it cannot be: once
+    /// it is read, the project says what came of it.
+    pub fn plan_run_not_known_line(&self, id: &str) -> Option<&'static str> {
+        let theirs = self.last_not_known.as_deref() == Some(id) && self.plan_run.is_none();
+        (theirs && self.unread().is_some())
+            .then_some("The last plan run was stopped before it could read what came of it.")
+    }
+
     /// On to the next piece, or the run's end.
     fn plan_run_next(&mut self) {
         let Some(run) = self.plan_run.as_mut() else {
@@ -2440,6 +2665,7 @@ impl App {
         run.error = None;
         run.act_trouble = None;
         run.act_bare = false;
+        run.act_unread = false;
         run.trouble = None;
         run.turn_error = None;
         run.foreign = false;
@@ -2528,8 +2754,11 @@ impl App {
                 });
             return match gated {
                 Ok(p) => {
-                    if let Some(a) = self.plan_run.as_mut().and_then(|r| r.accepting.as_mut()) {
-                        a.started = true;
+                    if let Some(run) = self.plan_run.as_mut() {
+                        run.ended_unread = false;
+                        if let Some(a) = run.accepting.as_mut() {
+                            a.started = true;
+                        }
                     }
                     self.runlog.push(
                         runlog::Kind::Cockpit,
@@ -2566,7 +2795,7 @@ impl App {
                 harness_core::UnitStatus::Verified | harness_core::UnitStatus::Merged
             ) && u.attempt(&acc.attempt).is_some_and(|a| a.record.promoted)
         });
-        let ended = self.last.clone().unwrap_or_default();
+        let ended = self.last.clone().unwrap_or_default() + &self.plan_run_ended_unread("; ");
         if let Some(run) = self.plan_run.as_mut() {
             run.accepting = None;
         }
@@ -2597,6 +2826,27 @@ impl App {
         Command::None
     }
 
+    /// `lead` and [`ENDED_UNREAD`] when the run's own command that ended last
+    /// ended with neither its yes (exit 0) nor its no while the project could
+    /// not be read; else nothing.
+    fn plan_run_ended_unread(&self, lead: &str) -> String {
+        let neither = !matches!(self.ended_with(), Some(0 | RED));
+        match self.plan_run.as_ref() {
+            Some(run) if run.ended_unread && neither => format!("{lead}{ENDED_UNREAD}"),
+            _ => String::new(),
+        }
+    }
+
+    /// The exit status of the command that ran last, once it has ended by
+    /// itself.
+    pub(super) fn ended_with(&self) -> Option<i32> {
+        let run = self.run.as_ref().filter(|_| !self.running)?;
+        match run.status.as_ref()? {
+            (code, None) => *code,
+            _ => None,
+        }
+    }
+
     /// The end's Re-check: started once quiet with the chat idle, through
     /// its gates; its result said in the end line.
     fn plan_run_recheck_step(&mut self, now: Instant) -> Command {
@@ -2618,8 +2868,11 @@ impl App {
                 .and_then(|p| self.act_gate(&p).map(|()| p));
             return match gated {
                 Ok(p) => {
-                    if let Some(r) = self.plan_run.as_mut().and_then(|r| r.recheck.as_mut()) {
-                        r.started = true;
+                    if let Some(run) = self.plan_run.as_mut() {
+                        run.ended_unread = false;
+                        if let Some(r) = run.recheck.as_mut() {
+                            r.started = true;
+                        }
                     }
                     self.runlog.push(
                         runlog::Kind::Cockpit,
@@ -2686,8 +2939,9 @@ impl App {
         } else if exit != "exit 0" {
             (
                 format!(
-                    "The last re-check did not finish: {exit} — read the log (L), then choose \
+                    "The last re-check did not finish: {exit}{} — read the log (L), then choose \
                      {} in the tool row's menu.",
+                    self.plan_run_ended_unread("; "),
                     menu::recheck_behind_label(rc.pieces.len())
                 ),
                 false,
@@ -2810,12 +3064,19 @@ impl App {
                 self.asks.show_next(self.now);
             }
         }
-        let what = why.sentence();
+        // While the project cannot be read: what is known of the step in hand
+        // all the same is counted, and the stop's way out, a new run, is not
+        // offered.
+        let unread = self.plan_run_stopped_unread(&mut run);
+        let what = match &unread {
+            Some(_) => without_space_endings(&why.sentence()),
+            None => why.sentence(),
+        };
         let at = match totals_words(&run.spent) {
             Some(t) => format!("{piece} after {t}"),
             None => piece.clone(),
         };
-        let line = match run.choice {
+        let mut line = match run.choice {
             RunChoice::Accept => {
                 let mut line = format!(
                     "The plan run stopped at {at}: {what}. {}",
@@ -2839,8 +3100,13 @@ impl App {
                 counted(&capitalized(&green_words(run.green.len())), &run.not_moved)
             ),
         };
+        if let Some(words) = &unread {
+            line.push(' ');
+            line.push_str(words);
+        }
         self.plan_record_ended(&run, true, &line, &[]);
         self.last_not_moved = run.not_moved;
+        self.last_not_known = run.not_known;
         self.last_spent = run.spent;
         self.last = Some(line.clone());
         self.last_stopped = true;
@@ -2855,7 +3121,19 @@ impl App {
         if !matches!(why, Stop::Quit | Stop::LeftScreen) && self.snapshot.unit(&piece).is_some() {
             self.select(Selection::Unit(piece));
         }
-        self.say(line.clone());
+        match unread {
+            // The status line has it whole ("Ready. Last: …"): no notice over
+            // the line that says the project cannot be read.
+            Some(_) => {
+                self.notice = None;
+                // A Continue of the piece in hand waited with the run: it does
+                // not start by itself now.
+                self.chat_asks_instead(self.screen_now(), super::asks::RUN_STOPPED);
+            }
+            None => self.say(line.clone()),
+        }
+        // The chat hears what it is owed, as it does with no run on.
+        self.chat_told_unread();
         // A stop the run decided itself opens its report; never the
         // person's own.
         if why.by_the_run() {
@@ -2866,6 +3144,80 @@ impl App {
         if matches!(why, Stop::ThreeInARow(_)) {
             self.checkup = Some(super::checkup::CheckUp::new(line, what));
         }
+    }
+
+    /// What a stop of `run` adds while the project cannot be read (`None`
+    /// when it can): what is known of the end's step in hand, that the project
+    /// could not be read and why, and what is not known. The run's own
+    /// command has the word where it holds one: an Accept that ended with exit
+    /// 0 is counted as accepted. Else the piece in hand is in no count.
+    fn plan_run_stopped_unread(&self, run: &mut PlanRun) -> Option<String> {
+        let why = self.unread_line()?;
+        let exit = self.ended_with();
+        // Said once, of the stop.
+        run.ended_unread = false;
+        let mut words = Vec::new();
+        let mut not_known = None;
+        if let Some(f) = &run.finishing {
+            let (said, unknown) = self.plan_run_finish_unread(run, f);
+            words.extend(said);
+            not_known = unknown.map(str::to_string);
+        } else if let Some(r) = &run.recheck {
+            match exit.filter(|_| r.started) {
+                _ if !r.started => words.push("The last re-check was not started.".into()),
+                // The names are the run's own: what it started the re-check
+                // for, listed at a good read (`plan_run_end`).
+                Some(0) => words.push(format!(
+                    "The last re-check was green for {}.",
+                    named(&r.pieces)
+                )),
+                // Exit 10 says that a piece is red. Which one, only the
+                // command's own line does ("verify: u-b (2 of 3)"): it stops
+                // at the first that is red.
+                Some(RED) => {
+                    let on = self.run.as_ref().and_then(|r| r.narrator.sweep_at());
+                    words.push(match on {
+                        Some(on) => format!("The last re-check found {on} red."),
+                        None => "The last re-check found a piece red: read the log (L).".into(),
+                    });
+                }
+                _ => not_known = Some("the last re-check".into()),
+            }
+        } else if let Some(id) = run.piece().map(str::to_string) {
+            match &run.accepting {
+                // Its green try was read before the project could not be: it
+                // waits for the person's Accept, as any stop says.
+                Some(a) if !a.started => {}
+                Some(_) => {
+                    run.green.retain(|g| *g != id);
+                    if exit == Some(0) {
+                        run.accepted.push(id);
+                    } else {
+                        run.not_known = Some(id.clone());
+                        not_known = Some(id);
+                    }
+                }
+                None if run.sent => {
+                    run.not_known = Some(id.clone());
+                    not_known = Some(id);
+                }
+                None => {}
+            }
+        }
+        words.push(unread_then(&why, not_known.as_deref()));
+        Some(words.join(" "))
+    }
+}
+
+/// The last sentence of a stop while the project could not be read (`why`),
+/// with what came of nobody knows what, if anything.
+pub(super) fn unread_then(why: &str, not_known: Option<&str>) -> String {
+    let why = why.trim_end_matches('.');
+    match not_known {
+        Some(what) => format!(
+            "The project could not be read then ({why}); what came of {what} was not known."
+        ),
+        None => format!("The project could not be read then ({why})."),
     }
 }
 
