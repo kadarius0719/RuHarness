@@ -84,12 +84,15 @@ run steps 6, 7 and 8 for every piece in turn (each green try accepted through Ac
 checks), and re-check at the end every piece not yet checked on the program as it then stands
 (those it accepted, and those due a re-check from before the run). When it accepted a piece
 itself and the program is then finished, it goes on by itself: it checks the whole program on real
-inputs and, when every run agrees, writes the program to the folder its dialog named (`With y,
-once the last piece is accepted the program is also checked on real inputs and, when every run
-agrees, written to ~/cmark-rust as cmark (a folder of its own, outside this project).`, shown
+inputs and, when the runs compared agree, writes the program to the folder its dialog named (`With y,
+once the last piece is accepted the program is also checked on real inputs and, when the runs
+compared agree, written to ~/cmark-rust as cmark (a folder of its own, outside this project).`, shown
 only when the run holds the program's start and a folder and a name can be proposed). The status
-line says `checking on real inputs`, then `writing the Rust program`; the end line and the run's
-card add `831 real-input runs agree with the C. The program is written to ~/cmark-rust: build it
+line says `checking on real inputs`, then `writing the Rust program` (the check is passed over when
+its last report was made on this computer, is up to date and its runs agree; one that came with the
+project, or that an older version made and that leaves open whether a piece's C was in the program, is
+made again, and the log says why; it is never passed over where `harness run` would make it); the
+end line and the run's card add `831 real-input runs agree with the C. The program is written to ~/cmark-rust: build it
 there with cargo build --release.` (`…agree with the C, run one way only.` when the check ran the
 program one way), or why it was not written (`3 of 831 real-input runs differ:
 the program was not written.`, a sample that differs, a folder refused with the way out), and

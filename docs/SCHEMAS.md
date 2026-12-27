@@ -4648,8 +4648,9 @@ adoption file then lists, with `""`, each report there whose times do not all sa
 and sets the mark. `state status` asks and writes nothing of this down.
 
 `run` asks it of the check on real inputs before it passes over it ("After the last piece"), and the
-exported README of both checks. The cockpit's Inputs row and the cockpit's own run of a whole program do
-not ask it yet: they can still show a report that came with the project as this computer's.
+exported README of both checks. The cockpit's Inputs row says of a report from elsewhere what
+`state status` says, never what it found, and the cockpit's own run of a whole program makes that
+check again as `run` does.
 
 "Came with this project" says no more than that: the folder held the report on the day it was
 adopted. A copy of a project on the same computer, or one that was moved, is adopted again, and what
@@ -8136,19 +8137,25 @@ C, or no plan, are refused before anything runs.
 
 **After the last piece.** When every piece is in Rust (at the end of a run, or at its start), the
 run goes on to `harness inputs check` with no flags (`inputs::cmd_check`; passed over, with a
-line saying so, when its report is up to date — `inputs_check::State::Fresh` —, agrees and was made
-here ("Adoption of a ledger made elsewhere"); one that agrees and came with the project, or is not
-known to have been made on this computer, does not stand for the check, and the line says that it is
-made again for that). A report in which no run could be compared holds no difference, and the run
-goes on from it as from one that agrees. The line before the program is
+line saying so, when its report is up to date — `inputs_check::State::Fresh` —, holds no
+difference, was made here ("Adoption of a ledger made elsewhere") and does not leave open whether an
+accepted piece's C was in the program). One that is up to date and holds no difference but came with the
+project, is not known to have been made on this computer, or leaves that open does not stand for the
+check, and the line says that it is made again for that: `run: every piece is in Rust — now the check on
+many real inputs (its report is of a program perhaps without the Rust of u-caller, so it is made again)`.
+Only a report from before 2026-12-24, of the program cargo built, leaves it open. The cockpit's own run
+goes by the same rule (`harness_core::status::real_inputs_stand`) and gives the same reasons in its log.
+It never passes over the check where `run` would make it, and is stricter in three places: it makes
+the check again where the features describe more ways now, where no run could be compared, and where
+no run was made; and in the last two it does not write the program. A report in which no run could be
+compared holds no difference, and the run goes on from it as from one that agrees.
+The line before the program is
 written, or that names the command, says what the run looked at, and no more: `run: the
 check on many real inputs agrees — now the program is written`, or `run: on many real inputs, no run could
-be compared — …`. An accepted piece whose C was in that program, or may have been, is named as the status
-names it: `the check on many real inputs agrees, perhaps without the Rust of u-caller` of a report from
-before 2026-12-24 that is still up to date, `…, without the Rust of u-caller` where no piece holds `main`
-and that piece's Rust does not build now; the line that says the check is passed over names it the same way
-(`run: every piece is in Rust, and the check on many real inputs agrees already, perhaps without the Rust
-of u-caller`). Of the project's own tests the run runs none and goes on
+be compared — …`. An accepted piece whose C was in that program is named as the status names it: `the
+check on many real inputs agrees, without the Rust of u-caller`, where no piece holds `main` and that
+piece's Rust does not build now; the line that says the check is passed over names it the same way (`run:
+every piece is in Rust, and the check on many real inputs agrees already, without the Rust of u-caller`). Of the project's own tests the run runs none and goes on
 whatever their report holds, but a finding there is said after it, in the words the last line of `export`
 has for it (`harness_core::reach::own_tests_found`): `…; 1 suite of the project's own tests passed with
 the C and did not pass with the Rust — now the program is written` (`…, and something is different
