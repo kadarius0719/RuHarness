@@ -93,7 +93,8 @@ its last report was made on this computer, is up to date and its runs agree; one
 project, or that an older version made and that leaves open whether a piece's C was in the program, is
 made again, and the log says why; it is made again too where your features describe more ways now. It is
 never passed over where `harness run` would make it, but for one case: with the whole-program check off,
-`harness run` is refused there and writes nothing, and this run goes straight to the write); the
+`harness run` is refused there and writes nothing, and this run goes on to the write, which is then refused
+too, so nothing is written and its end line says why); the
 end line and the run's card add `831 real-input runs agree with the C. The program is written to ~/cmark-rust: build it
 there with cargo build --release.` (`…agree with the C, run one way only.` when the check ran the
 program one way), or why it was not written (`3 of 831 real-input runs differ:
