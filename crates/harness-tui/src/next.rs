@@ -341,7 +341,8 @@ impl App {
     /// and View panes; while the chat has the keyboard, where Space types a
     /// space, ` — press Enter to send it` when the input holds the request
     /// the step typed for the selected row, else ` — Tab to the list, then
-    /// Space`.
+    /// Space`. While the project cannot be read the one step is to read it
+    /// again, which sending that request does not do.
     pub fn space_suffix(&self) -> &'static str {
         if self.focus != crate::app::Focus::Chat {
             return SPACE_SUFFIX;
@@ -349,7 +350,7 @@ impl App {
         let typed = self.asks.offered.as_ref().is_some_and(|(text, row)| {
             *row == self.selection && self.chat.input.text.starts_with(text.as_str())
         });
-        if typed {
+        if typed && self.unread().is_none() {
             SPACE_SUFFIX_SEND
         } else {
             SPACE_SUFFIX_CHAT
@@ -433,10 +434,21 @@ impl App {
             } else {
                 self.project_next()
             }
-        } else if *sel == Selection::ProjectHome && self.unread().is_none() {
+        } else if self.unread().is_some() {
+            self.next_step()
+        } else {
+            self.pane_next_as_read(sel)
+        }
+    }
+
+    /// [`App::pane_next`] on a tool's screen by the project as last read,
+    /// whether it can be read now or not: what a card keeps of it. Never a
+    /// step to offer.
+    pub(crate) fn pane_next_as_read(&self, sel: &Selection) -> Option<Advice> {
+        if *sel == Selection::ProjectHome {
             self.project_row_advice(sel)
         } else {
-            self.advice(sel)
+            self.advice_as_read(sel)
         }
     }
 

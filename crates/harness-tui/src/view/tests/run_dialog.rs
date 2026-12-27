@@ -459,7 +459,7 @@ fn a_check_not_run_names_the_dialog_not_the_command() {
         "not configured for this target (turn it on: Say how t-unlzg is run)"
     );
     assert_eq!(
-        crate::model::judge_off_line_mapped(ID),
+        crate::model::judge_off_line_mapped(ID, true),
         "It cannot move yet: its judge, the whole-program check, is not set up for this \
          program. Say how t-unlzg is run: press Space (it is also in this piece's menu)."
     );

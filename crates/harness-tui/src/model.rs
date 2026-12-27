@@ -359,11 +359,18 @@ pub const JUDGE_OFF_LINE: &str = "It cannot move yet: its judge, the whole-progr
                                   how to set it up; then press g.";
 
 /// The card's line for [`JUDGE_OFF`] in a tool the project map made: the
-/// way out is the run dialog, from the Next step or the piece's menu.
-pub fn judge_off_line_mapped(tool: &str) -> String {
+/// way out is the run dialog, from the Next step or the piece's menu; from
+/// the menu alone while the project cannot be read (`read` is `false`),
+/// when Space reads it again.
+pub fn judge_off_line_mapped(tool: &str, read: bool) -> String {
+    let way = if read {
+        "press Space (it is also in this piece's menu)"
+    } else {
+        "it is in this piece's menu"
+    };
     format!(
         "It cannot move yet: its judge, the whole-program check, is not set up for this \
-         program. {}: press Space (it is also in this piece's menu).",
+         program. {}: {way}.",
         run_step(tool)
     )
 }

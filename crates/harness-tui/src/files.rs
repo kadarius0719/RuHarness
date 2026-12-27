@@ -518,11 +518,13 @@ pub const RECHECK_DUE_WORD: &str = "done · re-check due";
 /// card in Rust says nothing about a test program).
 ///
 /// `run_off_tool` is the open tool when the project map made it and its
-/// whole-program check is off: the way out is then its run dialog.
+/// whole-program check is off: the way out is then its run dialog, which
+/// Space opens only when the project was `read`.
 pub fn program_start_lines(
     unit: &UnitView,
     state: &UnitState,
     run_off_tool: Option<&str>,
+    read: bool,
 ) -> Vec<String> {
     let Some(p) = unit.program_start() else {
         return Vec::new();
@@ -537,7 +539,7 @@ pub fn program_start_lines(
                 // The core's sentence names a configuration file and its
                 // section: the screen says it in plain words.
                 lines.push(match run_off_tool {
-                    Some(tool) => crate::model::judge_off_line_mapped(tool),
+                    Some(tool) => crate::model::judge_off_line_mapped(tool, read),
                     None => crate::model::JUDGE_OFF_LINE.to_string(),
                 });
             }
@@ -2159,7 +2161,7 @@ mod tests {
     fn the_start_card_says_what_is_in_its_way() {
         let (snap, _) = Copy::of("targets/zopfli", "start-card").read();
         let main = snap.unit("u-zopfli_bin").unwrap();
-        let lines = program_start_lines(main, &UnitState::MovesLast, None);
+        let lines = program_start_lines(main, &UnitState::MovesLast, None, true);
         assert_eq!(
             lines,
             [
@@ -2180,7 +2182,7 @@ mod tests {
                     .into(),
             ),
         });
-        let lines = program_start_lines(&off, &UnitState::MovesLast, None);
+        let lines = program_start_lines(&off, &UnitState::MovesLast, None, true);
         assert_eq!(lines.len(), 2, "{lines:?}");
         // In plain words: no file or section name on the screen.
         assert_eq!(lines[1], crate::model::JUDGE_OFF_LINE, "{lines:?}");
@@ -2190,12 +2192,12 @@ mod tests {
             Some(crate::model::JUDGE_OFF)
         );
         assert_eq!(
-            program_start_lines(main, &UnitState::LastReady, None),
+            program_start_lines(main, &UnitState::LastReady, None, true),
             [LAST_READY_WHY.to_string()]
         );
-        assert!(program_start_lines(main, &UnitState::OriginUnknown, None).is_empty());
+        assert!(program_start_lines(main, &UnitState::OriginUnknown, None, true).is_empty());
         let other = snap.unit("u-cache").unwrap();
-        assert!(program_start_lines(other, &UnitState::MovesLast, None).is_empty());
+        assert!(program_start_lines(other, &UnitState::MovesLast, None, true).is_empty());
     }
 
     /// zopfli: u001 (the M0 layout; the source moved on) is verified with no

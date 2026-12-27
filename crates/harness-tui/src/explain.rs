@@ -57,34 +57,57 @@ pub fn hint_in(app: &App, sel: &Selection, width: usize) -> String {
 
 /// What `sel` is, for its card: its own lines, then the View pane's Next
 /// line, word for word. While the project cannot be read, why comes first
-/// ([`App::unread_part`]), and its own lines are as last read.
+/// ([`App::unread_part`]), then everything the card held as last read, its
+/// step's words among it ([`AS_READ`]), and last the one step there is.
 pub fn explain(app: &App, sel: &Selection) -> Explained {
     let mut e = explained(app, sel);
-    if let Some(next) = app.pane_next(sel) {
-        e.card.truncate(7);
-        let suffix = if app.space_does(&next) {
-            app.space_suffix()
-        } else {
-            ""
-        };
-        e.card.push(format!("{}{suffix}", next.line()));
-        // A step the chat cannot take now: its command for a terminal, in
-        // this one place (never on the Next line or in a menu).
-        if let Some(command) = &next.terminal {
-            e.card.push(format!("{TERMINAL_LEAD}{command}"));
-        }
-        // What the line leaves to the card (a file's full path, a command
-        // run elsewhere).
-        if let Some(line) = &next.card {
-            e.card.push(line.clone());
-        }
-    }
+    let next = app.pane_next(sel);
     if let Some(mut part) = app.unread_part() {
+        if let Some(step) = app.pane_next_as_read(sel) {
+            e.card.truncate(7);
+            // A run that is going has its own line, last.
+            if next.as_ref().is_none_or(|n| n.text != step.text) {
+                let line = step.line();
+                let words = line.strip_prefix("Next: ").unwrap_or(&line);
+                e.card.push(format!("{AS_READ}{words}"));
+            }
+            e.card.extend(beside(&step));
+        }
         part.append(&mut e.card);
         e.card = part;
+        if let Some(next) = next {
+            e.card.push(next_line(app, &next));
+        }
+    } else if let Some(next) = next {
+        e.card.truncate(7);
+        e.card.push(next_line(app, &next));
+        e.card.extend(beside(&next));
     }
     e
 }
+
+/// A card's Next line: the pane's, with its ending.
+fn next_line(app: &App, next: &crate::next::Advice) -> String {
+    let suffix = if app.space_does(next) {
+        app.space_suffix()
+    } else {
+        ""
+    };
+    format!("{}{suffix}", next.line())
+}
+
+/// What a step's line leaves to the card: its command for a terminal, when
+/// the chat cannot take it now, in this one place (never on the Next line or
+/// in a menu); then a file's full path, a command run elsewhere, a reason.
+fn beside(next: &crate::next::Advice) -> Vec<String> {
+    let command = (next.terminal.as_ref()).map(|c| format!("{TERMINAL_LEAD}{c}"));
+    command.into_iter().chain(next.card.clone()).collect()
+}
+
+/// The lead of a card's line that keeps, while the project cannot be read,
+/// the words of the step the row had as last read. It names no key: Space
+/// then reads the project again.
+pub const AS_READ: &str = "Step as last read: ";
 
 /// The lead of the `i` card's line that gives a model step's command for
 /// a terminal, while the chat cannot take it.
@@ -1188,10 +1211,11 @@ fn unit(app: &App, id: &str) -> Explained {
             card.push(format!("What to do: {}.", part.way_out));
         }
     }
+    let read = app.unread().is_none();
     // The Now line already says it holds the program's start: the card
     // adds only what is in its way, or that it has no test program.
     card.extend(
-        crate::files::program_start_lines(u, &state, app.open_tool_run_off().as_deref())
+        crate::files::program_start_lines(u, &state, app.open_tool_run_off().as_deref(), read)
             .into_iter()
             .filter(|l| l != crate::files::MOVES_LAST_WHY)
             .map(|l| {

@@ -1590,7 +1590,7 @@ fn unit_lead(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
     // or that it is the last piece, under its state.
     let run_off = app.open_tool_run_off();
     let start = state.map_or_else(Vec::new, |s| {
-        crate::files::program_start_lines(unit, s, run_off.as_deref())
+        crate::files::program_start_lines(unit, s, run_off.as_deref(), app.unread().is_none())
     });
     if !start.is_empty() {
         for why in &start {

@@ -301,7 +301,7 @@ fn a_mapped_tools_start_leads_to_the_run_dialog() {
     for want in [
         "Next: Say how t-zopfli is run — its judge, the whole-program check, is not set up yet \
          — press Space",
-        &crate::model::judge_off_line_mapped("t-zopfli"),
+        &crate::model::judge_off_line_mapped("t-zopfli", true),
     ] {
         assert!(flat.contains(want), "{want}\n{screen}");
     }
@@ -317,6 +317,24 @@ fn a_mapped_tools_start_leads_to_the_run_dialog() {
         "{:?}",
         app.mode
     );
+    // While the project cannot be read (the fixture's tool has no folder to
+    // read, so the failure is handed in) Space reads it again: the line
+    // names the menu alone, on the View and on the card, and the item is
+    // there.
+    app.mode = Mode::Normal;
+    app.on_loaded(Err("a mistake".into()), crate::app::LoadWhy::Tick);
+    let screen = text(&render(&mut app, 80, 40));
+    show("A, while the project cannot be read", &screen);
+    let line = crate::model::judge_off_line_mapped("t-zopfli", false);
+    assert!(line.ends_with("Say how t-zopfli is run: it is in this piece's menu."));
+    assert!(view_words(&screen).contains(&line), "{screen}");
+    let card = crate::explain::explain(&app, &Selection::Unit(MAIN.into())).card;
+    let (next, rest) = card.split_last().unwrap();
+    assert_eq!(next, "Next: Read the project again — press Space");
+    assert!(rest.contains(&line), "{rest:#?}");
+    assert!(!rest.iter().any(|l| l.contains("Space")), "{rest:#?}");
+    let items = menu_of(&mut app);
+    assert_eq!(item(&items, "Say how t-zopfli is run…"), &None);
 }
 
 /// A with the whole-program check off on a mapped tool: the core's sentence

@@ -182,7 +182,10 @@ fn the_first_alert_names_the_file_and_the_line() {
 fn a_rows_card_has_the_reason_whole_before_its_own_lines() {
     let mut app = app_of(ZOPFLI, "unread-card");
     let rows = [Selection::Project, Selection::Unit("u-hash".into())];
-    let before = rows.clone().map(|sel| crate::explain::explain(&app, &sel));
+    let before = rows.clone().map(|sel| {
+        app.select(sel.clone());
+        crate::explain::explain(&app, &sel)
+    });
     let _m = Mistake::in_plan(&app);
     fails(&mut app, LoadWhy::Tick);
     let why = app.unread().unwrap().to_string();
@@ -203,7 +206,7 @@ fn a_rows_card_has_the_reason_whole_before_its_own_lines() {
              read it again."
         );
         assert_eq!(part.len(), said.len() + 2);
-        assert_eq!(&lines[part.len()..lines.len() - 1], own(&before.card));
+        assert_eq!(&lines[part.len()..lines.len() - 1], as_read(&before.card));
         assert_eq!(lines.last().unwrap(), NEXT);
         let s = text(&render(&mut app, 80, 44));
         show("the card at 80 by 44", &s);
@@ -218,10 +221,29 @@ fn a_rows_card_has_the_reason_whole_before_its_own_lines() {
     }
 }
 
-/// A card's own lines: those before its Next line.
-fn own(card: &[String]) -> &[String] {
-    let next = card.iter().position(|l| l.starts_with("Next: "));
-    &card[..next.unwrap_or(card.len())]
+/// Every line of `card`, made while the project was read, as the card keeps
+/// it while it cannot be: the same, but for what Space does no more. Its Next
+/// line is a fact under "Step as last read", without the key: that was the
+/// row's step when the project was last read, and Space reads again now.
+fn as_read(card: &[String]) -> Vec<String> {
+    let endings = [
+        crate::next::SPACE_SUFFIX,
+        crate::next::SPACE_SUFFIX_CHAT,
+        crate::next::SPACE_SUFFIX_SEND,
+    ];
+    let line = |l: &String| match l.strip_prefix("Next: ") {
+        Some(step) => {
+            let bare = endings.iter().find_map(|e| step.strip_suffix(e));
+            format!("Step as last read: {}", bare.unwrap_or(step))
+        }
+        None => l.clone(),
+    };
+    card.iter().map(line).collect()
+}
+
+/// A line of a card that names a key for a step of the project.
+fn names_the_key(line: &str) -> bool {
+    line.contains("Space") || line.contains("press Enter")
 }
 
 /// No card stays with a head that is no longer so. The same mistake read
@@ -287,6 +309,118 @@ fn a_line_that_names_i_still_leads_to_what_it_says() {
         "{lines:#?}"
     );
     assert!(!part_of(&lines).is_empty());
+}
+
+/// What the lines still on the screen promise of a piece's card is on it:
+/// a kept piece's says what stands in the way and what judges its Rust, a
+/// try started on the command line where its answer goes. These lines came
+/// with the row's step, which is not offered now; both are of the piece's
+/// files, which the mistake in the plan did not touch.
+#[test]
+fn a_card_keeps_what_came_with_its_step() {
+    let mut app = app_of(ZOPFLI, "unread-kept");
+    crate::app::asks::tests::give_test_program(&mut app, "u-cache");
+    let unit = Selection::Unit("u-cache".into());
+    app.select(unit.clone());
+    let id = "a-000000000001";
+    waiting_try(&app, "u-cache", id, false);
+    assert!(app.reload(true));
+    let check = |app: &mut App, promised: [&str; 2]| {
+        let before = crate::explain::explain(app, &unit).card;
+        let mistake = Mistake::in_plan(app);
+        fails(app, LoadWhy::Tick);
+        press(app, KeyCode::Char('i'));
+        let lines = card(app).1;
+        let part = part_of(&lines).len();
+        let (next, mine) = lines[part..].split_last().unwrap();
+        assert_eq!(mine, as_read(&before));
+        assert_eq!(next, NEXT);
+        assert!(!mine.iter().any(|l| names_the_key(l)), "{mine:#?}");
+        for want in promised {
+            assert!(mine.iter().any(|l| l.contains(want)), "{want}\n{mine:#?}");
+        }
+        let s = text(&render(app, 80, 50));
+        show("a card that keeps its step's lines", &s);
+        assert!(s.contains("Step as last read"), "{s}");
+        press(app, KeyCode::Esc);
+        mistake.mend();
+        lands(app);
+    };
+    check(
+        &mut app,
+        [
+            "Step as last read: A try started on the command line waits for an answer you write",
+            "Its answer goes in ",
+        ],
+    );
+    let ledger = app.config.ledger();
+    let asked = ledger.unit_dir("u-cache").join("traces");
+    std::fs::remove_file(asked.join("0badf00d.request.json")).unwrap();
+    keep_answer(&app, "u-cache", id, "the C alone\nprints otherwise");
+    assert!(app.reload(true));
+    check(
+        &mut app,
+        [
+            "Step as last read: Its Rust is kept, not judged yet: `i` says what stands in the \
+             way; once that is done, `harness migrate u-cache ",
+            "the C alone prints otherwise",
+        ],
+    );
+}
+
+/// A request typed into the chat, then a read that fails: Enter there still
+/// sends the request, but the one step is to read again, so its line names
+/// the way to Space, never Enter. The same when the person went to the list,
+/// read again in vain and came back; and for a request typed meanwhile from
+/// the row's menu. After a good read that request is the row's step again,
+/// and Enter sends it.
+#[test]
+fn a_request_typed_before_the_read_failed_is_not_the_step() {
+    let send = "— press Enter to send it";
+    let list = "Next: Read the project again — Tab to the list, then Space";
+    let view = |app: &mut App| {
+        let s = text(&render(app, 220, 40));
+        let mid = s.lines().filter_map(|l| l.split("││").nth(1));
+        words(&mid.collect::<Vec<_>>().join(" "))
+    };
+    let piece = Selection::Unit("u-cache".into());
+    for from_the_menu in [false, true] {
+        let mut app = app_of(ZOPFLI, &format!("unread-typed-{from_the_menu}"));
+        super::project::with_chat(&mut app);
+        app.chat_column = true;
+        app.select(piece.clone());
+        app.focus = Focus::Files;
+        let mistake;
+        if from_the_menu {
+            mistake = Mistake::in_config(&app);
+            fails(&mut app, LoadWhy::Tick);
+            app.open_menu();
+            let items = menu_of(&app).items.iter();
+            let it = items.clone().find(|i| i.action == Action::GenDriver);
+            let it = it.expect("the request's item").clone();
+            app.mode = Mode::Normal;
+            app.choose(&it);
+        } else {
+            let _ = app.space();
+            assert!(view(&mut app).contains(send));
+            mistake = Mistake::in_config(&app);
+            fails(&mut app, LoadWhy::Tick);
+        }
+        assert_eq!(app.focus, Focus::Chat, "{:?}", app.mode);
+        assert_eq!(app.chat.input.text, "Make the test program for u-cache");
+        let s = view(&mut app);
+        assert!(s.contains(list) && !s.contains(send), "{s}");
+        app.focus = Focus::Files;
+        assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
+        fails(&mut app, LoadWhy::Key);
+        assert!(view(&mut app).contains(NEXT));
+        app.focus = Focus::Chat;
+        let s = view(&mut app);
+        assert!(s.contains(list) && !s.contains(send), "{s}");
+        mistake.mend();
+        lands(&mut app);
+        assert!(view(&mut app).contains(send), "{from_the_menu}");
+    }
 }
 
 /// Taking a hand edit up is refused while the project cannot be read, in
@@ -468,7 +602,11 @@ fn every_view_says_so_and_its_one_step_is_to_read_again() {
         let before = app.unread_line();
         assert_eq!(before, None);
         let rows = super::space::rows_of(app);
-        let cards = rows.iter().map(|sel| crate::explain::explain(app, sel));
+        // Each as `i` opens it: of the row selected.
+        let cards = rows.iter().map(|sel| {
+            app.select(sel.clone());
+            crate::explain::explain(app, sel)
+        });
         let cards: Vec<_> = cards.collect();
         let states = |app: &App| -> Vec<UnitState> {
             app.files.units.iter().map(|i| i.state.clone()).collect()
@@ -498,10 +636,12 @@ fn every_view_says_so_and_its_one_step_is_to_read_again() {
             // One state is the fixture's own word, with no chat behind it:
             // the app takes it back by itself at some later key.
             if states(app) == were {
-                assert_eq!(mine, own(&before.card), "{at}");
+                assert_eq!(mine, as_read(&before.card), "{at}");
             } else {
                 assert!(label.contains("ChatAnswering"), "{at}");
             }
+            // Space reads again, whatever the row's step was.
+            assert!(!mine.iter().any(|l| names_the_key(l)), "{at}: {mine:#?}");
             assert_eq!(next, NEXT, "{at}");
             let s = text(&render(app, 160, 40));
             assert!(s.contains(PANES), "{at}\n{s}");
@@ -647,6 +787,33 @@ fn g_on_a_card_closes_it_and_reads_again() {
         );
         assert_eq!(app.mode, Mode::Normal, "{open:?}");
     }
+}
+
+/// `g` on a card opened from a dialog: the card closes, the dialog is there
+/// again as after any other key, and the read is made.
+#[test]
+fn g_on_a_dialogs_card_goes_back_to_it_and_reads_again() {
+    let mut app = app_of(ZOPFLI, "unread-g-dialog");
+    app.select(Selection::Project);
+    let _m = unread(&mut app);
+    app.open_menu();
+    let items = menu_of(&app).items.iter();
+    let scan = items.clone().find(|i| i.action == Action::Act(Act::Scan));
+    let scan = scan.unwrap().clone();
+    app.mode = Mode::Normal;
+    app.choose(&scan);
+    let title = |app: &App| match &app.mode {
+        Mode::Dialog(c) => c.title.clone(),
+        other => panic!("no dialog: {other:?} ({})", said(app)),
+    };
+    let dialog = title(&app);
+    press(&mut app, KeyCode::Char('i'));
+    // The act's card, not a row's: no part at its head.
+    assert!(part_of(&card(&app).1).is_empty());
+    assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
+    assert_eq!(title(&app), dialog);
+    fails(&mut app, LoadWhy::Key);
+    assert_eq!(title(&app), dialog, "it stays through the read");
 }
 
 /// `g` with the checks open, a piece's own: they close and the read is made.

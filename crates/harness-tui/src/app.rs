@@ -5440,14 +5440,17 @@ impl App {
     /// Act on a menu item (or an accelerator's item). When the item is the
     /// Next line's own step and it typed its request into the chat's empty
     /// input, that is remembered with the row ([`asks::Asks::offered`]):
-    /// the Next line then says Enter sends it.
+    /// the Next line then says Enter sends it. The row's own step as last
+    /// read, so that it is remembered too while the project cannot be read:
+    /// the line says it once it can be.
     pub(crate) fn choose(&mut self, it: &Item) -> Command {
         let draft = !self.chat.input.is_empty();
         let command = self.choose_item(it);
         if !draft
             && self.focus == Focus::Chat
             && !self.chat.input.is_empty()
-            && self.advice(&self.selection).and_then(|a| a.action).as_ref() == Some(&it.action)
+            && (self.advice_as_read(&self.selection).and_then(|a| a.action)).as_ref()
+                == Some(&it.action)
         {
             self.asks.offered = Some((self.chat.input.text.clone(), self.selection.clone()));
         }
