@@ -14,9 +14,11 @@
 //! with no end is a run the cockpit did not live to finish.
 
 use super::plan_run::{
-    named, spent_tail, totals_words, without_space_endings, PlanRun, RunChoice, Spent,
+    named, spent_tail, totals_words, without_space_endings, without_the_write, PlanRun, RunChoice,
+    Spent,
 };
 use super::*;
+use crate::rust_program::Row as ProgramRow;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -499,11 +501,14 @@ impl App {
                 .map_or_else(String::new, |(_, s)| spent_tail(s))
         };
         let unread = self.unread().is_some();
+        let program = self.rust_program_row();
+        let to_write = matches!(program, ProgramRow::ToWrite | ProgramRow::Changed);
         // While the project cannot be read, without what Space does at other
-        // times.
-        let said = |words: &str| match unread {
-            true => without_space_endings(words),
-            false => words.to_string(),
+        // times; and the way to the write only while there is one to make.
+        let said = |words: &str| match (unread, to_write) {
+            (true, _) => without_space_endings(words),
+            (false, true) => words.to_string(),
+            (false, false) => without_the_write(words),
         };
         let head = match &rec.ended {
             Some(e) if e.stopped => format!(
@@ -531,14 +536,15 @@ impl App {
         if let Some(e) = &rec.ended {
             lines.extend(e.end.iter().map(|w| said(w)));
         }
-        // The run ended before the write, and what held it back still does.
+        // The run ended before the write, and what held it back still stands,
+        // whether or not the person has written the program since.
         let held = self.snapshot.held_back();
-        let waits = !unread
+        let stands = !unread
             && !held.is_empty()
             && (rec.ended.iter().flat_map(|e| &e.end))
                 .any(|w| w.contains(crate::app::plan_run::finish::WRITE_ALL_THE_SAME));
         // The cockpit runs none of the project's own tests.
-        if waits && crate::own_tests::finding(&held).is_some() && self.snapshot.own_tests.can_run {
+        if stands && crate::own_tests::finding(&held).is_some() && self.snapshot.own_tests.can_run {
             lines.push(format!(
                 "`{}`, in a terminal, runs the project's own tests again.",
                 self.snapshot.hint("own-tests run")
@@ -573,9 +579,12 @@ impl App {
             lines.push(NEEDS_YOU.into());
             lines.push(if unread {
                 "  The project cannot be read: put that right, then press g.".into()
-            } else if waits {
+            } else if stands && to_write {
                 "  Every piece the run reached is in Rust and accepted; whether to write the \
                  program is yours to decide."
+                    .into()
+            } else if stands && program == ProgramRow::Written {
+                "  Every piece the run reached is in Rust and accepted, and the program is written."
                     .into()
             } else {
                 "  Nothing needs you: every piece the run reached is in Rust and accepted.".into()

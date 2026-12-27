@@ -461,8 +461,13 @@ pub(crate) fn without_space_endings(words: &str) -> String {
             out = out.replace(&format!("{lead}{ending}"), "");
         }
     }
-    out = out.replace(&format!(" {}", finish::WRITE_ALL_THE_SAME), "");
-    out
+    without_the_write(&out)
+}
+
+/// `words` of a run's end without the way to a write that was held back
+/// ([`finish::WRITE_ALL_THE_SAME`]): the write is not to be started now.
+pub(crate) fn without_the_write(words: &str) -> String {
+    words.replace(&format!(" {}", finish::WRITE_ALL_THE_SAME), "")
 }
 
 /// What three pieces in a row not moved may mean, until the check-up of

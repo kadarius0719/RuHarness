@@ -5813,6 +5813,36 @@ fn a_run_stops_before_the_write_and_says_why() {
         let (_, colour) = last_drawn(&mut a);
         assert_ne!(colour, fg_of(crate::theme::Role::Good), "{name}");
         assert!(!last(&a).contains("harness "), "{name}: {}", last(&a));
+        // Written by hand, with what held it back still so: the report keeps why
+        // the run stopped, and asks for no write and no decision any more.
+        write_marker(&beside(&root), "zopfli_bin");
+        write_record(&root, &beside(&root), "zopfli_bin", false, 0);
+        a.request_load(LoadWhy::Tick);
+        assert!(a.load_now());
+        finished_now(&mut a);
+        a.open_plan_report();
+        let screen = report_drawn(&mut a);
+        show(&format!("the report, written since: {name}"), &screen);
+        let words = boxed(&screen, plan_report::TITLE);
+        let stopped = format!("{}: the program was not written{not}.", c.why);
+        assert!(words.contains(&stopped), "{name}: {screen}");
+        assert!(
+            words.contains(
+                "Every piece the run reached is in Rust and accepted, and the program is written."
+            ),
+            "{name}: {screen}"
+        );
+        for gone in ["To write it", "yours to decide", "Nothing needs you"] {
+            assert!(!words.contains(gone), "{name}: {gone}: {screen}");
+        }
+        assert_eq!(
+            words.contains(again),
+            c.own.is_some_and(|(_, in_file)| in_file),
+            "{name}: {screen}"
+        );
+        a.mode = Mode::Normal;
+        // A piece's Rust changed since: the write is to make again.
+        write_record(&root, &beside(&root), "zopfli_bin", true, 0);
         // Once the tests pass and a run is compared, the report asks for nothing.
         write_own_tests(&root, "passes", true);
         a = with_report(&a, |_| {});
