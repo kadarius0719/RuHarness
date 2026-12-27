@@ -715,8 +715,13 @@ impl App {
             // waits for the project, that it does.
             let now_words = match (peek.finishing, run.piece()) {
                 _ if stops => format!("the run {STOPS_WORDS}"),
-                (None, Some(id)) if waits && !peek.rechecking => {
+                (None, Some(id)) if waits && self.piece_waits_for_project(id) => {
                     format!("{id} waits until the project can be read")
+                }
+                // Its pause is said below, whole.
+                _ if waits && peek.paused => {
+                    "the run waits for your usage limit's reset, and until the project can be read"
+                        .into()
                 }
                 _ if waits => "the run waits until the project can be read".into(),
                 (Some((_, words)), _) => s(words),

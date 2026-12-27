@@ -8,6 +8,8 @@
 use super::*;
 use crate::view::tests::unread::{fails, lands, Mistake};
 
+mod says;
+
 /// What the run's own line says while it waits.
 const WAITS: &str = "The plan run waits until the project can be read · Esc stops it";
 
@@ -1843,6 +1845,158 @@ fn a_part_of_an_answer_does_not_stop_the_chats_time() {
         judged(&mut a, t0, 6, from),
         ["the chat answered turn 1 after 4 min 0 s"]
     );
+}
+
+/// The chat's time stands still while the cockpit keeps a request of its, and
+/// runs on once that is answered. Told at 0; the read fails at 2 min; the
+/// first part of its answer comes at 7 min and is kept; the good read at 480
+/// min takes it; the chat writes on, and the last part comes at 482 min: it
+/// had the question for nine minutes. The same when what was kept is an
+/// answer that is then refused.
+#[test]
+fn the_chats_time_stands_still_while_its_request_is_kept() {
+    let answer = |text: &str, key: &str| json!({"unit": "u-cache", "attempt": TRY, "request_key": key, "text": text});
+    let part = |text: &str, n: u64, more: bool| {
+        let mut v = answer(text, "0123abcd");
+        v["part"] = json!(n);
+        v["more"] = json!(more);
+        v
+    };
+    for (tag, first, last) in [
+        ("parts", part("t", 1, true), part("u", 2, false)),
+        ("refused", answer("t", "ffffffff"), answer("t", "0123abcd")),
+    ] {
+        let tag = format!("plan-waits-log-still-{tag}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        at_the_answer(&mut a, &log);
+        let t0 = told_at(&a);
+        let from = a.runlog.events.len();
+        passes(&mut a, t0, 1, 2);
+        let mistake = Mistake::in_config(&a);
+        fails(&mut a, LoadWhy::Tick);
+        passes(&mut a, t0, 3, 7);
+        let gen = a.chat.gen;
+        ask_in(&mut a, gen, "r3", "harness_answer", first);
+        assert!(a.chat.held.contains("r3"), "kept");
+        passes(&mut a, t0, 8, 480);
+        mistake.mend();
+        lands(&mut a);
+        assert!(!a.chat.held.contains("r3"), "answered with the read");
+        let now = clock(&mut a, t0, 481);
+        a.log_waits(now);
+        assert_eq!(a.chat_answering_now().unwrap().1.unwrap().as_secs() / 60, 8);
+        a.open_dialog(Purpose::NewChat);
+        let Mode::Dialog(c) = &a.mode else {
+            panic!("{:?}", a.mode)
+        };
+        let body = c.body.join(" ");
+        assert!(body.contains("question (8 min so far)"), "{body}");
+        a.mode = Mode::Normal;
+        clock(&mut a, t0, 482);
+        ask_in(&mut a, gen, "r4", "harness_answer", last);
+        let rows = judged(&mut a, t0, 483, from);
+        assert_eq!(rows.len(), 4, "{rows:#?}");
+        assert_eq!(rows[0], RUN_WAITS);
+        assert_eq!(
+            rows[1],
+            "the project can be read again: the plan run goes on, after 478 min 0 s of waiting"
+        );
+        // The mark it had passed before its request came, none of the wait.
+        let still = "still waiting for the chat's answer to turn 1 — 5 min, heard ";
+        assert!(rows[2].starts_with(still), "{rows:#?}");
+        assert_eq!(rows[3], "the chat answered turn 1 after 9 min 0 s");
+    }
+}
+
+/// What is on the screen of a chat held for the project goes when the chat is
+/// held no longer, though the project still cannot be read: its request was
+/// withdrawn and it thinks on, or its reply ended with it.
+#[test]
+fn nothing_said_of_a_held_chat_outlives_that() {
+    for ends in [false, true] {
+        let tag = format!("plan-waits-held-over-{ends}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        at_the_answer(&mut a, &log);
+        let _mistake = Mistake::in_config(&a);
+        fails(&mut a, LoadWhy::Tick);
+        answers(&mut a, &log);
+        a.open_dialog(Purpose::NewChat);
+        let body = |a: &App| {
+            let Mode::Dialog(c) = &a.mode else {
+                panic!("{:?}", a.mode)
+            };
+            format!("{} {}", c.title, c.body.join(" "))
+        };
+        let now = Instant::now();
+        a.expire_notice(now);
+        assert!(body(&a).contains("waits until the project"), "{}", body(&a));
+        let gen = a.chat.gen;
+        a.chat.held.remove("r3");
+        let request_id = "r3".into();
+        a.on_chat_event(ChatEvent::Withdrawn { gen, request_id }, now);
+        if ends {
+            turn_ends(&mut a);
+        }
+        a.expire_notice(now);
+        let said = body(&a);
+        assert!(!said.contains("waits "), "{said}");
+        // It answers again, or there is nothing of it to lose but the talk.
+        assert_eq!(
+            said.contains("is answering u-cache's question"),
+            !ends,
+            "{said}"
+        );
+        // And once more: a chat that answered when the dialog opened, and whose
+        // reply has ended.
+        if !ends {
+            turn_ends(&mut a);
+            a.expire_notice(now);
+            assert!(!body(&a).contains("is answering"), "{}", body(&a));
+        }
+    }
+}
+
+/// A command that is over is not said to be at work: the last good read saw it
+/// writing the piece's records, and the read after its end failed.
+#[test]
+fn a_piece_is_not_busy_once_its_command_is_over() {
+    use crate::files::{Busy, UnitState};
+    let tmp = TmpDir::new("plan-waits-busy");
+    let (mut a, log) = finishing_run("plan-waits-busy", &tmp, RunChoice::Accept);
+    accepting(&mut a, &log);
+    let state = |a: &App| {
+        let u = a.snapshot.units.iter().position(|u| u.unit.id == "u-cache");
+        a.files.units[u.unwrap()].state.clone()
+    };
+    // As a read while it runs finds the lock and the piece.
+    let lock = Ledger::new(&a.config.target).lock_path();
+    let holder = json!({"pid": std::process::id(), "command": format!("promote u-cache {TRY}"),
+        "started": "2026-12-27T00:00:00Z"});
+    std::fs::write(&lock, format!("{holder}\n")).unwrap();
+    a.refresh_holder();
+    let at_work = harness_core::status::live_holder(&Ledger::new(&a.config.target)).unwrap();
+    for u in &mut a.snapshot.units {
+        if u.unit.id == "u-cache" {
+            u.report.write_in_flight = at_work.clone();
+        }
+    }
+    a.files = crate::files::build(&a.snapshot, &a.walk);
+    let busy = UnitState::Busy(Busy::Accepting {
+        attempt: TRY.into(),
+    });
+    assert_eq!(state(&a), busy);
+    // A read that fails while it runs: it still does.
+    let _mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    assert_eq!(state(&a), busy);
+    // It ends, as a command does: the lock's line is emptied.
+    std::fs::write(&lock, "").unwrap();
+    exits(&mut a, 3);
+    assert!(!a.load_now());
+    assert_ne!(state(&a), busy);
+    assert!(a.holder.is_none(), "{:?}", a.holder);
 }
 
 /// The chat's reply ended without an answer while the run waited: the run

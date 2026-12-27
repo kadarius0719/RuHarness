@@ -1639,7 +1639,16 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 .flatten();
             let left = unit.left(&r.id);
             let outcome = match r.outcome.as_str() {
-                "in-progress" if app.running => "running".to_string(),
+                // The command that runs is this piece's: its try is what it
+                // works on. Another piece's leaves this one as it is.
+                "in-progress"
+                    if app.running
+                        && (app.run.as_ref()).is_some_and(|run| {
+                            run.pending.unit.as_ref() == Some(&unit.unit.id)
+                        }) =>
+                {
+                    "running".to_string()
+                }
                 "in-progress" if chat.is_some() => chat.unwrap_or_default().to_string(),
                 "in-progress"
                     if (unit.waiting.iter())
@@ -5257,6 +5266,9 @@ pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
             elapsed_words(for_),
             elapsed_words(heard)
         ),
+        WaitState::Stopping => format!("Chat is stopping — {turn}{piece} stays open"),
+        WaitState::Yours => "The chat waits for you: it asks for something".into(),
+        WaitState::Continues(why) => why.into(),
         WaitState::Told => format!("Chat is told the outcome, then answers {turn}{piece}"),
         // No reply runs, or the person stopped the run it waits with: the
         // run's line.
@@ -5311,6 +5323,13 @@ enum WaitState {
         /// Since Claude Code last printed anything.
         heard: std::time::Duration,
     },
+    /// The person stopped it, and its reply has not ended yet.
+    Stopping,
+    /// It asks for something that is the person's to answer.
+    Yours,
+    /// Its answer is here and goes on in a moment, or once what holds it is
+    /// over ([`App::chat_waits_why`]).
+    Continues(&'static str),
     /// The cockpit holds a request of the chat's: it is told the outcome.
     Told,
     /// Likewise, and it is told nothing until the project can be read
@@ -5334,10 +5353,14 @@ fn chat_wait(app: &App) -> Option<ChatWait> {
     let turn = p
         .turn
         .map_or_else(|| "its turn".to_string(), |t| format!("turn {t}"));
-    let state = if app.run_waits() && (!app.chat.turn || !app.chat.alive()) {
+    let state = if app.run_stands() && (!app.chat.turn || !app.chat.alive()) {
         WaitState::Run
     } else if !app.chat.alive() {
         WaitState::Ended
+    } else if app.chat.turn && app.chat.stopping() {
+        WaitState::Stopping
+    } else if app.asks.shown().is_some() {
+        WaitState::Yours
     } else if let Some(d) = app.chat.thinking_for(now) {
         WaitState::Thinking {
             for_: d,
@@ -5347,6 +5370,10 @@ fn chat_wait(app: &App) -> Option<ChatWait> {
         WaitState::Run
     } else if app.chat_held() {
         WaitState::Held
+    } else if app.asks.waiting.is_some() {
+        // Nothing holds it: it goes on at the next pass.
+        let why = app.chat_waits_why(now);
+        WaitState::Continues(why.unwrap_or("the chat's migration continues in a moment"))
     } else if app.chat.turn {
         WaitState::Told
     } else {
@@ -5394,6 +5421,11 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
                 WaitState::Held => {
                     format!("waiting until the project can be read — then {turn} goes on")
                 }
+                WaitState::Stopping => {
+                    format!("waiting for the chat to stop — {turn} stays open")
+                }
+                WaitState::Yours => "waiting for you — Esc to see".into(),
+                WaitState::Continues(why) => why.into(),
                 WaitState::Told => {
                     format!(
                         "waiting for the chat to answer {turn} — it is told how the command ended"

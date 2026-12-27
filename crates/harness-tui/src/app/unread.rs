@@ -54,22 +54,35 @@ const RUN_SAYS: [(&str, bool); 6] = [
     (recheck_run::RECHECK_STOPS, false),
 ];
 
+/// Of what a sentence of [`CHAT_SAYS`] is said.
+enum Says {
+    /// The chat answers the question.
+    Answers,
+    /// The chat is held for the project ([`App::chat_held`]).
+    Held,
+    /// The question is, by the chat's side or the run's
+    /// ([`App::piece_waits_for_project`]).
+    Waits,
+}
+
 /// Every sentence kept on screen that says what the chat does with a piece's
-/// question, and whether it is the one of a chat held for the project
-/// ([`App::chat_held`]).
-const CHAT_SAYS: [(&str, bool); 10] = [
-    (menu::CHAT_ANSWERS_PIECE, false),
-    (menu::CHAT_HELD_PIECE, true),
-    (menu::CHAT_ANSWERS_IT, false),
-    (menu::CHAT_HELD_WITH_IT, true),
-    (explain::CHAT_ANSWERING_CLAUSE, false),
-    (next::CHAT_ANSWERING_NEXT, false),
-    (next::WAITS_FOR_PROJECT_NEXT, true),
-    (explain::WAITS_FOR_PROJECT_CLAUSE, true),
+/// question, or what the question waits for.
+const CHAT_SAYS: [(&str, Says); 10] = [
+    (menu::CHAT_ANSWERS_PIECE, Says::Answers),
+    (menu::CHAT_HELD_PIECE, Says::Held),
+    (menu::CHAT_ANSWERS_IT, Says::Answers),
+    (menu::CHAT_HELD_WITH_IT, Says::Waits),
+    (explain::CHAT_ANSWERING_CLAUSE, Says::Answers),
+    (next::CHAT_ANSWERING_NEXT, Says::Answers),
+    (next::WAITS_FOR_PROJECT_NEXT, Says::Waits),
+    (explain::WAITS_FOR_PROJECT_CLAUSE, Says::Waits),
     // The dialogs that would stop it.
-    (" so far). ", false),
-    (CHAT_WAITS_WITH, true),
+    (CHAT_ANSWERS_WITH, Says::Answers),
+    (CHAT_WAITS_WITH, Says::Held),
 ];
+
+/// The start of what such a dialog says while the chat answers.
+pub(super) const CHAT_ANSWERS_WITH: &str = "The chat is answering";
 
 /// The start of what such a dialog says while the chat is held.
 pub(super) const CHAT_WAITS_WITH: &str = "The chat waits until the project can be read, with";
@@ -413,6 +426,36 @@ impl App {
         }
     }
 
+    /// A read failed: what the lists say of a harness command at work on the
+    /// ledger goes by the lock, which can be read all the same. One that has
+    /// ended writes no piece's records any more, whatever the last good read
+    /// saw.
+    pub(super) fn writers_now(&mut self) {
+        if self.holder.is_some() {
+            self.refresh_holder();
+        }
+        let of = |u: &crate::model::UnitView| u.report.write_in_flight.clone();
+        if !self.snapshot.units.iter().any(|u| of(u).is_some()) {
+            return;
+        }
+        let at_work = harness_core::status::live_holder(&self.config.ledger());
+        // One whose lock cannot be read is not over for that.
+        let Ok(at_work) = at_work else {
+            return;
+        };
+        let mut over = false;
+        for u in &mut self.snapshot.units {
+            if of(u).is_some_and(|h| Some(h) != at_work) {
+                u.report.write_in_flight = None;
+                over = true;
+            }
+        }
+        if over {
+            self.files = files::build(&self.snapshot, &self.walk);
+            self.sync_chat_answering();
+        }
+    }
+
     /// A read landed: what was said of a project that cannot be read goes.
     pub(super) fn read_is_good(&mut self) {
         if self.last_load_error.take().is_none() {
@@ -437,22 +480,55 @@ impl App {
 
     /// The chat is in a turn and owes nothing: it asked for something, or
     /// waits to be told what a command came to, and that is held until the
-    /// project can be read.
+    /// project can be read. Not while a command it asked for runs, which is
+    /// what it waits for then. A request that is the person's to answer is
+    /// not held; one kept beside it is.
     pub(crate) fn chat_held(&self) -> bool {
+        // What the next good read lets go on: a request kept as it came, how a
+        // command ended, its Continue, the ask the run holds.
+        let kept = !self.asks.later.is_empty()
+            || !self.asks.outcome.is_empty()
+            || self.asks.waiting.is_some()
+            || (self.plan_run.as_ref()).is_some_and(|r| r.holds_ask());
         self.project_waits()
+            && kept
+            && !self.chat_act_runs()
             && self.chat.turn
             && !self.chat.stopping()
             && !self.chat.held.is_empty()
     }
 
+    /// The command that runs is one the chat asked for (its answer's judging
+    /// too).
+    pub(crate) fn chat_act_runs(&self) -> bool {
+        self.running && (self.run.as_ref()).is_some_and(|r| r.pending.chat.is_some())
+    }
+
     /// The question of piece `unit` goes on only once the project can be
-    /// read: the chat has it and is held, or the run of the plan has the piece
-    /// in hand and its chat owes no answer any more.
+    /// read: the chat has it and is held, or the run of the plan stands still
+    /// with the piece in hand and its chat owes no answer any more. Not while
+    /// that run waits for the usage limit's reset too: a read alone lets
+    /// nothing go on.
     pub(crate) fn piece_waits_for_project(&self, unit: &str) -> bool {
         if self.chat_answering(unit) {
             return self.chat_held();
         }
-        self.run_waits() && (self.plan_run.as_ref()).and_then(|r| r.piece()) == Some(unit)
+        self.run_stands()
+            && !self.plan_run_paused_now()
+            && (self.plan_run.as_ref()).and_then(|r| r.piece()) == Some(unit)
+    }
+
+    /// The answer to piece `unit`'s question is being judged by the command
+    /// that runs, and the chat owes nothing of it any more (its reply ended,
+    /// or the person stopped it): neither the person's nor somebody's
+    /// elsewhere.
+    pub(crate) fn answer_judged(&self, unit: &str) -> bool {
+        self.running
+            && !self.chat_answering(unit)
+            && (self.run.as_ref()).is_some_and(|r| {
+                r.pending.act == crate::app::Act::Continue
+                    && r.pending.unit.as_deref() == Some(unit)
+            })
     }
 
     /// What piece `unit`'s question waits for when it is not the person, as
@@ -460,8 +536,10 @@ impl App {
     pub(crate) fn chat_word(&self, unit: &str) -> Option<&'static str> {
         if self.piece_waits_for_project(unit) {
             Some(files::WAITS_FOR_PROJECT_WORD)
+        } else if self.chat_answering(unit) {
+            Some(files::CHAT_ANSWERING_WORD)
         } else {
-            (self.chat_answering(unit)).then_some(files::CHAT_ANSWERING_WORD)
+            (self.answer_judged(unit)).then_some(files::ANSWER_JUDGED_WORD)
         }
     }
 
@@ -482,46 +560,80 @@ impl App {
         }
     }
 
-    /// When the chat's answer to the question of the pause `p` reached the
-    /// cockpit, while the cockpit has it: kept for the project, or waiting for
-    /// a quiet moment or for the person.
-    pub(super) fn chat_answer_came(&self, p: &ChatPause) -> Option<Instant> {
-        (p.answers.iter())
-            .find(|(id, _)| self.chat.held.contains(id))
-            .map(|(_, came)| *came)
-    }
-
     /// How long the chat has had the question of the pause `p`, whatever the
-    /// project's state: from when it was told until its answer came, or until
-    /// now. `None` while it was not told.
+    /// project's state: since it was told, less the time the cockpit kept a
+    /// request of its without answering it, now included. `None` while it was
+    /// not told.
     pub(super) fn chat_took(&self, p: &ChatPause, now: Instant) -> Option<Duration> {
-        let until = self.chat_answer_came(p).unwrap_or(now);
-        p.told.map(|told| until.saturating_duration_since(told))
+        let until = p.kept_since.unwrap_or(now);
+        (p.told).map(|told| until.saturating_duration_since(told).saturating_sub(p.kept))
     }
 
     /// The chat was told what it is asked, now: its time begins.
     pub(super) fn chat_told_now(&mut self) {
         let now = self.screen_now().max(Instant::now());
-        if let Some(p) = self.chat_pause.as_mut() {
-            p.told.get_or_insert(now);
+        let keeps = !self.chat.held.is_empty();
+        if let Some(p) = self.chat_pause.as_mut().filter(|p| p.told.is_none()) {
+            p.told = Some(now);
+            p.kept = Duration::ZERO;
+            p.kept_since = keeps.then_some(now);
         }
     }
 
-    /// A request of the chat's came at `now`: an answer to the question it
-    /// was told of is noted with its time, before anything is done with it.
-    pub(super) fn chat_answer_arrives(
+    /// The chat's time, seen at `now`: it stands still while the cockpit keeps
+    /// a request of the chat's (for the project, for a quiet moment, for the
+    /// person, for a command it asked for), and runs on once each is
+    /// answered. Asked for when one comes, when one is answered and at every
+    /// pass.
+    pub(super) fn chat_clock_seen(&mut self, now: Instant) {
+        self.chat_clock_but(now, None);
+    }
+
+    /// [`App::chat_clock_seen`], the request `but` left out: it has just come.
+    fn chat_clock_but(&mut self, now: Instant, but: Option<&str>) {
+        let keeps = self.chat.held.iter().any(|id| Some(id.as_str()) != but);
+        let Some(p) = self.chat_pause.as_mut() else {
+            return;
+        };
+        match p.kept_since {
+            None if keeps => p.kept_since = Some(now),
+            Some(since) if !keeps => {
+                p.kept += now.saturating_duration_since(since);
+                p.kept_since = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Answer the chat's request `id` with `message`
+    /// ([`crate::chat::Chat::deny`]): its time goes on.
+    pub(super) fn chat_deny(&mut self, id: &str, message: &str) -> bool {
+        let told = self.chat.deny(id, message);
+        self.chat_clock_seen(self.screen_now().max(Instant::now()));
+        told
+    }
+
+    /// A request of the chat's came at `now`: its time stands still from here,
+    /// and an answer to the question it was told of is noted with it, before
+    /// anything is done with it.
+    pub(super) fn chat_request_arrives(
         &mut self,
-        request_id: &str,
+        id: &str,
         tool: &str,
         unit: Option<&str>,
         now: Instant,
     ) {
         let now = self.screen_now().max(now);
-        if let Some(p) = self.chat_pause.as_mut() {
+        self.chat_clock_but(now, Some(id));
+        if let Some(p) = &self.chat_pause {
             if tool == "harness_answer" && unit.is_some() && p.piece.as_deref() == unit {
-                p.answers.push((request_id.to_string(), now));
+                let came = (id.to_string(), self.chat_took(p, now));
+                if let Some(p) = self.chat_pause.as_mut() {
+                    p.answers.push(came);
+                }
             }
         }
+        self.chat_clock_seen(now);
     }
 
     /// Whether what comes next waits for the project, seen at `now`: at each
@@ -583,14 +695,21 @@ impl App {
         );
     }
 
-    /// `text` says of the chat what is no longer so ([`CHAT_SAYS`]).
+    /// `text` says of the chat, or of its question, what is no longer so
+    /// ([`CHAT_SAYS`]): that the project is waited for when it is not, though
+    /// it still cannot be read; that the chat answers when it is held.
     fn chat_said(&self, text: &str) -> bool {
-        CHAT_SAYS.iter().any(|(says, held)| {
-            let over = match held {
-                true => !self.project_waits(),
-                false => self.chat_held(),
-            };
-            over && text.contains(says)
+        let units = || self.snapshot.units.iter().map(|u| u.unit.id.as_str());
+        CHAT_SAYS.iter().any(|(says, of)| {
+            text.contains(says)
+                && match of {
+                    Says::Held => !self.chat_held(),
+                    Says::Waits => !units().any(|id| self.piece_waits_for_project(id)),
+                    Says::Answers => {
+                        self.chat_held()
+                            || (self.project_waits() && !units().any(|id| self.chat_answering(id)))
+                    }
+                }
         })
     }
 

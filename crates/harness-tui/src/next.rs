@@ -14,6 +14,10 @@ use crate::tree::Selection;
 use harness_core::perf::budget::{self, Assessment, Reading, Unjudged, WorkloadReading};
 use harness_core::ruled_out::First;
 
+/// The Next step of a piece whose answer the cockpit's own command judges
+/// ([`App::answer_judged`]).
+const ANSWER_JUDGED_NEXT: &str = "nothing to do — the answer to its question is being judged";
+
 /// The Next step of a piece (or its try) whose question the cockpit's chat
 /// is answering right now ([`App::chat_answering`]): nothing to do, and the
 /// chat's key that stops its turn (`Esc`, while the chat has the keys).
@@ -536,6 +540,7 @@ impl App {
                 "set aside — {}",
                 crate::files::set_aside_reason(&self.snapshot, id)
             )),
+            UnitState::Busy(crate::files::Busy::Judging) => advice(ANSWER_JUDGED_NEXT, None),
             // A harness command is writing it: nowhere to go meanwhile.
             UnitState::Busy(_) => {
                 advice("nothing to do — wait a few seconds for it to finish", None)
@@ -848,6 +853,9 @@ impl App {
         // The chat answers it now: nothing is the person's, no file named.
         if self.chat_answering(&unit.unit.id) {
             return advice(CHAT_ANSWERING_NEXT, None);
+        }
+        if self.answer_judged(&unit.unit.id) {
+            return advice(ANSWER_JUDGED_NEXT, None);
         }
         // A try at its Rust cannot go on while its test program judges none;
         // one at the test program is what is asked for.

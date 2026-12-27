@@ -788,6 +788,11 @@ impl PlanRun {
         self.pieces.get(self.at).map(String::as_str)
     }
 
+    /// It holds an ask of the chat's that it confirms once it may.
+    pub(super) fn holds_ask(&self) -> bool {
+        self.ask.is_some()
+    }
+
     /// The person stopped it.
     pub(super) fn stopping(&self) -> bool {
         self.esc
@@ -2211,7 +2216,7 @@ impl App {
             Err(why) => {
                 // Refused: the chat is told, and the run waits for its
                 // turn's end; the piece is decided as usual.
-                self.chat.deny(&tag.request_id, &refused(&why));
+                self.chat_deny(&tag.request_id, &refused(&why));
                 self.chat_line(T::Bad, format!("refused: {why}"));
                 if let Some(run) = self.plan_run.as_mut() {
                     run.trouble

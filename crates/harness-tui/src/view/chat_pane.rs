@@ -40,11 +40,10 @@ pub fn state_word(app: &App) -> &'static str {
     if app.chat_held() {
         return "waiting for the project";
     }
-    if app.asks.waiting.is_some() {
+    if app.asks.waiting.is_some() && !app.chat.stopping() {
         return "continuing…";
     }
-    let chat_act = app.running && app.run.as_ref().is_some_and(|r| r.pending.chat.is_some());
-    if chat_act {
+    if app.chat_act_runs() {
         return "running a command for the chat";
     }
     match app.chat.phase() {
@@ -907,6 +906,8 @@ mod tests {
             piece: Some("u-lib".into()),
             logged: 0,
             told: Some(now),
+            kept: Duration::ZERO,
+            kept_since: None,
             answers: Vec::new(),
         });
         a.focus = Focus::Chat;

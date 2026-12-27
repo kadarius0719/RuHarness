@@ -92,6 +92,9 @@ impl App {
         if let Some(id) = first(&|s| matches!(s, UnitState::Attention(_) | UnitState::Failing)) {
             return Some(format!("{id} needs attention first."));
         }
+        if let Some(id) = first(&|s| *s == UnitState::Busy(crate::files::Busy::Judging)) {
+            return Some(format!("The answer to {id}'s question is being judged."));
+        }
         if let Some(id) = first(&|s| matches!(s, UnitState::Busy(_))) {
             return Some(format!(
                 "{id} is being written right now; wait a few seconds."

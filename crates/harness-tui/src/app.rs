@@ -1134,10 +1134,15 @@ pub struct ChatPause {
     /// handed to it, or went with a later message. `None` until then: its
     /// time has not begun.
     pub told: Option<Instant>,
-    /// The answers that reached the cockpit, by their request, each with
-    /// when it did. One that was turned down is no longer held by the chat
-    /// ([`crate::chat::Chat::held`]), which thinks on.
-    pub answers: Vec<(String, Instant)>,
+    /// How long since then the cockpit kept a request of the chat's without
+    /// answering it, whatever for: no time of the chat's
+    /// ([`App::chat_clock_seen`]).
+    pub kept: Duration,
+    /// Since when it keeps one now: the chat's time stands still.
+    pub kept_since: Option<Instant>,
+    /// The answers that reached the cockpit, by their request, each with the
+    /// chat's time then; the one that is taken says how long the chat took.
+    pub answers: Vec<(String, Option<Duration>)>,
 }
 
 /// How often one continuous wait on the chat is written into the run log
@@ -2144,6 +2149,7 @@ impl App {
                     self.start_note_unread();
                 }
                 self.read_failed(&e, asked || new, asked);
+                self.writers_now();
                 self.project_wait_seen(self.screen_now());
                 // A run that is on waits: what its end came to is kept, for
                 // the chat too.
@@ -3041,6 +3047,8 @@ impl App {
                     piece: run.pending.unit.clone(),
                     logged: 0,
                     told: None,
+                    kept: Duration::ZERO,
+                    kept_since: None,
                     answers: Vec::new(),
                 });
             }
@@ -5373,8 +5381,8 @@ impl App {
     /// it over). A person's command on another piece leaves it open: the
     /// chat is still answering, and the status row says so again once that
     /// command ends. The chat's answer going on is a row of its own: "the
-    /// chat answered turn 1 after 14 min 42 s", from when it was told to when
-    /// its answer came, however long that was then kept.
+    /// chat answered turn 1 after 14 min 42 s": the time it had the question
+    /// ([`App::chat_took`]) when that answer came.
     fn end_chat_pause_for(&mut self, pending: &Pending) {
         let Some(p) = &self.chat_pause else {
             return;
@@ -5393,10 +5401,11 @@ impl App {
             let came = (p.answers.iter()).find(|(id, _)| *id == tag.request_id);
             // No time is said that is not known: a chat stopped before it was
             // told can still find the question by itself.
-            let after = (p.told.zip(came)).map_or_else(String::new, |(told, (_, came))| {
-                let took = came.saturating_duration_since(told);
-                format!(" after {}", crate::narrate::elapsed_words(took))
-            });
+            let after = came
+                .and_then(|(_, took)| *took)
+                .map_or_else(String::new, |took| {
+                    format!(" after {}", crate::narrate::elapsed_words(took))
+                });
             self.runlog.push(
                 runlog::Kind::Chat,
                 pending.unit.as_deref(),
@@ -5411,24 +5420,22 @@ impl App {
     /// Each loop pass at `now`: one continuous wait on the chat is written
     /// into the run log every [`STILL_WAITING_EVERY`] — "still waiting for
     /// the chat's answer to turn 1 — 5 min, heard 2 s ago" — from the
-    /// heartbeat's clocks (when the chat was told, Claude Code last heard
-    /// from). Never more often: a pass that comes late writes the mark it
-    /// reached, once. Only while the chat lives and owes the answer, and
-    /// nothing of the chat's waits for the person, nor a run for the project:
-    /// that wait has its own two rows ([`App::project_wait_seen`]).
+    /// heartbeat's clocks (how long the chat has had the question, Claude Code
+    /// last heard from). Never more often: a pass that comes late writes the
+    /// mark it reached, once. Only while the chat lives and owes the answer,
+    /// and nothing of the chat's waits for the cockpit or the person, nor a run
+    /// for the project: that wait has its own two rows
+    /// ([`App::project_wait_seen`]).
     pub fn log_waits(&mut self, now: Instant) {
         self.project_wait_seen(now);
+        self.chat_clock_seen(now);
         if !self.chat.alive() || self.asks.shown().is_some() || self.project_waits() {
             return;
         }
-        // The answer is here, or a run's chat ended its reply without one:
-        // the run goes on by that at its next step.
-        if self
-            .chat_pause
-            .as_ref()
-            .is_some_and(|p| self.chat_answer_came(p).is_some())
-            || (self.plan_run.is_some() && !self.chat.turn)
-        {
+        // The cockpit has something of the chat's to answer first, its answer
+        // perhaps; or a run's chat ended its reply without one, and the run
+        // goes on by that at its next step.
+        if !self.chat.held.is_empty() || (self.plan_run.is_some() && !self.chat.turn) {
             return;
         }
         let heard = self.chat.heard_ago(now);
@@ -8790,23 +8797,23 @@ impl App {
     }
 
     /// The first piece (in plan order) whose question the chat is answering
-    /// now, and for how long: since it was told of the question the command
-    /// paused for, until its answer came; else since the chat's turn started.
-    pub fn chat_answering_now(&self) -> Option<(String, Duration)> {
+    /// now, and for how long ([`App::chat_took`]): `None` where that is not
+    /// known, as while its answer is judged (the turn's own time holds every
+    /// command before the question too).
+    pub fn chat_answering_now(&self) -> Option<(String, Option<Duration>)> {
         let id = self
             .snapshot
             .units
             .iter()
             .map(|u| &u.unit.id)
             .find(|id| self.chat_answering(id))?;
-        let now = self.now.max(Instant::now());
+        let now = self.screen_now().max(Instant::now());
         let took = self
             .chat_pause
             .as_ref()
             .filter(|p| p.piece.as_deref() == Some(id.as_str()))
-            .map(|p| self.chat_took(p, now).unwrap_or_default())
-            .or_else(|| (self.chat.turn_since()).map(|since| now.saturating_duration_since(since)));
-        Some((id.clone(), took.unwrap_or_default()))
+            .and_then(|p| self.chat_took(p, now));
+        Some((id.clone(), took))
     }
 
     /// The words of a confirm that would stop the chat while it answers a
@@ -8821,22 +8828,24 @@ impl App {
                 unread::CHAT_WAITS_WITH
             ));
         }
-        let took = if took.as_secs() < 60 {
-            format!("{} s", took.as_secs())
-        } else {
-            format!("{} min", took.as_secs() / 60)
+        let took = match took.map(|t| t.as_secs()) {
+            None => String::new(),
+            Some(s @ 0..=59) => format!(" ({s} s so far)"),
+            Some(s) => format!(" ({} min so far)", s / 60),
         };
         Some(format!(
-            "The chat is answering {id}'s question ({took} so far). {stops} and its work so \
-             far is lost; the question stays open."
+            "{} {id}'s question{took}. {stops} and its work so far is lost; the question stays \
+             open.",
+            unread::CHAT_ANSWERS_WITH
         ))
     }
 
     /// Set each waiting piece's state from [`App::chat_answering`]:
     /// `Waiting` becomes `ChatAnswering` while the chat answers it, or
     /// `WaitsForProject` while a run waits for the project
-    /// ([`App::piece_waits_for_project`]), and back once neither is so (the
-    /// ledger's read only ever says `Waiting`).
+    /// ([`App::piece_waits_for_project`]) or `Busy` while its answer is judged
+    /// ([`App::answer_judged`]), and back once none is so (the ledger's read
+    /// only ever says `Waiting`).
     /// Run after every read and before every frame. Whether a state changed.
     pub fn sync_chat_answering(&mut self) -> bool {
         let mut changed = false;
@@ -8846,6 +8855,8 @@ impl App {
                 UnitState::WaitsForProject
             } else if self.chat_answering(id) {
                 UnitState::ChatAnswering
+            } else if self.answer_judged(id) {
+                UnitState::Busy(files::Busy::Judging)
             } else {
                 UnitState::Waiting
             };
@@ -8854,7 +8865,10 @@ impl App {
             };
             let waiting = matches!(
                 info.state,
-                UnitState::Waiting | UnitState::ChatAnswering | UnitState::WaitsForProject
+                UnitState::Waiting
+                    | UnitState::ChatAnswering
+                    | UnitState::WaitsForProject
+                    | UnitState::Busy(files::Busy::Judging)
             );
             if waiting && info.state != now {
                 info.state = now;

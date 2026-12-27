@@ -565,8 +565,13 @@ impl App {
         let open = self.open_questions();
         let (first, answering) = open.first()?;
         let goes_on = (self.snapshot.unit(first)).is_some_and(|u| u.held_up_by().next().is_none());
-        let held = *answering && self.chat_held();
-        let way = if held {
+        let held = self.piece_waits_for_project(first);
+        let judged = self.answer_judged(first);
+        let way = if judged {
+            "wait for that to finish"
+        } else if held && !*answering {
+            "read the project again, or stop the plan run with Esc"
+        } else if held {
             "read the project again, or stop the chat with Esc in the chat pane"
         } else if *answering {
             "wait for it, or stop the chat with Esc in the chat pane"
@@ -580,6 +585,8 @@ impl App {
             CHAT_HELD_WITH_IT
         } else if *answering {
             CHAT_ANSWERS_IT
+        } else if judged {
+            " (its answer is being judged)"
         } else {
             ""
         };

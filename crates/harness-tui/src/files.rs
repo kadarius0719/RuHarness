@@ -629,7 +629,15 @@ pub enum Busy {
     /// Any other command that names this piece: a harness command is
     /// writing its records.
     Writing,
+    /// The cockpit's own Continue of its try, and nobody else is at the
+    /// question any more ([`crate::app::App::answer_judged`]): known from the
+    /// command the cockpit runs, never from the ledger's lock.
+    Judging,
 }
+
+/// The word of a piece, and of its try, whose answer the cockpit's own command
+/// judges ([`Busy::Judging`]).
+pub(crate) const ANSWER_JUDGED_WORD: &str = "being judged";
 
 impl Busy {
     /// The busy state of piece `unit` from the holder's `command` line:
@@ -710,6 +718,7 @@ impl Busy {
             Busy::Rechecking => "being re-checked",
             Busy::Measuring => "being measured",
             Busy::Writing => "busy",
+            Busy::Judging => ANSWER_JUDGED_WORD,
         }
     }
 
@@ -720,6 +729,7 @@ impl Busy {
             Busy::Rechecking => "re-checking",
             Busy::Measuring => "measuring",
             Busy::Writing => "busy",
+            Busy::Judging => "judging",
         }
     }
 
@@ -733,6 +743,7 @@ impl Busy {
             Busy::Rechecking => "being re-checked".into(),
             Busy::Measuring => "its test program is being measured again".into(),
             Busy::Writing => "busy — a harness command is writing its records".into(),
+            Busy::Judging => "the answer to its question is being judged".into(),
         }
     }
 
@@ -752,6 +763,7 @@ impl Busy {
                  planted in them; this can take a few minutes"
             }
             Busy::Writing => "a harness command is writing its records — this takes a few seconds",
+            Busy::Judging => "the answer to its question is being judged",
         }
     }
 
@@ -762,6 +774,7 @@ impl Busy {
             Busy::Rechecking => "it is being re-checked — wait for that to finish",
             Busy::Measuring => "its test program is being measured — wait for that to finish",
             Busy::Writing => "a harness command is writing its records — wait for that to finish",
+            Busy::Judging => "the answer to its question is being judged — wait for that to finish",
         }
     }
 
@@ -775,6 +788,9 @@ impl Busy {
             }
             Busy::Writing => {
                 format!("a harness command is writing {unit}'s records — nothing to do")
+            }
+            Busy::Judging => {
+                format!("the answer to {unit}'s question is being judged — nothing to do")
             }
         }
     }

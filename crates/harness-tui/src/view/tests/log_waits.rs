@@ -260,6 +260,8 @@ fn pause(a: &mut App, since: Instant, piece: &str) {
         piece: Some(piece.into()),
         logged: 0,
         told: Some(since),
+        kept: Duration::ZERO,
+        kept_since: None,
         answers: Vec::new(),
     });
 }
@@ -445,7 +447,7 @@ fn the_wait_is_written_every_five_minutes_and_its_end_once() {
     assert_eq!(row.tone, crate::runlog::Tone::Notice);
     // The chat filed its answer and the command goes on.
     a.now = t0 + Duration::from_secs(14 * 60 + 42);
-    let came = ("r1".to_string(), a.now);
+    let came = ("r1".to_string(), Some(Duration::from_secs(14 * 60 + 42)));
     a.chat_pause.as_mut().unwrap().answers.push(came);
     let p = chat_migrate(&a, "u-lib", Some("fn f() {}"));
     a.on_spawned(&p);
@@ -460,6 +462,43 @@ fn the_wait_is_written_every_five_minutes_and_its_end_once() {
     );
     a.log_waits(t0 + STILL_WAITING_EVERY * 3);
     assert_eq!(still(&a).len(), 2, "none after the wait ends");
+}
+
+/// The status row and the log's live row say of the chat what its title says:
+/// that it is stopping while a Stop is on its way (its question stays open),
+/// that it waits for the person while it asks them something; never that it
+/// thinks or is told something then.
+#[test]
+fn the_rows_say_that_the_chat_stops_or_asks() {
+    let tmp = TmpDir::new("lw-stops");
+    let mut a = waiting_app("lw-stops", &tmp);
+    let t0 = Instant::now();
+    pause(&mut a, t0, "u-lib");
+    a.chat.turn = true;
+    a.chat.reply_started = Some(t0);
+    let rows = |a: &App| {
+        let live = log_now_row(a).unwrap().1;
+        (crate::view::chat_heartbeat(a).unwrap(), live)
+    };
+    assert!(rows(&a).0.starts_with("Chat thinking"));
+    let r = chat_migrate(&a, "u-lib", None);
+    a.asks.requests.push_back(crate::app::asks::Request {
+        words: "Migrate u-lib".into(),
+        pending: r,
+        shown_at: None,
+        continue_asks: false,
+    });
+    assert_eq!(rows(&a).0, "The chat waits for you: it asks for something");
+    assert_eq!(rows(&a).1, "waiting for you — Esc to see");
+    a.asks.requests.clear();
+    a.chat_stop();
+    assert!(a.chat.stopping());
+    let (row, live) = rows(&a);
+    assert_eq!(row, "Chat is stopping — turn 1 for u-lib stays open");
+    assert_eq!(live, "waiting for the chat to stop — turn 1 stays open");
+    a.chat_column = true;
+    let screen = text(&render(&mut a, 200, 30));
+    assert!(screen.contains("stopping…"), "{screen}");
 }
 
 /// Seen on the person's screen (2026-11-27): the chat answered turn 1 of

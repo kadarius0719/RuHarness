@@ -496,7 +496,7 @@ impl App {
                 model,
                 ..
             } => {
-                self.chat_answer_arrives(&request_id, &tool, arg(&input, "unit"), now);
+                self.chat_request_arrives(&request_id, &tool, arg(&input, "unit"), now);
                 // While a run waits for the project no request of the chat's
                 // is answered; one behind another waits its turn.
                 if self.run_waits() || !self.asks.later.is_empty() {
@@ -524,6 +524,7 @@ impl App {
                 self.plan_run_withdrawn(gen, &request_id);
                 self.drop_later(|l| l.gen == gen && l.request_id == request_id);
                 self.withdraw(|t| t.gen == gen && t.request_id == request_id, now);
+                self.chat_clock_seen(self.screen_now().max(now));
             }
             ChatEvent::Read { .. } => {}
             ChatEvent::Foreign { gen } => {
@@ -657,12 +658,12 @@ impl App {
                     // Refused, and the chat hears what to send; but a slip
                     // in the numbering is not the piece's trouble, so a
                     // plan run does not give the piece up over it.
-                    self.chat.deny(&request_id, &refused(&why));
+                    self.chat_deny(&request_id, &refused(&why));
                     self.chat_line(T::Dim, format!("a part of the chat's answer: {why}"));
                     return;
                 }
                 Ok(AnswerPart::Held(result, parts, bytes)) => {
-                    self.chat.deny(&request_id, &result);
+                    self.chat_deny(&request_id, &result);
                     self.chat_line(
                         T::Dim,
                         format!("the chat sent part {parts} of its answer ({bytes} bytes held)"),
@@ -753,7 +754,7 @@ impl App {
     /// A request of the chat's refused: the chat hears why, the transcript
     /// says it.
     fn chat_refused(&mut self, gen: u64, request_id: &str, why: String) {
-        self.chat.deny(request_id, &refused(&why));
+        self.chat_deny(request_id, &refused(&why));
         self.chat_line(T::Bad, format!("refused: {why}"));
         // A refusal is the plan run's piece's trouble: not moved, the run
         // goes on (docs/RUN-THE-PLAN-DESIGN.md, "Going on").
@@ -1745,7 +1746,7 @@ impl App {
             Ok(p) => self.open_dialog(Purpose::Act(p)),
             Err(why) => {
                 self.asks.requests.pop_front();
-                self.chat.deny(&tag.request_id, &refused(&why));
+                self.chat_deny(&tag.request_id, &refused(&why));
                 self.chat_line(T::Bad, format!("refused: {why}"));
                 self.say(format!("the chat's request is refused: {why}"));
                 self.asks.show_next(now);
@@ -1800,7 +1801,7 @@ impl App {
             self.asks
                 .end_permit(a, "you declined another answer of the chat's for it");
         }
-        self.chat.deny(&tag.request_id, message);
+        self.chat_deny(&tag.request_id, message);
         self.chat_line(T::Bad, "✗ declined");
         self.asks.show_next(now);
     }
@@ -1865,7 +1866,7 @@ impl App {
                 }
                 Err(why) => {
                     self.asks.requests.retain(|r| !ours(r));
-                    self.chat.deny(&tag.request_id, &refused(&why));
+                    self.chat_deny(&tag.request_id, &refused(&why));
                     self.chat_line(T::Bad, format!("refused: {why}"));
                     self.say(format!("{}: {why}", p.label));
                     self.asks.show_next(now);
@@ -1926,7 +1927,7 @@ impl App {
         if tag.permitted {
             self.asks.waiting = None;
         }
-        self.chat.deny(&tag.request_id, &refused(&why));
+        self.chat_deny(&tag.request_id, &refused(&why));
         self.chat_line(T::Bad, format!("refused: {why}"));
         self.plan_run_ends_with(tag.gen, Stop::Error(why.clone()));
         self.say(format!("the chat's act: {why}"));
@@ -2072,7 +2073,7 @@ impl App {
         }
         // While a Stop is on its way the request is being cancelled: an
         // answer now would be lost with it (review PRO-6).
-        if !self.chat.stopping() && self.chat.deny(&owed.tag.request_id, &text) {
+        if !self.chat.stopping() && self.chat_deny(&owed.tag.request_id, &text) {
             if paused {
                 self.chat_told_now();
             }
@@ -2174,7 +2175,7 @@ impl App {
         match gate {
             Ok(()) => Command::Spawn(r.pending),
             Err(why) => {
-                self.chat.deny(&tag.request_id, &refused(&why));
+                self.chat_deny(&tag.request_id, &refused(&why));
                 self.chat_line(T::Bad, format!("refused: {why}"));
                 self.asks.meaning += 1;
                 Command::None

@@ -50,8 +50,10 @@ fn rechecking(tag: &str) -> (App, Vec<String>) {
 /// Every place of the tool's screen that says a run is on says, while the
 /// project cannot be read, that it waits: true, since no command runs and
 /// the run's step does nothing until a read succeeds; and Esc then ends it at
-/// its next step. While a command of the run runs, they say what they say at
-/// other times: that goes on.
+/// its next step. While a command runs, the run's own lines say what they say
+/// at other times: that goes on. (What every place says of the chat and of the
+/// run, in every state of the two and of what runs, is walked in
+/// `app/plan_run/tests/waits/says.rs`.)
 #[test]
 fn every_place_that_says_a_run_is_on_says_that_it_waits() {
     let tmp = TmpDir::new("unread-waits");

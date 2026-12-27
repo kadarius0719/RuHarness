@@ -410,6 +410,8 @@ fn four_minutes(app: &mut App) {
         piece: Some("u-cache".into()),
         logged: 0,
         told: Some(since),
+        kept: Duration::ZERO,
+        kept_since: None,
         answers: Vec::new(),
     });
 }
