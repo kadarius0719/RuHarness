@@ -209,7 +209,7 @@ impl App {
         let Some(run) = self.recheck_run.as_ref() else {
             return self.start_recheck(&[]);
         };
-        let waits = self.run_stands();
+        let (waits, stops) = (self.run_stands(), self.run_stops());
         let n = run.pieces.len();
         let in_hand = run.piece();
         let left: Vec<String> = run
@@ -223,7 +223,9 @@ impl App {
         let mut rows = Vec::new();
         if let Some(id) = in_hand {
             let mut words = format!("piece {} of {n}: {id}", (run.at + 1).min(n));
-            if waits {
+            if stops {
+                words = format!("the re-check {}", super::STOPS_WORDS);
+            } else if waits {
                 words.push_str(" waits until the project can be read");
             }
             rows.push(fact("Now", words, State::Plain));
@@ -239,7 +241,9 @@ impl App {
             };
             rows.push(fact("Last", words, state));
         }
-        let note = if run.esc {
+        let note = if stops {
+            None
+        } else if run.esc {
             Some("stopping after this piece".to_string())
         } else {
             self.start_activity(now)
@@ -255,18 +259,20 @@ impl App {
             rows,
             action: None,
             note,
-            keys: keys(&[
-                (
-                    "Esc",
-                    if waits {
-                        "stop the re-check"
-                    } else {
-                        "stop after this piece"
-                    },
-                ),
-                ("d", "watch every step"),
-                ("q", "quit"),
-            ]),
+            keys: keys(
+                &[
+                    (
+                        "Esc",
+                        if waits {
+                            "stop the re-check"
+                        } else {
+                            "stop after this piece"
+                        },
+                    ),
+                    ("d", "watch every step"),
+                    ("q", "quit"),
+                ][usize::from(stops)..],
+            ),
             frame: 0,
             motion: true,
         }

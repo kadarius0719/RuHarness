@@ -3128,7 +3128,9 @@ fn summary(app: &App, width: usize, links: &mut Vec<(usize, Selection)>) -> Vec<
                 ],
                 width,
             )));
-            let what = if app.recheck_run.is_some() && app.run_stands() {
+            let what = if app.recheck_run.is_some() && app.run_stops() {
+                "their re-check on this computer is stopping".to_string()
+            } else if app.recheck_run.is_some() && app.run_stands() {
                 "their re-check on this computer waits until the project can be read".to_string()
             } else if app.recheck_run.is_some() {
                 "being re-checked on this computer now".to_string()
@@ -5255,6 +5257,10 @@ pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
             elapsed_words(heard)
         ),
         WaitState::Told => format!("Chat is told the outcome, then answers {turn}{piece}"),
+        // The person stopped the run it waits with.
+        WaitState::Held if app.run_stops() => app
+            .plan_run_line()
+            .or_else(|| app.recheck_run_line_fit(200))?,
         WaitState::Held => {
             format!("The chat waits until the project can be read — then {turn}{piece} goes on")
         }
@@ -5264,6 +5270,10 @@ pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
         ),
     })
 }
+
+/// The Log view's live row while a run the person stopped waits for the read
+/// on its way ([`App::run_stops`]).
+const STOPS_ROW: &str = "stopping: a read of the project has to end first";
 
 /// Where the chat stands while a command waits on its answer: the facts
 /// both the status row ([`chat_heartbeat`]) and the Log view's live row
@@ -5360,6 +5370,7 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
                     elapsed_words(for_),
                     elapsed_words(heard)
                 ),
+                WaitState::Held if app.run_stops() => STOPS_ROW.to_string(),
                 WaitState::Held => {
                     format!("waiting until the project can be read — then {turn} goes on")
                 }
@@ -5383,7 +5394,11 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
         let piece = (app.plan_run.as_ref().and_then(|r| r.piece()))
             .or(app.recheck_run.as_ref().and_then(|r| r.piece()))
             .map(str::to_string);
-        return Some((piece, "waiting until the project can be read".into()));
+        let words = match app.run_stops() {
+            true => STOPS_ROW,
+            false => "waiting until the project can be read",
+        };
+        return Some((piece, words.into()));
     }
     // The person's own hand-off: theirs to answer.
     if app.last_waiting {

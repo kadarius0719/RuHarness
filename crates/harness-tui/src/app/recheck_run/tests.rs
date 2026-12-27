@@ -417,3 +417,51 @@ fn stopped_while_it_waits_it_says_what_the_command_said() {
         "{line}"
     );
 }
+
+/// Esc while it waits, with a read of the project on its way and another
+/// always asked for before it lands: it stops once the read on its way has
+/// failed. Until then it says that it is stopping, no longer that Esc stops
+/// it, and no read more is asked for it.
+#[test]
+fn esc_stops_it_once_the_read_on_its_way_has_failed() {
+    use crate::view::tests::unread::Mistake;
+    let (mut app, _) = in_hand("recheck-run-slow");
+    let _mistake = Mistake::in_config(&app);
+    ends(&mut app, 0, false);
+    let why = app.unread().unwrap().to_string();
+    app.tick();
+    assert_eq!(app.load_request.take(), Some(LoadWhy::Tick));
+    app.loading = true;
+    app.tick();
+    assert_eq!(app.load_request, None, "reads do not pile up");
+    app.recheck_run_esc();
+    for _ in 0..3 {
+        app.tick();
+        assert_eq!(app.load_request, None, "none more after Esc");
+        assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+        assert!(app.recheck_run.is_some(), "the read has not ended");
+    }
+    assert_eq!(
+        app.notice.as_ref().unwrap().text,
+        "the re-check is stopping — a read of the project has to end first"
+    );
+    assert_eq!(
+        app.recheck_run_line_fit(200).unwrap(),
+        "The re-check is stopping · a read of the project has to end first"
+    );
+    let row = app.unread_standing(120).unwrap();
+    assert!(row.ends_with("The re-check is stopping."), "{row}");
+    app.request_load(LoadWhy::Key);
+    assert!(!app.on_loaded(Err(why), LoadWhy::Tick));
+    assert!(app.load_request.is_some() && app.loading);
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    assert!(app.recheck_run.is_none());
+    let line = app.last.clone().unwrap();
+    assert!(
+        line.starts_with(
+            "Re-check stopped (you pressed Esc) after 1 of 2 pieces: 1 checked ✓, 1 not \
+             re-checked yet. The project could not be read then ("
+        ),
+        "{line}"
+    );
+}

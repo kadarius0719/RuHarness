@@ -42,6 +42,11 @@ pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this 
 /// ([`App::run_stands`]): no step is in hand, so Esc stops it at once.
 pub const PLAN_WAITS: &str = "the plan run waits until the project can be read — Esc stops it";
 
+/// The same once Esc was pressed and a read is still on its way
+/// ([`App::run_stops`]). That read ends the run when it fails; when it is good
+/// the run stops as at other times, after the step in hand.
+pub const PLAN_STOPS: &str = "the plan run is stopping — a read of the project has to end first";
+
 /// What is added of a command that ended with neither its yes nor its no
 /// while the project could not be read (usually because of that).
 pub(super) const ENDED_UNREAD: &str = "the project could not be read when it ended";
@@ -769,6 +774,9 @@ pub struct PlanRun {
     /// When the run was last seen waiting for the project
     /// ([`App::plan_run_waits`]).
     waited: Option<Instant>,
+    /// A read failed since the person stopped the run while it waited
+    /// ([`App::run_read_landed`]).
+    pub(super) stop_read: bool,
     /// The piece in hand when the run was stopped while the project could
     /// not be read, and its command had not said what came of it.
     pub not_known: Option<String>,
@@ -974,6 +982,11 @@ impl App {
                 format!("Paused: {LIMIT_REACHED} — the run goes on {on} · Esc ends it"),
                 format!("Paused at your Claude usage limit — the run goes on {on} · Esc ends it"),
                 format!("Paused: usage limit — goes on {on} · Esc ends it"),
+            ]);
+        }
+        if self.run_stops() {
+            return Some(vec![
+                "The plan run is stopping · a read of the project has to end first".into(),
             ]);
         }
         if waits {
@@ -1251,6 +1264,7 @@ impl App {
             act_unread: false,
             ended_unread: false,
             waited: None,
+            stop_read: false,
             not_known: None,
         });
         // The last run's record goes: this run's replaces it.
@@ -1260,6 +1274,7 @@ impl App {
     /// Esc while a run is on: it stops after the step in hand.
     pub(super) fn plan_run_esc(&mut self) {
         let stands = self.run_stands();
+        let reading = self.load_request.is_some() || self.loading;
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
@@ -1269,9 +1284,13 @@ impl App {
             return;
         }
         // Waiting for the project: no step is in hand either, and the run's
-        // next step stops it, saying what is known of the piece.
+        // next step stops it, saying what is known of the piece; with a read
+        // on its way, once that has landed, and the screens say so.
         if stands {
             run.esc = true;
+            if reading {
+                self.say_unread(PLAN_STOPS.into());
+            }
             return;
         }
         if run.esc {
@@ -1938,7 +1957,8 @@ impl App {
     /// decided; what comes meanwhile is kept where it came (the outcome owed
     /// to the chat and the chat's requests in [`super::asks::Asks`], the rest
     /// in the run). Only the clocks are kept, and the person's Esc ends the
-    /// run once no read is on its way.
+    /// run: at once when no read is on its way, else with the first that has
+    /// failed since, whatever was asked for after it.
     fn plan_run_waits(&mut self, now: Instant) {
         let idle = !self.chat.owes_output();
         let wall = self.runlog.wall_now();
@@ -1950,7 +1970,7 @@ impl App {
         if let Some(p) = run.pause.as_mut() {
             p.count_down(now, wall);
         }
-        if run.esc && !reading {
+        if run.esc && (run.stop_read || !reading) {
             self.plan_run_stop(Stop::Esc);
         }
     }
@@ -3122,8 +3142,9 @@ impl App {
             self.select(Selection::Unit(piece));
         }
         match unread {
-            // The status line has it whole ("Ready. Last: …"): no notice over
-            // the line that says the project cannot be read.
+            // The status line has it ("Ready. Last: …", cut in a narrow
+            // window) and the log has it whole: no notice over the line that
+            // says the project cannot be read.
             Some(_) => {
                 self.notice = None;
                 // A Continue of the piece in hand waited with the run: it does

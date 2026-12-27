@@ -1458,3 +1458,138 @@ fn a_chat_that_owes_an_answer_waits_too_and_the_screens_say_so() {
     let row = crate::view::chat_heartbeat(&a).unwrap_or_default();
     assert!(!row.contains("until the project"), "{row}");
 }
+
+/// Esc on a run that waits, with a read of the project on its way and another
+/// always asked for before it lands (each takes longer than the two seconds
+/// between them). The run stops once the read on its way has failed, whatever
+/// was asked for after it. Until then every place that says Esc stops it says
+/// that it is stopping instead, and no read more is asked for it. It says that
+/// a read has to end first: true, since that read's end is what its stop
+/// waits for.
+#[test]
+fn esc_stops_a_run_that_waits_once_the_read_on_its_way_has_failed() {
+    const STOPS: &str = "The plan run is stopping · a read of the project has to end first";
+    let tmp = TmpDir::new("plan-waits-slow");
+    let (mut a, _log) = started("plan-waits-slow", &tmp);
+    a.focus = Focus::Files;
+    message(&mut a);
+    let _mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    let why = a.unread().unwrap().to_string();
+    // The next one, taken by the loader: none is asked for on top of it.
+    a.tick();
+    assert_eq!(a.load_request.take(), Some(LoadWhy::Tick));
+    a.loading = true;
+    for _ in 0..3 {
+        a.tick();
+        assert_eq!(a.load_request, None, "reads do not pile up");
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+    }
+    assert_eq!(status(&a), WAITS);
+
+    press(&mut a, KeyCode::Esc);
+    for _ in 0..3 {
+        a.tick();
+        assert_eq!(a.load_request, None, "none more after Esc");
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(a.plan_run.is_some(), "the read has not ended");
+    }
+    assert_eq!(
+        said(&a),
+        "the plan run is stopping — a read of the project has to end first"
+    );
+    a.notice = None;
+    assert_eq!(status(&a), STOPS);
+    let row = a.unread_standing(120).unwrap();
+    assert!(row.ends_with("The plan run is stopping."), "{row}");
+    let s = screen_of(&mut a, 120, 40);
+    show("stopping", &s);
+    assert!(
+        view_words(&s)
+            .contains("Next: The plan run is stopping — a read of the project has to end first"),
+        "{s}"
+    );
+    assert!(!s.contains("Esc stops"), "{s}");
+    let (_, now) = crate::view::log_now_row(&a).unwrap();
+    assert_eq!(now, "stopping: a read of the project has to end first");
+
+    // The person's own g: made after the read on its way, not on top of it.
+    press(&mut a, KeyCode::Char('g'));
+    a.request_load(LoadWhy::Key);
+    assert!(a.read_later(LoadWhy::Key));
+    // The one on its way lands; that other is still asked for.
+    assert!(!a.on_loaded(Err(why), LoadWhy::Tick));
+    assert!(a.load_request.is_some() && a.loading);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none(), "{}", status(&a));
+    assert!(
+        last(&a).starts_with(
+            "The plan run stopped at u-cache: you pressed Esc. No piece went green. The \
+             project could not be read then (parse error in harness.toml: line "
+        ),
+        "{}",
+        last(&a)
+    );
+    assert!(last(&a).ends_with("what came of u-cache was not known."));
+    assert!(!a.read_later(LoadWhy::Key), "the person's read goes on now");
+}
+
+/// The same, and the read on its way is good: the run stops as at other
+/// times, by the project as it then is, and its way out is said again.
+#[test]
+fn esc_and_then_a_good_read_is_the_ordinary_stop() {
+    let tmp = TmpDir::new("plan-waits-slow-good");
+    let (mut a, _log) = started("plan-waits-slow-good", &tmp);
+    a.focus = Focus::Files;
+    message(&mut a);
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    a.tick();
+    a.loading = true;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    mistake.mend();
+    assert!(a.load_now());
+    a.loading = false;
+    assert!(a.notice.is_none(), "{}", said(&a));
+    // No command of the piece is in hand: it stops now, with its own words.
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert!(last(&a).contains("you pressed Esc — "), "{}", last(&a));
+    assert!(!last(&a).contains("could not be read"), "{}", last(&a));
+}
+
+/// The read after a command's end was good, and one asked for right after it,
+/// the person's `g`, fails before the run's next step: nothing says that the
+/// project could not be read when the command ended, for it could.
+#[test]
+fn a_later_read_that_fails_is_not_the_one_after_the_commands_end() {
+    for good_first in [true, false] {
+        let tag = format!("plan-waits-later-{good_first}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+        accepting(&mut a, &log);
+        if good_first {
+            exits(&mut a, 1);
+            assert!(a.load_now());
+        }
+        let mistake = Mistake::in_config(&a);
+        if !good_first {
+            exits(&mut a, 1);
+        }
+        fails(&mut a, LoadWhy::Key);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        mistake.mend();
+        lands(&mut a);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        // The run's one piece: the run is over.
+        let (id, why) = &a.last_not_moved[0];
+        assert_eq!(id, "u-cache");
+        assert!(why.starts_with("its Accept did not hold"), "{why}");
+        assert_eq!(
+            why.contains("the project could not be read when it ended"),
+            !good_first,
+            "{why}"
+        );
+    }
+}

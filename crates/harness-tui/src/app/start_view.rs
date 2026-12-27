@@ -54,6 +54,13 @@ const STEP_BY_STEP_ON: &str =
 const STEP_BY_STEP_WAITS: &str =
     "It waits until the project can be read: Esc stops it, d shows every step";
 
+/// The same once the person stopped it and a read is still on its way.
+const STEP_BY_STEP_STOPS: &str =
+    "It is stopping: a read of the project has to end first; d shows every step";
+
+/// What the rows say of a run in that state.
+const STOPS_WORDS: &str = "is stopping: a read of the project has to end first";
+
 /// The title of the card `i` opens.
 pub const PIECES_TITLE: &str = "The pieces";
 
@@ -678,11 +685,12 @@ impl App {
             }
         };
         let mut rows = Vec::new();
-        let waits = self.run_stands();
+        let (waits, stops) = (self.run_stands(), self.run_stops());
         if let Some(run) = self.plan_run.as_ref() {
             // Now: the piece and its step, and the time in it; while the run
             // waits for the project, that it does.
             let now_words = match (peek.finishing, run.piece()) {
+                _ if stops => format!("the run {STOPS_WORDS}"),
                 (None, Some(id)) if waits && !peek.rechecking => {
                     format!("{id} waits until the project can be read")
                 }
@@ -776,18 +784,20 @@ impl App {
             rows,
             action: None,
             note,
-            keys: keys(&[
-                (
-                    "Esc",
-                    if waits {
-                        "stop the run"
-                    } else {
-                        "stop after this step"
-                    },
-                ),
-                ("d", "watch every step"),
-                ("q", "quit"),
-            ]),
+            keys: keys(
+                &[
+                    (
+                        "Esc",
+                        if waits {
+                            "stop the run"
+                        } else {
+                            "stop after this step"
+                        },
+                    ),
+                    ("d", "watch every step"),
+                    ("q", "quit"),
+                ][usize::from(stops)..],
+            ),
             frame: 0,
             motion: true,
         }
@@ -1325,9 +1335,10 @@ impl App {
         }
         match screen {
             Screen::Running | Screen::Rechecking => {
-                self.start.note = Some(match self.run_stands() {
-                    true => STEP_BY_STEP_WAITS.into(),
-                    false => STEP_BY_STEP_ON.into(),
+                self.start.note = Some(match (self.run_stands(), self.run_stops()) {
+                    (_, true) => STEP_BY_STEP_STOPS.into(),
+                    (true, _) => STEP_BY_STEP_WAITS.into(),
+                    (false, _) => STEP_BY_STEP_ON.into(),
                 });
                 Command::None
             }

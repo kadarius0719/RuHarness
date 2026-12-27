@@ -1363,6 +1363,8 @@ pub struct App {
     pub load_request: Option<LoadWhy>,
     /// A read is under way (set by the event loop).
     pub loading: bool,
+    /// A command ended, and no read after its end was good yet.
+    end_to_read: bool,
     /// The open diff wrapped at `.0` columns (a view cache).
     pub diff_rows: Option<(usize, Vec<ratatui::text::Line<'static>>)>,
     /// The time of the last input, as the event loop reported it.
@@ -1835,6 +1837,7 @@ impl App {
             holder_error: None,
             load_request: None,
             loading: false,
+            end_to_read: false,
             diff_rows: None,
             now: Instant::now(),
             chat: Chat::new(
@@ -2131,6 +2134,7 @@ impl App {
                 self.read_failed(&e, asked || new, asked);
                 // A run that is on waits: what its end came to is kept, for
                 // the chat too.
+                self.run_read_landed();
                 if why >= LoadWhy::Reaped && self.run_waits() {
                     self.run_read_failed();
                 } else if why >= LoadWhy::Reaped {
@@ -2141,6 +2145,7 @@ impl App {
             }
         };
         self.read_is_good();
+        self.end_to_read = false;
         self.snapshot = read.snapshot;
         self.walk = read.walk;
         self.holder = read.holder;
@@ -3174,6 +3179,7 @@ impl App {
                 None => p.runs.remove(id),
             };
         }
+        self.end_to_read = true;
         self.request_load(LoadWhy::Reaped);
         // Confirmed in the cockpit (never a chat's): the tool's scan and
         // plan follow by themselves.
@@ -3213,6 +3219,15 @@ impl App {
     /// chat's that came to it) waits for a project that cannot be read. Never
     /// spawns.
     pub fn tick(&mut self) {
+        // What waits for the project (a run, a request of the chat) is read
+        // for by one read at a time: reads never pile up, however long each
+        // takes. None more for a run that is stopping: the one on its way
+        // ends it.
+        let waits = self.run_waits() || (!self.asks.later.is_empty() && self.unread().is_some());
+        let reading = self.load_request.is_some() || self.loading;
+        if waits && (reading || self.run_stops()) {
+            return;
+        }
         if self.running || !self.awaiting.is_empty() {
             self.request_load(LoadWhy::Tick);
         }
@@ -3222,7 +3237,7 @@ impl App {
         if !self.asks.table.is_empty() && self.last_load_error.is_some() {
             self.request_load(LoadWhy::Tick);
         }
-        if self.run_waits() || (!self.asks.later.is_empty() && self.unread().is_some()) {
+        if waits {
             self.request_load(LoadWhy::Tick);
         }
     }

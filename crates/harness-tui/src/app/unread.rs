@@ -1,9 +1,13 @@
 //! While the project cannot be read (its `harness.toml` saved with a
 //! mistake, a damaged plan file): the last read failed, and the cockpit
 //! shows the project as it was last read ([`App::on_loaded`] keeps it, and
-//! the reason). It lasts until a read succeeds: the person's `g`, a command's
-//! end, and, every two seconds ([`App::tick`]), while a run waits for it, a
-//! command runs or an answer or a request of the chat is outstanding.
+//! the reason). It lasts until a read succeeds: the person's `g`, the one
+//! after a command's end, and those the cockpit makes by itself about every
+//! two seconds ([`App::tick`]): while a command runs, while a run waits for
+//! the project, while a hand-off waits for its answer (the person's or the
+//! chat's), and while a request the chat made since the project could not be
+//! read is kept ([`super::asks::Asks::later`]). A request that was already on
+//! its line is none of these.
 //!
 //! A run of the plan or of re-checks that is going then waits
 //! ([`App::run_waits`]): one look at the top of its step
@@ -19,7 +23,7 @@
 //! run of the plan, the run of re-checks, the set-up). The rows, the views
 //! and the counts stay as last read. A good read takes all of it away.
 
-use super::{notice, plan_report, plan_run, recheck_run, App, Focus, Mode};
+use super::{notice, plan_report, plan_run, recheck_run, App, Focus, LoadWhy, Mode};
 use crate::menu::Action;
 use crate::next::Advice;
 use std::path::Path;
@@ -30,6 +34,9 @@ pub const CANNOT_READ: &str = "Cannot read the project";
 /// What the standing line adds while a run waits for the project.
 const PLAN_WAITS: &str = "The plan run waits.";
 const RECHECK_WAITS: &str = "The re-check waits.";
+/// The same once the person stopped it and a read is still on its way.
+const PLAN_STOPS: &str = "The plan run is stopping.";
+const RECHECK_STOPS: &str = "The re-check is stopping.";
 
 /// The start of the start screen's note when a read the person asked for
 /// there failed too.
@@ -119,10 +126,42 @@ impl App {
         !self.running && self.run_waits()
     }
 
+    /// [`App::run_stands`], and the person stopped it: it ends once the read
+    /// on its way has landed, or goes on to its ordinary stop when that read
+    /// is good. With no read on its way it ends at its next step.
+    pub(crate) fn run_stops(&self) -> bool {
+        self.run_stands()
+            && ((self.plan_run.as_ref()).is_some_and(|r| r.esc)
+                || (self.recheck_run.as_ref()).is_some_and(|r| r.stopping()))
+    }
+
+    /// A `g` while a run waits and a read is on its way: its read is made
+    /// after that one. The loader would drop the one on its way for it, and
+    /// a run that is stopping would wait for both.
+    pub fn read_later(&self, why: LoadWhy) -> bool {
+        why == LoadWhy::Key && self.loading && self.run_stands()
+    }
+
+    /// A read failed while a run stands still: one that is stopping waits
+    /// for no other.
+    pub(super) fn run_read_landed(&mut self) {
+        if !self.run_stops() {
+            return;
+        }
+        if let Some(run) = self.plan_run.as_mut() {
+            run.stop_read = true;
+        }
+        if let Some(run) = self.recheck_run.as_mut() {
+            run.stop_read = true;
+        }
+    }
+
     /// The plan's run is on, as the person's own acts are refused for it: it
     /// runs, or it waits for the project.
     pub(crate) fn plan_running(&self) -> &'static str {
-        if self.run_stands() {
+        if self.run_stops() {
+            plan_run::PLAN_STOPS
+        } else if self.run_stands() {
             plan_run::PLAN_WAITS
         } else {
             plan_run::PLAN_RUNNING
@@ -131,7 +170,9 @@ impl App {
 
     /// The same of the pieces' re-check.
     pub(crate) fn recheck_running(&self) -> &'static str {
-        if self.run_stands() {
+        if self.run_stops() {
+            recheck_run::RECHECK_STOPS
+        } else if self.run_stands() {
             recheck_run::RECHECK_WAITS
         } else {
             recheck_run::RECHECK_RUNNING
@@ -140,9 +181,10 @@ impl App {
 
     /// The read after a command's end failed while a run waits: the chat is
     /// told nothing yet of a command it asked for, and what the run's own
-    /// command came to is not decided. Kept that it was so.
+    /// command came to is not decided. Kept that it was so. Not of a later
+    /// read (`g`): the one after the command's end was good.
     pub(super) fn run_read_failed(&mut self) {
-        if self.running {
+        if self.running || !self.end_to_read {
             return;
         }
         let mut ended = !self.asks.outcome.is_empty();
@@ -204,9 +246,11 @@ impl App {
         let way = self.unread_way();
         let mut forms = Vec::new();
         if self.run_stands() {
-            let waits = match self.plan_run {
-                Some(_) => PLAN_WAITS,
-                None => RECHECK_WAITS,
+            let waits = match (&self.plan_run, self.run_stops()) {
+                (Some(_), false) => PLAN_WAITS,
+                (Some(_), true) => PLAN_STOPS,
+                (None, false) => RECHECK_WAITS,
+                (None, true) => RECHECK_STOPS,
             };
             // No way to name while the person types: one space, not two.
             let way = format!("{way} ");

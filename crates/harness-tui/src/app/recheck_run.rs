@@ -31,6 +31,10 @@ pub const RECHECK_RUNNING: &str =
 /// ([`App::run_stands`]): no piece is being checked, so Esc stops it at once.
 pub const RECHECK_WAITS: &str = "the re-check waits until the project can be read — Esc stops it";
 
+/// The same once the person stopped it and a read is still on its way
+/// ([`App::run_stops`]).
+pub const RECHECK_STOPS: &str = "the re-check is stopping — a read of the project has to end first";
+
 /// The end line's way out when the run was stopped.
 pub(super) const THE_REST: &str = "Space re-checks the rest";
 
@@ -97,6 +101,9 @@ pub struct RecheckRun {
     pub not_known: Option<String>,
     /// The person quit.
     quit: bool,
+    /// A read failed since the person stopped the run while it waited
+    /// ([`App::run_read_landed`]).
+    pub(super) stop_read: bool,
 }
 
 impl RecheckRun {
@@ -115,6 +122,7 @@ impl RecheckRun {
             unread: None,
             not_known: None,
             quit: false,
+            stop_read: false,
         }
     }
 
@@ -128,6 +136,11 @@ impl RecheckRun {
     pub(super) fn own_ended_unread(&mut self) -> bool {
         self.ended_unread |= self.started;
         self.started
+    }
+
+    /// The person stopped it.
+    pub(super) fn stopping(&self) -> bool {
+        self.esc || self.cancelled
     }
 
     /// How many passed.
@@ -376,17 +389,22 @@ impl App {
             let Some(run) = self.recheck_run.as_ref() else {
                 return Command::None;
             };
-            if self.running || self.load_request.is_some() || self.loading {
+            if self.running {
                 return Command::None;
             }
+            let reading = self.load_request.is_some() || self.loading;
             // The one look: while the project cannot be read the run waits,
             // and nothing below decides or starts anything; only the person's
-            // stop ends it.
+            // stop ends it: at once when no read is on its way, else with the
+            // first that has failed since.
             if self.unread().is_some() {
-                if run.esc || run.cancelled {
+                if run.stopping() && (run.stop_read || !reading) {
                     self.recheck_stopped_unread();
                     self.recheck_run_end(now);
                 }
+                return Command::None;
+            }
+            if reading {
                 return Command::None;
             }
             if run.started {
@@ -570,9 +588,14 @@ impl App {
     /// Esc while the run is on: it stops after the piece in hand.
     pub(super) fn recheck_run_esc(&mut self) {
         // The running line says it ("stopping after this piece"): no notice
-        // over it.
+        // over it. While the project cannot be read, that is not the line
+        // shown.
+        let reading = self.load_request.is_some() || self.loading;
         if let Some(run) = self.recheck_run.as_mut() {
             run.esc = true;
+        }
+        if reading && self.run_stops() {
+            self.say_unread(RECHECK_STOPS.into());
         }
     }
 
@@ -598,7 +621,10 @@ impl App {
     /// the longest of its forms that fits, else the shortest.
     pub fn recheck_run_line_fit(&self, width: usize) -> Option<String> {
         let mut lines = self.recheck_run.as_ref()?.lines();
-        if self.run_stands() {
+        if self.run_stops() {
+            lines =
+                vec!["The re-check is stopping · a read of the project has to end first".into()];
+        } else if self.run_stands() {
             lines = vec!["The re-check waits until the project can be read · Esc stops it".into()];
         }
         let fits = lines.iter().find(|l| l.chars().count() <= width);

@@ -159,10 +159,25 @@ fn the_start_screen_says_that_the_run_waits() {
     mistake.mend();
     lands(&mut app);
     assert_eq!(screen(&mut app, "read again"), before);
-    // Esc while it waits: the run's next step ends it, and the screen says
-    // so with what was not known.
+    // Esc while it waits and a read is on its way: it is stopping, and Esc is
+    // no longer named. Then the read ends: the run's next step ends it, and
+    // the screen says so with what was not known.
     let _mistake = unread(&mut app);
+    app.loading = true;
     press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char(' '));
+    let s = screen(&mut app, "stopping, a read on its way");
+    let w = words(&s);
+    assert!(
+        w.contains("Now the run is stopping: a read of the project has to end first"),
+        "{s}"
+    );
+    assert!(
+        w.contains("It is stopping: a read of the project has to end first; d shows every step"),
+        "{s}"
+    );
+    assert!(!w.contains("Esc") && !w.contains("waits"), "{s}");
+    app.loading = false;
     let later = Instant::now() + Duration::from_secs(2);
     assert_eq!(app.plan_run_step(later), Command::None);
     assert!(app.plan_run.is_none());
@@ -179,6 +194,15 @@ fn the_start_screen_says_that_the_run_waits() {
     );
     assert!(words(&s).contains(&now), "{s}");
     assert!(s.contains("Esc  stop the re-check"), "{s}");
+    app.loading = true;
+    press(&mut app, KeyCode::Esc);
+    let s = screen(&mut app, "the re-check is stopping");
+    let w = words(&s);
+    assert!(
+        w.contains("Now the re-check is stopping: a read of the project has to end first"),
+        "{s}"
+    );
+    assert!(!w.contains("Esc") && !w.contains("after this piece"), "{s}");
 }
 
 /// The run of the plan refused on the start screen itself: its dialog was

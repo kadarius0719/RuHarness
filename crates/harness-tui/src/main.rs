@@ -759,7 +759,8 @@ fn finish_edit(
 /// Whether a finished load was handed to the app (the screen may differ;
 /// a read starting or ending shows in `app.loading`, the frame's face).
 fn pump_loads(app: &mut App, loader: &mut Loader, whys: &mut Vec<(u64, LoadWhy)>) -> bool {
-    if let Some(why) = app.load_request.take() {
+    if let Some(why) = app.load_request.filter(|why| !app.read_later(*why)) {
+        app.load_request = None;
         let seq = loader.request(&app.config.target);
         whys.push((seq, why));
     }
@@ -1441,6 +1442,83 @@ mod tests {
 
     /// The kept-edit mirror is process-wide: its tests run one at a time.
     static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// With the loader itself: a run that waits for a project that cannot be
+    /// read, each read longer than the two seconds after which the next is
+    /// asked for. One read is made at a time; Esc then stops the run with the
+    /// end of the one on its way, whatever the person asked for after it, and
+    /// that is read afterwards.
+    #[test]
+    fn a_waiting_run_reads_one_at_a_time_and_esc_ends_it_with_that_read() {
+        use harness_tui::app::recheck_run::RecheckRun;
+        use std::sync::mpsc;
+        let case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib")
+            .canonicalize()
+            .unwrap();
+        harness_core::adopt::testing::adopt(&case);
+        let mut app = App::new(
+            Config {
+                target: case.clone(),
+                tool: None,
+                harness: None,
+                allow_unsandboxed: false,
+                layout: LayoutMode::Auto,
+                providers: vec!["external".into()],
+            },
+            load::read(&case).unwrap(),
+        );
+        // Each read says that it began, and fails when it is let go.
+        let (began, begins) = mpsc::channel();
+        let (let_go, go) = mpsc::channel::<()>();
+        let mut loader = Loader::spawn(move |_: &Path| {
+            let _ = began.send(());
+            let _ = go.recv();
+            Err("parse error".to_string())
+        })
+        .unwrap();
+        let mut whys = Vec::new();
+        const LONG: Duration = Duration::from_secs(10);
+        let lands = |app: &mut App, loader: &mut Loader, whys: &mut Vec<_>| {
+            let_go.send(()).unwrap();
+            let end = Instant::now() + LONG;
+            while !pump_loads(app, loader, whys) {
+                assert!(Instant::now() < end, "the read never landed");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let pieces = vec![("u-lib".to_string(), "d".to_string())];
+        app.recheck_run = Some(RecheckRun::new(pieces, Instant::now()));
+        app.request_load(LoadWhy::Tick);
+        pump_loads(&mut app, &mut loader, &mut whys);
+        begins.recv_timeout(LONG).unwrap();
+        lands(&mut app, &mut loader, &mut whys);
+        assert!(app.unread().is_some() && !app.loading);
+
+        // Four ticks while the next read is on its way: that one only.
+        for _ in 0..4 {
+            app.tick();
+            assert!(!pump_loads(&mut app, &mut loader, &mut whys));
+            assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+        }
+        begins.recv_timeout(LONG).unwrap();
+        assert_eq!(whys.len(), 1);
+        // Esc, and an impatient g.
+        app.recheck_run.as_mut().unwrap().esc = true;
+        app.request_load(LoadWhy::Key);
+        app.tick();
+        assert!(!pump_loads(&mut app, &mut loader, &mut whys));
+        assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+        assert!(app.recheck_run.is_some());
+        lands(&mut app, &mut loader, &mut whys);
+        assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+        assert!(app.recheck_run.is_none(), "it stopped with that read");
+        // The person's read is made now.
+        assert!(!pump_loads(&mut app, &mut loader, &mut whys));
+        begins.recv_timeout(LONG).unwrap();
+        lands(&mut app, &mut loader, &mut whys);
+        assert!(!app.loading && app.load_request.is_none());
+    }
 
     /// Review PROC-2: a restore or an announcement that blocks (a terminal
     /// that stopped reading) holds up the caller at most its budget.
