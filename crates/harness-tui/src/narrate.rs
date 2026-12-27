@@ -307,7 +307,11 @@ const PAUSED: &str = "Paused: the chat answers ";
 pub fn pause_over(last: &str) -> Option<String> {
     let (head, rest) = last.split_once(PAUSED)?;
     let (turn, took) = rest.split_once(" (")?;
-    Some(format!("{head}Paused at {turn} and did not go on ({took}"))
+    let at = match turn {
+        "its turn" => String::new(),
+        turn => format!(" at {turn}"),
+    };
+    Some(format!("{head}Paused{at} and did not go on ({took}"))
 }
 
 impl Narrator {
@@ -1041,6 +1045,17 @@ mod tests {
         assert_eq!(
             chat.last(Some(1), None, Duration::from_secs(3)),
             "Migrate u (asked in chat) — Paused: the chat answers turn 1 (3 s)"
+        );
+        // Once that chat is gone.
+        let over = |last: String| pause_over(&last).expect("a pause's words");
+        assert_eq!(
+            over(chat.last(Some(1), None, Duration::from_secs(3))),
+            "Migrate u (asked in chat) — Paused at turn 1 and did not go on (3 s)"
+        );
+        chat.turn = None;
+        assert_eq!(
+            over(chat.last(Some(1), None, Duration::from_secs(3))),
+            "Migrate u (asked in chat) — Paused and did not go on (3 s)"
         );
     }
 

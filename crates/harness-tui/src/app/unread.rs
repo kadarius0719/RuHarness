@@ -191,8 +191,8 @@ fn one_line(reason: &str) -> String {
 }
 
 /// The dialogs that would stop the chat, which say what it does in their own
-/// words. Another dialog may show words that a person typed, a note to the model
-/// say: what those say is not the cockpit's to put right.
+/// words. Another dialog may show what a person typed (a note to the model),
+/// which is not the cockpit's to put right.
 fn on_the_chat(purpose: &Purpose) -> bool {
     matches!(
         purpose,
