@@ -1194,6 +1194,7 @@ const AS_EVER: [&str; 12] = [
 #[test]
 fn no_two_places_disagree_on_the_chat_and_the_run() {
     let mut wrong: Vec<String> = Vec::new();
+    let mut chats_help: BTreeSet<Option<String>> = BTreeSet::new();
     for cell in cells() {
         let mut at_other_times: Vec<(String, String)> = Vec::new();
         for reads in [true, false] {
@@ -1429,6 +1430,18 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                     ));
                 }
             }
+            // Opened with the keyboard in the chat it names what the chat's
+            // bottom row does.
+            for width in [148, 78] {
+                let row = keys_say(&mut a, Focus::Chat, 220).esc;
+                let help = help_says(&a, width).map(|w| format!("Esc {w}"));
+                if help != row {
+                    wrong.push(format!(
+                        "{what}\n  the help from the chat, {width} columns: {help:?}, not {row:?}"
+                    ));
+                }
+                chats_help.insert(help);
+            }
             // A line names it: it does that.
             if all.iter().any(|(_, w)| w.contains(CTRL_C_STOPS[0])) {
                 a.mode = Mode::Normal;
@@ -1464,6 +1477,17 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
         wrong.len(),
         wrong.join("\n")
     );
+    // Each of them was there to name.
+    let does = [
+        "decline",
+        "hold",
+        "stop",
+        "stop the re-check",
+        "stop the run",
+    ];
+    let mut want: BTreeSet<Option<String>> = BTreeSet::from([None]);
+    want.extend(does.map(|d| Some(format!("Esc {d}"))));
+    assert_eq!(chats_help, want);
 }
 
 /// In every state of [`cells`], each with every read good and with the project

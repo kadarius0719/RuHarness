@@ -643,9 +643,13 @@ pub(super) fn map_groups(app: &App, width: usize) -> Vec<Vec<Line<'static>>> {
         keys.extend(key_line(k, v, 2, width));
     }
     // Esc as the bottom row has it: a run's own words, nothing once the person
-    // stopped that run; and nothing on the start screen, where it is not back.
-    let back = (!app.run_on() && !app.start.up).then_some("back");
-    let esc = app.run_esc_hint().or(back);
+    // stopped that run; with the keyboard in the chat the chat's; and nothing
+    // on the start screen, where it is not back.
+    let esc = match app.focus {
+        _ if app.run_on() || app.start.up => app.run_esc_hint(),
+        Focus::Chat => super::chat_pane::chat_esc(app),
+        _ => Some("back"),
+    };
     let cells: Vec<Cell> = MAP_KEYS
         .iter()
         .filter_map(|(k, v)| Some((*k, if *k == "Esc" { esc? } else { *v })))

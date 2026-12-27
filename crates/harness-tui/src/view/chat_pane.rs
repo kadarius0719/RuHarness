@@ -440,6 +440,22 @@ fn esc_here(app: &App) -> bool {
     app.focus == Focus::Chat && !app.run_on()
 }
 
+/// What Esc does with the keyboard in the chat, as the bottom row and the
+/// help's first page say it: a run's own words, which has the key; none once
+/// that run is stopping, and none where Esc changes nothing.
+pub(super) fn chat_esc(app: &App) -> Option<&'static str> {
+    let chat_act = app.running && app.run.as_ref().is_some_and(|r| r.pending.chat.is_some());
+    if app.run_on() {
+        app.run_esc_hint()
+    } else if app.asks.shown().is_some() {
+        Some("decline")
+    } else if app.asks.waiting.is_some() {
+        Some("hold")
+    } else {
+        (app.chat.turn && !chat_act && !app.chat.stopping()).then_some("stop")
+    }
+}
+
 /// The chat's keys for the hint bar (§5.4): what `Enter` and `Esc` do now,
 /// the line break, scrolling, the pane, help, and `Ctrl-C`'s meaning.
 pub fn chat_hints(app: &App) -> Vec<(&'static str, &'static str)> {
@@ -447,24 +463,15 @@ pub fn chat_hints(app: &App) -> Vec<(&'static str, &'static str)> {
     if app.running {
         h.push(("Ctrl-X", "cancel"));
     }
-    if let Some(stop) = app.run_esc_hint() {
-        h.push(("Esc", stop));
-    }
+    // A run's Esc stands first, the chat's own after Enter.
+    let esc = chat_esc(app).map(|does| ("Esc", does));
+    h.extend(esc.filter(|_| app.run_on()));
     if !app.chat.input.is_empty() {
         h.push(("Enter", "send"));
     } else if app.asks.shown().is_some() && !app.running && app.unread().is_none() {
         h.push(("Enter", "review"));
     }
-    let chat_act = app.running && app.run.as_ref().is_some_and(|r| r.pending.chat.is_some());
-    if app.run_on() {
-        // Its Esc stands above; none once the run is stopping.
-    } else if app.asks.shown().is_some() {
-        h.push(("Esc", "decline"));
-    } else if app.asks.waiting.is_some() {
-        h.push(("Esc", "hold"));
-    } else if app.chat.turn && !chat_act && !app.chat.stopping() {
-        h.push(("Esc", "stop"));
-    }
+    h.extend(esc.filter(|_| !app.run_on()));
     h.push(("Ctrl-J", "new line"));
     if app.chat.input.lines() <= 1 {
         h.push(("↑↓", "scroll"));
