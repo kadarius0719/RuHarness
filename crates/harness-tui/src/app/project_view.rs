@@ -1189,15 +1189,14 @@ impl App {
     /// that would hold only the Next step's own item is not shown: the item
     /// is chosen at once (its dialog opens), so one choice is one Enter.
     pub(crate) fn open_project_menu(&mut self) -> super::Command {
-        let mut items = self.project_menu_items();
-        let advice = self.project_row_advice(&self.selection);
-        let reason = crate::menu::recommend(&mut items, advice.as_ref());
+        let (mut items, reason) = self.menu_now();
         if let ([only], Some(_)) = (items.as_slice(), &reason) {
             let only = only.clone();
             return self.choose(&only);
         }
         items.push(crate::menu::explain_item());
         self.mode = Mode::Menu(Menu {
+            on: self.selection.clone(),
             items,
             focus: 0,
             footer: None,
@@ -1484,6 +1483,7 @@ impl App {
                 .and_then(|a| h.definers.iter().position(|(i, _)| *i == a.keep))
                 .unwrap_or(0);
             self.mode = Mode::Menu(Menu {
+                on: self.selection.clone(),
                 items,
                 focus,
                 footer: None,

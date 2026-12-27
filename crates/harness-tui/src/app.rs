@@ -768,6 +768,8 @@ pub struct Confirm {
 /// The open menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menu {
+    /// The row it was opened on.
+    pub on: Selection,
     /// Its items.
     pub items: Vec<Item>,
     /// The focused item.
@@ -5553,11 +5555,10 @@ impl App {
         if self.in_project_view() || self.selection == Selection::ProjectHome {
             return self.open_project_menu();
         }
-        let mut items = self.menu_items();
-        let advice = self.advice(&self.selection);
-        let reason = menu::recommend(&mut items, advice.as_ref());
+        let (mut items, reason) = self.menu_now();
         items.push(menu::explain_item());
         self.mode = Mode::Menu(Menu {
+            on: self.selection.clone(),
             items,
             focus: 0,
             footer: None,
@@ -5566,6 +5567,21 @@ impl App {
             note: Vec::new(),
         });
         Command::None
+    }
+
+    /// The items of the selection's menu as it would open now, the recommended
+    /// one first, and why it is.
+    pub(crate) fn menu_now(&self) -> (Vec<Item>, Option<String>) {
+        let project = self.in_project_view() || self.selection == Selection::ProjectHome;
+        let (mut items, advice) = match project {
+            true => (
+                self.project_menu_items(),
+                self.project_row_advice(&self.selection),
+            ),
+            false => (self.menu_items(), self.advice(&self.selection)),
+        };
+        let reason = menu::recommend(&mut items, advice.as_ref());
+        (items, reason)
     }
 
     /// Act on a menu item (or an accelerator's item). When the item is the

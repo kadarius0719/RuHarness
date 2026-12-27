@@ -29,7 +29,6 @@ use super::{
 use crate::menu::{self, Action};
 use crate::narrate::elapsed_words;
 use crate::next::Advice;
-use crate::tree::Selection;
 use crate::{explain, files, next, runlog};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -875,12 +874,12 @@ impl App {
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Menu(mut m) => {
-                // As `open_menu` has them.
-                let offered = |app: &App| match app.in_project_view()
-                    || app.selection == Selection::ProjectHome
-                {
-                    true => app.project_menu_items(),
-                    false => app.menu_items(),
+                // What the menu would hold if it were opened now, on the row it
+                // was opened on; nothing once another row is selected.
+                let on = m.on.clone();
+                let offered = |app: &App| match app.selection == on {
+                    true => app.menu_now(),
+                    false => (Vec::new(), None),
                 };
                 for it in &mut m.items {
                     let Some(g) = it.greyed.as_deref() else {
@@ -895,10 +894,14 @@ impl App {
                         None if self.chat_said(g) => ITEM_GONE,
                         None => continue,
                     };
-                    let mut fresh = offered(self).into_iter();
-                    match fresh.find(|f| f.action == it.action) {
-                        Some(fresh) => *it = fresh,
-                        None => it.greyed = Some(gone.into()),
+                    // The same act on the same thing: two tries of a piece have
+                    // rows of one action, told apart by the try their labels
+                    // name. Rows that nothing tells apart are not guessed at.
+                    let mut same = (offered(self).0.into_iter())
+                        .filter(|f| f.action == it.action && f.label == it.label);
+                    match (same.next(), same.next()) {
+                        (Some(fresh), None) => *it = fresh,
+                        _ => it.greyed = Some(gone.into()),
                     }
                 }
                 if (m.footer.as_deref()).is_some_and(|f| old(self, f)) {

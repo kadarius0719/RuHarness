@@ -339,6 +339,7 @@ impl App {
             .collect();
         note.push("How much slower than the C may the Rust be?".into());
         Menu {
+            on: self.selection.clone(),
             items,
             focus,
             footer: None,

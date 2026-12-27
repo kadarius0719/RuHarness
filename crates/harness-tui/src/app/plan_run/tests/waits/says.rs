@@ -2160,3 +2160,102 @@ fn a_dialog_under_its_card_is_asked_again_with_it() {
         assert!(!kept_says(&a).contains("is answering"), "{}", kept_says(&a));
     }
 }
+
+/// A piece with two tries that wait has a row for each in its menu, of one act:
+/// once the reply ends each is that of its own try, and Enter on the second asks
+/// about the second. A row that is of no try any more, or that nothing tells from
+/// another, says to open the menu again.
+#[test]
+fn each_row_of_a_menu_stays_that_of_its_own_try() {
+    const AGAIN: &str = "this has changed — open the menu again";
+    for (name, second) in [
+        ("two", "a-fedcba987654"),
+        ("one is over", "a-fedcba987654"),
+        ("alike", "a-0123ffffffff"),
+    ] {
+        let tmp = TmpDir::new("kept-two-tries");
+        let (mut a, log) = started_without_features("kept-two-tries", &tmp, RunChoice::Accept);
+        at_the_answer(&mut a, &log);
+        no_run(&mut a);
+        let u = (a.snapshot.units.iter()).position(|u| u.unit.id == "u-cache");
+        let u = u.unwrap();
+        let mut other = a.snapshot.units[u].waiting[0].clone();
+        other.record.id = second.into();
+        a.snapshot.units[u].waiting.push(other);
+        a.focus = Focus::Files;
+        a.select(Selection::Unit("u-cache".into()));
+        let _ = a.open_menu();
+        let drops = |a: &App| -> Vec<(usize, crate::menu::Item)> {
+            let Mode::Menu(m) = &a.mode else {
+                panic!("{name}: {:?}", a.mode)
+            };
+            let is = |(_, i): &(usize, &crate::menu::Item)| i.action == Action::Act(Act::DropTry);
+            let rows = m.items.iter().enumerate().filter(is);
+            rows.map(|(n, i)| (n, i.clone())).collect()
+        };
+        let before = drops(&a);
+        assert_eq!(before.len(), 2, "{name}");
+        assert!(before.iter().all(|(_, i)| i.greyed.is_some()), "{name}");
+        if name == "one is over" {
+            a.snapshot.units[u].waiting.remove(0);
+        }
+        turn_ends(&mut a);
+        a.expire_notice(Instant::now());
+        let after = drops(&a);
+        if name != "two" {
+            for (_, i) in after {
+                assert_eq!(i.greyed.as_deref(), Some(AGAIN), "{name}: {}", i.label);
+            }
+            continue;
+        }
+        let tries = |rows: &[(usize, crate::menu::Item)]| -> Vec<(String, String)> {
+            let of = |i: &crate::menu::Item| i.pending.as_ref().unwrap().attempt.clone().unwrap();
+            rows.iter().map(|(_, i)| (i.label.clone(), of(i))).collect()
+        };
+        let label = |id: &str| format!("Drop the waiting try ({id}, its Rust)");
+        let want = [
+            (label("a-0123"), TRY.to_string()),
+            (label("a-fedc"), second.to_string()),
+        ];
+        assert_eq!(tries(&after), want);
+        let Mode::Menu(m) = &mut a.mode else {
+            unreachable!()
+        };
+        m.focus = after[1].0;
+        press(&mut a, KeyCode::Enter);
+        let Mode::Dialog(c) = &a.mode else {
+            panic!("{:?} {}", a.mode, said(&a))
+        };
+        assert!(matches!(&c.purpose, Purpose::Act(p) if p.attempt.as_deref() == Some(second)));
+    }
+}
+
+/// A run that ends selects its piece. A menu open on another piece holds no act
+/// of that one then: each row that said the run is on says to open it again.
+#[test]
+fn an_open_menu_takes_no_act_of_another_piece() {
+    let tmp = TmpDir::new("kept-other-piece");
+    let (mut a, _log) = started_without_features("kept-other-piece", &tmp, RunChoice::Accept);
+    message(&mut a);
+    a.plan_run.as_mut().unwrap().esc = true;
+    assert_eq!(a.plan_running(), PLAN_ENDS);
+    a.focus = Focus::Files;
+    a.select(Selection::Unit("u-hash".into()));
+    let _ = a.open_menu();
+    a.expire_notice(Instant::now());
+    let says = |a: &App, why: &str| -> BTreeSet<String> {
+        let Mode::Menu(m) = &a.mode else {
+            panic!("{:?}", a.mode)
+        };
+        let rows = m.items.iter().filter(|i| i.greyed.as_deref() == Some(why));
+        rows.map(|i| i.label.clone()).collect()
+    };
+    let before = says(&a, PLAN_ENDS);
+    a.plan_run_stop(Stop::Esc);
+    assert_eq!(a.selection, Selection::Unit("u-cache".into()));
+    // Its own menu has rows of the same words.
+    let own: BTreeSet<String> = a.menu_items().into_iter().map(|i| i.label).collect();
+    assert!(before.intersection(&own).count() > 0, "{before:?} {own:?}");
+    a.expire_notice(Instant::now());
+    assert_eq!(says(&a, "the run is over — open the menu again"), before);
+}

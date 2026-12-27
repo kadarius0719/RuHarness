@@ -1131,6 +1131,7 @@ fn the_continuation_permission_runs_waits_holds_and_ends() {
     let quiet = Instant::now() + CONTINUE_QUIET + Duration::from_millis(10);
     // Held while a menu, a dialog or a note is open; not by Help.
     a.mode = Mode::Menu(Menu {
+        on: a.selection.clone(),
         items: Vec::new(),
         focus: 0,
         footer: None,
