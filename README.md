@@ -118,8 +118,8 @@ Your C files stay as they are; what the tool writes goes into a new folder, `mig
 
 **Two things to look at first:**
 
-- **Does your Makefile pass `-D` flags?** A program that builds without them is taken without asking, and is then not quite your program. Say them first: `harness project map --flags "-DNAME -Iinclude"` in your project, with your own flags, then open the cockpit.
-- **Is your program run as `prog [flags] file`?** That is how the tool tries it, on three sample files. If it takes flags, the cockpit has a step for that, `Say how … is run`. If it is run in another way (a sub-command, two files), its pieces can still move, but the one that holds `main` waits, so the program cannot be finished yet.
+- **Does your Makefile pass `-D` flags?** A program that builds without them is taken without asking, and is then not quite your program. Say them first: `harness project map --flags "-DNAME -Iinclude"` in your project, with your own flags, then open the cockpit: your C is read already, so Space goes on from there.
+- **Is your program run as `prog [flags] file`?** The tool tries it on three sample files, with no flags. If it needs flags, say them when you reach step 3 below, before the run: press `d`, go to the row that ends in `tool t-<name>`, press `Enter` and choose `Say how t-<name> is run…`; type the flags and press `Enter`. When that has ended, `s` brings you back. Skip this and the run leaves out the piece that holds `main`. If your program is run in another way (a sub-command, two files), its pieces can still move, but the one that holds `main` waits, so the program cannot be finished yet.
 
 Then:
 
@@ -129,13 +129,13 @@ Then:
    | The screen says | What to do |
    |---|---|
    | `One thing to decide: which program?` | `↑↓` to choose, then Space. |
-   | `One thing to say: how your project is built` | Space, then type the settings your build passes that change which code is compiled, such as `-DNAME` or `-Iinclude`. Leave out `-Wall`, `-g` and the like. None at all? Leave it empty. |
+   | `One thing to say: how your project is built` | Space, then type the settings your build passes that change which code is compiled, such as `-DNAME` or `-Iinclude`. Leave out `-Wall`, `-g` and the like. None at all? Leave it empty. `Enter` ends it. |
    | `One thing needs you` | The screen says what, for example a header your own build makes. Space goes there. |
 
 3. **Read `Before you start`.** It says how many pieces would move, who writes the Rust and, when it can, where the finished program would go. The next Space starts the run at once: it uses your model ([what that has cost](docs/topics/models.md#what-a-run-has-cost)) and accepts each piece the judge passes, with no further question. `Esc` stops it after the step in hand.
 4. **Your first piece is there** when the screen says that it `is in Rust and accepted`.
 
-Rather one piece at a time? At step 3 press `d`, go to a piece, and Space takes its next step. No Claude Code? From step 3 on, [`harness run --tool t-<name>`](docs/topics/models.md#without-claude-code) in the terminal is the way on with another model.
+Rather one piece at a time? At step 3 press `d`, go to a piece, and Space takes its next step. No Claude Code? From step 3 on, `harness run --tool t-<name> --provider <name> --model <model>` in the terminal is the way on with another model; [the models page](docs/topics/models.md#without-claude-code) says what to put for the last two. Without a provider it stops at each question and waits for an answer file.
 
 Read on: [Will my program fit?](docs/topics/map.md#will-my-program-fit) · [The cockpit on one page](docs/topics/cockpit.md)
 
