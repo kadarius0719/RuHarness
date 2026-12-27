@@ -20,6 +20,10 @@ use harness_core::ruled_out::First;
 pub const CHAT_ANSWERING_NEXT: &str = "the chat is answering — nothing to do; Esc in the chat \
                                        stops it";
 
+/// The same once the question goes on only when the project can be read
+/// ([`App::piece_waits_for_project`]).
+pub const WAITS_FOR_PROJECT_NEXT: &str = "its question goes on once the project can be read";
+
 /// The Next step of a piece (or its try) whose try a chat asked for and
 /// left unanswered, when no chat answers it now (the cockpit was started
 /// again, or the chat ended its reply first): the person has no answer to
@@ -605,9 +609,10 @@ impl App {
             UnitState::NoTestPossible => {
                 idle("nothing to do here — it stays in C; nothing else is affected")
             }
-            UnitState::Waiting | UnitState::Kept | UnitState::ChatAnswering => {
-                self.waiting_advice(unit)
-            }
+            UnitState::Waiting
+            | UnitState::Kept
+            | UnitState::ChatAnswering
+            | UnitState::WaitsForProject => self.waiting_advice(unit),
             // The piece holding main, once it can move, takes the stage
             // words of a piece whose test program is ready: it has none.
             UnitState::RustGreen
@@ -837,6 +842,9 @@ impl App {
     /// answer file and the command to run again (`gen-driver` for a test
     /// program's, `migrate` for its Rust's).
     pub fn waiting_advice(&self, unit: &crate::model::UnitView) -> Advice {
+        if self.piece_waits_for_project(&unit.unit.id) {
+            return advice(WAITS_FOR_PROJECT_NEXT, None);
+        }
         // The chat answers it now: nothing is the person's, no file named.
         if self.chat_answering(&unit.unit.id) {
             return advice(CHAT_ANSWERING_NEXT, None);

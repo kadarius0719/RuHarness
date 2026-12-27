@@ -23,11 +23,14 @@
 //! run of the plan, the run of re-checks, the set-up). The rows, the views
 //! and the counts stay as last read. A good read takes all of it away.
 
-use super::{notice, plan_report, plan_run, recheck_run, App, Focus, LoadWhy, Mode};
-use crate::menu::Action;
+use super::{notice, plan_report, plan_run, recheck_run, App, ChatPause, Focus, LoadWhy, Mode};
+use crate::menu::{self, Action};
+use crate::narrate::elapsed_words;
 use crate::next::Advice;
 use crate::tree::Selection;
+use crate::{explain, files, next, runlog};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The standing line's start.
 pub const CANNOT_READ: &str = "Cannot read the project";
@@ -50,6 +53,40 @@ const RUN_SAYS: [(&str, bool); 6] = [
     (recheck_run::RECHECK_WAITS, false),
     (recheck_run::RECHECK_STOPS, false),
 ];
+
+/// Every sentence kept on screen that says what the chat does with a piece's
+/// question, and whether it is the one of a chat held for the project
+/// ([`App::chat_held`]).
+const CHAT_SAYS: [(&str, bool); 10] = [
+    (menu::CHAT_ANSWERS_PIECE, false),
+    (menu::CHAT_HELD_PIECE, true),
+    (menu::CHAT_ANSWERS_IT, false),
+    (menu::CHAT_HELD_WITH_IT, true),
+    (explain::CHAT_ANSWERING_CLAUSE, false),
+    (next::CHAT_ANSWERING_NEXT, false),
+    (next::WAITS_FOR_PROJECT_NEXT, true),
+    (explain::WAITS_FOR_PROJECT_CLAUSE, true),
+    // The dialogs that would stop it.
+    (" so far). ", false),
+    (CHAT_WAITS_WITH, true),
+];
+
+/// The start of what such a dialog says while the chat is held.
+pub(super) const CHAT_WAITS_WITH: &str = "The chat waits until the project can be read, with";
+
+/// How long a run stands still for the project before the log says so.
+const WAIT_SAID: Duration = Duration::from_secs(5);
+
+/// One wait for the project ([`App::project_wait_seen`]).
+#[derive(Debug)]
+pub(super) struct ProjectWait {
+    /// Since when.
+    since: Instant,
+    /// Since when a run stands still in it.
+    stood: Option<Instant>,
+    /// The log says so.
+    said: bool,
+}
 
 /// Why an item of a menu opened while a run was on is not chosen after it, when
 /// the menu no longer offers it.
@@ -390,6 +427,146 @@ impl App {
         self.start.note = None;
     }
 
+    /// What comes next waits for the project: a run that is on does
+    /// ([`App::run_waits`]), or a request of the chat's kept while one did
+    /// ([`super::asks::Asks::later`]).
+    pub(crate) fn project_waits(&self) -> bool {
+        self.unread().is_some()
+            && (self.plan_run.is_some()
+                || self.recheck_run.is_some()
+                || !self.asks.later.is_empty())
+    }
+
+    /// The chat is in a turn and owes nothing: it asked for something, or
+    /// waits to be told what a command came to, and that is held until the
+    /// project can be read.
+    pub(crate) fn chat_held(&self) -> bool {
+        self.project_waits()
+            && self.chat.turn
+            && !self.chat.stopping()
+            && !self.chat.held.is_empty()
+    }
+
+    /// The question of piece `unit` goes on only once the project can be
+    /// read: the chat has it and is held, or the run of the plan has the piece
+    /// in hand and its chat owes no answer any more.
+    pub(crate) fn piece_waits_for_project(&self, unit: &str) -> bool {
+        if self.chat_answering(unit) {
+            return self.chat_held();
+        }
+        self.run_waits() && (self.plan_run.as_ref()).and_then(|r| r.piece()) == Some(unit)
+    }
+
+    /// What piece `unit`'s question waits for when it is not the person, as
+    /// the rows say it.
+    pub(crate) fn chat_word(&self, unit: &str) -> Option<&'static str> {
+        if self.piece_waits_for_project(unit) {
+            Some(files::WAITS_FOR_PROJECT_WORD)
+        } else {
+            (self.chat_answering(unit)).then_some(files::CHAT_ANSWERING_WORD)
+        }
+    }
+
+    /// Why the person's acts on a piece the chat is answering wait.
+    pub(crate) fn chat_has_piece(&self) -> &'static str {
+        match self.chat_held() {
+            true => menu::CHAT_HELD_PIECE,
+            false => menu::CHAT_ANSWERS_PIECE,
+        }
+    }
+
+    /// The title of a confirm that would stop the chat: `answering` while it
+    /// answers.
+    pub(super) fn chat_busy_title(&self, answering: &str) -> String {
+        match self.chat_held() {
+            true => answering.replace("is answering?", "waits for the project?"),
+            false => answering.into(),
+        }
+    }
+
+    /// How long the chat has had the question of the pause `p`: less the time
+    /// a run waited for the project, one going on now included.
+    pub(super) fn chat_took(&self, p: &ChatPause, now: Instant) -> Duration {
+        let since = |at: Instant| now.saturating_duration_since(at);
+        let waits =
+            (self.project_wait.as_ref()).map_or(Duration::ZERO, |w| since(w.since.max(p.since)));
+        since(p.since).saturating_sub(p.waited + waits)
+    }
+
+    /// Whether what comes next waits for the project, seen at `now`: at each
+    /// read's end and at every pass. The time of it is none of the chat's. A
+    /// run that stands still for it is said in the log, once it has for
+    /// [`WAIT_SAID`] (a read that fails in the moment a command swaps a
+    /// piece's folders is no wait), and again when it goes on.
+    pub(super) fn project_wait_seen(&mut self, now: Instant) {
+        if self.project_waits() {
+            // The usage limit's pause is said as what it is.
+            let stands = self.run_stands() && !self.plan_run_paused_now();
+            let w = self.project_wait.get_or_insert(ProjectWait {
+                since: now,
+                stood: None,
+                said: false,
+            });
+            if stands && !w.said {
+                let stood = *w.stood.get_or_insert(now);
+                if now.saturating_duration_since(stood) >= WAIT_SAID {
+                    w.said = true;
+                    self.log_run_wait(|who| format!("{who} waits until the project can be read"));
+                }
+            }
+            return;
+        }
+        let Some(w) = self.project_wait.take() else {
+            return;
+        };
+        if let Some(p) = self.chat_pause.as_mut() {
+            p.waited += now.saturating_duration_since(w.since.max(p.since));
+        }
+        if let Some(stood) = w.stood.filter(|_| w.said) {
+            let waited = elapsed_words(now.saturating_duration_since(stood));
+            // Stopped meanwhile: it ends at its next step, and says that.
+            let stops = (self.plan_run.as_ref()).is_some_and(|r| r.stopping())
+                || (self.recheck_run.as_ref()).is_some_and(|r| r.stopping());
+            self.log_run_wait(|who| match stops {
+                true => format!("the project can be read again: {who} waited {waited} for it"),
+                false => {
+                    format!(
+                        "the project can be read again: {who} goes on, after {waited} of waiting"
+                    )
+                }
+            });
+        }
+    }
+
+    /// A row of the log on the run that is on (none when it is over), with
+    /// its piece in hand.
+    fn log_run_wait(&mut self, words: impl Fn(&str) -> String) {
+        let (who, piece) = match (&self.plan_run, &self.recheck_run) {
+            (Some(r), _) => ("the plan run", r.piece()),
+            (None, Some(r)) => ("the re-check", r.piece()),
+            (None, None) => return,
+        };
+        let piece = piece.map(str::to_string);
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            piece.as_deref(),
+            words(who),
+            None,
+            runlog::Tone::Notice,
+        );
+    }
+
+    /// `text` says of the chat what is no longer so ([`CHAT_SAYS`]).
+    fn chat_said(&self, text: &str) -> bool {
+        CHAT_SAYS.iter().any(|(says, held)| {
+            let over = match held {
+                true => !self.project_waits(),
+                false => self.chat_held(),
+            };
+            over && text.contains(says)
+        })
+    }
+
     /// The sentence that says what the run that is on does now.
     fn run_now(&self) -> Option<&'static str> {
         if self.plan_run.is_some() {
@@ -420,7 +597,8 @@ impl App {
     /// menu's item is as it is offered then and the card closes. Asked for
     /// before every frame ([`App::expire_notice`]).
     pub(super) fn run_words_now(&mut self) {
-        if (self.notice.as_ref()).is_some_and(|n| self.run_said(&n.text).is_some()) {
+        let old = |app: &App, text: &str| app.run_said(text).is_some() || app.chat_said(text);
+        if (self.notice.as_ref()).is_some_and(|n| old(self, &n.text)) {
             self.notice = None;
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
@@ -433,7 +611,11 @@ impl App {
                     false => app.menu_items(),
                 };
                 for it in &mut m.items {
-                    let Some(said) = it.greyed.as_deref().and_then(|g| self.run_said(g)) else {
+                    let said = it
+                        .greyed
+                        .as_deref()
+                        .and_then(|g| self.run_said(g).or(self.chat_said(g).then_some(None)));
+                    let Some(said) = said else {
                         continue;
                     };
                     match said {
@@ -447,7 +629,7 @@ impl App {
                         }
                     }
                 }
-                if (m.footer.as_deref()).is_some_and(|f| self.run_said(f).is_some()) {
+                if (m.footer.as_deref()).is_some_and(|f| old(self, f)) {
                     m.footer = None;
                 }
                 self.mode = Mode::Menu(m);
@@ -458,6 +640,17 @@ impl App {
                 scroll,
                 back,
             } => {
+                // The row's own card, made again.
+                if lines.iter().any(|l| self.chat_said(l)) {
+                    if self.sync_chat_answering() {
+                        self.labels_steady = false;
+                    }
+                    let e = crate::explain::explain(self, &self.selection);
+                    if e.title != title {
+                        return self.close_explain(back);
+                    }
+                    lines = e.card;
+                }
                 for line in &mut lines {
                     match self.run_said(line) {
                         None => {}
@@ -471,6 +664,11 @@ impl App {
                     scroll,
                     back,
                 };
+            }
+            // Asked again in the words that are so; a key typed ahead answers
+            // the new question no more than it did the first.
+            Mode::Dialog(c) if c.body.iter().any(|l| self.chat_said(l)) => {
+                self.open_dialog(c.purpose);
             }
             mode => self.mode = mode,
         }

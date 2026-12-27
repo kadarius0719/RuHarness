@@ -906,6 +906,12 @@ pub const LAST_READY_CLAUSE: &str =
     "it holds the program's start, the last piece: its Rust can be made, checked as the whole \
      program";
 
+/// A piece whose question the chat is answering, as such a clause.
+pub(crate) const CHAT_ANSWERING_CLAUSE: &str = "the chat is answering its question";
+/// The same while its question waits for the project.
+pub(crate) const WAITS_FOR_PROJECT_CLAUSE: &str =
+    "its question waits until the project can be read";
+
 /// A unit's state as a clause after "; ".
 fn unit_state_clause(s: &UnitState) -> String {
     match s {
@@ -925,7 +931,8 @@ fn unit_state_clause(s: &UnitState) -> String {
         ),
         UnitState::Waiting => "a try stopped to wait for your answer".into(),
         UnitState::Kept => "its Rust is kept, and the judge could say nothing of it yet".into(),
-        UnitState::ChatAnswering => "the chat is answering its question".into(),
+        UnitState::ChatAnswering => CHAT_ANSWERING_CLAUSE.into(),
+        UnitState::WaitsForProject => WAITS_FOR_PROJECT_CLAUSE.into(),
         UnitState::MovesLast => MOVES_LAST_CLAUSE.into(),
         UnitState::LastReady => LAST_READY_CLAUSE.into(),
         UnitState::NoTestPossible => NO_TEST_POSSIBLE_NOW.into(),

@@ -259,6 +259,7 @@ fn pause(a: &mut App, since: Instant, piece: &str) {
         turn: Some(1),
         piece: Some(piece.into()),
         logged: 0,
+        waited: Duration::ZERO,
     });
 }
 

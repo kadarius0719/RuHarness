@@ -1162,7 +1162,9 @@ fn one_failed_read_leaves_no_trace_in_the_run() {
     let mistake = Mistake::in_config(&a);
     says_and_exits(&mut a, 0);
     assert!(!a.load_now());
+    a.log_waits(Instant::now());
     assert_eq!(a.plan_run_step(quiet()), Command::None);
+    a.log_waits(Instant::now() + Duration::from_secs(2));
     mistake.mend();
     a.tick();
     assert!(a.load_now());
@@ -1649,4 +1651,333 @@ fn an_answer_that_waits_is_not_said_to_go_on_once_the_run_is_stopping() {
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert!(a.plan_run.is_none() && a.asks.waiting.is_none());
     assert_eq!(why(&a), None);
+}
+
+/// The rows of the log on what is waited for, from the `from`th event on.
+fn wait_rows(a: &App, from: usize) -> Vec<String> {
+    let of = [
+        "still waiting",
+        "waits until",
+        "read again",
+        "answered turn",
+    ];
+    (a.runlog.events.iter().skip(from))
+        .filter(|e| of.iter().any(|w| e.words.contains(w)))
+        .map(|e| e.words.clone())
+        .collect()
+}
+
+/// The loop's passes from `from` to `to` minutes after `t0`, one a minute.
+/// The run steps while it waits.
+fn passes(a: &mut App, t0: Instant, from: u64, to: u64) {
+    for m in from..=to {
+        let now = t0 + Duration::from_secs(m * 60);
+        a.set_frame_clock(now);
+        a.log_waits(now);
+        // The chat's process is not on this clock: the run would find it
+        // silent for too long.
+        if a.unread().is_some() {
+            assert_eq!(a.plan_run_step(now), Command::None);
+        }
+        a.expire_notice(now);
+    }
+}
+
+/// Up to [`at_the_answer`], and the read after the command that stopped for
+/// the chat's answer fails: the chat is told nothing yet.
+fn at_the_answer_unread(a: &mut App, log: &Path) -> Mistake {
+    at_the_rust(a, log);
+    rust_try(a, "u-cache", TRY, "in-progress");
+    for e in [
+        format!(
+            r#"{{"k":"turn-start","unit":"u-cache","attempt":"{TRY}","index":1,"kind":"translate","request_key":"0123abcd"}}"#
+        ),
+        format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/units/u-cache/traces/chat/0123abcd.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+        r#"{"k":"error","kind":"awaiting","message":"waiting"}"#.into(),
+    ] {
+        event(a, &e);
+    }
+    let mistake = Mistake::in_config(a);
+    exits(a, 1);
+    assert!(!a.load_now());
+    mistake
+}
+
+/// While the run waits for the project the log says nothing of the chat's
+/// time: the chat has answered, and what it answered is kept. One row says
+/// that the run waits, one that it goes on. The wait is no part of what the
+/// chat took: seven minutes were its own.
+#[test]
+fn a_wait_for_the_project_is_no_time_of_the_chats_in_the_log() {
+    let tmp = TmpDir::new("plan-waits-log");
+    let (mut a, log) = started("plan-waits-log", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = a.chat_pause.as_ref().unwrap().since;
+    let from = a.runlog.events.len();
+    passes(&mut a, t0, 1, 7);
+    let five = "still waiting for the chat's answer to turn 1 — 5 min, heard";
+    let rows = wait_rows(&a, from);
+    assert!(rows.len() == 1 && rows[0].starts_with(five), "{rows:#?}");
+    // The read fails, and then the chat answers.
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    answers(&mut a, &log);
+    passes(&mut a, t0, 7, 487);
+    let rows = wait_rows(&a, from + 1);
+    let waits = "the plan run waits until the project can be read";
+    assert_eq!(rows.iter().filter(|r| *r == waits).count(), 1, "{rows:#?}");
+    assert!(!rows.iter().any(|r| r.contains("chat")), "{rows:#?}");
+    let piece = |a: &App, words: &str| {
+        let of = |e: &&runlog::Event| e.words.starts_with(words);
+        a.runlog
+            .events
+            .iter()
+            .find(of)
+            .and_then(|e| e.piece.clone())
+    };
+    assert_eq!(piece(&a, waits).as_deref(), Some("u-cache"));
+    // Read again.
+    mistake.mend();
+    lands(&mut a);
+    let on = "the project can be read again: the plan run goes on, after 480 min 0 s of waiting";
+    assert_eq!(wait_rows(&a, from + 1).last().unwrap(), on);
+    let later = t0 + Duration::from_secs(487 * 60 + 5);
+    a.set_frame_clock(later);
+    a.log_waits(later);
+    let Command::Spawn(p) = a.chat_step(later) else {
+        panic!("its answer is judged: {}", said(&a))
+    };
+    a.on_spawned(&p);
+    let rows = wait_rows(&a, from + 1);
+    assert_eq!(
+        rows.last().unwrap(),
+        "the chat answered turn 1 after 7 min 5 s"
+    );
+    assert_eq!(rows.len(), 3, "{rows:#?}");
+}
+
+/// The second way in: the read right after the command that stopped for the
+/// chat's answer fails, so the chat is not even told. Its time begins when it
+/// is. A read that fails for one moment leaves no row.
+#[test]
+fn the_chats_time_begins_once_it_is_told() {
+    let tmp = TmpDir::new("plan-waits-log-untold");
+    let (mut a, log) = started("plan-waits-log-untold", &tmp);
+    let mistake = at_the_answer_unread(&mut a, &log);
+    let t0 = a.chat_pause.as_ref().unwrap().since;
+    let from = a.runlog.events.len();
+    a.log_waits(t0 + Duration::from_secs(2));
+    assert_eq!(wait_rows(&a, from), Vec::<String>::new(), "one moment");
+    passes(&mut a, t0, 1, 40);
+    assert_eq!(
+        wait_rows(&a, from),
+        ["the plan run waits until the project can be read"]
+    );
+    mistake.mend();
+    lands(&mut a);
+    assert!(told(&log, "r2", "awaiting"));
+    passes(&mut a, t0, 41, 44);
+    assert_eq!(wait_rows(&a, from).len(), 2, "{:#?}", wait_rows(&a, from));
+    passes(&mut a, t0, 45, 46);
+    let rows = wait_rows(&a, from);
+    assert!(
+        rows[2].starts_with("still waiting for the chat's answer to turn 1 — 5 min, heard"),
+        "{rows:#?}"
+    );
+}
+
+/// A pass that comes late, five minutes of the chat's own time gone just
+/// before the wait: no row on the chat's answer while the run waits.
+#[test]
+fn a_late_pass_says_nothing_of_the_chat_while_the_run_waits() {
+    let tmp = TmpDir::new("plan-waits-log-late");
+    let (mut a, log) = started("plan-waits-log-late", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = a.chat_pause.as_ref().unwrap().since;
+    let from = a.runlog.events.len();
+    let _mistake = Mistake::in_config(&a);
+    a.set_frame_clock(t0 + Duration::from_secs(6 * 60));
+    fails(&mut a, LoadWhy::Tick);
+    passes(&mut a, t0, 7, 20);
+    assert_eq!(
+        wait_rows(&a, from),
+        ["the plan run waits until the project can be read"]
+    );
+}
+
+/// The person stops the run while it waits: the stop's own row says so, and
+/// none says that the run goes on. Paused for the usage limit, the run does
+/// not wait for the project alone, and the log does not say so.
+#[test]
+fn a_stopped_run_is_not_said_to_go_on_in_the_log() {
+    let tmp = TmpDir::new("plan-waits-log-stop");
+    let (mut a, _log) = started("plan-waits-log-stop", &tmp);
+    message(&mut a);
+    let from = a.runlog.events.len();
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    let t0 = Instant::now();
+    passes(&mut a, t0, 1, 3);
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    mistake.mend();
+    lands(&mut a);
+    assert_eq!(
+        wait_rows(&a, from),
+        ["the plan run waits until the project can be read"]
+    );
+}
+
+/// While what the chat asked for is kept until the project can be read, no
+/// place says that it is answering, or for how long: the piece's row, its
+/// card, its try, the chat's title, the status row, the log's live row, the
+/// dialogs that would stop it, an act on the piece. With the read each says
+/// again what is so.
+#[test]
+fn no_place_says_that_a_chat_held_for_the_project_is_answering() {
+    use crate::files::UnitState;
+    for untold in [false, true] {
+        let tag = format!("plan-waits-held-{untold}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        a.chat_pause = None;
+        let state = |a: &mut App| {
+            a.sync_chat_answering();
+            let u = a.snapshot.units.iter().position(|u| u.unit.id == "u-cache");
+            a.files.units[u.unwrap()].state.clone()
+        };
+        let card = |a: &App| {
+            let sel = Selection::Unit("u-cache".into());
+            crate::explain::explain(a, &sel).card.join("\n")
+        };
+        let dialogs = |a: &mut App| -> Vec<String> {
+            let mut all = Vec::new();
+            for p in [
+                Purpose::Quit,
+                Purpose::NewChat,
+                Purpose::Switch(Action::BackToProject),
+            ] {
+                a.open_dialog(p);
+                let Mode::Dialog(c) = &a.mode else {
+                    panic!("{:?}", a.mode)
+                };
+                all.push(format!("{} {}", c.title, c.body.join(" ")));
+                a.mode = Mode::Normal;
+            }
+            all
+        };
+        let mistake = if untold {
+            at_the_answer_unread(&mut a, &log)
+        } else {
+            at_the_answer(&mut a, &log);
+            assert_eq!(state(&mut a), UnitState::ChatAnswering);
+            // It thinks while the project cannot be read: that is so. It had
+            // the question for two minutes before that, eight minutes ago.
+            let now = Instant::now();
+            let ago = |minutes: u64| now - Duration::from_secs(minutes * 60 + 5);
+            a.chat_pause.as_mut().unwrap().since = ago(10);
+            a.now = ago(8);
+            a.set_frame_clock(ago(8));
+            let mistake = Mistake::in_config(&a);
+            fails(&mut a, LoadWhy::Tick);
+            assert_eq!(state(&mut a), UnitState::ChatAnswering);
+            assert!(card(&a).contains("the chat is answering its question"));
+            for d in dialogs(&mut a) {
+                assert!(d.contains("question (2 min so far)"), "{d}");
+            }
+            // A card and a dialog opened then say what is so later.
+            a.select(Selection::Unit("u-cache".into()));
+            a.open_explain(None);
+            answers(&mut a, &log);
+            a.expire_notice(Instant::now());
+            let Mode::Explain { lines, .. } = &a.mode else {
+                panic!("{:?}", a.mode)
+            };
+            let open = lines.join("\n");
+            assert!(!open.contains("is answering"), "{open}");
+            assert!(open.contains("its question waits until the project can be read"));
+            a.mode = Mode::Normal;
+            assert_eq!(state(&mut a), UnitState::WaitsForProject);
+            assert!(!card(&a).contains("is answering"), "{}", card(&a));
+            assert_eq!(a.chat_word("u-cache"), Some("waits for the project"));
+            for d in dialogs(&mut a) {
+                assert!(d.contains("waits for the project?"), "{d}");
+                assert!(
+                    d.contains(
+                        "The chat waits until the project can be read, with u-cache's question. "
+                    ),
+                    "{d}"
+                );
+            }
+            assert_eq!(
+                a.hand_edit_target(),
+                Err(crate::menu::CHAT_HELD_PIECE.to_string())
+            );
+            let why = a.question_open_refusal().unwrap();
+            assert!(!why.contains("is answering"), "{why}");
+            assert!(
+                why.contains("(it waits until the project can be read)"),
+                "{why}"
+            );
+            mistake
+        };
+        for d in dialogs(&mut a) {
+            assert!(!d.contains("answering") && !d.contains("so far)"), "{d}");
+        }
+        a.mode = Mode::Normal;
+        a.chat_column = true;
+        a.focus = Focus::Files;
+        let now = Instant::now();
+        a.set_frame_clock(now);
+        assert_eq!(
+            crate::view::chat_heartbeat(&a).unwrap(),
+            "The chat waits until the project can be read — then turn 1 for u-cache goes on"
+        );
+        assert_eq!(
+            crate::view::log_now_row(&a).unwrap().1,
+            "waiting until the project can be read — then turn 1 goes on"
+        );
+        let s = screen_of(&mut a, 200, 40);
+        assert!(s.contains("Chat — waiting for the project"), "{s}");
+        assert!(!s.contains("answering") && !s.contains("thinking"), "{s}");
+        // An open dialog follows the read.
+        a.open_dialog(Purpose::NewChat);
+        mistake.mend();
+        lands(&mut a);
+        a.expire_notice(now);
+        let Mode::Dialog(c) = &a.mode else {
+            panic!("{:?}", a.mode)
+        };
+        let body = c.body.join(" ");
+        assert!(!body.contains("waits until"), "{body}");
+        a.mode = Mode::Normal;
+        assert!(!a.piece_waits_for_project("u-cache"));
+    }
+}
+
+/// The chat's reply ended while the run waits, its question open: that is the
+/// run's to settle once it goes on. The row does not say that the piece waits
+/// for the person, and the status row and the log's live row say what the run
+/// waits for, not that a new chat would help (it would stop the run).
+#[test]
+fn a_reply_that_ended_while_the_run_waits_is_the_runs() {
+    use crate::files::UnitState;
+    let tmp = TmpDir::new("plan-waits-reply-over");
+    let (mut a, log) = started("plan-waits-reply-over", &tmp);
+    at_the_answer(&mut a, &log);
+    let _mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    turn_ends(&mut a);
+    a.sync_chat_answering();
+    let u = a.snapshot.units.iter().position(|u| u.unit.id == "u-cache");
+    assert_eq!(a.files.units[u.unwrap()].state, UnitState::WaitsForProject);
+    assert_eq!(crate::view::chat_heartbeat(&a).as_deref(), Some(WAITS));
+    assert_eq!(
+        crate::view::log_now_row(&a).unwrap().1,
+        "waiting until the project can be read"
+    );
 }

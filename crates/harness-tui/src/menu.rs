@@ -386,6 +386,16 @@ pub const CHAT_ANSWERS_PIECE: &str =
     "the chat is answering this piece's question — wait for it, or stop the chat with Esc in the \
      chat pane";
 
+/// The same while that question waits for the project ([`App::chat_held`]).
+pub const CHAT_HELD_PIECE: &str =
+    "this piece's question waits until the project can be read — read it again, or stop the chat \
+     with Esc in the chat pane";
+
+/// [`App::question_open_refusal`]'s word on a piece the chat is answering.
+pub(crate) const CHAT_ANSWERS_IT: &str = " (the chat is answering it)";
+/// The same while the question waits for the project.
+pub(crate) const CHAT_HELD_WITH_IT: &str = " (it waits until the project can be read)";
+
 /// The acts that change what a piece's question is posed against: the
 /// prompt is built from the plan's unit, the facts (the C source, its
 /// signatures, its callees) and the observer's confirmed findings
@@ -555,7 +565,10 @@ impl App {
         let open = self.open_questions();
         let (first, answering) = open.first()?;
         let goes_on = (self.snapshot.unit(first)).is_some_and(|u| u.held_up_by().next().is_none());
-        let way = if *answering {
+        let held = *answering && self.chat_held();
+        let way = if held {
+            "read the project again, or stop the chat with Esc in the chat pane"
+        } else if *answering {
             "wait for it, or stop the chat with Esc in the chat pane"
         } else if goes_on {
             // The piece's own Next step is another: its card says where.
@@ -563,8 +576,10 @@ impl App {
         } else {
             "answer it first (open the piece), or drop the waiting try"
         };
-        let chat = if *answering {
-            " (the chat is answering it)"
+        let chat = if held {
+            CHAT_HELD_WITH_IT
+        } else if *answering {
+            CHAT_ANSWERS_IT
         } else {
             ""
         };
@@ -618,7 +633,8 @@ impl App {
         // question open has none in use (its try is still in progress) —
         // allowed on purpose.
         let unit = unit?;
-        (!chat && on_a_piece(act) && self.chat_answering(unit)).then(|| CHAT_ANSWERS_PIECE.into())
+        (!chat && on_a_piece(act) && self.chat_answering(unit))
+            .then(|| self.chat_has_piece().into())
     }
 
     /// Why the person's action `action` on a row of piece `u` cannot start
@@ -649,7 +665,7 @@ impl App {
             return Some(b.grey().into());
         }
         self.chat_answering(&unit.unit.id)
-            .then(|| CHAT_ANSWERS_PIECE.into())
+            .then(|| self.chat_has_piece().into())
     }
 
     /// Why the project's facts cannot feed `plan`/`detect`, if so.

@@ -1130,6 +1130,9 @@ pub struct ChatPause {
     /// The "still waiting" rows logged so far, one per
     /// [`STILL_WAITING_EVERY`] of the wait ([`App::log_waits`]).
     pub logged: u32,
+    /// How long of it a run waited for the project: never the chat's time
+    /// ([`App::chat_took`]).
+    pub waited: Duration,
 }
 
 /// How often one continuous wait on the chat is written into the run log
@@ -1391,6 +1394,9 @@ pub struct App {
     /// The last command paused for the chat's answer (§4 of the log's
     /// design): the status row's heartbeat.
     pub chat_pause: Option<ChatPause>,
+    /// Since when what a run or the chat does next waits for the project
+    /// ([`App::project_wait_seen`]).
+    project_wait: Option<unread::ProjectWait>,
     /// When the last command ended: a person's command that ended while a
     /// pause for the chat stayed open has its `Last:` on the status row
     /// for [`LAST_SHOWN_FOR`], then the chat's heartbeat comes back.
@@ -1854,6 +1860,7 @@ impl App {
             project: None,
             runlog,
             chat_pause: None,
+            project_wait: None,
             last_ended: None,
             frame_now: None,
             last_logged_notice: None,
@@ -2132,6 +2139,7 @@ impl App {
                     self.start_note_unread();
                 }
                 self.read_failed(&e, asked || new, asked);
+                self.project_wait_seen(self.screen_now());
                 // A run that is on waits: what its end came to is kept, for
                 // the chat too.
                 self.run_read_landed();
@@ -2145,6 +2153,7 @@ impl App {
             }
         };
         self.read_is_good();
+        self.project_wait_seen(self.screen_now());
         self.end_to_read = false;
         self.snapshot = read.snapshot;
         self.walk = read.walk;
@@ -3026,6 +3035,7 @@ impl App {
                     turn: run.collect.turn,
                     piece: run.pending.unit.clone(),
                     logged: 0,
+                    waited: Duration::ZERO,
                 });
             }
             self.last_ended = Some(ended);
@@ -3731,7 +3741,7 @@ impl App {
         self.harness_argv(&[])?;
         let unit = self.unit_view().ok_or("no piece")?;
         if self.chat_answering(&unit.unit.id) {
-            return Err(crate::menu::CHAT_ANSWERS_PIECE.into());
+            return Err(self.chat_has_piece().into());
         }
         if let Some(why) = &unit.no_piece_refusal {
             return Err(why.clone());
@@ -4595,7 +4605,7 @@ impl App {
             // The chat answers a piece's question: quitting loses its work.
             Purpose::Quit if !self.running && self.chat_answering_now().is_some() => (
                 Kind::QuitIdle,
-                "Quit while the chat is answering?".into(),
+                self.chat_busy_title("Quit while the chat is answering?"),
                 self.chat_answering_body("Quitting stops it")
                     .into_iter()
                     .collect(),
@@ -4632,7 +4642,7 @@ impl App {
             Purpose::NewChat => match self.chat_answering_body("A new chat stops it") {
                 Some(lost) => (
                     Kind::NewChat,
-                    "Start a new chat while this one is answering?".into(),
+                    self.chat_busy_title("Start a new chat while this one is answering?"),
                     vec![lost],
                 ),
                 None => (
@@ -4650,7 +4660,7 @@ impl App {
                 };
                 (
                     Kind::Switch,
-                    "Close the chat while it is answering?".into(),
+                    self.chat_busy_title("Close the chat while it is answering?"),
                     self.chat_answering_body(&format!("{there} closes the chat, which stops it"))
                         .into_iter()
                         .collect(),
@@ -5374,7 +5384,7 @@ impl App {
             let turn = p
                 .turn
                 .map_or_else(|| "its turn".to_string(), |t| format!("turn {t}"));
-            let waited = self.screen_now().saturating_duration_since(p.since);
+            let waited = self.chat_took(p, self.screen_now());
             self.runlog.push(
                 runlog::Kind::Chat,
                 pending.unit.as_deref(),
@@ -5395,18 +5405,20 @@ impl App {
     /// heartbeat's clocks (the pause's start, Claude Code last heard
     /// from). Never more often: a pass that comes late writes the mark it
     /// reached, once. Only while the chat lives and nothing of the chat's
-    /// waits for the person.
+    /// waits for the person, nor a run for the project: that wait has its own
+    /// two rows ([`App::project_wait_seen`]) and is no time of the chat's.
     pub fn log_waits(&mut self, now: Instant) {
-        if !self.chat.alive() || self.asks.shown().is_some() {
+        self.project_wait_seen(now);
+        if !self.chat.alive() || self.asks.shown().is_some() || self.project_waits() {
             return;
         }
         let heard = self.chat.heard_ago(now);
-        let Some(p) = self.chat_pause.as_mut() else {
+        let every = STILL_WAITING_EVERY.as_secs();
+        let took = (self.chat_pause.as_ref()).map(|p| self.chat_took(p, now).as_secs());
+        let (Some(p), Some(took)) = (self.chat_pause.as_mut(), took) else {
             return;
         };
-        let every = STILL_WAITING_EVERY.as_secs();
-        let marks = now.saturating_duration_since(p.since).as_secs() / every;
-        let marks = u32::try_from(marks).unwrap_or(u32::MAX);
+        let marks = u32::try_from(took / every).unwrap_or(u32::MAX);
         if marks <= p.logged {
             return;
         }
@@ -6527,6 +6539,12 @@ impl App {
         if let Some((id, _)) = states.iter().find(|(_, s)| **s == UnitState::ChatAnswering) {
             return say(
                 format!("the chat is answering {id}'s question — nothing to do; Esc in the chat stops it"),
+                Some(Action::OpenUnit(id.to_string())),
+            );
+        }
+        if let Some((id, _)) = (states.iter()).find(|(_, s)| **s == UnitState::WaitsForProject) {
+            return say(
+                format!("{id}'s question goes on once the project can be read"),
                 Some(Action::OpenUnit(id.to_string())),
             );
         }
@@ -8441,11 +8459,10 @@ impl App {
                     if at.record.outcome == "in-progress"
                         && self.asks.table.contains_key(a.as_str())
                     {
-                        word = if self.chat_answering(u) {
-                            "the chat is answering".into()
-                        } else {
-                            "waiting for your answer".into()
-                        };
+                        word = self
+                            .chat_word(u)
+                            .unwrap_or("waiting for your answer")
+                            .into();
                     }
                     let tags = attempt_tags(unit, at);
                     if !tags.is_empty() {
@@ -8751,7 +8768,8 @@ impl App {
 
     /// The first piece (in plan order) whose question the chat is answering
     /// now, and for how long: since the command paused for the chat's
-    /// answer, else since the chat's turn started.
+    /// answer, less what a run waited for the project of it, else since the
+    /// chat's turn started.
     pub fn chat_answering_now(&self) -> Option<(String, Duration)> {
         let id = self
             .snapshot
@@ -8759,15 +8777,14 @@ impl App {
             .iter()
             .map(|u| &u.unit.id)
             .find(|id| self.chat_answering(id))?;
-        let since = self
+        let now = self.now.max(Instant::now());
+        let took = self
             .chat_pause
             .as_ref()
             .filter(|p| p.piece.as_deref() == Some(id.as_str()))
-            .map(|p| p.since)
-            .or_else(|| self.chat.turn_since());
-        let now = self.now.max(Instant::now());
-        let took = since.map_or(Duration::ZERO, |s| now.saturating_duration_since(s));
-        Some((id.clone(), took))
+            .map(|p| self.chat_took(p, now))
+            .or_else(|| (self.chat.turn_since()).map(|since| now.saturating_duration_since(since)));
+        Some((id.clone(), took.unwrap_or_default()))
     }
 
     /// The words of a confirm that would stop the chat while it answers a
@@ -8776,6 +8793,12 @@ impl App {
     /// the act stops the chat ("Quitting stops it").
     fn chat_answering_body(&self, stops: &str) -> Option<String> {
         let (id, took) = self.chat_answering_now()?;
+        if self.chat_held() {
+            return Some(format!(
+                "{} {id}'s question. {stops} and its work so far is lost; the question stays open.",
+                unread::CHAT_WAITS_WITH
+            ));
+        }
         let took = if took.as_secs() < 60 {
             format!("{} s", took.as_secs())
         } else {
@@ -8788,22 +8811,33 @@ impl App {
     }
 
     /// Set each waiting piece's state from [`App::chat_answering`]:
-    /// `Waiting` becomes `ChatAnswering` while the chat answers it, and
-    /// back once it does not (the ledger's read only ever says `Waiting`).
+    /// `Waiting` becomes `ChatAnswering` while the chat answers it, or
+    /// `WaitsForProject` while a run waits for the project
+    /// ([`App::piece_waits_for_project`]), and back once neither is so (the
+    /// ledger's read only ever says `Waiting`).
     /// Run after every read and before every frame. Whether a state changed.
     pub fn sync_chat_answering(&mut self) -> bool {
         let mut changed = false;
         for (u, unit) in self.snapshot.units.iter().enumerate() {
-            let answering = self.chat_answering(&unit.unit.id);
+            let id = &unit.unit.id;
+            let now = if self.piece_waits_for_project(id) {
+                UnitState::WaitsForProject
+            } else if self.chat_answering(id) {
+                UnitState::ChatAnswering
+            } else {
+                UnitState::Waiting
+            };
             let Some(info) = self.files.units.get_mut(u) else {
                 continue;
             };
-            match info.state {
-                UnitState::Waiting if answering => info.state = UnitState::ChatAnswering,
-                UnitState::ChatAnswering if !answering => info.state = UnitState::Waiting,
-                _ => continue,
+            let waiting = matches!(
+                info.state,
+                UnitState::Waiting | UnitState::ChatAnswering | UnitState::WaitsForProject
+            );
+            if waiting && info.state != now {
+                info.state = now;
+                changed = true;
             }
-            changed = true;
         }
         changed
     }

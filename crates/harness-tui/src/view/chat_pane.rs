@@ -36,6 +36,10 @@ pub fn state_word(app: &App) -> &'static str {
     if app.asks.shown().is_some() {
         return "waiting for you";
     }
+    // Its request is kept until the project can be read.
+    if app.chat_held() {
+        return "waiting for the project";
+    }
     if app.asks.waiting.is_some() {
         return "continuing…";
     }
@@ -902,6 +906,7 @@ mod tests {
             turn: Some(1),
             piece: Some("u-lib".into()),
             logged: 0,
+            waited: Duration::ZERO,
         });
         a.focus = Focus::Chat;
         a.chat_column = true;

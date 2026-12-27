@@ -408,6 +408,7 @@ fn four_minutes(app: &mut App) {
         turn: Some(1),
         piece: Some("u-cache".into()),
         logged: 0,
+        waited: Duration::ZERO,
     });
 }
 

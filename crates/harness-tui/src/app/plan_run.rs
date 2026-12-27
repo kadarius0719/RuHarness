@@ -788,6 +788,11 @@ impl PlanRun {
         self.pieces.get(self.at).map(String::as_str)
     }
 
+    /// The person stopped it.
+    pub(super) fn stopping(&self) -> bool {
+        self.esc
+    }
+
     /// The current piece's time and usage so far, once its message went.
     fn current_spent(&mut self) -> Option<&mut Spent> {
         let id = self.pieces.get(self.at)?;
@@ -1041,7 +1046,7 @@ impl App {
     /// The run waits for the usage limit's reset and for nothing else: its
     /// time has not come (once it has, a run that cannot go on yet waits for
     /// the project alone), and no Accept is in hand.
-    fn plan_run_paused_now(&self) -> bool {
+    pub(crate) fn plan_run_paused_now(&self) -> bool {
         let Some(run) = self.plan_run.as_ref() else {
             return false;
         };

@@ -1634,13 +1634,13 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
         Some(a) => {
             let r = &a.record;
             // In words a person follows (fix pass, item 10).
-            let chat = r.outcome == "in-progress"
-                && app.asks.table.contains_key(&r.id)
-                && app.chat_answering(&unit.unit.id);
+            let chat = (r.outcome == "in-progress" && app.asks.table.contains_key(&r.id))
+                .then(|| app.chat_word(&unit.unit.id))
+                .flatten();
             let left = unit.left(&r.id);
             let outcome = match r.outcome.as_str() {
                 "in-progress" if app.running => "running".to_string(),
-                "in-progress" if chat => "the chat is answering".to_string(),
+                "in-progress" if chat.is_some() => chat.unwrap_or_default().to_string(),
                 "in-progress"
                     if (unit.waiting.iter())
                         .any(|w| w.record.id == r.id && w.not_judged.is_some()) =>
@@ -1668,10 +1668,11 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                 &format!(
                     "A try is one go at this piece's Rust; {}: {}.",
                     r.outcome,
-                    if chat {
-                        "it stopped at a question the chat is answering"
-                    } else {
-                        outcome_gloss(&r.outcome)
+                    match chat {
+                        Some(crate::files::WAITS_FOR_PROJECT_WORD) =>
+                            "it stopped at a question that waits for the project",
+                        Some(_) => "it stopped at a question the chat is answering",
+                        None => outcome_gloss(&r.outcome),
                     }
                 ),
                 width,
@@ -5257,8 +5258,9 @@ pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
             elapsed_words(heard)
         ),
         WaitState::Told => format!("Chat is told the outcome, then answers {turn}{piece}"),
-        // The person stopped the run it waits with.
-        WaitState::Held if app.run_stops() => app
+        // No reply runs, or the person stopped the run it waits with: the
+        // run's line.
+        WaitState::Run => app
             .plan_run_line()
             .or_else(|| app.recheck_run_line_fit(200))?,
         WaitState::Held => {
@@ -5274,6 +5276,17 @@ pub(crate) fn chat_heartbeat(app: &App) -> Option<String> {
 /// The Log view's live row while a run the person stopped waits for the read
 /// on its way ([`App::run_stops`]).
 const STOPS_ROW: &str = "stopping: a read of the project has to end first";
+
+/// The Log view's live row while a run stands still for the project.
+fn run_waits_row(app: &App) -> String {
+    if app.run_stops() {
+        STOPS_ROW.into()
+    } else if app.plan_run_paused_now() {
+        "waiting for your Claude usage limit's reset, and until the project can be read".into()
+    } else {
+        "waiting until the project can be read".into()
+    }
+}
 
 /// Where the chat stands while a command waits on its answer: the facts
 /// both the status row ([`chat_heartbeat`]) and the Log view's live row
@@ -5300,9 +5313,12 @@ enum WaitState {
     },
     /// The cockpit holds a request of the chat's: it is told the outcome.
     Told,
-    /// Likewise, and it is told nothing until the project can be read: a run
-    /// waits for that ([`App::run_waits`]).
+    /// Likewise, and it is told nothing until the project can be read
+    /// ([`App::chat_held`]).
     Held,
+    /// The run it is part of waits for the project, and the chat owes nothing
+    /// (its reply ended, or it did itself), or the person stopped the run.
+    Run,
     /// No reply runs and the command was not asked again.
     Quiet {
         /// Since Claude Code last printed anything.
@@ -5318,14 +5334,18 @@ fn chat_wait(app: &App) -> Option<ChatWait> {
     let turn = p
         .turn
         .map_or_else(|| "its turn".to_string(), |t| format!("turn {t}"));
-    let state = if !app.chat.alive() {
+    let state = if app.run_waits() && (!app.chat.turn || !app.chat.alive()) {
+        WaitState::Run
+    } else if !app.chat.alive() {
         WaitState::Ended
     } else if let Some(d) = app.chat.thinking_for(now) {
         WaitState::Thinking {
             for_: d,
             heard: app.chat.heard_ago(now),
         }
-    } else if app.chat.turn && app.run_waits() {
+    } else if app.run_stops() {
+        WaitState::Run
+    } else if app.chat_held() {
         WaitState::Held
     } else if app.chat.turn {
         WaitState::Told
@@ -5370,7 +5390,7 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
                     elapsed_words(for_),
                     elapsed_words(heard)
                 ),
-                WaitState::Held if app.run_stops() => STOPS_ROW.to_string(),
+                WaitState::Run => run_waits_row(app),
                 WaitState::Held => {
                     format!("waiting until the project can be read — then {turn} goes on")
                 }
@@ -5394,11 +5414,7 @@ pub(crate) fn log_now_row(app: &App) -> Option<(Option<String>, String)> {
         let piece = (app.plan_run.as_ref().and_then(|r| r.piece()))
             .or(app.recheck_run.as_ref().and_then(|r| r.piece()))
             .map(str::to_string);
-        let words = match app.run_stops() {
-            true => STOPS_ROW,
-            false => "waiting until the project can be read",
-        };
-        return Some((piece, words.into()));
+        return Some((piece, run_waits_row(app)));
     }
     // The person's own hand-off: theirs to answer.
     if app.last_waiting {
@@ -6186,7 +6202,8 @@ const HELP_LEGEND: &[(&str, &str)] = &[
     (
         "⚑",
         "waiting for your answer: a try stopped at a question for a model (the chat is \
-         answering: the chat answers it now, nothing to do)",
+         answering: the chat answers it now, nothing to do; waits for the project: its question \
+         goes on once the project can be read)",
     ),
     (
         "…",
