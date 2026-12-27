@@ -244,9 +244,9 @@ You work left to right: pick something in **Files**, read about it in the **View
 | Answer the model's questions during a migration (Continue) | Accept a try |
 | Answer the project map's question (kept as advice) | Accept a program, and pick each held choice |
 
-For anything in the right column the chat tells you which menu item to use. A request appears on a bold line above the input, "Asks: …", and ignores keys for its first second; `Enter` reviews it in the same dialog as your own actions, `Esc` declines it. Everything the chat asked for is recorded as "asked in chat".
+For anything in the right column the chat tells you which menu item to use. A request appears on a bold line above the input, "Asks: …", and ignores keys for its first second; `Enter` reviews it in the same dialog as your own actions, `Esc` declines it (while a run of the plan or a re-check is on, `Esc` stops that instead: click `[Decline]`). Everything the chat asked for is recorded as "asked in chat".
 
-**Letting it continue on its own.** A migration is a conversation with the model, and each turn is a hand-off. When you confirm a migration the chat asked for, the dialog says the chat will answer these turns itself; each answer then continues the run after a quiet second ("waits for a quiet moment; Esc holds it"). That permission ends as soon as you hold one, decline or cancel one, stop the chat or start a new one; after that every answer asks you first. It is never given when the cockpit runs without its sandbox, and it never accepts anything.
+**Letting it continue on its own.** A migration is a conversation with the model, and each turn is a hand-off. When you confirm a migration the chat asked for, the dialog says the chat will answer these turns itself; each answer then continues the run after a quiet second ("waits for a quiet moment; Esc holds it"). While a run of the plan or a re-check is on, `Esc` stops that and the line ends without `Esc holds it`: click `[Hold]`. That permission ends as soon as you hold one, decline or cancel one, stop the chat or start a new one; after that every answer asks you first. It is never given when the cockpit runs without its sandbox, and it never accepts anything.
 
 **What keeps you safe.** Nothing is accepted without you. The chat has no tool that writes a file or runs a command. Model-written code runs in the sandbox, and the dialog says so if the cockpit was started without it (`--allow-unsandboxed`). Every attempt, verdict and hand-off is on record in plain text. Quitting the cockpit stops the chat and any command it started.
 
@@ -446,7 +446,7 @@ Common options of `migrate`: `--model <name>` names who answers; `--provider <na
 | `↑ ↓` | move in the focused pane (tree: a row; View and details: scroll) |
 | `← →` | tree: fold / open, or to the parent / into the View (a unit's code opens on the way); View: open a unit's folded code, scroll sideways, `←` at the edge back to Files |
 | `Enter` | tree: the action menu · View: open a unit's folded code, else the menu · menu: choose · dialog: the focused button |
-| `Esc` | close a menu, dialog or overlay; View: back to Files; Files: back along your jumps |
+| `Esc` | close a menu, dialog or overlay; else stop a run or a re-check that is on; else View: back to Files; Files: back along your jumps |
 | `Backspace` | back along your jumps |
 | `Tab` | the other pane (below 80 columns: Files ⇄ View) |
 | `PgUp PgDn Home End` | page, or go to the ends |
@@ -459,7 +459,7 @@ Common options of `migrate`: `--model <name>` names who answers; `--provider <na
 | `a m e E r R x d v` | shortcuts for the selection's menu items (Accept, Modify, Hand edit, kept hand edit, Retry, Resume, Cancel, Compare, Show the checks) |
 | `j k  ]f [f  J K` | also: move, next/previous pair, next/previous unit |
 
-In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a waiting request); `Ctrl-J`, `\` then `Enter`, or `Alt-Enter` is a new line; `Esc` declines a request, holds a waiting Continue, or stops the reply; `Ctrl-C` stops, clears the draft, or quits (asked); `Ctrl-X` cancels the running command; `Ctrl-N` starts a new chat (asked); `↑↓ PgUp PgDn` scroll; `F1` is the help. With the mouse, a click selects, a double click is `Enter`, the wheel scrolls, and a click on a key in the bottom bar presses it; if clicks print odd characters, start with `--no-mouse`.
+In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a waiting request); `Ctrl-J`, `\` then `Enter`, or `Alt-Enter` is a new line; `Esc` declines a request, holds a waiting Continue, or stops the reply (while a run of the plan or a re-check is on, `Esc` stops that instead); `Ctrl-C` stops, clears the draft, or quits (asked); `Ctrl-X` cancels the running command; `Ctrl-N` starts a new chat (asked); `↑↓ PgUp PgDn` scroll; `F1` is the help. With the mouse, a click selects, a double click is `Enter`, the wheel scrolls, and a click on a key in the bottom bar presses it; if clicks print odd characters, start with `--no-mouse`.
 
 **The cockpit's colours.** Plain text, bold headings, one colour for the `Next:` label and the recommended menu item, and three for states (good `✓`, failing `✗`, needs attention `⚠`), each beside its mark or word. By default it asks your terminal for its background colour and uses the theme designed for it, `dark` or `light` (checked for contrast); a terminal that does not answer gets `COLORFGBG`'s background, else its own colours (`--theme terminal`, the earlier look). `?` names the theme and why. In `dark` and `light` each pane's title row is a band across the pane, the focused one in the section colour, with a blank column between the panes. To choose, start the cockpit with `--theme dark`, `--theme light`, `--theme terminal` or `--theme mono` (no colour; bold, underline and reverse carry everything). `RUHARNESS_THEME=light` does the same; `NO_COLOR` picks mono. A settings file, `cockpit.toml`, keeps a theme and can change any single colour: its place and an example are in docs/topics/cockpit-reference.md.
 
@@ -472,7 +472,7 @@ In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a w
 | `✓` | done: its Rust is accepted and checked (steered / by hand when a note or an edit made it; the card says when the cockpit does not know which try made it) |
 | `✓?` | Rust green — accept it: a try passed every check and waits for you |
 | `◐` | Rust tried: tries exist, none green |
-| `⚑` | waiting for your answer: a try stopped at a question for a model (the chat is answering: the chat answers it now, nothing to do; waits for the project: its question goes on once the project can be read again, nothing to do for the piece) |
+| `⚑` | waiting for your answer: a try stopped at a question for a model (the chat is answering: the chat answers it now, nothing to do; waits for the project: its question goes on once the project can be read again, nothing to do for the piece; the run is stopping: it waits while the plan run is stopping) |
 | `…` | being accepted (or being re-checked, or busy): a harness command is writing its records right now — nothing is wrong, it takes a few seconds (being judged: the answer to its question is being judged — nothing to do) |
 | `◈` | test program ready: its Rust is next |
 | `◈` | ready — the last piece: the program's start, every other piece in Rust; its Rust is next, checked as the whole program (it has no test program) |

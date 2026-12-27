@@ -6458,7 +6458,7 @@ const HELP_CHAT: &[&str] = &[
      declines it. Scan, the plan, Re-check and Accept stay yours: the chat says which to use.",
     "Letters in the chat are text. Enter sends; Ctrl-J, \\ then Enter, or Alt-Enter is a new \
      line. Esc: decline a request, hold a waiting Continue, or stop the reply. While a run or a \
-     re-check is on, Esc stops that first. Ctrl-C: stop, clear the draft, or quit (asked). \
+     re-check is on, Esc stops that instead. Ctrl-C: stop, clear the draft, or quit (asked). \
      Ctrl-X: cancel the running command. Ctrl-N: a new chat (asked). Ctrl-L: the log. ↑↓ PgUp \
      PgDn scroll; Home/End on an empty input: the top / the newest line. F1: this screen.",
     "When you run a migration the chat asked for, it answers the model's turns here and each \

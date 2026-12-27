@@ -746,6 +746,10 @@ Focus order: Files → View → Chat → Files. In the chat, letters are text.
 | `F1`, or `[?]` in the title | help |
 
 - **Esc never leaves the chat.**
+- **While a run of the plan or a re-check is on, `Esc` is that run's key** (2026-12-27): it
+  stops the run, in the chat too. The buttons then read `[Decline]` and `[Hold]`, without
+  `Esc`, and the bottom row says `Esc stop the run` or `Esc stop the re-check` until it is
+  pressed. The table above and the labels quoted in this page are those with no run on.
 - **The typing guard.** When the focus leaves the chat — by any key or click — while the input
   holds a draft or was typed into in the last 2 s, the panes are guarded: letters and `Enter`
   (and whole bursts) are dropped with "you left the chat — letters here are commands; <the key
