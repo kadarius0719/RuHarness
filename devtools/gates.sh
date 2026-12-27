@@ -21,6 +21,13 @@
 tag=$1; shift
 out=target/gates
 mkdir -p $out
+# No test here should read the person's own list of adopted projects. A test
+# that sets no scratch list of its own could, when it ran before a neighbour had
+# set one (found 2026-12-26). So the cargo runs below start with the list pointed
+# at a path under target/gates that is new each time. This script does not make
+# that file, and a missing one reads as an empty list. Not covered: a test run
+# by hand with cargo, and a test that clears the environment of what it starts.
+export RUHARNESS_ADOPTED=$PWD/$out/adopted-$tag-$$.toml
 cargo fmt --all -- --check > $out/g-$tag-fmt.log 2>&1; echo "fmt exit $?"
 cargo clippy --workspace --all-targets -- -D warnings > $out/g-$tag-clippy.log 2>&1; echo "clippy exit $?"
 cargo build -q -p harness-cli -p harness-mcp -p harness-tui > $out/g-$tag-build.log 2>&1; echo "build exit $?"
