@@ -433,18 +433,21 @@ suite that passed with the C and not with the Rust is counted in the README's la
 suites and the real inputs have their tick; a row on them without one was seen only in the tool's own tests.
 Since gate `q61` the cockpit says the same of the check on real inputs, on its Inputs row and card, and its start and
 end screens count that check as done only for a clean result made on this computer. Its run of the plan goes by the
-rule `harness run` goes by, or a stricter one, for when the check need not be made again. When the project cannot be
-read after its last re-check or after that check, the run ends saying so and does not go on to write the program; at its
-other steps it can still go by the project as it was last read. No command on zstd shows the cockpit, so all of this
-was seen only in the tool's own tests.
+rule `harness run` goes by, or a stricter one, for when the check need not be made again. What that run does while the
+project cannot be read is told next. No command on zstd shows the cockpit, so all of this was seen only in the tool's
+own tests.
 
 **When the cockpit cannot read the project, since gate `q62` (2026-12-27).** A mistake saved in `harness.toml`, or a
 damaged plan, makes the cockpit's next read fail. It goes on showing the project as it was last read, and now says so in
 one line for as long as that is so; the next step is to read again (Space or `g`), and `i` has the whole reason. Three
 things do not start then: the run of the plan, the re-check on this computer of two or more pieces checked elsewhere, and
-the next step of the set-up. The menus keep the other acts. A run or a re-check that was already going is not stopped, and
-can still go by the project as it was last read; that is the next round. Seen only in the tool's own tests, which save
-such a mistake and read again: nobody pressed the keys in a real terminal for this round.
+the next step of the set-up. The menus keep the other acts. Since gate `q63` (2026-12-27) a run of the plan or such a
+re-check that is already going waits: a command it had started runs to its end, and after that it starts nothing and
+decides nothing until a read succeeds. The cockpit tries one about every two seconds, and the run goes on by itself with
+the first that succeeds, by the project as it then is. Esc stops it; its end line then says of the piece in hand only what
+its command had said, or that what came of it was not known. All of this was seen only in the tool's own tests, which save
+such a mistake and read again: nobody pressed the keys in a real terminal for these two rounds, and how long a read of a
+large project takes when it fails late was not measured.
 
 **The fence a person's program runs in, since gate `q56` (2026-12-25).** The fence of a project's
 own tests refuses whatever it does not allow. Now the three others that a person's program runs in do too:
@@ -503,7 +506,8 @@ it. On zstd nothing changed. The checks of this gate were not clean in one line:
 (`stale_launchers_go_but_never_one_in_use`) failed, and passed when its crate was checked again on the same
 code. It has failed now and then since October, in code this gate does not change. Since gate `q60` the test
 asks again for up to 2 seconds, because a child that another test is just starting may hold a copy of the lock:
-the mend is in the test, not in the tool. Two gates have passed with it, which does not show that it is gone.
+the mend is in the test, not in the tool. Four gates have passed with it (`q60` to `q63`), which does not show that it
+is gone.
 
 **The tool's own tests and the person's list of adopted projects, since gate `q61` (2026-12-27).** The tool keeps a
 file, in the home folder, that lists the projects a person has adopted. Some of the tool's own tests could read that

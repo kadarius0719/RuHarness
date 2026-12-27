@@ -165,6 +165,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-26 — **The exported README says of the two checks what the status says, and `harness run` what it looked at (gate `q60`)** — the README of an exported program has a row on the check on real inputs and one for each suite of the project's own tests, made of the same parts as the status's lines; a tick only for a result made on this computer, of what is there now, that ran something, found nothing and leaves no accepted piece's C open; a suite that did not pass with the Rust is counted in the last words; `run` says that the check on real inputs agrees, and no longer that every check does; one yes on the first reading and five small mends after it, and one no on a sentence the session wrote in `README.md`; the launcher test, long an open fault, mended in the test; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
 - 2026-12-26 — **The cockpit says of the check on real inputs what the status says, and its run of the plan goes by `harness run`'s rule (gate `q61`)** — the Inputs row, its card and the start and end screens take their words from the status and count only a clean result as done; a report from elsewhere is never shown as this computer's; one shared rule for when the report stands for the check, in `harness run` too, which makes the check again where a record leaves a piece's C open; the cockpit's run of the plan says when the project could not be read after its last re-check or after the check on real inputs; tests that could read the person's own adoption list, mended, and what is not covered; six readings, five noes, a mend cut out for a later round; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
 - 2026-12-27 — **While the project cannot be read, the cockpit says so until a read succeeds, and starts no run (gate `q62`)** — after a read that failed (a mistake saved in `harness.toml`, a damaged plan) one line stands on the cockpit's screens, the next step is to read again, `i` has the whole reason at the head of the card it opens at other times, and no run of the plan, no re-check of all pieces from elsewhere and no step of the set-up starts; the screens stay as last read; a run already going is not stopped (the next round); three readings, two noes, both for lines that named a key for what it does not do then; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte the last gate's; known and not mended.
+- 2026-12-27 — **A run that is going while the project cannot be read waits, and goes on with the first read that succeeds (gate `q63`)** — a run of the plan, or of re-checks of pieces checked elsewhere, decides, starts, sends and records nothing while the project cannot be read, keeps what comes meanwhile, says that it waits and goes on by itself; Esc stops it at once or with the read on its way, and its end line then says of the piece in hand only what its own command said, else that it was not known (`not_known` in the run's record); a request of the chat is kept too, and the chat's time in the log is the time it had the question; one test walks 78 states and collects what every place says; the session's first rule (the run ends) and why it changed; five readings, four noes; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last two gates; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -12458,3 +12459,201 @@ open.
 
 **Revisit when** the next round lands (a run that waits), or when a person has used the cockpit through a real mistake
 in `harness.toml`.
+
+## 2026-12-27 — A run that is going while the project cannot be read waits, and goes on with the first read that succeeds (gate `q63`)
+
+**Seen.** Gate `q62` left this open, the first line of its "Known": a run of the plan, or a re-check of two or more
+pieces checked elsewhere, that was already going when a read of the project failed was not stopped, and at most of its
+steps it went on by the project as last read. Only before a piece's message and at two places near its end did the run
+of the plan end instead.
+
+**The session's first rule, and why it changed.** The session first ruled that such a run reads once more and then ends.
+The builder then listed every reader in a run in flight, by reading only, before any edit. The list showed three cases
+from outside where one more read is not enough (a roll-back in another terminal, a `git checkout`, an editor that saves
+a half-typed file), and that a half-typed `harness.toml` would end a run of hours. `docs/RUN-THE-PLAN-DESIGN.md` holds
+the person's word of 2026-12-09: "we need to think about how we don't stop things from continuing to run, failing
+gracefully if needed". So the session changed the rule: the run waits.
+
+**The rule of the round,** as it stands at the end: a run of the plan or of re-checks that is going while the project
+cannot be read decides nothing by the project as last read, starts nothing, sends the chat nothing, answers no request
+of the chat and writes no outcome. A command it had started runs to its end. What arrives meanwhile is kept as it
+arrived. The screens that say a run is going say that it waits, and why. The cockpit reads again by itself about every
+two seconds, one read at a time, and on `g`; with the first read that succeeds the run goes on by the project as it then
+is. Only a stop by the person says anything of the piece in hand without the project: by the command's own word where
+the run holds one, else that what came of it was not known. When every read succeeds the run does what it did before,
+but for the list below.
+
+**Decided and built.** The same Opus builder as in the last two rounds, in its own worktree: the list first; then the
+session's rulings; the edits, written while gate `q62` ran and compiled after it; the tests and the pages; then five
+mends, four after a reader's no and one that the session ordered itself. On `main` it is eleven commits,
+`6c97f915..0ec1fa52`, all the builder's: 35 files, 6,416 lines added, 576 removed; 32 files in `harness-tui` and three
+pages. 49 tests more than before: 47 in three new files (37 in `plan_run/tests/waits.rs`, one in `waits/says.rs`, nine
+in `view/tests/unread_waits.rs`), six in older files, less four older ones. No crate added, no `Cargo` file changed,
+nothing in another crate, so no command of `harness` does anything different. The centre is
+`crates/harness-tui/src/app/unread.rs`, 326 lines before and 906 now.
+- *One look, at the top of each run's step:* while the project cannot be read, nothing below it is reached. Kept
+  meanwhile: how the run's command ended, the end of the chat's reply, an error of the person's account, that the chat
+  cannot be used, each new request of the chat. No command is run a second time for this: one that ended with no result
+  because of the mistake counts as one that did not finish, and its line adds that the project could not be read when it
+  ended.
+- *What the screens say.* The `Next:` line: "The plan run waits until the project can be read — Esc stops it", or "The
+  re-check waits until …". The standing line of gate `q62` adds "The plan run waits." or "The re-check waits." where
+  there is room. The start screen says it in its row "Now", its figure stands still, and it foretells no time.
+- *The reading by itself* lasts as long as a run waits, or a request that the chat made during the wait is kept. The
+  next is asked for only when the last has ended. *Esc* stops the run at once or, when a read is on its way, as soon as
+  that has ended. In between the screens say "The plan run is stopping — a read of the project has to end first". No
+  other read is waited for; if that one is good, the run stops as at other times.
+- *What such a stop says.* That the project could not be read then, with the reason, and of the piece in hand only what
+  its command had said: an Accept that ended with exit 0 is counted as accepted, a last re-check was green or red. Else
+  "what came of … was not known"; such a piece is in no count. The run's record marks it with one new optional field,
+  `not_known`, left out when false; an older cockpit lists the piece as not reached. While the project cannot be read
+  its card says "The last plan run was stopped before it could read what came of it."; the report has it under what
+  needs the person. No end line names Space in this state.
+- *The chat.* A request it makes during the wait is kept, and the pane says so: "asks for something — kept, as the
+  project could not be read when it asked". One that was already on its line stays there: Enter says that it waits, Run
+  in an open dialog starts nothing, Esc declines it. The piece reads "waits for the project" in place of "the chat is
+  answering", the chat's title "waiting for the project", and the three dialogs that would stop the chat (quit, a new
+  chat, leaving the screen) say that it waits. That is so only while something of the chat's is kept, not while a
+  command it asked for runs.
+- *The log.* One row when a wait has lasted five seconds, one when the run goes on, with how long it waited; a shorter
+  wait leaves none. The chat's time ("the chat answered turn 1 after …") is the time it had the question, from when it
+  was told to when its answer came: what it thinks during a wait counts, and the clock stands still while the cockpit
+  keeps something it asked for.
+- *Words that go with their state.* What is said of a run or of the chat on a notice, an open menu, an open card or an
+  open dialog is held to what is so before every frame.
+- *One test walks the states* (`says.rs`): what runs (nothing, a command the chat asked for, one of the run's own) by
+  where the chat is, 39 cells, each with every read good and with the project unread: 78 states. In each it collects
+  what every place says, and refuses a sentence that may not stand there or a missing one that must.
+- *The session's own pages* (`docs/RUN-THE-PLAN-DESIGN.md`, `docs/TUTORIAL.md`, `docs/IDEAS.md`) followed in a commit of
+  its own after the gate, `ae8b7d63`, documents only.
+- *Closed with it,* from the "Known" of gate `q62`: end words that name Space; "Enter reviews the request" and a yes in
+  a dialog already open; a start-screen note whose reason is no longer so; the line under a proposal; three loose
+  sentences of the pages.
+
+**The readings.** Five fresh Opus agents, read only, effort high: four noes and a yes. Before them the session read the
+builder's words for every screen, before any test was written, and changed three so that they say only what the run
+itself holds; and it read the central files of the round as first built.
+- *The first* found the rule kept and said no for Esc. Every screen said "Esc stops it", but a new read was asked for
+  about every two seconds, also while one was on its way and after Esc, and the run obeyed Esc only when none was asked
+  for or on its way. With reads slower than two seconds that moment never came. (No such read was measured.) Mended: one
+  read at a time, none after Esc, the stop with the end of the one on its way, and the words for the time between.
+- *The second* found that sound and said no for the note Space leaves on the start screen. It was stored as fixed words
+  and outlived its state: "It is at work: Esc stops it after the step in hand…" under a run that waits, "It is stopping:
+  …" over the end line of a re-check that was over. Mended: the screen stores only that Space was pressed and chooses
+  the words when it draws. By the session's order every stored sentence on what a run does at that moment is held to the
+  state too.
+- *The third* found both sound and said no for the log, a file that is only added to. With the chat's answer already
+  kept, it wrote every five minutes "still waiting for the chat's answer to turn 1 — …", then "the chat answered turn 1
+  after 8 h". It noted that a row, a card and three dialogs said "the chat is answering" through the wait, and that
+  "Back to the project view" could leave a waiting run without stopping it. Mended, and that mend corrected by the
+  session's own order (below).
+- *The fourth* said no for a fault the third mend had brought in: the chat was said to wait for the project while a
+  command it had itself asked for was still running. No test had a command running in that state. It noted that an
+  answer in parts, kept through a wait, counted as the chat's time, and that an open dialog kept its sentence after the
+  request was withdrawn. Mended: the rule of when a chat is held, the clock and, by the session's order, the test that
+  walks the states. The walk found more, some of it untrue with every read good too; mended in the same commit.
+- *The fifth* read the round as it stands, told that it had grown and that the last mend changes words also when every
+  read is good, and said yes. It went through every reader of the two new states of a piece and found them right, found
+  the walk's table made from facts written by hand and not from the functions it checks, and no way round the look at
+  the top of both runs' steps. Its seven notes are under "Known".
+
+**Different when every read succeeds.** A piece's re-check that could not be started is recorded at once as not
+re-checked and counted as failed, and no longer takes the exit status of the command before it. A last re-check with
+nothing left to re-check goes on to the end's next step. What Space said on the start screen of a run goes when the run
+ends. "Back to the project view" with no conversation in the chat stops a run of the plan, and the Project view says so.
+The chat's time, in the log and the dialogs, is the time it had the question, and is left out where it is not known; no
+"still waiting" row is written while the cockpit holds something the chat asked for, or once the reply of a run's chat
+has ended. New words: for a chat being stopped ("Chat is stopping — …"), one that asks the person something, one whose
+answer is here and continues; "being judged" for a piece whose answer is still judged after the chat's reply ended or
+was stopped; "running" on a try's row only for a command of its own piece. (That a request kept behind another says so
+shows only after a read had failed.)
+
+**Checked.** The builder's own runs of `harness-tui`: 1,112 passed after the first two commits, then 1,118, 1,123,
+1,130, 1,137 and 1,142 after the five mends, each time none failed and 10 ignored. No gate ran before the fifth reader's
+yes. **The gate** was clean in one run: `q63` on `0ec1fa52`, the exact code that reader cleared, all eight crates,
+06:36:08 to 07:20:21 on 2026-12-27, every line read by the session, no test run again alone. Format, clippy and build
+exit 0; every crate exit 0 with no failed test: core 671, llm 490, oracle 945, cli 389, tui 1,142, mcp 102, scan 160,
+detect 13 passed. That is 3,912 in all, 49 more than in gate `q62`, all in tui. Pushed at 07:20.
+*On the zstd trial* no proof was run again. The round changes the cockpit only, and the gate's `harness` is byte for
+byte the one of gates `q62` and `q61`; with the build of `q61` that whole proof ran. Reading only: before the gate, a
+build of the reviewed code printed `state status` and `run --list` byte for byte as the build of `q62` had; after it,
+the gate's build printed `state status` as after the proof of `q61`, and `verify --behind` had nothing to do. The
+adoption list did not change. The trial has this build since 07:20.
+*Not shown:* no command shows the cockpit, and on the trial neither the cockpit nor the MCP server of this build was
+run. The readers and the session read; the tests draw the screens and really fail the reads, with a file damaged on
+disk. The yes came from reading: its reader ran nothing. Nobody pressed the keys in a real terminal for this round. How
+long a read of a large project takes when it fails late was not measured.
+
+**Where the session was wrong.** (1) Its first rule, that the run ends. (2) The round makes a state that can last for
+hours, and the first brief asked for a list of every reader of the run's state, not of every stored sentence and every
+clock that can span the wait, nor for a test that collects what every place says in every state. Three readers each
+found one more such place, and the fourth a fault the third mend had brought in. The kickoff has a new working rule from
+it. (3) Its ruling for the third mend, that the time a run waited for the project is never the chat's, also took off
+what the chat really thought during the wait. It saw that in the builder's report and ordered the fourth mend before any
+reader (from when the chat was told to when its answer came); that missed an answer sent in parts, and the fifth mend
+has the rule as it stands. (4) It did not read the lines of the first two mends before their readers did; of the last
+three it read the product's lines, not the tests. (5) The fifth mend grew beyond the fourth reader's one thing: the walk
+found words that were untrue with every read good too, and the session let them be mended in the same commit, and told
+the fifth reader so, instead of cutting them into a round of their own.
+
+**What changes for a person.** A mistake saved in `harness.toml` during a long run no longer ends it and no longer lets
+it go on blind: the run waits and says so. Mend the file and it goes on by itself. Esc stops it; stopped then, its end
+line says only what is known.
+
+**Known, and not mended.** From the fifth reader:
+- How a command ended can stay untold to the chat until `g`, or until the piece's hour is over: when `g` is pressed in
+  the same pass in which the chat's command ends, an older read then succeeds and the read for `g` fails.
+- The card of a piece that reads "Rust kept, not judged yet" says as its "Step as last read" that its question goes on
+  once the project can be read. Between Esc and the stop the piece in hand still says so too.
+- The chat pane's `[Hold Esc]` and "Esc hold" stand while a run is on, where Esc stops the run: as before, now for as
+  long as the wait. The reference page's "Esc declines it as at other times" is loose while a re-check of several pieces
+  is on.
+- An old end line of a re-check can come back on the start screen when the project cannot be read again later.
+- The walk's comment says "Every state of three things"; it lacks two cells.
+
+From the builder's own second reading, and the earlier readers:
+- While the chat asks the person something, the piece's question counts as the person's too, also when the chat's answer
+  is already here. The chat's title says "thinking" while the run's own command keeps a request of the chat's waiting,
+  and its "thinking N" counts the present stretch only.
+- With no run on, the time between two replies still counts in "after …". If the chat starts another command while a
+  question is open, that question's clock is dropped and no time is said later.
+- When the chat becomes unusable during the wait and the person then presses Esc, that fact is dropped and the run does
+  not open the walk-through.
+- The report of a stopped run, the project read again, can say that every piece the run reached is in Rust and accepted
+  while the last re-check was red (as before the round). The pieces named for the last re-check are the list from before
+  the wait. Why a re-check could not start is only in the log.
+- An open menu's item can change when the run's end moves the selection. The notice "the plan run stops after this step"
+  can stay up to eight seconds after the stop.
+- The stops other than Esc are tested only with a piece's message sent. Of the 19 guards that the builder switched off
+  to test the tests of the fifth mend, 13 were tried before its last edits and not again. An older test,
+  `a_long_argv_must_be_seen_to_its_end`, fails when the temporary folder's path is long.
+- A request of the chat that was already on its line, with no run on, does not make the cockpit read by itself. The
+  set-up still stops on a failed read (gate `q62`) where a run now waits.
+
+**The builder's slips.** Its first compile failed on one borrow error and four places of formatting. By its own count
+eleven older tests that held the old ends failed first and were changed or replaced. Six are gone by name: four of
+`plan_run/tests.rs` (`a_failed_read_after_the_last_re_check_is_said` and the three that began `a_read_that_fails_`) and
+two of `view/tests/unread.rs` (`a_waiting_request_reviewed_meanwhile_is_refused_with_the_reason`,
+`a_waiting_requests_open_review_run_meanwhile`). New tests that failed while it wrote them left 241 entries in the
+person's temporary folder, by its own count, in the round as first built: 144 chat folders and 97 others, two of which
+do not carry the tool's name, so it does not claim them. From the first mend on its test runs used a scratch folder
+under its own worktree, whose long path once made the older test above fail. In the third mend two of its switched-off
+guards made no test fail at first, in the fifth six of twenty: it added tests, tightened the walk and removed one
+condition as wrong. It reported 36 test folders under `/tmp` as "kept" and then gone. It had removed nothing: the
+cockpit's own clean-up of dead chats' folders (`sweep` in `crates/harness-tui/src/chat/runtime.rs`) takes them when a
+later test starts a chat: only a real folder with the tool's chat name, of the same owner, private, whose process is
+gone. The session read it. The builder deleted nothing by hand, attached to nothing and sent no signal.
+
+**Left on the person's disk.** Nothing was deleted by hand in this round. The builder's build folder, with this round's
+scratch folders in it, still stands as this is written. Its worktree (`agent-ab55172b24731cd6d`) has the branches `q61a`
+(its last commit, `747b0da2`, an older draft of a guard at eleven steps of the run, is not on `main`), `q61a-land`,
+`q61u` and `q61v`. In the temporary folder: the 241 entries, beside what the last entries list; and a file of 2 bytes,
+`/tmp/ruharness-own-tests-probe`, of 2026-12-25, not of this round. Left too: the worktrees and branches of the writers
+of the records of `q61` and `q62` (`agent-aebb829f4e15ddb53`, `q61a-records`; `agent-ae7f7f0639073a8ed`, `q61u-records`)
+and of these (`agent-aab63735e48775014`, `q61v-records`); `ruharness-bin-next` (the session's staged build); in the
+trial's log folder the proof script written for `q62` and never run (`proof-q62.sh`) and four small logs
+(`status-next-q63.log`, `list-next-q63.log`, `status-204.log`, `behind-205.log`); the readers' scratch files and this
+writer's (`rec-q61v/`) in the session's scratch folder. The question on the temporary folder is open.
+
+**Revisit when** a person has used the cockpit through a real mistake in `harness.toml` during a run, or when the small
+round on the fifth reader's notes lands (the kickoff's next item).
