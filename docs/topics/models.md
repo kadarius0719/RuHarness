@@ -6,7 +6,7 @@ By the end of this page you will know how RuHarness asks a model through the han
 
 RuHarness includes no model of its own. It asks one, whichever you choose, and the judge checks every answer the same way, so models are interchangeable. The way it reaches a model is its **provider**. The default is the **hand-off** (provider name `external`): the harness writes its question into a file and stops, and goes on when an answer file appears beside it.
 
-1. A command that needs a model, such as `harness migrate u-checksum --target targets/lzg --model my-claude-code --no-promote`, writes `<key>.request.json` and stops. Its last line starts `error: awaiting response:` and names the answer file, and it ends with exit code (closing status number) 1. That is waiting, not breaking.
+1. A command that needs a model, such as `harness migrate u-checksum --tool t-lzg --model my-claude-code --no-promote`, writes `<key>.request.json` and stops. Its last line starts `error: awaiting response:` and names the answer file, and it ends with exit code (closing status number) 1. That is waiting, not breaking.
 2. Someone answers: the cockpit's chat, Claude Code in another window, or you, writing `<key>.response.json` beside the question.
 3. The same command again reads the answer and goes on. A migration asks one question per turn (one translation turn, then up to three repair turns), so it may stop several times.
 
@@ -28,7 +28,27 @@ In the cockpit, every model item goes through the chat. On a unit, **Make the te
 
 The chat can also **propose** your features and workloads. On the Features row, **Propose features — ask in chat** (on the Speed row, **Propose a workload — ask in chat**) types the question into the chat; the chat reads the program through the harness and writes its proposal with the harness tool `harness_features_propose` (or `harness_workloads_propose`), which checks it by the same rules your save uses and writes only `features.proposed.toml` (or `workloads.proposed.toml`) beside your file, with a header naming the chat's model and the date. The proposal is the model's; the file stays yours: the cockpit opens the proposal in your editor as your draft, and only your save writes it.
 
-If Claude Code is not installed or not signed in, the cockpit says so before anything runs — a dialog titled `Claude Code is not installed` or `Claude Code is not signed in`, with the steps: 1. Open a new Terminal window. 2. Type claude and press Return. 3. Follow the sign-in it shows. 4. Come back here and choose Check again. The same dialog, with what Claude Code said, appears when the chat stops by itself.
+If Claude Code is not installed or not signed in, the cockpit says so before anything runs — a dialog titled `Claude Code is not installed` or `Claude Code is not signed in`, with the steps. If it is not installed, install [Claude Code](https://claude.com/claude-code) first. Then:
+
+1. Open a plain Terminal window (not the terminal inside the Claude app).
+2. Type `claude auth login` and press Return; follow the sign-in it shows.
+3. Type `claude auth status` and press Return: it should say `loggedIn: true`.
+4. Come back to the cockpit and choose Check again.
+
+The same dialog, with what Claude Code said, appears when the chat stops by itself.
+
+## What a run has cost
+
+Nobody can say beforehand what your program will take. This is one measured run, on 2026-12-10, on cmark (a small command-line program), with the cockpit's chat on the model Fable:
+
+| What | Measured |
+|---|---|
+| Pieces tried | 10; 8 were moved, 2 were not |
+| Time | 2 hours 23 minutes |
+| Usage, as Claude Code counts it | $81.77 |
+| One moved piece | 3 to 23 minutes, $2.38 to $13.41 |
+
+The dollars are Claude Code's own count of the usage, not a bill: the run was on a subscription, and took that week's allowance for the model from 26 % to 33 %. Which plan it was is not in our records. It is one run, one program and one model, and only part of cmark: other pieces were moved before and after it. On your own program the chat shows each reply's time and usage, so the first pieces tell you more than this table.
 
 ## A local model, and replay
 
@@ -92,7 +112,7 @@ The hand-off (`--provider external`) always works too: you, or any program, writ
 
 ## Try it
 
-The first two boxes run inside `~/lzg-map`, the guide's copy of the whole liblzg download, after its map and configuration; the others from `~/code/RuHarness`.
+The first two boxes run inside `~/lzg-map`, the guide's copy of the whole liblzg download, after its map and configuration; the others from `~/code/RuHarness`. The last one reads zopfli, the example that comes with RuHarness; if you have not told the harness to trust that folder, add `--adopt` to it once.
 
 ```bash
 harness project ask --model by-hand
@@ -113,9 +133,9 @@ env | grep -E '^(ANTHROPIC_|CLAUDE_CODE_USE_)' | cut -d= -f1; echo "check done"
 Look for: only `check done`; any name above it is a setting that could make Claude Code bill a key instead of your subscription.
 
 ```bash
-harness state status --target targets/lzg
+harness state status --target targets/zopfli
 ```
 
-Look for: the `attempts:` line under a unit, such as `[a-<12hex>:external:green]`: each attempt with how it was answered and how it ended.
+Look for: the `attempts:` line under `u001-katajainen`. It names each try, how it was answered and how it ended: two sent straight to a small local model, which did not finish (`openai-compat:truncated`, `anthropic:truncated`), and one by hand-off that the judge passed (`external:green`).
 
 The full walk: docs/TESTING-GUIDE.md Part 4 (and Part 6). The ideas in full: docs/TUTORIAL.md section 6.
