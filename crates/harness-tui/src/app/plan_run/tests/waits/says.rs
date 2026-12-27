@@ -2135,3 +2135,28 @@ fn a_persons_note_is_not_read_as_what_the_chat_does() {
     };
     assert_eq!(p.act, Act::Modify);
 }
+
+/// The card of a dialog on the chat goes with what it says, and the dialog under
+/// it says what is so in that same frame.
+#[test]
+fn a_dialog_under_its_card_is_asked_again_with_it() {
+    for purpose in [
+        Purpose::Quit,
+        Purpose::NewChat,
+        Purpose::Switch(Action::BackToProject),
+    ] {
+        let tmp = TmpDir::new("kept-under");
+        let (mut a, log) = started_without_features("kept-under", &tmp, RunChoice::Accept);
+        at_the_answer(&mut a, &log);
+        no_run(&mut a);
+        a.open_dialog(purpose);
+        press(&mut a, KeyCode::Char('i'));
+        a.expire_notice(Instant::now());
+        assert!(matches!(a.mode, Mode::Explain { .. }));
+        assert!(kept_says(&a).contains("The chat is answering"));
+        turn_ends(&mut a);
+        a.expire_notice(Instant::now());
+        assert!(matches!(a.mode, Mode::Dialog(_)), "{:?}", a.mode);
+        assert!(!kept_says(&a).contains("is answering"), "{}", kept_says(&a));
+    }
+}

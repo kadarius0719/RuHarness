@@ -936,14 +936,14 @@ impl App {
                     };
                     match fresh {
                         Some(fresh) => lines = fresh,
-                        None => return self.close_explain(back),
+                        None => return self.close_card_now(back),
                     }
                 }
                 for line in &mut lines {
                     match self.run_said(line) {
                         None => {}
                         Some(Some(now)) => *line = now,
-                        Some(None) => return self.close_explain(back),
+                        Some(None) => return self.close_card_now(back),
                     }
                 }
                 self.mode = Mode::Explain {
@@ -962,6 +962,13 @@ impl App {
             }
             mode => self.mode = mode,
         }
+    }
+
+    /// The card goes, and what it was opened from says what is so in the same
+    /// frame.
+    fn close_card_now(&mut self, back: Option<Box<Mode>>) {
+        self.close_explain(back);
+        self.run_words_now();
     }
 
     /// A read landed or failed under an open card that goes by it: the last
