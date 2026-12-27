@@ -16,23 +16,23 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   most options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
 - **zstd's own tests pass with the Rust as with the C** (`q55`): its main script (default form, 55 sections), all 64
   command-line tests; not with a stand-in that fails. Exit codes, nine runs, a Mac; no large-data, fuzz or library tests.
-- **Newest gate, `q63`,** clean in one run: a run of the plan, or of re-checks from elsewhere, that is going while the
-  project cannot be read (a mistake saved in `harness.toml`, say) waits, says so and goes on with the first read that
-  succeeds; Esc stops it, and its end line then says only what is known. Five readings, four noes.
-- **Before it:** the cockpit then also says so in one line and starts no such run or set-up step (`q62`); cockpit,
+- **Newest gate, `q64`,** clean in one run: a waiting run no longer gets stuck when `g` is pressed as the chat's command
+  ends; a piece whose stopped run still waits for a read says `the run is stopping`. Four readings, two noes (the page).
+- **Before it:** a run going while the project cannot be read (a mistake in `harness.toml`, say) waits and goes on with
+  the first good read (`q63`); the cockpit says so in one line and starts no run or set-up step (`q62`); cockpit,
   exported README and status say what the check on real inputs last found, a tick only if clean, made here and current
   (`q61`, `q60`, `q59`); ended with all they start: the scorer's build (`q58`), a test program, not the compilers
   (`q57`); one that may be alive keeps its folders (`q57b`); test programs run where all is refused by default (`q56`).
-- **The trial runs the `q63` build,** never an older one: it would not read the records.
+- **The trial runs the `q64` build,** never an older one: it would not read the records.
 - **Older plans**, in `docs/reviews/`: `2026-12-16-where-we-stand.md`, `2026-12-18-ours-against-rust-anything.md`.
-- Gate `q63` (`0ec1fa52`): core 671, llm 490, oracle 945, cli 389, tui 1,142, mcp 102, scan 160, detect 13.
+- Gate `q64` (`759ceae1`): core 671, llm 490, oracle 945, cli 389, tui 1,150, mcp 102, scan 160, detect 13.
 
 ## Next, in order
 
-1. **The cockpit, two rounds, nothing on `main` (next gate: `q64`).** First, small, the last reader's notes (`q63`): how
-   a command ended can stay untold to the chat until `g`; then a kept piece's "Step as last read", the chat pane's Esc
-   labels while a run is on, an old end line on the start screen, a piece's words between Esc and the stop, two cells the
-   walk of the states lacks. Then "Run my project's own tests" in the cockpit: an action and a line.
+1. **The cockpit, two rounds, nothing on `main` (next gate: `q65`).** First its tests collect their stand-in chats (the
+   peak count of the account's processes in one run, before and after); then every line that names Esc while a run is on
+   (the builder's table; the rulings are in the round's brief); then the small things under "Known" of `q64`. Then "Run
+   my project's own tests" in the cockpit: an action and a line.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Small, later:** `harness run` still lets a report stand that marks a piece's C for certain: check again there too?
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
@@ -73,7 +73,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the cockpit rounds' in use), four of
   another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
   `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of gate
-  `q55`'s entry, and what the entries of `q56` to `q63` list.
+  `q55`'s entry, and what the entries of `q56` to `q64` list.
 - **Asked 2026-12-25, not answered:** the temporary folder holds 265,843 entries of our tests (588 MiB):
   remove the 263,366 empty folders with `rmdir`, and see a list of the rest? Nothing goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
@@ -120,12 +120,12 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 - **Review before the gate:** a change to whether a verdict is current, what a piece is permitted,
   or what the person is told is first read by an independent reviewer; push when both clear it.
-- **A change that adds a state many places read,** or a line that promises no model or no cost, gets
-  in its FIRST brief the rule in a sentence and the order to list every reader of it.
-- **A change to what a key does in some state** gets in its first brief the order to list every line on any screen that
-  names that key, with whether it can show in that state and whether it is true then.
-- **A change that makes a state that lasts** (a wait) gets in its first brief the order to list every stored sentence and
-  every clock that can span it, and one test that walks the states and collects what every place says.
+- **A change's FIRST brief orders a list.** For a state many places read, or a line that promises no model or no cost:
+  the rule in a sentence, and every reader of it. For what a key does in some state: every line on any screen that names
+  that key, whether it can show then and is true then. For a state that lasts (a wait): every stored sentence and every
+  clock that can span it, with one test that walks the states and collects what every place says.
+- **A brief that lets a builder write or run tests says how many processes a test may hold:** one per case, collected
+  before the next, also on a panic. No two test runs of `harness-tui` at once until its tests collect their stand-ins.
 - **"All", "every", "never" or "wherever" about what was compared** is written only beside a list of
   every record that could contradict it; otherwise it is not written.
 - **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how, and the crates; about 45

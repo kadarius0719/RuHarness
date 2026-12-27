@@ -445,9 +445,12 @@ the next step of the set-up. The menus keep the other acts. Since gate `q63` (20
 re-check that is already going waits: a command it had started runs to its end, and after that it starts nothing and
 decides nothing until a read succeeds. The cockpit tries one about every two seconds, and the run goes on by itself with
 the first that succeeds, by the project as it then is. Esc stops it; its end line then says of the piece in hand only what
-its command had said, or that what came of it was not known. All of this was seen only in the tool's own tests, which save
-such a mistake and read again: nobody pressed the keys in a real terminal for these two rounds, and how long a read of a
-large project takes when it fails late was not measured.
+its command had said, or that what came of it was not known. With gate `q63` such a run could get stuck once the
+project could be read again, and Esc did not stop it then: when `g` was pressed in the moment in which a command of the
+chat's ended, and the reads around it fell in one rare order. That is mended since gate `q64` (2026-12-27); it was found
+by reading, and one test walks the orders. All of this was seen only in the tool's own tests, which save such a mistake
+and read again: nobody pressed the keys in a real terminal for these three rounds, and how long a read of a large
+project takes when it fails late was not measured.
 
 **The fence a person's program runs in, since gate `q56` (2026-12-25).** The fence of a project's
 own tests refuses whatever it does not allow. Now the three others that a person's program runs in do too:
@@ -506,7 +509,7 @@ it. On zstd nothing changed. The checks of this gate were not clean in one line:
 (`stale_launchers_go_but_never_one_in_use`) failed, and passed when its crate was checked again on the same
 code. It has failed now and then since October, in code this gate does not change. Since gate `q60` the test
 asks again for up to 2 seconds, because a child that another test is just starting may hold a copy of the lock:
-the mend is in the test, not in the tool. Four gates have passed with it (`q60` to `q63`), which does not show that it
+the mend is in the test, not in the tool. Five gates have passed with it (`q60` to `q64`), which does not show that it
 is gone.
 
 **The tool's own tests and the person's list of adopted projects, since gate `q61` (2026-12-27).** The tool keeps a
