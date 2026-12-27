@@ -9,40 +9,37 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
-- **zstd, 46 of 46**, checked and written out again (`q58`). 48 scenarios (the limit); 29,520 runs, which
-  are 820 files in 36 forms, 7,078 ending in the same error on both sides; nothing differs. Say with it:
-  the session wrote the scenarios and inputs; the scenarios and the 7,200 watched runs were seen to run
-  914 of 1,563 functions, and none in the files of four pieces; `unsafe` used 2,130 times in code; most
-  options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
+- **zstd, 46 of 46:** each piece last checked by the `q58` build; the real inputs, its own tests and the written program
+  again by `q59`'s. 48 scenarios (the limit); 29,520 runs (820 files, 36 forms; 7,078 ended in the same error on both
+  sides); nothing differs. Say with it: the session wrote the scenarios and inputs; the scenarios and the 7,200 watched
+  runs were seen to run 914 of 1,563 functions, none in the files of four pieces; `unsafe` used 2,130 times in code;
+  most options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
 - **zstd's own tests pass with the Rust** (`harness own-tests`, gate `q55`): its main script (default
   form, 55 sections) and all 64 command-line tests, as with the C, and not with a stand-in that only
-  fails. That counts exit codes, six runs, one Mac; no large-data tests, fuzzers or library tests.
-- **Newest gate, `q58`:** what the build of the benchmark's scorer starts is ended with it, in a confinement of its
-  own; no piece may be a procedural macro. NOT clean in one line: a test of `harness-oracle` failed (Next, item 4);
-  that crate was clean when run again on the same commit. zstd as before; the real scorer built, three cases run.
-- **Before it:** a run that may be alive keeps its folders (`q57b`); a test program's processes end with its run, the
-  compilers' do not (`q57`); programs under test run where all is refused by default, the tools not (`q56`).
-- **The trial runs the `q58` build.** Never an older one: its records would not be read.
+  fails. That counts exit codes, seven runs, one Mac; no large-data tests, fuzzers or library tests.
+- **Newest gate, `q59`,** clean in one run: `harness state status` says what the check on real inputs and each suite of
+  the project's own tests last found, and no more; a report from elsewhere is not taken as made here.
+- **Before it:** the scorer's build is ended with all it starts, and no piece may be a procedural macro (`q58`; a test of
+  `harness-oracle` failed in it, an open fault: Next, item 1); a run that may be alive keeps its folders (`q57b`); a test
+  program's processes end with its run, the compilers' do not (`q57`); programs under test run where all is refused by
+  default, the tools not (`q56`).
+- **The trial runs the `q59` build.** Never an older one: its records would not be read.
 - **Older plans**, in `docs/reviews/`: `2026-12-16-where-we-stand.md`, `2026-12-18-ours-against-rust-anything.md`.
-- Gate `q58` (`27ac41fb`): core 634, llm 490, oracle 945 (run again), cli 385, tui 1,026, mcp 102, scan 160, detect 13.
+- Gate `q59` (`c3e6040b`): core 664, llm 490, oracle 945, cli 389, tui 1,026, mcp 102, scan 160, detect 13.
 
 ## Next, in order
 
-1. **Round `q59`** is built, not on `main` (branch `q59`, its builder's worktree); two fresh reviewers sent it back for
-   a status line that said more than the record holds; a second mend, with a test of every line the code can print
-   against what each phrase may claim, is being tested; then a third; no gate before a yes. `state status` gets a line
-   each for the check on real inputs and own tests; both reports go on the adoption list; `harness run` makes the first
-   again for a report not made here; `own-tests run` keeps no result that came with a project or whose suite is gone.
+1. **Round `q60`** is being built (branch `q60`; not reviewed, not on `main`; no gate before a reviewer's yes): the
+   exported README says of the two checks what the status says, by the same function and guard: a row a suite, counted
+   too, what a pass means, no tick for a report from elsewhere or with no run. With it, in `harness-oracle` (`q58`'s
+   entry): mend the test `stale_launchers_go_but_never_one_in_use`, an open fault; three stale comments.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
-3. **After `q59`, `q60`,** the exported README: a row for own tests; a report with no run at all, which it would call
-   "all agree"; `harness run` writes the program where no run on real inputs could be compared, and the cockpit
-   refuses in the same case. **Then `q61`,** the cockpit's action and line ("Run my project's own tests").
+3. **Then `q61`, the cockpit:** the action and line "Run my project's own tests"; the Inputs view's sentences for a
+   report from elsewhere, and for a file beside the inputs that can be used now and could not be then.
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
    leave open is open to fetched code there; the harness's own tests' door (`ruharness-turns-…`); `/dev/tty`'s and
-   `/dev/console`'s extended attributes; own-tests too, widened by need. **Next time in `harness-oracle`** (`q58`'s
-   entry): mend the test `stale_launchers_go_but_never_one_in_use`, an open fault (ask again for a short while); stale
-   comments (`heldrun.c`'s head, above `PLAIN_REFUSALS`, `built_helper`); every other tool run's group ended cheaply,
-   two older group signals, two helpers' session.
+   `/dev/console`'s extended attributes; own-tests too, widened by need. In `harness-oracle` still: every other tool
+   run's group ended cheaply, two older group signals, two helpers' session.
 5. **Left of the zstd comparison** (gate `q54`): decompressing what a run before it compressed, the program's
    name, a folder; and, the 48 places being full, `-d` with `-D`, `--patch-from`, `--train-cover`.
 6. **The guide's check on the pushed commit,** also when only documents changed after a gate.
@@ -72,10 +69,13 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **Speed on zstd, told 2026-12-25, theirs to decide:** gate `q55`'s entry has the numbers (Next, item 2).
 - **Told 2026-12-26, no answer:** end every compiler's run in full too? About 1.2 to 1.4 s a check of a piece
   (reckoned). Round `q58` did the scorer's build, which no check of a piece runs.
-- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the newest `q59`), four
-  of another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
-  `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of
-  gate `q55`'s entry, and what the entries of `q56`, `q57` and `q57b` list.
+- **Told 2026-12-26, no answer:** should `harness run` and the cockpit's run of the plan stop before the program is
+  written when the check on real inputs compared nothing, or the project's own tests have a finding? In the first case
+  today `harness run` writes it and says so, and the cockpit's does not; neither looks at the second.
+- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (`q59`'s the newest that is done), four of
+  another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
+  `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of gate
+  `q55`'s entry, and what the entries of `q56`, `q57`, `q57b`, `q58` and `q59` list.
 - **Asked 2026-12-25, not answered:** the temporary folder holds 265,843 entries of our tests (588 MiB):
   remove the 263,366 empty folders with `rmdir`, and see a list of the rest? Nothing goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects

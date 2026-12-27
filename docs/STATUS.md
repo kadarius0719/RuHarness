@@ -14,7 +14,7 @@ this project has used it yet.
 
 | Program | Size | How far | What proves it | When |
 |---|---|---|---|---|
-| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25, all of it run again on the night of 2026-12-25 to 26 and three times more on 2026-12-26 |
+| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25, all of it run again on the night of 2026-12-25 to 26 and three times more on 2026-12-26, the runs over the files and zstd's own tests a fourth time |
 | **cmark** (Markdown) | 19 C files, about 7,000 lines | All 19 pieces in Rust on a working copy; 18 of 19 on its owner's own project | Builds with cargo alone; same output as the C on 21,606 runs over 831 real files; cmark's own tests pass | December 2026 |
 | **cJSON** (JSON library) | 1 file, 3,206 lines | 2 of 2 pieces | Builds with cargo alone; 107 of 107 of cJSON's own public tests | December 2026 |
 | **lz4** (compression) | 12 files, about 14,000 lines | 8 of 10 pieces | Each piece by its own test program, and the program as it stands on its command-line scenarios | November 2026 |
@@ -82,8 +82,11 @@ may be set for the builds with the memory checker (told below).
 
 **The finished program.** `harness export` first wrote it at 23:30 on 2026-12-22 to a folder of
 its own: 182 Rust files, 70,651 lines with the helper modules the tool writes itself, and no C
-file. It builds with cargo alone. It was last written out at 13:20 on 2026-12-26, after
-the comparison below had been run again by the build of gate `q58`.
+file. It builds with cargo alone. It was last written out at 16:19 on 2026-12-26 (the tool's own
+date line says 2026-12-27, for its days are UTC's), by `harness run` with the build of gate `q59`,
+after the comparison on real files and zstd's own tests had been run again by that build, with the
+same outcomes. The pieces were not checked again one by one then: that was last done with the build
+of gate `q58`.
 
 **What its README says by itself, since 2026-12-23.** A person who gets the program no longer has
 to be told by hand how far the checks reach. The README has a section on it, made from the tool's
@@ -225,7 +228,7 @@ accepted, first on copies and then on the real run.
   compressed by the zstd already installed on this Mac (version 1.5.7). Of those, 97 were added on
   2026-12-23, from files of 64 KB to 8.3 MB. Most of the project's files are small: by the
   critic's count 449 of 676 are under 4 KB. The same 29,520 runs were made again on the night of
-  2026-12-25 to 26, in the new confinements, and three times on 2026-12-26, with the same numbers
+  2026-12-25 to 26, in the new confinements, and four times on 2026-12-26, with the same numbers
   each time.
 - *What those runs did.* Of the first 24 forms, 19 compress: 15,580 runs. The other five expect a
   compressed file: 4,100 runs. In those five, 3,395 runs ended with the same error on both sides
@@ -254,8 +257,8 @@ accepted, first on copies and then on the real run.
   script, `playTests.sh`, in its default form: 55 sections, by their titles from simple tests and
   threads to a named pipe, dictionaries, round trips, `--list` and the benchmark. The other is the 64
   command-line tests of `cli-tests/run.py`. Each command ended with 0 with the C and with 0 with the
-  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made six times, by
-  six builds of the tool (gates `q55`, `q55b`, `q56`, `q57`, `q57b` and `q58`), with the same outcome; the runs
+  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made seven times, by
+  seven builds of the tool (gates `q55`, `q55b`, `q56`, `q57`, `q57b`, `q58` and `q59`), with the same outcome; the runs
   with the Rust took as long as those with the C (about 22 seconds and about one minute). What
   it counts: the exit code of each test command, on one Mac. The tool does not read what the tests print, and the
   stand-in shows only that the tests use the program somewhere. The file that says how to run the two
@@ -353,19 +356,22 @@ accepted, first on copies and then on the real run.
 **What the README of an exported program can still miss.** The same Rust text, once judged wrong
 under an earlier C or test program and green today, is not told. Nor is Rust that was seen to vary
 by the tool's builds of 2026-12-21 and 22 (the zstd run has no such record). Speed is measured with
-the program's start still in C. And it says nothing of a run of the project's own tests: nothing
-reads that report yet. Two gaps are closed since 2026-12-24: a damaged file among the notes on runs
-that did not end no longer hides a finding already read, and runs cut off under a shorter time limit
-than today's are told as that and not counted as a difference.
+the program's start still in C. And it says nothing of a run of the project's own tests: since gate
+`q59` (2026-12-26) `harness state status` reads that report, and the README and the cockpit do not
+yet. Nor does the README say when the report on real inputs came with a project from elsewhere. Two
+gaps are closed since 2026-12-24: a damaged file among the notes on runs that did not end no longer
+hides a finding already read, and runs cut off under a shorter time limit than today's are told as
+that and not counted as a difference.
 
-**When the README names a piece as reached by a watched run.** In one state only: when the report
-of the comparison is of the program as it stands and is the report of those very runs. Once a
-piece's Rust changes, or a file the check put beside the inputs, or the check is run again without
-being watched to its end, the record of watched runs counts for nothing, and the README says why.
-Its limits: at most 200 files are watched; `harness run` passes over the check when its report is
-current, so a project checked by an older build has no such record until someone runs `harness
-inputs check`; another compiler does not make the record old; and the check takes longer (on zstd
-13 minutes 51 seconds, where it had been 10 minutes 24).
+**When the README names a piece as reached by a watched run.** In one state only: when the report of
+the comparison is of the program as it stands and is the report of those very runs. Once a piece's
+Rust changes, or a file the check put beside the inputs, or the check is run again without being
+watched to its end, the record of watched runs counts for nothing, and the README says why. Its
+limits: at most 200 files are watched; `harness run` passes over the check when its report is
+current, agrees and, since gate `q59`, was made on this computer, so a project checked by an older
+build has no such record until someone runs `harness inputs check`; another compiler does not make
+the record old; and the check takes longer (on zstd 13 minutes 51 seconds, where it had been 10
+minutes 24).
 
 **When a piece's Rust builds in the program and not as a library of its own.** Until gate `q52`
 (2026-12-24), once the program's start was in Rust, `harness inputs check` said of such a piece
@@ -405,6 +411,16 @@ the acts tests ordinarily need. So some honest tests cannot run there: one that 
 memory shared by name, a pretend terminal or the user's name, for example
 ([the page](topics/own-tests.md) has the list). It works on macOS only and for a program, not for a
 library. It asks no model and changes no verdict.
+
+**What the status says of the two checks of the whole program, since gate `q59` (2026-12-26).** `harness state
+status` has a line on the check on real inputs and one for each suite of the project's own tests: what was
+found, on which day, how much of the program was Rust, and what it can see to be different now. Of an old
+result that is no finding it says the day and what is different, and no outcome. It does not see a change to
+the C alone, to the tests or to the inputs ([the list](SCHEMAS.md)). A report that came with a project from
+elsewhere is said to have come along, and nothing it found; `harness run` then makes the check on real inputs
+again, and `harness own-tests run` does not keep such a result. On zstd the three lines were held against the
+two reports, with all as it was. An old result, a finding, a suite taken out of the file and a report from
+elsewhere were seen only in the tool's own tests.
 
 **The fence a person's program runs in, since gate `q56` (2026-12-25).** The fence of a project's
 own tests refuses whatever it does not allow. Now the three others that a person's program runs in do too:
