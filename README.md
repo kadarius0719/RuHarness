@@ -7,7 +7,7 @@
 An AI may write the Rust. It never decides whether the Rust is right:<br>
 a judge runs the C and the Rust side by side and compares what they do.
 
-[Try it](#try-it-in-five-minutes) · [How it works](#how-it-works) · [Pick your door](#pick-your-door) · [Questions](#questions-people-ask)
+[Try it](#try-it-in-five-minutes) · [Your own program](#your-own-program) · [How it works](#how-it-works) · [Pick your door](#pick-your-door) · [Questions](#questions-people-ask)
 
 </div>
 
@@ -108,12 +108,43 @@ Everything the cockpit does is a `harness` command, and one of them, `harness ru
 
 </details>
 
+## Your own program
+
+```bash
+cd ~/path/to/your-project && harness-tui
+```
+
+Your C files stay as they are; what the tool writes goes into a new folder, `migration/`, inside your project.
+
+**Two things to look at first:**
+
+- **Does your Makefile pass `-D` flags?** A program that builds without them is taken without asking, and is then not quite your program. Say them first: `harness project map --flags "-DNAME -Iinclude"` in your project, with your own flags, then open the cockpit.
+- **Is your program run as `prog [flags] file`?** That is how the tool tries it, on three sample files. If it takes flags, the cockpit has a step for that, `Say how … is run`. If it is run in another way (a sub-command, two files), its pieces can still move, but the one that holds `main` waits, so the program cannot be finished yet.
+
+Then:
+
+1. **Press Space.** It checks this computer, finds the programs in your C, and cuts the one to move into pieces. No model is asked.
+2. **It may need one thing from you first:**
+
+   | The screen says | What to do |
+   |---|---|
+   | `One thing to decide: which program?` | `↑↓` to choose, then Space. |
+   | `One thing to say: how your project is built` | Space, then type the settings your build passes that change which code is compiled, such as `-DNAME` or `-Iinclude`. Leave out `-Wall`, `-g` and the like. None at all? Leave it empty. |
+   | `One thing needs you` | The screen says what, for example a header your own build makes. Space goes there. |
+
+3. **Read `Before you start`.** It says how many pieces would move, who writes the Rust and, when it can, where the finished program would go. The next Space starts the run at once: it uses your model ([what that has cost](docs/topics/models.md#what-a-run-has-cost)) and accepts each piece the judge passes, with no further question. `Esc` stops it after the step in hand.
+4. **Your first piece is there** when the screen says that it `is in Rust and accepted`.
+
+Rather one piece at a time? At step 3 press `d`, go to a piece, and Space takes its next step. No Claude Code? From step 3 on, [`harness run --tool t-<name>`](docs/topics/models.md#without-claude-code) in the terminal is the way on with another model.
+
+Read on: [Will my program fit?](docs/topics/map.md#will-my-program-fit) · [The cockpit on one page](docs/topics/cockpit.md)
+
 ## Pick your door
 
 | I want to… | Go here |
 |---|---|
 | 🚀 get it running and move one piece myself | [The first hour](docs/FIRST-HOUR.md) |
-| 🗺️ move my own C program | [Mapping your project](docs/topics/map.md) |
+| 🗺️ move my own C program | [Your own program](#your-own-program), then [Mapping your project](docs/topics/map.md) |
 | ⚖️ know how the judge decides green or red | [The judge](docs/topics/judge.md) |
 | 🖥️ find my way around the cockpit | [The cockpit on one page](docs/topics/cockpit.md), then [the rest of it](docs/topics/cockpit-reference.md) |
 | 🧪 name the runs that must keep working | [Features](docs/topics/features.md) |
