@@ -179,10 +179,21 @@ impl App {
                 }
             }
         }
-        // The read after its last step failed: it ends there and says so.
+        // The read after its last step failed: it ends there. That it
+        // stopped is said only when a step was left (the same ones as
+        // below); else that the project cannot be read is all there is to
+        // say, and the screen says it.
         if self.unread().is_some() {
+            let scan =
+                self.next_step_as_read(true).and_then(|a| a.action) == Some(Action::Act(Act::Scan));
+            let left = c.check
+                || c.take.is_some()
+                || self.setup.is_some()
+                || (self.snapshot.units.is_empty() && scan && c.last_ok != Some(Act::Scan));
             self.start.chain = None;
-            self.setup_unread();
+            if left {
+                self.setup_unread();
+            }
             return Command::None;
         }
         if c.stop {

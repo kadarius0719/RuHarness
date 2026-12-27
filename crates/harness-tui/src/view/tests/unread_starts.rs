@@ -153,11 +153,13 @@ fn the_run_of_re_checks_does_not_start() {
     assert!(!offers(&app, &Action::RecheckHere));
     assert_eq!(key(&mut app, ' '), Command::Reload);
     assert_eq!(app.mode, Mode::Normal);
-    assert!(!app
-        .runlog
-        .events
-        .iter()
-        .any(|e| e.words.contains("re-check of")));
+    // The run's own first line in the log ("re-checking 3 pieces on this
+    // computer, …") is not there.
+    let log: Vec<&str> = app.runlog.events.iter().map(|e| e.words.as_str()).collect();
+    assert!(
+        !log.iter().any(|w| w.starts_with("re-checking ")),
+        "{log:?}"
+    );
     // From a menu opened before.
     let (mut app, _) = made_elsewhere("unread-recheck-menu", 3);
     app.select(Selection::Project);
@@ -256,6 +258,78 @@ fn the_set_up_ends_on_the_start_screen() {
         !s.contains("annot be read") && !s.contains("stopped"),
         "{s}"
     );
+}
+
+/// The set-up's last step, the plan, ended well and the read after it
+/// failed: no step was left, so nothing says that the set-up stopped; the
+/// standing line and the reason's line say all there is.
+#[test]
+fn a_set_up_that_had_no_step_left_did_not_stop() {
+    let app = crate::app::tests::app("unread-chain-done");
+    std::fs::remove_file(app.config.ledger().plan_path()).unwrap();
+    let mut app = up(app);
+    lands(&mut app);
+    app.start_chain_begin(false, None);
+    app.setup = Some(Setup::Scan);
+    // Scanned already: the plan is the one step.
+    let Command::Spawn(plan) = app.setup_step() else {
+        panic!("no plan: {:?}", app.notice)
+    };
+    assert_eq!(plan.act, Act::Plan);
+    let mistake = Mistake::in_config(&app);
+    ended(&mut app, &plan, 0);
+    assert!(!app.load_now());
+    assert_eq!(app.setup_step(), Command::None);
+    assert!(app.start.chain.is_some());
+    assert_eq!(app.start_chain_step(), Command::None);
+    assert!(app.start.chain.is_none());
+    let s = screen(&mut app, "the plan ended well, unread");
+    assert!(!s.contains("stopped"), "{s}");
+    assert!(!said(&app).contains("stopped"), "{}", said(&app));
+    let w = words(&s);
+    assert!(
+        w.contains("Space reads again. parse error in harness.toml: line "),
+        "{s}"
+    );
+    mistake.mend();
+    lands(&mut app);
+    assert_eq!(app.start_chain_step(), Command::None);
+}
+
+/// A step of the set-up failed and so did the read after it: what stopped
+/// the set-up is the step, and that is what is said, on the start screen and
+/// on the tool's (its last command's line); the project's line beside it.
+/// Nothing more starts.
+#[test]
+fn a_failed_step_is_what_stopped_the_set_up() {
+    for start in [true, false] {
+        let (_tmp, root, mut app) = to_the_tool(&format!("unread-step-fails-{start}"));
+        let scan = opened(&mut app, &root);
+        if !start {
+            app.start_close();
+            app.start.chain = None;
+        }
+        let _m = Mistake::in_config(&app);
+        ended(&mut app, &scan, 1);
+        assert!(!app.load_now());
+        assert_eq!(app.setup_step(), Command::None);
+        assert_eq!(app.start_chain_step(), Command::None);
+        assert_eq!(app.setup, None);
+        assert!(!said(&app).contains("The set-up stopped"), "{}", said(&app));
+        let s = if start {
+            screen(&mut app, "the scan failed, unread")
+        } else {
+            app.notice = None;
+            text(&render(&mut app, 100, 24))
+        };
+        show("a failed step", &s);
+        let w = words(&s);
+        // The scan's own ending, as the cockpit says any refused scan's.
+        assert!(w.contains("Scan the project — Refused: exit 1"), "{s}");
+        assert!(w.contains("Cannot read the project"), "{s}");
+        assert_eq!(w.contains("It stopped at: "), start, "{s}");
+        assert!(!w.contains("The set-up stopped"), "{s}");
+    }
 }
 
 /// The chain's tool cannot be opened: its settings file was saved with a
