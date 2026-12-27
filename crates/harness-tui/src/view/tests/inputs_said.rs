@@ -9,7 +9,7 @@
 use super::inputs::{card, day, differ, fg, joined, row, start_in_rust, with_report};
 use super::make_faster::U;
 use super::*;
-use crate::inputs::{NotYet, Row, CHECK_NEXT};
+use crate::inputs::{NotYet, Row, Tone, CHECK_NEXT};
 use crate::menu::Action;
 use crate::start::StationState;
 use harness_core::adopt::Made;
@@ -426,8 +426,10 @@ fn one_way_and_a_piece_in_c_are_both_said() {
 /// In every state of the row, no line of its card speaks of Space but the Next
 /// line, which says what Space does; and the card says to state features only
 /// where that is why the program was run one way and the Features row takes
-/// them, as its menu does. Where the scan finds no one file with `main` it
-/// takes none, and the card gives neither the reason nor the step.
+/// them, as its menu does: there is a scan, and it found one file with `main`.
+/// Where it takes none the card gives neither the reason nor the step, the one
+/// way is no longer in the colour that wants a look, and the row's own Next
+/// step does not ask for features either.
 #[test]
 fn only_the_next_line_speaks_of_space_and_features_are_asked_for_only_where_taken() {
     let mut app = with_report(
@@ -469,14 +471,27 @@ fn only_the_next_line_speaks_of_space_and_features_are_asked_for_only_where_take
         (one.whole_program_on, one.in_rust) = (true, 0);
         reads.push(one);
     }
-    // Drawn once for each: the row, whether its features are taken.
-    let mut met: Vec<(Row, bool, bool)> = Vec::new();
+    // The Features row takes features; the scan found no one `main`; there is
+    // no scan.
+    let facts = app.snapshot.facts.clone();
+    assert!(facts.is_some());
+    const TAKEN: [(&str, bool, bool); 3] = [
+        ("taken", false, true),
+        ("no one main", true, true),
+        ("no scan", false, false),
+    ];
+    // Drawn once for each: the row, whether features are wanted, and how the
+    // Features row takes them.
+    let mut met: Vec<(Row, bool, &str)> = Vec::new();
     for read in reads {
-        for no_single_main in [false, true] {
+        for (how, no_single_main, scanned) in TAKEN {
             app.snapshot.inputs = read.clone();
             app.features.no_single_main = no_single_main;
+            app.snapshot.facts = facts.clone().filter(|_| scanned);
+            let taken = how == "taken";
+            assert_eq!(app.takes_features(), taken, "{how}");
             let state = read.row();
-            let what = format!("{state:?}, no single main: {no_single_main}");
+            let what = format!("{state:?}, {how}");
             let lines = crate::inputs::card(&read, &app.inputs_card_context());
             for l in &lines {
                 assert!(!l.text.contains("Space"), "{what}: {}", l.text);
@@ -487,17 +502,32 @@ fn only_the_next_line_speaks_of_space_and_features_are_asked_for_only_where_take
                 "you have stated no features yet",
                 "To add ways, state your features on the Features row.",
             ] {
-                assert_eq!(says(words), for_want && !no_single_main, "{what}: {words}");
+                assert_eq!(says(words), for_want && taken, "{what}: {words}");
             }
+            let one_way = (lines.iter())
+                .find(|l| l.text.starts_with("But the program was run one way only"))
+                .map(|l| l.tone);
+            let tone = match for_want && taken {
+                true => Tone::Attention,
+                false => Tone::Plain,
+            };
+            assert_eq!(one_way, read.one_way().map(|_| tone), "{what}");
+            // The row's own Next step asks for features by the same condition.
+            let next = app.inputs_advice();
             assert_eq!(
-                says("But the program was run one way only"),
-                read.one_way().is_some(),
-                "{what}"
+                next.text.contains("state your features"),
+                state == Row::Agree && for_want && taken,
+                "{what}: {next:?}"
             );
-            if met.contains(&(state, for_want, no_single_main)) {
+            if state == Row::Agree && for_want && !taken {
+                let nothing = "nothing to do — check again after a change, from its menu";
+                assert_eq!((next.text.as_str(), next.idle), (nothing, true), "{what}");
+                assert_eq!(next.at, None, "{what}");
+            }
+            if met.contains(&(state, for_want, how)) {
                 continue;
             }
-            met.push((state, for_want, no_single_main));
+            met.push((state, for_want, how));
             // Drawn whole, with the Next line: Space is said there, once at
             // most, and not at all while a command runs.
             let all = joined(&card(&mut app));
@@ -514,7 +544,7 @@ fn only_the_next_line_speaks_of_space_and_features_are_asked_for_only_where_take
             if for_want {
                 app.select(Selection::Features);
                 let offered = (app.menu_items().iter()).any(|i| i.action == Action::EditFeatures);
-                assert_eq!(offered, !no_single_main, "{what}");
+                assert_eq!(offered, taken, "{what}");
             }
         }
     }
@@ -539,8 +569,8 @@ fn only_the_next_line_speaks_of_space_and_features_are_asked_for_only_where_take
         assert!(met.iter().any(|(r, ..)| *r == row), "{row:?}: {met:?}");
     }
     for row in [Row::Agree, Row::PieceInC, Row::Perhaps] {
-        for no_single_main in [false, true] {
-            assert!(met.contains(&(row, true, no_single_main)), "{met:?}");
+        for (how, ..) in TAKEN {
+            assert!(met.contains(&(row, true, how)), "{met:?}");
         }
     }
 }

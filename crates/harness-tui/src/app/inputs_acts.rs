@@ -105,12 +105,12 @@ impl App {
                 "turn the whole-program check on first, as said below".into(),
                 None,
             ),
-            // Every run agreed, but one way only for want of features: the
+            // Every run agreed, but one way only for want of features, where
+            // the Features row takes them ([`App::takes_features`]): the
             // Features row's own step (with the chat on, Propose features;
             // with it off, Write your features file), Space going there.
             Row::Agree
-                if read.one_way() == Some(inputs::OneWay::NoFeatures)
-                    && !self.features.no_single_main =>
+                if read.one_way() == Some(inputs::OneWay::NoFeatures) && self.takes_features() =>
             {
                 Advice {
                     text: ONE_WAY_NEXT.into(),

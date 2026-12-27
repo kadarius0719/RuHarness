@@ -764,18 +764,20 @@ fn last_check(said: &Said, tone: Tone) -> CardLine {
 /// The card's lines when every run agreed but the program was run one way
 /// only: the one way (as `Ways it was run:` words it), and, without features,
 /// why and what to do, where the Features row takes them
-/// ([`CardContext::takes_features`]). What Space does is the Next line's to
+/// ([`CardContext::takes_features`]): only then is there a thing to do, and the
+/// line in the colour that wants a look. What Space does is the Next line's to
 /// say, and no other line's.
 fn one_way_lines(r: &Report, why: OneWay, cx: &CardContext) -> Vec<CardLine> {
     let way = (ic::ways_run(r).first().map(|s| s.words())).unwrap_or_default();
+    let to_state = why == OneWay::NoFeatures && cx.takes_features;
     let mut out = vec![line(
         format!("But the program was run one way only, with {way}."),
-        match why {
-            OneWay::NoFeatures => Tone::Attention,
-            OneWay::AsSetUp => Tone::Plain,
+        match to_state {
+            true => Tone::Attention,
+            false => Tone::Plain,
         },
     )];
-    if why == OneWay::NoFeatures && cx.takes_features {
+    if to_state {
         out.push(line(
             "That is because you have stated no features yet: a feature that runs the program on \
              a file can add a way.",
