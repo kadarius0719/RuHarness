@@ -410,7 +410,7 @@ Each word in a sentence, with the section that explains it.
 | `harness doctor` | Checks that this computer has what a migration needs, and gives the line to type for anything missing. |
 | `harness project map / accept / ask` | Maps a whole C project; accepts a program as a tool; asks a model for advice. |
 | `harness scan` · `plan` | Reads the C files and records what is in them; groups them into units in a safe order. |
-| `harness run` | The whole plan from one command: for every unit that can move, its driver, then its Rust, one unit after another; then the check on real inputs and, with `--to <folder>`, the written-out program. `--list` shows what it would do and runs nothing. |
+| `harness run` | The whole plan from one command: for every unit that can move, its driver, then its Rust, one unit after another; then, once every unit is in Rust, the check on real inputs and, with `--to <folder>`, the written-out program. No program is written, and the run ends with exit 10, when that check finds a difference or the program with your Rust does not link; and, when no unit waits for a check either, if it compared no run or while your own tests have a finding on record that was made on this computer. The last lines say why. `--list` shows what it would do and runs nothing. |
 | `harness gen-driver <unit>` | Asks a model for the unit's driver and tests it against the C before it may be used. |
 | `harness migrate <unit>` | Asks a model for the Rust, runs the judge, gives up to three repair turns, records the attempt; a GREEN one is accepted unless you add `--no-promote`. |
 | `harness promote <unit> <attempt>` | Accepts a GREEN attempt: it becomes the unit's Rust. |
@@ -436,7 +436,7 @@ Common options of `migrate`: `--model <name>` names who answers; `--provider <na
 | `0` | success, or GREEN |
 | `1` | the harness refused or stopped with an error; the message says why. It also means "waiting for an answer" at a hand-off (section 6). |
 | `2` | the command was typed wrong |
-| `10` | the judge said RED |
+| `10` | a check said no, and the last lines say which: for example the judge said RED, the check on real inputs found a difference, or `harness run` wrote no program because a check speaks against it |
 | `130` | stopped with Ctrl-C; the harness stopped everything it had started |
 
 **The cockpit's keys.** The help's first page (`?`) shows the seven you need to start — `↑ ↓` choose a row, `Enter` what you can do with it, `Tab` the next pane, `Esc` close or step back, `i` what the selected row is, `?` the help, `q` quit — and the three marks you meet first (`◇` no test program yet, `✓` done, `⚠` needs attention); `↓` then lists them all:

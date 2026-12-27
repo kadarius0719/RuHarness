@@ -429,7 +429,12 @@ program says the same of both checks, from the same function. It gives a tick on
 this computer, is still of the same Rust (and of the same suite, or the same files beside the inputs), compared
 or ran something, found nothing, and leaves no doubt that the Rust of every accepted piece was in the program. A
 suite that passed with the C and not with the Rust is counted in the README's last word and in the last line of
-`harness export`; `harness run` says it before it writes the program, and writes it all the same. On zstd both
+`harness export`. Since gate `q66` (2026-12-27) `harness run` and the cockpit's run write no program while such a
+finding, made on this computer, is on record, nor when the check on real inputs compared no run: a run that comes
+as far as the write ends saying so. `harness export` and the cockpit's `Write the Rust program to a folder` are
+then the ways to write it all the same, each by its own check on the judge's three samples (the cockpit's dialog
+says first what the checks found). Neither stop has been made on a real program: the tool's own tests hold them.
+On zstd both
 suites and the real inputs have their tick; a row on them without one was seen only in the tool's own tests.
 Since gate `q61` the cockpit says the same of the check on real inputs, on its Inputs row and card, and its start and
 end screens count that check as done only for a clean result made on this computer. Its run of the plan goes by the
