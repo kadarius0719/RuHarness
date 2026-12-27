@@ -12387,8 +12387,8 @@ tui 1,093, mcp 102, scan 160, detect 13 passed. That is 3,863 in all, 43 more th
 02:41.
 *On the zstd trial* no proof was run again. The round changes the cockpit only, and the gate's `harness` is byte for
 byte the one of gate `q61`, which ran that whole proof. Reading only: before the gate, a build of the reviewed code
-printed `state status` and `run --list` byte for byte as the build of `q61` had after that proof; after it, the gate's
-build did so for `state status`, and `verify --behind` had nothing to do. The adoption list did not change. The trial
+printed `state status` and `run --list` byte for byte as the build of `q61` had (the status after that proof, the list
+before it); after it, the gate's build did so for `state status`, and `verify --behind` had nothing to do. The adoption list did not change. The trial
 has this build since 02:42.
 *Not shown:* no command shows the cockpit, and on the trial neither the cockpit nor the MCP server of this build was
 run. The readers and the session read; the tests draw the screens after reads that really failed. Nobody pressed the
