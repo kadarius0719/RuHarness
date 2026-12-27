@@ -1196,7 +1196,7 @@ impl App {
             let only = only.clone();
             return self.choose(&only);
         }
-        items.push(crate::menu::explain_item());
+        items.push(self.explain_item());
         self.mode = Mode::Menu(Menu {
             items,
             focus: 0,
@@ -1733,7 +1733,8 @@ impl App {
         p.shown = true;
         p.chat_wanted = chat_on;
         // The tool's last command is not the project's, nor its plan's
-        // summary.
+        // summary, nor why the tool could not be read.
+        self.read_is_good();
         self.last = None;
         self.plan_notice = None;
         self.last_waiting = false;

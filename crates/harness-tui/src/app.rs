@@ -34,6 +34,7 @@ pub mod setup;
 pub mod speed_acts;
 pub mod start_view;
 pub mod typed_ask;
+pub mod unread;
 
 pub use project_view::{
     Pick, ProjectState, ACCEPT_AS_IT_BUILDS, AS_IT_BUILDS, AS_IT_BUILDS_WRITES, PICK_PROGRAM,
@@ -1396,6 +1397,9 @@ pub struct App {
     /// The notice row's text as last logged (a change is a `notice` row).
     last_logged_notice: Option<String>,
     last_load_error: Option<String>,
+    /// When the notice that is true only while the project cannot be read
+    /// was posted ([`unread`]): a good read takes that one away.
+    unread_notice: Option<Instant>,
     pairs_key: Option<String>,
     pending_bracket: Option<char>,
     highlighter: Highlighter,
@@ -1847,6 +1851,7 @@ impl App {
             frame_now: None,
             last_logged_notice: None,
             last_load_error: None,
+            unread_notice: None,
             pairs_key: None,
             pending_bracket: None,
             highlighter: Highlighter::new(),
@@ -2103,7 +2108,8 @@ impl App {
     /// gives way to its parent); after a reaped command or `g` the shown
     /// crate is re-read too; the awaited responses are looked for. A failed
     /// read keeps the last snapshot and says why — once, until the reason
-    /// changes (`g` always says it). `false` when it failed.
+    /// changes (`g` always says it); that the project cannot be read stays
+    /// on screen until a read succeeds ([`unread`]). `false` when it failed.
     pub fn on_loaded(&mut self, result: Result<Read, String>, why: LoadWhy) -> bool {
         // A tool's read that lands once the Project view is back is dropped:
         // opening the tool again reads it afresh.
@@ -2113,17 +2119,18 @@ impl App {
         let read = match result {
             Ok(read) => read,
             Err(e) => {
-                if why == LoadWhy::Key || self.last_load_error.as_deref() != Some(e.as_str()) {
-                    self.notice = notice(format!("unreadable: {e}"));
-                }
+                let asked = why == LoadWhy::Key;
+                let new = self.last_load_error.as_deref() != Some(e.as_str());
                 self.last_load_error = Some(e.clone());
+                self.read_failed(&e, asked || new, asked);
                 if why >= LoadWhy::Reaped {
                     self.chat_after_read(Some(&e));
                 }
+                self.cards_after_read();
                 return false;
             }
         };
-        self.last_load_error = None;
+        self.read_is_good();
         self.snapshot = read.snapshot;
         self.walk = read.walk;
         self.holder = read.holder;
@@ -2164,6 +2171,7 @@ impl App {
             self.inputs_last_in_full();
             self.chat_after_read(None);
         }
+        self.cards_after_read();
         true
     }
 
@@ -3708,7 +3716,8 @@ impl App {
         if !matches!(self.selection, Selection::Attempt(..)) {
             if let Some(e) = &self.last_load_error {
                 return Err(format!(
-                    "the project could not be read ({e}) — nothing is edited until it reads"
+                    "the project could not be read ({}) — nothing is edited until it reads",
+                    self.reason_line(e)
                 ));
             }
             let known = self
@@ -4814,8 +4823,12 @@ impl App {
             Act::Verify | Act::RecheckBehind | Act::Accept | Act::Retry | Act::Resume
         ) || p.chat.is_some()
         {
-            crate::preflight::preflight_tool(&target, self.config.tool.as_deref())
-                .map_err(|why| format!("the project cannot be read safely: {why}"))?;
+            crate::preflight::preflight_tool(&target, self.config.tool.as_deref()).map_err(
+                |why| {
+                    let why = self.reason_line(&why);
+                    format!("the project cannot be read safely: {why}")
+                },
+            )?;
         }
         if let Some(tag) = &p.chat {
             return self.chat_gate(p, tag);
@@ -5412,7 +5425,7 @@ impl App {
         let mut items = self.menu_items();
         let advice = self.advice(&self.selection);
         let reason = menu::recommend(&mut items, advice.as_ref());
-        items.push(menu::explain_item());
+        items.push(self.explain_item());
         self.mode = Mode::Menu(Menu {
             items,
             focus: 0,
@@ -5646,6 +5659,8 @@ impl App {
                 }
                 None => Command::OpenTool(id.clone()),
             },
+            // A menu opened before the read that failed still holds it.
+            Action::RunPlan if self.refused_unread() => Command::None,
             Action::RunPlan => {
                 // The connection checked as a send checks it: before the
                 // chat starts, and while a problem stands.
@@ -6083,6 +6098,11 @@ impl App {
         if let Some(at) = a.at.as_ref().filter(|at| *at != sel) {
             return SpaceStep::Go(at.clone());
         }
+        // Reading the project again is every row's (the row back to the
+        // project view has no such item in its menu).
+        if a.action == Some(Action::Reread) {
+            return SpaceStep::Item(Box::new(menu::reread_item()));
+        }
         if a.is_done() {
             return SpaceStep::Done;
         }
@@ -6194,8 +6214,21 @@ impl App {
     }
 
     /// [`App::next_step`], with the run's dialog after the set-up
-    /// ([`App::run_ask_advice`]) only when `run_ask`.
+    /// ([`App::run_ask_advice`]) only when `run_ask`. While the project
+    /// cannot be read there is one step, to read it again.
     fn next_step_from(&self, run_ask: bool) -> Option<crate::next::Advice> {
+        if self.plan_run.is_none() && self.recheck_run.is_none() {
+            if let Some(again) = self.read_again_advice() {
+                return Some(again);
+            }
+        }
+        self.next_step_as_read(run_ask)
+    }
+
+    /// The tool's Next step by the project as last read, whether it can be
+    /// read now or not: what the drawings that stay as last read go by (the
+    /// step line, which start screen it is). Never a step to offer.
+    pub(crate) fn next_step_as_read(&self, run_ask: bool) -> Option<crate::next::Advice> {
         use crate::next::Advice;
         let say = |text: String, action: Option<Action>| {
             Some(Advice {
@@ -7400,6 +7433,22 @@ impl App {
                     KeyCode::Down | KeyCode::Char('j') => scroll.saturating_add(1),
                     KeyCode::PageUp => scroll.saturating_sub(10),
                     KeyCode::PageDown | KeyCode::Char(' ') => scroll.saturating_add(10),
+                    // While the project cannot be read, `g` reads it again
+                    // from a card too. The last run's report stays, drawn
+                    // again from that read; any other card closes.
+                    KeyCode::Char('g') if plain && self.unread().is_some() => {
+                        if title == plan_report::TITLE {
+                            self.mode = Mode::Explain {
+                                title,
+                                lines,
+                                scroll,
+                                back,
+                            };
+                        } else {
+                            self.close_explain(back);
+                        }
+                        return Command::Reload;
+                    }
                     // Any other key closes it.
                     _ => {
                         self.close_explain(back);
@@ -7634,6 +7683,12 @@ impl App {
                     }
                 };
                 return Command::None;
+            }
+            // The other cards, likewise: closed, and the project read again.
+            Mode::Help { .. } | Mode::Verdict { .. } | Mode::Diff { .. }
+                if key.code == KeyCode::Char('g') && plain && self.unread().is_some() =>
+            {
+                return Command::Reload;
             }
             Mode::Help { scroll } if key.code == KeyCode::Char('m') && plain => {
                 self.mouse = !self.mouse;

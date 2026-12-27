@@ -402,6 +402,37 @@ pub(super) fn card_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'
     rows
 }
 
+/// The rows of the card of a project that cannot be read
+/// ([`crate::app::unread`]): its words wrapped, the reason's lines each on
+/// its own row, its spaces kept (a TOML error points under the column it
+/// means), one too long for the card wrapped; a blank row between the parts.
+pub(super) fn unread_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'static>> {
+    let part = |l: &str| l.starts_with("  ");
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if i > 0 && !(part(l) && part(&lines[i - 1])) {
+            rows.push(Line::from(""));
+        }
+        if part(l) {
+            if width_of(&display::line(l)) <= width {
+                rows.push(Line::from(display::line(l)));
+            } else {
+                let room = width.saturating_sub(2);
+                rows.extend(
+                    word_wrap(l.trim_start(), room)
+                        .into_iter()
+                        .map(|r| Line::from(format!("  {r}"))),
+                );
+            }
+        } else if l.starts_with("Next:") {
+            rows.extend(next_text_rows(app, l, width));
+        } else {
+            rows.extend(wrapped(l, width, Style::default()));
+        }
+    }
+    rows
+}
+
 /// The rows of the card "The last plan run" ([`crate::app::plan_report`]):
 /// its head line plain; each section's heading in the section role; under
 /// "What needs you" each piece's row — its name in the label role, the
@@ -427,6 +458,8 @@ pub(super) fn report_rows(lines: &[String], width: usize) -> Vec<Line<'static>> 
                     .into_iter()
                     .map(|r| Line::from(Span::styled(r, section_role()))),
             );
+        } else if l == crate::app::plan_report::UNREAD_HEAD {
+            rows.extend(wrapped(l, width, attention()));
         } else if indent == 0 {
             rows.extend(wrapped(l, width, Style::default()));
         } else if body.starts_with("Next:") {

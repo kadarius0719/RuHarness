@@ -710,7 +710,8 @@ impl App {
         let model = self.answering_model(model)?;
         if let Some(e) = &self.last_load_error {
             return Err(format!(
-                "the ledger could not be re-read ({e}) — the person presses g to read it again"
+                "the ledger could not be re-read ({}) — the person presses g to read it again",
+                self.reason_line(e)
             ));
         }
         let need = |key: &str| arg(input, key).ok_or_else(|| format!("`{key}` is missing"));
@@ -768,7 +769,8 @@ impl App {
         // Until a read lands after a failed one, the chat's acts wait (§3.3).
         if let Some(e) = &self.last_load_error {
             return Err(format!(
-                "the ledger could not be re-read ({e}) — the person presses g to read it again"
+                "the ledger could not be re-read ({}) — the person presses g to read it again",
+                self.reason_line(e)
             ));
         }
         let tag = |grant: bool| ChatTag {
@@ -2048,7 +2050,10 @@ impl App {
             Some(why) => Err(why),
             None => {
                 crate::preflight::preflight_tool(&self.config.target, self.config.tool.as_deref())
-                    .map_err(|why| format!("the project cannot be read safely: {why}"))
+                    .map_err(|why| {
+                        let why = self.reason_line(&why);
+                        format!("the project cannot be read safely: {why}")
+                    })
                     .and_then(|()| self.chat_gate(&r.pending, &tag))
             }
         };
@@ -2407,7 +2412,17 @@ impl App {
     /// The context block (§5.3): what is selected, harness-shaped only, and
     /// the outcomes this chat was not told.
     pub fn context_block(&self) -> String {
-        let mut out = format!("[cockpit context] About: {}.", self.about());
+        // While the project cannot be read, no state is given: the one kept
+        // is of the read before.
+        let mut out = match self.unread_line() {
+            None => format!("[cockpit context] About: {}.", self.about()),
+            Some(why) => format!(
+                "[cockpit context] About: {}. The project cannot be read now ({}), so no state \
+                 is given.",
+                self.about_in(false),
+                harness_core::text::safe_line(&why).trim_end_matches('.')
+            ),
+        };
         for (gen, text) in &self.asks.unsent {
             if *gen == self.chat.gen && self.chat.alive() {
                 out.push_str(&format!(
@@ -2422,6 +2437,11 @@ impl App {
     /// attempt id of their grammar, a repo path of `[A-Za-z0-9._/-]` (1–200
     /// characters) or none, and the state word.
     pub fn about(&self) -> String {
+        self.about_in(true)
+    }
+
+    /// [`App::about`], a piece's state and a try's outcome only with `states`.
+    fn about_in(&self, states: bool) -> String {
         let path = |p: &str| {
             let ok = (1..=200).contains(&p.len())
                 && p.bytes()
@@ -2435,7 +2455,8 @@ impl App {
         let unit_word = |id: &str| -> String {
             match self.snapshot.units.iter().position(|u| u.unit.id == id) {
                 Some(i) if harness_core::plan::is_clean_segment(id) => {
-                    let state = self.files.units.get(i).map(|x| x.state.word());
+                    let state =
+                        (self.files.units.get(i).filter(|_| states)).map(|x| x.state.word());
                     match state {
                         Some(s) => format!("the piece {id} ({s})"),
                         None => format!("the piece {id}"),
@@ -2490,7 +2511,7 @@ impl App {
                     .unit(u)
                     .and_then(|x| x.attempt(a))
                     .map(|x| x.record.outcome.clone())
-                    .filter(|o| fence::OUTCOMES.contains(&o.as_str()));
+                    .filter(|o| states && fence::OUTCOMES.contains(&o.as_str()));
                 let id = if fence::is_attempt_id(a) {
                     a.clone()
                 } else {

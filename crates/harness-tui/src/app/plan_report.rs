@@ -32,6 +32,9 @@ pub const TITLE: &str = "The last plan run";
 pub const ITEM: &str = "The last run's report";
 /// The card's first section, the one always shown.
 pub const NEEDS_YOU: &str = "What needs you";
+/// The card's first line while the project cannot be read
+/// ([`super::unread`]): `g` works on the card, which `i` closes.
+pub const UNREAD_HEAD: &str = "Cannot read the project: shown as last read. g reads again.";
 /// The card's section of the pieces the run accepted.
 pub const ACCEPTED: &str = "In Rust and accepted";
 /// The card's section of the pieces the run did not decide.
@@ -421,15 +424,18 @@ impl App {
         );
     }
 
-    /// The card "The last plan run", when there is a record.
-    pub fn open_plan_report(&mut self) {
+    /// The card's lines as things stand now, when there is a record.
+    pub(super) fn plan_report_card(&mut self) -> Option<Vec<String>> {
         let offset = self.runlog.offset();
         let now = self.runlog.wall_now();
-        let Some(lines) = self
-            .plan_report
+        self.plan_report
             .as_ref()
             .map(|r| self.plan_report_lines(r, offset, now))
-        else {
+    }
+
+    /// The card "The last plan run", when there is a record.
+    pub fn open_plan_report(&mut self) {
+        let Some(lines) = self.plan_report_card() else {
             return;
         };
         self.mode = Mode::Explain {
@@ -492,7 +498,14 @@ impl App {
                 rec.in_hand().unwrap_or_default()
             ),
         };
-        let mut lines = vec![head];
+        let mut lines = Vec::new();
+        // The card covers the screen's own standing line.
+        let unread = self.unread().is_some();
+        if unread {
+            lines.push(UNREAD_HEAD.into());
+            lines.push(String::new());
+        }
+        lines.push(head);
         // What its end said of the finished program, under the head.
         if let Some(e) = &rec.ended {
             lines.extend(e.end.iter().cloned());
@@ -515,9 +528,11 @@ impl App {
         }
         if needs.is_empty() {
             lines.push(NEEDS_YOU.into());
-            lines.push(
-                "  Nothing needs you: every piece the run reached is in Rust and accepted.".into(),
-            );
+            lines.push(if unread {
+                "  The project cannot be read: put that right, then press g.".into()
+            } else {
+                "  Nothing needs you: every piece the run reached is in Rust and accepted.".into()
+            });
         } else {
             lines.push(format!("{NEEDS_YOU} ({})", needs.len()));
             for (id, why) in needs {
@@ -567,7 +582,7 @@ impl App {
             lines.push(format!("{NOT_REACHED} ({})", waiting.len()));
             lines.push(format!("  {}", waiting.join(", ")));
         }
-        if !self.plan_run_pieces().is_empty() {
+        if !unread && !self.plan_run_pieces().is_empty() {
             lines.push(String::new());
             lines.push("Space on the tool row starts a new run over what is left.".into());
         }

@@ -279,8 +279,19 @@ pub use crate::files::acceptable;
 
 impl App {
     /// The Next step of a node (the selection, usually): never a chat item
-    /// while the chat is unavailable (docs/CHAT-PANE-DESIGN.md §1.6).
+    /// while the chat is unavailable (docs/CHAT-PANE-DESIGN.md §1.6). While
+    /// the project cannot be read, every row's is the one step, to read it
+    /// again ([`crate::app::unread`]).
     pub fn advice(&self, sel: &Selection) -> Option<Advice> {
+        if self.unread().is_some() {
+            return self.next_step();
+        }
+        self.advice_as_read(sel)
+    }
+
+    /// [`App::advice`] by the project as last read, whether it can be read
+    /// now or not: the step line stays drawn from it. Never a step to offer.
+    pub(crate) fn advice_as_read(&self, sel: &Selection) -> Option<Advice> {
         let a = self.advice_of(sel).map(|a| self.unless_chat_down(a))?;
         if !a.idle {
             return Some(a);
@@ -375,7 +386,7 @@ impl App {
     /// finished piece read as if it owed an act).
     pub fn idle_advice(&self) -> Advice {
         let tool = self
-            .next_step()
+            .next_step_as_read(true)
             .map(|t| self.unless_chat_down(t))
             .filter(|t| !t.is_done());
         let Some(tool) = tool else {
@@ -422,7 +433,7 @@ impl App {
             } else {
                 self.project_next()
             }
-        } else if *sel == Selection::ProjectHome {
+        } else if *sel == Selection::ProjectHome && self.unread().is_none() {
             self.project_row_advice(sel)
         } else {
             self.advice(sel)
@@ -448,7 +459,7 @@ impl App {
 
     fn advice_of(&self, sel: &Selection) -> Option<Advice> {
         match sel {
-            Selection::Project | Selection::Units => self.next_step(),
+            Selection::Project | Selection::Units => self.next_step_as_read(true),
             Selection::Dir(_) => Some(idle("nothing to do on a folder")),
             Selection::Unit(_) | Selection::Crate(_) => self
                 .owning_unit(sel)

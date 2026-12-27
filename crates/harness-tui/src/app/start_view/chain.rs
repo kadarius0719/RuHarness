@@ -179,6 +179,12 @@ impl App {
                 }
             }
         }
+        // The read after its last step failed: it ends there and says so.
+        if self.unread().is_some() {
+            self.start.chain = None;
+            self.setup_unread();
+            return Command::None;
+        }
         if c.stop {
             self.start_chain_stopped();
             return Command::None;

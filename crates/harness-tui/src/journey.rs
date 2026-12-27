@@ -354,7 +354,9 @@ impl App {
         })
     }
 
-    /// The journey line of the screen shown, for the selection.
+    /// The journey line of the screen shown, for the selection. While the
+    /// project cannot be read it stays as last read: it says where the work
+    /// stands, not what to press.
     pub fn journey(&self) -> Journey {
         if self.in_project_view() {
             return self.project_journey();
@@ -382,12 +384,12 @@ impl App {
         if !all_done || sel == Selection::ProjectHome {
             return line;
         }
-        let Some(a) = self.advice(&sel) else {
+        let Some(a) = self.advice_as_read(&sel) else {
             return line;
         };
         // The tool row's line as shown (a chat step while the chat is off
         // said in words).
-        let tool = self.advice(&Selection::Project);
+        let tool = self.advice_as_read(&Selection::Project);
         // The row says the tool's own step: the tool row's line, when it
         // has a stage to show — a step the chat must do while it is off has
         // no action, and is still a step.
@@ -436,7 +438,7 @@ impl App {
             .zip(&self.files.units)
             .filter_map(|(u, i)| unit_stage(u, &i.state))
             .collect();
-        let current = self.advice(sel).and_then(|a| {
+        let current = self.advice_as_read(sel).and_then(|a| {
             let at = a.action.as_ref().and_then(|x| self.action_stage(x));
             // The unit's own row: its state's stage when its Next names no
             // act of the journey.
@@ -529,7 +531,7 @@ impl App {
                 // The tool's step is the re-check here of the pieces checked
                 // elsewhere (or of the one).
                 let elsewhere = self.made_elsewhere_pieces();
-                let here = match self.advice(&self.selection).and_then(|a| a.action) {
+                let here = match self.advice_as_read(&self.selection).and_then(|a| a.action) {
                     Some(Action::RecheckHere) => true,
                     Some(Action::OpenUnit(id)) => elsewhere.contains(&id),
                     _ => false,

@@ -1108,7 +1108,7 @@ fn run(
                         whys.clear();
                         app.open_tool(id, read);
                     }
-                    Err(why) => app.say(format!("Open tool {id}: {why}")),
+                    Err(why) => app.tool_not_opened(&id, &why),
                 }
             }
             Command::EditFeatures { file, line } => {

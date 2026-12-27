@@ -181,6 +181,12 @@ pub(crate) fn item(label: impl Into<String>, action: Action, accel: Option<&'sta
     }
 }
 
+/// Reading the project again, on every row's menu and the Next step while
+/// it cannot be read ([`crate::app::unread`]).
+pub(crate) fn reread_item() -> Item {
+    item("Re-read the project", Action::Reread, Some("g"))
+}
+
 /// What an item does, in one plain line of at most 76 characters, no
 /// command names (§9.8, point 4): an act's own line ([`Act::about`]), or
 /// the item's. The label tells apart the few items one action serves
@@ -275,6 +281,9 @@ pub fn about(action: &Action, label: &str) -> String {
             "Throws your kept draft of the build configuration away."
         }
         Action::Adopt => "Trusts results made on another computer; it asks first.",
+        Action::Explain if label == crate::app::unread::WHY_ITEM => {
+            "Opens a card with the whole reason and how to go on."
+        }
         Action::Explain => "Opens a card that says what this row is and what to do next.",
         Action::Propose { workloads: false } => {
             "Puts the question in the chat: a model proposes your features."
@@ -1439,7 +1448,10 @@ impl App {
         // Every piece checked elsewhere, re-checked here in one
         // go, on the tool row (two or more: one keeps its own Re-check).
         let here = self.recheck_here_offered();
-        if project && here > 0 {
+        // Neither run is offered while the project cannot be read: both go
+        // by it.
+        let read = self.unread().is_none();
+        if project && here > 0 && read {
             let mut it = item(
                 crate::app::recheck_run::recheck_here_words(here),
                 Action::RecheckHere,
@@ -1450,7 +1462,7 @@ impl App {
         }
         // Run the plan, on the tool row (docs/RUN-THE-PLAN-DESIGN.md).
         let run_pieces = self.plan_run_offered();
-        if project && run_pieces > 0 {
+        if project && run_pieces > 0 && read {
             let mut it = item(crate::app::plan_run::ITEM, Action::RunPlan, None);
             it.model = true;
             it.greyed = self
@@ -1467,7 +1479,7 @@ impl App {
             items.push(it);
         }
         // Housekeeping last: after what the row is for.
-        items.push(item("Re-read the project", Action::Reread, Some("g")));
+        items.push(reread_item());
         if self.running {
             items.push(item(
                 "Cancel the running command",

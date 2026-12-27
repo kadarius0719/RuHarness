@@ -1048,6 +1048,11 @@ impl App {
             self.say(format!("Run the plan: {why}"));
             return;
         }
+        // A read can fail while the dialog is open: nothing is started, and
+        // the last run's record and report stay.
+        if self.refused_unread() {
+            return;
+        }
         if self.plan_run_pieces() != shown {
             self.say(
                 "Run the plan: the pieces changed since the dialog opened — press Space again",
@@ -1565,7 +1570,8 @@ impl App {
     /// The last read of the project failed, so what is on screen is older:
     /// why, in the run's words.
     fn plan_run_unread(&self) -> Option<String> {
-        (self.last_load_error.as_ref()).map(|e| format!("the project could not be read ({e})"))
+        self.unread_line()
+            .map(|e| format!("the project could not be read ({e})"))
     }
 
     /// Why the current piece cannot be run on the plan as read, if so.

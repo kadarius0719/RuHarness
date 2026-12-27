@@ -5679,11 +5679,17 @@ fn read_fails(a: &mut App, read: impl FnOnce(&mut App)) {
 /// the program was not written; it names no result, and nothing is written.
 fn ended_unread(a: &App, what: &str) {
     assert!(a.plan_run.is_none(), "{what}");
-    let why = a.last_load_error.clone().unwrap();
+    // The reason on one line: the settings file by its name in the project,
+    // where the mistake was saved, and the line.
+    let why = a.unread_line().unwrap();
+    assert!(
+        why.starts_with("parse error in harness.toml: line "),
+        "{why}"
+    );
     let words = format!("The project could not be read ({why}): the program was not written.");
     show(&format!("the end line, {what}"), &last(a));
     assert!(last(a).ends_with(&words), "{what}: {}", last(a));
-    // The reason names a scratch folder, whose own name may hold any of these.
+    // The reason's own numbers are no result.
     let said = last(a).replace(&why, "");
     for untrue in ["831", "agree", "differ", "Inputs row", "not there"] {
         assert!(!said.contains(untrue), "{what}: {said}");
@@ -5771,7 +5777,7 @@ fn a_failed_read_after_the_last_re_check_is_said() {
     let from = a.runlog.events.len();
     assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing starts");
     ended_unread(&a, "after the last re-check");
-    let why = a.last_load_error.clone().unwrap();
+    let why = a.unread_line().unwrap();
     assert_eq!(
         last(&a),
         format!(

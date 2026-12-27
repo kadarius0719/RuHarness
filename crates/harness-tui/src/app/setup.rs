@@ -64,6 +64,12 @@ impl App {
         if self.running || self.load_request.is_some() || self.loading || self.plan_run.is_some() {
             return Command::None;
         }
+        // The read after a step failed: what comes next is not known, so the
+        // set-up ends there and says so.
+        if self.unread().is_some() {
+            self.setup_unread();
+            return Command::None;
+        }
         // A dialog or a menu the person opened holds what would change
         // the screen under it.
         let normal = matches!(self.mode, Mode::Normal);

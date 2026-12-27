@@ -5659,9 +5659,10 @@ fn notice_row(app: &App, width: usize) -> Line<'static> {
     Line::from("")
 }
 
-/// Row 2's own words, when it has some: the notice, the chat's request,
-/// the plan run's or the re-check's line, the plan's notice, the
-/// hand-offs' state, a mapped tool's "project changed".
+/// Row 2's own words, when it has some: the notice, the chat's request, that
+/// the project cannot be read (until it can), the plan run's or the
+/// re-check's line, the plan's notice, the hand-offs' state, a mapped tool's
+/// "project changed".
 fn row_two_own(app: &App, width: usize) -> Option<Line<'static>> {
     if let Some(n) = &app.notice {
         return Some(Line::from(Span::styled(
@@ -5696,6 +5697,15 @@ fn row_two_own(app: &App, width: usize) -> Option<Line<'static>> {
                 bold(),
             )));
         }
+    }
+    // The project cannot be read: said until it can be, before every line
+    // but those that wait for the person's answer. The others come back
+    // with the read.
+    if let Some(line) = app.unread_standing(width.saturating_sub(1)) {
+        return Some(Line::from(Span::styled(
+            ellipsis(&format!(" {line}"), width),
+            attention(),
+        )));
     }
     // The plan run's status line (docs/RUN-THE-PLAN-DESIGN.md).
     if let Some(line) = app.plan_run_line_fit(width.saturating_sub(1)) {
@@ -5825,17 +5835,23 @@ fn overlay_hints(app: &App) -> Option<Vec<(&'static str, &'static str)>> {
         ],
         Mode::Verdict { .. } => vec![("↑↓", "check"), ("PgDn", "detail"), ("Esc", "close")],
         Mode::Diff { .. } => vec![("↑↓", "scroll"), ("Esc", "close")],
-        Mode::Explain { back, .. } => vec![
-            ("↑↓", "scroll"),
-            (
-                "i/Esc",
-                if back.is_some() {
-                    "back to the dialog"
-                } else {
-                    "close"
-                },
-            ),
-        ],
+        Mode::Explain { back, .. } => {
+            let mut h = vec![
+                ("↑↓", "scroll"),
+                (
+                    "i/Esc",
+                    if back.is_some() {
+                        "back to the dialog"
+                    } else {
+                        "close"
+                    },
+                ),
+            ];
+            if app.unread().is_some() {
+                h.push(("g", "read again"));
+            }
+            h
+        }
     })
 }
 
@@ -5886,7 +5902,8 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     h.push(("c", "details"));
     h.push(("L", "log"));
-    h.push(("i", "what is this?"));
+    let why = app.unread().is_some();
+    h.push(("i", if why { "why?" } else { "what is this?" }));
     h.push(("g", "re-read"));
     h
 }
@@ -7511,6 +7528,8 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             // The last plan run's report has a shape of its own.
             let rows = if title == crate::app::plan_report::TITLE {
                 popup::report_rows(&lines, inner_w)
+            } else if title == crate::app::unread::TITLE {
+                popup::unread_rows(app, &lines, inner_w)
             } else {
                 popup::card_rows(app, &lines, inner_w)
             };

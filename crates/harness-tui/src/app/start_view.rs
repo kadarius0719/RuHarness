@@ -169,6 +169,14 @@ enum Screen {
     Tool(Option<Advice>),
 }
 
+impl Screen {
+    /// Something is going (a run, a re-check, the set-up): the screen has no
+    /// action, and Space starts nothing.
+    fn is_busy(&self) -> bool {
+        matches!(self, Screen::Running | Screen::Rechecking | Screen::Chain)
+    }
+}
+
 /// What a piece left out of a run is, for the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Left {
@@ -430,10 +438,12 @@ impl App {
             return self.start_project_screen();
         }
         if self.snapshot.units.is_empty() {
-            let next = self.next_step();
-            return match next.as_ref().and_then(|a| a.action.as_ref()) {
+            // Which screen stays as last read while the project cannot be
+            // read; the step it says is then to read it again.
+            let last = self.next_step_as_read(true);
+            return match last.as_ref().and_then(|a| a.action.as_ref()) {
                 Some(Action::Act(super::Act::Scan)) => Screen::Begin,
-                _ => Screen::Tool(next),
+                _ => Screen::Tool(self.next_step()),
             };
         }
         // Pieces checked elsewhere: their check here first, before
@@ -547,7 +557,9 @@ impl App {
     /// state (the run, the plan, the pieces, the chat, the records).
     pub fn start_model(&self, now: Instant) -> Start {
         let frame = self.start_frame(now);
-        let mut out = match self.start_screen() {
+        let screen = self.start_screen();
+        let busy = screen.is_busy();
+        let mut out = match screen {
             Screen::Running => self.start_running(now),
             Screen::End => self.start_end(),
             Screen::Before(plan) => self.start_before(&plan),
@@ -564,13 +576,18 @@ impl App {
             Screen::Rechecking => self.start_rechecking(now),
         };
         // A note of the screen's own (a refusal, where Esc stopped), else
-        // how the re-check this screen started ended.
+        // why the project cannot be read, else how the re-check this screen
+        // started ended.
         if out.note.is_none() {
             out.note = self
                 .start
                 .note
                 .clone()
+                .or_else(|| self.unread_line().filter(|_| !busy))
                 .or_else(|| self.start_recheck_line());
+        }
+        if self.unread().is_some() {
+            self.start_say_unread(&mut out, busy);
         }
         // A request of the chat's is answered in the chat pane: said here
         // with the way to it, as the status row says it outside the chat.
@@ -580,6 +597,34 @@ impl App {
         out.frame = frame;
         out.motion = self.start.motion;
         out
+    }
+
+    /// While the project cannot be read the screen stays as last read, and
+    /// says so: where the action was, since Space then reads the project
+    /// again and nothing else starts from here; on a screen of something
+    /// already going, which has no action, as the first line of its body.
+    fn start_say_unread(&self, out: &mut Start, busy: bool) {
+        if busy {
+            let value = "cannot be read: shown as last read. i says why, g reads again.";
+            out.rows.insert(0, fact("Project", value, State::Attention));
+            return;
+        }
+        let lead = super::unread::CANNOT_READ;
+        let forms = [
+            format!("{lead}: shown as last read. i says why, Space reads again."),
+            format!("{lead}. i says why, Space reads again."),
+            format!("{lead}: Space reads again."),
+        ];
+        // The marker and its two spaces before it.
+        let room = usize::from(self.start_width()).saturating_sub(3);
+        let whole = forms.iter().find(|t| t.chars().count() <= room);
+        out.action = Some(whole.unwrap_or(&forms[2]).clone());
+        // `i` says why, not what a run would do.
+        let why = (s("i"), s("why"));
+        match out.keys.iter_mut().find(|(k, _)| k == "i") {
+            Some(key) => *key = why,
+            None => out.keys.insert(0, why),
+        }
     }
 
     /// "N of M": the pieces in Rust and accepted, of all the plan's.
@@ -1190,6 +1235,9 @@ impl App {
         }
         match key.code {
             KeyCode::Char(' ') => return self.start_space(),
+            // While the project cannot be read: read it again, and why.
+            KeyCode::Char('g') if self.unread().is_some() => return Command::Reload,
+            KeyCode::Char('i') if self.unread().is_some() => self.open_explain(None),
             KeyCode::Char('d') => self.start_close(),
             KeyCode::Char('q') | KeyCode::Char('Q') => return self.quit(),
             KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help { scroll: 0 },
@@ -1247,7 +1295,13 @@ impl App {
 
     /// [`App::start_space`]'s work, screen by screen.
     fn start_space_inner(&mut self) -> Command {
-        match self.start_screen() {
+        let screen = self.start_screen();
+        // While the project cannot be read, Space reads it again and
+        // nothing else starts from here.
+        if self.unread().is_some() && !screen.is_busy() {
+            return Command::Reload;
+        }
+        match screen {
             Screen::Running | Screen::Rechecking => {
                 self.start.note = Some(STEP_BY_STEP_ON.into());
                 Command::None

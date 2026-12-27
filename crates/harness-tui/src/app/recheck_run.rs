@@ -251,6 +251,10 @@ impl App {
 
     /// The tool row's action: its dialog, on the pieces as they are now.
     pub(super) fn ask_recheck_here(&mut self) {
+        // A menu opened before the read that failed still holds it.
+        if self.refused_unread() {
+            return;
+        }
         let pieces = self.made_elsewhere_pieces();
         if pieces.is_empty() {
             self.say("no piece waits for its re-check on this computer");
@@ -273,6 +277,10 @@ impl App {
         let title = recheck_here_words(shown.len());
         if let Some(why) = refusal {
             self.say(format!("{title}: {why}"));
+            return;
+        }
+        // A read can fail while the dialog is open: nothing is started.
+        if self.refused_unread() {
             return;
         }
         if self.made_elsewhere_pieces() != shown {

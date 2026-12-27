@@ -17,7 +17,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::ExitStatus;
 
-const ID: &str = "t-unlzg";
+pub(super) const ID: &str = "t-unlzg";
 
 /// Print `screen` when asked to (reading the drawings by eye).
 fn show(what: &str, screen: &str) {
@@ -27,7 +27,7 @@ fn show(what: &str, screen: &str) {
 }
 
 /// t-unlzg accepted, its whole-program check off (no `[oracle]` table).
-fn accepted(root: &Path) {
+pub(super) fn accepted(root: &Path) {
     write_map(root, &map_text("stated", false));
     for f in ["tools/unlzg.c", "src/mini.c"] {
         std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
@@ -47,7 +47,7 @@ fn accepted(root: &Path) {
 }
 
 /// The accept the person confirmed ran and ended with `code`.
-fn accept_ended(app: &mut App, root: &Path, code: i32, chat: bool) {
+pub(super) fn accept_ended(app: &mut App, root: &Path, code: i32, chat: bool) {
     let mut p = Pending {
         act: Act::ProjectAccept,
         argv: [HARNESS, "project", "accept", ID, "--target"]
@@ -84,7 +84,7 @@ fn accept_ended(app: &mut App, root: &Path, code: i32, chat: bool) {
 }
 
 /// A command the chain spawned ended with `code`.
-fn ended(app: &mut App, p: &Pending, code: i32) {
+pub(super) fn ended(app: &mut App, p: &Pending, code: i32) {
     app.on_spawned(p);
     app.on_child_exit(ExitStatus::from_raw(code << 8));
 }
