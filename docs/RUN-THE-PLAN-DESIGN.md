@@ -251,7 +251,11 @@ continuing to run, failing gracefully if needed". This section replaces the stop
    in, the harness's tools not connected); the plan is out of date. (A message the cockpit did not
    send was of this kind until the second real run; it is now that piece's trouble, see
    "After the second real run".) The Claude subscription's usage limit is of this kind too, but
-   it pauses the run instead of ending it (below).
+   it pauses the run instead of ending it (below). A project that cannot be read (a file saved
+   with a mistake while the run is on) does not end the run either: the run waits, starts and
+   decides nothing meanwhile, and goes on with the first read that succeeds (a run that is
+   also paused for the usage limit waits for both; gate `q63`, 2026-12-27;
+   `docs/topics/cockpit-reference.md`, "When the project cannot be read").
 3. *The breaker:* three pieces in a row not moved after the model worked on them ("something
    may be wrong with the setup"). Three, not two as built: with one piece in four or five
    failing for its own reasons, two in a row happens by chance in most long runs.

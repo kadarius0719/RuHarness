@@ -472,8 +472,8 @@ In the chat, letters are text. `Enter` sends (or, on an empty input, reviews a w
 | `✓` | done: its Rust is accepted and checked (steered / by hand when a note or an edit made it; the card says when the cockpit does not know which try made it) |
 | `✓?` | Rust green — accept it: a try passed every check and waits for you |
 | `◐` | Rust tried: tries exist, none green |
-| `⚑` | waiting for your answer: a try stopped at a question for a model (the chat is answering: the chat answers it now, nothing to do) |
-| `…` | being accepted (or being re-checked, or busy): a harness command is writing its records right now — nothing is wrong, it takes a few seconds |
+| `⚑` | waiting for your answer: a try stopped at a question for a model (the chat is answering: the chat answers it now, nothing to do; waits for the project: its question goes on once the project can be read again, nothing to do for the piece) |
+| `…` | being accepted (or being re-checked, or busy): a harness command is writing its records right now — nothing is wrong, it takes a few seconds (being judged: the answer to its question is being judged — nothing to do) |
 | `◈` | test program ready: its Rust is next |
 | `◈` | ready — the last piece: the program's start, every other piece in Rust; its Rust is next, checked as the whole program (it has no test program) |
 | `◇` | no test program (or out of date): make its test program first |

@@ -121,7 +121,8 @@ here is a plan: a session picks from this page only when `docs/NEXT-SESSION.md` 
 - Bring the bench's records up to this computer: case 017 and `colourblind_lib` replay
   differently, and the replay reads "INCOMPARABLE" since the compiler update. (history line 2482)
 - The launcher timing test `stale_launchers_go_but_never_one_in_use` flakes. (history line 1156)
-- A failed read right after an Accept counts the piece as left red in a run. (history line 1159)
+  Its test was mended with gate `q60` (it asks again for up to 2 seconds); the gates `q60` to `q63`
+  were each clean in one run, which does not show the fault gone.
 - `uses_functions` is proved on a fixture only. (history line 1260)
 - An accepted stream piece with an older test program reads "done" until a re-check refuses
   it; `fmemopen` under strict C99 on Linux. (history line 1463)
