@@ -1319,10 +1319,9 @@ pub fn summary_line(report: &Report) -> String {
         } else {
             format!(" ({})", notes.join("; "))
         };
-        let verb = if c.identical == 0 && c.runs > 0 {
-            "no run could be compared".to_string()
-        } else {
-            format!(
+        let verb = match nothing_compared(report) {
+            Some(nothing) => nothing.to_string(),
+            None => format!(
                 "{} agree on every one{}",
                 compared_words(report),
                 // One that was skipped says nothing of the two.
@@ -1330,7 +1329,7 @@ pub fn summary_line(report: &Report) -> String {
                     0 => "",
                     _ => " that could be compared",
                 }
-            )
+            ),
         };
         return format!("inputs check: {runs}: {verb}{tail}");
     }
@@ -2020,6 +2019,24 @@ mod tests {
                 .ends_with(": the program as it stands and the all-C program agree on every one"),
             "{}",
             summary_line(&r)
+        );
+        // Nothing compared is no agreement, whether runs were skipped or none
+        // was made.
+        r.counts = Counts {
+            inputs_run: 1,
+            runs: 2,
+            skipped: [("c-crashed".to_string(), 2)].into(),
+            ..Counts::default()
+        };
+        let line = summary_line(&r);
+        assert!(
+            line.contains(": no run could be compared (2 skipped"),
+            "{line}"
+        );
+        r.counts = Counts::default();
+        assert_eq!(
+            summary_line(&r),
+            "inputs check: 0 runs (0 inputs, 1 way): no run was made"
         );
     }
 
