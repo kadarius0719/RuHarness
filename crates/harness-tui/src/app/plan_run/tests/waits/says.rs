@@ -1490,6 +1490,56 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
     assert_eq!(chats_help, want);
 }
 
+/// The chat's line that its model is silent offers Stop and a new chat. In every
+/// state of [`cells`] in which it is written, with every read good and with the
+/// project unread: it says that either ends the plan run exactly while one is
+/// on, and each of the two does; a re-check goes on beside both.
+#[test]
+fn a_silent_chats_line_says_what_its_two_keys_end() {
+    const LINE: &str = "Stop (Ctrl-C in the chat) or New chat (Ctrl-N)";
+    let later = Instant::now() + Duration::from_secs(3600);
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (cell, reads) in (cells().iter()).flat_map(|c| [(c, true), (c, false)]) {
+        for stop in [true, false] {
+            let what = format!(
+                "{:?}, {:?} {}, reads {reads}, stop {stop}",
+                cell.runs, cell.chat, cell.how
+            );
+            let tmp = TmpDir::new("silent-says");
+            let (mut a, _mistake) = cell.reached("silent-says", &tmp, reads);
+            a.chat_pump(later);
+            let said = transcript(&mut a);
+            if !said.contains(LINE) {
+                break;
+            }
+            let ends = "New chat (Ctrl-N); either ends the plan run too";
+            assert_eq!(said.contains(ends), a.plan_run.is_some(), "{what}\n{said}");
+            seen.insert(match (&a.plan_run, &a.recheck_run) {
+                (Some(_), _) => "the plan's run",
+                (None, Some(_)) => "a re-check",
+                (None, None) => "no run",
+            });
+            let re_check = a.recheck_run.is_some();
+            if stop {
+                a.chat_stop();
+                assert!(a.chat.stopping(), "{what}");
+            } else {
+                a.chat_ask_new();
+                let Mode::Dialog(c) = std::mem::replace(&mut a.mode, Mode::Normal) else {
+                    panic!("{what}: {:?}", a.mode)
+                };
+                let gen = a.chat.gen;
+                a.close_dialog(*c, Choice::NewChat);
+                assert!(a.chat.gen != gen || !a.chat.alive(), "{what}");
+            }
+            assert!(a.plan_run.is_none(), "{what}");
+            assert_eq!(a.recheck_run.is_some(), re_check, "{what}");
+        }
+    }
+    let all = ["a re-check", "no run", "the plan's run"];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), all);
+}
+
 /// In every state of [`cells`], each with every read good and with the project
 /// unread, and with the keyboard in the list and in the chat: Esc does what the
 /// bottom row says it does, and where that row says nothing of it, it changes

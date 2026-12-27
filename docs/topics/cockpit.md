@@ -124,7 +124,8 @@ run's time and usage and names the pieces not moved (`The plan run is done in 16
 move it: … (8 min 46 s, $5.42)`). The run declines by itself anything the chat asks that is not
 a piece's test program or its Rust. It stops, with the way out, for Esc (after the step in
 hand), your own message to the chat, a New chat of yours, three pieces in a row not moved, or
-the chat's sign-in. While the project cannot be read it waits, and goes on by itself once it
+the chat's sign-in. Stopping the chat's reply (`[Stop]`, or `Ctrl-C` in the chat) ends the run
+too. While the project cannot be read it waits, and goes on by itself once it
 can. After three pieces in a row whose Rust is kept but could not be judged, the
 end line says why for each: the memory checker stops the test program with the C itself, or runs
 with the C itself did not end, or a run with that Rust did not end for the first time, and for

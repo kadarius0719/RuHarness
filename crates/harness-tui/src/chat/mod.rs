@@ -541,6 +541,9 @@ pub struct Chat {
     /// proposal of that file is refused while it is (§9.6: the draft slot
     /// is theirs).
     pub drafts_kept: [bool; 2],
+    /// A run of the plan is on: a Stop and a New chat end it too. The app sets
+    /// it before each pump, and the lines that offer the two say so.
+    pub plan_runs: bool,
     /// Proposal calls allowed, by call id (`true`: the workloads file's):
     /// their result tells the app the proposal is written.
     proposals: BTreeMap<String, bool>,
@@ -687,6 +690,7 @@ impl Chat {
             last_sent: None,
             map_answers: BTreeSet::new(),
             drafts_kept: [false; 2],
+            plan_runs: false,
             proposals: BTreeMap::new(),
             stirred: false,
             #[cfg(test)]
@@ -1109,10 +1113,13 @@ impl Chat {
                 }
                 Out::Cut => {
                     self.last_out = now;
-                    let offer = if self.turn && !self.stopping {
-                        " — Stop (Ctrl-C in the chat) if the turn is stuck"
-                    } else {
-                        ""
+                    let offer = match (self.turn && !self.stopping, self.plan_runs) {
+                        (false, _) => "",
+                        (true, false) => " — Stop (Ctrl-C in the chat) if the turn is stuck",
+                        (true, true) => {
+                            " — Stop (Ctrl-C in the chat) if the turn is stuck; that ends the \
+                             plan run too"
+                        }
                     };
                     self.say(
                         Tone::Warn,
@@ -1189,11 +1196,15 @@ impl Chat {
             // way there is no other to offer.
             self.say(
                 Tone::Warn,
-                match self.stopping {
-                    true => "nothing from the model for a minute — New chat (Ctrl-N)",
-                    false => {
+                match (self.stopping, self.plan_runs) {
+                    (true, _) => "nothing from the model for a minute — New chat (Ctrl-N)",
+                    (false, false) => {
                         "nothing from the model for a minute — Stop (Ctrl-C in the chat) or New \
                          chat (Ctrl-N)"
+                    }
+                    (false, true) => {
+                        "nothing from the model for a minute — Stop (Ctrl-C in the chat) or New \
+                         chat (Ctrl-N); either ends the plan run too"
                     }
                 },
             );

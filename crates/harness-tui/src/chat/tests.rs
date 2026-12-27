@@ -961,19 +961,26 @@ fn the_watchdogs_speak_once() {
     assert_eq!(quiet(&mut c), 1, "once per quiet spell");
     let stop = "for a minute — Stop (Ctrl-C in the chat) or New chat (Ctrl-N)";
     assert!(text(&mut c).contains(stop));
+    assert!(!text(&mut c).contains("ends the plan run too"));
+    // A run of the plan is on: what the two do to it is said beside them.
+    c.quiet_warned = false;
+    c.plan_runs = true;
+    c.pump(Instant::now() + QUIET * 2);
+    assert_eq!(quiet(&mut c), 2);
+    assert!(text(&mut c).contains("New chat (Ctrl-N); either ends the plan run too"));
     // A Stop is on its way: no other is offered.
     c.quiet_warned = false;
     c.stopping = true;
     c.pump(Instant::now() + QUIET * 2);
-    assert_eq!(quiet(&mut c), 2);
-    assert_eq!(text(&mut c).matches(stop).count(), 1);
+    assert_eq!(quiet(&mut c), 3);
+    assert_eq!(text(&mut c).matches(stop).count(), 2);
     assert!(text(&mut c).contains("for a minute — New chat (Ctrl-N)"));
     c.stopping = false;
     // A held request: silent by design.
     c.quiet_warned = false;
     c.held.insert("x".into());
     c.pump(Instant::now() + QUIET * 3);
-    assert_eq!(quiet(&mut c), 2);
+    assert_eq!(quiet(&mut c), 3);
     c.held.clear();
     end(&mut c);
     // No init at all.
@@ -989,16 +996,18 @@ fn the_watchdogs_speak_once() {
 }
 
 /// A line too long to read is dropped, and said with the key that stops the
-/// reply; not once a Stop is on its way.
+/// reply, and that it ends a run of the plan that is on too; not once a Stop is
+/// on its way.
 #[test]
 fn a_dropped_line_offers_stop_until_one_is_on_its_way() {
-    for stopping in [false, true] {
+    for (stopping, plan) in [(false, false), (false, true), (true, false), (true, true)] {
         let tmp = TmpDir::new("chat-cut");
         let rec = synthetic(&tmp, &start_lines()[..2]);
         let long = "head -c 2200000 /dev/zero | tr '\\0' x; echo";
         let mut c = chat(&tmp, &rec, long);
         c.send("hi", None, Instant::now()).unwrap();
         c.stopping = stopping;
+        c.plan_runs = plan;
         let deadline = Instant::now() + Duration::from_secs(30);
         while !text(&mut c).contains("was dropped") {
             assert!(Instant::now() < deadline, "{}", text(&mut c));
@@ -1007,6 +1016,9 @@ fn a_dropped_line_offers_stop_until_one_is_on_its_way() {
         }
         let said = "was dropped — Stop (Ctrl-C in the chat) if the turn is stuck";
         assert_eq!(text(&mut c).contains(said), !stopping, "{}", text(&mut c));
+        let ends = "is stuck; that ends the plan run too";
+        let both = plan && !stopping;
+        assert_eq!(text(&mut c).contains(ends), both, "{}", text(&mut c));
         assert!(!text(&mut c).contains("Stop (Esc)"));
         end(&mut c);
     }

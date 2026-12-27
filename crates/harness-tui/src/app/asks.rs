@@ -478,6 +478,7 @@ impl App {
             return false;
         }
         self.sync_drafts_kept();
+        self.chat.plan_runs = self.plan_run.is_some();
         let events = self.chat.pump(now);
         let any = !events.is_empty();
         for event in events {
