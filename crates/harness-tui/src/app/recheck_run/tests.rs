@@ -465,3 +465,42 @@ fn esc_stops_it_once_the_read_on_its_way_has_failed() {
         "{line}"
     );
 }
+
+/// A piece's re-check that could not be started holds no exit status: the one
+/// kept is of the piece before it. The piece is said not re-checked, with why,
+/// and is never taken for checked, also when the run is stopped while the
+/// project cannot be read.
+#[test]
+fn a_re_check_that_could_not_start_takes_no_exit_status_of_another() {
+    use crate::view::tests::unread::{fails, Mistake};
+    let (mut app, piece, _) = zopfli("recheck-run-no-spawn");
+    let mut run = run_from(&app, &[&piece, &piece, "u-nowhere"]);
+    // The one piece with a crate, twice: its first re-check is a yes.
+    run.pieces[1].1 = run.pieces[0].1.clone();
+    app.recheck_run = Some(run);
+    let Command::Spawn(p) = app.recheck_run_step(Instant::now()) else {
+        panic!("the first starts: {:?}", app.notice)
+    };
+    app.on_spawned(&p);
+    ends(&mut app, 0, true);
+    let Command::Spawn(p) = app.recheck_run_step(Instant::now()) else {
+        panic!("the second starts: {:?}", app.notice)
+    };
+    assert_eq!(p.unit.as_deref(), Some(piece.as_str()));
+    app.on_spawn_failed(p, "no such file");
+    let _mistake = Mistake::in_config(&app);
+    fails(&mut app, LoadWhy::Key);
+    app.recheck_run_esc();
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    let (line, rows) = ended(&app);
+    assert!(
+        line.starts_with(&format!(
+            "Re-check stopped (you pressed Esc) after 2 of 3 pieces: 1 checked ✓, 1 not \
+             re-checked yet — {piece} failed: open it to see why. The project could not be \
+             read then ("
+        )),
+        "{line}"
+    );
+    let row = format!("{piece} was not re-checked: it could not start: no such file");
+    assert!(rows.contains(&row), "{rows:#?}");
+}

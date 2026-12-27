@@ -2786,6 +2786,10 @@ impl App {
             self.plan_run_spawn_failed(why);
             return;
         }
+        // A piece's re-check of the run of them: said, and the run goes on.
+        if self.recheck_spawn_failed(&pending, why) {
+            return;
+        }
         // A features save is not offered again with its text as it was: the
         // draft may move on; Continue saves what it holds (fix check N6).
         if let Some(kind) = features_edit::DraftKind::of_act(pending.act) {

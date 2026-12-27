@@ -457,21 +457,7 @@ impl App {
                     }
                     return Command::Spawn(p);
                 }
-                // This piece cannot be re-checked now: said, and the run
-                // goes on with the next.
-                Err(why) => {
-                    self.runlog.push(
-                        runlog::Kind::Cockpit,
-                        Some(&id),
-                        format!("{id} was not re-checked: {why}"),
-                        None,
-                        runlog::Tone::Warn,
-                    );
-                    if let Some(run) = self.recheck_run.as_mut() {
-                        run.done.push((id, Outcome::Failed(why)));
-                        run.at += 1;
-                    }
-                }
+                Err(why) => self.recheck_not_begun(why),
             }
         }
     }
@@ -583,6 +569,41 @@ impl App {
         self.notice = None;
         // The chat hears what it is owed, as it does with no run on.
         self.chat_told_unread();
+    }
+
+    /// The current piece's command could not be started, for `why`: said, and
+    /// the run goes on with the next, as when a gate refuses it. It holds no
+    /// exit status: the one kept is of a command before it. `false` when `p`
+    /// is not of the run.
+    pub(super) fn recheck_spawn_failed(&mut self, p: &Pending, why: &str) -> bool {
+        let Some(run) = self.recheck_run.as_mut() else {
+            return false;
+        };
+        let theirs = run.started && p.act == Act::Verify && p.unit.as_deref() == run.piece();
+        if !theirs {
+            return false;
+        }
+        run.started = false;
+        self.recheck_not_begun(format!("it could not start: {why}"));
+        true
+    }
+
+    /// The current piece cannot be re-checked now: said, and the run goes on
+    /// with the next.
+    fn recheck_not_begun(&mut self, why: String) {
+        let Some(run) = self.recheck_run.as_mut() else {
+            return;
+        };
+        let id = run.piece().unwrap_or_default().to_string();
+        run.done.push((id.clone(), Outcome::Failed(why.clone())));
+        run.at += 1;
+        self.runlog.push(
+            runlog::Kind::Cockpit,
+            Some(&id),
+            format!("{id} was not re-checked: {why}"),
+            None,
+            runlog::Tone::Warn,
+        );
     }
 
     /// Esc while the run is on: it stops after the piece in hand.

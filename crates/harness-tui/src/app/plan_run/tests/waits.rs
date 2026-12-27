@@ -1194,9 +1194,8 @@ fn the_reading_by_itself_lasts_as_long_as_something_waits() {
     let mistake = Mistake::in_config(&a);
     fails(&mut a, LoadWhy::Tick);
     ask(&mut a, "x1", "harness_gen_driver", "u-hash");
-    assert!(
-        transcript(&mut a).contains("asks for something — it waits until the project can be read")
-    );
+    assert!(transcript(&mut a)
+        .contains("asks for something — kept, as the project could not be read when it asked"));
     let again = |a: &mut App| {
         a.tick();
         let asked = a.load_request.is_some();
@@ -1210,6 +1209,13 @@ fn the_reading_by_itself_lasts_as_long_as_something_waits() {
     assert!(a.plan_run.is_none());
     assert_eq!(a.asks.later.len(), 1);
     assert!(again(&mut a), "the chat's request waits");
+    // One behind it once the project can be read: it waits for its turn.
+    let why = a.last_load_error.take();
+    ask(&mut a, "x2", "harness_gen_driver", "u-lz77");
+    assert!(transcript(&mut a)
+        .contains("asks for something — kept: its turn comes after the request before it"));
+    a.asks.later.pop_back();
+    a.last_load_error = why;
     assert!(no_denial(&log, "x1"));
     // Read: the request is taken as if it came now, and it is the person's.
     mistake.mend();

@@ -235,6 +235,13 @@ pub struct Owed {
     pub response: Option<PathBuf>,
 }
 
+/// The pane's line for a request of the chat's kept while a run waits for the
+/// project ([`Asks::later`]).
+const KEPT_UNREAD: &str =
+    "asks for something — kept, as the project could not be read when it asked";
+/// The same for one behind such a request, the project read again since.
+const KEPT_BEHIND: &str = "asks for something — kept: its turn comes after the request before it";
+
 /// Why a Continue that waited asks after all: the plan run it was for was
 /// stopped while the project could not be read.
 pub(super) const RUN_STOPPED: &str = "the plan run stopped";
@@ -499,10 +506,12 @@ impl App {
                         input,
                         model,
                     });
-                    self.chat_line(
-                        T::Warn,
-                        "asks for something — it waits until the project can be read",
-                    );
+                    // Said once and kept in the pane: true afterwards too.
+                    let kept = match self.unread() {
+                        Some(_) => KEPT_UNREAD,
+                        None => KEPT_BEHIND,
+                    };
+                    self.chat_line(T::Warn, kept);
                     return;
                 }
                 self.chat_ask(gen, request_id, &tool, &input, model, now);
