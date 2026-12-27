@@ -455,6 +455,8 @@ impl App {
             Row::Written | Row::NotYet => return None,
         };
         let held = self.snapshot.held_back();
+        // What is wrong is no reason to write.
+        let reason = (!held.is_empty()).then(|| WRITE_LEFT.to_string());
         let text = if held.is_empty() {
             text
         } else {
@@ -468,6 +470,7 @@ impl App {
         Some(Advice {
             text,
             action: Some(Action::Act(Act::WriteProgram)),
+            reason,
             ..Advice::default()
         })
     }
@@ -645,6 +648,11 @@ impl App {
 
 /// The tool row's and the Program row's Next step for a first write.
 pub const WRITE_NEXT: &str = "Write the Rust program to a folder";
+
+/// Why the tool row's menu recommends the write while a check holds it back:
+/// the dialog's lines on the checks ([`App::write_checks_words`]) come before
+/// its buttons.
+pub const WRITE_LEFT: &str = "left to do; its dialog says first what the checks found";
 
 /// `folder` holds a readable marker of an earlier write: the command will
 /// replace the files it lists.

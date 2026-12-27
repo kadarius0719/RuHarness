@@ -304,6 +304,25 @@ fn the_tool_row_leads_past_what_holds_the_write_back() {
             let next = app.next_step().unwrap();
             assert_eq!(next.text, format!("{why} — write the Rust program {how}"));
             assert_eq!(next.action, Some(Action::Act(Act::WriteProgram)), "{name}");
+            // Its menu puts the write first, and gives no finding as the reason.
+            app.open_menu();
+            let Mode::Menu(menu) = &app.mode else {
+                panic!("{name}: {:?}", app.mode)
+            };
+            assert_eq!(menu.items[0].action, Action::Act(Act::WriteProgram));
+            let screen = super::text(&super::render(&mut app, 80, 30));
+            if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+                eprintln!("===== the tool row's menu: {name}, {how} =====\n{screen}");
+            }
+            let line = screen.lines().find(|l| l.contains("recommended:"));
+            let line = line.unwrap_or_else(|| panic!("{name}: {screen}"));
+            assert!(
+                line.contains(
+                    "↳ recommended: left to do; its dialog says first what the checks found"
+                ),
+                "{name}: {line}"
+            );
+            app.mode = Mode::Normal;
             super::key(&mut app, ' ');
             let Mode::Dialog(d) = &app.mode else {
                 panic!("{name}: {:?}", app.mode)
