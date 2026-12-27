@@ -457,8 +457,8 @@ re-check of all pieces checked elsewhere, is on, Esc stops that run, in the list
 the bottom row, the chat's buttons and several sentences named Esc for other things: to go back, to decline a request of
 the chat, to stop its reply. Now the bottom row says `Esc stop the run` or `Esc stop the re-check`, and nothing of Esc
 once the run is stopping; the buttons read `[Decline]` and `[Hold]`; and a piece's Next line and the greyed reasons name
-Ctrl-C in the chat as what stops its reply, only where that key stops nothing else. No key does anything different. Some
-words can still outlive the moment they were written for (the list is in the gate's entry in
+Ctrl-C in the chat as what stops its reply, but not while a run of the plan is on, which that key would end too. No key
+does anything different. Some words can still outlive the moment they were written for (the list is in the gate's entry in
 [DECISIONS.md](../DECISIONS.md)). This too was seen only in the tool's own tests, one of which presses Esc in 67 states
 of a run and its chat: nobody pressed the keys in a real terminal.
 
