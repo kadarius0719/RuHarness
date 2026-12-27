@@ -1593,3 +1593,24 @@ fn a_later_read_that_fails_is_not_the_one_after_the_commands_end() {
         );
     }
 }
+
+/// The pieces the last re-check was to take were re-checked in a terminal
+/// while the run waited: nothing is left to re-check, and the end goes on to
+/// its next step, as it does when none was due.
+#[test]
+fn nothing_left_to_re_check_after_the_wait_is_the_ends_next_step() {
+    let tmp = TmpDir::new("plan-waits-rechecked");
+    let (mut a, log) = finishing_run("plan-waits-rechecked", &tmp, RunChoice::Accept);
+    at_the_recheck(&mut a, &log);
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    mistake.mend();
+    lands(&mut a);
+    finished_now(&mut a);
+    assert!(a.behind_pieces().is_empty());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let run = a.plan_run.as_ref().expect("it goes on");
+    assert!(run.recheck.is_none() && run.finishing.is_some());
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+}

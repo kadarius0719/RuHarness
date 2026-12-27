@@ -2874,6 +2874,16 @@ impl App {
             return Command::None;
         };
         let esc = self.plan_run.as_ref().is_some_and(|r| r.esc);
+        // Nothing is left to re-check (they were re-checked elsewhere, in a
+        // terminal, while the run waited): the end goes on as it does when
+        // none is due.
+        if !rc.started && self.behind_pieces().is_empty() {
+            if let Some(run) = self.plan_run.as_mut() {
+                run.recheck = None;
+            }
+            self.plan_run_end();
+            return Command::None;
+        }
         if !rc.started {
             if esc {
                 let words = self.recheck_to_do("you pressed Esc");
