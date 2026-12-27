@@ -8,8 +8,11 @@ behaves like the C.
 
 **When does it ask first?** In the detail view (every step by hand), a step
 that builds, measures or changes your Rust opens a dialog, and runs once you
-confirm it. The start screen is quicker: the screen says what will happen,
-and one Space starts it, a whole run too, with no dialog in between.
+confirm it. The start screen is quicker. It says what will happen, and one
+Space starts these with no dialog: the first steps (check this computer, read
+your C, make the plan), the check of pieces that came with the folder, and a
+whole run. Its other steps can still open one, such as saying how your project
+is built or, once every piece is in Rust, the steps that follow.
 
 ## The start screen
 
