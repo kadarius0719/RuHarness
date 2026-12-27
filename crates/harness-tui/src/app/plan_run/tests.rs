@@ -5743,8 +5743,54 @@ fn a_read_that_fails_after_the_check_ends_the_run_saying_so() {
     }
 }
 
-/// So too before the check: the read after the last re-check fails while the
-/// row says the runs agree. The run does not go on to the write from it.
+/// The last re-check's own read fails: the cockpit still holds u001-katajainen
+/// as waiting for that re-check, so the program would not count as finished.
+/// The run says that the project could not be read and that the program was
+/// not written; of the re-check it says only what the command's own end says;
+/// and it starts neither the check on real inputs nor the write.
+#[test]
+fn a_failed_read_after_the_last_re_check_is_said() {
+    let tmp = TmpDir::new("plan-fin-unread-recheck");
+    let (mut a, log) = finishing_run("plan-fin-unread-recheck", &tmp, RunChoice::Accept);
+    green_piece(&mut a, &log, ("r1", "r2"), "u-cache");
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    accept_step(&mut a, "u-cache", true);
+    finished_now(&mut a);
+    u001_behind(&mut a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::RecheckBehind);
+    read_fails(&mut a, |a| {
+        event(a, r#"{"k":"result","exit":0}"#);
+        let _ = a.on_child_exit(ExitStatus::from_raw(0));
+    });
+    assert_eq!(a.behind_pieces(), ["u001-katajainen"], "as before the end");
+    assert_eq!(
+        a.program_missing().as_deref(),
+        Some("u001-katajainen needs a re-check first.")
+    );
+    let from = a.runlog.events.len();
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "nothing starts");
+    ended_unread(&a, "after the last re-check");
+    let why = a.last_load_error.clone().unwrap();
+    assert_eq!(
+        last(&a),
+        format!(
+            "The plan run is done: 1 piece is in Rust and accepted. The last re-check is green: \
+             u001-katajainen is checked on the program as it now stands. The project could not be \
+             read ({why}): the program was not written."
+        )
+    );
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "nor later");
+    // The diary holds no act the run allowed since.
+    for e in a.runlog.events.iter().skip(from) {
+        assert!(!e.words.contains("confirmed"), "{}", e.words);
+    }
+}
+
+/// So too when the re-check's own read succeeded, and so did a later one, by
+/// which the program is finished and its real inputs agree: the read after
+/// those fails, before the run took its step. It does not go on to the write
+/// from that row.
 #[test]
 fn a_read_that_fails_before_the_check_ends_the_run_too() {
     let tmp = TmpDir::new("plan-fin-unread-first");

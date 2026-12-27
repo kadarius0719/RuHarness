@@ -93,7 +93,9 @@ impl App {
 
     /// Past the last re-check (green, or none needed): a run that chose
     /// Accept, was not stopped by Esc, accepted a piece itself and left the
-    /// program finished goes on to its two steps; any other ends.
+    /// program finished goes on to its two steps; any other ends. Whether the
+    /// program is finished is asked of the project as read: a read that failed
+    /// is looked at before that, and ends the run saying so.
     pub(super) fn plan_run_finish_or_done(&mut self, recheck: Option<(String, bool)>) {
         let Some(run) = self.plan_run.as_ref() else {
             return;
@@ -101,8 +103,7 @@ impl App {
         let goes_on = run.choice == RunChoice::Accept
             && !run.esc
             && !run.accepted.is_empty()
-            && recheck.as_ref().is_none_or(|(_, g)| *g)
-            && self.program_missing().is_none();
+            && recheck.as_ref().is_none_or(|(_, g)| *g);
         if !goes_on {
             self.plan_run_done(recheck);
             return;
@@ -114,9 +115,14 @@ impl App {
             said: Vec::new(),
             state: None,
         };
-        // The read after the last re-check failed: the rows are older.
+        // The last read failed: what is on screen is older, and may still hold
+        // a piece as waiting for the re-check that just ended.
         if let Some(why) = self.plan_run_unread() {
             self.plan_run_finish_unread(f, &why);
+            return;
+        }
+        if self.program_missing().is_some() {
+            self.plan_run_done(f.recheck);
             return;
         }
         // Step one: the real inputs, unless the check is not offered for
