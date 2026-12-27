@@ -8,7 +8,9 @@
 //! not, and what the tool can see to be different now. An old result that is
 //! no finding says its day and what is different. No word is chosen by the
 //! room there is (docs/SCHEMAS.md "What the status says of the two checks of
-//! the whole program").
+//! the whole program"). Each is worked out in parts ([`Said`]), of which the
+//! exported README ([`crate::reach`], [`crate::export`]) is made too: it says of
+//! a check what the status says.
 
 use crate::adopt::Made;
 use crate::build_to::Pieces;
@@ -29,6 +31,94 @@ const INPUTS: &str = "inputs check";
 const OWN: &str = "own-tests run";
 const CAME: &str = "came with this project";
 const NOT_KNOWN: &str = "not known to have been made on this computer";
+/// Said of a report on real inputs that is there and says nothing.
+pub(crate) const UNREADABLE: &str = "its record could not be read";
+
+/// Where `made` says a report, or a result, was made, after its name.
+pub(crate) fn from_where(made: Made) -> String {
+    match made {
+        Made::Here => "was made on this computer".into(),
+        Made::CameWith => CAME.into(),
+        Made::NotKnown => format!("is {NOT_KNOWN}"),
+    }
+}
+
+/// What a check of the whole program is worth today, in one word: what the
+/// exported README's tick and its count of what the checks found go by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Worth {
+    /// Made on this computer, with the pieces' Rust and the suite's text, or the
+    /// files beside the inputs, as they are now; it compared or ran something and
+    /// found nothing; and its record does not say, nor leave open, that an
+    /// accepted piece's C was in the program.
+    Clean,
+    /// Made on this computer, and it found something: `older` when something the
+    /// status can see is different now.
+    Finding {
+        /// Something it was made of is different now.
+        older: bool,
+    },
+    /// Not known to have been made here, or known not to: nothing it found is
+    /// told.
+    Elsewhere,
+    /// Any other: no result, one that says nothing of the Rust, one of other
+    /// Rust than today's.
+    Other,
+}
+
+/// What is said of one check of the whole program, in its parts: the status's
+/// line and the exported README's words are both made of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    /// The suite, its name as it is shown; `None` for the check on real inputs
+    /// and for what is said of the whole report of own tests.
+    pub suite: Option<String>,
+    /// What is said, but for `program` and `without`.
+    pub what: String,
+    /// Of a check on real inputs that is of what is there now, the program that
+    /// was compared: its day and how much of it was Rust. It is said after
+    /// `what`, then `without`, and that the pieces' Rust is the same since.
+    pub program: Option<String>,
+    /// Where `program` stands: ", without the Rust of …" or ", perhaps without
+    /// the Rust of …", the accepted pieces whose C was, or may have been, in that
+    /// program; empty when there is none.
+    pub without: String,
+    /// What the status's line ends with: the command that helps, or the report's
+    /// path.
+    pub after: Option<String>,
+    /// What it is worth.
+    pub worth: Worth,
+}
+
+impl Said {
+    fn new(what: String, after: Option<String>, worth: Worth) -> Said {
+        Said {
+            suite: None,
+            what,
+            program: None,
+            without: String::new(),
+            after,
+            worth,
+        }
+    }
+
+    /// All that is said, without the suite, the command and the path.
+    pub fn words(&self) -> String {
+        match &self.program {
+            Some(program) => {
+                format!("{} {program}{}{}", self.what, self.without, since_then(&[]))
+            }
+            None => self.what.clone(),
+        }
+    }
+
+    /// The status's line, `of` being the check.
+    fn line(&self, of: &str) -> String {
+        let suite = (self.suite.as_ref()).map_or_else(String::new, |name| format!("{name}: "));
+        let after = (self.after.as_ref()).map_or_else(String::new, |after| format!(": {after}"));
+        format!("{of}: {suite}{}{after}", self.words())
+    }
+}
 
 /// The lines on both checks, each only when its report is there. `lookup` is
 /// the reading of the pieces the caller made: a crate it hashed already is not
@@ -47,66 +137,97 @@ pub fn whole_check_lines(ctx: &TargetContext, lookup: &Lookup<'_>) -> Vec<String
     real.into_iter().chain(own).collect()
 }
 
-/// The line on the check on many real inputs; `None` without a report:
-/// `<result> (<day> UTC[; <pieces>]); <since>[: <command>]`, or, of an old one
-/// that is no finding, `its last result (<day> UTC) is from before <what is
-/// different>: <command>`. `start` is the plan's piece holding the program's
-/// start, `ledger_rel` the ledger from the project's folder, `tool` the mapped
-/// tool open.
+/// The line on the check on many real inputs ([`real_inputs_said`]); `None`
+/// without a report.
 pub fn real_inputs_line(
     today: &ic::Today,
     start: Option<&str>,
     ledger_rel: &str,
     tool: Option<&str>,
 ) -> Option<String> {
-    let again = command_line(INPUTS, tool);
-    let said = match today {
+    let said = real_inputs_said(today, start, ledger_rel, tool)?;
+    Some(said.line("real inputs"))
+}
+
+/// What is said of the check on many real inputs; `None` without a report:
+/// `<result> (<day> UTC[; <pieces>]); <since>`, or, of an old one that is no
+/// finding, `its last result (<day> UTC) is from before <what is different>`.
+/// `start` is the plan's piece holding the program's start, `ledger_rel` the
+/// ledger from the project's folder, `tool` the mapped tool open.
+pub fn real_inputs_said(
+    today: &ic::Today,
+    start: Option<&str>,
+    ledger_rel: &str,
+    tool: Option<&str>,
+) -> Option<Said> {
+    let again = Some(command_line(INPUTS, tool));
+    let read = match today {
         ic::Today::None => return None,
         ic::Today::Unreadable => {
             let path = format!("{ledger_rel}/{}", ic::REPORT_FILE);
-            format!("its record could not be read: {path}")
+            return Some(Said::new(UNREADABLE.into(), Some(path), Worth::Other));
         }
-        ic::Today::Read(read) => match read.made {
-            Made::CameWith => format!("a report {CAME}: {again}"),
-            Made::NotKnown => format!("a report {NOT_KNOWN}: {again}"),
-            Made::Here => {
-                let report = &read.report;
-                let changed = changes(&read.since, SuiteText::Same, read.files);
-                let day = day(&report.ran_at);
-                let finding = report.mixed_link.is_some() || report.counts.different > 0;
-                if !changed.is_empty() && !finding {
-                    format!("{}: {again}", from_before(&day, &changed))
-                } else {
-                    let nothing = ic::nothing_compared(report);
-                    let result = match nothing {
-                        Some(words) => words.to_string(),
-                        None => crate::export::real_inputs_result(report, changed.is_empty()),
-                    };
-                    // Nothing new to be told by it while all is the same.
-                    let again = match changed.is_empty() && nothing.is_none() {
-                        true => String::new(),
-                        false => format!(": {again}"),
-                    };
-                    format!(
-                        "{} {}{}{again}",
-                        safe_line(&result),
-                        of_program(report, start, &day),
-                        since_then(&changed)
-                    )
-                }
-            }
-        },
+        ic::Today::Read(read) => read,
     };
-    Some(format!("real inputs: {said}"))
+    let elsewhere = |from| {
+        Some(Said::new(
+            format!("a report {from}"),
+            again.clone(),
+            Worth::Elsewhere,
+        ))
+    };
+    match read.made {
+        Made::CameWith => return elsewhere(CAME),
+        Made::NotKnown => return elsewhere(NOT_KNOWN),
+        Made::Here => {}
+    }
+    let report = &read.report;
+    let changed = changes(&read.since, SuiteText::Same, read.files);
+    let day = day(&report.ran_at);
+    let finding = report.mixed_link.is_some() || report.counts.different > 0;
+    if !changed.is_empty() && !finding {
+        return Some(Said::new(from_before(&day, &changed), again, Worth::Other));
+    }
+    let nothing = ic::nothing_compared(report);
+    let result = match nothing {
+        Some(words) => words.to_string(),
+        None => crate::export::real_inputs_result(report, changed.is_empty()),
+    };
+    let what = safe_line(&result);
+    let (program, without) = of_program(report, start, &day);
+    if !changed.is_empty() {
+        let what = format!("{what} {program}{without}{}", since_then(&changed));
+        return Some(Said::new(what, again, Worth::Finding { older: true }));
+    }
+    let worth = match nothing {
+        _ if finding => Worth::Finding { older: false },
+        Some(_) => Worth::Other,
+        // Its C was in that program, or the record leaves that open.
+        None if !without.is_empty() => Worth::Other,
+        None => Worth::Clean,
+    };
+    Some(Said {
+        program: Some(program),
+        without,
+        // Nothing new to be told by it while all is the same.
+        ..Said::new(what, again.filter(|_| nothing.is_some()), worth)
+    })
 }
 
-/// "(<day>; 3 of 10 pieces in Rust), without the Rust of …": the program that
-/// was compared. No more than the day for one that did not link: there was no
-/// program, and the C marked beside a piece may be what its Rust not building
+/// What the status can see to be different since a report on real inputs, as
+/// its line says it; `None` when that is nothing.
+pub(crate) fn real_inputs_changed(read: &ic::ReportToday) -> Option<String> {
+    let changed = changes(&read.since, SuiteText::Same, read.files);
+    (!changed.is_empty()).then(|| list(&changed))
+}
+
+/// "(<day>; 3 of 10 pieces in Rust)" and ", without the Rust of …": the program
+/// that was compared. No more than the day for one that did not link: there was
+/// no program, and the C marked beside a piece may be what its Rust not building
 /// came to.
-fn of_program(report: &ic::Report, start: Option<&str>, day: &str) -> String {
+fn of_program(report: &ic::Report, start: Option<&str>, day: &str) -> (String, String) {
     if report.mixed_link.is_some() {
-        return format!("({day})");
+        return (format!("({day})"), String::new());
     }
     // The program cargo built, in an older report: what stands there of a
     // piece does not tell whether its Rust was in it ([`Piece::in_use`]), so
@@ -114,9 +235,12 @@ fn of_program(report: &ic::Report, start: Option<&str>, day: &str) -> String {
     let doubt = report.pieces.iter().any(|p| start == Some(&p.unit));
     let dated = |pieces| dated(day, pieces);
     match in_c(&report.pieces) {
-        None => dated(report.counted()),
-        Some(c) if doubt => format!("{}, perhaps without the Rust of {c}", dated(None)),
-        Some(c) => format!("{}, without the Rust of {c}", dated(report.counted())),
+        None => (dated(report.counted()), String::new()),
+        Some(c) if doubt => (dated(None), format!(", perhaps without the Rust of {c}")),
+        Some(c) => (
+            dated(report.counted()),
+            format!(", without the Rust of {c}"),
+        ),
     }
 }
 
@@ -135,31 +259,41 @@ fn from_before(day: &str, changed: &[String]) -> String {
     format!("its last result ({day}) is from before {}", list(changed))
 }
 
-/// The lines on the project's own tests, none without a report: one for each
-/// suite of the person's file, in its order, then one for each result of a
-/// suite the file no longer has. `ledger_rel` and `tool` as for
-/// [`real_inputs_line`].
+/// The lines on the project's own tests ([`own_tests_said`]), none without a
+/// report.
 pub fn own_tests_lines(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -> Vec<String> {
-    let path = || format!("{ledger_rel}/{}/{}", ot::DIR, ot::REPORT_FILE);
-    let said = match today {
-        ot::Today::None => Vec::new(),
-        ot::Today::Unreadable => vec![format!("the report cannot be read: {}", path())],
-        ot::Today::Newer => vec![format!(
-            "the report is of a newer version than this harness reads: {}",
-            path()
-        )],
-        ot::Today::Read(read) => suites_said(read, tool),
-    };
-    said.iter().map(|s| format!("own tests: {s}")).collect()
+    let said = own_tests_said(today, ledger_rel, tool);
+    said.iter().map(|s| s.line("own tests")).collect()
 }
 
-fn suites_said(read: &ot::ReportToday, tool: Option<&str>) -> Vec<String> {
+/// What is said of the project's own tests, nothing without a report: of each
+/// suite of the person's file, in its order, then of each result of a suite the
+/// file no longer has. `ledger_rel` and `tool` as for [`real_inputs_said`].
+pub fn own_tests_said(today: &ot::Today, ledger_rel: &str, tool: Option<&str>) -> Vec<Said> {
+    let whole = |what: &str| {
+        let path = format!("{ledger_rel}/{}/{}", ot::DIR, ot::REPORT_FILE);
+        vec![Said::new(what.into(), Some(path), Worth::Other)]
+    };
+    match today {
+        ot::Today::None => Vec::new(),
+        ot::Today::Unreadable => whole("the report cannot be read"),
+        ot::Today::Newer => whole("the report is of a newer version than this harness reads"),
+        ot::Today::Read(read) => suites_said(read, tool),
+    }
+}
+
+/// Said while the person's file of suites cannot be read.
+pub(crate) fn suites_unreadable() -> String {
+    format!("{} cannot be read", ot::SUITES_FILE)
+}
+
+fn suites_said(read: &ot::ReportToday, tool: Option<&str>) -> Vec<Said> {
     let every = command_line(OWN, tool);
     let mut said = Vec::new();
     match &read.in_file {
         // The command says where the file is wrong, and runs no suite.
         None => {
-            said.push(format!("{} cannot be read: {every}", ot::SUITES_FILE));
+            said.push(Said::new(suites_unreadable(), Some(every), Worth::Other));
             for s in &read.suites {
                 said.push(suite_said(s, &s.report.suite.name, None));
             }
@@ -168,21 +302,28 @@ fn suites_said(read: &ot::ReportToday, tool: Option<&str>) -> Vec<String> {
             for name in names {
                 let one = command_line(&format!("{OWN} --suite {name}"), tool);
                 let is = |s: &&SuiteToday| s.report.suite.name.eq_ignore_ascii_case(name);
-                match read.suites.iter().find(is) {
-                    Some(s) => said.push(suite_said(s, name, Some(&one))),
-                    None => said.push(format!("{}: no result yet: {one}", shown(name))),
-                }
+                said.push(match read.suites.iter().find(is) {
+                    Some(s) => suite_said(s, name, Some(one)),
+                    None => Said {
+                        suite: Some(shown(name)),
+                        ..Said::new("no result yet".into(), Some(one), Worth::Other)
+                    },
+                });
             }
             // A run of every suite takes these out; with none in the file
             // there is no such run.
-            let every = (!names.is_empty()).then_some(&*every);
+            let every = (!names.is_empty()).then_some(every);
             for s in read.suites.iter().filter(|s| s.text == SuiteText::Gone) {
-                said.push(suite_said(s, &s.report.suite.name, every));
+                said.push(suite_said(s, &s.report.suite.name, every.clone()));
             }
         }
     }
     if read.suites.is_empty() && said.is_empty() {
-        said.push("the report holds no result".into());
+        said.push(Said::new(
+            "the report holds no result".into(),
+            None,
+            Worth::Other,
+        ));
     }
     said
 }
@@ -201,7 +342,7 @@ fn suites_said(read: &ot::ReportToday, tool: Option<&str>) -> Vec<String> {
 /// | any other, and something is different now | no outcome; its day; what is different |
 /// | any other of a suite that is gone, nothing else different | no outcome; its day |
 /// | the file cannot be read, the pieces' Rust the same now | the outcome, then |
-fn suite_said(s: &SuiteToday, name: &str, again: Option<&str>) -> String {
+fn suite_said(s: &SuiteToday, name: &str, again: Option<String>) -> Said {
     let ended = s.report.outcome;
     let day = day(&s.report.ran_at);
     let changed = changes(&s.since, s.text, FilesSince::default());
@@ -210,9 +351,8 @@ fn suite_said(s: &SuiteToday, name: &str, again: Option<&str>) -> String {
         false => String::new(),
     };
     let mut asks = true;
-    let said = match (s.made, s.text) {
-        (Made::CameWith, _) => format!("its result {CAME}"),
-        (Made::NotKnown, _) => format!("its result is {NOT_KNOWN}"),
+    let what = match (s.made, s.text) {
+        (Made::CameWith | Made::NotKnown, _) => format!("its result {}", from_where(s.made)),
         (Made::Here, SuiteText::Same) if changed.is_empty() => {
             let ready = ended == Outcome::NothingInRust && s.report.accepted.is_empty();
             asks = !says_of_the_rust(ended) && !ready;
@@ -227,13 +367,28 @@ fn suite_said(s: &SuiteToday, name: &str, again: Option<&str>) -> String {
         (Made::Here, _) if changed.is_empty() => format!("its last result is of {day}"),
         (Made::Here, _) => from_before(&day, &changed),
     };
+    let worth = match (s.made, ended) {
+        (Made::CameWith | Made::NotKnown, _) => Worth::Elsewhere,
+        (Made::Here, Outcome::RustDoesNotPass) => Worth::Finding {
+            older: !changed.is_empty(),
+        },
+        (Made::Here, Outcome::Passes)
+            if changed.is_empty()
+                && s.text == SuiteText::Same
+                && in_c(&s.report.accepted).is_none() =>
+        {
+            Worth::Clean
+        }
+        (Made::Here, _) => Worth::Other,
+    };
     let first = match s.text {
         SuiteText::Gone => format!("gone from {}; ", ot::SUITES_FILE),
         _ => String::new(),
     };
-    let again = again.filter(|_| asks);
-    let again = again.map_or_else(String::new, |again| format!(": {again}"));
-    format!("{}: {first}{said}{again}", shown(name))
+    Said {
+        suite: Some(shown(name)),
+        ..Said::new(format!("{first}{what}"), again.filter(|_| asks), worth)
+    }
 }
 
 /// Whether this outcome says something of the Rust.

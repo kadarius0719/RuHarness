@@ -992,6 +992,30 @@ pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]
     })
 }
 
+/// The person's file of suites as it is, for where there is no report to hold
+/// it to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SuitesFile {
+    /// There is none.
+    Missing,
+    /// There is one, and it cannot be read.
+    Unreadable,
+    /// The names of its suites, in its order; none in one that holds no suite.
+    Names(Vec<String>),
+}
+
+/// [`SuitesFile`] of `ledger`. It never fails.
+pub fn suites_file(ledger: &Ledger) -> SuitesFile {
+    let path = ledger.dir().join(DIR).join(SUITES_FILE);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SuitesFile::Missing,
+        _ => match suites_now(ledger) {
+            Some(suites) => SuitesFile::Names(suites.into_iter().map(|s| s.name).collect()),
+            None => SuitesFile::Unreadable,
+        },
+    }
+}
+
 /// The suites of the person's file now, none when there is no file; `None`
 /// when it cannot be read.
 fn suites_now(ledger: &Ledger) -> Option<Vec<Suite>> {
