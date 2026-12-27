@@ -346,8 +346,8 @@ fn a_piece_whose_c_was_in_the_program_is_named_wherever_it_agrees() {
             row: Row::PieceInC,
             word: "less Rust",
             card: &format!(
-                "{last} Each piece whose Rust it was without is accepted, and its C was in that \
-                 program. Re-check each such piece, then check the real inputs again."
+                "{last} Every piece whose Rust was left out is accepted, and its C was in that \
+                 program instead. Re-check each one, then check the real inputs again."
             ),
             next: &format!("open {U} — its C was in the program that was compared"),
             action: Action::OpenUnit(U.into()),

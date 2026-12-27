@@ -662,8 +662,8 @@ pub fn card(read: &InputsRead, cx: &CardContext) -> Vec<CardLine> {
             if let Some(r) = read.fresh() {
                 match row {
                     Row::PieceInC => out.push(line(
-                        "Each piece whose Rust it was without is accepted, and its C was in that \
-                         program. Re-check each such piece, then check the real inputs again.",
+                        "Every piece whose Rust was left out is accepted, and its C was in that \
+                         program instead. Re-check each one, then check the real inputs again.",
                         Tone::Plain,
                     )),
                     Row::Perhaps => out.push(line(
