@@ -462,7 +462,7 @@ mod tests {
         }
     }
 
-    /// A copy of the zopfli target (its ledger, config and sources).
+    /// A copy of the zopfli target (its ledger, config and sources), adopted.
     fn zopfli_copy(dst: &Path) -> PathBuf {
         fn copy(src: &Path, dst: &Path) {
             std::fs::create_dir_all(dst).unwrap();
@@ -482,6 +482,9 @@ mod tests {
         }
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         copy(&repo.join("targets/zopfli"), dst);
+        // The test process's own adoption file, never the person's; with the
+        // copy on it, the preflight measures its program too.
+        harness_core::adopt::testing::adopt(dst);
         dst.canonicalize().unwrap()
     }
 

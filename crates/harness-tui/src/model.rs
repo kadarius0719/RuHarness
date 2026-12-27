@@ -1340,6 +1340,8 @@ mod tests {
 
     #[test]
     fn the_read_scalefactors_case_reads_as_the_ledger_says() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let root =
             repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib");
         let snap = Snapshot::load(&root).unwrap();
@@ -1373,6 +1375,8 @@ mod tests {
     /// that it has none yet; never that the try "is gone".
     #[test]
     fn a_try_a_piece_never_had_is_named_with_its_tries() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let snap = Snapshot::load(&repo().join("targets/zopfli")).unwrap();
         let unit = snap.unit("u001-katajainen").expect("u001");
         assert!(unit.attempts.len() > 1);
@@ -1395,6 +1399,8 @@ mod tests {
 
     #[test]
     fn the_zopfli_m0_crate_has_an_inline_ffi_module_and_no_provenance() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let root = repo().join("targets/zopfli");
         let snap = Snapshot::load(&root).unwrap();
         let unit = snap.unit("u001-katajainen").expect("u001");
@@ -1550,11 +1556,21 @@ mod tests {
             &repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/read_scalefactors_lib"),
             &tmp,
         );
+        // Listed in the test process's own adoption file: the copy reads, and
+        // is not refused as made elsewhere.
+        harness_core::adopt::testing::adopt(&tmp);
+        assert!(Snapshot::load(&tmp).is_ok(), "the copy reads");
         let h = tmp.join("test_case/include/lib.h");
         std::fs::set_permissions(&h, std::fs::Permissions::from_mode(0o000)).unwrap();
         let result = Snapshot::load(&tmp);
         std::fs::set_permissions(&h, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(result.is_err(), "a permission error is not a missing file");
+        let err = result.expect_err("a permission error is not a missing file");
+        assert!(
+            matches!(&err, harness_core::Error::Io { path, source }
+                if path.ends_with("test_case/include/lib.h")
+                    && source.kind() == std::io::ErrorKind::PermissionDenied),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

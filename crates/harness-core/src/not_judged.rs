@@ -1250,6 +1250,8 @@ mod tests {
     /// stores makes it say nothing.
     #[test]
     fn what_is_kept_of_a_recheck_goes_with_the_next_verdict() {
+        // The test process's own adoption file, never the person's.
+        crate::adopt::testing::adoption_file();
         let root = std::env::temp_dir().join(format!(
             "ruharness-recheck-{}-{}",
             std::process::id(),

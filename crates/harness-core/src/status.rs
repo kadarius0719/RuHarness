@@ -1859,6 +1859,8 @@ mod tests {
     /// needs none.
     #[test]
     fn a_changed_configuration_makes_a_file_list_verdict_stale() {
+        // The test process's own adoption file, never the person's.
+        crate::adopt::testing::adoption_file();
         let root = std::env::temp_dir().join(format!(
             "ruharness-status-config-{}-{}",
             std::process::id(),
@@ -1956,6 +1958,8 @@ mod tests {
     /// judged no Rust (a test program checked C against C) never is.
     #[test]
     fn a_changed_list_of_variables_makes_a_rust_verdict_stale() {
+        // The test process's own adoption file, never the person's.
+        crate::adopt::testing::adoption_file();
         let root = std::env::temp_dir().join(format!(
             "ruharness-status-exports-{}-{}",
             std::process::id(),
@@ -3343,6 +3347,8 @@ mod tests {
     /// gone as the crates and the folder stand.
     #[test]
     fn the_export_line_read_from_the_target() {
+        // The test process's own adoption file, never the person's.
+        crate::adopt::testing::adoption_file();
         let root = std::env::temp_dir().join(format!(
             "ruharness-status-export-{}-{}",
             std::process::id(),

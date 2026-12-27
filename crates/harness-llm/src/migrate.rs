@@ -10046,6 +10046,8 @@ int add(int a, int b) { return a + b; }\n";
     /// id re-derives from its recorded first request key.
     #[test]
     fn u001_attempts_stay_bound_and_their_ids_rederive() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let real = zopfli_root().canonicalize().unwrap();
         let ledger = Ledger::new(real.clone());
         let facts = Facts::load(&ledger.facts_path()).unwrap();
