@@ -382,5 +382,6 @@ docs/NEXT-SESSION.md and DECISIONS.md's last entries.
 
 ## License
 
-Harness crates: MIT OR Apache-2.0. `targets/zopfli/` is Google's zopfli, Apache-2.0 (see its
+Harness crates: MIT OR Apache-2.0, whichever you choose: [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE). `targets/zopfli/` is Google's zopfli, Apache-2.0 (see its
 `COPYING`); `katajainen_rs` is a derivative of it and stays Apache-2.0.
