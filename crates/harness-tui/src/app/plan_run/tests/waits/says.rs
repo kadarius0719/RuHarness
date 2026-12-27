@@ -952,6 +952,7 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             );
             let tmp = TmpDir::new("plan-says");
             let (mut a, log) = finishing_run("plan-says", &tmp, RunChoice::Accept);
+            let _chats = Chats::of(&a);
             (cell.to)(&mut a, &log);
             let _mistake = (!reads).then(|| {
                 let m = Mistake::in_config(&a);
@@ -1032,11 +1033,13 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 for (of, _) in checks.filter(|(_, may)| !may) {
                     // Known, and left as it is: with no run on the start
                     // screen counts a try that the chat is at among what needs
-                    // the person, whether the project can be read or not.
-                    if of == YOURS && place == "the start screen" && !run_on {
-                        continue;
-                    }
-                    if let Some(line) = says(words, of) {
+                    // the person, whether the project can be read or not. Of
+                    // that screen's lines this one is left out, and no other.
+                    let but = of == YOURS && place == "the start screen" && !run_on;
+                    let kept: Vec<&str> = (words.lines())
+                        .filter(|l| !(but && l.contains(r#"label: "Needs you first""#)))
+                        .collect();
+                    if let Some(line) = says(&kept.join("\n"), of) {
                         wrong.push(format!("{what}\n  [{place}] {line}"));
                     }
                 }

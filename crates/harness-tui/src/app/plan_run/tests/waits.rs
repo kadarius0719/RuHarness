@@ -52,6 +52,23 @@ const NOTHING: Place = Place {
     unknown: Some("u-cache"),
 };
 
+/// The stand-ins of a case's chats, each a process of the test's: they end and
+/// are collected with the case, also when it panics. One that is not collected
+/// counts against the computer's limit until the whole test ends.
+struct Chats(crate::chat::runtime::Procs);
+
+impl Chats {
+    fn of(a: &App) -> Chats {
+        Chats(a.chat.procs.clone())
+    }
+}
+
+impl Drop for Chats {
+    fn drop(&mut self) {
+        crate::chat::runtime::kill_all(&self.0);
+    }
+}
+
 /// The command in hand says its end, its yes (0) or its no (10), and ends; the
 /// read after it is asked for, not made.
 fn says_and_exits(a: &mut App, code: i32) {
@@ -2389,6 +2406,7 @@ fn leaving_the_tools_screen_leaves_no_chat_that_waits_to_be_told() {
         let tag = format!("plan-waits-leave-owed-{failed}");
         let tmp = TmpDir::new(&tag);
         let (mut a, log) = started(&tag, &tmp);
+        let _chats = Chats::of(&a);
         a.project = Some(crate::app::project_view::ProjectState {
             shown: false,
             ..crate::app::project_view::ProjectState::read(&a.config.target)
@@ -2461,4 +2479,211 @@ fn a_stopping_runs_piece_says_so_whole_in_80_columns() {
     lands(&mut a);
     let s = screen_of(&mut a, 80, 40);
     assert!(s.contains("⚑ u-cache the chat is answering"), "{s}");
+}
+
+/// The run stopping: its piece's question asked, the project unread, the
+/// chat's answer kept, and Esc with a read on its way.
+fn stopping_with_an_answer_kept(a: &mut App, log: &Path) -> Mistake {
+    a.focus = Focus::Files;
+    at_the_answer(a, log);
+    // Two tries that the person could accept: the piece's menu offers them.
+    for id in ["a-111111111111", "a-222222222222"] {
+        rust_try(a, "u-cache", id, "green");
+    }
+    lands(a);
+    let mistake = Mistake::in_config(a);
+    fails(a, LoadWhy::Tick);
+    answers(a, log);
+    a.loading = true;
+    a.plan_run_esc();
+    assert!(a.run_stops());
+    // A frame: the row and the card go by the state it finds.
+    a.select(Selection::Unit("u-cache".into()));
+    screen_of(a, 120, 40);
+    mistake
+}
+
+/// What an open menu or card says of the piece while its run is stopping does
+/// not outlive that. The menu greys the piece's tries with the question (its
+/// other acts with the run itself); once the run is over, or the project is
+/// read, the reason is the one that the menu gives when it is opened then. The
+/// card stays and is made again once the run is over; a good read closes it,
+/// since its head said why the project cannot be read.
+#[test]
+fn nothing_said_of_a_stopping_runs_piece_outlives_that() {
+    const STOPS: &str = "this piece's question waits while the plan run is stopping";
+    for good in [false, true] {
+        for card in [false, true] {
+            let tag = format!("plan-waits-stops-over-{good}-{card}");
+            let tmp = TmpDir::new(&tag);
+            let (mut a, log) = started(&tag, &tmp);
+            let _chats = Chats::of(&a);
+            let mistake = stopping_with_an_answer_kept(&mut a, &log);
+            let tries = |a: &App| {
+                let Mode::Menu(m) = &a.mode else {
+                    panic!("no menu: {:?}", a.mode)
+                };
+                let it = |i: &&crate::menu::Item| matches!(i.action, Action::ChooseAttempt(_));
+                m.items.iter().find(it).unwrap().greyed.clone()
+            };
+            let says = |a: &App| match &a.mode {
+                Mode::Explain { title, lines, .. } if title == "u-cache" => lines.join("\n"),
+                m => panic!("no card: {m:?}"),
+            };
+            press(
+                &mut a,
+                if card {
+                    KeyCode::Char('i')
+                } else {
+                    KeyCode::Enter
+                },
+            );
+            a.expire_notice(Instant::now());
+            match card {
+                // The run is stopping, and what comes of the question waits.
+                true => assert!(
+                    says(&a).contains("Now: its question waits while"),
+                    "{}",
+                    says(&a)
+                ),
+                false => assert!(tries(&a).is_some_and(|why| why.starts_with(STOPS))),
+            }
+            // The read ends, and the run with it, or goes on to its ordinary
+            // stop.
+            let _mistake = match good {
+                true => {
+                    mistake.mend();
+                    lands(&mut a);
+                    None
+                }
+                false => {
+                    fails(&mut a, LoadWhy::Tick);
+                    Some(mistake)
+                }
+            };
+            assert_eq!(a.plan_run_step(quiet()), Command::None);
+            assert_eq!(a.plan_run.is_none(), !good);
+            a.expire_notice(Instant::now());
+            if card && good {
+                assert!(matches!(a.mode, Mode::Normal), "{:?}", a.mode);
+            } else if card {
+                // The answer is still kept: with the first good read it goes on.
+                let now = says(&a);
+                assert!(
+                    now.contains("Now: its question waits until the project"),
+                    "{now}"
+                );
+                assert!(!now.contains("stopping"), "{now}");
+            } else {
+                let open = tries(&a);
+                assert!(
+                    !open.as_ref().is_some_and(|why| why.contains("stopping")),
+                    "{open:?}"
+                );
+                press(&mut a, KeyCode::Esc);
+                press(&mut a, KeyCode::Enter);
+                assert_eq!(open, tries(&a), "as it is offered now");
+            }
+        }
+    }
+}
+
+/// How a command of the chat's ended is owed while the run is stopping: the
+/// command that posed the piece's question ended, the read after it failed,
+/// and Esc came with the next read on its way. Until that has ended the piece
+/// is said to wait for the run; then the chat is told at once that the project
+/// could not be read, nothing of it is kept, and it is at the question.
+#[test]
+fn a_chat_told_at_the_stop_is_at_the_question_though_the_project_is_unread() {
+    let tmp = TmpDir::new("plan-waits-told-at-stop");
+    let (mut a, log) = started("plan-waits-told-at-stop", &tmp);
+    let _chats = Chats::of(&a);
+    a.focus = Focus::Files;
+    at_the_rust(&mut a, &log);
+    rust_try(&mut a, "u-cache", TRY, "in-progress");
+    // The try is on the list before the mistake is saved.
+    lands(&mut a);
+    for line in [
+        format!(
+            r#"{{"k":"turn-start","unit":"u-cache","attempt":"{TRY}","index":1,"kind":"translate","request_key":"0123abcd"}}"#
+        ),
+        format!(
+            r#"{{"k":"awaiting","attempt":"{TRY}","path":"/t/units/u-cache/traces/chat/0123abcd.response.json","resume":"r","request_key":"0123abcd"}}"#
+        ),
+        r#"{"k":"error","kind":"awaiting","message":"waiting"}"#.into(),
+    ] {
+        event(&mut a, &line);
+    }
+    let _mistake = Mistake::in_config(&a);
+    exits(&mut a, 1);
+    fails(&mut a, LoadWhy::Reaped);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(!a.asks.outcome.is_empty() && a.plan_run.is_some());
+    a.loading = true;
+    a.plan_run_esc();
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.run_stops());
+    a.select(Selection::Unit("u-cache".into()));
+    let places = |a: &mut App| {
+        a.expire_notice(Instant::now());
+        a.chat_column = true;
+        let s = screen_of(a, 220, 50);
+        let card = crate::explain::explain(a, &a.selection.clone()).card;
+        (s, card.join("\n"))
+    };
+
+    // Stopping: the chat waits to be told, and nothing is told before the read
+    // has ended.
+    let (s, card) = places(&mut a);
+    assert!(s.contains("⚑ u-cache the run is stopping"), "{s}");
+    assert!(s.contains("Chat — waiting for the project"), "{s}");
+    assert!(
+        card.contains("Now: its question waits while the plan run is stopping"),
+        "{card}"
+    );
+    assert!(!card.contains("is answering"), "{card}");
+    no_denial(&log, "r2");
+
+    // That read failed too: the run is over, and the chat has been told.
+    fails(&mut a, LoadWhy::Tick);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none() && a.unread().is_some());
+    assert!(a.asks.outcome.is_empty(), "nothing is owed");
+    assert!(told(&log, "r2", "awaiting"));
+    let (s, card) = places(&mut a);
+    assert!(s.contains("⚑ u-cache the chat is answering"), "{s}");
+    assert!(s.contains("Chat — thinking"), "{s}");
+    assert!(
+        card.contains("Now: the chat is answering its question"),
+        "{card}"
+    );
+    assert!(
+        !s.contains("the run is stopping") && !card.contains("stopping"),
+        "{s}\n{card}"
+    );
+}
+
+/// A `g` in the pass in which a command ends is answered by the read after
+/// that end: the person is told that the project was read again. That read by
+/// itself, asked for by the command's end alone, says nothing of the kind.
+#[test]
+fn a_g_with_a_commands_end_is_told_that_it_read_again() {
+    for g in [true, false] {
+        let tag = format!("plan-waits-g-at-end-{g}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = started(&tag, &tmp);
+        let _chats = Chats::of(&a);
+        at_the_test_program(&mut a, &log);
+        exits(&mut a, 1);
+        a.notice = None;
+        if g {
+            a.request_load(LoadWhy::Key);
+        }
+        let why = a.read_to_start().expect("the read after the end");
+        let read = crate::load::read(&a.config.target).unwrap();
+        assert!(a.on_loaded(Ok(read), why));
+        let told = a.notice.as_ref().is_some_and(|n| n.text == "re-read");
+        assert_eq!(told, g, "{}", said(&a));
+        assert!(a.asks.outcome.is_empty(), "and the chat heard how it ended");
+    }
 }

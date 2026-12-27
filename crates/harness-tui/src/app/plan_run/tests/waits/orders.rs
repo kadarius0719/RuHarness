@@ -22,8 +22,11 @@ enum Whose {
 }
 
 /// The read on its way when the command ends. With a run on none is an
-/// earlier end's: the run starts nothing while a read is asked for or on its
-/// way, and the person's own acts are refused while it is on.
+/// earlier end's: an end's read is what the run decides that command by, or
+/// what the chat is told by, and only then does the next command of either
+/// start (some of the run's own steps look at the chat's quiet and not at the
+/// reads, so that a tick's or a `g`'s read may be on its way as one starts);
+/// and the person's own acts are refused while the run is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Older {
     None,
@@ -84,9 +87,11 @@ struct Order {
 /// run that waits starts none.
 ///
 /// Left out unless `every`: a project unread before the end, for a command
-/// that is not the chat's (nothing is owed then but what the run decides); a
-/// next read that fails when the first one after the end was good, which told
-/// it; and Esc at the end together with a `g`.
+/// that is not the chat's (nothing is owed then but what the run decides), but
+/// for the one shape that lost what a command came to: a read on its way at
+/// the end and a `g` in the same pass, with no Esc; a next read that fails when
+/// the first one after the end was good, which told it; and Esc at the end
+/// together with a `g`.
 fn orders(every: bool) -> Vec<Order> {
     let both = [true, false];
     let mut all = Vec::new();
@@ -129,13 +134,17 @@ fn orders(every: bool) -> Vec<Order> {
                             || (esc != Esc::None && !run_on)
                             || (esc == Esc::AfterItFailed && o.after_good);
                         // The same order twice: no older read to be good or
-                        // not; a run of its own command alone is over with it
-                        // (one piece, no step after), so there is nothing to
-                        // stop at the end but for the chat and the re-checks.
+                        // not; an earlier end's read is itself the one that
+                        // fails before this end; a run of its own command
+                        // alone is over with it (one piece, no step after), so
+                        // there is nothing to stop at the end but for the chat
+                        // and the re-checks.
                         let twice = (older == Older::None && !o.older_good)
+                            || (older == Older::AnEarlierEnd && o.unread)
                             || (esc == Esc::AtTheEnd
                                 && !matches!(whose, Whose::TheChats | Whose::APieces));
-                        let repeats = (o.unread && whose != Whose::TheChats)
+                        let lost = older != Older::None && g == G::SamePass && esc == Esc::None;
+                        let repeats = (o.unread && whose != Whose::TheChats && !lost)
                             || (o.after_good && !o.next_good)
                             || (esc == Esc::AtTheEnd && g != G::None);
                         if !cannot && !twice && (every || !repeats) {
@@ -180,15 +189,6 @@ struct Cockpit {
     /// What the loop found wrong, and what the run said of a command that
     /// ended while the project could not be read.
     wrong: Vec<String>,
-}
-
-/// The chat's stand-in process ends with its order: thousands are walked, and
-/// one that is not collected counts against the computer's limit until the
-/// whole test ends.
-impl Drop for Cockpit {
-    fn drop(&mut self) {
-        crate::chat::runtime::kill_all(&self.a.chat.procs);
-    }
 }
 
 /// So many wrong orders end the walk.
@@ -356,6 +356,7 @@ fn walk(n: usize, o: Order) -> Vec<String> {
     let tag = format!("plan-orders-{n:04}");
     let tmp = TmpDir::new(&tag);
     let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+    let _chats = Chats::of(&a);
     // Each command ends with neither its yes nor its no, so that a sentence of
     // it can add that the project could not be read then.
     type On = fn(&mut App, &Path);
@@ -387,13 +388,10 @@ fn walk(n: usize, o: Order) -> Vec<String> {
         told_twice.push("r2");
     }
     if o.unread {
-        // With the earlier end's read on its way it is that one that fails.
-        if o.older != Older::AnEarlierEnd {
-            c.pass(None, true, false);
-            c.pass(None, false, false);
-            c.lands(false);
-            assert!(c.a.unread().is_some());
-        }
+        c.pass(None, true, false);
+        c.pass(None, false, false);
+        c.lands(false);
+        assert!(c.a.unread().is_some());
     }
     match o.older {
         Older::None => {}
