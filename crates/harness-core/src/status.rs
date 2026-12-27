@@ -2059,6 +2059,8 @@ mod tests {
     /// it stales the plan and the verdict.
     #[test]
     fn an_edit_behind_an_ambiguous_include_stales_the_verdict() {
+        // The test process's own adoption file, never the person's.
+        crate::adopt::testing::adoption_file();
         let root = std::env::temp_dir().join(format!(
             "ruharness-status-ambiguous-{}-{}",
             std::process::id(),

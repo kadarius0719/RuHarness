@@ -1832,6 +1832,8 @@ mod progress_tests {
     /// a piece to move like any other.
     #[test]
     fn the_start_moves_last_until_every_other_piece_is_done() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let dir = crate::testutil::TmpDir::new("progress-start");
         let tool = dir.0.join("migration/tools/t-p");
         std::fs::create_dir_all(&tool).unwrap();

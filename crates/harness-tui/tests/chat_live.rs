@@ -225,7 +225,17 @@ impl Live {
         cmd.args(["-q", "/dev/null", "/bin/sh", "-c", &inner]);
         if std::env::var("RUHARNESS_LIVE_CHAT_HOST").as_deref() == Ok("plain") {
             cmd.env_clear();
-            for k in ["HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG"] {
+            // The last one is the test process's own adoption file (set by
+            // `copy_dir`), never the person's under HOME.
+            for k in [
+                "HOME",
+                "PATH",
+                "USER",
+                "LOGNAME",
+                "SHELL",
+                "LANG",
+                harness_core::adopt::ADOPTED_ENV,
+            ] {
                 if let Some(v) = std::env::var_os(k) {
                     cmd.env(k, v);
                 }
