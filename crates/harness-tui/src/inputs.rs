@@ -577,8 +577,9 @@ pub struct CardContext {
     pub inputs_dir: String,
     /// The tool's configuration file, relative to the project.
     pub config_file: String,
-    /// The row's Next step is on the Features row: Space goes there.
-    pub space_to_features: bool,
+    /// The Features row takes features of this program
+    /// ([`crate::app::App::takes_features`]).
+    pub takes_features: bool,
 }
 
 /// The card's lines (after [`INTRO`], which the screen draws first), by
@@ -762,9 +763,9 @@ fn last_check(said: &Said, tone: Tone) -> CardLine {
 
 /// The card's lines when every run agreed but the program was run one way
 /// only: the one way (as `Ways it was run:` words it), and, without features,
-/// why and what to do; that Space goes to the Features row is said only where
-/// it does ([`CardContext::space_to_features`]): on another row that says so,
-/// it opens a piece or the check.
+/// why and what to do, where the Features row takes them
+/// ([`CardContext::takes_features`]). What Space does is the Next line's to
+/// say, and no other line's.
 fn one_way_lines(r: &Report, why: OneWay, cx: &CardContext) -> Vec<CardLine> {
     let way = (ic::ways_run(r).first().map(|s| s.words())).unwrap_or_default();
     let mut out = vec![line(
@@ -774,17 +775,14 @@ fn one_way_lines(r: &Report, why: OneWay, cx: &CardContext) -> Vec<CardLine> {
             OneWay::AsSetUp => Tone::Plain,
         },
     )];
-    if why == OneWay::NoFeatures {
+    if why == OneWay::NoFeatures && cx.takes_features {
         out.push(line(
             "That is because you have stated no features yet: a feature that runs the program on \
              a file can add a way.",
             Tone::Plain,
         ));
         out.push(line(
-            match cx.space_to_features {
-                true => "To add ways, state your features on the Features row: Space goes there.",
-                false => "To add ways, state your features on the Features row.",
-            },
+            "To add ways, state your features on the Features row.",
             Tone::Plain,
         ));
     }

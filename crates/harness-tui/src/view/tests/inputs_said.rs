@@ -9,7 +9,7 @@
 use super::inputs::{card, day, differ, fg, joined, row, start_in_rust, with_report};
 use super::make_faster::U;
 use super::*;
-use crate::inputs::{Row, CHECK_NEXT};
+use crate::inputs::{NotYet, Row, CHECK_NEXT};
 use crate::menu::Action;
 use crate::start::StationState;
 use harness_core::adopt::Made;
@@ -401,7 +401,6 @@ fn one_way_and_a_piece_in_c_are_both_said() {
         app.snapshot.inputs.state_words(),
         format!("831 runs agree, {tail}")
     );
-    // Space opens the piece here: the card does not say it goes to Features.
     let all = joined(&card(&mut app));
     assert!(
         all.contains("But the program was run one way only, with -c."),
@@ -409,7 +408,6 @@ fn one_way_and_a_piece_in_c_are_both_said() {
     );
     let ways = "To add ways, state your features on the Features row.";
     assert!(all.contains(ways), "{all}");
-    assert!(!all.contains("Space goes there"), "{all}");
     // The status line after such a check.
     let pending = app.act_argv(Act::CheckInputs, None, None, None).unwrap();
     app.on_spawned(&pending);
@@ -425,12 +423,13 @@ fn one_way_and_a_piece_in_c_are_both_said() {
     );
 }
 
-/// In every state of a report whose card says to state features on the Features
-/// row, it says that Space goes there when Space does, and only then; pressed,
-/// Space goes where it says. With more than one program's start there is no
-/// features step to go to.
+/// In every state of the row, no line of its card speaks of Space but the Next
+/// line, which says what Space does; and the card says to state features only
+/// where that is why the program was run one way and the Features row takes
+/// them, as its menu does. Where the scan finds no one file with `main` it
+/// takes none, and the card gives neither the reason nor the step.
 #[test]
-fn the_card_says_space_goes_to_the_features_row_only_where_it_does() {
+fn only_the_next_line_speaks_of_space_and_features_are_asked_for_only_where_taken() {
     let mut app = with_report(
         &crate::app::tests::app_of_without_features("targets/zopfli", "said-space"),
         |_| {},
@@ -445,52 +444,105 @@ fn the_card_says_space_goes_to_the_features_row_only_where_it_does() {
         rust: "blake3:start".into(),
         in_use: "rust".into(),
     });
+    let ctx = harness_core::config::TargetContext::open(&app.config.target, None).unwrap();
     let none = harness_core::features::FeatureSnapshot::None;
-    let mut met: Vec<(Row, bool)> = Vec::new();
+    let mut reads = Vec::new();
+    for today in [ic::Today::None, ic::Today::Unreadable] {
+        reads.push(read.clone().with_today(today, None, "migration", &none));
+    }
     for (today, start) in every_report(&base) {
         let today = ic::Today::Read(Box::new(today));
-        let read = (read.clone()).with_today(today, start, "migration", &none);
+        reads.push(read.clone().with_today(today, start, "migration", &none));
+    }
+    // Features stated since that describe more ways.
+    let path = harness_core::features::features_path(&harness_core::ledger::Ledger::of(&ctx));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, super::inputs_one_way::zopfli_features()).unwrap();
+    let stated = harness_core::features::FeatureSnapshot::load(&ctx);
+    let mut more = read.clone();
+    more.features_stated = true;
+    reads.push(more.with_today(read.today.clone(), None, "migration", &stated));
+    // While the check cannot run, for either reason.
+    for mut one in reads.clone() {
+        one.whole_program_on = false;
+        reads.push(one.clone());
+        (one.whole_program_on, one.in_rust) = (true, 0);
+        reads.push(one);
+    }
+    // Drawn once for each: the row, whether its features are taken.
+    let mut met: Vec<(Row, bool, bool)> = Vec::new();
+    for read in reads {
         for no_single_main in [false, true] {
             app.snapshot.inputs = read.clone();
             app.features.no_single_main = no_single_main;
             let state = read.row();
             let what = format!("{state:?}, no single main: {no_single_main}");
             let lines = crate::inputs::card(&read, &app.inputs_card_context());
+            for l in &lines {
+                assert!(!l.text.contains("Space"), "{what}: {}", l.text);
+            }
             let says = |words: &str| lines.iter().any(|l| l.text.contains(words));
+            let for_want = read.one_way() == Some(crate::inputs::OneWay::NoFeatures);
+            for words in [
+                "you have stated no features yet",
+                "To add ways, state your features on the Features row.",
+            ] {
+                assert_eq!(says(words), for_want && !no_single_main, "{what}: {words}");
+            }
             assert_eq!(
-                says("state your features on the Features row"),
+                says("But the program was run one way only"),
                 read.one_way().is_some(),
                 "{what}"
             );
-            if read.one_way().is_none() {
-                assert!(!says("Space goes there"), "{what}");
+            if met.contains(&(state, for_want, no_single_main)) {
                 continue;
             }
-            let goes = says("Space goes there");
-            let next = app.advice(&Selection::Inputs).unwrap();
-            assert_eq!(goes, next.at == Some(Selection::Features), "{what}");
-            if met.contains(&(state, goes)) {
-                continue;
+            met.push((state, for_want, no_single_main));
+            // Drawn whole, with the Next line: Space is said there, once at
+            // most, and not at all while a command runs.
+            let all = joined(&card(&mut app));
+            let (next, rest) = all.split_once(crate::inputs::INTRO).unwrap();
+            assert!(next.matches("Space").count() <= 1, "{what}: {next}");
+            assert!(!rest.contains("Space"), "{what}: {rest}");
+            app.running = true;
+            let all = joined(&card(&mut app));
+            app.running = false;
+            assert!(all.contains(crate::inputs::INTRO), "{what}: {all}");
+            assert!(!all.contains("Space"), "{what}: {all}");
+            // The Features row's menu offers to write them where the card says
+            // to state them.
+            if for_want {
+                app.select(Selection::Features);
+                let offered = (app.menu_items().iter()).any(|i| i.action == Action::EditFeatures);
+                assert_eq!(offered, !no_single_main, "{what}");
             }
-            met.push((state, goes));
-            // Pressed, in a cockpit of its own.
-            let mut one = crate::app::tests::app_of_path(&app.config.target);
-            one.snapshot.inputs = read.clone();
-            one.features.no_single_main = no_single_main;
-            one.select(Selection::Inputs);
-            key(&mut one, ' ');
-            assert_eq!(one.selection == Selection::Features, goes, "{what}");
         }
     }
-    for state in [
-        (Row::Agree, true),
-        (Row::Agree, false),
-        (Row::PieceInC, false),
-        (Row::Perhaps, false),
+    // Every state of the row was walked.
+    for row in [
+        Row::NotRun,
+        Row::NotYet(NotYet::NoPiece),
+        Row::NotYet(NotYet::WholeProgramOff),
+        Row::Agree,
+        Row::PieceInC,
+        Row::Perhaps,
+        Row::NoneCompared,
+        Row::NoRun,
+        Row::Differ,
+        Row::NoLink,
+        Row::RunAgain,
+        Row::Differed,
+        Row::Elsewhere,
+        Row::Unreadable,
+        Row::MoreWays,
     ] {
-        assert!(met.contains(&state), "{state:?}: {met:?}");
+        assert!(met.iter().any(|(r, ..)| *r == row), "{row:?}: {met:?}");
     }
-    assert_eq!(met.len(), 4, "{met:?}");
+    for row in [Row::Agree, Row::PieceInC, Row::Perhaps] {
+        for no_single_main in [false, true] {
+            assert!(met.contains(&(row, true, no_single_main)), "{met:?}");
+        }
+    }
 }
 
 /// At 80 columns the line under the panes says of a report from elsewhere, and
@@ -514,6 +566,41 @@ fn at_80_columns_the_hint_says_how_the_last_check_stands() {
             let said = crate::explain::explain(&one, &Selection::Inputs);
             let now = said.card.iter().find(|l| l.starts_with("Now: ")).unwrap();
             assert!(!now.contains(result), "{state:?}: {now}");
+        }
+    }
+}
+
+/// While the check cannot run, for either reason, the line under the panes of a
+/// window too narrow for the reason says that the card has it, with a report
+/// there or without: never that the card says how the last check stands.
+#[test]
+fn a_narrow_hint_says_not_yet_where_the_check_cannot_run() {
+    let app = zopfli("said-hint-notyet");
+    for mut one in [with_report(&app, |r| r.ran_at = LONG_AGO.into()), app] {
+        for why in [NotYet::NoPiece, NotYet::WholeProgramOff] {
+            match why {
+                NotYet::NoPiece => one.snapshot.inputs.in_rust = 0,
+                NotYet::WholeProgramOff => {
+                    one.snapshot.inputs.in_rust = 1;
+                    one.snapshot.inputs.whole_program_on = false;
+                }
+            }
+            let read = &one.snapshot.inputs;
+            let what = format!("{why:?}, a report: {}", read.said.is_some());
+            assert_eq!(read.row(), Row::NotYet(why), "{what}");
+            let state = read.state_words();
+            one.select(Selection::Inputs);
+            one.focus = Focus::Files;
+            for (width, words) in [
+                (80, format!("Real inputs: {state}.")),
+                (50, "Real inputs: not yet; i says why.".into()),
+            ] {
+                let screen = text(&render(&mut one, width, 40));
+                assert!(screen.contains(&words), "{what}, {width}: {screen}");
+                assert!(!screen.contains("last check stands"), "{what}: {screen}");
+            }
+            let said = crate::explain::explain(&one, &Selection::Inputs);
+            assert!(said.card.contains(&format!("Now: {state}.")), "{said:#?}");
         }
     }
 }

@@ -5522,46 +5522,165 @@ fn a_check_without_a_run_leaves_the_program_unwritten() {
     assert!(!beside(&a.config.target).exists());
 }
 
-/// A check that finished, of Rust that changed meanwhile, and one that did not
-/// finish: the run goes on from neither. One sentence, true of both, with how
-/// the check ended; nothing is written.
+/// The run goes on from no check that did not end as a finished one, and from
+/// no report that does not stand for the program as it is now. Each case has
+/// its own sentence: of a report that does not stand, what it came to is not
+/// said, and the Inputs row's card says why it does not; of a check that did
+/// not end well, how it ended. Nothing is written.
 #[test]
 fn a_check_the_run_cannot_go_on_from_leaves_the_program_unwritten() {
-    for (finished, code, how) in [
-        (true, 0, "831 runs agree"),
-        (false, 101, "failed (exit 101)"),
-    ] {
-        let tag = format!("plan-fin-on-{code}");
+    use crate::inputs::Row;
+    use harness_core::inputs_check::Report;
+    const NOT_USED: &str = "The check on real inputs ended, but its report cannot be used as it \
+                            is: the Inputs row says why. The program was not written.";
+    // The end's code and signal, the report it left, the row after it and why
+    // its card says so, the run's sentence.
+    type Case = (
+        &'static str,
+        i32,
+        Option<fn(&mut Report)>,
+        Row,
+        &'static str,
+        &'static str,
+    );
+    let cases: [Case; 9] = [
+        (
+            "rust",
+            0,
+            Some(|r| r.pieces[0].rust = "blake3:before".into()),
+            Row::RunAgain,
+            "is from before the Rust of 1 piece changed.",
+            NOT_USED,
+        ),
+        (
+            "rust-red",
+            10 << 8,
+            Some(|r| {
+                (r.counts.identical, r.counts.different) = (828, 3);
+                r.pieces[0].rust = "blake3:before".into();
+            }),
+            Row::Differed,
+            "since then the Rust of 1 piece changed.",
+            NOT_USED,
+        ),
+        (
+            "ways",
+            0,
+            Some(|r| r.shapes.truncate(1)),
+            Row::MoreWays,
+            "But your features now describe",
+            NOT_USED,
+        ),
+        (
+            "elsewhere",
+            0,
+            Some(|r| r.ran_at = "2020-01-01T00:00:00Z".into()),
+            Row::Elsewhere,
+            "A report not known to have been made on this computer.",
+            NOT_USED,
+        ),
+        (
+            "unreadable",
+            0,
+            Some(|r| r.schema_version = 9_999),
+            Row::Unreadable,
+            "Its record could not be read.",
+            NOT_USED,
+        ),
+        (
+            "gone",
+            0,
+            None,
+            Row::NotRun,
+            "Not checked yet.",
+            "The check on real inputs ended, but its report is not there. The program was not \
+             written.",
+        ),
+        (
+            "failed",
+            101 << 8,
+            None,
+            Row::NotRun,
+            "Not checked yet.",
+            "The check on real inputs did not end well (failed (exit 101)) — read the log (L); \
+             the program was not written.",
+        ),
+        (
+            "failed-rust",
+            101 << 8,
+            Some(|r| r.pieces[0].rust = "blake3:before".into()),
+            Row::RunAgain,
+            "is from before the Rust of 1 piece changed.",
+            "The check on real inputs did not end well (failed (exit 101)) — read the log (L); \
+             the program was not written.",
+        ),
+        (
+            "stopped",
+            15,
+            None,
+            Row::NotRun,
+            "Not checked yet.",
+            "The check on real inputs did not end well (Stopped (SIGTERM)) — read the log (L); \
+             the program was not written.",
+        ),
+    ];
+    for (name, status, report, row, why, words) in cases {
+        let tag = format!("plan-fin-on-{name}");
         let tmp = TmpDir::new(&tag);
         let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
         to_the_last_recheck(&mut a, &log);
         assert_eq!(a.plan_run_step(quiet()), Command::None);
         assert_eq!(spawned(&mut a).act, Act::CheckInputs);
-        if finished {
-            let _ = with_report(&a, |r| r.pieces[0].rust = "blake3:before".into());
+        if let Some(change) = report {
+            let _ = with_report(&a, change);
+        }
+        let ended = [0, 10 << 8].contains(&status);
+        if ended {
             event(
                 &mut a,
                 r#"{"k":"inputs-check","runs":831,"identical":831,"identical_both_error":0,"skipped":0,"different":0,"linked":true,"path":"x"}"#,
             );
-            event(&mut a, r#"{"k":"result","exit":0}"#);
+            let code = status >> 8;
+            event(&mut a, &format!(r#"{{"k":"result","exit":{code}}}"#));
         }
-        reaped(&mut a, code);
+        let _ = a.on_child_exit(ExitStatus::from_raw(status));
+        assert!(a.load_now(), "{name}: the read after the reap");
         finished_now(&mut a);
-        let row = match finished {
-            true => crate::inputs::Row::RunAgain,
-            false => crate::inputs::Row::NotRun,
-        };
-        assert_eq!(a.snapshot.inputs.row(), row);
-        assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
-        assert!(a.plan_run.is_none());
-        let words = format!(
-            "The run could not go on from the check on real inputs ({how}) — read the log (L); \
-             the program was not written."
+        assert_eq!(a.snapshot.inputs.row(), row, "{name}");
+        let card = crate::inputs::card(&a.snapshot.inputs, &a.inputs_card_context());
+        assert!(
+            card.iter().any(|l| l.text.contains(why)),
+            "{name}: {card:#?}"
         );
-        assert!(last(&a).ends_with(&words), "{}", last(&a));
-        assert!(!last(&a).contains("did not finish"), "{}", last(&a));
-        assert!(!beside(&a.config.target).exists());
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}: no write");
+        assert!(a.plan_run.is_none(), "{name}");
+        assert!(last(&a).ends_with(words), "{name}: {}", last(&a));
+        for untrue in ["831", "agree", "differ", "did not finish"] {
+            assert!(!last(&a).contains(untrue), "{name}: {}", last(&a));
+        }
+        assert!(!beside(&a.config.target).exists(), "{name}");
     }
+}
+
+/// With the whole-program check off the run makes no check on real inputs and
+/// goes on to the write, which the command refuses for want of that check: the
+/// run says so, and nothing is written.
+#[test]
+fn with_the_whole_program_check_off_the_write_is_refused_and_said() {
+    let tmp = TmpDir::new("plan-fin-off");
+    let (mut a, log) = finishing_run("plan-fin-off", &tmp, RunChoice::Accept);
+    to_the_last_recheck(&mut a, &log);
+    a.snapshot.inputs.whole_program_on = false;
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+    let refused = r#"{"k":"error","kind":"refused","message":"export: the program cannot be checked before it is handed over: not run: the whole-program check is not configured for this target (add [oracle.whole_program] args = [...] to harness.toml)"}"#;
+    write_ends(&mut a, 1, &[refused.to_string()]);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    let words = "The program was not written: the program cannot be checked before it is handed \
+                 over: not run: the whole-program check is not configured for this target";
+    assert!(last(&a).contains(words), "{}", last(&a));
+    assert!(!beside(&a.config.target).exists());
 }
 
 /// A folder typed on the Program row while the run went on: the run writes

@@ -42,7 +42,7 @@ fn with_features_one_way(tag: &str) -> App {
 }
 
 /// zopfli's own features file, as the repository holds it.
-fn zopfli_features() -> Vec<u8> {
+pub(super) fn zopfli_features() -> Vec<u8> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../targets/zopfli/migration/features/features.toml");
     std::fs::read(path).unwrap()
@@ -174,7 +174,7 @@ fn one_way_for_want_of_features() {
         after.starts_with(
             "But the program was run one way only, with -c. That is because you have stated no \
              features yet: a feature that runs the program on a file can add a way. To add ways, \
-             state your features on the Features row: Space goes there."
+             state your features on the Features row. "
         ),
         "{after}"
     );

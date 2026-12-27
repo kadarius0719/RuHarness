@@ -321,25 +321,38 @@ impl App {
                 None,
             ),
             // It did not finish; or it did, and its report does not stand for
-            // the program as it is now (a piece's Rust changed meanwhile).
+            // the program as it is now (a piece's Rust changed meanwhile):
+            // what that report came to is not said, the row's card says why.
             _ => {
                 let (code, signal) = self
                     .run
                     .as_ref()
                     .and_then(|r| r.status.clone())
                     .unwrap_or_default();
-                let words = match self.run.as_ref().map(|r| &r.narrator) {
-                    Some(n) if n.ending(code, signal.as_deref()) == Ending::Refused => format!(
+                let ended = (self.run.as_ref())
+                    .map(|r| (&r.narrator, r.narrator.ending(code, signal.as_deref())));
+                let words = match ended {
+                    Some((n, Ending::Refused)) => format!(
                         "The check on real inputs was refused: {} — the program was not written.",
                         n.refusal()
                     ),
-                    Some(n) => format!(
-                        "The run could not go on from the check on real inputs ({}) — read the \
-                         log (L); the program was not written.",
+                    Some((_, Ending::Done | Ending::Red)) if read.said.is_some() => {
+                        "The check on real inputs ended, but its report cannot be used as it is: \
+                         the Inputs row says why. The program was not written."
+                            .into()
+                    }
+                    Some((_, Ending::Done | Ending::Red)) => {
+                        "The check on real inputs ended, but its report is not there. The program \
+                         was not written."
+                            .into()
+                    }
+                    Some((n, _)) => format!(
+                        "The check on real inputs did not end well ({}) — read the log (L); the \
+                         program was not written.",
                         n.outcome_words(code, signal.as_deref())
                     ),
-                    None => "The run could not go on from the check on real inputs — read the \
-                             log (L); the program was not written."
+                    None => "How the check on real inputs ended is not known — read the log (L); \
+                             the program was not written."
                         .into(),
                 };
                 (words, None)

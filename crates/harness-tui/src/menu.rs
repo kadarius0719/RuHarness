@@ -1121,7 +1121,7 @@ impl App {
                     Action::EditFeatures,
                     None,
                 ));
-            } else if !self.features.no_single_main && self.snapshot.facts.is_some() {
+            } else if self.takes_features() {
                 items.push(item(
                     format!("Write your features file (in {name})"),
                     Action::EditFeatures,

@@ -1963,8 +1963,10 @@ fn inputs(app: &App) -> Explained {
     ];
     // What is said of a report is said whole or not at all: never cut. Of one
     // from elsewhere, or an old one that found nothing, the card does not say
-    // what it came to.
-    if read.said.is_some() {
+    // what it came to. While the check cannot run, the card says why.
+    if matches!(read.row(), crate::inputs::Row::NotYet(_)) {
+        forms.push("Real inputs: not yet; i says why.".into());
+    } else if read.said.is_some() {
         forms.push("Real inputs: i says how the last check stands.".into());
     }
     let hint = fit(&forms);

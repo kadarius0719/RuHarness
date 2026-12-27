@@ -382,6 +382,12 @@ impl App {
         features_editor(std::env::var_os("VISUAL"), std::env::var_os("EDITOR"))
     }
 
+    /// The Features row takes features of this program: the scan is there and
+    /// found one file with `main`. Its menu then offers to write them.
+    pub fn takes_features(&self) -> bool {
+        !self.features.no_single_main && self.snapshot.facts.is_some()
+    }
+
     /// The kept draft of `kind`.
     pub fn draft(&self, kind: DraftKind) -> Option<&Draft> {
         match kind {
