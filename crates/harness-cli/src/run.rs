@@ -767,14 +767,8 @@ fn finish(
 /// the check on many real inputs, and what the project's own tests found, in the
 /// words `harness export` ends with ([`reach::own_tests_found`]). No run on real
 /// inputs agreed where none could be compared: that is said as it is.
-///
-/// An accepted piece's C can have been in the program that check compared, and
-/// is then named as the status names it. A report from before 2026-12-24 may
-/// mark one in the program cargo built, and still be up to date; and where no
-/// piece holds `main` cargo builds no program, so a piece whose Rust does not
-/// build now is linked as C.
 fn checks_words(ctx: &TargetContext, ledger: &Ledger) -> String {
-    use harness_core::{adopt::Made, inputs_check as ic, own_tests as ot, program, status};
+    use harness_core::{adopt::Made, inputs_check as ic, own_tests as ot};
     let (now, rel) = (ic::pieces_now(ctx), ctx.ledger_rel());
     let mut today = ic::today(ctx, &now);
     let mut nothing = None;
@@ -785,20 +779,33 @@ fn checks_words(ctx: &TargetContext, ledger: &Ledger) -> String {
     }
     let real = match nothing {
         Some(words) => format!("on many real inputs, {words}"),
-        None => {
-            let plan = Plan::load(&ledger.plan_path()).ok();
-            let units = plan.iter().flat_map(|plan| &plan.units);
-            let start = units.into_iter().find(|u| program::is_program_unit(u));
-            let said = status::real_inputs_said(&today, start.map(|u| &*u.id), &rel, None);
-            let without = said.map_or_else(String::new, |said| said.without);
-            format!("the check on many real inputs agrees{without}")
-        }
+        None => format!(
+            "the check on many real inputs agrees{}",
+            without_rust_of(ctx, &today)
+        ),
     };
     let own = OwnTests::of(&ot::today(ctx, &now), ot::suites_file(ledger), &rel);
     match reach::own_tests_found(&own) {
         Some(found) => format!("{real}; {found}"),
         None => real,
     }
+}
+
+/// ", without the Rust of …" or ", perhaps without the Rust of …", as the status
+/// says it of the check on real inputs `today`; empty when its report marks no
+/// accepted piece as C. It stands wherever `run` says that this check agrees.
+///
+/// A report from before 2026-12-24 may mark one in the program cargo built, and
+/// still be up to date; and where no piece holds `main` cargo builds no program,
+/// so a piece whose Rust does not build now is linked as C.
+fn without_rust_of(ctx: &TargetContext, today: &harness_core::inputs_check::Today) -> String {
+    use harness_core::{program, status};
+    let plan = Plan::load(&Ledger::of(ctx).plan_path()).ok();
+    let units = plan.iter().flat_map(|plan| &plan.units);
+    let start = units.into_iter().find(|u| program::is_program_unit(u));
+    let start = start.map(|u| &*u.id);
+    let said = status::real_inputs_said(today, start, &ctx.ledger_rel(), None);
+    said.map_or_else(String::new, |said| said.without)
 }
 
 /// Whether the check on many real inputs need not be made again now that
@@ -809,7 +816,8 @@ fn inputs_checked_already(ctx: &TargetContext) -> (bool, String) {
     use harness_core::inputs_check as ic;
     let now = "every piece is in Rust — now the check on many real inputs";
     let mut nothing = None;
-    let made = match ic::today(ctx, &ic::pieces_now(ctx)) {
+    let today = ic::today(ctx, &ic::pieces_now(ctx));
+    let made = match &today {
         ic::Today::Read(read) if read.state == ic::State::Fresh && read.report.agrees() => {
             nothing = ic::nothing_compared(&read.report);
             Some(read.made)
@@ -820,8 +828,10 @@ fn inputs_checked_already(ctx: &TargetContext) -> (bool, String) {
         Some(Made::Here) => (
             true,
             match nothing {
-                None => "every piece is in Rust, and the check on many real inputs agrees already"
-                    .into(),
+                None => format!(
+                    "every piece is in Rust, and the check on many real inputs agrees already{}",
+                    without_rust_of(ctx, &today)
+                ),
                 Some(nothing) => format!(
                     "every piece is in Rust, and the check on many real inputs was made already: \
                      {nothing}"
@@ -1485,6 +1495,12 @@ mod tests {
             checks_words(&ctx, &ledger),
             format!("{agrees}, without the Rust of u-a")
         );
+        let already = "every piece is in Rust, and the check on many real inputs agrees already";
+        let is = |without: &str| (true, format!("{already}{without}"));
+        assert_eq!(
+            inputs_checked_already(&ctx),
+            is(", without the Rust of u-a")
+        );
         // A report from before 2026-12-24, of the program cargo built: up to
         // date, so it is passed over, and it leaves open whether the piece's
         // Rust was in it.
@@ -1499,7 +1515,10 @@ mod tests {
         std::fs::write(main.join("Cargo.toml"), "[package]\nname = \"rs\"\n").unwrap();
         assert_eq!(ic::pieces_now(&ctx).len(), 2);
         marked("u-a");
-        assert!(inputs_checked_already(&ctx).0);
+        assert_eq!(
+            inputs_checked_already(&ctx),
+            is(", perhaps without the Rust of u-a")
+        );
         let perhaps = format!("{agrees}, perhaps without the Rust of u-a");
         assert_eq!(checks_words(&ctx, &ledger), perhaps);
         suite("rust-does-not-pass");

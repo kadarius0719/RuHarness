@@ -8143,7 +8143,9 @@ check on many real inputs agrees — now the program is written`, or `run: on ma
 be compared — …`. An accepted piece whose C was in that program, or may have been, is named as the status
 names it: `the check on many real inputs agrees, perhaps without the Rust of u-caller` of a report from
 before 2026-12-24 that is still up to date, `…, without the Rust of u-caller` where no piece holds `main`
-and that piece's Rust does not build now. Of the project's own tests the run runs none and goes on
+and that piece's Rust does not build now; the line that says the check is passed over names it the same way
+(`run: every piece is in Rust, and the check on many real inputs agrees already, perhaps without the Rust
+of u-caller`). Of the project's own tests the run runs none and goes on
 whatever their report holds, but a finding there is said after it, in the words the last line of `export`
 has for it (`harness_core::reach::own_tests_found`): `…; 1 suite of the project's own tests passed with
 the C and did not pass with the Rust — now the program is written` (`…, and something is different
