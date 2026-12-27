@@ -91,10 +91,13 @@ run steps 6, 7 and 8 for every piece in turn (each green try accepted through Ac
 checks), and re-check at the end every piece not yet checked on the program as it then stands
 (those it accepted, and those due a re-check from before the run). When it accepted a piece
 itself and the program is then finished, it goes on by itself: it checks the whole program on real
-inputs and, when the runs compared agree, writes the program to the folder its dialog named (`With y,
-once the last piece is accepted the program is also checked on real inputs and, when the runs
-compared agree, written to ~/cmark-rust as cmark (a folder of its own, outside this project).`, shown
-only when the run holds the program's start and a folder and a name can be proposed). The status
+inputs and writes the program to the folder its dialog named (`With y, once the last piece is
+accepted the program is also checked on real inputs and written to ~/cmark-rust as cmark (a folder of
+its own, outside this project), unless a check speaks against it: the run then stops before the write
+and says which.`, shown
+only when the run holds the program's start and a folder and a name can be proposed). It stops before
+the write when runs differ, when no run could be compared, and while your own tests have a finding on
+record that was made on this computer: they passed with the C and did not pass with the Rust. The status
 line says `checking on real inputs`, then `writing the Rust program` (the check is passed over when
 its last report was made on this computer, is up to date and its runs agree; one that came with the
 project, or that an older version made and that leaves open whether a piece's C was in the program, is
@@ -105,7 +108,8 @@ too, so nothing is written and its end line says why); the
 end line and the run's card add `831 real-input runs agree with the C. The program is written to ~/cmark-rust: build it
 there with cargo build --release.` (`…agree with the C, run one way only.` when the check ran the
 program one way), or why it was not written (`3 of 831 real-input runs differ:
-the program was not written.`, a sample that differs, a folder refused with the way out), and
+the program was not written.`, or `No real-input run could be compared: the program was not written. To
+write it all the same: Write the Rust program to a folder, on the Program row.`, a sample that differs, a folder refused with the way out), and
 the Next step offers what is left. While a run is offered, its
 line is the tool row's Next step even when pieces are due a re-check: the run's end takes them.
 Each piece gets a new chat (`— a new chat for u-node (piece 4 of 17) —` in the chat pane; the
