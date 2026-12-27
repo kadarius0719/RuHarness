@@ -185,6 +185,13 @@ The screen and the command line use different words for the same things:
 - `✗ failing`: the judge's last check failed; `v` shows each check, the failed
   ones first, the judge's and your scenarios under headings of their own.
 - A greyed menu item says what it does and why it cannot run now, under the menu.
+- `Cannot read the project: shown as last read. i says why, g reads again.`: a file the
+  cockpit reads was saved with a mistake (often `harness.toml`). The line stays until a
+  read succeeds; the screen shows the project as it was last read. `i` has the whole
+  reason. Put the file right, then press Space or `g`. Until then the run of the
+  plan, the re-check of all pieces and the set-up do not start. A run or a re-check that
+  was already going is not stopped by this: at most of its steps it goes on by the project
+  as it was last read.
 
 ## Keys
 
@@ -194,7 +201,8 @@ The screen and the command line use different words for the same things:
 | `Enter` | everything you can do with the row; the line under the menu says what each item does |
 | `↑` `↓` | move |
 | `Tab` | the other pane (the chat, when it is on) |
-| `i` | what is this row; in a menu, what the highlighted act does |
+| `i` | what is this row; in a menu, what the highlighted act does; while the project cannot be read, why |
+| `g` | read the project again |
 | `L` | what happened: the log |
 | `s` | the start screen: where the program is, and Space for the next thing |
 | `d` | on the start screen: every step, by hand (this detail view); a run or a step in hand goes on |
