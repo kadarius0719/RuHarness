@@ -376,7 +376,8 @@ fn steps(dir: &Path, rust_dir: &Path, target: &TargetArg) -> std::result::Result
             "harness inputs check",
             crate::inputs::cmd_check(target.clone(), false, None),
         )?;
-        tell_under(inputs_line(target)?);
+        let report = harness_core::inputs_check::load(&Ledger::of(&target.load()?));
+        tell_under(inputs_line(report.as_ref())?);
         ok(
             "harness export",
             crate::export::cmd_export(target.clone(), Some(rust_dir), Some(program::NAME), false),
@@ -445,13 +446,16 @@ fn in_words(items: &[String]) -> String {
     }
 }
 
-/// "N runs on real inputs: …", from the record the check wrote.
-fn inputs_line(target: &TargetArg) -> Result<String> {
-    let ledger = Ledger::of(&target.load()?);
-    let report = harness_core::inputs_check::load(&ledger)
-        .ok_or_else(|| anyhow!("the check on real inputs left no record"))?;
+/// "N runs on real inputs: …", from the record the check wrote. One that
+/// compared nothing says nothing of the Rust: the demo ends there, as at a
+/// difference.
+fn inputs_line(report: Option<&harness_core::inputs_check::Report>) -> Result<String> {
+    let report = report.ok_or_else(|| anyhow!("the check on real inputs left no record"))?;
     if !report.agrees() {
         anyhow::bail!("the check on real inputs found a difference");
+    }
+    if let Some(nothing) = harness_core::inputs_check::nothing_compared(report) {
+        anyhow::bail!("the check on real inputs compared nothing: {nothing}");
     }
     Ok(format!(
         "{} runs on real inputs: the Rust program and the C program agree on every one{}",
@@ -620,6 +624,41 @@ mod tests {
         assert!(all.iter().all(|l| !l.contains("--all")));
         assert_eq!(typed(Path::new("my demo")), "'my demo'");
         assert_eq!(typed(Path::new("./harness-demo")), "./harness-demo");
+    }
+
+    /// The Rust is said to agree only where a run was compared.
+    #[test]
+    fn a_check_that_compared_nothing_ends_the_demo() {
+        use harness_core::inputs_check::{Counts, Report};
+        let of = |identical: u64, skipped: u64, different: u64| {
+            let counts = Counts {
+                runs: identical + skipped + different,
+                identical,
+                different,
+                skipped: [("c-timed-out".to_string(), skipped)].into(),
+                ..Counts::default()
+            };
+            let report = serde_json::json!({
+                "schema": "s", "schema_version": 1, "ran_at": "",
+                "programs": {"c": "c", "mixed": "m"}, "pieces": [], "run_timeout_secs": 10,
+                "shapes": [], "shapes_left_out": 0, "counts": counts, "differences": []
+            });
+            let report: Report = serde_json::from_value(report).unwrap();
+            inputs_line(Some(&report)).map_err(|e| e.to_string())
+        };
+        let agree = "runs on real inputs: the Rust program and the C program agree on every one";
+        assert_eq!(of(4, 0, 0), Ok(format!("4 {agree}")));
+        assert_eq!(of(3, 1, 0), Ok(format!("4 {agree} that could be compared")));
+        let nothing = "the check on real inputs compared nothing";
+        assert_eq!(
+            of(0, 4, 0),
+            Err(format!("{nothing}: no run could be compared"))
+        );
+        assert_eq!(of(0, 0, 0), Err(format!("{nothing}: no run was made")));
+        assert_eq!(
+            of(3, 0, 1),
+            Err("the check on real inputs found a difference".into())
+        );
     }
 
     #[test]
