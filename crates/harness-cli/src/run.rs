@@ -13,6 +13,7 @@ use harness_core::attempts::{self, AttemptRecord};
 use harness_core::ledger::Ledger;
 use harness_core::not_judged::KeptFor;
 use harness_core::plan_run::{self, Asks, Step, Taken};
+use harness_core::reach::{self, OwnTests};
 use harness_core::waiting::KEPT_ASKS_ONLY;
 use harness_core::{Error, Facts, Plan, TargetContext};
 use serde::Serialize;
@@ -743,14 +744,14 @@ fn finish(
     if args.to.is_none() && harness_core::export::load_record(ledger).is_none() {
         out(format!(
             "run: {} — next, write the program: `{}`",
-            checks_words(ledger),
+            checks_words(ctx, ledger),
             export_command(ctx, ledger, args)
         ));
         return Ok(0);
     }
     out(format!(
         "run: {} — now the program is written",
-        checks_words(ledger)
+        checks_words(ctx, ledger)
     ));
     crate::export::cmd_export(
         args.target.clone(),
@@ -760,13 +761,23 @@ fn finish(
     )
 }
 
-/// How the checks came out, before the program is written. No run on real
-/// inputs agreed where none could be compared: that is said as it is.
-fn checks_words(ledger: &Ledger) -> String {
-    use harness_core::inputs_check as ic;
-    match ic::load(ledger).as_ref().and_then(ic::nothing_compared) {
-        Some(words) => format!("on many real inputs, {words}"),
-        None => "every check agrees".into(),
+/// How the checks of the whole program came out, before it is written. No run
+/// on real inputs agreed where none could be compared: that is said as it is.
+/// What the project's own tests found is said in the words `harness export` ends
+/// with ([`reach::own_tests_found`]).
+fn checks_words(ctx: &TargetContext, ledger: &Ledger) -> String {
+    use harness_core::{inputs_check as ic, own_tests as ot};
+    let real = ic::load(ledger).as_ref().and_then(ic::nothing_compared);
+    let real = real.map(|words| format!("on many real inputs, {words}"));
+    let own = ot::today(ctx, &ic::pieces_now(ctx));
+    let own = OwnTests::of(&own, ot::suites_file(ledger), &ctx.ledger_rel());
+    let said: Vec<String> = real
+        .into_iter()
+        .chain(reach::own_tests_found(&own))
+        .collect();
+    match said.is_empty() {
+        true => "every check agrees".into(),
+        false => said.join("; "),
     }
 }
 
@@ -1285,7 +1296,7 @@ mod tests {
     /// known to have been made here.
     #[test]
     fn a_report_that_came_with_the_project_does_not_stand_for_the_check() {
-        use harness_core::{adopt, inputs_check as ic};
+        use harness_core::{adopt, inputs_check as ic, own_tests as ot};
         adopt::testing::adoption_file();
         let root = std::env::temp_dir().join(format!(
             "harness-cli-run-came-{}-{}",
@@ -1368,7 +1379,7 @@ mod tests {
             )
         );
         let ledger = Ledger::of(&ctx);
-        assert_eq!(checks_words(&ledger), "every check agrees");
+        assert_eq!(checks_words(&ctx, &ledger), "every check agrees");
         // No run compared: passed over as before, and never said to agree.
         write_of(&harness_core::ledger::now_utc(), 0);
         assert_eq!(
@@ -1381,10 +1392,48 @@ mod tests {
             )
         );
         assert_eq!(
-            checks_words(&ledger),
+            checks_words(&ctx, &ledger),
             "on many real inputs, no run could be compared"
         );
+        // What the project's own tests found is said as `harness export` says it,
+        // whether the real inputs agreed or none could be compared.
+        write(&harness_core::ledger::now_utc());
+        let suite = |outcome: &str| {
+            let report = serde_json::json!({
+                "schema": ot::SCHEMA_NAME, "schema_version": ot::SCHEMA_VERSION,
+                "tool": null,
+                "suites": [{
+                    "suite": {"name": "cli", "first": [], "run": "sh t.sh {program}",
+                              "program": null, "env": {}, "minutes": 30},
+                    "ran_at": harness_core::ledger::now_utc(), "outcome": outcome,
+                    "program": "t", "pieces": 1, "stay_c": 0,
+                    "accepted": [{"unit": "u-a", "rust": pieces[0].1, "in_use": "rust"}],
+                    "runs": []
+                }]
+            });
+            let path = ot::report_path(&ledger);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, report.to_string()).unwrap();
+        };
+        for nothing_found in ["passes", "c-does-not-pass", "not-started"] {
+            suite(nothing_found);
+            assert_eq!(checks_words(&ctx, &ledger), "every check agrees");
+        }
+        suite("rust-does-not-pass");
+        let found = "1 suite of the project's own tests passed with the C and did not pass with \
+                     the Rust";
+        assert_eq!(checks_words(&ctx, &ledger), found);
+        write_of(&harness_core::ledger::now_utc(), 0);
+        assert_eq!(
+            checks_words(&ctx, &ledger),
+            format!("on many real inputs, no run could be compared; {found}")
+        );
+        write(&harness_core::ledger::now_utc());
         std::fs::write(root.join(rust), "// 2\n").unwrap();
+        assert_eq!(
+            checks_words(&ctx, &ledger),
+            format!("{found}, and something is different since")
+        );
         assert_eq!(
             inputs_checked_already(&ctx),
             (
