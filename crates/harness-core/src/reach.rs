@@ -2531,6 +2531,9 @@ pub fn one_line(reach: &Reach) -> String {
             if c.skipped_total() > 0 {
                 said.push_str(&format!(", {} skipped", thousands(c.skipped_total())));
             }
+            if let Some(nothing) = ic::nothing_compared(r) {
+                said.push_str(&format!(", so {nothing}"));
+            }
             said.push_str(&of.without);
             said
         }
@@ -3428,6 +3431,13 @@ mod tests {
                  {PROGRAM}; the C or the scenarios may have changed since."
             ),
         );
+        assert!(one_line(&r).contains(
+            " in 2 forms of the command), 0 ending with the same error on both sides, 12 skipped, \
+             so no run could be compared. The README"
+        ));
+        // One run compared is no such check.
+        r.real_inputs = current(of_runs(12, 0, 11));
+        assert!(one_line(&r).contains(" on both sides, 11 skipped. The README"));
         let mut did_not_link = report();
         did_not_link.mixed_link = Some("ld: no".into());
         r.real_inputs = current(did_not_link);
