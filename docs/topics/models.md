@@ -28,7 +28,7 @@ In the cockpit, every model item goes through the chat. On a unit, **Make the te
 
 The chat can also **propose** your features and workloads. On the Features row, **Propose features — ask in chat** (on the Speed row, **Propose a workload — ask in chat**) types the question into the chat; the chat reads the program through the harness and writes its proposal with the harness tool `harness_features_propose` (or `harness_workloads_propose`), which checks it by the same rules your save uses and writes only `features.proposed.toml` (or `workloads.proposed.toml`) beside your file, with a header naming the chat's model and the date. The proposal is the model's; the file stays yours: the cockpit opens the proposal in your editor as your draft, and only your save writes it.
 
-If Claude Code is not installed or not signed in, the cockpit says so before anything runs — a dialog titled `Claude Code is not installed` or `Claude Code is not signed in`, with the steps. If it is not installed, install [Claude Code](https://claude.com/claude-code) first. Then:
+If Claude Code is not installed, the cockpit says so before the chat starts. A missing sign-in shows only once the chat has started: until then the start screen can say `Claude Code, signed in with your Claude subscription` without having checked. To know beforehand, do steps 1 to 3 below. The cockpit has a dialog for each, `Claude Code is not installed` and `Claude Code is not signed in`, with the steps. If it is not installed, install [Claude Code](https://claude.com/claude-code) first. Then:
 
 1. Open a plain Terminal window (not the terminal inside the Claude app).
 2. Type `claude auth login` and press Return; follow the sign-in it shows.
