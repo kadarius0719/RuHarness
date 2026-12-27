@@ -252,8 +252,30 @@ impl App {
         )
     }
 
-    /// The dialog's lines (three at most): where and under which name; that
-    /// it is checked first and the project does not change; the files of
+    /// What the checks of the whole program say today that a person should know
+    /// before writing it by hand: the check on real inputs, unless it is up to
+    /// date and its runs agree, in the words of the Inputs row; and a finding of
+    /// the project's own tests, in the words `harness export` ends with. Empty
+    /// when neither has anything to say.
+    pub fn write_checks_words(&self) -> Vec<String> {
+        use crate::inputs::Row as Inputs;
+        let read = &self.snapshot.inputs;
+        let agrees = matches!(
+            read.row(),
+            Inputs::Agree | Inputs::PieceInC | Inputs::MoreWays
+        );
+        let inputs = (!agrees).then(|| {
+            let words = read.state_words();
+            format!("Real inputs: {}.", words.trim_end_matches('.'))
+        });
+        let held = self.snapshot.held_back();
+        let found = crate::own_tests::finding(&held).map(|found| format!("{found}."));
+        inputs.into_iter().chain(found).collect()
+    }
+
+    /// The dialog's lines (three at most): where and under which name; what
+    /// the checks say, when they say something ([`App::write_checks_words`]);
+    /// that it is checked first and the project does not change; the files of
     /// an earlier write there replaced, when there are some.
     pub fn write_dialog_lines(&self, p: &Pending) -> Vec<String> {
         let (folder, name) = Self::write_of(p);
@@ -263,23 +285,24 @@ impl App {
             .as_deref()
             .map(|f| self.shown_path(f, width))
             .unwrap_or_default();
-        let mut lines = vec![
-            match &name {
-                Some(n) => format!("To {shown} as {n}."),
-                None => format!("To {shown}. Give the program its name first: press r."),
-            },
-            BUILT_FIRST.to_string(),
-        ];
-        let replaced = folder.as_deref().is_some_and(earlier_write_there);
-        if replaced {
-            if p.argv.iter().any(|a| a == "--allow-unsandboxed") {
-                // The sandbox's line takes the third: said in the second.
-                lines[1] = format!("{BUILT_FIRST} {REPLACED}");
-            } else {
-                lines.push(REPLACED.into());
-            }
+        let to = match &name {
+            Some(n) => format!("To {shown} as {n}."),
+            None => format!("To {shown}. Give the program its name first: press r."),
+        };
+        let checks = self.write_checks_words().join(" ");
+        let mut rest = vec![BUILT_FIRST.to_string()];
+        if folder.as_deref().is_some_and(earlier_write_there) {
+            rest.push(REPLACED.into());
         }
-        lines
+        let unsandboxed = p.argv.iter().any(|a| a == "--allow-unsandboxed");
+        let rest = match (checks.is_empty(), unsandboxed) {
+            (true, false) => rest,
+            // The sandbox's line takes the third: all is said in the second.
+            (true, true) => vec![rest.join(" ")],
+            (false, true) => vec![format!("{checks} {}", rest.join(" "))],
+            (false, false) => vec![checks, rest.join(" ")],
+        };
+        [vec![to], rest].concat()
     }
 
     /// The act's card (`i` in its dialog): what it does at length.
@@ -289,7 +312,7 @@ impl App {
             .as_deref()
             .map(|f| self.shown_path(f, usize::MAX))
             .unwrap_or_default();
-        vec![
+        let mut lines = vec![
             "Builds the finished program in a scratch folder with cargo alone, then runs it and \
              the C program on the judge's three samples and compares what they print."
                 .into(),
@@ -307,7 +330,9 @@ impl App {
              there stays."
                 .into(),
             "Nothing in your project changes.".into(),
-        ]
+        ];
+        lines.extend(self.write_checks_words());
+        lines
     }
 
     /// The card's context at `width` columns: paths with `~`, cut to fit

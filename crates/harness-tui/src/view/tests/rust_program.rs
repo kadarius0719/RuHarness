@@ -29,7 +29,7 @@ fn show(what: &str, screen: &str) {
 
 /// Words no screen of this row may say: the command's, its files', its
 /// internals'.
-const NEVER: [&str; 6] = [
+pub(crate) const NEVER: [&str; 6] = [
     "harness export",
     "export.json",
     "marker",
@@ -218,7 +218,7 @@ fn view_words(screen: &str) -> String {
 }
 
 /// A screen's words joined with one space (a popup's across its rows).
-fn words(screen: &str) -> String {
+pub(crate) fn words(screen: &str) -> String {
     screen
         .lines()
         .map(|l| l.trim_matches(|c: char| c == '│' || c == ' '))

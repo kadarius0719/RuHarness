@@ -87,3 +87,171 @@ fn a_read_knows_what_holds_the_write_back() {
     let app = crate::app::tests::app_of_path(&root);
     assert_eq!(app.snapshot.held_back(), [HeldBack::OwnTests(FOUND.into())]);
 }
+
+/// The write dialog in every state of the check on real inputs, with the
+/// project's own tests clean and with a finding: one line more where a state has
+/// something to say, in the words of the Inputs row; none where a report of the
+/// program as it is agrees. Drawn at 80 columns, its buttons whole.
+#[test]
+fn the_write_dialog_says_what_the_checks_say() {
+    use crate::app::rust_program_acts::{BUILT_FIRST, REPLACED};
+    use crate::inputs::Row;
+    let root = crate::testutil::scratch_target("targets/zopfli", "held-dialog");
+    super::rust_program::accept_start(&root);
+    let base = crate::app::tests::app_of_path(&root);
+    let old = |r: &mut Report| r.pieces[0].rust = "blake3:older".into();
+    type Change<'a> = &'a dyn Fn(&mut Report);
+    let states: [(Row, Option<Change>, &str); 13] = [
+        (Row::NotRun, None, "Real inputs: not checked yet."),
+        (Row::Agree, Some(&|_| {}), ""),
+        (
+            Row::MoreWays,
+            Some(&|r| {
+                r.shapes.truncate(1);
+            }),
+            "",
+        ),
+        (
+            Row::Perhaps,
+            Some(&|r| {
+                r.pieces
+                    .iter_mut()
+                    .find(|p| p.unit == super::make_faster::U)
+                    .unwrap()
+                    .in_use = "c".into();
+            }),
+            "Real inputs: 831 runs agree, perhaps without the Rust of u001-katajainen.",
+        ),
+        (
+            Row::NoneCompared,
+            Some(&all_skipped),
+            "Real inputs: no run could be compared.",
+        ),
+        (
+            Row::NoRun,
+            Some(&|r| r.counts = Default::default()),
+            "Real inputs: no run was made.",
+        ),
+        (
+            Row::Differ,
+            Some(&super::inputs::differ),
+            "Real inputs: 3 of 831 runs differ.",
+        ),
+        (
+            Row::NoLink,
+            Some(&|r| {
+                r.counts = Default::default();
+                r.mixed_link = Some("ld: no".into());
+            }),
+            "Real inputs: the program with your Rust pieces does not link.",
+        ),
+        (
+            Row::RunAgain,
+            Some(&old),
+            "is from before the Rust of 1 piece changed.",
+        ),
+        (
+            Row::Differed,
+            Some(&|r| {
+                super::inputs::differ(r);
+                old(r);
+            }),
+            "since then the Rust of 1 piece changed.",
+        ),
+        (
+            Row::Elsewhere,
+            Some(&|r| r.ran_at = "2020-01-01T00:00:00Z".into()),
+            "a report not known to have been made on this computer: check the real inputs here.",
+        ),
+        (
+            Row::Unreadable,
+            Some(&|r| r.schema_version = 9_999),
+            "Real inputs: its record could not be read",
+        ),
+        (
+            Row::NotYet(crate::inputs::NotYet::WholeProgramOff),
+            None,
+            "Real inputs: not set up yet: the whole-program check is off.",
+        ),
+    ];
+    let report = ic::report_path(&Ledger::new(&root));
+    for outcome in ["passes", "rust-does-not-pass"] {
+        write_own_tests(&root, outcome, true);
+        for (row, change, words) in &states {
+            let what = format!("{row:?}, own tests: {outcome}");
+            let mut app = match change {
+                Some(change) => with_report(&base, change),
+                None => {
+                    if report.exists() {
+                        std::fs::rename(&report, report.with_extension("aside")).unwrap();
+                    }
+                    crate::app::tests::app_of_path(&root)
+                }
+            };
+            if matches!(row, Row::NotYet(_)) {
+                app.snapshot.inputs.whole_program_on = false;
+            }
+            super::rust_program::all_in_rust(&mut app);
+            app.home = root.parent().map(std::path::Path::to_path_buf);
+            assert_eq!(app.snapshot.inputs.row(), *row, "{what}");
+            let p = app
+                .act_argv(crate::app::Act::WriteProgram, None, None, None)
+                .unwrap();
+            let (_, lines) = app.dialog_words(&p);
+            let found = outcome == "rust-does-not-pass";
+            let said = app.write_checks_words().join(" ");
+            assert_eq!(
+                said.is_empty(),
+                words.is_empty() && !found,
+                "{what}: {said}"
+            );
+            assert!(said.contains(words), "{what}: {said}");
+            assert_eq!(
+                said.ends_with(&format!("{FOUND}.")),
+                found,
+                "{what}: {said}"
+            );
+            assert!(!said.contains(".."), "{what}: {said}");
+            let mut want = vec![lines[0].clone()];
+            want.extend((!said.is_empty()).then(|| said.clone()));
+            want.push(BUILT_FIRST.into());
+            assert_eq!(lines, want, "{what}");
+            app.ask(p);
+            let screen = super::text(&super::render(&mut app, 80, 24));
+            if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
+                eprintln!("===== the write dialog: {what} =====\n{screen}");
+            }
+            let all = super::rust_program::words(&screen);
+            assert!(all.contains(&said), "{what}: {screen}");
+            assert!(screen.contains("[ Write it  y ]"), "{what}: {screen}");
+            // "Its record could not be read" is the Inputs row's own.
+            let never = super::rust_program::NEVER.iter();
+            for w in never.filter(|_| *row != Row::Unreadable) {
+                assert!(!screen.contains(w), "{what}: {w}: {screen}");
+            }
+        }
+    }
+
+    // Over an earlier write, and with the sandbox's line: nothing is lost of the
+    // three lines there are.
+    let mut app = with_report(&base, all_skipped);
+    super::rust_program::all_in_rust(&mut app);
+    super::rust_program::write_marker(&super::rust_program::beside(&root), "p");
+    let mut p = app
+        .act_argv(crate::app::Act::WriteProgram, None, None, None)
+        .unwrap();
+    let said = format!("Real inputs: no run could be compared. {FOUND}.");
+    let (_, lines) = app.dialog_words(&p);
+    assert_eq!(
+        lines[1..],
+        [said.clone(), format!("{BUILT_FIRST} {REPLACED}")]
+    );
+    p.argv.push("--allow-unsandboxed".into());
+    let (_, lines) = app.dialog_words(&p);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[1], format!("{said} {BUILT_FIRST} {REPLACED}"));
+    assert!(app.write_card_lines(&p).ends_with(&[
+        "Real inputs: no run could be compared.".to_string(),
+        format!("{FOUND}.")
+    ]));
+}
