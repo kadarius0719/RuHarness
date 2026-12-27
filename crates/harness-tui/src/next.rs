@@ -28,6 +28,10 @@ pub const CHAT_ANSWERING_NEXT: &str = "the chat is answering — nothing to do; 
 /// ([`App::piece_waits_for_project`]).
 pub const WAITS_FOR_PROJECT_NEXT: &str = "its question goes on once the project can be read";
 
+/// The same between the person's stop of the run of the plan and its end
+/// ([`App::piece_run_stops`]).
+pub const RUN_STOPS_NEXT: &str = "nothing to do yet — the plan run is stopping";
+
 /// The Next step of a piece (or its try) whose try a chat asked for and
 /// left unanswered, when no chat answers it now (the cockpit was started
 /// again, or the chat ended its reply first): the person has no answer to
@@ -617,7 +621,8 @@ impl App {
             UnitState::Waiting
             | UnitState::Kept
             | UnitState::ChatAnswering
-            | UnitState::WaitsForProject => self.waiting_advice(unit),
+            | UnitState::WaitsForProject
+            | UnitState::RunStops => self.waiting_advice(unit),
             // The piece holding main, once it can move, takes the stage
             // words of a piece whose test program is ready: it has none.
             UnitState::RustGreen
@@ -849,6 +854,9 @@ impl App {
     pub fn waiting_advice(&self, unit: &crate::model::UnitView) -> Advice {
         if self.piece_waits_for_project(&unit.unit.id) {
             return advice(WAITS_FOR_PROJECT_NEXT, None);
+        }
+        if self.piece_run_stops(&unit.unit.id) {
+            return advice(RUN_STOPS_NEXT, None);
         }
         // The chat answers it now: nothing is the person's, no file named.
         if self.chat_answering(&unit.unit.id) {

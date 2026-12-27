@@ -911,6 +911,8 @@ pub(crate) const CHAT_ANSWERING_CLAUSE: &str = "the chat is answering its questi
 /// The same while its question waits for the project.
 pub(crate) const WAITS_FOR_PROJECT_CLAUSE: &str =
     "its question waits until the project can be read";
+/// The same between the person's stop of the run and its end.
+pub(crate) const RUN_STOPS_CLAUSE: &str = "its question waits while the plan run is stopping";
 
 /// A unit's state as a clause after "; ".
 fn unit_state_clause(s: &UnitState) -> String {
@@ -933,6 +935,7 @@ fn unit_state_clause(s: &UnitState) -> String {
         UnitState::Kept => "its Rust is kept, and the judge could say nothing of it yet".into(),
         UnitState::ChatAnswering => CHAT_ANSWERING_CLAUSE.into(),
         UnitState::WaitsForProject => WAITS_FOR_PROJECT_CLAUSE.into(),
+        UnitState::RunStops => RUN_STOPS_CLAUSE.into(),
         UnitState::MovesLast => MOVES_LAST_CLAUSE.into(),
         UnitState::LastReady => LAST_READY_CLAUSE.into(),
         UnitState::NoTestPossible => NO_TEST_POSSIBLE_NOW.into(),

@@ -2428,3 +2428,37 @@ fn a_read_begun_before_the_end_leaves_the_one_after_it_to_be_made() {
     assert!(a.on_loaded(Ok(after), LoadWhy::Reaped));
     assert!(!a.end_to_read && a.asks.outcome.is_empty());
 }
+
+/// The piece's row while its run is stopping, in a window of 80 columns: the
+/// words whole, and after the stop those of what the chat's kept request
+/// waits for.
+#[test]
+fn a_stopping_runs_piece_says_so_whole_in_80_columns() {
+    let tmp = TmpDir::new("plan-waits-row");
+    let (mut a, log) = started("plan-waits-row", &tmp);
+    a.focus = Focus::Files;
+    at_the_answer(&mut a, &log);
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    // The chat's answer is kept: nothing goes on before a read is good.
+    answers(&mut a, &log);
+    let s = screen_of(&mut a, 80, 40);
+    assert!(s.contains("⚑ u-cache waits for the project"), "{s}");
+    // Esc, a read on its way: whether it goes on at all is not known yet.
+    a.loading = true;
+    a.plan_run_esc();
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let s = screen_of(&mut a, 80, 40);
+    assert!(s.contains("⚑ u-cache the run is stopping"), "{s}");
+    // That read has failed and the run is over; the answer is still kept, and
+    // is asked of the person's project with the first good read.
+    fails(&mut a, LoadWhy::Tick);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none(), "{}", status(&a));
+    let s = screen_of(&mut a, 80, 40);
+    assert!(s.contains("⚑ u-cache waits for the project"), "{s}");
+    mistake.mend();
+    lands(&mut a);
+    let s = screen_of(&mut a, 80, 40);
+    assert!(s.contains("⚑ u-cache the chat is answering"), "{s}");
+}

@@ -8886,9 +8886,10 @@ impl App {
     /// Set each waiting piece's state from [`App::chat_answering`]:
     /// `Waiting` becomes `ChatAnswering` while the chat answers it, or
     /// `WaitsForProject` while a run waits for the project
-    /// ([`App::piece_waits_for_project`]) or `Busy` while its answer is judged
-    /// ([`App::answer_judged`]), and back once none is so (the ledger's read
-    /// only ever says `Waiting`).
+    /// ([`App::piece_waits_for_project`]), `RunStops` while the run that has it
+    /// in hand is stopping ([`App::piece_run_stops`]) or `Busy` while its
+    /// answer is judged ([`App::answer_judged`]), and back once none is so
+    /// (the ledger's read only ever says `Waiting`).
     /// Run after every read and before every frame. Whether a state changed.
     pub fn sync_chat_answering(&mut self) -> bool {
         let mut changed = false;
@@ -8896,6 +8897,8 @@ impl App {
             let id = &unit.unit.id;
             let now = if self.piece_waits_for_project(id) {
                 UnitState::WaitsForProject
+            } else if self.piece_run_stops(id) {
+                UnitState::RunStops
             } else if self.chat_answering(id) {
                 UnitState::ChatAnswering
             } else if self.answer_judged(id) {
@@ -8911,6 +8914,7 @@ impl App {
                 UnitState::Waiting
                     | UnitState::ChatAnswering
                     | UnitState::WaitsForProject
+                    | UnitState::RunStops
                     | UnitState::Busy(files::Busy::Judging)
             );
             if waiting && info.state != now {

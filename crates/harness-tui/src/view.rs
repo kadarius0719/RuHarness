@@ -1680,6 +1680,8 @@ fn unit_record(app: &App, unit: &UnitView, width: usize) -> Vec<Line<'static>> {
                     match chat {
                         Some(crate::files::WAITS_FOR_PROJECT_WORD) =>
                             "it stopped at a question that waits for the project",
+                        Some(crate::files::RUN_STOPS_WORD) =>
+                            "it stopped at a question that waits while the run is stopping",
                         Some(_) => "it stopped at a question the chat is answering",
                         None => outcome_gloss(&r.outcome),
                     }

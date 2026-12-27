@@ -532,6 +532,13 @@ impl UnitView {
         self.waiting.iter().filter(move |w| w.holds_up(new_one))
     }
 
+    /// It waits for the judge alone: every try it goes no further before has
+    /// its answer, kept until the judge can judge it, and no question is open.
+    pub fn only_kept(&self) -> bool {
+        let mut waiting = self.held_up_by().peekable();
+        waiting.peek().is_some() && waiting.all(|w| w.not_judged.is_some())
+    }
+
     /// Its Rust came from a steered try whose note the harness wrote from
     /// the Speed measurement ([`harness_core::attempts::speed_note_by`]):
     /// its words read "(made faster)" where a hand-noted try's read

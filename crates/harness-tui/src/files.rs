@@ -505,6 +505,8 @@ pub const NO_TEST_POSSIBLE_WORD: &str = "stays C (no test found)";
 pub(crate) const CHAT_ANSWERING_WORD: &str = "the chat is answering";
 /// The word of a piece whose question waits for the project.
 pub(crate) const WAITS_FOR_PROJECT_WORD: &str = "waits for the project";
+/// The same between the person's stop of the run and its end.
+pub(crate) const RUN_STOPS_WORD: &str = "the run is stopping";
 
 /// The row word of a piece the plan set aside (fix 4 of the newcomer walk:
 /// was "blocked").
@@ -845,6 +847,9 @@ pub enum UnitState {
     /// Nothing is the person's to do for the piece. Set like
     /// [`UnitState::ChatAnswering`] (`App::piece_waits_for_project`).
     WaitsForProject,
+    /// `⚑ the run is stopping`: the same, once the person stopped the run of
+    /// the plan and a read is still on its way (`App::piece_run_stops`).
+    RunStops,
     /// `· moves last (the program's start)`: pending, the piece defines the
     /// program's `main` (its plan symbols name it) and cannot move yet: it
     /// moves last, when every other piece is accepted in Rust and the
@@ -896,7 +901,8 @@ impl UnitState {
             UnitState::Waiting
             | UnitState::Kept
             | UnitState::ChatAnswering
-            | UnitState::WaitsForProject => "⚑",
+            | UnitState::WaitsForProject
+            | UnitState::RunStops => "⚑",
             UnitState::MovesLast | UnitState::NoTestPossible => "·",
             UnitState::TestProgramReady | UnitState::LastReady => "◈",
             UnitState::TestProgramStale | UnitState::NoTestProgram => "◇",
@@ -923,6 +929,7 @@ impl UnitState {
             UnitState::Kept => "Rust kept, not judged yet".into(),
             UnitState::ChatAnswering => CHAT_ANSWERING_WORD.into(),
             UnitState::WaitsForProject => WAITS_FOR_PROJECT_WORD.into(),
+            UnitState::RunStops => RUN_STOPS_WORD.into(),
             // What is in its way is said on its card and in the greyed
             // items, not in the row (the row stays short).
             UnitState::MovesLast => MOVES_LAST_WORD.into(),
@@ -950,7 +957,7 @@ impl UnitState {
             UnitState::Waiting => "waiting".into(),
             UnitState::Kept => "kept".into(),
             UnitState::ChatAnswering => "in chat".into(),
-            UnitState::WaitsForProject => "waits".into(),
+            UnitState::WaitsForProject | UnitState::RunStops => "waits".into(),
             // Its whole word does not fit beside six letters of its name;
             // what it means does.
             UnitState::MovesLast => "last".into(),
@@ -1436,9 +1443,7 @@ pub fn unit_state(unit: &UnitView) -> UnitState {
     }
     if status == "pending" {
         // One whose answer is kept is judged before anything is asked.
-        let kept = |w: &harness_core::waiting::WaitingTry| w.not_judged.is_some();
-        let mut waiting = unit.held_up_by().peekable();
-        if waiting.peek().is_some() && waiting.all(kept) {
+        if unit.only_kept() {
             return UnitState::Kept;
         }
         // An attempt stopped at a hand-off waits for its answer, not a new
@@ -1530,13 +1535,14 @@ pub fn run_piece(unit: &UnitView, state: &UnitState) -> harness_core::plan_run::
                 .map(|w| harness_core::plan_run::KeptTry::before(w, next, None))
                 .collect(),
         ),
-        UnitState::Waiting | UnitState::ChatAnswering | UnitState::WaitsForProject => {
-            Now::Waiting(match first {
-                Some(First::Measure) => Step::Measure { then_rust: true },
-                _ if driver_waiting(unit) => test_program,
-                _ => next,
-            })
-        }
+        UnitState::Waiting
+        | UnitState::ChatAnswering
+        | UnitState::WaitsForProject
+        | UnitState::RunStops => Now::Waiting(match first {
+            Some(First::Measure) => Step::Measure { then_rust: true },
+            _ if driver_waiting(unit) => test_program,
+            _ => next,
+        }),
         UnitState::MovesLast => Now::MovesLast,
         UnitState::NoTestPossible => Now::StaysC,
         // Only what the person does helps: no run asks a model instead.

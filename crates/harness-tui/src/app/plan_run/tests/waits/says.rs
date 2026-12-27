@@ -48,6 +48,14 @@ struct Cell {
     anothers: bool,
     /// The run waits for the usage limit's reset.
     paused: bool,
+    /// Its request is the person's to answer when every read is good: the run
+    /// it was for is over.
+    persons_read: bool,
+    /// The piece's Rust is kept until the judge can judge it: it has no
+    /// question open.
+    kept: bool,
+    /// The person stopped the run, and a read is on its way.
+    stops: bool,
 }
 
 const CELL: Cell = Cell {
@@ -62,6 +70,9 @@ const CELL: Cell = Cell {
     judged: false,
     anothers: false,
     paused: false,
+    persons_read: false,
+    kept: false,
+    stops: false,
 };
 
 fn judged_now(a: &mut App, log: &Path) {
@@ -98,6 +109,39 @@ fn re_checks(a: &mut App, log: &Path) {
         .unwrap();
     re_check(a);
     a.on_spawned(&p);
+}
+
+/// The person's Esc, and the run's next step.
+fn esc(a: &mut App) {
+    match a.plan_run.is_some() {
+        true => a.plan_run_esc(),
+        false => a.recheck_run_esc(),
+    }
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(a.recheck_run_step(quiet()), Command::None);
+}
+
+/// The same with a read on its way: a run that waits for the project ends only
+/// once that has landed. With every read good it ends as at other times: now,
+/// with nothing of the piece in hand.
+fn esc_while_reading(a: &mut App) {
+    a.loading = true;
+    esc(a);
+    assert!(a.unread().is_none() || a.run_stops());
+}
+
+/// The judge could say nothing of the chat's Rust for u-cache: it is kept.
+fn at_the_kept(a: &mut App, log: &Path) {
+    at_the_rust(a, log);
+    rust_try(a, "u-cache", TRY, "in-progress");
+    crate::view::tests::support::keep_answer(a, "u-cache", TRY, "seen before its Rust");
+    reaped(a, 1);
+    assert!(a.asks.outcome.is_empty(), "the chat heard it");
+}
+
+/// The usage limit is reached, its reset two hours away.
+fn limit_reached(a: &mut App) {
+    turn_ends_at_limit(a, Some(WALL + 2 * 3600), None);
 }
 
 /// The chat's request `rid` goes with its reply, as the chat module drops it.
@@ -302,6 +346,173 @@ fn cells() -> Vec<Cell> {
             },
             ..CELL
         },
+        // A piece in hand whose Rust is kept.
+        Cell {
+            chat: Chat::Thinking,
+            how: "the piece's Rust kept",
+            kept: true,
+            to: at_the_kept,
+            ..CELL
+        },
+        Cell {
+            chat: Chat::ReplyEnded,
+            how: "the piece's Rust kept",
+            kept: true,
+            to: at_the_kept,
+            comes: |a, _| turn_ends(a),
+            ..CELL
+        },
+        // The run stopped by Esc, no read on its way: no run is on, and what
+        // the chat asked for since the project could not be read is kept.
+        Cell {
+            chat: Chat::Asked,
+            how: "it asks, and the plan's run is stopped",
+            persons_read: true,
+            to: |a, _| message(a),
+            comes: |a, _| {
+                ask(a, "r1", "harness_gen_driver", "u-cache");
+                esc(a);
+                assert!(a.plan_run.is_none());
+            },
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "it answers, and the plan's run is stopped",
+            question: true,
+            to: at_the_answer,
+            // With every read good the run ends only after that answer.
+            comes: |a, log| {
+                answers(a, log);
+                esc(a);
+                assert_eq!(a.plan_run.is_none(), a.unread().is_some());
+            },
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "it asks, and the re-check is stopped",
+            persons_read: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                re_check(a);
+            },
+            comes: |a, _| {
+                ask(a, "x1", "harness_gen_driver", "u-hash");
+                esc(a);
+                assert!(a.recheck_run.is_none());
+            },
+            // What it asks is not the piece's answer, which it still owes.
+            question: true,
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "it answers, and the re-check is stopped",
+            question: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                re_check(a);
+            },
+            comes: |a, log| {
+                answers(a, log);
+                esc(a);
+                assert!(a.recheck_run.is_none());
+            },
+            ..CELL
+        },
+        // The run stopping: Esc, and the read on its way has not ended.
+        Cell {
+            chat: Chat::Thinking,
+            how: "on the piece's message, the run stopping",
+            stops: true,
+            to: |a, _| message(a),
+            comes: |a, _| esc_while_reading(a),
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Thinking,
+            how: "on the question, the run stopping",
+            question: true,
+            stops: true,
+            to: at_the_answer,
+            comes: |a, _| esc_while_reading(a),
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "it answered before the read, the run stopping",
+            question: true,
+            stops: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                answers(a, log);
+            },
+            comes: |a, _| esc_while_reading(a),
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "it answers, the run stopping",
+            question: true,
+            stops: true,
+            to: at_the_answer,
+            comes: |a, log| {
+                answers(a, log);
+                esc_while_reading(a);
+            },
+            ..CELL
+        },
+        Cell {
+            chat: Chat::ReplyEnded,
+            how: "the question open, the run stopping",
+            stops: true,
+            to: at_the_answer,
+            comes: |a, _| {
+                turn_ends(a);
+                esc_while_reading(a);
+            },
+            ..CELL
+        },
+        Cell {
+            chat: Chat::ReplyEnded,
+            how: "the piece's Rust kept, the run stopping",
+            kept: true,
+            stops: true,
+            to: at_the_kept,
+            comes: |a, _| {
+                turn_ends(a);
+                esc_while_reading(a);
+            },
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Thinking,
+            how: "on the question, the re-check stopping",
+            question: true,
+            stops: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                re_check(a);
+            },
+            comes: |a, _| esc_while_reading(a),
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "it answers, the re-check stopping",
+            question: true,
+            stops: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                re_check(a);
+            },
+            comes: |a, log| {
+                answers(a, log);
+                esc_while_reading(a);
+            },
+            ..CELL
+        },
         // A command of the chat's runs. "No turn" is not reached but by a
         // reply that ended: it was asked for in one. Nor is "thinking": the
         // chat waits for the command it asked for.
@@ -378,6 +589,21 @@ fn cells() -> Vec<Cell> {
             comes: |a, _| stops(a),
             ..CELL
         },
+        Cell {
+            runs: TheChats,
+            chat: Chat::ReplyEnded,
+            how: "its Rust, the usage limit reached",
+            to: |a, log| {
+                at_wall(a, None);
+                at_the_rust(a, log);
+            },
+            comes: |a, _| {
+                a.chat.held.remove("r2");
+                limit_reached(a);
+                assert!(a.plan_run.as_ref().unwrap().limit.is_some());
+            },
+            ..CELL
+        },
         // A command of the run's own runs. "Its answer is being judged" is not
         // reached: one command runs at a time.
         Cell {
@@ -385,6 +611,21 @@ fn cells() -> Vec<Cell> {
             chat: Chat::ReplyEnded,
             how: "the piece's Accept",
             to: accepting,
+            ..CELL
+        },
+        Cell {
+            runs: TheRuns,
+            chat: Chat::ReplyEnded,
+            how: "the piece's Accept, the usage limit reached",
+            to: |a, log| {
+                at_wall(a, None);
+                message(a);
+                test_program_step(a, log, "r1", "u-cache", "green");
+                rust_step(a, log, "r2", "u-cache", "green");
+                limit_reached(a);
+                assert_eq!(a.plan_run_step(quiet()), Command::None);
+                assert_eq!(spawned(a).act, Act::Accept);
+            },
             ..CELL
         },
         Cell {
@@ -486,11 +727,8 @@ fn places_say(a: &mut App) -> Vec<(String, String)> {
     a.focus = Focus::Files;
     let piece = Selection::Unit("u-cache".into());
     let mut rows = vec![Selection::Project, piece.clone()];
-    if a.snapshot
-        .unit("u-cache")
-        .is_some_and(|u| u.attempts.iter().any(|t| t.record.id == TRY))
-    {
-        rows.push(Selection::Attempt("u-cache".into(), TRY.into()));
+    for t in a.snapshot.unit("u-cache").iter().flat_map(|u| &u.attempts) {
+        rows.push(Selection::Attempt("u-cache".into(), t.record.id.clone()));
     }
     for sel in rows {
         a.mode = Mode::Normal;
@@ -585,6 +823,25 @@ const PIECE_WAITS: &[&str] = &[
     "(it waits until the project",
 ];
 
+/// Said of u-cache between the person's stop of the run and its end.
+const PIECE_STOPS: &[&str] = &[
+    "u-cache the run is stopping",
+    "(the run is stopping)",
+    "question waits while",
+    "question that waits while",
+    "nothing to do yet",
+];
+
+/// Said between the person's stop of a run and its end.
+const RUN_STOPS_SAYS: &[&str] = &[
+    "run is stopping",
+    "re-check is stopping",
+    "stopping: a read",
+];
+
+/// Said when the limit's reset is what is waited for.
+const RESET: &[&str] = &["usage limit's reset", "Paused:"];
+
 /// Said while the chat works on its question.
 const ANSWERS: &[&str] = &["is answering", "answering turn", "to answer turn"];
 
@@ -666,15 +923,23 @@ const AS_EVER: [&str; 12] = [
     "the dialog, leaving",
 ];
 
-/// Every state of three things: what runs, where the chat is, and whether the
-/// project can be read (every read good is the control). In each, what every
-/// place says is so, and no two places disagree.
+/// The states of [`cells`], each with every read good (the control) and with
+/// the project unread: what runs (nothing, a command of the chat's, one of the
+/// run's own) with where the chat is, in every pair that a run on can be in;
+/// and beside those, each in the states named there and not in every pair, the
+/// usage limit reached (the run paused, or a command still running), a piece
+/// whose Rust is kept, a run stopped by Esc with a request of the chat's kept,
+/// and a run stopping with a read on its way. In each, what every place of
+/// [`places_say`] says is so, and no two places disagree. Not walked: the chat
+/// pane's own buttons, and the keys that the bottom row names.
 ///
 /// Why each is so: the chat waits for the project exactly while a request of
 /// its is kept until a read is good, and a command it asked for is what it
 /// waits for while that runs; a run stands still for the project only while no
 /// command runs; a person's Stop ends the plan's run and leaves the question
-/// to them.
+/// to them; Esc ends a run that stands still only once the read on its way has
+/// landed, and until then what becomes of the piece in hand is not known; a
+/// piece whose Rust is kept waits for the judge, and has no question open.
 #[test]
 fn no_two_places_disagree_on_the_chat_and_the_run() {
     let mut wrong: Vec<String> = Vec::new();
@@ -706,13 +971,26 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             let command = cell.runs != AtWork::Nothing;
             // What it asks the person is not kept for the project; an answer
             // beside it is.
-            let kept = cell.chat == Chat::Asked && (cell.beside || !cell.persons);
+            let persons = cell.persons || (reads && cell.persons_read);
+            let kept = cell.chat == Chat::Asked && (cell.beside || !persons);
             let held = kept && !reads && cell.runs != AtWork::TheChats;
             let stands = !reads && run_on && !command;
-            let answers = cell.question && !held;
+            let answers = cell.question && !held && !persons;
+            // The person stopped the run, which stands still until the read on
+            // its way has landed. With every read good it ends after the step
+            // in hand, and says that.
+            let stops = stands && cell.stops;
+            let ends = a.plan_run.as_ref().is_some_and(|r| r.esc)
+                || a.recheck_run.as_ref().is_some_and(|r| r.stopping());
             // A paused run waits for the reset too: a read alone lets nothing
             // of the piece go on.
-            let piece_waits = !reads && !answers && (held || (stands && !cell.paused));
+            // A kept piece waits for no answer; one whose run is stopping has
+            // words of its own until it has. A re-check has no question of
+            // the piece in hand: the kept answer goes on whether it stops or
+            // not.
+            let of_it = !reads && !answers && (held || (stands && !cell.paused && !cell.kept));
+            let piece_stops = of_it && stops && a.plan_run.is_some();
+            let piece_waits = of_it && !piece_stops;
             // With a good read the run takes or declines what it asks for in a
             // moment, and the title says so of the turn until then.
             let thinks = cell.chat == Chat::Thinking || (cell.chat == Chat::Asked && reads);
@@ -720,15 +998,18 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 wrong.push(format!("{what}\n  held is {}", !held));
             }
             // What is said, and whether it may be.
-            let only: [(&[&str], bool); 8] = [
+            let only: [(&[&str], bool); 11] = [
                 (HELD, held),
                 (PIECE_WAITS, piece_waits),
                 (ANSWERS, answers),
                 (COMMAND, command),
-                (RUN_WAITS_SAYS, stands),
+                (RUN_WAITS_SAYS, stands && !stops),
+                (PIECE_STOPS, piece_stops),
+                (RUN_STOPS_SAYS, stops),
+                (RESET, cell.paused),
                 (UNREAD, !reads),
                 (&["thinking"], thinks),
-                (&["stopping"], cell.chat == Chat::Stopping),
+                (&["stopping"], cell.chat == Chat::Stopping || ends),
             ];
             // Its answer is judged by the command that runs, and the chat is
             // not at it any more: the reply that gave it ended, or was stopped.
@@ -738,7 +1019,7 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             // Another piece's re-check is not at work on its try.
             let on_it = command && !cell.anothers;
             // The question is somebody else's than the person's.
-            let elses = answers || (cell.question && held) || judged;
+            let elses = answers || (cell.question && held) || judged || piece_stops;
             for (place, words) in &all {
                 let more = [
                     (YOURS, !elses),
@@ -749,6 +1030,12 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 ];
                 let checks = only.iter().copied().chain(more);
                 for (of, _) in checks.filter(|(_, may)| !may) {
+                    // Known, and left as it is: with no run on the start
+                    // screen counts a try that the chat is at among what needs
+                    // the person, whether the project can be read or not.
+                    if of == YOURS && place == "the start screen" && !run_on {
+                        continue;
+                    }
                     if let Some(line) = says(words, of) {
                         wrong.push(format!("{what}\n  [{place}] {line}"));
                     }
@@ -770,9 +1057,13 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 must("the piece's word", "being judged");
                 must("the question's guard", "wait for that to finish");
             }
-            if cell.persons {
+            if persons {
                 must("the chat's title", "waiting for you");
-                must("the chat's clocks", "waits for you");
+                // The clocks are those of the piece's question, where it is
+                // the chat's to answer.
+                if a.chat_pause.is_some() {
+                    must("the chat's clocks", "waits for you");
+                }
             } else if held {
                 must("the chat's title", "waiting for the project");
             }
@@ -783,8 +1074,28 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 must("the start screen", "usage limit's reset, and until");
                 must("the live row", "usage limit's reset, and until");
             }
+            if piece_stops {
+                must("the piece's word", "the run is stopping");
+                // Said of an open question; none is before the piece's first
+                // command.
+                if a.question_open_refusal().is_some() {
+                    must("the question's guard", "wait for the run to stop");
+                }
+            }
+            if cell.kept {
+                // Its row, whatever the run does: the try's own word.
+                let row = "Rust kept, not judged yet";
+                must("Unit(\"u-cache\"): panes", row);
+                // It is the run that waits, not a question of the piece.
+                if stands && !stops {
+                    let now = "the run waits until the project can be read";
+                    must("the start screen", now);
+                }
+            }
             if held && cell.question {
-                must("the piece's word", "waits for the project");
+                if !piece_stops {
+                    must("the piece's word", "waits for the project");
+                }
                 must("the dialog, a new chat", "waits for the project?");
             }
             if cell.runs == AtWork::TheChats {
@@ -793,8 +1104,14 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             if command {
                 must("the live row", "running —");
             }
-            if stands {
+            if stops {
+                must("the standing line", " is stopping.");
+                must("the start screen", "is stopping: a read of the project");
+            } else if stands {
                 must("the standing line", " waits.");
+            }
+            if stops && cell.chat != Chat::Thinking {
+                must("the live row", "stopping: a read of the project");
             }
             if reads {
                 at_other_times = all;

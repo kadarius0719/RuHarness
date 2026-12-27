@@ -391,10 +391,16 @@ pub const CHAT_HELD_PIECE: &str =
     "this piece's question waits until the project can be read — read it again, or stop the chat \
      with Esc in the chat pane";
 
+/// The same between the person's stop of the run of the plan and its end.
+pub const RUN_STOPS_PIECE: &str =
+    "this piece's question waits while the plan run is stopping — wait for the run to stop";
+
 /// [`App::question_open_refusal`]'s word on a piece the chat is answering.
 pub(crate) const CHAT_ANSWERS_IT: &str = " (the chat is answering it)";
 /// The same while the question waits for the project.
 pub(crate) const CHAT_HELD_WITH_IT: &str = " (it waits until the project can be read)";
+/// The same between the person's stop of the run of the plan and its end.
+pub(crate) const RUN_STOPS_WITH_IT: &str = " (the run is stopping)";
 
 /// The acts that change what a piece's question is posed against: the
 /// prompt is built from the plan's unit, the facts (the C source, its
@@ -566,8 +572,11 @@ impl App {
         let (first, answering) = open.first()?;
         let goes_on = (self.snapshot.unit(first)).is_some_and(|u| u.held_up_by().next().is_none());
         let held = self.piece_waits_for_project(first);
+        let stops = self.piece_run_stops(first);
         let judged = self.answer_judged(first);
-        let way = if judged {
+        let way = if stops {
+            "wait for the run to stop"
+        } else if judged {
             "wait for that to finish"
         } else if held && !*answering {
             "read the project again, or stop the plan run with Esc"
@@ -581,7 +590,9 @@ impl App {
         } else {
             "answer it first (open the piece), or drop the waiting try"
         };
-        let chat = if held {
+        let chat = if stops {
+            RUN_STOPS_WITH_IT
+        } else if held {
             CHAT_HELD_WITH_IT
         } else if *answering {
             CHAT_ANSWERS_IT

@@ -63,11 +63,14 @@ enum Says {
     /// The question is, by the chat's side or the run's
     /// ([`App::piece_waits_for_project`]).
     Waits,
+    /// The question waits while the run of the plan is stopping
+    /// ([`App::piece_run_stops`]).
+    Stops,
 }
 
 /// Every sentence kept on screen that says what the chat does with a piece's
 /// question, or what the question waits for.
-const CHAT_SAYS: [(&str, Says); 10] = [
+const CHAT_SAYS: [(&str, Says); 14] = [
     (menu::CHAT_ANSWERS_PIECE, Says::Answers),
     (menu::CHAT_HELD_PIECE, Says::Held),
     (menu::CHAT_ANSWERS_IT, Says::Answers),
@@ -76,6 +79,10 @@ const CHAT_SAYS: [(&str, Says); 10] = [
     (next::CHAT_ANSWERING_NEXT, Says::Answers),
     (next::WAITS_FOR_PROJECT_NEXT, Says::Waits),
     (explain::WAITS_FOR_PROJECT_CLAUSE, Says::Waits),
+    (menu::RUN_STOPS_PIECE, Says::Stops),
+    (menu::RUN_STOPS_WITH_IT, Says::Stops),
+    (next::RUN_STOPS_NEXT, Says::Stops),
+    (explain::RUN_STOPS_CLAUSE, Says::Stops),
     // The dialogs that would stop it.
     (CHAT_ANSWERS_WITH, Says::Answers),
     (CHAT_WAITS_WITH, Says::Held),
@@ -515,18 +522,34 @@ impl App {
         self.running && (self.run.as_ref()).is_some_and(|r| r.pending.chat.is_some())
     }
 
-    /// The question of piece `unit` goes on only once the project can be
-    /// read: the chat has it and is held, or the run of the plan stands still
-    /// with the piece in hand and its chat owes no answer any more. Not while
-    /// that run waits for the usage limit's reset too: a read alone lets
-    /// nothing go on.
-    pub(crate) fn piece_waits_for_project(&self, unit: &str) -> bool {
+    /// Nothing of piece `unit`'s question goes on before the project is read:
+    /// the chat has it and is held, or the run of the plan stands still with
+    /// the piece in hand and its chat owes no answer any more. Not while that
+    /// run waits for the usage limit's reset too: a read alone lets nothing go
+    /// on. Nor for a piece in hand whose Rust is kept until the judge can judge
+    /// it: no question of its is open.
+    fn piece_held(&self, unit: &str) -> bool {
         if self.chat_answering(unit) {
             return self.chat_held();
         }
         self.run_stands()
             && !self.plan_run_paused_now()
             && (self.plan_run.as_ref()).and_then(|r| r.piece()) == Some(unit)
+            && !(self.snapshot.unit(unit)).is_some_and(|u| u.only_kept())
+    }
+
+    /// Its question goes on once the project can be read
+    /// ([`App::piece_held`]).
+    pub(crate) fn piece_waits_for_project(&self, unit: &str) -> bool {
+        self.piece_held(unit) && !self.piece_run_stops(unit)
+    }
+
+    /// The same between the person's stop of the run of the plan and its end:
+    /// what comes of its question is not known before that. A re-check that is
+    /// stopping changes nothing here: it has no question in hand, and what is
+    /// kept of the chat's goes on with the first good read all the same.
+    pub(crate) fn piece_run_stops(&self, unit: &str) -> bool {
+        self.plan_run.is_some() && self.run_stops() && self.piece_held(unit)
     }
 
     /// The answer to piece `unit`'s question is being judged by the command
@@ -547,6 +570,8 @@ impl App {
     pub(crate) fn chat_word(&self, unit: &str) -> Option<&'static str> {
         if self.piece_waits_for_project(unit) {
             Some(files::WAITS_FOR_PROJECT_WORD)
+        } else if self.piece_run_stops(unit) {
+            Some(files::RUN_STOPS_WORD)
         } else if self.chat_answering(unit) {
             Some(files::CHAT_ANSWERING_WORD)
         } else {
@@ -557,6 +582,7 @@ impl App {
     /// Why the person's acts on a piece the chat is answering wait.
     pub(crate) fn chat_has_piece(&self) -> &'static str {
         match self.chat_held() {
+            true if self.plan_run.is_some() && self.run_stops() => menu::RUN_STOPS_PIECE,
             true => menu::CHAT_HELD_PIECE,
             false => menu::CHAT_ANSWERS_PIECE,
         }
@@ -716,6 +742,7 @@ impl App {
                 && match of {
                     Says::Held => !self.chat_held(),
                     Says::Waits => !units().any(|id| self.piece_waits_for_project(id)),
+                    Says::Stops => !units().any(|id| self.piece_run_stops(id)),
                     Says::Answers => {
                         self.chat_held()
                             || (self.project_waits() && !units().any(|id| self.chat_answering(id)))
