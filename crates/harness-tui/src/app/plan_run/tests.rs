@@ -1000,6 +1000,115 @@ fn esc_stops_after_the_step_in_hand() {
     assert!(a.asks.shown().is_some());
 }
 
+/// Esc pressed again: the chat's Stop is named only while there is a reply to
+/// stop.
+#[test]
+fn a_second_esc_names_stop_only_while_a_reply_is_on() {
+    let tmp = TmpDir::new("plan-esc-twice");
+    let (mut a, _log) = started("plan-esc-twice", &tmp);
+    a.plan_run_step(quiet());
+    ask(&mut a, "r1", "harness_gen_driver", "u-cache");
+    spawned(&mut a);
+    a.focus = Focus::Chat;
+    press(&mut a, KeyCode::Esc);
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(
+        said(&a),
+        "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) stops the \
+         chat now"
+    );
+    // The reply is being stopped already, as the run stops a silent one; then
+    // it has ended. The command goes on.
+    assert!(a.chat.stop() && a.chat.stopping());
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(said(&a), "the plan run stops after this step");
+    turn_ends(&mut a);
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(said(&a), "the plan run stops after this step");
+    assert!(a.plan_run.is_some());
+}
+
+/// What a greyed item and a notice say of the run follows it: at work, paused
+/// at the usage limit, at work again, stopping, over.
+#[test]
+fn what_is_said_of_a_run_follows_it() {
+    let tmp = TmpDir::new("plan-says-now");
+    let (mut a, _log) = started("plan-says-now", &tmp);
+    at_wall(&mut a, None);
+    a.plan_run_step(quiet());
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    let _ = a.open_menu();
+    let greyed = |a: &mut App| {
+        a.expire_notice(Instant::now());
+        let Mode::Menu(m) = &a.mode else {
+            panic!("the menu stays open: {:?}", a.mode)
+        };
+        let scan = (m.items.iter()).find(|i| i.action == Action::Act(Act::Scan));
+        scan.unwrap().greyed.clone()
+    };
+    assert_eq!(greyed(&mut a).as_deref(), Some(PLAN_RUNNING));
+    turn_ends_at_limit(&mut a, Some(WALL + 2 * 3600), None);
+    let t0 = quiet();
+    a.plan_run_step(t0);
+    let paused = "the plan run is paused at your usage limit — Esc ends it";
+    assert_eq!(greyed(&mut a).as_deref(), Some(paused));
+    // Space's notice of the pause goes with the pause.
+    let menu = std::mem::replace(&mut a.mode, Mode::Normal);
+    press(&mut a, KeyCode::Char(' '));
+    assert_eq!(said(&a), paused);
+    a.mode = menu;
+    a.plan_run_step(t0 + Duration::from_secs(2 * 3600) + AFTER_RESET);
+    assert_eq!(greyed(&mut a).as_deref(), Some(PLAN_RUNNING));
+    assert_ne!(said(&a), paused);
+    // Stopping; then over. That selects the run's piece, whose menu has no
+    // Scan: the item says so.
+    a.plan_run.as_mut().unwrap().esc = true;
+    let stopping = "the plan run is stopping after this step";
+    assert_eq!(greyed(&mut a).as_deref(), Some(stopping));
+    a.plan_run_stop(Stop::Esc);
+    let over = "the run is over — open the menu again";
+    assert_eq!(greyed(&mut a).as_deref(), Some(over));
+    // The same of a re-check.
+    let pieces = vec![("u-cache".into(), "d".into())];
+    a.recheck_run = Some(super::recheck_run::RecheckRun::new(pieces, Instant::now()));
+    a.select(Selection::Project);
+    let _ = a.open_menu();
+    let on = crate::app::recheck_run::RECHECK_RUNNING;
+    assert_eq!(greyed(&mut a).as_deref(), Some(on));
+    a.recheck_run.as_mut().unwrap().esc = true;
+    let stopping = "the re-check is stopping after the piece in hand";
+    assert_eq!(greyed(&mut a).as_deref(), Some(stopping));
+    a.recheck_run = None;
+    assert_eq!(greyed(&mut a), None);
+}
+
+/// `Open piece …` says that Backspace comes back: it does, from the list and
+/// from the View, with a run on and with none.
+#[test]
+fn backspace_comes_back_from_an_opened_piece() {
+    let tmp = TmpDir::new("plan-open-piece");
+    let (mut a, _log) = started("plan-open-piece", &tmp);
+    let open = crate::menu::item("Open piece u-hash", Action::OpenUnit("u-hash".into()), None);
+    assert_eq!(
+        open.about,
+        "Goes to that piece's row; Backspace comes back here."
+    );
+    for run in [true, false] {
+        if !run {
+            a.plan_run = None;
+        }
+        for focus in [Focus::Files, Focus::View] {
+            a.focus = focus;
+            a.select(Selection::Project);
+            a.choose(&open);
+            assert_eq!(a.selection, Selection::Unit("u-hash".into()));
+            press(&mut a, KeyCode::Backspace);
+            assert_eq!(a.selection, Selection::Project, "{run} {focus:?}");
+        }
+    }
+}
+
 /// The person's own acts during a run: greyed and refused with the exact
 /// words; Space too. Quit and New chat say the run stops, and stop it.
 #[test]

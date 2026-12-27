@@ -45,11 +45,14 @@ const RECHECK_STOPS: &str = "The re-check is stopping.";
 /// Every sentence that says what a run is doing at that moment, and whether it
 /// is the one of a run at work ([`App::plan_running`],
 /// [`App::recheck_running`]).
-const RUN_SAYS: [(&str, bool); 6] = [
+const RUN_SAYS: [(&str, bool); 9] = [
     (plan_run::PLAN_RUNNING, true),
+    (plan_run::PLAN_ENDS, false),
+    (plan_run::PLAN_PAUSED, false),
     (plan_run::PLAN_WAITS, false),
     (plan_run::PLAN_STOPS, false),
     (recheck_run::RECHECK_RUNNING, true),
+    (recheck_run::RECHECK_ENDS, false),
     (recheck_run::RECHECK_WAITS, false),
     (recheck_run::RECHECK_STOPS, false),
 ];
@@ -202,9 +205,30 @@ impl App {
     /// on its way has landed, or goes on to its ordinary stop when that read
     /// is good. With no read on its way it ends at its next step.
     pub(crate) fn run_stops(&self) -> bool {
-        self.run_stands()
-            && ((self.plan_run.as_ref()).is_some_and(|r| r.esc)
-                || (self.recheck_run.as_ref()).is_some_and(|r| r.stopping()))
+        self.run_stands() && self.run_ends()
+    }
+
+    /// The person stopped the run that is on: it ends after the step in hand,
+    /// or as [`App::run_stops`] says. Esc changes nothing any more.
+    pub(crate) fn run_ends(&self) -> bool {
+        (self.plan_run.as_ref()).is_some_and(|r| r.esc)
+            || (self.recheck_run.as_ref()).is_some_and(|r| r.stopping())
+    }
+
+    /// A run of the plan or of re-checks is on: Esc is its key, in the panes
+    /// and in the chat.
+    pub(crate) fn run_on(&self) -> bool {
+        self.plan_run.is_some() || self.recheck_run.is_some()
+    }
+
+    /// What the bottom row says Esc does with a run on; none once the person
+    /// stopped it.
+    pub(crate) fn run_esc_hint(&self) -> Option<&'static str> {
+        match self.plan_run {
+            _ if !self.run_on() || self.run_ends() => None,
+            Some(_) => Some("stop the run"),
+            None => Some("stop the re-check"),
+        }
     }
 
     /// A `g` while a run waits and a read is on its way: its read is made
@@ -245,6 +269,10 @@ impl App {
             plan_run::PLAN_STOPS
         } else if self.run_stands() {
             plan_run::PLAN_WAITS
+        } else if self.plan_run_at_limit() {
+            plan_run::PLAN_PAUSED
+        } else if self.run_ends() {
+            plan_run::PLAN_ENDS
         } else {
             plan_run::PLAN_RUNNING
         }
@@ -256,6 +284,8 @@ impl App {
             recheck_run::RECHECK_STOPS
         } else if self.run_stands() {
             recheck_run::RECHECK_WAITS
+        } else if self.run_ends() {
+            recheck_run::RECHECK_ENDS
         } else {
             recheck_run::RECHECK_RUNNING
         }
@@ -580,11 +610,25 @@ impl App {
     }
 
     /// Why the person's acts on a piece the chat is answering wait.
-    pub(crate) fn chat_has_piece(&self) -> &'static str {
-        match self.chat_held() {
-            true if self.plan_run.is_some() && self.run_stops() => menu::RUN_STOPS_PIECE,
+    pub(crate) fn chat_has_piece(&self) -> String {
+        let why = match self.chat_held() {
+            true if self.plan_run.is_some() && self.run_stops() => {
+                return menu::RUN_STOPS_PIECE.into()
+            }
             true => menu::CHAT_HELD_PIECE,
             false => menu::CHAT_ANSWERS_PIECE,
+        };
+        format!("{why}{}", self.stop_the_chat(menu::OR_STOP_THE_CHAT))
+    }
+
+    /// `how`, the words that name Ctrl-C in the chat as the way to stop its
+    /// reply; nothing while a run of the plan is on, which that key ends too.
+    /// Asked only while the reply is on and nobody stopped it
+    /// ([`App::chat_answering`], [`App::chat_held`]).
+    pub(crate) fn stop_the_chat(&self, how: &'static str) -> &'static str {
+        match self.plan_run {
+            Some(_) => "",
+            None => how,
         }
     }
 

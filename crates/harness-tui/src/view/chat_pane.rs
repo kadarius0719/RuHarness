@@ -269,7 +269,14 @@ pub fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect, column: bool, str
                 "review",
                 style(review_ok),
             ),
-            ("[Decline Esc]".into(), "decline", style(settled)),
+            (
+                match esc_here(app) {
+                    true => "[Decline Esc]".into(),
+                    false => "[Decline]".into(),
+                },
+                "decline",
+                style(settled),
+            ),
         ];
         if !app.chat.input.is_empty() {
             labels.push((
@@ -302,12 +309,16 @@ pub fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect, column: bool, str
     } else if let Some(w) = app.asks.waiting.clone() {
         let lead = ellipsis(&format!("{} — ", w.words), width.saturating_sub(12));
         let x = width_of(&lead) as u16;
+        let label = match esc_here(app) {
+            true => "[Hold Esc]",
+            false => "[Hold]",
+        };
         must.push((
             Line::from(vec![
                 Span::styled(lead, Style::default()),
-                Span::styled("[Hold Esc]", bold()),
+                Span::styled(label, bold()),
             ]),
-            vec![(x, 10, "hold")],
+            vec![(x, width_of(label) as u16, "hold")],
         ));
     }
     let about = Line::from(Span::styled(
@@ -423,6 +434,12 @@ pub fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect, column: bool, str
     }
 }
 
+/// Esc declines a request, or holds an answer that waits: with the keyboard in
+/// the chat, and no run on, whose key it is then.
+fn esc_here(app: &App) -> bool {
+    app.focus == Focus::Chat && !app.run_on()
+}
+
 /// The chat's keys for the hint bar (§5.4): what `Enter` and `Esc` do now,
 /// the line break, scrolling, the pane, help, and `Ctrl-C`'s meaning.
 pub fn chat_hints(app: &App) -> Vec<(&'static str, &'static str)> {
@@ -430,13 +447,18 @@ pub fn chat_hints(app: &App) -> Vec<(&'static str, &'static str)> {
     if app.running {
         h.push(("Ctrl-X", "cancel"));
     }
+    if let Some(stop) = app.run_esc_hint() {
+        h.push(("Esc", stop));
+    }
     if !app.chat.input.is_empty() {
         h.push(("Enter", "send"));
     } else if app.asks.shown().is_some() && !app.running && app.unread().is_none() {
         h.push(("Enter", "review"));
     }
     let chat_act = app.running && app.run.as_ref().is_some_and(|r| r.pending.chat.is_some());
-    if app.asks.shown().is_some() {
+    if app.run_on() {
+        // Its Esc stands above; none once the run is stopping.
+    } else if app.asks.shown().is_some() {
         h.push(("Esc", "decline"));
     } else if app.asks.waiting.is_some() {
         h.push(("Esc", "hold"));
@@ -538,9 +560,9 @@ mod tests {
                 let under = cells(buffer, *r);
                 let want: &[&str] = match *k {
                     "review" => &["[Review Enter]", "[Review — later]"],
-                    "decline" => &["[Decline Esc]"],
+                    "decline" => &["[Decline Esc]", "[Decline]"],
                     "decline-draft" => &["[Decline with my draft]"],
-                    "hold" => &["[Hold Esc]"],
+                    "hold" => &["[Hold Esc]", "[Hold]"],
                     "stop" => &["[Stop]"],
                     "new" => &["[New]"],
                     "help" => &["[?]"],

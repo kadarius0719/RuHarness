@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::app::recheck_run::RecheckRun;
+use crate::app::Hit;
+use ratatui::{buffer::Buffer, layout::Rect};
+use std::collections::BTreeSet;
 
 /// What runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +59,25 @@ struct Cell {
     kept: bool,
     /// The person stopped the run, and a read is on its way.
     stops: bool,
+    /// What it asked for waits for a quiet moment and not for the project: no
+    /// run is on. Its command is started, or refused, by the project as it is
+    /// then ([`App::chat_step`]).
+    quiet: bool,
+}
+
+impl Cell {
+    /// The app in this state, with every read good or the project unread.
+    fn reached(&self, tag: &str, tmp: &TmpDir, reads: bool) -> (App, Option<Mistake>) {
+        let (mut a, log) = finishing_run(tag, tmp, RunChoice::Accept);
+        (self.to)(&mut a, &log);
+        let mistake = (!reads).then(|| {
+            let m = Mistake::in_config(&a);
+            fails(&mut a, LoadWhy::Tick);
+            m
+        });
+        (self.comes)(&mut a, &log);
+        (a, mistake)
+    }
 }
 
 const CELL: Cell = Cell {
@@ -73,6 +95,7 @@ const CELL: Cell = Cell {
     persons_read: false,
     kept: false,
     stops: false,
+    quiet: false,
 };
 
 fn judged_now(a: &mut App, log: &Path) {
@@ -119,6 +142,36 @@ fn esc(a: &mut App) {
     }
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(a.recheck_run_step(quiet()), Command::None);
+}
+
+/// No run is on: the person asked for what the chat does.
+fn no_run(a: &mut App) {
+    a.plan_run = None;
+}
+
+/// The person's Esc while the step in hand goes on.
+fn esc_at_work(a: &mut App) {
+    esc(a);
+    assert!(a.running && (a.plan_run.is_some() || a.recheck_run.is_some()));
+}
+
+/// The usage limit is reached while the piece's Accept is still to be made: the
+/// run is paused, and the Accept runs.
+fn accepting_paused(a: &mut App, log: &Path) {
+    accept_next_paused(a, log);
+    assert_eq!(spawned(a).act, Act::Accept);
+}
+
+/// The same, the Accept not begun.
+fn accept_next_paused(a: &mut App, log: &Path) {
+    at_wall(a, None);
+    message(a);
+    test_program_step(a, log, "r1", "u-cache", "green");
+    rust_step(a, log, "r2", "u-cache", "green");
+    limit_reached(a);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let run = a.plan_run.as_ref().unwrap();
+    assert!(run.pause.is_some() && run.accepting.is_some());
 }
 
 /// The same with a read on its way: a run that waits for the project ends only
@@ -330,6 +383,12 @@ fn cells() -> Vec<Cell> {
             ..CELL
         },
         Cell {
+            chat: Chat::ReplyEnded,
+            how: "the piece's Accept is next, the usage limit reached",
+            to: accept_next_paused,
+            ..CELL
+        },
+        Cell {
             chat: Chat::Stopping,
             how: "on the question",
             to: at_the_answer,
@@ -513,6 +572,58 @@ fn cells() -> Vec<Cell> {
             },
             ..CELL
         },
+        // A request on its line while the run of the plan is on: the person
+        // held the chat's answer by a click.
+        Cell {
+            chat: Chat::Asked,
+            how: "its answer held by the person, the plan's run on",
+            question: true,
+            persons: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                answers(a, log);
+                a.chat_hold(Instant::now());
+                assert!(a.asks.shown().is_some() && a.plan_run.is_some());
+            },
+            ..CELL
+        },
+        // The run stopping at work: Esc, every read good. (With the project
+        // unread and no read on its way it ends there.)
+        Cell {
+            chat: Chat::Thinking,
+            how: "on the question, then Esc",
+            question: true,
+            to: at_the_answer,
+            comes: |a, _| {
+                esc(a);
+                assert_eq!(a.plan_run.is_none(), a.unread().is_some());
+            },
+            ..CELL
+        },
+        // No run is on.
+        Cell {
+            chat: Chat::Thinking,
+            how: "on the question, no run on",
+            question: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                no_run(a);
+            },
+            ..CELL
+        },
+        Cell {
+            chat: Chat::Asked,
+            how: "its answer waits for a quiet moment, no run on",
+            question: true,
+            quiet: true,
+            to: |a, log| {
+                at_the_answer(a, log);
+                no_run(a);
+                answers(a, log);
+                assert!(a.asks.waiting.is_some());
+            },
+            ..CELL
+        },
         // A command of the chat's runs. "No turn" is not reached but by a
         // reply that ended: it was asked for in one. Nor is "thinking": the
         // chat waits for the command it asked for.
@@ -604,6 +715,35 @@ fn cells() -> Vec<Cell> {
             },
             ..CELL
         },
+        Cell {
+            runs: TheChats,
+            chat: Chat::Asked,
+            how: "its Rust, then Esc",
+            to: at_the_rust,
+            comes: |a, _| esc_at_work(a),
+            ..CELL
+        },
+        Cell {
+            runs: TheChats,
+            chat: Chat::Asked,
+            how: "its Rust, no run on",
+            to: |a, log| {
+                at_the_rust(a, log);
+                no_run(a);
+            },
+            ..CELL
+        },
+        Cell {
+            runs: TheChats,
+            chat: Chat::Judged,
+            how: "no run on",
+            question: true,
+            to: |a, log| {
+                judged_now(a, log);
+                no_run(a);
+            },
+            ..CELL
+        },
         // A command of the run's own runs. "Its answer is being judged" is not
         // reached: one command runs at a time.
         Cell {
@@ -617,15 +757,50 @@ fn cells() -> Vec<Cell> {
             runs: TheRuns,
             chat: Chat::ReplyEnded,
             how: "the piece's Accept, the usage limit reached",
-            to: |a, log| {
-                at_wall(a, None);
-                message(a);
-                test_program_step(a, log, "r1", "u-cache", "green");
-                rust_step(a, log, "r2", "u-cache", "green");
-                limit_reached(a);
-                assert_eq!(a.plan_run_step(quiet()), Command::None);
-                assert_eq!(spawned(a).act, Act::Accept);
+            to: accepting_paused,
+            ..CELL
+        },
+        // There Esc ends the run at once, and the Accept goes on.
+        Cell {
+            runs: TheRuns,
+            chat: Chat::ReplyEnded,
+            how: "the piece's Accept, the usage limit reached, then Esc",
+            to: accepting_paused,
+            comes: |a, _| {
+                a.plan_run_esc();
+                assert!(a.plan_run.is_none() && a.running);
             },
+            ..CELL
+        },
+        Cell {
+            runs: TheRuns,
+            chat: Chat::ReplyEnded,
+            how: "the piece's Accept, then Esc",
+            to: accepting,
+            comes: |a, _| esc_at_work(a),
+            ..CELL
+        },
+        Cell {
+            runs: TheRuns,
+            chat: Chat::Thinking,
+            how: "a piece's re-check, on the question of another, then Esc",
+            to: re_checks,
+            anothers: true,
+            comes: |a, _| esc_at_work(a),
+            question: true,
+            ..CELL
+        },
+        Cell {
+            runs: TheRuns,
+            chat: Chat::Thinking,
+            how: "a piece's re-check that the person cancelled, on the question of another",
+            to: re_checks,
+            anothers: true,
+            comes: |a, _| {
+                a.recheck_run_cancel(false);
+                assert!(a.recheck_run.is_some());
+            },
+            question: true,
             ..CELL
         },
         Cell {
@@ -715,6 +890,32 @@ fn cells() -> Vec<Cell> {
     ]
 }
 
+/// What is drawn in `r`.
+fn under(b: &Buffer, r: Rect) -> String {
+    (r.x..r.x + r.width).map(|x| b[(x, r.y)].symbol()).collect()
+}
+
+/// The keys that a window of `width` columns names with the keyboard in
+/// `focus`: the bottom row's Esc, that whole row, and the chat pane's buttons.
+struct Keys {
+    esc: Option<String>,
+    row: String,
+    buttons: Vec<String>,
+}
+
+fn keys_say(a: &mut App, focus: Focus, width: u16) -> Keys {
+    a.mode = Mode::Normal;
+    a.focus = focus;
+    let b = crate::view::tests::render(a, width, 50);
+    let esc = (a.hits.iter()).find(|(_, h)| matches!(h, Hit::Hint("Esc")));
+    let buttons = (a.hits.iter()).filter(|(_, h)| matches!(h, Hit::Chat(_)));
+    Keys {
+        esc: esc.map(|(r, _)| under(&b, *r).trim().into()),
+        row: under(&b, Rect::new(0, 49, width, 1)),
+        buttons: buttons.map(|(r, _)| under(&b, *r)).collect(),
+    }
+}
+
 /// What every place says now, each with its name.
 fn places_say(a: &mut App) -> Vec<(String, String)> {
     let mut all: Vec<(String, String)> = Vec::new();
@@ -798,7 +999,20 @@ fn places_say(a: &mut App) -> Vec<(String, String)> {
     all.push(("the start screen".into(), rows.join("\n")));
     let note = format!("{:?} {:?}", s.note, s.action);
     all.push(("the start screen's note".into(), note));
+    all.push(("the start screen's keys".into(), format!("{:?}", s.keys)));
+    a.start.asked = true;
+    let note = a.start_model(now).note.unwrap_or_default();
+    all.push(("the start screen's note, after Space".into(), note));
+    a.start.asked = false;
     a.start.up = false;
+    for (whose, focus) in [("the panes", Focus::Files), ("the chat", Focus::Chat)] {
+        let k = keys_say(a, focus, 220);
+        let place = format!("the bottom row, the keyboard in {whose}");
+        all.push((place, k.row));
+        let place = format!("the chat's buttons, the keyboard in {whose}");
+        all.push((place, k.buttons.join(" ")));
+    }
+    a.focus = Focus::Files;
     all
 }
 
@@ -834,9 +1048,35 @@ const PIECE_STOPS: &[&str] = &[
 
 /// Said between the person's stop of a run and its end.
 const RUN_STOPS_SAYS: &[&str] = &[
-    "run is stopping",
-    "re-check is stopping",
+    "run is stopping.",
+    "re-check is stopping.",
     "stopping: a read",
+    "stopping — a read",
+    "stopping · a read",
+];
+
+/// The same while a step of it is in hand.
+const RUN_STOPS_AT_WORK: &[&str] = &["stopping after"];
+
+/// Said while Esc stops a run after the step in hand: not before a read is
+/// good, not in a pause at the usage limit, and not once it was pressed.
+const ESC_STOPS_AFTER: &[&str] = &["Esc stops after", "Esc stops it after", "stop after this"];
+
+/// Said from the usage limit until the run goes on: Esc ends it at once, also
+/// while the piece's Accept still runs.
+const ESC_ENDS: &[&str] = &["Esc ends it", "is paused at your usage limit"];
+
+/// Said while the chat's reply is on and nobody stopped it, and no run of the
+/// plan is on: Ctrl-C there would end that too.
+const CTRL_C_STOPS: &[&str] = &["Ctrl-C in the chat"];
+
+/// Said nowhere. While a run is on Esc stops that, in the chat too; with none
+/// on it declines a request or holds an answer first, and stops no reply while
+/// a command of the chat's runs. From the View it goes to the list.
+const NOT_OF_ESC: &[&str] = &[
+    "Esc in the chat stops it",
+    "with Esc in the chat pane",
+    "comes back here.",
 ];
 
 /// Said when the limit's reset is what is waited for.
@@ -929,9 +1169,11 @@ const AS_EVER: [&str; 12] = [
 /// and beside those, each in the states named there and not in every pair, the
 /// usage limit reached (the run paused, or a command still running), a piece
 /// whose Rust is kept, a run stopped by Esc with a request of the chat's kept,
-/// and a run stopping with a read on its way. In each, what every place of
-/// [`places_say`] says is so, and no two places disagree. Not walked: the chat
-/// pane's own buttons, and the keys that the bottom row names.
+/// a run stopping with a read on its way or at work, and no run on. In each,
+/// what every place of [`places_say`] says is so, and no two places disagree;
+/// with a run on the bottom row's Esc, wide and at 80 columns, is the run's, and
+/// none once it is stopping; and where a line names Ctrl-C in the chat, that key
+/// stops the reply.
 ///
 /// Why each is so: the chat waits for the project exactly while a request of
 /// its is kept until a read is good, and a command it asked for is what it
@@ -951,14 +1193,7 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 cell.runs, cell.chat, cell.how
             );
             let tmp = TmpDir::new("plan-says");
-            let (mut a, log) = finishing_run("plan-says", &tmp, RunChoice::Accept);
-            (cell.to)(&mut a, &log);
-            let _mistake = (!reads).then(|| {
-                let m = Mistake::in_config(&a);
-                fails(&mut a, LoadWhy::Tick);
-                m
-            });
-            (cell.comes)(&mut a, &log);
+            let (mut a, _mistake) = cell.reached("plan-says", &tmp, reads);
             assert_eq!(a.running, cell.runs != AtWork::Nothing, "{what}");
             let all = places_say(&mut a);
             if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
@@ -973,7 +1208,7 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             // beside it is.
             let persons = cell.persons || (reads && cell.persons_read);
             let kept = cell.chat == Chat::Asked && (cell.beside || !persons);
-            let held = kept && !reads && cell.runs != AtWork::TheChats;
+            let held = kept && !reads && !cell.quiet && cell.runs != AtWork::TheChats;
             let stands = !reads && run_on && !command;
             let answers = cell.question && !held && !persons;
             // The person stopped the run, which stands still until the read on
@@ -998,7 +1233,10 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 wrong.push(format!("{what}\n  held is {}", !held));
             }
             // What is said, and whether it may be.
-            let only: [(&[&str], bool); 11] = [
+            let limit = (a.plan_run.as_ref()).is_some_and(|r| r.pause.is_some());
+            let at_work = run_on && !ends && !stands && !limit;
+            let reply = a.chat.turn && !a.chat.stopping() && a.plan_run.is_none();
+            let only: [(&[&str], bool); 16] = [
                 (HELD, held),
                 (PIECE_WAITS, piece_waits),
                 (ANSWERS, answers),
@@ -1006,6 +1244,11 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                 (RUN_WAITS_SAYS, stands && !stops),
                 (PIECE_STOPS, piece_stops),
                 (RUN_STOPS_SAYS, stops),
+                (RUN_STOPS_AT_WORK, ends && !stands),
+                (ESC_STOPS_AFTER, at_work),
+                (ESC_ENDS, limit),
+                (CTRL_C_STOPS, reply),
+                (NOT_OF_ESC, false),
                 (RESET, cell.paused),
                 (UNREAD, !reads),
                 (&["thinking"], thinks),
@@ -1112,8 +1355,68 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             } else if stands {
                 must("the standing line", " waits.");
             }
+            // What stands in the tool's Next step stands also on greyed items
+            // and in what Space says in the panes.
+            if ends && !stands {
+                must("Project: Next", "is stopping after");
+                must("the start screen's note", "stopping after");
+                must("the start screen's note, after Space", "stopping after");
+            }
+            if limit && !stands {
+                must("Project: Next", "paused at your usage limit — Esc ends it");
+            }
+            if reads && a.chat_answering("u-cache") {
+                let next = match a.plan_run {
+                    Some(_) => "nothing to do",
+                    None => "nothing to do; Ctrl-C in the chat stops it",
+                };
+                must("Unit(\"u-cache\"): Next", next);
+            }
+            if run_on && !ends {
+                must("the start screen's keys", r#"("Esc", "stop"#);
+            }
             if stops && cell.chat != Chat::Thinking {
                 must("the live row", "stopping: a read of the project");
+            }
+            if run_on {
+                if ends && of("the start screen's keys")[0].contains("Esc") {
+                    wrong.push(format!("{what}\n  the start screen names Esc"));
+                }
+                // While a run is on Esc is its key, wherever the keyboard is;
+                // pressed again it changes nothing.
+                let want = match (ends, a.plan_run.is_some()) {
+                    (true, _) => None,
+                    (false, true) => Some("Esc stop the run"),
+                    (false, false) => Some("Esc stop the re-check"),
+                };
+                for (focus, width) in [Focus::Files, Focus::View, Focus::Chat]
+                    .into_iter()
+                    .flat_map(|f| [(f, 220), (f, 80)])
+                {
+                    let k = keys_say(&mut a, focus, width);
+                    let named = k.row.contains("Esc") || k.buttons.concat().contains("Esc");
+                    if k.esc.as_deref() != want || (want.is_none() && named) {
+                        let (row, esc) = (k.row, k.esc);
+                        wrong.push(format!(
+                            "{what}\n  [{focus:?}, {width} columns] {esc:?}, not {want:?}: {row}"
+                        ));
+                    }
+                    if let Some(b) = k.buttons.iter().find(|b| b.contains("Esc")) {
+                        wrong.push(format!("{what}\n  [{focus:?}, {width} columns] {b}"));
+                    }
+                }
+            }
+            // A line names it: it does that.
+            if all.iter().any(|(_, w)| w.contains(CTRL_C_STOPS[0])) {
+                a.mode = Mode::Normal;
+                a.focus = Focus::Chat;
+                a.on_key(
+                    KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                    quiet(),
+                );
+                if !a.chat.stopping() {
+                    wrong.push(format!("{what}\n  Ctrl-C in the chat stops no reply"));
+                }
             }
             if reads {
                 at_other_times = all;
@@ -1138,4 +1441,179 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// In every state of [`cells`], each with every read good and with the project
+/// unread, and with the keyboard in the list and in the chat: Esc does what the
+/// bottom row says it does, and where that row says nothing of it, it changes
+/// nothing. A button names Esc only where Esc does what the button does.
+#[test]
+fn esc_does_what_the_bottom_row_says() {
+    let mut wrong: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for cell in cells() {
+        for (reads, focus) in [true, false]
+            .into_iter()
+            .flat_map(|r| [(r, Focus::Files), (r, Focus::Chat)])
+        {
+            let tmp = TmpDir::new("esc-says");
+            let (mut a, _mistake) = cell.reached("esc-says", &tmp, reads);
+            a.chat_column = true;
+            // Something to go back to.
+            a.select(Selection::Project);
+            a.jump(Selection::Unit("u-cache".into()));
+            let keys = keys_say(&mut a, focus, 220);
+            // The run (its Esc pressed), the re-check, the requests on their
+            // line, an answer that waits, the reply stopping, the row.
+            let now = |a: &App| {
+                (
+                    a.plan_run.as_ref().map(|r| r.esc),
+                    a.recheck_run.as_ref().map(|r| r.stopping()),
+                    a.asks.requests.len(),
+                    a.asks.waiting.is_some(),
+                    a.chat.stopping(),
+                    a.selection == Selection::Project,
+                )
+            };
+            let before = now(&a);
+            a.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), quiet());
+            let after = now(&a);
+            let (_, _, asked, waited, stopping, _) = before;
+            let mut then = before;
+            let hint = keys.esc.as_deref();
+            let so = match hint {
+                // Over, or at its next step; what the run held of the chat's
+                // is then the person's.
+                Some("Esc stop the run") => {
+                    before.0 == Some(false) && after.0 != before.0 && after.4 == stopping
+                }
+                Some("Esc stop the re-check") => {
+                    then.1 = after.1;
+                    before.1 == Some(false) && after.1 != before.1 && after == then
+                }
+                Some("Esc decline") => {
+                    then.2 = asked.saturating_sub(1);
+                    asked > 0 && after == then
+                }
+                Some("Esc hold") => {
+                    then.2 = asked + 1;
+                    then.3 = false;
+                    waited && after == then
+                }
+                Some("Esc stop") => !stopping && after.4,
+                Some("Esc back") => {
+                    then.5 = true;
+                    after == then
+                }
+                None => after == before,
+                Some(_) => false,
+            };
+            // One of a button's two labels, drawn whole and no wider than it
+            // is clicked.
+            let button = |there: bool, with_esc: &str, without: &str, key: &str| {
+                let drawn = |label: &str| keys.buttons.iter().any(|b| b == label);
+                let esc = there && hint == Some(key);
+                drawn(with_esc) == esc && drawn(without) == (there && !esc)
+            };
+            let buttons = button(asked > 0, "[Decline Esc]", "[Decline]", "Esc decline")
+                && button(waited && asked == 0, "[Hold Esc]", "[Hold]", "Esc hold");
+            seen.insert(format!("{focus:?} {hint:?}"));
+            if !so || !buttons {
+                wrong.push(format!(
+                    "{:?}, {:?} {}, reads {reads}, {focus:?}: {hint:?} {:?}\n  {before:?}\n  \
+                     {after:?}",
+                    cell.runs, cell.chat, cell.how, keys.buttons
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    // Each of them was there to press.
+    let all = [
+        r#"Chat None"#,
+        r#"Chat Some("Esc decline")"#,
+        r#"Chat Some("Esc hold")"#,
+        r#"Chat Some("Esc stop the re-check")"#,
+        r#"Chat Some("Esc stop the run")"#,
+        r#"Chat Some("Esc stop")"#,
+        r#"Files None"#,
+        r#"Files Some("Esc back")"#,
+        r#"Files Some("Esc stop the re-check")"#,
+        r#"Files Some("Esc stop the run")"#,
+    ];
+    assert_eq!(seen.iter().map(String::as_str).collect::<Vec<_>>(), all);
+}
+
+/// The line that says a Continue waits names Esc only with no run on.
+#[test]
+fn a_waiting_continue_names_esc_only_with_no_run_on() {
+    for run in [true, false] {
+        let tmp = TmpDir::new("continue-says");
+        let (mut a, log) = finishing_run("continue-says", &tmp, RunChoice::Accept);
+        at_the_answer(&mut a, &log);
+        if !run {
+            no_run(&mut a);
+        }
+        answers(&mut a, &log);
+        let t = transcript(&mut a);
+        assert!(t.contains("waits for a quiet moment"), "{t}");
+        assert_eq!(t.contains("a quiet moment; Esc holds it"), !run, "{t}");
+    }
+}
+
+/// A request on its line while a run is on, as the reference page says it:
+/// Enter and then Cancel declines it, `[Decline]` does, and so does Esc in the
+/// chat once the run is over. No command runs here and the project is read.
+#[test]
+fn a_request_is_declined_beside_a_run() {
+    for (name, plan) in [("the plan's run", true), ("a re-check", false)] {
+        for way in ["Enter, Cancel", "[Decline]", "Esc, Esc"] {
+            let tmp = TmpDir::new("decline-beside");
+            let (mut a, log) = finishing_run("decline-beside", &tmp, RunChoice::Accept);
+            at_the_answer(&mut a, &log);
+            if plan {
+                answers(&mut a, &log);
+                a.chat_hold(Instant::now());
+            } else {
+                re_check(&mut a);
+                ask(&mut a, "x1", "harness_gen_driver", "u-hash");
+            }
+            assert!(a.asks.shown().is_some() && a.run_on());
+            a.chat_column = true;
+            a.focus = Focus::Chat;
+            let at = quiet();
+            let key = |a: &mut App, code: KeyCode| {
+                a.on_key(KeyEvent::new(code, KeyModifiers::NONE), at);
+            };
+            match way {
+                "Enter, Cancel" => {
+                    key(&mut a, KeyCode::Enter);
+                    assert!(matches!(a.mode, Mode::Dialog(_)), "{name}: {}", said(&a));
+                    key(&mut a, KeyCode::Esc);
+                }
+                "[Decline]" => {
+                    let b = crate::view::tests::render(&mut a, 220, 50);
+                    let hit = (a.hits.iter()).find(|(_, h)| matches!(h, Hit::Chat("decline")));
+                    let r = hit.expect("the button").0;
+                    assert_eq!(under(&b, r), "[Decline]");
+                    a.press_chat("decline", at);
+                }
+                _ => {
+                    key(&mut a, KeyCode::Esc);
+                    assert!(a.run_ends() && a.asks.shown().is_some(), "{name}");
+                    a.plan_run_stop(Stop::Esc);
+                    a.recheck_run = None;
+                    key(&mut a, KeyCode::Esc);
+                }
+            }
+            assert!(a.asks.shown().is_none(), "{name}, {way}");
+            assert!(transcript(&mut a).contains("✗ declined"), "{name}, {way}");
+            assert_eq!(a.run_on(), way != "Esc, Esc", "{name}, {way}");
+        }
+    }
 }

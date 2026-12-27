@@ -9,7 +9,7 @@
 use super::*;
 use crate::app::asks::HandOff;
 use crate::app::{ChatPause, Pending};
-use crate::menu::{Action, Item, CHAT_ANSWERS_PIECE};
+use crate::menu::{Action, Item};
 use crate::testutil::TmpDir;
 use std::time::Duration;
 
@@ -20,7 +20,10 @@ const NOBODY: &str = "u-cache has a question open — this would leave its answe
                       home; answer it first (open the piece), or drop the waiting try";
 const ANSWERING: &str = "u-cache has a question open (the chat is answering it) — this would \
                          leave its answer without a home; wait for it, or stop the chat with \
-                         Esc in the chat pane";
+                         Ctrl-C in the chat pane";
+/// The same of an act on that piece.
+const ANSWERS_PIECE: &str = "the chat is answering this piece's question — wait for it, or stop \
+                             the chat with Ctrl-C in the chat pane";
 
 /// Zopfli with u-cache's try stopped at a hand-off nobody answers (the
 /// chat is on, live, but between turns).
@@ -142,7 +145,7 @@ fn acts_that_change_the_question_wait_while_one_is_open() {
         app.question_open_refusal().as_deref(),
         Some(
             "u-cache has a question open (the chat is answering it), and 1 more — this would \
-             leave their answers without a home; wait for it, or stop the chat with Esc in the \
+             leave their answers without a home; wait for it, or stop the chat with Ctrl-C in the \
              chat pane"
         )
     );
@@ -214,17 +217,9 @@ fn acts_on_the_piece_the_chat_answers_wait() {
         for it in &items {
             if starting(&it.action) {
                 seen += 1;
-                assert_eq!(
-                    it.greyed.as_deref(),
-                    Some(CHAT_ANSWERS_PIECE),
-                    "{sel:?}: {it:?}"
-                );
+                assert_eq!(it.greyed.as_deref(), Some(ANSWERS_PIECE), "{sel:?}: {it:?}");
             } else {
-                assert_ne!(
-                    it.greyed.as_deref(),
-                    Some(CHAT_ANSWERS_PIECE),
-                    "{sel:?}: {it:?}"
-                );
+                assert_ne!(it.greyed.as_deref(), Some(ANSWERS_PIECE), "{sel:?}: {it:?}");
             }
         }
         assert!(seen > 0, "{sel:?}: {items:?}");
@@ -253,12 +248,12 @@ fn acts_on_the_piece_the_chat_answers_wait() {
     ] {
         assert_eq!(
             app.question_guard(act, Some("u-cache"), false).as_deref(),
-            Some(CHAT_ANSWERS_PIECE),
+            Some(ANSWERS_PIECE),
             "{act:?}"
         );
         assert_eq!(
             app.act_argv(act, Some("u-cache"), Some(TRY), Some("a note")),
-            Err(CHAT_ANSWERS_PIECE.to_string()),
+            Err(ANSWERS_PIECE.to_string()),
             "{act:?}"
         );
         assert_eq!(
@@ -282,16 +277,16 @@ fn acts_on_the_piece_the_chat_answers_wait() {
     let p = unguarded(&app, Act::Verify, Some("u-cache"));
     let (got, said) = confirm(&mut app, p);
     assert_eq!(got, Command::None);
-    assert!(said.contains(CHAT_ANSWERS_PIECE), "{said}");
+    assert!(said.contains(ANSWERS_PIECE), "{said}");
     // The hand edit refuses before any editor opens.
     app.select(Selection::Attempt("u-cache".into(), TRY.into()));
-    assert_eq!(app.hand_edit_target(), Err(CHAT_ANSWERS_PIECE.to_string()));
+    assert_eq!(app.hand_edit_target(), Err(ANSWERS_PIECE.to_string()));
     // Another piece's menu carries none of it.
     app.select(Selection::Unit("u001-katajainen".into()));
     assert!(app
         .menu_items()
         .iter()
-        .all(|i| i.greyed.as_deref() != Some(CHAT_ANSWERS_PIECE)));
+        .all(|i| i.greyed.as_deref() != Some(ANSWERS_PIECE)));
 }
 
 /// A piece waiting for the person (nobody answering) keeps its menu: the
@@ -319,7 +314,7 @@ fn a_waiting_piece_keeps_its_menu() {
         assert!(
             items
                 .iter()
-                .all(|i| i.greyed.as_deref() != Some(CHAT_ANSWERS_PIECE)),
+                .all(|i| i.greyed.as_deref() != Some(ANSWERS_PIECE)),
             "{sel:?}: {items:?}"
         );
         // Not refused by the guard on the piece: only the acts that change
@@ -656,14 +651,14 @@ fn a_waiting_try_can_be_dropped_when_nobody_answers_it() {
     // the argv builder and again at confirm.
     answer(&mut app);
     app.select(Selection::Unit("u-cache".into()));
-    assert_eq!(drop_item(&app).greyed.as_deref(), Some(CHAT_ANSWERS_PIECE));
+    assert_eq!(drop_item(&app).greyed.as_deref(), Some(ANSWERS_PIECE));
     assert_eq!(
         app.act_argv(Act::DropTry, Some("u-cache"), Some(TRY), None),
-        Err(CHAT_ANSWERS_PIECE.to_string())
+        Err(ANSWERS_PIECE.to_string())
     );
     let (got, said) = confirm(&mut app, p);
     assert_eq!(got, Command::None);
-    assert!(said.contains(CHAT_ANSWERS_PIECE), "{said}");
+    assert!(said.contains(ANSWERS_PIECE), "{said}");
 }
 
 /// After the drop ran: the chat's hand-off of that try is forgotten, and

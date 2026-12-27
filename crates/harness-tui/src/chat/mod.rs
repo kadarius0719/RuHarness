@@ -1109,8 +1109,8 @@ impl Chat {
                 }
                 Out::Cut => {
                     self.last_out = now;
-                    let offer = if self.turn {
-                        " — Stop (Esc) if the turn is stuck"
+                    let offer = if self.turn && !self.stopping {
+                        " — Stop (Ctrl-C in the chat) if the turn is stuck"
                     } else {
                         ""
                     };
@@ -1185,9 +1185,17 @@ impl Chat {
         {
             self.quiet_warned = true;
             self.stirred = true;
+            // Not Esc: while a run is on it stops that. Once a Stop is on its
+            // way there is no other to offer.
             self.say(
                 Tone::Warn,
-                "nothing from the model for a minute — Stop (Esc) or New chat (Ctrl-N)",
+                match self.stopping {
+                    true => "nothing from the model for a minute — New chat (Ctrl-N)",
+                    false => {
+                        "nothing from the model for a minute — Stop (Ctrl-C in the chat) or New \
+                         chat (Ctrl-N)"
+                    }
+                },
             );
         }
         events

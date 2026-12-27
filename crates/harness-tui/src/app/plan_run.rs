@@ -38,6 +38,13 @@ use harness_core::not_judged::KeptFor;
 /// What the person's own acts say while a run is on (greyed and refused).
 pub const PLAN_RUNNING: &str = "the plan is running — Esc stops it after this step";
 
+/// The same once Esc was pressed, with a step in hand.
+pub const PLAN_ENDS: &str = "the plan run is stopping after this step";
+
+/// The same from the usage limit until the run goes on
+/// ([`App::plan_run_at_limit`]): Esc ends it at once.
+pub const PLAN_PAUSED: &str = "the plan run is paused at your usage limit — Esc ends it";
+
 /// The same while the run waits for a project that cannot be read
 /// ([`App::run_stands`]): no step is in hand, so Esc stops it at once.
 pub const PLAN_WAITS: &str = "the plan run waits until the project can be read — Esc stops it";
@@ -1006,6 +1013,8 @@ impl App {
         }
         let (end, short_end) = if run.esc {
             ("stopping after this step", "stopping")
+        } else if self.plan_run_at_limit() {
+            ("Esc ends it", "Esc ends it")
         } else {
             ("Esc stops after this step", "Esc stops")
         };
@@ -1046,6 +1055,13 @@ impl App {
             format!("Piece {at} of {n}: {what_in_full} · {count} · {not_moved} · {short_end}"),
             format!("Piece {at} of {n}: {what_short} · {count} · {not_moved} · {short_end}"),
         ])
+    }
+
+    /// The usage limit was reached and the run has not gone on since: Esc ends
+    /// it at once, also while the Accept of a piece that was green by then
+    /// still runs.
+    pub(crate) fn plan_run_at_limit(&self) -> bool {
+        (self.plan_run.as_ref()).is_some_and(|r| r.pause.is_some())
     }
 
     /// The run waits for the usage limit's reset and for nothing else: its
@@ -1288,7 +1304,8 @@ impl App {
         let Some(run) = self.plan_run.as_mut() else {
             return;
         };
-        // Paused: no step is in hand, so the run ends at once.
+        // Paused at the usage limit: the run ends at once. An Accept of a
+        // piece that was green by then may still run: it goes on by itself.
         if run.pause.is_some() {
             self.plan_run_stop(Stop::Esc);
             return;
@@ -1304,10 +1321,13 @@ impl App {
             return;
         }
         if run.esc {
-            self.say(
-                "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) stops \
-                 the chat now",
-            );
+            self.say(match self.chat.turn && !self.chat.stopping() {
+                true => {
+                    "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) \
+                     stops the chat now"
+                }
+                false => "the plan run stops after this step",
+            });
             return;
         }
         run.esc = true;

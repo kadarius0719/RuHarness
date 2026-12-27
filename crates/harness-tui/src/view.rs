@@ -5989,7 +5989,12 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         h.insert(0, ("x", "cancel"));
     }
     h.push(("Tab", "pane"));
-    h.push(("Esc", "back"));
+    // While a run is on Esc is its key and nobody else's.
+    if let Some(stop) = app.run_esc_hint() {
+        h.insert(usize::from(app.running), ("Esc", stop));
+    } else if !app.run_on() {
+        h.push(("Esc", "back"));
+    }
     if app.focus == Focus::View && !app.pairs.is_empty() && !app.code_folded() {
         h.push(("]f", "next pair"));
     }
@@ -6024,7 +6029,8 @@ fn draw_hints(frame: &mut Frame, app: &mut App, area: Rect) {
         if !panes || total(&list) <= width {
             break;
         }
-        list.retain(|(k, _)| *k != least);
+        // A run's own key stays.
+        list.retain(|(k, v)| *k != least || Some(*v) == app.run_esc_hint());
     }
     let mut chosen = Vec::new();
     let mut used = tail_w;
@@ -6190,7 +6196,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
     ("↑ ↓", "move in the focused pane (tree: a row; View and details: scroll)"),
     ("← →", "tree: fold / open, or to the parent / into the View (a piece's code opens on the way); View: open a piece's folded code, scroll sideways, ← at the edge back to Files"),
     ("Enter", "tree: the action menu · View: open a piece's folded code, else the menu · menu: choose · dialog: the focused button"),
-    ("Esc", "close a menu, dialog or overlay; View: back to Files; Files: back along your jumps"),
+    ("Esc", "close a menu, dialog or overlay; else stop a run or a re-check that is on; else View: back to Files; Files: back along your jumps"),
     ("Backspace", "back along your jumps"),
     ("Tab", "the other pane (below 80 columns: Files ⇄ View)"),
     ("PgUp PgDn Home End", "page, or go to the ends"),
@@ -6237,12 +6243,13 @@ const HELP_LEGEND: &[(&str, &str)] = &[
         "⚑",
         "waiting for your answer: a try stopped at a question for a model (the chat is \
          answering: the chat answers it now, nothing to do; waits for the project: its question \
-         goes on once the project can be read)",
+         goes on once the project can be read; the run is stopping: it waits while the plan \
+         run is stopping)",
     ),
     (
         "…",
-        "being accepted (or being re-checked, or busy): a harness command is writing its \
-         records right now — nothing is wrong, it takes a few seconds",
+        "being accepted (or being re-checked, being judged, or busy): a harness command is \
+         writing its records right now — nothing is wrong, it takes a few seconds",
     ),
     ("◈", "test program ready: its Rust is next"),
     (
@@ -6450,10 +6457,10 @@ const HELP_CHAT: &[&str] = &[
      second; Enter (on an empty input) reviews it in the same armed dialog as every act, Esc \
      declines it. Scan, the plan, Re-check and Accept stay yours: the chat says which to use.",
     "Letters in the chat are text. Enter sends; Ctrl-J, \\ then Enter, or Alt-Enter is a new \
-     line. Esc: decline a request, hold a waiting Continue, or stop the reply. Ctrl-C: stop, \
-     clear the draft, or quit (asked). Ctrl-X: cancel the running command. Ctrl-N: a new \
-     chat (asked). Ctrl-L: the log. ↑↓ PgUp PgDn scroll; Home/End on an empty input: the \
-     top / the newest line. F1: this screen.",
+     line. Esc: decline a request, hold a waiting Continue, or stop the reply. While a run or a \
+     re-check is on, Esc stops that first. Ctrl-C: stop, clear the draft, or quit (asked). \
+     Ctrl-X: cancel the running command. Ctrl-N: a new chat (asked). Ctrl-L: the log. ↑↓ PgUp \
+     PgDn scroll; Home/End on an empty input: the top / the newest line. F1: this screen.",
     "When you run a migration the chat asked for, it answers the model's turns here and each \
      answer continues the run without asking again — until you hold one (Esc), decline or \
      cancel one, stop the chat, or start a new one. Nothing is accepted without you.",

@@ -19,10 +19,13 @@ use harness_core::ruled_out::First;
 const ANSWER_JUDGED_NEXT: &str = "nothing to do — the answer to its question is being judged";
 
 /// The Next step of a piece (or its try) whose question the cockpit's chat
-/// is answering right now ([`App::chat_answering`]): nothing to do, and the
-/// chat's key that stops its turn (`Esc`, while the chat has the keys).
-pub const CHAT_ANSWERING_NEXT: &str = "the chat is answering — nothing to do; Esc in the chat \
-                                       stops it";
+/// is answering right now ([`App::chat_answering`]): nothing to do, with
+/// [`App::stop_the_chat`] after it.
+pub const CHAT_ANSWERING_NEXT: &str = "the chat is answering — nothing to do";
+
+/// The key that stops the chat's reply, as a Next step says it. Not Esc: in the
+/// chat that declines a request or holds an answer first.
+pub const CHAT_STOP_NEXT: &str = "; Ctrl-C in the chat stops it";
 
 /// The same once the question goes on only when the project can be read
 /// ([`App::piece_waits_for_project`]).
@@ -860,7 +863,8 @@ impl App {
         }
         // The chat answers it now: nothing is the person's, no file named.
         if self.chat_answering(&unit.unit.id) {
-            return advice(CHAT_ANSWERING_NEXT, None);
+            let stop = self.stop_the_chat(CHAT_STOP_NEXT);
+            return advice(format!("{CHAT_ANSWERING_NEXT}{stop}"), None);
         }
         if self.answer_judged(&unit.unit.id) {
             return advice(ANSWER_JUDGED_NEXT, None);

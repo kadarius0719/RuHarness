@@ -14,7 +14,7 @@ the one thing to do next, and **Space** to do it. It shows one of four states:
 
 - **Begin**: nothing read yet. Space checks this computer, reads your C, accepts the one program that builds as it is, then scans it and makes its plan; `Esc` stops after the step in hand.
 - **Before you start**: a plan, and pieces a run can move. Space starts the run.
-- **Running**: the run on, a cell per piece; `Esc` stops it after the step in hand.
+- **Running**: the run on, a cell per piece; `Esc` stops it after the step in hand, or at once while it is paused at your usage limit.
 - **Done**: the program in Rust and written out; what is not proved says so.
 
 Pieces that came with the folder, last checked elsewhere, come first:
@@ -208,7 +208,7 @@ The screen and the command line use different words for the same things:
 | `L` | what happened: the log |
 | `s` | the start screen: where the program is, and Space for the next thing |
 | `d` | on the start screen: every step, by hand (this detail view); a run or a step in hand goes on |
-| `Esc` | back, or close |
+| `Esc` | close what is open; else stop a run or a re-check that is on; else back |
 | `?` | the map; `↓` there shows every key and mark (in the chat: on an empty line, or `F1`) |
 | `q` | quit |
 

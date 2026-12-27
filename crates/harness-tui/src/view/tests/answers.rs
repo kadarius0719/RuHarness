@@ -266,7 +266,7 @@ fn a_piece_the_chat_answers_says_so_everywhere() {
             "⚑ u-cache",
             "u-cache · the chat is answering",
             "⚑ u-cache the chat is answering",
-            "Next: The chat is answering — nothing to do; Esc in the chat stops it",
+            "Next: The chat is answering — nothing to do; Ctrl-C in the chat stops it",
             "the chat is answering its question.",
             "About: the piece u-cache (the chat is answering)",
         ] {

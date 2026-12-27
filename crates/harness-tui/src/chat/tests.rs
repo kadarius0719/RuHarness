@@ -959,11 +959,21 @@ fn the_watchdogs_speak_once() {
     assert_eq!(quiet(&mut c), 1);
     c.pump(Instant::now() + QUIET * 2);
     assert_eq!(quiet(&mut c), 1, "once per quiet spell");
+    let stop = "for a minute — Stop (Ctrl-C in the chat) or New chat (Ctrl-N)";
+    assert!(text(&mut c).contains(stop));
+    // A Stop is on its way: no other is offered.
+    c.quiet_warned = false;
+    c.stopping = true;
+    c.pump(Instant::now() + QUIET * 2);
+    assert_eq!(quiet(&mut c), 2);
+    assert_eq!(text(&mut c).matches(stop).count(), 1);
+    assert!(text(&mut c).contains("for a minute — New chat (Ctrl-N)"));
+    c.stopping = false;
     // A held request: silent by design.
     c.quiet_warned = false;
     c.held.insert("x".into());
     c.pump(Instant::now() + QUIET * 3);
-    assert_eq!(quiet(&mut c), 1);
+    assert_eq!(quiet(&mut c), 2);
     c.held.clear();
     end(&mut c);
     // No init at all.
@@ -976,6 +986,30 @@ fn the_watchdogs_speak_once() {
     c.pump(Instant::now() + START_WAIT + Duration::from_secs(1));
     assert!(text(&mut c).contains("the chat has not started"));
     end(&mut c);
+}
+
+/// A line too long to read is dropped, and said with the key that stops the
+/// reply; not once a Stop is on its way.
+#[test]
+fn a_dropped_line_offers_stop_until_one_is_on_its_way() {
+    for stopping in [false, true] {
+        let tmp = TmpDir::new("chat-cut");
+        let rec = synthetic(&tmp, &start_lines()[..2]);
+        let long = "head -c 2200000 /dev/zero | tr '\\0' x; echo";
+        let mut c = chat(&tmp, &rec, long);
+        c.send("hi", None, Instant::now()).unwrap();
+        c.stopping = stopping;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !text(&mut c).contains("was dropped") {
+            assert!(Instant::now() < deadline, "{}", text(&mut c));
+            c.pump(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let said = "was dropped — Stop (Ctrl-C in the chat) if the turn is stuck";
+        assert_eq!(text(&mut c).contains(said), !stopping, "{}", text(&mut c));
+        assert!(!text(&mut c).contains("Stop (Esc)"));
+        end(&mut c);
+    }
 }
 
 /// A runtime that dies says why (its last stderr line); the next message

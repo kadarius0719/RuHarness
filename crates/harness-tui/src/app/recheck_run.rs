@@ -27,6 +27,9 @@ use crate::files::Cause;
 pub const RECHECK_RUNNING: &str =
     "the pieces are being re-checked — Esc stops after the piece in hand";
 
+/// The same once the person stopped it, with a piece in hand.
+pub const RECHECK_ENDS: &str = "the re-check is stopping after the piece in hand";
+
 /// The same while the run waits for a project that cannot be read
 /// ([`App::run_stands`]): no piece is being checked, so Esc stops it at once.
 pub const RECHECK_WAITS: &str = "the re-check waits until the project can be read — Esc stops it";

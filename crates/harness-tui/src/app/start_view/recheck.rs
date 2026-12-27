@@ -270,7 +270,7 @@ impl App {
         }
         let note = if stops {
             None
-        } else if run.esc {
+        } else if run.stopping() {
             Some("stopping after this piece".to_string())
         } else {
             self.start_activity(now)
@@ -298,7 +298,7 @@ impl App {
                     ),
                     ("d", "watch every step"),
                     ("q", "quit"),
-                ][usize::from(stops)..],
+                ][usize::from(run.stopping())..],
             ),
             frame: 0,
             motion: true,

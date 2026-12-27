@@ -3798,7 +3798,7 @@ impl App {
         self.harness_argv(&[])?;
         let unit = self.unit_view().ok_or("no piece")?;
         if self.chat_answering(&unit.unit.id) {
-            return Err(self.chat_has_piece().into());
+            return Err(self.chat_has_piece());
         }
         if let Some(why) = &unit.no_piece_refusal {
             return Err(why.clone());
@@ -6120,7 +6120,7 @@ impl App {
     /// to know where an act lives. An act of the selected row opens its own
     /// dialog (what its menu item does); a choice between the row's acts
     /// opens its menu on the recommended item; a step that lives on another
-    /// row selects that row as a jump (Esc comes back) and does that row's
+    /// row selects that row as a jump (Backspace comes back) and does that row's
     /// own step, in the same press — at most [`SPACE_HOPS`] rows away, then
     /// it stops on the row reached. Nothing runs without its dialog.
     pub fn space(&mut self) -> Command {
@@ -6611,7 +6611,10 @@ impl App {
         // starts beside it either: said, with the way to look.
         if let Some((id, _)) = states.iter().find(|(_, s)| **s == UnitState::ChatAnswering) {
             return say(
-                format!("the chat is answering {id}'s question — nothing to do; Esc in the chat stops it"),
+                format!(
+                    "the chat is answering {id}'s question — nothing to do{}",
+                    self.stop_the_chat(crate::next::CHAT_STOP_NEXT)
+                ),
                 Some(Action::OpenUnit(id.to_string())),
             );
         }

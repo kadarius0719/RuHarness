@@ -712,9 +712,14 @@ impl App {
                 self.plan_run_not_expected(words);
             }
             Ok(r) if r.tag().permitted => {
+                // While a run is on Esc stops that.
+                let hold = match self.run_on() {
+                    true => "",
+                    false => "; Esc holds it",
+                };
                 self.chat_line(
                     T::Warn,
-                    format!("{} — waits for a quiet moment; Esc holds it", r.words),
+                    format!("{} — waits for a quiet moment{hold}", r.words),
                 );
                 self.asks.waiting = Some(r);
                 self.asks.meaning += 1;

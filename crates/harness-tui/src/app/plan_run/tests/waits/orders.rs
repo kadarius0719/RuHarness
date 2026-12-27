@@ -134,8 +134,13 @@ fn orders(every: bool) -> Vec<Order> {
                             || (esc != Esc::None && !run_on)
                             || (esc == Esc::AfterItFailed && o.after_good);
                         // The same order twice: no older read to be good or
-                        // not; an earlier end's read is itself the one that
-                        // fails before this end; a run of its own command
+                        // not. An earlier end's read, with the project unread
+                        // before it: the person's second command could not
+                        // have been started then (the review and the dialog's
+                        // Run both refuse); and where that read fails while
+                        // the second command runs, it is no longer on its way
+                        // at this end, which is the order "no older read,
+                        // unread before". A run of its own command
                         // alone is over with it (one piece, no step after), so
                         // there is nothing to stop at the end but for the chat
                         // and the re-checks.

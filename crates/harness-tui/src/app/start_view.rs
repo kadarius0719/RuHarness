@@ -54,6 +54,10 @@ const STEP_BY_STEP_ON: &str =
 const STEP_BY_STEP_WAITS: &str =
     "It waits until the project can be read: Esc stops it, d shows every step";
 
+/// The same from the usage limit until the run goes on.
+const STEP_BY_STEP_PAUSED: &str =
+    "It is paused at your usage limit: Esc ends it, d shows every step";
+
 /// The same once the person stopped it and a read is still on its way.
 const STEP_BY_STEP_STOPS: &str =
     "It is stopping: a read of the project has to end first; d shows every step";
@@ -621,7 +625,8 @@ impl App {
     }
 
     /// What Space says of what is going, when it was pressed: by the state it
-    /// is in now, never the one it was in then.
+    /// is in now, never the one it was in then. A run that is stopping after
+    /// the step in hand has a note of its own, which stands before this.
     fn start_asked(&self, screen: &Screen) -> Option<&'static str> {
         if !self.start.asked || !screen.is_busy() {
             return None;
@@ -630,6 +635,8 @@ impl App {
             STEP_BY_STEP_STOPS
         } else if self.run_stands() {
             STEP_BY_STEP_WAITS
+        } else if self.plan_run_at_limit() {
+            STEP_BY_STEP_PAUSED
         } else {
             STEP_BY_STEP_ON
         })
@@ -792,6 +799,8 @@ impl App {
                 .find(|l| start::note_fits(l, w, 2))
                 .or(peek.pause_lines.last())
                 .cloned()
+        } else if self.run_ends() && !stops {
+            Some("stopping after this step".to_string())
         } else {
             self.start_activity(now)
         };
@@ -817,7 +826,7 @@ impl App {
                 &[
                     (
                         "Esc",
-                        if waits {
+                        if waits || self.plan_run_at_limit() {
                             "stop the run"
                         } else {
                             "stop after this step"
@@ -825,7 +834,7 @@ impl App {
                     ),
                     ("d", "watch every step"),
                     ("q", "quit"),
-                ][usize::from(stops)..],
+                ][usize::from(self.run_ends())..],
             ),
             frame: 0,
             motion: true,

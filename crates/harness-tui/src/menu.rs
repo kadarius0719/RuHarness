@@ -209,7 +209,7 @@ pub fn about(action: &Action, label: &str) -> String {
         Action::Fold if label == "Fold" => "Hides the rows under this one.",
         Action::Fold => "Shows the rows under this one.",
         Action::Reread => "Reads the project again, after a change made outside the cockpit.",
-        Action::OpenUnit(_) => "Goes to that piece's row; Esc comes back here.",
+        Action::OpenUnit(_) => "Goes to that piece's row; Backspace comes back here.",
         Action::ChooseAttempt(_) if label.starts_with("Go back") => {
             "Opens that earlier Rust's try; go back to it from there."
         }
@@ -381,15 +381,16 @@ pub fn recheck_behind_label(n: usize) -> String {
     }
 }
 
-/// Why an act on the piece the chat is answering cannot start now.
-pub const CHAT_ANSWERS_PIECE: &str =
-    "the chat is answering this piece's question — wait for it, or stop the chat with Esc in the \
-     chat pane";
+/// Why an act on the piece the chat is answering cannot start now, with
+/// [`App::stop_the_chat`] after it.
+pub const CHAT_ANSWERS_PIECE: &str = "the chat is answering this piece's question — wait for it";
 
 /// The same while that question waits for the project ([`App::chat_held`]).
 pub const CHAT_HELD_PIECE: &str =
-    "this piece's question waits until the project can be read — read it again, or stop the chat \
-     with Esc in the chat pane";
+    "this piece's question waits until the project can be read — read it again";
+
+/// The other way out of both ([`crate::next::CHAT_STOP_NEXT`]).
+pub const OR_STOP_THE_CHAT: &str = ", or stop the chat with Ctrl-C in the chat pane";
 
 /// The same between the person's stop of the run of the plan and its end.
 pub const RUN_STOPS_PIECE: &str =
@@ -574,16 +575,21 @@ impl App {
         let held = self.piece_waits_for_project(first);
         let stops = self.piece_run_stops(first);
         let judged = self.answer_judged(first);
+        let or_stop = self.stop_the_chat(OR_STOP_THE_CHAT);
+        let chats_way;
         let way = if stops {
             "wait for the run to stop"
         } else if judged {
             "wait for that to finish"
         } else if held && !*answering {
             "read the project again, or stop the plan run with Esc"
-        } else if held {
-            "read the project again, or stop the chat with Esc in the chat pane"
         } else if *answering {
-            "wait for it, or stop the chat with Esc in the chat pane"
+            let first = match held {
+                true => "read the project again",
+                false => "wait for it",
+            };
+            chats_way = format!("{first}{or_stop}");
+            &chats_way
         } else if goes_on {
             // The piece's own Next step is another: its card says where.
             "answer it first (`i` on the piece says where), or drop the waiting try"
@@ -651,8 +657,7 @@ impl App {
         // question open has none in use (its try is still in progress) —
         // allowed on purpose.
         let unit = unit?;
-        (!chat && on_a_piece(act) && self.chat_answering(unit))
-            .then(|| self.chat_has_piece().into())
+        (!chat && on_a_piece(act) && self.chat_answering(unit)).then(|| self.chat_has_piece())
     }
 
     /// Why the person's action `action` on a row of piece `u` cannot start
@@ -683,7 +688,7 @@ impl App {
             return Some(b.grey().into());
         }
         self.chat_answering(&unit.unit.id)
-            .then(|| self.chat_has_piece().into())
+            .then(|| self.chat_has_piece())
     }
 
     /// Why the project's facts cannot feed `plan`/`detect`, if so.
