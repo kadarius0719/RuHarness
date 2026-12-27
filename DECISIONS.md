@@ -168,6 +168,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-27 — **A run that is going while the project cannot be read waits, and goes on with the first read that succeeds (gate `q63`)** — a run of the plan, or of re-checks of pieces checked elsewhere, decides, starts, sends and records nothing while the project cannot be read, keeps what comes meanwhile, says that it waits and goes on by itself; Esc stops it at once or with the read on its way, and its end line then says of the piece in hand only what its own command said, else that it was not known (`not_known` in the run's record); a request of the chat is kept too, and the chat's time in the log is the time it had the question; one test walks 78 states and collects what every place says; the session's first rule (the run ends) and why it changed; five readings, four noes; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last two gates; known and not mended.
 - 2026-12-27 — **How a command ended is told by a read that began after it, also with a `g` in the same moment (gate `q64`)** — a run that waited for the project could get stuck when `g` was pressed in the moment in which the chat's command ended: neither Esc nor the piece's time limit ended it (this corrects a sentence of the entry of gate `q63`); one request now keeps both reasons, and the outcome is told at the first good read that began after the end; one test walks 1,287 orders of the reads with the real loader; a piece whose stopped run still waits for a read says `the run is stopping`; a test used up the account's limit of processes for some minutes, and the rule that came of it; four readings, two noes, both for a sentence of the page; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last three gates; known and not mended, first the lines that name Esc while a run is on.
 - 2026-12-27 — **The tests collect their processes, and every line that names Esc says what Esc does there (gate `q65`)** — every chat a test of the cockpit makes ends and collects the processes it started, also on a panic, and one whole run of the crate's tests holds 439 processes of the account at its peak where it held 1,170 (about 416 at rest); an end-to-end test signals a process that is not its own child only when the system says the moment before that it is still the one found, by its number and start time; while a run of the plan, or the re-check of all pieces checked elsewhere, is on, the chat's buttons read `[Decline]` and `[Hold]` and the bottom row says `Esc stop the run` or `Esc stop the re-check`; a piece's Next line and the greyed reasons name Ctrl-C in the chat for stopping its reply, and not while a run of the plan is on, which that key would end too; one test presses Esc in each of 67 states; two readings, one no for three small things, the help's first page the first; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last four gates; known and not mended, first a line that names Ctrl-C and outlives the reply.
+- 2026-12-27 — **The person's three answers: the licence texts are in, the tests' empty folders are gone, and a run shall stop before the program is written** — `LICENSE-MIT` and `LICENSE-APACHE` are on `main` (`c8b20068`), the copyright line says `The RuHarness authors` until the person names one; 4,618,149 folders that held no file went from the temporary folder with `rmdir` (263,479 entries of the tool's tests), and 2,785 entries with 538 MiB are left for a list; decided, not built: `harness run` and the cockpit's run of the plan stop before the program is written when the check on real inputs compared nothing or the project's own tests have a finding, and offer to write it anyway.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -13006,3 +13007,53 @@ that folder is open.
 
 **Revisit when** the small round on the cut lands, or when a person has stopped a run with a request of the chat on its
 line.
+
+## 2026-12-27 — The person's three answers: the licence texts are in, the tests' empty folders are gone, and a run shall stop before the program is written
+
+**Asked and answered.** Three of the questions under "Waiting on the person" in the kickoff were answered on 2026-12-27,
+in the person's words: "remove the empty test folders." (at about 13:18) and "yes add both licenses, and stop and offer
+write it anyway" (at about 13:36). They had asked first what the licence question and "compared nothing" mean; the
+session explained both and recommended the stop.
+
+**The licence.** `Cargo.toml` has named `MIT OR Apache-2.0` without the texts. Now on `main` (`c8b20068`, documents only,
+no gate): `LICENSE-MIT`, the standard text, and `LICENSE-APACHE`, fetched from
+`https://www.apache.org/licenses/LICENSE-2.0.txt` (11,358 bytes, 202 lines, read whole by the session, copied byte for
+byte; the person's yes named the download). The README's "License" section names both, and `docs/README.md` has a row.
+The person gave no name for the copyright line. It says `The RuHarness authors`: the session did not put the person's
+name in a public file unasked, and told them that a word changes it. Not done and not asked: the sentence on
+contributions that Rust projects usually carry.
+
+**The temporary folder.** The question of 2026-12-25 ("remove the 263,366 empty folders") counted entries at the top of
+the folder that hold no file at any depth. Only about 96,500 of them were empty in the plain sense; the others held
+folders and no file. The session said so to the person before anything went.
+- *The script* (`rmdir-empty-test-folders.py` in the session's scratch folder) calls only `rmdir`, which removes an
+  empty folder and nothing else. It takes an entry at the top of the temporary folder whose name begins `harness-` or
+  `ruharness`, that is a real folder of the account and holds no file and no link at any depth, when it and every folder
+  in it were made and last changed more than 24 hours before; the inner folders go first.
+- *Before it,* a run of the same script that removes nothing (13:23 to 13:29), and the session read all 102 families of
+  names among the 266,264 entries: each is one of the tool's tests'.
+- *Removed,* 13:30:27 to 13:42:51: 4,618,149 folders, in 263,479 entries; no `rmdir` failed. 413 entries were left alone
+  as young. The largest families: `harness-tui` 233,804 entries, `ruharness-adopted-test` 9,503, `harness-llm` 8,922.
+- *Left,* counted after: 2,785 entries of the tool's tests with 20,404 files, 538 MiB; 232 of them hold no file (young).
+  The largest: `harness-tui…` 310.5 MiB in 1,760 entries, `harness-no…` 211.5 MiB in 8. None is removed before the
+  person has seen a list.
+- *How so many came to be* (the person asked): each test of the cockpit copies a sample project, some 17 folders, into
+  the temporary folder, and until 2026-12-18 did not remove it; the crate has over a thousand tests, and they were run
+  hundreds of times. Why the copies held no file was not shown. The session's guess: the system clears files in that
+  folder that have not been used for some days and leaves folders. It told the person that this is a guess.
+- *Not looked into:* 279 entries of the cockpit's tests were made today, a day on which its tests ran clean in two
+  gates. A test keeps its folder when it fails; which tests leave one when they pass is not known. The eight
+  `harness-no…` entries are the cli crate's own-tests tests, a known debt.
+
+**Decided, not built: a run stops before the program is written.** The session had put two ways to the person: write the
+program and say so (what `harness run` does today), or stop and offer to write it anyway. They chose the second: when the
+check on real inputs compared nothing (no run was made, or none could be compared), or the project's own tests have a
+finding, `harness run` and the cockpit's run of the plan stop before the program is written and offer to write it
+anyway, the same in both. It is a round of its own (`q61s`), after the small cockpit round `q61y`: first a facts file by
+a reader that changes nothing (what `run`, `export` and the cockpit do today in each state), then the session's design,
+a builder, a fresh reviewer, a gate.
+
+**Left on the person's disk,** in the session's scratch folder: the fetched licence file (`licence-apache-133923/`), the
+script, its logs.
+
+**Revisit when** the person names the copyright holder, and when the list of the 2,785 entries is made.

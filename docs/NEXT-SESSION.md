@@ -29,10 +29,13 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Next, in order
 
-1. **The cockpit, two rounds, nothing on `main` (next gate: `q66`).** First the small things cut from `q65`, and its
-   "Known": a line that names Ctrl-C can outlive the reply; the start screen's "Needs you first" and its sister places; a
-   kept piece's refusal; the stored sentences on a try's card; the set-up chain's Esc key; the help opened from the chat.
-   Then "Run my project's own tests" in the cockpit: an action and a line.
+1. **The cockpit, nothing of it on `main` (next gate: `q66`).** (a) `q61y`, with its builder: the small things cut from
+   `q65` and its "Known" (a stored line follows its state, so none names Ctrl-C after the reply; the set-up chain's Esc
+   key; the help opened from the chat; the chat's two Stop lines). (b) `q61s`, **decided by the person 2026-12-27:**
+   `harness run` and the cockpit's run of the plan stop before the program is written when the check on real inputs
+   compared nothing or the project's own tests have a finding, and offer to write it anyway (a facts file first, then
+   the session's design). (c) `q61z`, a design first: the start screen's "Needs you first" (seven places) and what a
+   kept piece refuses. Then "Run my project's own tests" in the cockpit: an action and a line.
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Small, later:** `harness run` still lets a report stand that marks a piece's C for certain: check again there too?
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
@@ -60,22 +63,19 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Waiting on the person
 
-- **Asked 2026-12-16, not answered, DO NONE OF IT BEFORE THEY ANSWER:** add the two licence texts `Cargo.toml` names
-  (MIT and Apache-2.0; which name on the copyright line)? May the cockpit or the command call a model itself?
+- **Asked 2026-12-16, not answered, NOT BEFORE THEY ANSWER:** may the cockpit or the command call a model itself?
+  The licence texts are in (their yes, 2026-12-27); the copyright line says `The RuHarness authors` until they name one.
 - **To keep or drop, not asked yet,** the session's drafts, as the 32 they kept were: twelve scenarios on
   standard input; three of `dictionary`; `tuning/small-blocks`; the suites file of zstd's own tests (`q55`).
 - **Speed on zstd, told 2026-12-25, theirs to decide:** gate `q55`'s entry has the numbers (Next, item 2).
 - **Told 2026-12-26, no answer:** end every compiler's run in full too? About 1.2 to 1.4 s a check of a piece
   (reckoned). Round `q58` did the scorer's build, which no check of a piece runs.
-- **Told 2026-12-26, no answer:** should `harness run` and the cockpit's run of the plan stop before the program is
-  written when the check on real inputs compared nothing, or the project's own tests have a finding? `run` writes it in
-  both cases and says so; the cockpit's does not in the first, nor look at the second. Whole-program check off: neither.
 - **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the cockpit rounds' in use), four of
   another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
   `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of gate
   `q55`'s entry, and what the entries of `q56` to `q65` list.
-- **Asked 2026-12-25, not answered:** the temporary folder holds 265,843 entries of our tests (588 MiB):
-  remove the 263,366 empty folders with `rmdir`, and see a list of the rest? Nothing goes before a yes.
+- **The temporary folder (their yes, 2026-12-27):** the 263,479 entries of our tests that held no file went, by `rmdir`.
+  Left: 2,785 entries, 538 MiB (232 young ones without a file): a list for them first; none goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
   (`adopted.toml`, the path ending `…cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **Not asked yet:** "Find risky patterns" off the menu? README's animation (unchecked); PHP image (1.53 GB).
