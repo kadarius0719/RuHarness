@@ -378,7 +378,9 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
 /// A run of the finished program `root` writes no program, whether or not a
 /// folder is given or an earlier export is on record, while the check on many
 /// real inputs compared nothing or the project's own tests have a finding on
-/// record; `harness export` writes it. At the end the records are as they were.
+/// record; `harness export` writes it. At the end the report on real inputs is as it
+/// was. Three files are left in the project's record that were not there: the
+/// export's, an own-tests report that passes, and a file of suites that names none.
 ///
 /// Both records are written here, not made by a check: this program's runs all
 /// end, so none is skipped, and a program whose every run is skipped costs ten
