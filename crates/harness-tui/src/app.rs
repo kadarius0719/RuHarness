@@ -5242,18 +5242,17 @@ impl App {
                 ));
                 Command::None
             }
-            (Purpose::Switch(action), Choice::NewChat) => {
-                let action = action.clone();
-                self.plan_run_stop(plan_run::Stop::LeftScreen);
-                self.chat_new_chat();
-                match action {
-                    Action::OpenTool(id) => Command::OpenTool(id),
-                    _ => {
-                        self.show_project();
-                        Command::None
-                    }
+            (Purpose::Switch(action), Choice::NewChat) => match action.clone() {
+                Action::OpenTool(id) => {
+                    self.plan_run_stop(plan_run::Stop::LeftScreen);
+                    self.chat_new_chat();
+                    Command::OpenTool(id)
                 }
-            }
+                _ => {
+                    self.leave_tool(true);
+                    Command::None
+                }
+            },
             (Purpose::Switch(_), _) => Command::None,
             (Purpose::Connection, Choice::CheckAgain) => {
                 self.chat_check_again();
@@ -5744,7 +5743,9 @@ impl App {
                     None if self.chat.has_conversation() => {
                         self.open_dialog(Purpose::Switch(Action::BackToProject))
                     }
-                    None => self.show_project(),
+                    // No conversation to lose: nothing is asked, and a run
+                    // of the plan that has sent nothing yet stops as well.
+                    None => self.leave_tool(false),
                 }
                 Command::None
             }

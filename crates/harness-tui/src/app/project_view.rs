@@ -1724,6 +1724,22 @@ impl App {
         *self = next;
     }
 
+    /// The person leaves the tool's screen for the Project view, which has no
+    /// run: one of the plan stops, and that is said there. `chat`: its chat
+    /// ends too.
+    pub(super) fn leave_tool(&mut self, chat: bool) {
+        let ran = self.plan_run.is_some();
+        self.plan_run_stop(super::plan_run::Stop::LeftScreen);
+        let said = self.last.clone().filter(|_| ran);
+        if chat {
+            self.chat_new_chat();
+        }
+        self.show_project();
+        if let Some(line) = said {
+            self.say(line);
+        }
+    }
+
     /// Back from a tool's screen to the Project view, the map read again.
     pub fn show_project(&mut self) {
         let chat_on = self.chat_on;

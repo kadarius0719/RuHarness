@@ -1981,3 +1981,40 @@ fn a_reply_that_ended_while_the_run_waits_is_the_runs() {
         "waiting until the project can be read"
     );
 }
+
+/// Leaving the tool's screen stops a run of the plan that has sent nothing
+/// yet, with no conversation to ask about: the Project view has no run. It
+/// says so there, with what was not known while the project cannot be read.
+#[test]
+fn leaving_the_tools_screen_stops_a_run_that_sent_nothing() {
+    for reads in [true, false] {
+        let tag = format!("plan-waits-leave-{reads}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, _log) = started(&tag, &tmp);
+        a.chat.new_chat(Instant::now());
+        assert!(!a.chat.has_conversation());
+        a.project = Some(crate::app::project_view::ProjectState {
+            shown: false,
+            ..crate::app::project_view::ProjectState::read(&a.config.target)
+        });
+        let _mistake = (!reads).then(|| Mistake::in_config(&a));
+        if !reads {
+            fails(&mut a, LoadWhy::Tick);
+        }
+        a.choose(&crate::menu::item("Back", Action::BackToProject, None));
+        assert!(a.in_project_view(), "{:?}", a.mode);
+        assert!(a.plan_run.is_none());
+        let said = said(&a);
+        assert!(
+            said.starts_with("The plan run stopped at u-cache: you left the tool's screen"),
+            "{said}"
+        );
+        assert_eq!(said.contains("could not be read then"), !reads, "{said}");
+        let row = a.runlog.events.iter().rfind(|e| e.words == said);
+        assert!(row.is_some(), "the log says it too");
+        a.expire_notice(Instant::now());
+        assert!(a.notice.is_some(), "it stays its time");
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(!a.chat.has_conversation(), "nothing was sent");
+    }
+}
