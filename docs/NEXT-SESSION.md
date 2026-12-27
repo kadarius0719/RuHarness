@@ -46,7 +46,7 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
    its yeses too); two at once on a NEW project: the second is told `--adopt`, which would delete build folders.
 8. **Left of `__FILE__`:** which of two flags gcc takes; files a test program leaves are not looked into.
 9. **Zstd's writers, open:** C's standard streams as values; `malloc` by a helper that zeroes; "logic may not release C
-   memory" where C frees in the creating call. Untested: `run`'s last re-read; a kept answer by an old request; Linux.
+   memory" where C frees in the creating call. Untested: `run`'s last re-read; a kept answer beside an old-style request; Linux.
 10. **Clock pieces judged on twenty runs,** as threaded ones are: decided, not built.
 11. **A hand-off run that first does all the work that asks no model,** then stops at its questions.
 12. **`harness run` on a real program with a live model**: never done. It still says unit, attempt.

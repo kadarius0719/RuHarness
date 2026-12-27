@@ -12643,6 +12643,9 @@ condition as wrong. It reported 36 test folders under `/tmp` as "kept" and then 
 cockpit's own clean-up of dead chats' folders (`sweep` in `crates/harness-tui/src/chat/runtime.rs`) takes them when a
 later test starts a chat: only a real folder with the tool's chat name, of the same owner, private, whose process is
 gone. The session read it. The builder deleted nothing by hand, attached to nothing and sent no signal.
+The writer of these records sent one command that held a stray line: it would have emptied `/tmp/x` (the critic's file
+the kickoff lists as kept) and removed a file by a name that does not exist. The permission system refused the whole
+command, so nothing ran; the session looked afterwards, and `/tmp/x` is as it was (1,052 bytes, of 2026-12-23).
 
 **Left on the person's disk.** Nothing was deleted by hand in this round. The builder's build folder, with this round's
 scratch folders in it, still stands as this is written. Its worktree (`agent-ab55172b24731cd6d`) has the branches `q61a`
