@@ -16,8 +16,8 @@ use serde::Serialize;
 mod whole_checks;
 pub(crate) use whole_checks::{from_where, real_inputs_changed, suites_unreadable, UNREADABLE};
 pub use whole_checks::{
-    own_tests_lines, own_tests_said, real_inputs_line, real_inputs_said, whole_check_lines, Said,
-    Worth,
+    own_tests_lines, own_tests_said, real_inputs_line, real_inputs_said, real_inputs_stand,
+    whole_check_lines, Said, Worth,
 };
 
 /// Whether a unit's latest verdict exists and could be read.

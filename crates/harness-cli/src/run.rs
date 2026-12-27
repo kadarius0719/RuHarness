@@ -703,7 +703,8 @@ pub fn cmd_run(args: RunArgs) -> Result<u8> {
 
 /// Every piece is in Rust: the check on many real inputs (`harness inputs
 /// check`, as typed with no flags; passed over when its report is up to
-/// date, holds no difference and was made on this computer,
+/// date, holds no difference, was made on this computer and does not leave
+/// open that an accepted piece's C was in the program,
 /// [`inputs_checked_already`]), then, when a folder was given or an earlier
 /// export is on record, the program written by `harness export`; else the
 /// command that writes it. A difference ends it with the check's own lines
@@ -795,62 +796,54 @@ fn checks_words(ctx: &TargetContext, ledger: &Ledger) -> String {
 /// says it of the check on real inputs `today`; empty when its report marks no
 /// accepted piece as C. It stands wherever `run` says that this check agrees.
 ///
-/// A report from before 2026-12-24 may mark one in the program cargo built, and
-/// still be up to date; and where no piece holds `main` cargo builds no program,
-/// so a piece whose Rust does not build now is linked as C.
+/// Where no piece holds `main` cargo builds no program, so a piece whose Rust
+/// does not build now is linked as C. "Perhaps" is said of a report from before
+/// 2026-12-24 alone, and [`inputs_checked_already`] has such a check made again.
 fn without_rust_of(ctx: &TargetContext, today: &harness_core::inputs_check::Today) -> String {
-    use harness_core::{program, status};
-    let plan = Plan::load(&Ledger::of(ctx).plan_path()).ok();
-    let units = plan.iter().flat_map(|plan| &plan.units);
-    let start = units.into_iter().find(|u| program::is_program_unit(u));
-    let start = start.map(|u| &*u.id);
-    let said = status::real_inputs_said(today, start, &ctx.ledger_rel(), None);
+    let said = harness_core::status::real_inputs_said(
+        today,
+        program_start(ctx).as_deref(),
+        &ctx.ledger_rel(),
+        None,
+    );
     said.map_or_else(String::new, |said| said.without)
 }
 
+/// The plan's piece holding the program's start, judged as the program.
+fn program_start(ctx: &TargetContext) -> Option<String> {
+    let plan = Plan::load(&Ledger::of(ctx).plan_path()).ok()?;
+    let mut units = plan.units.iter();
+    let start = units.find(|u| harness_core::program::is_program_unit(u))?;
+    Some(start.id.clone())
+}
+
 /// Whether the check on many real inputs need not be made again now that
-/// every piece is in Rust: its report is up to date, holds no difference, and
-/// is known to have been made on this computer. With the line that says so.
+/// every piece is in Rust ([`harness_core::status::real_inputs_stand`]), with
+/// the line that says so, or that it is made, and why again where its report
+/// is up to date and holds no difference.
 fn inputs_checked_already(ctx: &TargetContext) -> (bool, String) {
-    use harness_core::adopt::Made;
     use harness_core::inputs_check as ic;
     let now = "every piece is in Rust — now the check on many real inputs";
-    let mut nothing = None;
     let today = ic::today(ctx, &ic::pieces_now(ctx));
-    let made = match &today {
-        ic::Today::Read(read) if read.state == ic::State::Fresh && read.report.agrees() => {
-            nothing = ic::nothing_compared(&read.report);
-            Some(read.made)
-        }
+    match harness_core::status::real_inputs_stand(&today, program_start(ctx).as_deref()) {
+        Err(None) => return (false, now.into()),
+        Err(Some(why)) => return (false, format!("{now} ({why})")),
+        Ok(()) => {}
+    }
+    let nothing = match &today {
+        ic::Today::Read(read) => ic::nothing_compared(&read.report),
         _ => None,
     };
-    match made {
-        Some(Made::Here) => (
-            true,
-            match nothing {
-                None => format!(
-                    "every piece is in Rust, and the check on many real inputs agrees already{}",
-                    without_rust_of(ctx, &today)
-                ),
-                Some(nothing) => format!(
-                    "every piece is in Rust, and the check on many real inputs was made already: \
-                     {nothing}"
-                ),
-            },
+    let line = match nothing {
+        None => format!(
+            "every piece is in Rust, and the check on many real inputs agrees already{}",
+            without_rust_of(ctx, &today)
         ),
-        Some(Made::CameWith) => (
-            false,
-            format!("{now} (its report came with this project, so it is made again here)"),
+        Some(nothing) => format!(
+            "every piece is in Rust, and the check on many real inputs was made already: {nothing}"
         ),
-        Some(Made::NotKnown) => (
-            false,
-            format!(
-                "{now} (its report is not known to have been made on this computer, so it is \
-                 made again)"
-            ),
-        ),
-        None => (false, now.into()),
-    }
+    };
+    (true, line)
 }
 
 /// The export this run would end with, as a command: the folder and the name
@@ -1501,9 +1494,9 @@ mod tests {
             inputs_checked_already(&ctx),
             is(", without the Rust of u-a")
         );
-        // A report from before 2026-12-24, of the program cargo built: up to
-        // date, so it is passed over, and it leaves open whether the piece's
-        // Rust was in it.
+        // A report from before 2026-12-24, of the program cargo built, leaves
+        // open whether the piece's Rust was in it: up to date and without a
+        // difference, and the check is made again all the same.
         let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
         let start = "\n[[unit]]\nid = \"u-main\"\nstatus = \"verified\"\nsymbols = [\"main\"]\n\
                      files = []\n[unit.oracle]\nkind = \"program-differential\"\n\
@@ -1517,7 +1510,12 @@ mod tests {
         marked("u-a");
         assert_eq!(
             inputs_checked_already(&ctx),
-            is(", perhaps without the Rust of u-a")
+            (
+                false,
+                "every piece is in Rust — now the check on many real inputs (its report is of a \
+                 program perhaps without the Rust of u-a, so it is made again)"
+                    .to_string()
+            )
         );
         let perhaps = format!("{agrees}, perhaps without the Rust of u-a");
         assert_eq!(checks_words(&ctx, &ledger), perhaps);

@@ -31,6 +31,8 @@ const INPUTS: &str = "inputs check";
 const OWN: &str = "own-tests run";
 const CAME: &str = "came with this project";
 const NOT_KNOWN: &str = "not known to have been made on this computer";
+/// Before the pieces whose Rust may not have been in the program.
+const PERHAPS: &str = "perhaps without the Rust of ";
 /// Said of a report on real inputs that is there and says nothing.
 pub(crate) const UNREADABLE: &str = "its record could not be read";
 
@@ -224,6 +226,40 @@ pub(crate) fn real_inputs_changed(read: &ic::ReportToday) -> Option<String> {
     (!changed.is_empty()).then(|| list(&changed))
 }
 
+/// Whether the report on many real inputs stands for that check when a run of
+/// the whole plan comes to it: `harness run`'s one rule, and the cockpit's. It
+/// does when it was made on this computer, of the program and the files beside
+/// its inputs as they are, holds no difference, and does not leave open that an
+/// accepted piece's C was in that program. Whether a run could be compared is
+/// not looked at here. Else the check is made; `Err(Some(why))` says why again,
+/// of a report that is up to date and holds no difference.
+pub fn real_inputs_stand(today: &ic::Today, start: Option<&str>) -> Result<(), Option<String>> {
+    let ic::Today::Read(read) = today else {
+        return Err(None);
+    };
+    if read.state != ic::State::Fresh || !read.report.agrees() {
+        return Err(None);
+    }
+    Err(Some(match read.made {
+        Made::CameWith => format!("its report {CAME}, so it is made again here"),
+        Made::NotKnown => format!("its report is {NOT_KNOWN}, so it is made again"),
+        Made::Here => match perhaps_in_c(&read.report, start) {
+            None => return Ok(()),
+            Some(c) => {
+                format!("its report is of a program {PERHAPS}{c}, so it is made again")
+            }
+        },
+    }))
+}
+
+/// The accepted pieces a report marks as C where the mark leaves open whether
+/// their Rust was in the program: the one cargo built (the piece holding the
+/// program's start is among its own), in an older report ([`Piece::in_use`]).
+fn perhaps_in_c(report: &ic::Report, start: Option<&str>) -> Option<String> {
+    let cargo_built = report.pieces.iter().any(|p| start == Some(&p.unit));
+    in_c(&report.pieces).filter(|_| cargo_built)
+}
+
 /// "(<day>; 3 of 10 pieces in Rust)" and ", without the Rust of …": the program
 /// that was compared. No more than the day for one that did not link: there was
 /// no program, and the C marked beside a piece may be what its Rust not building
@@ -232,19 +268,14 @@ fn of_program(report: &ic::Report, start: Option<&str>, day: &str) -> (String, S
     if report.mixed_link.is_some() {
         return (format!("({day})"), String::new());
     }
-    // The program cargo built, in an older report: what stands there of a
-    // piece does not tell whether its Rust was in it ([`Piece::in_use`]), so
-    // neither is it known how many were.
-    let doubt = report.pieces.iter().any(|p| start == Some(&p.unit));
     let dated = |pieces| dated(day, pieces);
-    match in_c(&report.pieces) {
-        None => (dated(report.counted()), String::new()),
-        Some(c) if doubt => (dated(None), format!(", perhaps without the Rust of {c}")),
-        Some(c) => (
-            dated(report.counted()),
-            format!(", without the Rust of {c}"),
-        ),
+    // What stands there of a piece does not tell whether its Rust was in the
+    // program, so neither is it known how many were.
+    if let Some(c) = perhaps_in_c(report, start) {
+        return (dated(None), format!(", {PERHAPS}{c}"));
     }
+    let without = in_c(&report.pieces).map(|c| format!(", without the Rust of {c}"));
+    (dated(report.counted()), without.unwrap_or_default())
 }
 
 /// "(<day>; 3 of 10 pieces in Rust)", as the check's own words count them.

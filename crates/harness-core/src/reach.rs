@@ -2924,7 +2924,7 @@ mod tests {
             says(&r, &format!("told of below, {only}, by the C program"));
         }
         // So may the runs of a check on real inputs that is not counted here: one
-        // from elsewhere, whatever it held, and an older one that made runs.
+        // from elsewhere, whatever it held, and an older one that counted runs.
         let elsewhere = |runs, made| {
             let report = of_runs(runs, 0, 0);
             worth(

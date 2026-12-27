@@ -881,10 +881,17 @@ pub fn state(root: &Path, report: Option<&Report>, pieces_now: &[(String, String
     let Some(report) = report else {
         return State::None;
     };
-    if !since(&report.pieces, pieces_now).is_same() {
+    let since = since(&report.pieces, pieces_now);
+    state_of(&since, || files_since(root, report))
+}
+
+/// The state that what became of the pieces, and of the files, comes to: the
+/// files are asked for only where the pieces are the same.
+fn state_of(since: &Since, files: impl FnOnce() -> FilesSince) -> State {
+    if !since.is_same() {
         return State::OutOfDate;
     }
-    match files_since(root, report).is_same() {
+    match files().is_same() {
         true => State::Fresh,
         false => State::OtherFiles,
     }
@@ -977,10 +984,12 @@ pub fn today(ctx: &crate::config::TargetContext, pieces_now: &[(String, String)]
             _ => Today::Unreadable,
         };
     };
+    let since = since(&report.pieces, pieces_now);
+    let files = files_since(&ctx.root, &report);
     Today::Read(Box::new(ReportToday {
-        state: state(&ctx.root, Some(&report), pieces_now),
-        since: since(&report.pieces, pieces_now),
-        files: files_since(&ctx.root, &report),
+        state: state_of(&since, || files),
+        since,
+        files,
         made: crate::adopt::report_made(&ctx.root, &path).at(&report.ran_at),
         report,
     }))

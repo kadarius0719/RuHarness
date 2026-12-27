@@ -747,6 +747,70 @@ fn real_inputs_that_are_out_of_date_or_from_elsewhere() {
     }
 }
 
+/// The one rule by which a run of the whole plan passes over the check: up to
+/// date, made here, no difference, and nothing left open; else the check is
+/// made, and why again only of one that is up to date and holds no difference.
+#[test]
+fn a_report_stands_for_the_check_only_when_it_is_of_what_is_here() {
+    let stand = |r: ReportToday, change: &dyn Fn(&mut Report)| {
+        let mut r = r;
+        change(&mut r.report);
+        real_inputs_stand(&Today::Read(Box::new(r)), Some("u-main"))
+    };
+    let nothing = |_: &mut Report| {};
+    let from = |made| {
+        let mut r = inputs(4);
+        r.made = made;
+        r
+    };
+    let in_c = |r: &mut Report| r.pieces.push(piece("u-b", "c"));
+    for change in [
+        &nothing as &dyn Fn(&mut Report),
+        &|r| skip(r, 4),
+        &|r| r.counts = Counts::default(),
+        &in_c,
+    ] {
+        assert_eq!(stand(inputs(4), change), Ok(()));
+        assert_eq!(
+            stand(from(Made::CameWith), change),
+            Err(Some(
+                "its report came with this project, so it is made again here".into()
+            ))
+        );
+        assert_eq!(
+            stand(from(Made::NotKnown), change),
+            Err(Some(
+                "its report is not known to have been made on this computer, so it is made again"
+                    .into()
+            ))
+        );
+        assert_eq!(
+            stand(aged(inputs(4), changed(1, 0, 0), FILES), change),
+            Err(None)
+        );
+    }
+    assert_eq!(
+        stand(inputs(4), &|r| {
+            in_c(r);
+            r.pieces.push(piece("u-main", "rust"));
+        }),
+        Err(Some(
+            "its report is of a program perhaps without the Rust of u-b, so it is made again"
+                .into()
+        ))
+    );
+    for made in [Made::Here, Made::CameWith, Made::NotKnown] {
+        assert_eq!(stand(from(made), &|r| differ(r, 1)), Err(None));
+        assert_eq!(
+            stand(from(made), &|r| r.mixed_link = Some("ld: no".into())),
+            Err(None)
+        );
+    }
+    for none in [Today::None, Today::Unreadable] {
+        assert_eq!(real_inputs_stand(&none, None), Err(None));
+    }
+}
+
 /// How much of the program was Rust, from the record: no accepted piece's C
 /// was used, and most of the program was C all the same.
 #[test]
