@@ -2018,3 +2018,81 @@ fn an_act_gone_from_an_open_menu_says_so() {
         Some("this has changed — open the menu again")
     );
 }
+
+/// The words of a command that paused for the chat's answer, on the status row
+/// once that chat is gone: what became of the command, and not that the chat
+/// answers. In each way the wait ends without the command going on. While the
+/// wait is on, the row says what the chat does, also once its reply ended or it
+/// did itself; and the words of another command stay as they are.
+#[test]
+fn a_command_that_did_not_go_on_is_not_said_to_be_paused() {
+    const PAUSED: &str = "Paused: the chat answers turn 1 (";
+    const OVER: &str = "Paused at turn 1 and did not go on (";
+    type Ends = fn(&mut App);
+    let ends: [(&str, Ends); 7] = [
+        ("a new chat, no run on", |a| {
+            no_run(a);
+            a.chat_new_chat();
+        }),
+        ("a new chat beside a re-check", |a| {
+            re_check(a);
+            a.chat_new_chat();
+        }),
+        ("the run stops its chat", |a| {
+            let next = "u-hash".to_string();
+            a.plan_run.as_mut().unwrap().pieces.push(next);
+            a.on_chat_event(ChatEvent::Foreign { gen: a.chat.gen }, Instant::now());
+            let _ = a.plan_run_step(quiet());
+        }),
+        ("the run goes on to its next piece", |a| {
+            let next = "u-hash".to_string();
+            a.plan_run.as_mut().unwrap().pieces.push(next);
+            turn_ends(a);
+            for _ in 0..4 {
+                let _ = a.plan_run_step(quiet());
+            }
+        }),
+        ("the usage limit", |a| {
+            limit_reached(a);
+            let _ = a.plan_run_step(quiet());
+            assert!(a.plan_run_paused_now());
+        }),
+        ("a Stop", |a| {
+            no_run(a);
+            stops(a);
+        }),
+        ("the chat ended by itself", |a| {
+            no_run(a);
+            dies_by_itself(a);
+        }),
+    ];
+    for (name, end) in ends {
+        let tmp = TmpDir::new("last-paused");
+        let (mut a, log) = finishing_run("last-paused", &tmp, RunChoice::Accept);
+        at_wall(&mut a, None);
+        at_the_answer(&mut a, &log);
+        assert!(last(&a).contains(PAUSED), "{name}: {}", last(&a));
+        assert!(a.chat_pause.is_some(), "{name}");
+        end(&mut a);
+        a.mode = Mode::Normal;
+        a.expire_notice(Instant::now());
+        let waits = matches!(name, "a Stop" | "the chat ended by itself");
+        assert_eq!(a.chat_pause.is_some(), waits, "{name}");
+        let screen = screen_of(&mut a, 220, 50);
+        assert!(!screen.contains(PAUSED), "{name}:\n{screen}");
+        if waits {
+            assert!(last(&a).contains(PAUSED), "{name}: hidden: {}", last(&a));
+            // A new chat then says it too.
+            a.chat_new_chat();
+        }
+        assert!(last(&a).contains(OVER), "{name}: {}", last(&a));
+    }
+    // Another command's words.
+    let tmp = TmpDir::new("last-paused-other");
+    let (mut a, log) = finishing_run("last-paused-other", &tmp, RunChoice::Accept);
+    at_the_answer(&mut a, &log);
+    no_run(&mut a);
+    a.last = Some("Re-check u001-katajainen — GREEN (3 s)".into());
+    a.chat_new_chat();
+    assert_eq!(last(&a), "Re-check u001-katajainen — GREEN (3 s)");
+}

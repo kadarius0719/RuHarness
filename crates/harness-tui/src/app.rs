@@ -5460,6 +5460,16 @@ impl App {
         self.chat_pause = None;
     }
 
+    /// The chat that a command paused for is ended, or replaced by a new one,
+    /// and that command did not go on: the status row says that of it, where its
+    /// words are the last.
+    pub(super) fn chat_pause_over(&mut self) {
+        self.chat_pause = None;
+        if let Some(over) = self.last.as_deref().and_then(crate::narrate::pause_over) {
+            self.last = Some(over);
+        }
+    }
+
     /// Each loop pass at `now`: one continuous wait on the chat is written
     /// into the run log every [`STILL_WAITING_EVERY`] — "still waiting for
     /// the chat's answer to turn 1 — 5 min, heard 2 s ago" — from the

@@ -297,6 +297,19 @@ fn arg_value(argv: &[OsString], flag: &str) -> Option<String> {
     })
 }
 
+/// The start of what a command says that paused for the chat's answer; the turn
+/// follows.
+const PAUSED: &str = "Paused: the chat answers ";
+
+/// `last`, a command's last words ([`Narrator::last`]), once the chat it paused
+/// for is gone: `Migrate u-cache (asked in chat) — Paused at turn 1 and did not go
+/// on (3 s)`. `None` for any other words.
+pub fn pause_over(last: &str) -> Option<String> {
+    let (head, rest) = last.split_once(PAUSED)?;
+    let (turn, took) = rest.split_once(" (")?;
+    Some(format!("{head}Paused at {turn} and did not go on ({took}"))
+}
+
 impl Narrator {
     /// A narrator for the run of `argv` (`harness --json <subcommand> …`).
     pub fn new(label: &str, argv: &[OsString]) -> Narrator {
@@ -603,8 +616,8 @@ impl Narrator {
 
     fn paused_words(&self) -> String {
         match self.turn {
-            Some(n) => format!("Paused: the chat answers turn {n}"),
-            None => "Paused: the chat answers its turn".into(),
+            Some(n) => format!("{PAUSED}turn {n}"),
+            None => format!("{PAUSED}its turn"),
         }
     }
 

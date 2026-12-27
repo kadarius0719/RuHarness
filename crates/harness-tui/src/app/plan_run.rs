@@ -1771,7 +1771,7 @@ impl App {
         ) {
             s.add(secs, None);
         }
-        self.chat_pause = None;
+        self.chat_pause_over();
         if let Some(ChatEvent::Ended { gen }) = self.chat.end(
             now,
             chat_runtime::END_TERM_AFTER,
@@ -2108,7 +2108,7 @@ impl App {
             .plan_run
             .as_ref()
             .map_or((0, 0), |r| (r.at + 1, r.pieces.len()));
-        self.chat_pause = None;
+        self.chat_pause_over();
         if let Some(ChatEvent::Ended { gen }) = self
             .chat
             .new_chat_saying(now, &format!("— a new chat for {id} (piece {i} of {n}) —"))
@@ -2313,7 +2313,7 @@ impl App {
         );
         // Its chat ends, as a new chat for a piece ends it: nothing of it
         // is left running while the run waits.
-        self.chat_pause = None;
+        self.chat_pause_over();
         if let Some(ChatEvent::Ended { gen }) = self.chat.end(
             now,
             chat_runtime::END_TERM_AFTER,

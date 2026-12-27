@@ -2493,7 +2493,7 @@ impl App {
     /// permissions with it.
     pub(super) fn chat_new_chat(&mut self) {
         // The pause the old chat was answering is over for the status row.
-        self.chat_pause = None;
+        self.chat_pause_over();
         let now = self.now;
         if let Some(ChatEvent::Ended { gen }) = self.chat.new_chat(now) {
             self.chat_gen_ended(gen, now);
