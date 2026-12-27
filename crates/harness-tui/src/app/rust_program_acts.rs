@@ -439,34 +439,28 @@ impl App {
             .changed()
             .map_or(0, <[String]>::len);
         format!(
-            "Write the Rust program again — {} changed since it was written",
+            "{WRITE_AGAIN} — {} changed since it was written",
             rp::pieces(n)
         )
     }
 
     /// The tool row's step once the program is finished and its real
     /// inputs say nothing more: write it, or write it again; while a check
-    /// holds a write back, what it found first (`no real-input run could be
-    /// compared — write the Rust program to a folder`). `None` otherwise.
+    /// holds a write back, with what it found after the step, as what speaks
+    /// against it and not as why (`Write the Rust program to a folder, though no
+    /// real-input run could be compared`). `None` otherwise.
     pub fn rust_program_tool_advice(&self) -> Option<Advice> {
+        let held = self.snapshot.held_back();
+        let though = |write: &str| format!("{write}, though {}", crate::own_tests::reasons(&held));
         let text = match self.rust_program_row() {
-            Row::ToWrite => WRITE_NEXT.to_string(),
-            Row::Changed => self.write_again_next(),
+            Row::ToWrite if held.is_empty() => WRITE_NEXT.to_string(),
+            Row::ToWrite => though(WRITE_NEXT),
+            Row::Changed if held.is_empty() => self.write_again_next(),
+            Row::Changed => though(WRITE_AGAIN),
             Row::Written | Row::NotYet => return None,
         };
-        let held = self.snapshot.held_back();
         // What is wrong is no reason to write.
         let reason = (!held.is_empty()).then(|| WRITE_LEFT.to_string());
-        let text = if held.is_empty() {
-            text
-        } else {
-            let how = match self.rust_program_row() {
-                Row::Changed => "again",
-                _ => "to a folder",
-            };
-            let why = crate::own_tests::reasons(&held);
-            format!("{why} — write the Rust program {how}")
-        };
         Some(Advice {
             text,
             action: Some(Action::Act(Act::WriteProgram)),
@@ -648,6 +642,9 @@ impl App {
 
 /// The tool row's and the Program row's Next step for a first write.
 pub const WRITE_NEXT: &str = "Write the Rust program to a folder";
+
+/// The Next step once the Rust of a program written before has changed.
+pub const WRITE_AGAIN: &str = "Write the Rust program again";
 
 /// Why the tool row's menu recommends the write while a check holds it back:
 /// the dialog's lines on the checks ([`App::write_checks_words`]) come before

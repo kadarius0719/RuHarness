@@ -258,7 +258,7 @@ fn the_write_dialog_says_what_the_checks_say() {
 
 /// Each way the write of a finished program is held back, on the tool row, on
 /// Space and on the start screen's end. Before the write the step is the write,
-/// after what holds it back, and its dialog opens; never the check again, which
+/// though something holds it back, and its dialog opens; never the check again, which
 /// stays on the Inputs row. Once the program is written the line is an end, and
 /// says it beside "Done", as the end screen does, with no tick and no good
 /// colour of its own.
@@ -302,7 +302,10 @@ fn the_tool_row_leads_past_what_holds_the_write_back() {
             let mut app = app_of(&base);
             app.select(Selection::Project);
             let next = app.next_step().unwrap();
-            assert_eq!(next.text, format!("{why} — write the Rust program {how}"));
+            assert_eq!(
+                next.text,
+                format!("Write the Rust program {how}, though {why}")
+            );
             assert_eq!(next.action, Some(Action::Act(Act::WriteProgram)), "{name}");
             // Its menu puts the write first, and gives no finding as the reason.
             app.open_menu();
@@ -337,6 +340,18 @@ fn the_tool_row_leads_past_what_holds_the_write_back() {
             app.mode = Mode::Normal;
             let mut app = super::start_screen::up(app);
             let model = app.start_model(Instant::now());
+            let drawn = format!("the write, held back: {name}, {how}");
+            let screen = super::start_screen::screen(&mut app, &drawn);
+            // The end's one line of what is next keeps the step where the rest is
+            // cut; what speaks against it has a row above.
+            let shown = match how {
+                "again" => "Next: Write the Rust program again, though",
+                _ => next.text.as_str(),
+            };
+            assert!(
+                super::rust_program::words(&screen).contains(shown),
+                "{name}: {screen}"
+            );
             assert_ne!(model.stations[3].state, StationState::Here, "{name}");
             if how == "to a folder" {
                 assert_eq!(model.stations[4].state, StationState::Here, "{name}");
