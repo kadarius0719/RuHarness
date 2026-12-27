@@ -96,8 +96,9 @@ accepted the program is also checked on real inputs and written to ~/cmark-rust 
 its own, outside this project), unless a check speaks against it: the run then stops before the write
 and says which.`, shown
 only when the run holds the program's start and a folder and a name can be proposed). It stops before
-the write when runs differ, when no run could be compared, and while your own tests have a finding on
-record that was made on this computer: they passed with the C and did not pass with the Rust. The status
+the write when the program with your Rust does not link or a run differs, when no run could be compared,
+and while the record says that a suite of your own tests passed with the C and did not pass with the
+Rust on this computer. The status
 line says `checking on real inputs`, then `writing the Rust program` (the check is passed over when
 its last report was made on this computer, is up to date and its runs agree; one that came with the
 project, or that an older version made and that leaves open whether a piece's C was in the program, is
@@ -109,7 +110,8 @@ end line and the run's card add `831 real-input runs agree with the C. The progr
 there with cargo build --release.` (`…agree with the C, run one way only.` when the check ran the
 program one way), or why it was not written (`3 of 831 real-input runs differ:
 the program was not written.`, or `No real-input run could be compared: the program was not written. To
-write it all the same: Write the Rust program to a folder, on the Program row.`, a sample that differs, a folder refused with the way out), and
+write it all the same: Write the Rust program to a folder, on the Program row.`, a sample that
+differs, a folder refused with the way out), and
 the Next step offers what is left. While a run is offered, its
 line is the tool row's Next step even when pieces are due a re-check: the run's end takes them.
 Each piece gets a new chat (`— a new chat for u-node (piece 4 of 17) —` in the chat pane; the
