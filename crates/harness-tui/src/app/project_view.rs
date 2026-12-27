@@ -1196,7 +1196,7 @@ impl App {
             let only = only.clone();
             return self.choose(&only);
         }
-        items.push(self.explain_item());
+        items.push(crate::menu::explain_item());
         self.mode = Mode::Menu(Menu {
             items,
             focus: 0,

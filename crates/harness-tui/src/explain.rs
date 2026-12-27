@@ -56,17 +56,9 @@ pub fn hint_in(app: &App, sel: &Selection, width: usize) -> String {
 }
 
 /// What `sel` is, for its card: its own lines, then the View pane's Next
-/// line, word for word. While the project cannot be read, every row's card
-/// is that one: why, whole ([`crate::app::unread`]).
+/// line, word for word. While the project cannot be read, why comes first
+/// ([`App::unread_part`]), and its own lines are as last read.
 pub fn explain(app: &App, sel: &Selection) -> Explained {
-    if let Some(card) = app.unread_card() {
-        return Explained {
-            title: crate::app::unread::TITLE.into(),
-            hint: String::new(),
-            shorter: Vec::new(),
-            card,
-        };
-    }
     let mut e = explained(app, sel);
     if let Some(next) = app.pane_next(sel) {
         e.card.truncate(7);
@@ -86,6 +78,10 @@ pub fn explain(app: &App, sel: &Selection) -> Explained {
         if let Some(line) = &next.card {
             e.card.push(line.clone());
         }
+    }
+    if let Some(mut part) = app.unread_part() {
+        part.append(&mut e.card);
+        e.card = part;
     }
     e
 }

@@ -7,27 +7,42 @@
 //! For as long as it lasts: one standing line on the screen
 //! ([`App::unread_standing`], the start screen's own, the last run's
 //! report's head), one Next step everywhere, to read the project again
-//! ([`App::read_again_advice`]), the `i` card with the whole reason
-//! ([`App::unread_card`]), and nothing that goes by the project starts (the
+//! ([`App::read_again_advice`]), the whole reason at the head of each card
+//! that `i` opens ([`App::unread_part`]), and three things do not start (the
 //! run of the plan, the run of re-checks, the set-up). The rows, the views
 //! and the counts stay as last read. A good read takes all of it away.
 
 use super::{notice, plan_report, App, Focus, Mode};
-use crate::menu::{explain_item, item, Action, Item};
+use crate::menu::Action;
 use crate::next::Advice;
 use std::path::Path;
 
 /// The standing line's start.
 pub const CANNOT_READ: &str = "Cannot read the project";
 
-/// The `i` card's title.
+/// The title of the card `i` opens where it had none of its own: the part
+/// of [`App::unread_part`] alone.
 pub const TITLE: &str = "The project cannot be read";
 
 /// The one Next step.
 pub const READ_AGAIN: &str = "Read the project again";
 
-/// The menu item (and the key row's `i`) that opens the card.
-pub const WHY_ITEM: &str = "Why it cannot be read";
+/// The first line of [`App::unread_part`].
+const PART_FIRST: &str = "The last read of the project failed:";
+
+/// Its last line.
+const PART_LAST: &str = "The list and the views show the project as it was last read. Put that \
+                         right, then read it again.";
+
+/// The lines at a card's head that say why the project cannot be read
+/// ([`App::unread_part`]); none on any other card.
+pub fn part_of(lines: &[String]) -> &[String] {
+    let last = lines.iter().position(|l| l == PART_LAST);
+    match last {
+        Some(at) if lines[0] == PART_FIRST => &lines[..=at],
+        _ => &[],
+    }
+}
 
 /// `line` with each file under `root` named from that folder.
 fn from_folder(line: &str, root: &Path) -> String {
@@ -86,15 +101,6 @@ impl App {
         self.unread().map(|why| self.reason_line(why))
     }
 
-    /// The menu's last item: what the row is, or, while the project cannot
-    /// be read, why; `i` opens the same card.
-    pub(crate) fn explain_item(&self) -> Item {
-        match self.unread() {
-            Some(_) => item(WHY_ITEM, Action::Explain, Some("i")),
-            None => explain_item(),
-        }
-    }
-
     /// How to go on from where the keyboard is: `i` and `g` themselves in
     /// the panes; the way to them from the chat, where letters are text,
     /// and from a box over the panes. Nothing while the person types into
@@ -145,27 +151,16 @@ impl App {
         })
     }
 
-    /// The `i` card's lines while the project cannot be read: the whole
-    /// reason, each of its lines on its own (indented by two, as the view
-    /// tells them from the card's), what the screen shows, the Next line.
-    pub fn unread_card(&self) -> Option<Vec<String>> {
+    /// The head of the card `i` opens while the project cannot be read: the
+    /// whole reason, each of its lines on its own (indented by two, as the
+    /// view tells them from the card's), and what the screen shows. The
+    /// card's own lines, as last read, come after it.
+    pub fn unread_part(&self) -> Option<Vec<String>> {
         let why = self.unread()?;
-        let mut card = vec!["The last read of the project failed:".to_string()];
-        card.extend(why.trim_end().lines().map(|l| format!("  {l}")));
-        card.push(
-            "The list and the views show the project as it was last read. Put that right, then \
-             read it again."
-                .into(),
-        );
-        if let Some(next) = self.next_step() {
-            let suffix = if self.space_does(&next) {
-                self.space_suffix()
-            } else {
-                ""
-            };
-            card.push(format!("{}{suffix}", next.line()));
-        }
-        Some(card)
+        let mut part = vec![PART_FIRST.to_string()];
+        part.extend(why.trim_end().lines().map(|l| format!("  {l}")));
+        part.push(PART_LAST.into());
+        Some(part)
     }
 
     /// Say `words` as a notice that is true only while the project cannot
@@ -249,19 +244,20 @@ impl App {
     }
 
     /// A read landed or failed under an open card that goes by it: the last
-    /// run's report is drawn again; the card of a project that cannot be
-    /// read says the newest reason, and closes once there is none.
+    /// run's report is drawn again; a card whose head says why the project
+    /// cannot be read closes once that is no longer so, or no longer why.
     pub(super) fn cards_after_read(&mut self) {
-        let Mode::Explain { title, .. } = &self.mode else {
+        let Mode::Explain { title, lines, .. } = &self.mode else {
             return;
         };
-        let (report, unread) = (title == plan_report::TITLE, title == TITLE);
-        let fresh = if report {
+        let fresh = if title == plan_report::TITLE {
             self.plan_report_card()
-        } else if unread {
-            self.unread_card()
         } else {
-            return;
+            let head = part_of(lines);
+            if head.is_empty() || self.unread_part().as_deref() == Some(head) {
+                return;
+            }
+            None
         };
         match (fresh, std::mem::replace(&mut self.mode, Mode::Normal)) {
             (

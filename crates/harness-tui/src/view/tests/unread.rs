@@ -14,7 +14,8 @@ use super::*;
 use crate::app::asks::tests::{ask, press, said, transcript};
 use crate::app::plan_report::{self, Ended, Outcome, Piece, Record};
 use crate::app::recheck_run::RecheckRun;
-use crate::app::unread::{TITLE, WHY_ITEM};
+use crate::app::start_view::PIECES_TITLE;
+use crate::app::unread::{part_of, TITLE};
 use crate::app::LoadWhy;
 use crate::menu::Action;
 use crate::testutil::TmpDir;
@@ -171,43 +172,143 @@ fn the_first_alert_names_the_file_and_the_line() {
     assert!(row.starts_with(&at), "{row}");
 }
 
-/// The `i` card, on any row: that the last read failed, the whole reason,
-/// path and all, each of its lines on its own with its spaces (the caret
-/// under the column it means), that the screen shows the last read, and the
-/// one Next line, the only one that speaks of Space.
+/// The `i` card of a row: its own title; at its head that the last read
+/// failed, the whole reason, path and all, each of its lines on its own
+/// with its spaces (the caret under the column it means), and that the
+/// screen shows the last read; then what the card says at other times, then
+/// the one Next line. Each is true: the read failed for that reason, and the
+/// row is still drawn as last read.
 #[test]
-fn the_card_has_the_reason_whole_on_its_own_lines() {
+fn a_rows_card_has_the_reason_whole_before_its_own_lines() {
     let mut app = app_of(ZOPFLI, "unread-card");
+    let rows = [Selection::Project, Selection::Unit("u-hash".into())];
+    let before = rows.clone().map(|sel| crate::explain::explain(&app, &sel));
     let _m = Mistake::in_plan(&app);
     fails(&mut app, LoadWhy::Tick);
     let why = app.unread().unwrap().to_string();
     assert!(why.lines().count() >= 5, "{why}");
     assert!(why.contains(&app.config.ledger().plan_path().display().to_string()));
-    for sel in [Selection::Project, Selection::Unit("u-hash".into())] {
+    for (sel, before) in rows.into_iter().zip(before) {
         app.select(sel);
         press(&mut app, KeyCode::Char('i'));
         let (title, lines) = card(&app);
-        assert_eq!(title, TITLE);
-        assert_eq!(lines[0], "The last read of the project failed:");
-        let said: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("  ")).collect();
+        assert_eq!(title, before.title);
+        let part = part_of(&lines);
+        assert_eq!(part[0], "The last read of the project failed:");
+        let said: Vec<&str> = part.iter().filter_map(|l| l.strip_prefix("  ")).collect();
         assert_eq!(said, why.trim_end().lines().collect::<Vec<_>>());
         assert_eq!(
-            lines[lines.len() - 2],
+            part.last().unwrap(),
             "The list and the views show the project as it was last read. Put that right, then \
              read it again."
         );
+        assert_eq!(part.len(), said.len() + 2);
+        assert_eq!(&lines[part.len()..lines.len() - 1], own(&before.card));
         assert_eq!(lines.last().unwrap(), NEXT);
-        assert_eq!(lines.iter().filter(|l| l.contains("Space")).count(), 1);
-        let s = text(&render(&mut app, 80, 34));
-        show("the card at 80 by 34", &s);
-        // The excerpt's lines are drawn as they are.
+        let s = text(&render(&mut app, 80, 44));
+        show("the card at 80 by 44", &s);
+        // The excerpt's lines are drawn as they are; the card's own after.
         for l in why.trim_end().lines().skip(1) {
             assert!(s.contains(&format!("│  {l} ")), "{l:?}\n{s}");
         }
+        assert!(words(&s).contains(&words(&before.card[0])), "{s}");
         assert!(s.contains("g read again"), "{s}");
         press(&mut app, KeyCode::Char('i'));
         assert_eq!(app.mode, Mode::Normal);
     }
+}
+
+/// A card's own lines: those before its Next line.
+fn own(card: &[String]) -> &[String] {
+    let next = card.iter().position(|l| l.starts_with("Next: "));
+    &card[..next.unwrap_or(card.len())]
+}
+
+/// No card stays with a head that is no longer so. The same mistake read
+/// again: it stays (its head is still true). Another mistake: it closes, and
+/// `i` opens it with the new reason. A good read: it closes. A card opened
+/// before the read failed has no such head: it stays as it is through both.
+#[test]
+fn a_card_whose_reason_is_no_longer_so_closes() {
+    let mut app = app_of(ZOPFLI, "unread-card-closes");
+    app.select(Selection::Unit("u-hash".into()));
+    press(&mut app, KeyCode::Char('i'));
+    let earlier = card(&app);
+    let config = Mistake::in_config(&app);
+    fails(&mut app, LoadWhy::Tick);
+    assert_eq!(card(&app), earlier);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('i'));
+    let first = card(&app);
+    fails(&mut app, LoadWhy::Tick);
+    assert_eq!(card(&app), first, "the same reason");
+    config.mend();
+    let plan = Mistake::in_plan(&app);
+    fails(&mut app, LoadWhy::Tick);
+    assert_eq!(app.mode, Mode::Normal, "another reason");
+    press(&mut app, KeyCode::Char('i'));
+    let second = card(&app).1;
+    assert_ne!(part_of(&second), part_of(&first.1));
+    assert!(part_of(&second)[1].contains("migration/plan.toml"));
+    plan.mend();
+    lands(&mut app);
+    assert_eq!(app.mode, Mode::Normal, "a good read");
+    press(&mut app, KeyCode::Char('i'));
+    assert_eq!(card(&app), earlier);
+    lands(&mut app);
+    assert_eq!(card(&app), earlier);
+}
+
+/// A line drawn as last read that names `i` for another card is true in this
+/// state too: the View's "press i to read" of the writers' notes, and the
+/// notes are on the card `i` opens, under the reason.
+#[test]
+fn a_line_that_names_i_still_leads_to_what_it_says() {
+    use harness_core::writer_notes::{Said, Written};
+    let mut app = app_of(ZOPFLI, "unread-names-i");
+    let id = "u001-katajainen";
+    let of = |u: &&mut crate::model::UnitView| u.unit.id == id;
+    app.snapshot.units.iter_mut().find(of).unwrap().writers_said = vec![Said {
+        of: Written::Rust,
+        earlier: false,
+        words: "guessed the version it prints".into(),
+    }];
+    app.select(Selection::Unit(id.into()));
+    let _m = unread(&mut app);
+    let s = text(&render(&mut app, 120, 40));
+    assert!(view_words(&s).contains("(press i to read)"), "{s}");
+    press(&mut app, KeyCode::Char('i'));
+    let lines = card(&app).1;
+    let note = "guessed the version it prints";
+    assert!(
+        lines[part_of(&lines).len()..]
+            .iter()
+            .any(|l| l.contains(note)),
+        "{lines:#?}"
+    );
+    assert!(!part_of(&lines).is_empty());
+}
+
+/// Taking a hand edit up is refused while the project cannot be read, in
+/// words that name the file from the project: what the harness knows of the
+/// Rust is of the read before.
+#[test]
+fn a_hand_edit_is_refused_with_the_reason_on_one_line() {
+    let mut app = crate::app::tests::app("unread-hand-edit");
+    app.select(Selection::Crate("u-lib".into()));
+    let greyed = |app: &App| {
+        let mut items = app.menu_items().into_iter();
+        items.find(|i| i.action == Action::HandEdit).unwrap().greyed
+    };
+    assert_eq!(greyed(&app), None);
+    let _m = Mistake::in_plan(&app);
+    fails(&mut app, LoadWhy::Tick);
+    let why = app.unread_line().unwrap();
+    assert!(why.starts_with("parse error in migration/plan.toml: line "));
+    assert_eq!(
+        greyed(&app).unwrap(),
+        format!("the project could not be read ({why}) — nothing is edited until it reads")
+    );
 }
 
 // The standing line.
@@ -357,16 +458,25 @@ fn it_outlasts_the_notice_and_stays_until_a_good_read() {
 
 /// Every view the suite builds, each in every state it has: the standing
 /// line, the one Next step on the View, in the card and the menu, Space
-/// reading again, and the key row's `i why?`. True of each: the file they
-/// all go by was saved with a mistake and the read failed.
+/// reading again; the card has the reason first and then its own lines, as
+/// before the mistake. True of each: the file they all go by was saved with
+/// a mistake and the read failed.
 #[test]
 fn every_view_says_so_and_its_one_step_is_to_read_again() {
     let mut views = std::collections::BTreeSet::new();
     super::space::each_fixture("unread-views", |app, label| {
         let before = app.unread_line();
         assert_eq!(before, None);
+        let rows = super::space::rows_of(app);
+        let cards = rows.iter().map(|sel| crate::explain::explain(app, sel));
+        let cards: Vec<_> = cards.collect();
+        let states = |app: &App| -> Vec<UnitState> {
+            app.files.units.iter().map(|i| i.state.clone()).collect()
+        };
+        let were = states(app);
         let mistake = unread(app);
-        for sel in super::space::rows_of(app) {
+        assert_eq!(super::space::rows_of(app), rows, "{label}");
+        for (sel, before) in rows.into_iter().zip(cards) {
             app.select(sel.clone());
             app.focus = Focus::Files;
             let at = format!("{label}, {sel:?}");
@@ -380,18 +490,23 @@ fn every_view_says_so_and_its_one_step_is_to_read_again() {
             let next = app.pane_next(&sel).unwrap_or_else(|| panic!("{at}: none"));
             assert_eq!(next.text, "Read the project again", "{at}");
             assert_eq!(next.action, Some(Action::Reread), "{at}");
-            assert_eq!(
-                crate::explain::explain(app, &sel).card.last().unwrap(),
-                NEXT,
-                "{at}"
-            );
+            let e = crate::explain::explain(app, &sel);
+            let (part, rest) = e.card.split_at(part_of(&e.card).len());
+            assert_eq!(Some(part), app.unread_part().as_deref(), "{at}");
+            assert_eq!(e.title, before.title, "{at}");
+            let (next, mine) = rest.split_last().unwrap();
+            // One state is the fixture's own word, with no chat behind it:
+            // the app takes it back by itself at some later key.
+            if states(app) == were {
+                assert_eq!(mine, own(&before.card), "{at}");
+            } else {
+                assert!(label.contains("ChatAnswering"), "{at}");
+            }
+            assert_eq!(next, NEXT, "{at}");
             let s = text(&render(app, 160, 40));
             assert!(s.contains(PANES), "{at}\n{s}");
             assert!(view_words(&s).contains(NEXT), "{at}\n{s}");
-            assert!(
-                s.contains(" i why? ") && !s.contains("what is this?"),
-                "{s}"
-            );
+            assert!(s.contains(" i what is this? "), "{at}\n{s}");
             assert_eq!(key(app, ' '), Command::Reload, "{at}: {}", said(app));
             assert_eq!(app.mode, Mode::Normal, "{at}");
             app.open_menu();
@@ -423,38 +538,33 @@ fn every_view_says_so_and_its_one_step_is_to_read_again() {
     }
 }
 
-/// The menu's last item says what its card is in this state, and opens the
-/// card `i` opens; with the project read, both are as before.
+/// The menu's last item keeps its words and opens the card `i` opens: what
+/// it says of the card is still so, the reason coming first.
 #[test]
 fn the_menus_item_and_i_open_the_one_card() {
-    let mut app = app_of(ZOPFLI, "unread-why-item");
+    let mut app = app_of(ZOPFLI, "unread-menu-item");
     app.select(Selection::Unit("u-hash".into()));
     app.open_menu();
-    assert_eq!(menu_of(&app).items.last().unwrap().label, "What is this?");
+    let before = menu_of(&app).items.last().unwrap().clone();
+    assert_eq!(before.label, "What is this?");
     app.mode = Mode::Normal;
-    let mistake = unread(&mut app);
+    let _m = unread(&mut app);
     press(&mut app, KeyCode::Char('i'));
     let by_key = card(&app);
+    assert_eq!(by_key.0, "u-hash");
+    assert!(!part_of(&by_key.1).is_empty());
     press(&mut app, KeyCode::Esc);
     app.open_menu();
-    let last = menu_of(&app).items.last().unwrap().clone();
-    assert_eq!(last.label, WHY_ITEM);
-    assert_eq!(
-        last.about,
-        "Opens a card with the whole reason and how to go on."
-    );
+    assert_eq!(menu_of(&app).items.last().unwrap(), &before);
+    // `i` on an item with no card of its own, and the item itself.
+    press(&mut app, KeyCode::Char('i'));
+    assert_eq!(card(&app), by_key);
+    press(&mut app, KeyCode::Esc);
+    app.open_menu();
     press(&mut app, KeyCode::End);
     show("the menu", &text(&render(&mut app, 80, 30)));
     press(&mut app, KeyCode::Enter);
     assert_eq!(card(&app), by_key);
-    press(&mut app, KeyCode::Esc);
-    mistake.mend();
-    lands(&mut app);
-    press(&mut app, KeyCode::Char('i'));
-    assert_eq!(card(&app).0, "u-hash");
-    press(&mut app, KeyCode::Esc);
-    app.open_menu();
-    assert_eq!(menu_of(&app).items.last().unwrap().label, "What is this?");
 }
 
 /// A good read, and everything is as if the project had never failed to be
@@ -478,7 +588,7 @@ fn a_good_read_takes_all_of_it_away() {
         assert!(!app.load_now());
         assert!(app.start.note.is_some());
         press(&mut app, KeyCode::Char('i'));
-        assert_eq!(card(&app).0, TITLE);
+        assert!(!part_of(&card(&app).1).is_empty());
         mistake.mend();
         lands(&mut app);
         assert_eq!(app.mode, Mode::Normal, "the card closed");
@@ -539,11 +649,45 @@ fn g_on_a_card_closes_it_and_reads_again() {
     }
 }
 
+/// `g` with the checks open, a piece's own: they close and the read is made.
+#[test]
+fn g_on_the_checks_closes_them_and_reads_again() {
+    let mut app = crate::app::tests::app("unread-g-checks");
+    app.select(Selection::Unit("u-lib".into()));
+    let _m = unread(&mut app);
+    press(&mut app, KeyCode::Char('v'));
+    assert!(matches!(app.mode, Mode::Verdict { .. }), "{:?}", app.mode);
+    assert_eq!(
+        row_two_of(&mut app, 80, 120),
+        "Cannot read the project: shown as last read. g reads again."
+    );
+    assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
+    assert_eq!(app.mode, Mode::Normal);
+}
+
+/// From the Details, whose line names both keys: `g` reads again and they
+/// stay open; `i` opens the row's card, the reason first.
+#[test]
+fn i_and_g_work_from_the_details() {
+    let mut app = app_of(ZOPFLI, "unread-details");
+    app.select(Selection::Unit("u-hash".into()));
+    let _m = unread(&mut app);
+    app.mode = Mode::Details { scroll: 0 };
+    assert_eq!(row_two(&mut app, 80), PANES);
+    assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
+    assert!(matches!(app.mode, Mode::Details { .. }), "{:?}", app.mode);
+    press(&mut app, KeyCode::Char('i'));
+    let (title, lines) = card(&app);
+    assert_eq!(title, "u-hash");
+    assert!(!part_of(&lines).is_empty());
+}
+
 // The start screen.
 
 /// The start screen stays drawn as last read; where the action was, the
 /// standing line with Space in place of `g`, the reason's one line under
-/// it, `i` named "why"; Space and `g` both read again and `i` opens the
+/// it; `i` keeps its name there, the pieces, and its card has the reason
+/// first and then the pieces; Space and `g` both read again and `i` opens the
 /// card over it; after a `g` that failed again, it says so. True: Space
 /// starts nothing here while the project cannot be read.
 #[test]
@@ -555,6 +699,10 @@ fn the_start_screen_says_so_and_only_reads_again() {
         before.contains("▶  press Space to begin") || before.contains("▶"),
         "{before}"
     );
+    press(&mut app, KeyCode::Char('i'));
+    let pieces = card(&app);
+    assert_eq!(pieces.0, PIECES_TITLE);
+    press(&mut app, KeyCode::Esc);
     let _m = Mistake::in_config(&app);
     fails(&mut app, LoadWhy::Tick);
     let s = screen(&mut app, "the start screen");
@@ -564,7 +712,7 @@ fn the_start_screen_says_so_and_only_reads_again() {
         s.contains("parse error in harness.toml: line "),
         "the reason: {s}"
     );
-    assert!(s.contains("i  why"), "{s}");
+    assert!(s.contains("i  the pieces") && !s.contains("i  why"), "{s}");
     assert!(!s.contains("press Space"), "{s}");
     // The body is the last read's.
     let body = |s: &str| {
@@ -589,9 +737,13 @@ fn the_start_screen_says_so_and_only_reads_again() {
         "{s}"
     );
     press(&mut app, KeyCode::Char('i'));
-    assert_eq!(card(&app).0, TITLE);
-    assert!(app.start.up);
-    press(&mut app, KeyCode::Esc);
+    let (title, lines) = card(&app);
+    let part = part_of(&lines);
+    assert_eq!(Some(part), app.unread_part().as_deref());
+    assert_eq!((title, lines[part.len()..].to_vec()), pieces);
+    screen(&mut app, "the start screen, i");
+    assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
+    assert!(app.start.up && app.mode == Mode::Normal);
     // Narrower: a shorter action, whole.
     for (width, want) in [
         (
@@ -603,6 +755,74 @@ fn the_start_screen_says_so_and_only_reads_again() {
         render(&mut app, width, 30);
         let s = text(&render(&mut app, width, 30));
         assert!(s.contains(want), "{width}\n{s}");
+    }
+}
+
+/// Before a program is cut into pieces the start screen has no card on `i`:
+/// the reason alone, under its own title, and the key is named "why". With
+/// the project read, neither is there.
+#[test]
+fn where_the_start_screen_had_no_card_i_says_why_alone() {
+    let mut app = app_of(ZOPFLI, "unread-start-none");
+    std::fs::remove_file(app.config.ledger().plan_path()).unwrap();
+    lands(&mut app);
+    assert!(app.snapshot.units.is_empty());
+    let mut app = up(app);
+    let s = screen(&mut app, "no pieces yet");
+    assert!(!s.contains("i  "), "{s}");
+    let mistake = Mistake::in_config(&app);
+    fails(&mut app, LoadWhy::Tick);
+    let s = screen(&mut app, "no pieces yet, unread");
+    assert!(s.contains("i  why"), "{s}");
+    press(&mut app, KeyCode::Char('i'));
+    let (title, lines) = card(&app);
+    assert_eq!(title, TITLE);
+    assert_eq!(Some(lines), app.unread_part());
+    screen(&mut app, "no pieces yet, i");
+    mistake.mend();
+    lands(&mut app);
+    assert_eq!(app.mode, Mode::Normal);
+    let s = screen(&mut app, "no pieces yet, read again");
+    assert!(!s.contains("i  why"), "{s}");
+}
+
+/// The start screen's "and N more: i shows them", in both its places, stays
+/// true: `i` shows every piece the line counts, after the reason. The pieces
+/// are failing as last read; nothing of them changed since.
+#[test]
+fn and_more_is_still_shown_by_i() {
+    for (all, listed) in [(true, 6), (false, 3)] {
+        let tmp = TmpDir::new("unread-more");
+        let mut app = live(&format!("unread-more-{all}"), &tmp);
+        let mut failing: Vec<String> = Vec::new();
+        let ids: Vec<String> = app
+            .snapshot
+            .units
+            .iter()
+            .map(|u| u.unit.id.clone())
+            .collect();
+        for (info, id) in app.files.units.iter_mut().zip(ids) {
+            if info.state == UnitState::NoTestProgram && (all || failing.len() < 5) {
+                info.state = UnitState::Failing;
+                failing.push(id);
+            }
+        }
+        assert!(failing.len() >= 5, "{failing:?}");
+        let _m = unread(&mut app);
+        let s = screen(&mut app, "and more");
+        let line = s.lines().find(|l| l.contains("more: i shows them"));
+        let line = line.unwrap_or_else(|| panic!("no such line\n{s}"));
+        let n: usize = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        assert!(n >= failing.len() - listed, "{n} {failing:?}\n{s}");
+        press(&mut app, KeyCode::Char('i'));
+        let (title, lines) = card(&app);
+        assert_eq!(title, PIECES_TITLE);
+        let part = part_of(&lines).len();
+        assert!(part > 0);
+        for id in &failing {
+            let want = format!("{id} — left as it is: the judge said no at its last check");
+            assert!(lines[part..].contains(&want), "{want}\n{lines:#?}");
+        }
     }
 }
 

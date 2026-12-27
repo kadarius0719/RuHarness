@@ -402,33 +402,36 @@ pub(super) fn card_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'
     rows
 }
 
-/// The rows of the card of a project that cannot be read
-/// ([`crate::app::unread`]): its words wrapped, the reason's lines each on
-/// its own row, its spaces kept (a TOML error points under the column it
-/// means), one too long for the card wrapped; a blank row between the parts.
+/// The rows of a card whose head says why the project cannot be read
+/// ([`crate::app::unread`]): the head's words wrapped, the reason's lines
+/// each on its own row, its spaces kept (a TOML error points under the
+/// column it means), one too long for the card wrapped; then the card's own
+/// lines as [`card_rows`] draws them; a blank row between the parts.
 pub(super) fn unread_rows(app: &App, lines: &[String], width: usize) -> Vec<Line<'static>> {
-    let part = |l: &str| l.starts_with("  ");
+    let head = crate::app::unread::part_of(lines);
+    let own = &lines[head.len()..];
     let mut rows: Vec<Line<'static>> = Vec::new();
-    for (i, l) in lines.iter().enumerate() {
-        if i > 0 && !(part(l) && part(&lines[i - 1])) {
-            rows.push(Line::from(""));
-        }
-        if part(l) {
-            if width_of(&display::line(l)) <= width {
-                rows.push(Line::from(display::line(l)));
-            } else {
-                let room = width.saturating_sub(2);
-                rows.extend(
-                    word_wrap(l.trim_start(), room)
-                        .into_iter()
-                        .map(|r| Line::from(format!("  {r}"))),
-                );
-            }
-        } else if l.starts_with("Next:") {
-            rows.extend(next_text_rows(app, l, width));
-        } else {
+    for (i, l) in head.iter().enumerate() {
+        if i == 0 {
             rows.extend(wrapped(l, width, Style::default()));
+            rows.push(Line::from(""));
+        } else if i + 1 == head.len() {
+            rows.push(Line::from(""));
+            rows.extend(wrapped(l, width, Style::default()));
+        } else if width_of(&display::line(l)) <= width {
+            rows.push(Line::from(display::line(l)));
+        } else {
+            let room = width.saturating_sub(2);
+            rows.extend(
+                word_wrap(l.trim_start(), room)
+                    .into_iter()
+                    .map(|r| Line::from(format!("  {r}"))),
+            );
         }
+    }
+    if !own.is_empty() {
+        rows.push(Line::from(""));
+        rows.extend(card_rows(app, own, width));
     }
     rows
 }

@@ -619,11 +619,10 @@ impl App {
         let room = usize::from(self.start_width()).saturating_sub(3);
         let whole = forms.iter().find(|t| t.chars().count() <= room);
         out.action = Some(whole.unwrap_or(&forms[2]).clone());
-        // `i` says why, not what a run would do.
-        let why = (s("i"), s("why"));
-        match out.keys.iter_mut().find(|(k, _)| k == "i") {
-            Some(key) => *key = why,
-            None => out.keys.insert(0, why),
+        // `i` says why first, then what it says at other times: its own
+        // name, where the screen gives it one.
+        if !out.keys.iter().any(|(k, _)| k == "i") {
+            out.keys.insert(0, (s("i"), s("why")));
         }
     }
 
@@ -1183,7 +1182,21 @@ impl App {
         }
     }
 
-    /// The card `i` opens: every piece, in the plan's order, with what a run
+    /// The card `i` opens, its title and lines: the pieces; while the
+    /// project cannot be read, why comes first, alone when there are no
+    /// pieces to say anything of.
+    fn start_card(&self) -> (&'static str, Vec<String>) {
+        match self.unread_part() {
+            Some(part) if self.snapshot.units.is_empty() => (super::unread::TITLE, part),
+            Some(mut part) => {
+                part.extend(self.start_pieces_card());
+                (PIECES_TITLE, part)
+            }
+            None => (PIECES_TITLE, self.start_pieces_card()),
+        }
+    }
+
+    /// The pieces' card: every piece, in the plan's order, with what a run
     /// would do with it and, for a piece it leaves, why.
     pub(crate) fn start_pieces_card(&self) -> Vec<String> {
         if self.snapshot.units.is_empty() {
@@ -1235,17 +1248,17 @@ impl App {
         }
         match key.code {
             KeyCode::Char(' ') => return self.start_space(),
-            // While the project cannot be read: read it again, and why.
+            // While the project cannot be read: read it again.
             KeyCode::Char('g') if self.unread().is_some() => return Command::Reload,
-            KeyCode::Char('i') if self.unread().is_some() => self.open_explain(None),
             KeyCode::Char('d') => self.start_close(),
             KeyCode::Char('q') | KeyCode::Char('Q') => return self.quit(),
             KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help { scroll: 0 },
             KeyCode::Char('L') => self.open_log(),
             KeyCode::Char('i') => {
+                let (title, lines) = self.start_card();
                 self.mode = Mode::Explain {
-                    title: PIECES_TITLE.into(),
-                    lines: self.start_pieces_card(),
+                    title: title.into(),
+                    lines,
                     scroll: 0,
                     back: None,
                 }

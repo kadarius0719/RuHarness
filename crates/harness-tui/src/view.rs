@@ -5902,8 +5902,7 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     h.push(("c", "details"));
     h.push(("L", "log"));
-    let why = app.unread().is_some();
-    h.push(("i", if why { "why?" } else { "what is this?" }));
+    h.push(("i", "what is this?"));
     h.push(("g", "re-read"));
     h
 }
@@ -7528,7 +7527,7 @@ fn draw_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             // The last plan run's report has a shape of its own.
             let rows = if title == crate::app::plan_report::TITLE {
                 popup::report_rows(&lines, inner_w)
-            } else if title == crate::app::unread::TITLE {
+            } else if !crate::app::unread::part_of(&lines).is_empty() {
                 popup::unread_rows(app, &lines, inner_w)
             } else {
                 popup::card_rows(app, &lines, inner_w)

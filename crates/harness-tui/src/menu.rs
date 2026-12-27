@@ -281,9 +281,6 @@ pub fn about(action: &Action, label: &str) -> String {
             "Throws your kept draft of the build configuration away."
         }
         Action::Adopt => "Trusts results made on another computer; it asks first.",
-        Action::Explain if label == crate::app::unread::WHY_ITEM => {
-            "Opens a card with the whole reason and how to go on."
-        }
         Action::Explain => "Opens a card that says what this row is and what to do next.",
         Action::Propose { workloads: false } => {
             "Puts the question in the chat: a model proposes your features."

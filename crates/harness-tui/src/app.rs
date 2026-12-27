@@ -5425,7 +5425,7 @@ impl App {
         let mut items = self.menu_items();
         let advice = self.advice(&self.selection);
         let reason = menu::recommend(&mut items, advice.as_ref());
-        items.push(self.explain_item());
+        items.push(menu::explain_item());
         self.mode = Mode::Menu(Menu {
             items,
             focus: 0,
