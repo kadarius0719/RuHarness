@@ -1640,3 +1640,307 @@ fn a_request_is_declined_beside_a_run() {
         }
     }
 }
+
+/// The places that keep a line on the screen from one frame to the next, and
+/// open over everything else.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kept {
+    /// The piece's menu, its first act chosen, whose reason is then said under
+    /// the menu too.
+    Menu,
+    PiecesCard,
+    ToolsCard,
+    RunsReport,
+    Dialog(&'static str),
+}
+
+/// What such a place says; empty once it is closed.
+fn kept_says(a: &App) -> String {
+    match &a.mode {
+        Mode::Normal => String::new(),
+        Mode::Menu(m) => {
+            let greyed = m.items.iter().filter_map(|i| i.greyed.clone());
+            greyed
+                .chain(m.footer.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        Mode::Explain { lines, .. } => lines.join("\n"),
+        Mode::Dialog(c) => format!("{} {}", c.title, c.body.join(" ")),
+        m => panic!("{m:?}"),
+    }
+}
+
+/// Open it while the chat answers u-cache's question.
+fn opens(a: &mut App, place: Kept) {
+    a.mode = Mode::Normal;
+    a.select(match place {
+        Kept::ToolsCard => Selection::Project,
+        _ => Selection::Unit("u-cache".into()),
+    });
+    match place {
+        Kept::Menu => {
+            let _ = a.open_menu();
+            let Mode::Menu(m) = &mut a.mode else {
+                panic!("no menu")
+            };
+            let is = |i: &crate::menu::Item| {
+                (i.greyed.as_deref()).is_some_and(|g| g.contains("the chat is answering"))
+            };
+            m.focus = m.items.iter().position(is).expect("a greyed act");
+            press(a, KeyCode::Enter);
+        }
+        Kept::PiecesCard | Kept::ToolsCard => a.open_explain(None),
+        Kept::RunsReport => {
+            // Its last run left the piece where it was.
+            let rec = a.plan_report.as_mut().expect("the run's record");
+            rec.pieces[0].outcome = crate::app::plan_report::Outcome::NotMoved;
+            rec.pieces[0].reason = Some("the chat ended its reply".into());
+            a.open_plan_report();
+        }
+        Kept::Dialog(which) => a.open_dialog(match which {
+            "quit" => Purpose::Quit,
+            "a new chat" => Purpose::NewChat,
+            _ => Purpose::Switch(Action::BackToProject),
+        }),
+    }
+    a.sync_chat_answering();
+}
+
+/// A line that stands on the screen follows what the chat does. While the chat
+/// answers a piece's question and no run is on, each place that keeps a line
+/// (the notice, the start screen's note, and each [`Kept`]) is made to say so,
+/// and to name Ctrl-C in the chat where it does; then that passes, in each of
+/// the ways it can; and in the next frame no line on the screen says it still.
+/// With every read good, and with the project unread. Where nothing has passed,
+/// each line stays.
+#[test]
+fn no_kept_line_says_that_the_chat_answers_once_it_does_not() {
+    const ANSWERING: &str = "he chat is answering";
+    type Passes = fn(&mut App, &Path);
+    let passes: [(&str, Passes); 9] = [
+        ("nothing", |_, _| {}),
+        ("the reply ended", |a, _| turn_ends(a)),
+        ("a Stop is on its way", |a, _| stops(a)),
+        ("the chat ended by itself", |a, _| dies_by_itself(a)),
+        ("a new chat", |a, _| a.chat_new_chat()),
+        ("it asks the person", |a, _| {
+            ask(a, "x1", "harness_gen_driver", "u-hash");
+            assert!(a.asks.shown().is_some(), "{}", transcript(a));
+        }),
+        ("its answer is judged, its reply over", |a, _| {
+            reply_ends_with(a, "r3");
+            assert!(a.answer_judged("u-cache"));
+        }),
+        ("a run of the plan is on", |_, _| {}),
+        ("a re-check is on", |a, _| re_check(a)),
+    ];
+    let places = [
+        Kept::Menu,
+        Kept::PiecesCard,
+        Kept::ToolsCard,
+        Kept::RunsReport,
+        Kept::Dialog("quit"),
+        Kept::Dialog("a new chat"),
+        Kept::Dialog("leaving"),
+    ];
+    // What the notice says: Space on the piece, on the tool, a greyed act.
+    let notices = ["Space on the piece", "Space on the tool", "a greyed act"];
+    let mut wrong: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for (n, (passing, pass)) in passes.iter().enumerate() {
+        for ((k, place), reads) in (places.iter().enumerate()).flat_map(|p| [(p, true), (p, false)])
+        {
+            // While the project is unread and no run is on, no judging starts,
+            // and what the chat asks for is refused at once.
+            if !reads && (passing.contains("judged") || passing.contains("asks")) {
+                continue;
+            }
+            let tmp = TmpDir::new("kept-line");
+            // With no features nothing comes before the chat in the tool's
+            // Next step.
+            let (mut a, log) = started_without_features("kept-line", &tmp, RunChoice::Accept);
+            match passing.contains("judged") {
+                true => judged_now(&mut a, &log),
+                false => at_the_answer(&mut a, &log),
+            }
+            let run = a.plan_run.take();
+            let _mistake = (!reads).then(|| {
+                let m = Mistake::in_config(&a);
+                fails(&mut a, LoadWhy::Tick);
+                m
+            });
+            let notice = notices[(n + k) % notices.len()];
+            let what = format!("{passing}, {place:?}, {notice}, reads {reads}");
+            a.focus = Focus::Files;
+            a.sync_chat_answering();
+            assert!(a.chat_answering("u-cache"), "{what}");
+            // The start screen's note: Space there, which starts no run.
+            a.start.up = true;
+            press(&mut a, KeyCode::Char(' '));
+            let note = a.start.note.clone().unwrap_or_default();
+            a.start.up = false;
+            opens(&mut a, *place);
+            // The note goes with a key there.
+            a.start.note = Some(note.clone());
+            let open = kept_says(&a);
+            let mode = std::mem::replace(&mut a.mode, Mode::Normal);
+            // The notice, on its row.
+            a.select(match notice {
+                "Space on the tool" => Selection::Project,
+                _ => Selection::Unit("u-cache".into()),
+            });
+            if notice == "a greyed act" {
+                let it = (a.menu_items().into_iter())
+                    .find(|i| i.greyed.as_deref().is_some_and(|g| g.contains(ANSWERING)));
+                let _ = a.choose(&it.expect("a greyed act"));
+            } else {
+                press(&mut a, KeyCode::Char(' '));
+            }
+            let words = said(&a);
+            a.mode = mode;
+            if !matches!(place, Kept::ToolsCard) {
+                a.select(Selection::Unit("u-cache".into()));
+            }
+            for (whose, text) in [
+                (format!("{place:?}"), &open),
+                (notice.to_string(), &words),
+                ("the start screen's note".to_string(), &note),
+            ] {
+                if text.contains(ANSWERING) {
+                    seen.insert(format!("{whose}, reads {reads}"));
+                }
+                if text.contains(CTRL_C_STOPS[0]) {
+                    seen.insert(format!("{whose}, reads {reads}, Ctrl-C"));
+                }
+            }
+            pass(&mut a, &log);
+            if passing.contains("run of the plan") {
+                a.plan_run = run;
+            }
+            // The next frame.
+            let now = Instant::now();
+            a.expire_notice(now);
+            let over = !a.chat_answering("u-cache");
+            assert_eq!(
+                over,
+                !passing.ends_with("nothing") && !passing.ends_with("is on"),
+                "{what}"
+            );
+            let ctrl_c = !over && a.plan_run.is_none();
+            // The report is drawn again, not closed.
+            if *place == Kept::RunsReport {
+                assert!(kept_says(&a).contains("What needs you"), "{what}");
+            }
+            let mut lines = vec![
+                ("open", open, kept_says(&a)),
+                ("notice", words, said(&a)),
+                ("note", note, a.start.note.clone().unwrap_or_default()),
+            ];
+            lines.push(("screen", String::new(), screen_of(&mut a, 220, 50)));
+            for (whose, was, now) in lines {
+                let named = now.contains(CTRL_C_STOPS[0]) || now.contains("Ctrl-C there");
+                if (over && now.contains(ANSWERING)) || (named && !ctrl_c) {
+                    wrong.push(format!("{what}\n  [{whose}] {now}"));
+                }
+                if *passing == "nothing" && !was.is_empty() && was != now {
+                    wrong.push(format!("{what}\n  [{whose}] {now}\n  was {was}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    // Each of them had such a line to lose, and all but the dialogs named the
+    // key. While the project is unread the Next step is to read it again, and
+    // the start screen starts nothing: neither says it then.
+    let both = ["Menu", "PiecesCard", "ToolsCard", "a greyed act"];
+    let read = [
+        "RunsReport",
+        "Space on the piece",
+        "Space on the tool",
+        "the start screen's note",
+    ];
+    let mut want = BTreeSet::new();
+    for whose in both {
+        want.insert(format!("{whose}, reads false"));
+        want.insert(format!("{whose}, reads false, Ctrl-C"));
+    }
+    for whose in both.into_iter().chain(read) {
+        want.insert(format!("{whose}, reads true"));
+        want.insert(format!("{whose}, reads true, Ctrl-C"));
+    }
+    for which in ["quit", "a new chat", "leaving"] {
+        want.insert(format!("Dialog({which:?}), reads false"));
+        want.insert(format!("Dialog({which:?}), reads true"));
+    }
+    assert_eq!(seen, want);
+}
+
+/// The card of the piece and the card of the tool say each that the question
+/// goes on once the project can be read, and not once it does not wait any
+/// more: here the chat's reply ended with the answer that was kept.
+#[test]
+fn no_card_says_that_a_question_goes_on_once_it_does_not() {
+    for (sel, says) in [
+        (Selection::Unit("u-cache".into()), "Its question goes on"),
+        (Selection::Project, "u-cache's question goes on"),
+    ] {
+        let tmp = TmpDir::new("kept-goes-on");
+        let (mut a, log) = started_without_features("kept-goes-on", &tmp, RunChoice::Accept);
+        at_the_answer(&mut a, &log);
+        let _mistake = Mistake::in_config(&a);
+        fails(&mut a, LoadWhy::Tick);
+        answers(&mut a, &log);
+        esc(&mut a);
+        assert!(a.plan_run.is_none() && a.piece_waits_for_project("u-cache"));
+        a.focus = Focus::Files;
+        a.select(sel);
+        a.sync_chat_answering();
+        a.open_explain(None);
+        a.expire_notice(Instant::now());
+        assert!(kept_says(&a).contains(says), "{}", kept_says(&a));
+        reply_ends_with(&mut a, "r3");
+        a.expire_notice(Instant::now());
+        let now = kept_says(&a);
+        assert!(now.contains("Step as last read: "), "{now}");
+        assert!(!now.contains("goes on once"), "{now}");
+    }
+}
+
+/// An act that an open menu holds back for the chat, and offers no longer once
+/// the chat is done: its reason says to open the menu again, and names no run,
+/// for none was on.
+#[test]
+fn an_act_gone_from_an_open_menu_says_so() {
+    let tmp = TmpDir::new("kept-gone");
+    let (mut a, log) = started_without_features("kept-gone", &tmp, RunChoice::Accept);
+    at_the_answer(&mut a, &log);
+    no_run(&mut a);
+    a.focus = Focus::Files;
+    a.select(Selection::Unit("u-cache".into()));
+    let _ = a.open_menu();
+    let drop = |a: &App| {
+        let Mode::Menu(m) = &a.mode else {
+            panic!("no menu")
+        };
+        let is = |i: &&crate::menu::Item| i.action == Action::Act(Act::DropTry);
+        m.items.iter().find(is).expect("the act").greyed.clone()
+    };
+    a.expire_notice(Instant::now());
+    assert!(drop(&a).is_some_and(|why| why.contains("the chat is answering")));
+    // Its try is over, and so is the reply.
+    let u = a.snapshot.units.iter().position(|u| u.unit.id == "u-cache");
+    a.snapshot.units[u.unwrap()].waiting.clear();
+    turn_ends(&mut a);
+    a.expire_notice(Instant::now());
+    let why = drop(&a);
+    assert_eq!(
+        why.as_deref(),
+        Some("this has changed — open the menu again")
+    );
+}

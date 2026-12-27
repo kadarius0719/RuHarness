@@ -1017,12 +1017,36 @@ fn a_second_esc_names_stop_only_while_a_reply_is_on() {
         "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) stops the \
          chat now"
     );
+    // It stays while that is so.
+    a.expire_notice(Instant::now());
+    let named = a.notice.clone().unwrap();
+    assert!(named.text.contains("Ctrl-C there"));
+    // The reply has ended by itself.
+    a.chat.turn = false;
+    a.expire_notice(Instant::now());
+    assert_eq!(said(&a), "the plan run stops after this step");
+    a.chat.turn = true;
+    a.notice = Some(named.clone());
     // The reply is being stopped already, as the run stops a silent one; then
-    // it has ended. The command goes on.
+    // it has ended. The command goes on. The line on the screen follows, and the
+    // log gets no second one.
+    a.log_pass();
+    let logged = |a: &App| {
+        let is = |e: &&runlog::Event| e.words.contains("run stops after this step");
+        a.runlog.events.iter().filter(is).count()
+    };
+    let before = logged(&a);
     assert!(a.chat.stop() && a.chat.stopping());
+    a.expire_notice(Instant::now());
+    assert_eq!(said(&a), "the plan run stops after this step");
+    a.log_pass();
+    assert_eq!(logged(&a), before);
     press(&mut a, KeyCode::Esc);
     assert_eq!(said(&a), "the plan run stops after this step");
+    a.notice = Some(named);
     turn_ends(&mut a);
+    a.expire_notice(Instant::now());
+    assert_eq!(said(&a), "the plan run stops after this step");
     press(&mut a, KeyCode::Esc);
     assert_eq!(said(&a), "the plan run stops after this step");
     assert!(a.plan_run.is_some());

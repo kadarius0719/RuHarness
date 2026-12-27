@@ -69,27 +69,41 @@ enum Says {
     /// The question waits while the run of the plan is stopping
     /// ([`App::piece_run_stops`]).
     Stops,
+    /// Ctrl-C in the chat is the way to stop its reply
+    /// ([`App::stop_the_chat`]). Said only beside a sentence that the chat
+    /// answers or is held, which goes with the reply.
+    CtrlC,
 }
 
 /// Every sentence kept on screen that says what the chat does with a piece's
-/// question, or what the question waits for.
-const CHAT_SAYS: [(&str, Says); 14] = [
+/// question, or what the question waits for, and the two that name the key
+/// that stops the reply. Found from the second letter on: a line may start with
+/// the sentence.
+const CHAT_SAYS: [(&str, Says); 15] = [
     (menu::CHAT_ANSWERS_PIECE, Says::Answers),
     (menu::CHAT_HELD_PIECE, Says::Held),
     (menu::CHAT_ANSWERS_IT, Says::Answers),
     (menu::CHAT_HELD_WITH_IT, Says::Waits),
     (explain::CHAT_ANSWERING_CLAUSE, Says::Answers),
     (next::CHAT_ANSWERING_NEXT, Says::Answers),
-    (next::WAITS_FOR_PROJECT_NEXT, Says::Waits),
+    // A piece's Next step, and the tool's, which names the piece.
+    (QUESTION_GOES_ON, Says::Waits),
     (explain::WAITS_FOR_PROJECT_CLAUSE, Says::Waits),
+    // Not `menu::RUN_STOPS_WITH_IT`: while a run is on, an act that an open
+    // question holds back says the run first.
     (menu::RUN_STOPS_PIECE, Says::Stops),
-    (menu::RUN_STOPS_WITH_IT, Says::Stops),
     (next::RUN_STOPS_NEXT, Says::Stops),
     (explain::RUN_STOPS_CLAUSE, Says::Stops),
     // The dialogs that would stop it.
     (CHAT_ANSWERS_WITH, Says::Answers),
     (CHAT_WAITS_WITH, Says::Held),
+    (next::CHAT_STOP_NEXT, Says::CtrlC),
+    (menu::OR_STOP_THE_CHAT, Says::CtrlC),
 ];
+
+/// What [`next::WAITS_FOR_PROJECT_NEXT`] says after "its", and the tool's Next
+/// step after the piece's name.
+const QUESTION_GOES_ON: &str = "question goes on once the project can be read";
 
 /// The start of what such a dialog says while the chat answers.
 pub(super) const CHAT_ANSWERS_WITH: &str = "The chat is answering";
@@ -112,6 +126,8 @@ pub(super) struct ProjectWait {
 /// Why an item of a menu opened while a run was on is not chosen after it, when
 /// the menu no longer offers it.
 const RUN_OVER: &str = "the run is over — open the menu again";
+/// The same of an item that waited for the chat.
+const ITEM_GONE: &str = "this has changed — open the menu again";
 
 /// The start of the start screen's note when a read the person asked for
 /// there failed too.
@@ -778,19 +794,19 @@ impl App {
 
     /// `text` says of the chat, or of its question, what is no longer so
     /// ([`CHAT_SAYS`]): that the project is waited for when it is not, though
-    /// it still cannot be read; that the chat answers when it is held.
+    /// it still cannot be read; that the chat answers when it is held, or
+    /// answers no longer; that Ctrl-C in the chat stops the reply when a run of
+    /// the plan would end with it.
     fn chat_said(&self, text: &str) -> bool {
         let units = || self.snapshot.units.iter().map(|u| u.unit.id.as_str());
         CHAT_SAYS.iter().any(|(says, of)| {
-            text.contains(says)
+            text.contains(&says[1..])
                 && match of {
                     Says::Held => !self.chat_held(),
                     Says::Waits => !units().any(|id| self.piece_waits_for_project(id)),
                     Says::Stops => !units().any(|id| self.piece_run_stops(id)),
-                    Says::Answers => {
-                        self.chat_held()
-                            || (self.project_waits() && !units().any(|id| self.chat_answering(id)))
-                    }
+                    Says::Answers => self.chat_held() || !units().any(|id| self.chat_answering(id)),
+                    Says::CtrlC => self.plan_run.is_some(),
                 }
         })
     }
@@ -819,15 +835,31 @@ impl App {
         Some(now.map(|now| text.replace(&old.0[1..], &now[1..])))
     }
 
-    /// What was said of a run and is still on the screen, by the state the run
-    /// is in now: a notice goes when it is no longer so; an open menu's reason
-    /// and an open card's line say what is so, and once the run is over the
-    /// menu's item is as it is offered then and the card closes. Asked for
-    /// before every frame ([`App::expire_notice`]).
+    /// What was said of a run, or of the chat, and is still on the screen, by
+    /// the state the two are in now: a notice and the start screen's note go
+    /// when they are no longer so; an open menu's reason, a card's line and a
+    /// dialog say what is so, and once the run is over the menu's item is as it
+    /// is offered then and the card closes. Asked for before every frame
+    /// ([`App::expire_notice`]).
     pub(super) fn run_words_now(&mut self) {
         let old = |app: &App, text: &str| app.run_said(text).is_some() || app.chat_said(text);
+        // No reply is left to stop: the line keeps what it says of the run. No
+        // new notice for the log.
+        if !self.chat.turn || self.chat.stopping() {
+            for text in [
+                self.notice.as_mut().map(|n| &mut n.text),
+                self.last_logged_notice.as_mut(),
+            ] {
+                if let Some(t) = text.filter(|t| *t == plan_run::STOPS_AFTER_OR_THE_CHAT) {
+                    *t = plan_run::STOPS_AFTER.into();
+                }
+            }
+        }
         if (self.notice.as_ref()).is_some_and(|n| old(self, &n.text)) {
             self.notice = None;
+        }
+        if (self.start.note.as_deref()).is_some_and(|n| old(self, n)) {
+            self.start.note = None;
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Menu(mut m) => {
@@ -839,22 +871,22 @@ impl App {
                     false => app.menu_items(),
                 };
                 for it in &mut m.items {
-                    let said = it
-                        .greyed
-                        .as_deref()
-                        .and_then(|g| self.run_said(g).or(self.chat_said(g).then_some(None)));
-                    let Some(said) = said else {
+                    let Some(g) = it.greyed.as_deref() else {
                         continue;
                     };
-                    match said {
-                        Some(now) => it.greyed = Some(now),
-                        None => {
-                            let fresh = offered(self);
-                            match fresh.into_iter().find(|f| f.action == it.action) {
-                                Some(fresh) => *it = fresh,
-                                None => it.greyed = Some(RUN_OVER.into()),
-                            }
+                    let gone = match self.run_said(g) {
+                        Some(Some(now)) => {
+                            it.greyed = Some(now);
+                            continue;
                         }
+                        Some(None) => RUN_OVER,
+                        None if self.chat_said(g) => ITEM_GONE,
+                        None => continue,
+                    };
+                    let mut fresh = offered(self).into_iter();
+                    match fresh.find(|f| f.action == it.action) {
+                        Some(fresh) => *it = fresh,
+                        None => it.greyed = Some(gone.into()),
                     }
                 }
                 if (m.footer.as_deref()).is_some_and(|f| old(self, f)) {
@@ -868,16 +900,21 @@ impl App {
                 scroll,
                 back,
             } => {
-                // The row's own card, made again.
+                // The card made again: the last run's report, or the row's own.
                 if lines.iter().any(|l| self.chat_said(l)) {
                     if self.sync_chat_answering() {
                         self.labels_steady = false;
                     }
-                    let e = crate::explain::explain(self, &self.selection);
-                    if e.title != title {
-                        return self.close_explain(back);
+                    let fresh = if title == plan_report::TITLE {
+                        self.plan_report_card()
+                    } else {
+                        let e = explain::explain(self, &self.selection);
+                        (e.title == title).then_some(e.card)
+                    };
+                    match fresh {
+                        Some(fresh) => lines = fresh,
+                        None => return self.close_explain(back),
                     }
-                    lines = e.card;
                 }
                 for line in &mut lines {
                     match self.run_said(line) {
@@ -944,6 +981,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each sentence on the chat is found as it is written and where it starts a
+    /// line, its first letter then a capital one or not. No chat is on here, and
+    /// no run, so none of them is so. The two that name Ctrl-C start no line.
+    #[test]
+    fn a_sentence_on_the_chat_is_found_whatever_its_first_letter() {
+        let app = crate::app::tests::app("unread-first-letter");
+        for (says, _) in CHAT_SAYS
+            .iter()
+            .filter(|(_, of)| !matches!(of, Says::CtrlC))
+        {
+            let (first, rest) = says.split_at(1);
+            for line in [first.to_lowercase(), first.to_uppercase()].map(|f| f + rest) {
+                assert!(app.chat_said(&line), "{line}");
+                assert!(app.chat_said(&format!("Next: {line}.")), "{line}");
+            }
+        }
+        assert!(!app.chat_said("the chat has ended"));
+    }
 
     /// A file under the folder is named from it, wherever the line holds
     /// it; the end of a longer path is no such file, nor is the folder

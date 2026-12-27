@@ -54,6 +54,12 @@ pub const PLAN_WAITS: &str = "the plan run waits until the project can be read �
 /// the run stops as at other times, after the step in hand.
 pub const PLAN_STOPS: &str = "the plan run is stopping — a read of the project has to end first";
 
+/// What Esc says with a step in hand; pressed again, with the chat's Stop beside
+/// it while there is a reply to stop.
+pub(super) const STOPS_AFTER: &str = "the plan run stops after this step";
+pub(super) const STOPS_AFTER_OR_THE_CHAT: &str =
+    "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) stops the chat now";
+
 /// What is added of a command that ended with neither its yes nor its no
 /// while the project could not be read (usually because of that).
 pub(super) const ENDED_UNREAD: &str = "the project could not be read when it ended";
@@ -1322,11 +1328,8 @@ impl App {
         }
         if run.esc {
             self.say(match self.chat.turn && !self.chat.stopping() {
-                true => {
-                    "the plan run stops after this step — [Stop] in the chat (or Ctrl-C there) \
-                     stops the chat now"
-                }
-                false => "the plan run stops after this step",
+                true => STOPS_AFTER_OR_THE_CHAT,
+                false => STOPS_AFTER,
             });
             return;
         }
@@ -1339,7 +1342,7 @@ impl App {
             None,
             runlog::Tone::Plain,
         );
-        self.say("the plan run stops after this step");
+        self.say(STOPS_AFTER);
     }
 
     /// The run's own spawn (the log says who allowed it).
