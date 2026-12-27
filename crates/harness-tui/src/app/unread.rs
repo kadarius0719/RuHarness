@@ -875,7 +875,12 @@ impl App {
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Menu(mut m) => {
                 // What the menu would hold if it were opened now, on the row it
-                // was opened on; nothing once another row is selected.
+                // was opened on; nothing once another row is selected. The Next
+                // step, which recommends the first item, goes by the piece's
+                // state as last brought up to date.
+                if self.sync_chat_answering() {
+                    self.labels_steady = false;
+                }
                 let on = m.on.clone();
                 let offered = |app: &App| match app.selection == on {
                     true => app.menu_now(),
@@ -903,6 +908,12 @@ impl App {
                         (Some(fresh), None) => *it = fresh,
                         _ => it.greyed = Some(gone.into()),
                     }
+                }
+                // Why the first item is recommended: of the item that is first.
+                if (m.reason.as_deref()).is_some_and(|r| old(self, r)) {
+                    let (fresh, reason) = offered(self);
+                    let is = |i: &menu::Item| (i.action.clone(), i.label.clone());
+                    m.reason = reason.filter(|_| fresh.first().map(is) == m.items.first().map(is));
                 }
                 if (m.footer.as_deref()).is_some_and(|f| old(self, f)) {
                     m.footer = None;
