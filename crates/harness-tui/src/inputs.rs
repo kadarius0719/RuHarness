@@ -150,21 +150,20 @@ pub enum Row {
 }
 
 impl Row {
-    /// Its word on the tree's row (the row's label is at most 19 columns;
-    /// an 80-column window has 18 for it, and a longer one loses its dash
-    /// there, `Inputs… check here`).
+    /// Its word on the tree's row, nine letters at most: an 80-column window
+    /// has 18 columns for the row's label, and a longer one loses its dash.
     pub fn word(self) -> &'static str {
         match self {
             Row::NotRun => "not run",
             Row::NotYet(_) => "not yet",
             Row::Agree => "all agree",
-            Row::PieceInC => "piece in C",
+            Row::PieceInC => "less Rust",
             Row::NoneCompared => "skipped",
             Row::Differ | Row::NoLink => "differ",
             // Each the check again; the card says which of them it is.
             Row::RunAgain | Row::Perhaps | Row::NoRun | Row::Unreadable => "run again",
             Row::Differed => "differed",
-            Row::Elsewhere => "check here",
+            Row::Elsewhere => "run here",
             Row::MoreWays => "more ways",
         }
     }
@@ -921,8 +920,8 @@ mod tests {
     }
 
     #[test]
-    fn each_label_fits_its_nineteen_columns() {
-        for row in [
+    fn each_word_has_nine_letters_at_most_and_its_label_fits_80_columns() {
+        let words = [
             Row::NotRun,
             Row::NotYet(NotYet::NoPiece),
             Row::Agree,
@@ -937,11 +936,13 @@ mod tests {
             Row::Elsewhere,
             Row::Unreadable,
             Row::MoreWays,
-        ] {
-            let label = format!("{ROW_NAME} — {}", row.word());
-            assert!(label.chars().count() <= 19, "{label}");
+        ]
+        .map(Row::word);
+        for word in words.into_iter().chain(["agree", ONE_WAY_WORD]) {
+            assert!(word.chars().count() <= 9, "{word}");
+            // What an 80-column window has for the label, its dash included.
+            let label = format!("{ROW_NAME} — {word}");
+            assert!(label.chars().count() <= 18, "{label}");
         }
-        let label = format!("{ROW_NAME} — {ONE_WAY_WORD}");
-        assert!(label.chars().count() <= 19, "{label}");
     }
 }

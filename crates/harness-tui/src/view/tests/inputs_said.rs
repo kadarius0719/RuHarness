@@ -63,15 +63,6 @@ fn capital(text: &str) -> String {
     text
 }
 
-/// The row's label as an 80-column window draws it: past 18 columns its dash
-/// gives way, never a word of the state.
-fn at_80(label: &str) -> String {
-    match label.chars().count() > 18 {
-        true => label.replace(" —", "…"),
-        false => label.to_string(),
-    }
-}
-
 /// `app` shows `want`: on the row (in the colour of a row that wants a look),
 /// on the card, on the Next line and behind `i`; and what it says of the
 /// report is the status's own.
@@ -90,12 +81,11 @@ fn seen(app: &mut App, what: &str, want: &Seen) {
         "{what}: {lines:#?}"
     );
 
+    // Whole at 80 columns, its dash included.
     let label = format!("Inputs — {}", want.word);
     let (line, colour) = row(app, want.word);
-    assert!(line.contains(&at_80(&label)), "{what}: {line}");
+    assert!(line.contains(&label), "{what}: {line}");
     assert_eq!(colour, fg(attention()), "{what}");
-    let wider = text(&render(app, 120, 40));
-    assert!(wider.contains(&label), "{what}: {wider}");
 
     let all = joined(&card(app));
     if std::env::var_os("RUHARNESS_SHOW_DRAWINGS").is_some() {
@@ -143,7 +133,7 @@ fn a_report_from_elsewhere_is_told_without_its_result() {
             what,
             &Seen {
                 row: Row::Elsewhere,
-                word: "check here",
+                word: "run here",
                 card: &format!(
                     "a report {from}. What it found is not shown, and does not count. Check the \
                      real inputs here, on this computer. Your own inputs go in"
@@ -354,7 +344,7 @@ fn a_piece_whose_c_was_in_the_program_is_named_wherever_it_agrees() {
         "a piece's C in the program",
         &Seen {
             row: Row::PieceInC,
-            word: "piece in C",
+            word: "less Rust",
             card: &format!(
                 "{last} A piece named there is accepted in Rust, and its C was in that program. \
                  Re-check that piece, then check the real inputs again."
@@ -406,7 +396,7 @@ fn one_way_and_a_piece_in_c_are_both_said() {
     let app = crate::app::tests::app_of_without_features("targets/zopfli", "said-c-one-way");
     let mut app = with_report(&app, in_c);
     let tail = format!("run one way only, without the Rust of {U}");
-    assert_eq!(app.snapshot.inputs.word(), "piece in C");
+    assert_eq!(app.snapshot.inputs.word(), "less Rust");
     assert_eq!(
         app.snapshot.inputs.state_words(),
         format!("831 runs agree, {tail}")
@@ -789,7 +779,7 @@ fn what_counts_as_good_is_what_the_status_ticks() {
             rows.push(state);
             app.start.up = false;
             let (drawn, colour) = row(&mut app, read.word());
-            assert!(drawn.contains(&at_80(&read.label())), "{what}: {drawn}");
+            assert!(drawn.contains(&read.label()), "{what}: {drawn}");
             assert_eq!(colour == fg(good()), good_one, "{what}");
             let mut end = super::start_screen::up(app);
             let s = super::start_screen::screen(&mut end, &format!("end, {state:?}"));

@@ -319,9 +319,7 @@ pub(super) fn row(app: &mut App, words: &str) -> (String, Option<Color>) {
     let screen = text(&buffer);
     let line = screen
         .lines()
-        // A word too long for the pane at 80 columns stands whole, without its
-        // dash (`Inputs… check here`).
-        .find(|l| l.contains("Inputs —") || l.contains("Inputs…"))
+        .find(|l| l.contains("Inputs —"))
         .unwrap_or_else(|| panic!("no Inputs row:\n{screen}"))
         .to_string();
     let fg = (0..buffer.area.height).find_map(|y| {
