@@ -468,6 +468,7 @@ impl App {
 
     /// A read landed: what was said of a project that cannot be read goes.
     pub(super) fn read_is_good(&mut self) {
+        self.start_recheck_read();
         if self.last_load_error.take().is_none() {
             return;
         }

@@ -109,6 +109,15 @@ impl App {
         self.start.recheck.as_ref().and_then(|r| r.line.clone())
     }
 
+    /// A read is good: the end line of a re-check stopped while the project
+    /// could not be read says why it could not be then, no longer why it cannot
+    /// be the next time ([`App::start_recheck_unread`]).
+    pub(crate) fn start_recheck_read(&mut self) {
+        if let Some(r) = self.start.recheck.as_mut() {
+            r.unread = false;
+        }
+    }
+
     /// The same line of one stopped while the project could not be read, for
     /// as long as it cannot be: it says why, and what is not known.
     pub(super) fn start_recheck_unread(&self) -> Option<String> {

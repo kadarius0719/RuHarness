@@ -296,6 +296,38 @@ fn how_a_re_check_ended_is_said_whole_on_the_start_screen() {
     assert!(w.contains("Read again, and it still cannot be read"), "{w}");
 }
 
+/// How a re-check ended names why the project could not be read *then*: once
+/// it was read, and cannot be again for another reason, the start screen says
+/// the reason of now, and not that end line with the old one.
+#[test]
+fn how_a_re_check_ended_is_not_said_of_another_mistake() {
+    let (app, _) = rechecking("unread-waits-ended-again");
+    let mut app = up(app);
+    app.start.recheck = Some(Default::default());
+    let mistake = unread(&mut app);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    assert!(app.recheck_run.is_none());
+    let w = words(&screen(&mut app, "ended"));
+    // The project cannot be read, for the reason it could not be at the end.
+    assert!(w.contains("The project could not be read then"), "{w}");
+    mistake.mend();
+    lands(&mut app);
+    assert!(app.unread().is_none());
+
+    // Another file, another reason.
+    let plan = app.config.target.join("migration/plan.toml");
+    let was = std::fs::read_to_string(&plan).unwrap();
+    std::fs::write(&plan, format!("[[[\n{was}")).unwrap();
+    fails(&mut app, LoadWhy::Tick);
+    let w = words(&screen(&mut app, "unread again"));
+    // The reason of now, under the standing line.
+    let why = app.unread_line().unwrap();
+    assert!(why.contains("plan.toml"), "{why}");
+    assert!(w.contains(&why), "{w}");
+    assert!(!w.contains("could not be read then"), "{w}");
+}
+
 /// What was said of a run on the tool's screen does not outlive the state it
 /// names: the notice Space gave goes, with a good read, with Esc and with the
 /// run's end; an open menu's reason says what is so, and after the end the
