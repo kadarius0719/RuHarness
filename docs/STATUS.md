@@ -570,10 +570,13 @@ in [DECISIONS.md](../DECISIONS.md).
 
 ## Never run at all
 
-- On **Linux**: never built there. On **Windows**: not tried.
+- On **Linux**: no program was moved there. The project's automatic tests are set to run there, and
+  that job has failed since 2026-09-17; no record says whether the tool itself builds. (One small Rust
+  library from the PHP trial of December 2026, not the tool, was built and run in a Linux container.)
+  On **Windows**: not tried.
 - By **anyone outside this project**.
 - With **a paid model service called directly**. The direct connection was used twice, on 2026-09-19,
-  on one piece of zopfli with a very small model on this computer; neither try gave Rust that passed.
+  on one piece of zopfli with a very small local model; neither try gave Rust that passed.
   Every accepted answer came through the hand-off (a question file, an answer file).
 - **A library as the finished thing** (a Rust crate with the same C interface, no program around
   it).
