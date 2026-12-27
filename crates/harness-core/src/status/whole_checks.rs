@@ -44,7 +44,10 @@ pub(crate) fn from_where(made: Made) -> String {
 }
 
 /// What a check of the whole program is worth today, in one word: what the
-/// exported README's tick and its count of what the checks found go by.
+/// exported README's tick goes by, and, of the project's own tests, its count of
+/// what the checks found. Of the check on real inputs that count reads the
+/// report's own ([`crate::reach::differences`]): a program that did not link is a
+/// [`Worth::Finding`], and is not counted there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Worth {
     /// Made on this computer, with the pieces' Rust and the suite's text, or the

@@ -244,7 +244,7 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
     assert!(readme.starts_with("# two, as a Rust program\n"), "{readme}");
     assert!(
         readme.contains(
-            "| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
+            "| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces, the program's start not counted |\n\
              | ✓ | The whole program against the C program | same output on 3 samples and 2 \
              scenarios |\n\
              |   | The whole program on many real inputs | no report of it is here |\n\

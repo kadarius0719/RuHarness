@@ -119,6 +119,17 @@ impl RealInputs {
             })),
         }
     }
+
+    /// Whether a report is there of which nothing is counted, and in whose runs
+    /// the program may have run: one from elsewhere, whatever it holds, and an
+    /// older one that counted runs.
+    fn may_have_run(&self) -> bool {
+        match self {
+            RealInputs::Elsewhere(..) => true,
+            RealInputs::OutOfDate(old) => old.counts.runs > 0,
+            RealInputs::NotRun | RealInputs::Unreadable(_) | RealInputs::Current(..) => false,
+        }
+    }
 }
 
 /// A report on many real inputs that is older than something it was made of.
@@ -752,7 +763,6 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
         // Files were run too: then the samples are not all there was.
         let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r, _) if r.counts.runs > 0)
             || reach.start.real_inputs.is_some();
-        let speed = matches!(&reach.speed, Speed::Recorded(record) if !record.rows.is_empty());
         text.push_str(&format!(
             "As far as the records here tell{}, only the judge's three samples were run{}, by the \
              C program and by this one, with the same result:\n\n{samples}\n",
@@ -761,15 +771,7 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
             } else {
                 ""
             },
-            match (speed, reach.own_tests.may_have_run()) {
-                (false, false) => "",
-                (true, false) => " (the speed measure told of below may have run the program too)",
-                (false, true) =>
-                    " (the project's own tests, told of below, may have run the program too)",
-                (true, true) =>
-                    " (the speed measure and the project's own tests, both told of below, may have \
-                     run the program too)",
-            }
+            may_have_run_too(reach)
         ));
     } else {
         text.push_str(&format!(
@@ -823,6 +825,34 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
     }
     text.push('.');
     Some(text)
+}
+
+/// " (… may have run the program too)", of what is told of below and counted in
+/// no run; nothing where no record of such is here.
+fn may_have_run_too(reach: &Reach) -> String {
+    let speed = matches!(&reach.speed, Speed::Recorded(record) if !record.rows.is_empty());
+    let others: Vec<&str> = [
+        (
+            reach.real_inputs.may_have_run(),
+            "the check on many real inputs",
+        ),
+        (speed, "the speed measure"),
+        (reach.own_tests.may_have_run(), "the project's own tests"),
+    ]
+    .into_iter()
+    .filter_map(|(may, name)| may.then_some(name))
+    .collect();
+    let which = match others[..] {
+        [] => return String::new(),
+        ["the speed measure"] => "the speed measure told of below".to_string(),
+        [one] => format!("{one}, told of below,"),
+        [a, b] => format!("{a} and {b}, both told of below,"),
+        _ => {
+            let (last, first) = others.split_last().expect("three");
+            format!("{} and {last}, all told of below,", first.join(", "))
+        }
+    };
+    format!(" ({which} may have run the program too)")
 }
 
 /// Said once where the status's words name a project or a computer: whoever reads
@@ -1161,12 +1191,9 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
     // The map holds what the scenarios ran, and no other run. An older report
     // compared a piece's Rust too, where only another's changed since; one from
     // elsewhere may have.
-    let files_ran = match &reach.real_inputs {
-        RealInputs::Current(r, _) => r.counts.runs > 0,
-        RealInputs::OutOfDate(old) => old.counts.runs > 0,
-        RealInputs::Elsewhere(..) => true,
-        RealInputs::NotRun | RealInputs::Unreadable(_) => false,
-    } || reach.start.real_inputs.is_some();
+    let files_ran = matches!(&reach.real_inputs, RealInputs::Current(r, _) if r.counts.runs > 0)
+        || reach.real_inputs.may_have_run()
+        || reach.start.real_inputs.is_some();
     let also = format!(
         " (whether one of the judge's three samples{}{}{} reaches one is not {})",
         if files_ran {
@@ -2482,7 +2509,7 @@ pub fn one_line(reach: &Reach) -> String {
             "not run on many real inputs: it did not link".to_string()
         }
         RealInputs::Current(r, said) if r.counts.runs == 0 => check(said),
-        RealInputs::Current(r, _) => {
+        RealInputs::Current(r, of) => {
             let c = &r.counts;
             let mut said = format!(
                 "on real inputs {} ({}, in {} of the command{}), {} ending with the same error on \
@@ -2504,6 +2531,7 @@ pub fn one_line(reach: &Reach) -> String {
             if c.skipped_total() > 0 {
                 said.push_str(&format!(", {} skipped", thousands(c.skipped_total())));
             }
+            said.push_str(&of.without);
             said
         }
     };
@@ -2895,12 +2923,69 @@ mod tests {
             r.own_tests = own_tests;
             says(&r, &format!("told of below, {only}, by the C program"));
         }
+        // So may the runs of a check on real inputs that is not counted here: one
+        // from elsewhere, whatever it held, and an older one that made runs.
+        let elsewhere = |runs, made| {
+            let report = of_runs(runs, 0, 0);
+            worth(
+                report,
+                ic::Since::default(),
+                ic::FilesSince::default(),
+                made,
+            )
+        };
+        for real_inputs in [
+            elsewhere(24, Made::CameWith),
+            elsewhere(0, Made::NotKnown),
+            older(24, 1, 1),
+        ] {
+            r.real_inputs = real_inputs;
+            let [_, own_tests, _] = ran_own_tests();
+            for (speed, own_tests, which) in [
+                (
+                    Speed::NotMeasured,
+                    None,
+                    "the check on many real inputs, told of below,",
+                ),
+                (
+                    did_not_link(),
+                    None,
+                    "the check on many real inputs and the speed measure, both told of below,",
+                ),
+                (
+                    Speed::NotMeasured,
+                    Some(own_tests.clone()),
+                    "the check on many real inputs and the project's own tests, both told of below,",
+                ),
+                (
+                    did_not_link(),
+                    Some(own_tests),
+                    "the check on many real inputs, the speed measure and the project's own tests, \
+                     all told of below,",
+                ),
+            ] {
+                r.speed = speed;
+                r.own_tests = own_tests.unwrap_or(OwnTests::NoReport(SuitesFile::Missing));
+                says(
+                    &r,
+                    &format!(
+                        "As far as the records here tell, {only} ({which} may have run the program \
+                         too), by the C program and by this one, with the same result:"
+                    ),
+                );
+            }
+        }
+        r.speed = Speed::NotMeasured;
+        r.own_tests = OwnTests::NoReport(SuitesFile::Missing);
+        for real_inputs in [RealInputs::NotRun, older(0, 0, 0)] {
+            r.real_inputs = real_inputs;
+            says(
+                &r,
+                "No scenario could be compared. As far as the records here tell, only the judge's \
+                 three samples were run, by",
+            );
+        }
         r.real_inputs = RealInputs::NotRun;
-        says(
-            &r,
-            "No scenario could be compared. As far as the records here tell, only the judge's \
-             three samples were run, by",
-        );
         r.scenarios = Scenarios {
             unreadable: Some("line 3 is wrong".into()),
             ..Scenarios::default()
@@ -3360,6 +3445,13 @@ mod tests {
             &r,
             "the same as when this check ran (2026-12-12 UTC), perhaps without the Rust of \
              u-caller; the C or the scenarios may have changed since.",
+        );
+        assert_eq!(
+            one_line(&r),
+            "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 12 \
+             runs (6 files, 3 of them the judge's own samples, in 2 forms of the command), 4 \
+             ending with the same error on both sides, perhaps without the Rust of u-caller. The \
+             README says the rest"
         );
     }
 

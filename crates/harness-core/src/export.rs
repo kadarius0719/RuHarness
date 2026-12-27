@@ -565,7 +565,10 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
     text.push_str(&row(
         true,
         "Each piece against its C, with its own test program",
-        &format!("{n} of {}", count(n, "piece", "pieces")),
+        &format!(
+            "{n} of {}, the program's start not counted",
+            count(n, "piece", "pieces")
+        ),
     ));
     let compared = facts.reach.scenarios.compared.len();
     let described = compared + facts.reach.scenarios.not_compared.len();
@@ -1248,7 +1251,7 @@ As the tool's records stood on 2026-12-13 UTC, when this file was written.\n\
 \n\
 |   | Check | Result |\n\
 |---|---|---|\n\
-| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
+| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces, the program's start not counted |\n\
 | ✓ | The whole program against the C program | same output on 3 samples and 2 scenarios |\n\
 | ✓ | The whole program on many real inputs | 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree |\n\
 |   | The project's own tests | no report of them is here |\n\
@@ -1549,7 +1552,7 @@ This is a translation of the original program, and its licence terms apply. The 
         let text = readme_text(&f);
         assert!(
             text.contains(
-                "| ✓ | Each piece against its C, with its own test program | 1 of 1 piece |\n\
+                "| ✓ | Each piece against its C, with its own test program | 1 of 1 piece, the program's start not counted |\n\
                  | ✓ | The whole program against the C program | same output on 3 samples |\n\
                  |   | The whole program on many real inputs | its last result (2026-12-12 UTC) is from \
                  before the Rust of 1 piece changed |\n\

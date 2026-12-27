@@ -409,7 +409,8 @@ fn an_export_says_that_its_pieces_were_checked_elsewhere() {
             "{stdout}"
         );
     }
-    assert!(readme().contains("| 2 of 2 pieces |"), "{}", readme());
+    let row = "| 2 of 2 pieces, the program's start not counted |";
+    assert!(readme().contains(row), "{}", readme());
     assert!(!readme().contains("elsewhere"), "{}", readme());
 }
 
