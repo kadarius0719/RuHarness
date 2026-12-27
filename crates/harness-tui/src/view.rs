@@ -6196,7 +6196,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
     ("↑ ↓", "move in the focused pane (tree: a row; View and details: scroll)"),
     ("← →", "tree: fold / open, or to the parent / into the View (a piece's code opens on the way); View: open a piece's folded code, scroll sideways, ← at the edge back to Files"),
     ("Enter", "tree: the action menu · View: open a piece's folded code, else the menu · menu: choose · dialog: the focused button"),
-    ("Esc", "close a menu, dialog or overlay; else stop a run or a re-check that is on; else View: back to Files; Files: back along your jumps"),
+    ("Esc", "close a menu, dialog or overlay; with none open, View: back to Files; Files: back along your jumps; but while a run of the plan is on, or the re-check of all pieces checked elsewhere, stop that (pressed again, it changes nothing until that has stopped)"),
     ("Backspace", "back along your jumps"),
     ("Tab", "the other pane (below 80 columns: Files ⇄ View)"),
     ("PgUp PgDn Home End", "page, or go to the ends"),
@@ -6457,13 +6457,14 @@ const HELP_CHAT: &[&str] = &[
      second; Enter (on an empty input) reviews it in the same armed dialog as every act, Esc \
      declines it. Scan, the plan, Re-check and Accept stay yours: the chat says which to use.",
     "Letters in the chat are text. Enter sends; Ctrl-J, \\ then Enter, or Alt-Enter is a new \
-     line. Esc: decline a request, hold a waiting Continue, or stop the reply. While a run or a \
-     re-check is on, Esc stops that instead. Ctrl-C: stop, clear the draft, or quit (asked). \
-     Ctrl-X: cancel the running command. Ctrl-N: a new chat (asked). Ctrl-L: the log. ↑↓ PgUp \
-     PgDn scroll; Home/End on an empty input: the top / the newest line. F1: this screen.",
+     line. Esc: decline a request, hold a waiting Continue, or stop the reply. While a run of \
+     the plan is on, or the re-check of all pieces checked elsewhere, Esc stops that instead. \
+     Ctrl-C: stop, clear the draft, or quit (asked). Ctrl-X: cancel the running command. \
+     Ctrl-N: a new chat (asked). Ctrl-L: the log. ↑↓ PgUp PgDn scroll; Home/End on an empty \
+     input: the top / the newest line. F1: this screen.",
     "When you run a migration the chat asked for, it answers the model's turns here and each \
-     answer continues the run without asking again — until you hold one (Esc), decline or \
-     cancel one, stop the chat, or start a new one. Nothing is accepted without you.",
+     answer continues the run without asking again — until you hold one, decline or cancel \
+     one, stop the chat, or start a new one. Nothing is accepted without you.",
     "After you leave the chat with a draft, letters in the panes are dropped until you press \
      an arrow, Tab or Esc, or click — they would be commands there.",
 ];

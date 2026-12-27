@@ -916,6 +916,15 @@ fn keys_say(a: &mut App, focus: Focus, width: u16) -> Keys {
     }
 }
 
+/// What the help's first page names for Esc, on a window of `width` columns.
+fn help_says(a: &App, width: u16) -> Option<String> {
+    let page = crate::view::help_map_page(a, usize::from(width), 50);
+    let mut spans = page.iter().flat_map(|l| &l.spans);
+    spans.find(|s| s.content.trim() == "Esc")?;
+    // The padding to the words, then the words.
+    Some(spans.nth(1).expect("its words").content.trim().into())
+}
+
 /// What every place says now, each with its name.
 fn places_say(a: &mut App) -> Vec<(String, String)> {
     let mut all: Vec<(String, String)> = Vec::new();
@@ -1404,6 +1413,20 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                     if let Some(b) = k.buttons.iter().find(|b| b.contains("Esc")) {
                         wrong.push(format!("{what}\n  [{focus:?}, {width} columns] {b}"));
                     }
+                }
+            }
+            // The help's first page names for Esc what the bottom row of the
+            // panes does; opened from the start screen with no run on, nothing.
+            for (width, start) in [(148, false), (78, false), (148, true)] {
+                let row = keys_say(&mut a, Focus::Files, 220).esc;
+                let want = row.filter(|_| run_on || !start);
+                a.start.up = start;
+                let help = help_says(&a, width).map(|w| format!("Esc {w}"));
+                a.start.up = false;
+                if help != want {
+                    wrong.push(format!(
+                        "{what}\n  the help, {width} columns, start {start}: {help:?}, not {want:?}"
+                    ));
                 }
             }
             // A line names it: it does that.

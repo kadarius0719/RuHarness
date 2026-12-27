@@ -642,12 +642,17 @@ pub(super) fn map_groups(app: &App, width: usize) -> Vec<Vec<Line<'static>>> {
     for (k, v) in MAP_SPACE_ENTER {
         keys.extend(key_line(k, v, 2, width));
     }
+    // Esc as the bottom row has it: a run's own words, nothing once the person
+    // stopped that run; and nothing on the start screen, where it is not back.
+    let back = (!app.run_on() && !app.start.up).then_some("back");
+    let esc = app.run_esc_hint().or(back);
     let cells: Vec<Cell> = MAP_KEYS
         .iter()
+        .filter_map(|(k, v)| Some((*k, if *k == "Esc" { esc? } else { *v })))
         .map(|(k, v)| Cell {
-            head: (*k).to_string(),
+            head: k.to_string(),
             style: accent(),
-            words: (*v).to_string(),
+            words: v.to_string(),
         })
         .collect();
     keys.extend(grid(&cells, 2, 2, 3, width, 4));

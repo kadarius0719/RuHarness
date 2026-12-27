@@ -339,7 +339,11 @@ mod tests {
     impl Drop for Collects {
         fn drop(&mut self) {
             if let Some(mut child) = lock(&self.0).take() {
-                let _ = signal_group(&child, "KILL");
+                // Once collected ([`interrupt_and_wait`] leaves it here), its
+                // number may be another's.
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = signal_group(&child, "KILL");
+                }
                 let _ = child.kill();
                 let _ = child.wait();
             }
