@@ -1,10 +1,13 @@
 //! The plan run's end once the program is finished (the person, 2026-12-08:
 //! a whole program must run in one go): after its last re-check, a run that
 //! chose Accept and accepted a piece itself checks the program on real
-//! inputs and, when the runs compared agree, writes it to the folder its dialog
-//! named — each act started by the run itself, as it starts its re-check
-//! (the act's own argv and gates, no dialog). Anything else ends the run
-//! as before, the Next step offering what is left.
+//! inputs and, when the runs compared agree and nothing else holds the write
+//! back, writes it to the folder its dialog named — each act started by the run
+//! itself, as it starts its re-check (the act's own argv and gates, no dialog).
+//! Anything else ends the run as before, the Next step offering what is left.
+//! What holds the write back is `harness run`'s rule
+//! ([`harness_core::status::holds_the_write_back`]): the run then ends saying
+//! why, and how the person writes the program all the same.
 
 use super::*;
 use crate::inputs::Row as InputsRow;
@@ -17,6 +20,11 @@ const DIALOG_FOLDER_WIDTH: usize = 40;
 /// The way out of a write that was refused: the person's own write, where
 /// the folder can be changed.
 pub(super) const ANOTHER_FOLDER: &str = "Space on the tool row lets you choose another folder";
+
+/// How the person writes the program a check held back: the act's own name, on
+/// its row. `harness export` goes by its own check alone.
+pub(crate) const WRITE_ALL_THE_SAME: &str =
+    "To write it all the same: Write the Rust program to a folder, on the Program row.";
 
 /// `3 of 831 real-input runs differ` (`1 of 831 real-input runs differs`).
 fn real_input_differ_words(runs: u64, different: u64) -> String {
@@ -61,18 +69,26 @@ impl App {
             return None;
         };
         let shown = self.shown_path(folder, DIALOG_FOLDER_WIDTH);
-        Some(if self.whole_program_set_up() {
-            format!(
-                "With y, once the last piece is accepted the program is also checked on real \
-                 inputs and, when the runs compared agree, written to {shown} as {name} (a folder \
-                 of its own, outside this project)."
-            )
-        } else {
-            format!(
-                "With y, once the last piece is accepted the program is also written to {shown} \
-                 as {name} (a folder of its own, outside this project)."
-            )
-        })
+        let checked = match self.whole_program_set_up() {
+            true => "checked on real inputs and ",
+            false => "",
+        };
+        Some(format!(
+            "With y, once the last piece is accepted the program is also {checked}written to \
+             {shown} as {name} (a folder of its own, outside this project), unless a check speaks \
+             against it: the run then stops before the write and says which."
+        ))
+    }
+
+    /// The dialog's line after [`App::plan_run_finish_sentence`], where a finding
+    /// of the project's own tests is on record before the run starts: the run
+    /// runs none of them, so only the person can end it.
+    pub(super) fn plan_run_finding_sentence(&self) -> Option<String> {
+        let held = self.snapshot.held_back();
+        let found = crate::own_tests::finding(&held)?;
+        Some(format!(
+            "The run stops before it writes the program while this is on record: {found}."
+        ))
     }
 
     /// The run just started from its dialog, whose lines were `body`: a
@@ -152,8 +168,8 @@ impl App {
     }
 
     /// Step two: the program written to the folder its dialog named, when
-    /// the Program row says it is to write (or changed since); else the
-    /// run ends with what was said.
+    /// the Program row says it is to write (or changed since) and nothing
+    /// holds the write back; else the run ends with what was said.
     fn plan_run_to_write(&mut self, mut f: Finishing) {
         let Some(run) = self.plan_run.as_ref() else {
             return;
@@ -162,6 +178,12 @@ impl App {
             self.rust_program_row(),
             ProgramRow::ToWrite | ProgramRow::Changed
         );
+        if let Some(words) = self.plan_run_held_words() {
+            self.plan_run_said(format!("the plan run: {words}"), runlog::Tone::Plain);
+            f.said.push(words);
+            self.plan_run_finish_done(f);
+            return;
+        }
         if run.esc || !to_write {
             self.plan_run_finish_done(f);
             return;
@@ -187,6 +209,27 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Why the run ends before the write though the program is finished, and how
+    /// the person writes it all the same; `None` when nothing holds it back. An
+    /// earlier write is still in its folder: the program was not written again.
+    fn plan_run_held_words(&self) -> Option<String> {
+        let held = self.snapshot.held_back();
+        if held.is_empty() {
+            return None;
+        }
+        let why = capitalized(&crate::own_tests::reasons(&held));
+        Some(match self.rust_program_row() {
+            ProgramRow::ToWrite => {
+                format!("{why}: the program was not written. {WRITE_ALL_THE_SAME}")
+            }
+            ProgramRow::Changed => {
+                format!("{why}: the program was not written again. {WRITE_ALL_THE_SAME}")
+            }
+            // Nothing was to be written.
+            ProgramRow::NotYet | ProgramRow::Written => format!("{why}."),
+        })
     }
 
     /// The end's step in hand: started once quiet with the chat idle,
@@ -372,14 +415,11 @@ impl App {
                 ),
                 Some(false),
             ),
-            (InputsRow::NoneCompared, _) => (
-                "No real-input run could be compared: the program was not written.".into(),
-                None,
-            ),
-            (InputsRow::NoRun, _) => (
-                "No real-input run was made: the program was not written.".into(),
-                None,
-            ),
+            // Said with whatever else holds the write back.
+            (InputsRow::NoneCompared | InputsRow::NoRun, _) => {
+                self.plan_run_to_write(f);
+                return;
+            }
             // It did not finish; or it did, and its report does not stand for
             // the program as it is now (a piece's Rust changed meanwhile):
             // what that report came to is not said, the row's card says why.

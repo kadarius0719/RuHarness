@@ -1289,8 +1289,9 @@ fn the_offer_the_menu_item_and_the_dialog() {
              stands are re-checked.",
             &format!(
                 "With y, once the last piece is accepted the program is also checked on real \
-                 inputs and, when the runs compared agree, written to {} as zopfli_bin (a folder of its \
-                 own, outside this project).",
+                 inputs and written to {} as zopfli_bin (a folder of its own, outside this \
+                 project), unless a check speaks against it: the run then stops before the write \
+                 and says which.",
                 a.shown_path(&beside(&a.config.target), 40)
             ),
             "l: each green piece waits for your Accept.",
@@ -4882,6 +4883,7 @@ fn the_run_takes_the_start_last_and_only_once_it_can_move() {
 
 use crate::app::plan_run::Consent;
 use crate::app::rust_program_acts::Draft;
+use crate::view::tests::held_back::{all_skipped, write_own_tests, FOUND};
 use crate::view::tests::inputs::with_report;
 use crate::view::tests::rust_program::{
     accept_start, all_in_rust, beside, write_marker, write_record, MAIN,
@@ -5086,8 +5088,8 @@ fn the_dialog_names_the_folder_only_when_the_run_can_finish_the_program() {
     assert_eq!(pieces.last().map(String::as_str), Some(MAIN));
     let sentence = format!(
         "With y, once the last piece is accepted the program is also checked on real inputs \
-         and, when the runs compared agree, written to {} as zopfli_bin (a folder of its own, outside \
-         this project).",
+         and written to {} as zopfli_bin (a folder of its own, outside this project), unless a \
+         check speaks against it: the run then stops before the write and says which.",
         a.shown_path(&beside(&a.config.target), 40)
     );
     let body = a.plan_run_body(&pieces);
@@ -5169,11 +5171,49 @@ fn the_dialog_names_the_folder_only_when_the_run_can_finish_the_program() {
     assert!(
         body.contains(&format!(
             "With y, once the last piece is accepted the program is also written to {} as \
-             zopfli_bin (a folder of its own, outside this project).",
+             zopfli_bin (a folder of its own, outside this project), unless a check speaks \
+             against it: the run then stops before the write and says which.",
             a.shown_path(&beside(&a.config.target), 40)
         )),
         "{body:#?}"
     );
+}
+
+/// A finding of the project's own tests on record before the run starts: one
+/// more line under the sentence, on the screen at 80 columns with the buttons
+/// whole; never where the dialog names no folder.
+#[test]
+fn the_dialog_says_a_finding_on_record_before_the_run() {
+    let tmp = TmpDir::new("plan-fin-dialog-found");
+    let (mut a, _log) = home_app("plan-fin-dialog-found", &tmp);
+    let line =
+        format!("The run stops before it writes the program while this is on record: {FOUND}.");
+    let pieces = a.plan_run_pieces();
+    assert!(!a.plan_run_body(&pieces).contains(&line));
+    write_own_tests(&a.config.target, "rust-does-not-pass", true);
+    a.request_load(LoadWhy::Tick);
+    assert!(a.load_now());
+    let body = a.plan_run_body(&pieces);
+    assert!(body[3].starts_with("With y"), "{body:#?}");
+    assert_eq!(body[4], line, "{body:#?}");
+    a.focus = Focus::Files;
+    a.select(Selection::Project);
+    press(&mut a, KeyCode::Char(' '));
+    assert!(matches!(a.mode, Mode::Dialog(_)), "{}", said(&a));
+    for h in [24u16, 30] {
+        let screen = screen_of(&mut a, 80, h);
+        show(&format!("the dialog with a finding, 80x{h}"), &screen);
+        assert!(boxed(&screen, "Run the plan?").contains(&line), "{screen}");
+        assert!(
+            screen.contains(
+                "[ Cancel  Esc ] [ Run and accept green pieces  y ] [ Run, I accept  l ]"
+            ),
+            "{screen}"
+        );
+        assert!(!screen.contains("harness "), "{screen}");
+    }
+    let body = a.plan_run_body(&["u-cache".into(), "u-hash".into()]);
+    assert!(!body.contains(&line), "{body:#?}");
 }
 
 /// The whole way: the last piece accepted, the last re-check green; the
@@ -5656,12 +5696,162 @@ fn a_check_without_a_run_leaves_the_program_unwritten() {
     assert_eq!(a.plan_run_step(quiet()), Command::None, "no write");
     assert!(a.plan_run.is_none());
     assert!(
-        last(&a).ends_with("No real-input run was made: the program was not written."),
+        last(&a).ends_with(&format!(
+            "No real-input run was made: the program was not written. {TO_WRITE}"
+        )),
         "{}",
         last(&a)
     );
     assert!(!last(&a).contains("agree"), "{}", last(&a));
     assert!(!beside(&a.config.target).exists());
+}
+
+/// The way to write a program that a check held back.
+const TO_WRITE: &str =
+    "To write it all the same: Write the Rust program to a folder, on the Program row.";
+
+/// What holds the write back ends the run before it, whatever the check on real
+/// inputs came to: the end line, the diary and the report say why and how the
+/// person writes it all the same, in no good colour. Only the report names the
+/// command that runs the project's own tests again, and only where a suite is
+/// there to run.
+#[test]
+fn a_run_stops_before_the_write_and_says_why() {
+    const NONE: &str = "No real-input run could be compared";
+    const AGREE: &str = "831 real-input runs agree with the C.";
+    let again = "`harness own-tests run`, in a terminal, runs the project's own tests again.";
+    struct Case {
+        name: &'static str,
+        skipped: bool,
+        /// The own tests' outcome, and whether a suite is there to run again.
+        own: Option<(&'static str, bool)>,
+        earlier_write: bool,
+        why: String,
+    }
+    let case = |name, skipped, own, earlier_write, why: String| Case {
+        name,
+        skipped,
+        own,
+        earlier_write,
+        why,
+    };
+    let found = Some(("rust-does-not-pass", true));
+    let cases = [
+        case("none", true, None, false, NONE.into()),
+        case("own", false, found, false, FOUND.into()),
+        case(
+            "no-suite",
+            false,
+            Some(("rust-does-not-pass", false)),
+            false,
+            FOUND.into(),
+        ),
+        case("both", true, found, false, format!("{NONE}; {FOUND}")),
+        case("again", true, None, true, NONE.into()),
+        case("own-again", false, found, true, FOUND.into()),
+    ];
+    for c in cases {
+        let (tag, name) = (format!("plan-held-{}", c.name), c.name);
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+        let root = a.config.target.clone();
+        if let Some((outcome, in_file)) = c.own {
+            write_own_tests(&root, outcome, in_file);
+        }
+        if c.earlier_write {
+            write_marker(&beside(&root), "zopfli_bin");
+            write_record(&root, &beside(&root), "zopfli_bin", true, 0);
+        }
+        to_the_last_recheck(&mut a, &log);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs, "{name}");
+        a.log_pass();
+        if c.skipped {
+            let _ = with_report(&a, all_skipped);
+            event(
+                &mut a,
+                r#"{"k":"inputs-check","runs":831,"identical":0,"identical_both_error":0,"skipped":831,"different":0,"linked":true,"path":"x"}"#,
+            );
+            event(&mut a, r#"{"k":"result","exit":0}"#);
+            reaped(&mut a, 0);
+            finished_now(&mut a);
+        } else {
+            inputs_end(&mut a, 0);
+        }
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}: no write");
+        assert!(a.plan_run.is_none(), "{name}");
+        let not = if c.earlier_write { " again" } else { "" };
+        let held = format!("{}: the program was not written{not}. {TO_WRITE}", c.why);
+        let end: Vec<String> = match c.skipped {
+            true => vec![held.clone()],
+            false => vec![AGREE.into(), held.clone()],
+        };
+        assert!(last(&a).ends_with(&end.join(" ")), "{name}: {}", last(&a));
+        assert!(logged(&a, &format!("the plan run: {held}")), "{name}");
+        assert_eq!(logged_times(&a, "the plan run: it writes"), 0, "{name}");
+        assert!(!a.last_good && !a.last_bad, "{name}");
+        let line = a.runlog.events.iter().rev();
+        let line = line.clone().find(|e| e.words == last(&a)).expect("logged");
+        assert_eq!(line.tone, runlog::Tone::Plain, "{name}");
+        assert_eq!(record_file(&a)["ended"]["end"], json!(end), "{name}");
+        // The report, whole at 80 columns.
+        let screen = report_drawn(&mut a);
+        show(&format!("the report, held back: {name}"), &screen);
+        let words = boxed(&screen, plan_report::TITLE);
+        assert!(words.contains(&held), "{name}: {screen}");
+        assert_eq!(
+            words.contains(again),
+            c.own.is_some_and(|(_, in_file)| in_file),
+            "{name}: {screen}"
+        );
+        assert!(!words.contains("Nothing needs you"), "{name}: {screen}");
+        assert!(
+            words.contains("whether to write the program is yours to decide."),
+            "{name}: {screen}"
+        );
+        a.mode = Mode::Normal;
+        let (_, colour) = last_drawn(&mut a);
+        assert_ne!(colour, fg_of(crate::theme::Role::Good), "{name}");
+        assert!(!last(&a).contains("harness "), "{name}: {}", last(&a));
+        // Once the tests pass and a run is compared, the report asks for nothing.
+        write_own_tests(&root, "passes", true);
+        a = with_report(&a, |_| {});
+        finished_now(&mut a);
+        let rec = plan_report::read(&root, None).unwrap();
+        let lines = a.plan_report_lines(&rec, Some(0), std::time::SystemTime::now());
+        let lines = lines.join("\n");
+        assert!(lines.contains(&held), "{name}: {lines}");
+        assert!(lines.contains("Nothing needs you"), "{name}: {lines}");
+        assert!(!lines.contains("own-tests run"), "{name}: {lines}");
+    }
+}
+
+/// A run that ends before the write with nothing held back is no good end
+/// either: no name was given, or Esc came. Its log line has no good colour.
+#[test]
+fn an_end_without_the_write_is_not_logged_as_good() {
+    let tone = |a: &App| {
+        let line = a.runlog.events.iter().rev().find(|e| e.words == last(a));
+        line.expect("logged").tone
+    };
+    for (tag, esc) in [("plan-fin-noname-tone", false), ("plan-fin-esc-tone", true)] {
+        let tmp = TmpDir::new(tag);
+        let (mut a, log) = finishing_run(tag, &tmp, RunChoice::Accept);
+        to_the_last_recheck(&mut a, &log);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+        a.log_pass();
+        inputs_end(&mut a, 0);
+        let run = a.plan_run.as_mut().unwrap();
+        match esc {
+            true => run.esc = true,
+            false => run.finish = Consent::NoName,
+        }
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert!(a.plan_run.is_none(), "{tag}");
+        assert_eq!(tone(&a), runlog::Tone::Plain, "{tag}: {}", last(&a));
+        assert!(!beside(&a.config.target).exists(), "{tag}");
+    }
 }
 
 /// The run goes on from no check that did not end as a finished one, and from

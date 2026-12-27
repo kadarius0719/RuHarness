@@ -51,6 +51,21 @@ pub fn read(ctx: &TargetContext, ledger: &Ledger, now: &PiecesNow) -> OwnTestsRe
     }
 }
 
+/// What `held` holds, in the words of the run's end: `no real-input run could be
+/// compared; 1 suite of the project's own tests …`. Empty when nothing is held.
+pub fn reasons(held: &[HeldBack]) -> String {
+    let each: Vec<String> = held
+        .iter()
+        .map(|h| match h {
+            HeldBack::NothingCompared(nothing) => {
+                nothing.replacen("no run", "no real-input run", 1)
+            }
+            HeldBack::OwnTests(found) => found.clone(),
+        })
+        .collect();
+    each.join("; ")
+}
+
 /// The finding among `held`, in its own words.
 pub fn finding(held: &[HeldBack]) -> Option<&str> {
     held.iter().find_map(|h| match h {

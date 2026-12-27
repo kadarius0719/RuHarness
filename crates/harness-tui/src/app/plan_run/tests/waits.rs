@@ -1329,6 +1329,41 @@ fn no_end_names_space_while_the_project_cannot_be_read() {
     }
 }
 
+/// A run that ended before a write that was held back, looked at while the
+/// project cannot be read: why the program was not written stays, and neither the
+/// way to write it nor the command that runs the tests again is offered.
+#[test]
+fn a_held_back_write_is_not_offered_while_the_project_cannot_be_read() {
+    let tag = "plan-waits-held";
+    let tmp = TmpDir::new(tag);
+    let (mut a, log) = finishing_run(tag, &tmp, RunChoice::Accept);
+    write_own_tests(&a.config.target, "rust-does-not-pass", true);
+    to_the_last_recheck(&mut a, &log);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+    a.log_pass();
+    inputs_end(&mut a, 0);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    let report = |a: &mut App| {
+        a.open_plan_report();
+        let lines = report_open(a).join("\n");
+        report_closed(a);
+        lines
+    };
+    let why = format!("{FOUND}: the program was not written.");
+    let ways = [TO_WRITE, "own-tests run", "yours to decide"];
+    let lines = report(&mut a);
+    assert!(lines.contains(&why), "{lines}");
+    assert!(ways.iter().all(|w| lines.contains(w)), "{lines}");
+    let mistake = Mistake::in_config(&a);
+    a.request_load(LoadWhy::Tick);
+    assert!(!a.load_now());
+    let lines = report(&mut a);
+    assert!(lines.contains(&why), "{lines}");
+    assert!(!ways.iter().any(|w| lines.contains(w)), "{lines}");
+    mistake.mend();
+}
+
 /// The piece in hand when a run was stopped while it waited, afterwards: its
 /// card in the View says for as long as the project cannot be read that the
 /// run was stopped before it could read what came of it; the report lists it

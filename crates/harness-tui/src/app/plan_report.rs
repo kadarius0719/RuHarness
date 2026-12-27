@@ -531,6 +531,19 @@ impl App {
         if let Some(e) = &rec.ended {
             lines.extend(e.end.iter().map(|w| said(w)));
         }
+        // The run ended before the write, and what held it back still does.
+        let held = self.snapshot.held_back();
+        let waits = !unread
+            && !held.is_empty()
+            && (rec.ended.iter().flat_map(|e| &e.end))
+                .any(|w| w.contains(crate::app::plan_run::finish::WRITE_ALL_THE_SAME));
+        // The cockpit runs none of the project's own tests.
+        if waits && crate::own_tests::finding(&held).is_some() && self.snapshot.own_tests.can_run {
+            lines.push(format!(
+                "`{}`, in a terminal, runs the project's own tests again.",
+                self.snapshot.hint("own-tests run")
+            ));
+        }
         lines.push(String::new());
         // What needs you: the piece of which it was not known what came of
         // it, the green pieces waiting for an Accept, then the pieces not
@@ -560,6 +573,10 @@ impl App {
             lines.push(NEEDS_YOU.into());
             lines.push(if unread {
                 "  The project cannot be read: put that right, then press g.".into()
+            } else if waits {
+                "  Every piece the run reached is in Rust and accepted; whether to write the \
+                 program is yours to decide."
+                    .into()
             } else {
                 "  Nothing needs you: every piece the run reached is in Rust and accepted.".into()
             });

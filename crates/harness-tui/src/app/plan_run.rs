@@ -449,8 +449,10 @@ const SPACE_ENDINGS: [&str; 8] = [
 ];
 
 /// `words` of a run's end without the endings that say what Space does
-/// ([`SPACE_ENDINGS`]), each with what joins it to the words before it: while
-/// the project cannot be read Space reads it again. Any other words are left
+/// ([`SPACE_ENDINGS`]), each with what joins it to the words before it, and
+/// without the way to a write that was held back
+/// ([`finish::WRITE_ALL_THE_SAME`]): while the project cannot be read Space reads
+/// it again, and nothing else starts. Any other words are left
 /// as they are.
 pub(crate) fn without_space_endings(words: &str) -> String {
     let mut out = words.to_string();
@@ -459,6 +461,7 @@ pub(crate) fn without_space_endings(words: &str) -> String {
             out = out.replace(&format!("{lead}{ending}"), "");
         }
     }
+    out = out.replace(&format!(" {}", finish::WRITE_ALL_THE_SAME), "");
     out
 }
 
@@ -1144,6 +1147,7 @@ impl App {
         ]);
         if let Some(sentence) = self.plan_run_finish_sentence(&self.plan_run_consent(pieces)) {
             body.push(sentence);
+            body.extend(self.plan_run_finding_sentence());
         }
         body.extend([
             "l: each green piece waits for your Accept.".into(),
@@ -3072,7 +3076,14 @@ impl App {
             "The plan run is done{totals}: {}",
             counted(&count, &run.not_moved)
         );
-        let good = recheck.as_ref().is_none_or(|(_, g)| *g) && state != Some(false);
+        // Good only where nothing was left: the program written, or a run whose
+        // end had no more steps than its re-check.
+        let red = recheck.as_ref().is_some_and(|(_, g)| !*g) || state == Some(false);
+        let tone = match red {
+            true => runlog::Tone::Warn,
+            false if said.is_empty() || state == Some(true) => runlog::Tone::Good,
+            false => runlog::Tone::Plain,
+        };
         if let Some((words, _)) = &recheck {
             line.push(' ');
             line.push_str(words);
@@ -3090,17 +3101,8 @@ impl App {
         self.last_bad = state == Some(false);
         self.last_good = state == Some(true);
         self.last_waiting = false;
-        self.runlog.push(
-            runlog::Kind::Cockpit,
-            None,
-            line.clone(),
-            None,
-            if good {
-                runlog::Tone::Good
-            } else {
-                runlog::Tone::Warn
-            },
-        );
+        self.runlog
+            .push(runlog::Kind::Cockpit, None, line.clone(), None, tone);
         self.say(line);
         // Its report opens by itself, unless the person's Esc ended it.
         if !esc {
@@ -3285,7 +3287,7 @@ pub(super) fn unread_then(why: &str, not_known: Option<&str>) -> String {
     }
 }
 
-mod finish;
+pub(super) mod finish;
 
 #[cfg(test)]
 mod tests;
