@@ -48,7 +48,7 @@ Nobody can say beforehand what your program will take. This is one measured run,
 | Usage, as Claude Code counts it | $81.77 |
 | One moved piece | 3 to 23 minutes, $2.38 to $13.41 |
 
-The dollars are Claude Code's own count of the usage, not a bill: the run was on a subscription, and took that week's allowance for the model from 26 % to 33 %. Which plan it was is not in our records. It is one run, one program and one model, and only part of cmark: other pieces were moved before and after it. On your own program the chat shows each reply's time and usage, so the first pieces tell you more than this table.
+The dollars are Claude Code's own count of the usage, not a bill: the run was on a subscription, and that week's allowance for the model went from 26 % to 33 %. Which plan it was is not in our records. It is one run, one program and one model, and only part of cmark: other pieces were moved before and after it. On your own program the chat shows each reply's time and usage, so the first pieces tell you more than this table.
 
 ## A local model, and replay
 
