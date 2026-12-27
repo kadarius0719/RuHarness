@@ -176,13 +176,10 @@ fn the_recheck_running() {
     assert_eq!(model.mood, crate::start::Mood::Walking);
     assert!(model.cells.contains(&crate::start::Cell::InHand));
     press(&mut app, KeyCode::Char(' '));
+    let note = app.start_model(Instant::now()).note;
     assert!(
-        app.start
-            .note
-            .as_deref()
-            .is_some_and(|n| n.contains("Esc stops it")),
-        "{:?}",
-        app.start.note
+        note.as_deref().is_some_and(|n| n.contains("Esc stops it")),
+        "{note:?}"
     );
     press(&mut app, KeyCode::Esc);
     assert!(app.recheck_run.as_ref().is_some_and(|r| r.esc));

@@ -27,6 +27,8 @@ pub struct Rechecked {
     pub stopped: bool,
     /// It was stopped while the project could not be read.
     pub unread: bool,
+    /// It ended, and no key since.
+    pub unseen: bool,
 }
 
 /// "it"/"them" for `n` pieces.
@@ -66,7 +68,23 @@ impl App {
             r.done = run.done.clone();
             r.stopped = run.done.len() < run.pieces.len();
             r.unread = self.last_load_error.is_some();
+            r.unseen = true;
+            // Whatever was said while it was on: how it ended is said now.
+            self.start.note = None;
         }
+    }
+
+    /// A key since the re-check ended: its end line was there to be read.
+    pub(super) fn start_recheck_seen(&mut self) {
+        if let Some(r) = self.start.recheck.as_mut() {
+            r.unseen = false;
+        }
+    }
+
+    /// The re-check this screen started ended, and no key since: nothing is
+    /// said over its end line (a read asked for before that fails after it).
+    pub(crate) fn start_recheck_unseen(&self) -> bool {
+        self.start.recheck.as_ref().is_some_and(|r| r.unseen)
     }
 
     /// The pieces that failed the re-check this screen started, once it

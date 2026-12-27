@@ -2177,6 +2177,9 @@ impl App {
         self.asks.waiting.as_ref()?;
         // While a run waits for the project, so does its Continue: the one
         // look of [`App::chat_step`].
+        if self.run_stops() {
+            return Some("the chat's migration waits while the run is stopping");
+        }
         if self.run_waits() {
             return Some("the chat's migration continues once the project can be read");
         }

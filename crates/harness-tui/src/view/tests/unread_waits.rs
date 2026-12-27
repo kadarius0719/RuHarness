@@ -20,6 +20,9 @@ use crate::testutil::TmpDir;
 const PLAN_NEXT: &str = "Next: The plan run waits until the project can be read — Esc stops it";
 const RECHECK_NEXT: &str = "Next: The re-check waits until the project can be read — Esc stops it";
 
+/// What Space says on the start screen of a run at work.
+const AT_WORK: &str = "It is at work: Esc stops it after the step in hand, d shows every step";
+
 /// A run of the plan on the tool's screen, its first message sent.
 fn running(tag: &str, tmp: &TmpDir) -> App {
     let mut app = live_app(tag, tmp);
@@ -155,13 +158,17 @@ fn the_start_screen_says_that_the_run_waits() {
             .contains("It waits until the project can be read: Esc stops it, d shows every step"),
         "{s}"
     );
-    app.start.note = None;
+    // Read again: what Space says is what is so now. The next key takes it.
     mistake.mend();
     lands(&mut app);
-    assert_eq!(screen(&mut app, "read again"), before);
+    let w = words(&screen(&mut app, "read again"));
+    assert!(w.contains(AT_WORK) && !w.contains("It waits"), "{w}");
+    press(&mut app, KeyCode::Up);
+    assert_eq!(screen(&mut app, "and a key"), before);
     // Esc while it waits and a read is on its way: it is stopping, and Esc is
-    // no longer named. Then the read ends: the run's next step ends it, and
-    // the screen says so with what was not known.
+    // no longer named. Then the read ends, and the run's next step ends it:
+    // the screen is the one of no run, and nothing on it says what that run
+    // was doing. How it ended is in the step-by-step view, as at other times.
     let _mistake = unread(&mut app);
     app.loading = true;
     press(&mut app, KeyCode::Esc);
@@ -182,7 +189,15 @@ fn the_start_screen_says_that_the_run_waits() {
     assert_eq!(app.plan_run_step(later), Command::None);
     assert!(app.plan_run.is_none());
     let s = screen(&mut app, "stopped while it waited");
-    assert!(!words(&s).contains("press Space"), "{s}");
+    let (_, under) = s.split_once("▶").unwrap();
+    let under = words(under);
+    let want = format!(
+        "Cannot read the project: shown as last read. i says why, Space reads again. {} i the \
+         pieces d every step, by hand ? help q quit",
+        app.unread_line().unwrap()
+    );
+    assert_eq!(under, want, "{s}");
+    assert!(words(&s).contains("Go on Your C"), "{s}");
 
     let (app, ids) = rechecking("unread-waits-start-recheck");
     let mut app = up(app);
@@ -203,6 +218,187 @@ fn the_start_screen_says_that_the_run_waits() {
         "{s}"
     );
     assert!(!w.contains("Esc") && !w.contains("after this piece"), "{s}");
+}
+
+/// Space while a command of the run runs, and then the read after it fails:
+/// what Space said goes by the run as it is then. It waits: no step is in
+/// hand, and Esc ends it at once.
+#[test]
+fn what_space_says_of_a_run_on_the_start_screen_is_what_it_does_then() {
+    let tmp = TmpDir::new("unread-waits-asked");
+    for plan in [true, false] {
+        let mut app = match plan {
+            true => up(running("unread-waits-asked", &tmp)),
+            false => up(rechecking("unread-waits-asked-recheck").0),
+        };
+        app.running = true;
+        press(&mut app, KeyCode::Char(' '));
+        let w = words(&screen(&mut app, "Space while a command runs"));
+        assert!(w.contains(AT_WORK), "{w}");
+        app.running = false;
+        let _mistake = unread(&mut app);
+        let w = words(&screen(&mut app, "and the read after it failed"));
+        assert!(!w.contains("at work") && !w.contains("in hand"), "{w}");
+        assert!(
+            w.contains("It waits until the project can be read: Esc stops it, d shows every step"),
+            "{w}"
+        );
+    }
+}
+
+/// A re-check started on the start screen, stopped there while it waits with
+/// a read on its way, and Space pressed after Esc: once that read has failed
+/// the screen says how the re-check ended, whole, and nothing over it: not
+/// what Space said, nor that the read a `g` asked for before the end failed
+/// too. The next key's own answer comes over it.
+#[test]
+fn how_a_re_check_ended_is_said_whole_on_the_start_screen() {
+    let (app, _) = rechecking("unread-waits-ended");
+    let mut app = up(app);
+    app.start.recheck = Some(Default::default());
+    let _mistake = unread(&mut app);
+    app.loading = true;
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char(' '));
+    let w = words(&screen(&mut app, "stopping"));
+    assert!(w.contains("It is stopping: a read"), "{w}");
+    // The read on its way was a `g`'s: that it failed is said until the end.
+    fails(&mut app, LoadWhy::Key);
+    let w = words(&screen(&mut app, "the read failed"));
+    assert!(w.contains("Read again, and it still cannot be read"), "{w}");
+    assert_eq!(app.recheck_run_step(Instant::now()), Command::None);
+    assert!(app.recheck_run.is_none());
+    let line = format!(
+        "Re-check stopped (you pressed Esc) after 0 of 3 pieces: 0 checked ✓, 3 not re-checked \
+         yet. The project could not be read then ({}).",
+        app.unread_line().unwrap()
+    );
+    let ended = |app: &mut App, what: &str| {
+        let s = screen(app, what);
+        let (_, under) = s.split_once("▶").unwrap();
+        let under = words(under);
+        assert!(
+            under.starts_with(&format!(
+                "Cannot read the project: shown as last read. i says why, Space reads again. {line} "
+            )),
+            "{s}"
+        );
+        assert!(!under.contains("stopping"), "{s}");
+    };
+    ended(&mut app, "how it ended");
+    fails(&mut app, LoadWhy::Key);
+    ended(&mut app, "and the read asked for before fails");
+    assert_eq!(press(&mut app, KeyCode::Char('g')), Command::Reload);
+    fails(&mut app, LoadWhy::Key);
+    let w = words(&screen(&mut app, "g after it"));
+    assert!(w.contains("Read again, and it still cannot be read"), "{w}");
+}
+
+/// What was said of a run on the tool's screen does not outlive the state it
+/// names: the notice Space gave goes, with a good read, with Esc and with the
+/// run's end; an open menu's reason says what is so, and after the end the
+/// item is as the menu offers it then; an open card too, and it closes at the
+/// end.
+#[test]
+fn nothing_said_of_a_run_outlives_what_it_names() {
+    let tmp = TmpDir::new("unread-waits-said");
+    for plan in [true, false] {
+        let make = || match plan {
+            true => running("unread-waits-said", &tmp),
+            false => rechecking("unread-waits-said-recheck").0,
+        };
+        let who = if plan { "the plan run" } else { "the re-check" };
+        let waits = format!("{who} waits until the project can be read — Esc stops it");
+        let stops = format!("{who} is stopping — a read of the project has to end first");
+        let works = match plan {
+            true => crate::app::plan_run::PLAN_RUNNING,
+            false => crate::app::recheck_run::RECHECK_RUNNING,
+        };
+        let now = Instant::now();
+        let end = |app: &mut App| {
+            let later = Instant::now() + Duration::from_secs(2);
+            app.loading = false;
+            assert_eq!(app.plan_run_step(later), Command::None);
+            assert_eq!(app.recheck_run_step(later), Command::None);
+            assert!(app.plan_run.is_none() && app.recheck_run.is_none());
+        };
+
+        // The notice.
+        let mut app = make();
+        let mistake = unread(&mut app);
+        press(&mut app, KeyCode::Char(' '));
+        app.expire_notice(now);
+        assert_eq!(said(&app), waits, "it is so");
+        mistake.mend();
+        lands(&mut app);
+        app.expire_notice(now);
+        assert!(app.notice.is_none(), "{}", said(&app));
+        // One of a command that runs, and the read after it fails for the
+        // reason already said.
+        let _mistake = unread(&mut app);
+        app.running = true;
+        press(&mut app, KeyCode::Char(' '));
+        app.expire_notice(now);
+        assert_eq!(said(&app), works);
+        app.running = false;
+        app.expire_notice(now);
+        assert!(app.notice.is_none(), "{}", said(&app));
+
+        // The menu's reason: each state in turn, and what the menu says when
+        // it is opened after the end.
+        let act = match plan {
+            true => Action::GenDriver,
+            false => Action::Act(Act::Scan),
+        };
+        let greyed = |app: &App| {
+            let Mode::Menu(m) = &app.mode else {
+                panic!("no menu: {:?}", app.mode)
+            };
+            let act = |i: &&crate::menu::Item| i.action == act;
+            m.items.iter().find(act).unwrap().greyed.clone()
+        };
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(greyed(&app).as_deref(), Some(waits.as_str()));
+        app.loading = true;
+        if let Some(run) = app.plan_run.as_mut() {
+            run.esc = true;
+        }
+        if let Some(run) = app.recheck_run.as_mut() {
+            run.esc = true;
+        }
+        app.expire_notice(now);
+        assert_eq!(greyed(&app).as_deref(), Some(stops.as_str()));
+        end(&mut app);
+        app.expire_notice(now);
+        let after = greyed(&app);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(after, greyed(&app));
+        assert!(!after.is_some_and(|why| why.contains(who)));
+
+        // The card of a row.
+        let mut app = make();
+        let _mistake = unread(&mut app);
+        press(&mut app, KeyCode::Char('i'));
+        let card = |app: &App| match &app.mode {
+            Mode::Explain { lines, .. } => lines.join("\n"),
+            m => panic!("no card: {m:?}"),
+        };
+        assert!(card(&app).contains(&waits[1..]), "{}", card(&app));
+        app.loading = true;
+        if let Some(run) = app.plan_run.as_mut() {
+            run.esc = true;
+        }
+        if let Some(run) = app.recheck_run.as_mut() {
+            run.esc = true;
+        }
+        app.expire_notice(now);
+        assert!(card(&app).contains(&stops[1..]), "{}", card(&app));
+        assert!(!card(&app).contains("waits until"), "{}", card(&app));
+        end(&mut app);
+        app.expire_notice(now);
+        assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+    }
 }
 
 /// The run of the plan refused on the start screen itself: its dialog was

@@ -1614,3 +1614,33 @@ fn nothing_left_to_re_check_after_the_wait_is_the_ends_next_step() {
     assert!(run.recheck.is_none() && run.finishing.is_some());
     assert_eq!(spawned(&mut a).act, Act::CheckInputs);
 }
+
+/// Between Esc and the stop, the reason of the chat's answer that waits to be
+/// judged does not say that it goes on once the project can be read: a stop
+/// while it cannot be asks the person instead.
+#[test]
+fn an_answer_that_waits_is_not_said_to_go_on_once_the_run_is_stopping() {
+    let tmp = TmpDir::new("plan-waits-continue");
+    let (mut a, log) = started("plan-waits-continue", &tmp);
+    at_the_answer(&mut a, &log);
+    answers(&mut a, &log);
+    assert!(a.asks.waiting.is_some());
+    let _mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    let why = |a: &App| a.chat_waits_why(quiet());
+    assert_eq!(
+        why(&a),
+        Some("the chat's migration continues once the project can be read")
+    );
+    a.loading = true;
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(
+        why(&a),
+        Some("the chat's migration waits while the run is stopping")
+    );
+    a.loading = false;
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none() && a.asks.waiting.is_none());
+    assert_eq!(why(&a), None);
+}

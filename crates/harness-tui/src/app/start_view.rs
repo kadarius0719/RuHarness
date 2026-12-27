@@ -46,7 +46,7 @@ const NEEDS_YOU_FIRST: usize = 3;
 /// The most pieces the Needs you screen lists before "and N more".
 const NEEDS_YOU_LISTED: usize = 6;
 
-/// The note when Space is pressed while a step runs.
+/// What Space says while a step runs.
 const STEP_BY_STEP_ON: &str =
     "It is at work: Esc stops it after the step in hand, d shows every step";
 
@@ -100,6 +100,10 @@ pub struct StartScreen {
     /// when Space did not start the run, or where the begin chain stopped
     /// on Esc.
     pub note: Option<String>,
+    /// Space was pressed while something was going, and no key since: the
+    /// screen says what that is doing, in the words of the moment it is drawn
+    /// ([`App::start_asked`]); nothing once it is over.
+    pub asked: bool,
     /// The last frame drawn has something that moves (an action, a piece
     /// in hand, the crab walking).
     pub moves: bool,
@@ -119,6 +123,7 @@ impl Default for StartScreen {
             motion: true,
             choice: 0,
             note: None,
+            asked: false,
             moves: false,
             chain: None,
             recheck: None,
@@ -327,6 +332,7 @@ impl App {
         self.start.opened = now;
         self.start.choice = 0;
         self.start.note = None;
+        self.start.asked = false;
         self.start.moves = false;
         // Where a chain stopped is said once: opened again, the screen is
         // the state's.
@@ -348,6 +354,7 @@ impl App {
     pub fn start_close(&mut self) {
         self.start.up = false;
         self.start.note = None;
+        self.start.asked = false;
         // How a re-check ended is said once; one still on is kept.
         if self
             .start
@@ -570,6 +577,7 @@ impl App {
         let frame = self.start_frame(now);
         let screen = self.start_screen();
         let busy = screen.is_busy();
+        let asked = self.start_asked(&screen);
         let mut out = match screen {
             Screen::Running => self.start_running(now),
             Screen::End => self.start_end(),
@@ -587,13 +595,14 @@ impl App {
             Screen::Rechecking => self.start_rechecking(now),
         };
         // A note of the screen's own (a refusal, where Esc stopped), else
-        // why the project cannot be read, else how the re-check this screen
-        // started ended.
+        // what Space says of what is going, else why the project cannot be
+        // read, else how the re-check this screen started ended.
         if out.note.is_none() {
             out.note = self
                 .start
                 .note
                 .clone()
+                .or_else(|| asked.map(s))
                 .or_else(|| self.start_recheck_unread())
                 .or_else(|| self.unread_line().filter(|_| !busy))
                 .or_else(|| self.start_recheck_line());
@@ -609,6 +618,21 @@ impl App {
         out.frame = frame;
         out.motion = self.start.motion;
         out
+    }
+
+    /// What Space says of what is going, when it was pressed: by the state it
+    /// is in now, never the one it was in then.
+    fn start_asked(&self, screen: &Screen) -> Option<&'static str> {
+        if !self.start.asked || !screen.is_busy() {
+            return None;
+        }
+        Some(if self.run_stops() {
+            STEP_BY_STEP_STOPS
+        } else if self.run_stands() {
+            STEP_BY_STEP_WAITS
+        } else {
+            STEP_BY_STEP_ON
+        })
     }
 
     /// While the project cannot be read the screen stays as last read, and
@@ -1257,6 +1281,8 @@ impl App {
     /// A key while the start screen is up and nothing is open over it.
     pub(crate) fn start_key(&mut self, key: KeyEvent, ctrl_c: bool, plain: bool) -> Command {
         self.start.note = None;
+        self.start.asked = false;
+        self.start_recheck_seen();
         if ctrl_c {
             return self.quit();
         }
@@ -1318,6 +1344,7 @@ impl App {
         let nothing = command == Command::None
             && self.start.up
             && matches!(self.mode, Mode::Normal)
+            && !self.start.asked
             && self.start.note.is_none();
         if nothing && self.notice != before {
             self.start.note = self.notice.as_ref().map(|n| n.text.clone());
@@ -1334,12 +1361,8 @@ impl App {
             return Command::Reload;
         }
         match screen {
-            Screen::Running | Screen::Rechecking => {
-                self.start.note = Some(match (self.run_stands(), self.run_stops()) {
-                    (_, true) => STEP_BY_STEP_STOPS.into(),
-                    (true, _) => STEP_BY_STEP_WAITS.into(),
-                    (false, _) => STEP_BY_STEP_ON.into(),
-                });
+            Screen::Running | Screen::Rechecking | Screen::Chain => {
+                self.start.asked = true;
                 Command::None
             }
             Screen::Recheck(due) => self.start_recheck_run(&due),
@@ -1398,10 +1421,6 @@ impl App {
                         self.space()
                     }
                 }
-            }
-            Screen::Chain => {
-                self.start.note = Some(STEP_BY_STEP_ON.into());
-                Command::None
             }
             Screen::Stopped => {
                 self.open_log();

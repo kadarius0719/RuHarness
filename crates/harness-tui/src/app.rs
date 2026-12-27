@@ -7412,8 +7412,10 @@ impl App {
         Command::None
     }
 
-    /// Clear a notice older than [`NOTICE_TTL`].
+    /// Clear a notice older than [`NOTICE_TTL`], and what was said of a run
+    /// that does it no longer ([`App::run_words_now`]).
     pub fn expire_notice(&mut self, now: Instant) {
+        self.run_words_now();
         if self
             .notice
             .as_ref()

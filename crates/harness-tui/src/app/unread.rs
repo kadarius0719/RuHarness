@@ -26,6 +26,7 @@
 use super::{notice, plan_report, plan_run, recheck_run, App, Focus, LoadWhy, Mode};
 use crate::menu::Action;
 use crate::next::Advice;
+use crate::tree::Selection;
 use std::path::Path;
 
 /// The standing line's start.
@@ -37,6 +38,22 @@ const RECHECK_WAITS: &str = "The re-check waits.";
 /// The same once the person stopped it and a read is still on its way.
 const PLAN_STOPS: &str = "The plan run is stopping.";
 const RECHECK_STOPS: &str = "The re-check is stopping.";
+
+/// Every sentence that says what a run is doing at that moment, and whether it
+/// is the one of a run at work ([`App::plan_running`],
+/// [`App::recheck_running`]).
+const RUN_SAYS: [(&str, bool); 6] = [
+    (plan_run::PLAN_RUNNING, true),
+    (plan_run::PLAN_WAITS, false),
+    (plan_run::PLAN_STOPS, false),
+    (recheck_run::RECHECK_RUNNING, true),
+    (recheck_run::RECHECK_WAITS, false),
+    (recheck_run::RECHECK_STOPS, false),
+];
+
+/// Why an item of a menu opened while a run was on is not chosen after it, when
+/// the menu no longer offers it.
+const RUN_OVER: &str = "the run is over — open the menu again";
 
 /// The start of the start screen's note when a read the person asked for
 /// there failed too.
@@ -353,7 +370,7 @@ impl App {
         if say {
             self.say_unread(format!("unreadable: {line}"));
         }
-        if asked && self.start.up {
+        if asked && self.start.up && !self.start_recheck_unseen() {
             self.start.note = Some(format!("{STILL}{line}"));
         } else if say && (self.start.note.as_deref()).is_some_and(|n| n.starts_with(STILL)) {
             // For another reason now: the screen says the one that is so.
@@ -371,6 +388,92 @@ impl App {
             self.notice = None;
         }
         self.start.note = None;
+    }
+
+    /// The sentence that says what the run that is on does now.
+    fn run_now(&self) -> Option<&'static str> {
+        if self.plan_run.is_some() {
+            Some(self.plan_running())
+        } else if self.recheck_run.is_some() {
+            Some(self.recheck_running())
+        } else {
+            None
+        }
+    }
+
+    /// `text` holds a sentence that says what a run does, and it does that no
+    /// longer: `text` with the sentence that is so now, or nothing when the
+    /// run is over. `None` when what `text` says is so. A run that never had
+    /// to wait changes nothing here: its one sentence is so while it is on.
+    fn run_said(&self, text: &str) -> Option<Option<String>> {
+        let now = self.run_now();
+        // From the second letter on: a line may start with the sentence.
+        let old = RUN_SAYS.iter().find(|(says, at_work)| {
+            Some(*says) != now && (now.is_some() || !at_work) && text.contains(&says[1..])
+        })?;
+        Some(now.map(|now| text.replace(&old.0[1..], &now[1..])))
+    }
+
+    /// What was said of a run and is still on the screen, by the state the run
+    /// is in now: a notice goes when it is no longer so; an open menu's reason
+    /// and an open card's line say what is so, and once the run is over the
+    /// menu's item is as it is offered then and the card closes. Asked for
+    /// before every frame ([`App::expire_notice`]).
+    pub(super) fn run_words_now(&mut self) {
+        if (self.notice.as_ref()).is_some_and(|n| self.run_said(&n.text).is_some()) {
+            self.notice = None;
+        }
+        match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Menu(mut m) => {
+                // As `open_menu` has them.
+                let offered = |app: &App| match app.in_project_view()
+                    || app.selection == Selection::ProjectHome
+                {
+                    true => app.project_menu_items(),
+                    false => app.menu_items(),
+                };
+                for it in &mut m.items {
+                    let Some(said) = it.greyed.as_deref().and_then(|g| self.run_said(g)) else {
+                        continue;
+                    };
+                    match said {
+                        Some(now) => it.greyed = Some(now),
+                        None => {
+                            let fresh = offered(self);
+                            match fresh.into_iter().find(|f| f.action == it.action) {
+                                Some(fresh) => *it = fresh,
+                                None => it.greyed = Some(RUN_OVER.into()),
+                            }
+                        }
+                    }
+                }
+                if (m.footer.as_deref()).is_some_and(|f| self.run_said(f).is_some()) {
+                    m.footer = None;
+                }
+                self.mode = Mode::Menu(m);
+            }
+            Mode::Explain {
+                title,
+                mut lines,
+                scroll,
+                back,
+            } => {
+                for line in &mut lines {
+                    match self.run_said(line) {
+                        None => {}
+                        Some(Some(now)) => *line = now,
+                        Some(None) => return self.close_explain(back),
+                    }
+                }
+                self.mode = Mode::Explain {
+                    title,
+                    lines,
+                    scroll,
+                    back,
+                };
+            }
+            mode => self.mode = mode,
+        }
     }
 
     /// A read landed or failed under an open card that goes by it: the last
