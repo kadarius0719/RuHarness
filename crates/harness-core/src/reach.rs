@@ -9,14 +9,18 @@
 //! claim is made. Pure words: harness-oracle reads the records and fills
 //! [`Reach`].
 
+use crate::adopt::Made;
 use crate::attempts::Asked;
 use crate::beside::{self, Beside};
 use crate::features::{typed, Sample, Scenario, Stdout, INPUT_ARG};
 use crate::inputs_check::{
-    files_words, not_run_words, skipped_words, thousands, ways_run, Counts, Report, Shape,
+    self as ic, files_words, not_run_words, skipped_words, thousands, ways_run, Counts, Report,
+    Shape,
 };
+use crate::own_tests::{self as ot, SuitesFile};
 use crate::perf::results::{FailedRun, Row};
 use crate::rust_varied::Weight;
+use crate::status::{self, Said, Worth};
 use crate::verdict::CutOff;
 use crate::watched::Of;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +37,8 @@ pub struct Reach {
     pub scenarios: Scenarios,
     /// The check on many real inputs.
     pub real_inputs: RealInputs,
+    /// The project's own tests.
+    pub own_tests: OwnTests,
     /// The program's start: how it was checked.
     pub start: Start,
     /// How much of the C the scenarios ran.
@@ -69,7 +75,8 @@ pub struct Scenarios {
     pub unreadable: Option<String>,
 }
 
-/// The check on many real inputs.
+/// The check on many real inputs, as `harness state status` tells of it
+/// ([`status::real_inputs_said`]): what is said here of a report is its words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RealInputs {
     /// There is no report.
@@ -77,25 +84,87 @@ pub enum RealInputs {
     /// There is one, and this file of the project's, which holds it, cannot
     /// be read.
     Unreadable(String),
-    /// The pieces in Rust, or their Rust, changed since the report, or a file
-    /// that stood beside its inputs.
+    /// It came with the project, or is not known to have been made on this
+    /// computer: nothing it holds is told, or counted.
+    Elsewhere(Made, Said),
+    /// It was made here, and the pieces in Rust, their Rust, their order, or a
+    /// file that stood beside its inputs, is another since.
     OutOfDate(Box<OldReport>),
-    /// The report is of the program as it stands.
-    Current(Box<Report>),
+    /// It was made here, of the program as it stands.
+    Current(Box<Report>, Said),
 }
 
-/// What a report on many real inputs held that is older than the program.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+impl RealInputs {
+    /// Of what the report is worth today. `start` is the plan's piece holding
+    /// the program's start, `ledger_rel` the ledger from the project's folder.
+    pub fn of(today: ic::Today, start: Option<&str>, ledger_rel: &str) -> RealInputs {
+        // No command stands in the README, so none is of a tool.
+        let Some(said) = status::real_inputs_said(&today, start, ledger_rel, None) else {
+            return RealInputs::NotRun;
+        };
+        let read = match today {
+            ic::Today::None => return RealInputs::NotRun,
+            ic::Today::Unreadable => {
+                return RealInputs::Unreadable(said.after.unwrap_or_default());
+            }
+            ic::Today::Read(read) => read,
+        };
+        match (read.made, status::real_inputs_changed(&read)) {
+            (made @ (Made::CameWith | Made::NotKnown), _) => RealInputs::Elsewhere(made, said),
+            (Made::Here, None) => RealInputs::Current(Box::new(read.report), said),
+            (Made::Here, Some(changed)) => RealInputs::OutOfDate(Box::new(OldReport {
+                said,
+                changed,
+                counts: read.report.counts,
+            })),
+        }
+    }
+}
+
+/// A report on many real inputs that is older than something it was made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OldReport {
-    /// Its date.
-    pub when: String,
+    /// What is said of it: what is different now, and a finding, but no other
+    /// outcome.
+    pub said: Said,
+    /// What is different now, for after "since then".
+    pub changed: String,
     /// What it counted.
     pub counts: Counts,
-    /// The program did not link then, and nothing was run.
-    pub did_not_link: bool,
-    /// The pieces in Rust are the report's, and what changed since is a file
-    /// that stood beside the inputs ([`crate::inputs_check::State::OtherFiles`]).
-    pub other_files: bool,
+}
+
+/// The project's own tests, as `harness state status` tells of them
+/// ([`status::own_tests_said`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnTests {
+    /// There is no report; the person's file of suites as it is.
+    NoReport(SuitesFile),
+    /// There is one.
+    Report {
+        /// What is said of each suite, or of the report.
+        said: Vec<Said>,
+        /// It holds a suite's result, whatever that came to and wherever it was
+        /// made: the program may have run then.
+        ran: bool,
+    },
+}
+
+impl OwnTests {
+    /// Of what the report is worth today, and of the file of suites.
+    pub fn of(today: &ot::Today, file: SuitesFile, ledger_rel: &str) -> OwnTests {
+        match today {
+            ot::Today::None => OwnTests::NoReport(file),
+            _ => OwnTests::Report {
+                said: status::own_tests_said(today, ledger_rel, None),
+                ran: matches!(today, ot::Today::Read(read) if !read.suites.is_empty()),
+            },
+        }
+    }
+
+    /// Whether the program may have run in one of them, as far as a record tells.
+    fn may_have_run(&self) -> bool {
+        matches!(self, OwnTests::Report { ran: true, .. })
+    }
 }
 
 /// How the program's start was checked.
@@ -193,10 +262,10 @@ pub enum NoLonger {
     Changed(String),
     /// [`RealInputs::NotRun`]: there is no report of the runs beside it.
     NoReport,
-    /// [`RealInputs::OutOfDate`].
-    ReportOutOfDate,
-    /// That, for a file that stood beside the inputs alone.
-    ReportOfOtherFiles,
+    /// [`RealInputs::OutOfDate`], and what is different since that report.
+    ReportOlder(String),
+    /// [`RealInputs::Elsewhere`].
+    ReportElsewhere(Made),
     /// [`RealInputs::Unreadable`].
     ReportUnreadable,
     /// The report is of another run of the check, or that one ran nothing.
@@ -209,14 +278,13 @@ impl NoLonger {
         match self {
             NoLonger::Changed(what) => changed(what),
             NoLonger::NoReport => "no report of the check on many real inputs is here".into(),
-            NoLonger::ReportOutOfDate => {
-                "the report of the check on many real inputs is older than the program".into()
+            NoLonger::ReportOlder(changed) => {
+                format!("since the report of the check on many real inputs {changed}")
             }
-            NoLonger::ReportOfOtherFiles => {
-                "a file that stood beside the inputs of the check on many real inputs changed \
-                 since its report"
-                    .into()
-            }
+            NoLonger::ReportElsewhere(made) => format!(
+                "the report of the check on many real inputs {}",
+                status::from_where(*made)
+            ),
             NoLonger::ReportUnreadable => {
                 "the report of the check on many real inputs could not be read".into()
             }
@@ -615,7 +683,7 @@ fn form_line(name: &str, shape: &Shape) -> String {
 /// README counts its runs; not those it lists and could not run.
 fn forms(real: &RealInputs) -> Vec<&Shape> {
     match real {
-        RealInputs::Current(r) if r.mixed_link.is_none() && r.counts.runs > 0 => ways_run(r),
+        RealInputs::Current(r, _) if r.mixed_link.is_none() && r.counts.runs > 0 => ways_run(r),
         _ => Vec::new(),
     }
 }
@@ -631,6 +699,7 @@ pub fn section(name: &str, reach: &Reach) -> String {
     for paragraph in [
         whole_program(name, reach),
         real_inputs(name, &reach.real_inputs),
+        own_tests(&reach.own_tests),
         functions(reach),
         start(&reach.start),
         test_programs(&reach.test_programs),
@@ -681,8 +750,9 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
             }
         }));
         // Files were run too: then the samples are not all there was.
-        let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r) if r.counts.runs > 0)
+        let ran_files = matches!(&reach.real_inputs, RealInputs::Current(r, _) if r.counts.runs > 0)
             || reach.start.real_inputs.is_some();
+        let speed = matches!(&reach.speed, Speed::Recorded(record) if !record.rows.is_empty());
         text.push_str(&format!(
             "As far as the records here tell{}, only the judge's three samples were run{}, by the \
              C program and by this one, with the same result:\n\n{samples}\n",
@@ -691,10 +761,14 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
             } else {
                 ""
             },
-            match &reach.speed {
-                Speed::Recorded(record) if !record.rows.is_empty() =>
-                    " (the speed measure told of below may have run the program too)",
-                _ => "",
+            match (speed, reach.own_tests.may_have_run()) {
+                (false, false) => "",
+                (true, false) => " (the speed measure told of below may have run the program too)",
+                (false, true) =>
+                    " (the project's own tests, told of below, may have run the program too)",
+                (true, true) =>
+                    " (the speed measure and the project's own tests, both told of below, may have \
+                     run the program too)",
             }
         ));
     } else {
@@ -751,49 +825,17 @@ fn whole_program(name: &str, reach: &Reach) -> Option<String> {
     Some(text)
 }
 
-/// What a report held that is older than the program.
-fn older_real_inputs(old: &OldReport) -> String {
-    let c = &old.counts;
-    let held = if old.did_not_link {
-        "The program did not link then, so nothing was run".to_string()
-    } else {
-        let mut held = format!("It held {}", count(c.runs, "run", "runs"));
-        held.push_str(&match c.different {
-            0 if c.identical == 0 => ", and no run could be compared".to_string(),
-            0 => format!(
-                "; in the {} that could be compared the two programs gave the same result",
-                thousands(c.identical)
-            ),
-            n => format!(
-                "; in {} the two programs gave different results",
-                count(n, "run", "runs")
-            ),
-        });
-        if c.skipped_total() > 0 {
-            held.push_str(&format!("; {}", skipped_words(c)));
-        }
-        held
-    };
-    if old.other_files {
-        return format!(
-            "The check of the whole program on many real inputs is older than a file it put beside \
-             the inputs: it was made on {}, and such a file changed since or can no longer be \
-             read, so it does not count for the program as it stands. {held}.",
-            crate::text::safe_line(&old.when)
-        );
-    }
-    format!(
-        "The check of the whole program on many real inputs is older than the program: it was made \
-         on {}, and the pieces or their Rust changed since, so it does not count for the program \
-         as it stands. {held}.",
-        crate::text::safe_line(&old.when)
-    )
-}
+/// Said once where the status's words name a project or a computer: whoever reads
+/// them here may have neither.
+const WHICH: &str =
+    "\"This project\" is the folder that holds the C, and \"this computer\" the one \
+                     this file was written on.";
 
 /// The check on many real inputs.
 fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     const TITLE: &str = "**The real inputs.**";
-    let report = match real {
+    const CHECK: &str = "The check of the whole program on many real inputs";
+    let (report, said) = match real {
         RealInputs::NotRun => {
             return Some(format!(
                 "{TITLE} No report of the check of the whole program on many real inputs is here."
@@ -806,14 +848,32 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
                 code(file)
             ))
         }
-        RealInputs::OutOfDate(old) => return Some(format!("{TITLE} {}", older_real_inputs(old))),
-        RealInputs::Current(report) => report,
+        RealInputs::Elsewhere(_, said) => {
+            return Some(format!(
+                "{TITLE} {CHECK}: {}. Nothing of it is counted here. {WHICH}",
+                said.words()
+            ))
+        }
+        RealInputs::OutOfDate(old) => {
+            return Some(format!(
+                "{TITLE} {CHECK}: {}. That result does not count for the program as it stands.",
+                old.said.words()
+            ))
+        }
+        RealInputs::Current(report, said) => (report, said),
     };
+    // The day, how much of that program was Rust, and whose Rust was not in it.
+    let program =
+        (said.program.as_ref()).map_or_else(String::new, |p| format!(" {p}{}", said.without));
     if report.mixed_link.is_some() {
         return Some(format!(
-            "{TITLE} The program did not link when it was to be checked on many real inputs, so \
-             nothing was run."
+            "{TITLE} The program did not link when it was to be checked on many real \
+             inputs{program}, so nothing was run. The pieces' Rust is the same since."
         ));
+    }
+    let nothing = ic::nothing_compared(report);
+    if report.counts.runs == 0 {
+        return Some(format!("{TITLE} {CHECK}: {}.", said.words()));
     }
     let c = &report.counts;
     let forms = count(report.shapes.len() as u64, "form", "forms");
@@ -833,6 +893,7 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
         text.push_str(&format!(" {}.", skipped_words(c)));
     }
     text.push_str(&match c.identical_both_error {
+        _ if nothing.is_some() => " No run could be compared.".to_string(),
         0 => " None ended with the same error on both sides.".to_string(),
         n => format!(
             " {} ended with the same error on both sides (an exit code other than 0): such a \
@@ -868,16 +929,14 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
     }
     // What makes the report current is the Rust, and the files its runs put
     // beside the inputs, had it any.
-    text.push_str(match report.shapes.iter().all(|s| s.files.is_empty()) {
-        true => {
-            " The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
-             changed since."
-        }
-        false => {
-            " The pieces' Rust and the files put beside the inputs are the same as when this check \
-             ran; the C or the scenarios may have changed since."
-        }
-    });
+    let same = match report.shapes.iter().all(|s| s.files.is_empty()) {
+        true => "The pieces' Rust is",
+        false => "The pieces' Rust and the files put beside the inputs are",
+    };
+    text.push_str(&format!(
+        " {same} the same as when this check ran{program}; the C or the scenarios may have changed \
+         since."
+    ));
     match by_form(name, report) {
         Some(table) => text.push_str(&format!("\n\n{table}")),
         None => {
@@ -897,6 +956,62 @@ fn real_inputs(name: &str, real: &RealInputs) -> Option<String> {
                 text.push_str(&format!("\n- {}{run}", form_line(name, shape)));
             }
         }
+    }
+    Some(text)
+}
+
+/// The project's own tests, when there is a report of them or a file that names
+/// them: which suites, by name and never by their commands' text.
+fn own_tests(own: &OwnTests) -> Option<String> {
+    const TITLE: &str = "**The project's own tests.**";
+    let file = code(ot::SUITES_FILE);
+    let said = match own {
+        OwnTests::NoReport(SuitesFile::Missing) => return None,
+        OwnTests::NoReport(there) => {
+            return Some(format!(
+                "{TITLE} No report of them is here. {}.",
+                match there {
+                    SuitesFile::Names(names) if !names.is_empty() => {
+                        let names: Vec<String> = names.iter().map(|n| code(n)).collect();
+                        format!(
+                            "The project's {file} names {}: {}",
+                            count(names.len() as u64, "suite", "suites"),
+                            names.join(", ")
+                        )
+                    }
+                    SuitesFile::Names(_) => format!("The project's {file} names no suite"),
+                    _ => format!("The project's {}", status::suites_unreadable()),
+                }
+            ));
+        }
+        OwnTests::Report { said, .. } => said,
+    };
+    if said.iter().all(|s| s.suite.is_none()) {
+        let words: Vec<String> = said.iter().map(Said::words).collect();
+        return Some(format!(
+            "{TITLE} What the tool's record says of them: {}.",
+            words.join("; ")
+        ));
+    }
+    let mut text = format!(
+        "{TITLE} A suite is a command that the project's {file} gives, or gave, as tests of its \
+         own. What the tool's record says of each:\n"
+    );
+    for s in said {
+        let suite = (s.suite.as_ref()).map_or_else(String::new, |n| format!("{}: ", code(n)));
+        text.push_str(&format!("\n- {suite}{}", s.words()));
+    }
+    text.push_str(
+        "\n\nA suite passes when, in one call, its command ended with 0 with the C program, ended by \
+         itself and not with 0 with a program that only fails, and ended with 0 with the program as \
+         it stood then. That is all a pass means: the tool does not read what the tests print and \
+         counts no tests, and it runs only the commands in that file. The file was made for the \
+         tool and need not name every test the project has. A suite that does not pass with the \
+         Rust had passed with the C in the same call; a test that does not end the same way every \
+         time can bring that about too."
+    );
+    if said.iter().any(|s| s.worth == Worth::Elsewhere) {
+        text.push_str(&format!(" {WHICH}"));
     }
     Some(text)
 }
@@ -1044,14 +1159,16 @@ fn only_test_programs(n: usize) -> &'static str {
 fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -> String {
     let mut text = String::new();
     // The map holds what the scenarios ran, and no other run. An older report
-    // compared a piece's Rust too, where only another's changed since.
+    // compared a piece's Rust too, where only another's changed since; one from
+    // elsewhere may have.
     let files_ran = match &reach.real_inputs {
-        RealInputs::Current(r) => r.counts.runs > 0,
+        RealInputs::Current(r, _) => r.counts.runs > 0,
         RealInputs::OutOfDate(old) => old.counts.runs > 0,
-        _ => false,
+        RealInputs::Elsewhere(..) => true,
+        RealInputs::NotRun | RealInputs::Unreadable(_) => false,
     } || reach.start.real_inputs.is_some();
     let also = format!(
-        " (whether one of the judge's three samples{}{} reaches one is not {})",
+        " (whether one of the judge's three samples{}{}{} reaches one is not {})",
         if files_ran {
             " or a run on a real input"
         } else {
@@ -1059,6 +1176,11 @@ fn not_by_scenarios(reach: &Reach, never_run: &[String], not_known: &[String]) -
         },
         if speed_on_record(&reach.speed) {
             " or any run of the speed measure"
+        } else {
+            ""
+        },
+        if reach.own_tests.may_have_run() {
+            " or a run of the project's own tests"
         } else {
             ""
         },
@@ -1116,6 +1238,9 @@ fn other_runs(reach: &Reach, runs: &WatchedRuns) -> String {
     }
     if speed_on_record(&reach.speed) {
         others.push("any run of the speed measure".into());
+    }
+    if reach.own_tests.may_have_run() {
+        others.push("any run of the project's own tests".into());
     }
     let mut others = others.iter();
     let Some(first) = others.next() else {
@@ -2062,15 +2187,19 @@ fn varied(varied: &Varied) -> Option<String> {
 /// Rust it was found in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    /// The check on many real inputs, of the Rust as it stands or, `older`, of
-    /// an earlier one: in how many of its runs the results were different.
+    /// The check on many real inputs, of the Rust as it stands or of an earlier
+    /// one: in how many of its runs the results were different.
     RealInputs {
         /// The runs whose results were different.
         different: u64,
-        /// All its runs.
-        runs: u64,
-        /// The report is older than the program.
-        older: bool,
+    },
+    /// The project's own tests: how many suites passed with the C and not with
+    /// the Rust.
+    OwnTests {
+        /// The suites.
+        suites: usize,
+        /// Those of them of which something the tool can see is different now.
+        older: usize,
     },
     /// The speed measure: on how many workloads.
     Speed {
@@ -2095,17 +2224,16 @@ pub enum Found {
 pub fn differences(reach: &Reach) -> Vec<Found> {
     let mut found = Vec::new();
     let real = match &reach.real_inputs {
-        RealInputs::Current(report) => Some((&report.counts, false)),
-        RealInputs::OutOfDate(old) => Some((&old.counts, true)),
-        RealInputs::NotRun | RealInputs::Unreadable(_) => None,
+        RealInputs::Current(report, _) => Some(&report.counts),
+        RealInputs::OutOfDate(old) => Some(&old.counts),
+        RealInputs::NotRun | RealInputs::Unreadable(_) | RealInputs::Elsewhere(..) => None,
     };
-    if let Some((counts, older)) = real.filter(|(counts, _)| counts.different > 0) {
+    if let Some(counts) = real.filter(|counts| counts.different > 0) {
         found.push(Found::RealInputs {
             different: counts.different,
-            runs: counts.runs,
-            older,
         });
     }
+    found.extend(own_tests_differ(&reach.own_tests));
     if let Speed::Recorded(record) = &reach.speed {
         let rows = || {
             let pieces = record.pieces.iter().map(|(_, row)| (row, true));
@@ -2136,13 +2264,50 @@ pub fn differences(reach: &Reach) -> Vec<Found> {
     found
 }
 
-/// The sentence of the README's last word on [`differences`], when there is
-/// one on record.
+/// The difference the project's own tests found, of [`differences`].
+fn own_tests_differ(own: &OwnTests) -> Option<Found> {
+    let OwnTests::Report { said, .. } = own else {
+        return None;
+    };
+    let of = |which: fn(Worth) -> bool| said.iter().filter(|s| which(s.worth)).count();
+    let suites = of(|worth| matches!(worth, Worth::Finding { .. }));
+    (suites > 0).then(|| Found::OwnTests {
+        suites,
+        older: of(|worth| worth == Worth::Finding { older: true }),
+    })
+}
+
+/// What the line `harness export` ends with ([`one_line`]) says of the project's
+/// own tests: what they found; `None` when that is nothing. `harness run` says it
+/// too, before the program is written.
+pub fn own_tests_found(own: &OwnTests) -> Option<String> {
+    on_the_line(&own_tests_differ(own)?)
+}
+
+/// The README's last word on [`differences`], when there is one on record. The
+/// project's own tests have a sentence of their own: a command that did not end
+/// with 0 is no output that was compared.
 pub fn found_words(reach: &Reach) -> Option<&'static str> {
-    (!differences(reach).is_empty()).then_some(
-        "At least one check found it behaving differently from the C, in the Rust that is here or \
-         in an earlier one: that section tells of it.",
-    )
+    let found = differences(reach);
+    let own = |f: &Found| matches!(f, Found::OwnTests { .. });
+    match (found.iter().any(|f| !own(f)), found.iter().any(own)) {
+        (false, false) => None,
+        (true, false) => Some(
+            "At least one check found it behaving differently from the C, in the Rust that is here \
+             or in an earlier one: that section tells of it.",
+        ),
+        (false, true) => Some(
+            "At least one suite of the project's own tests passed with the C and did not pass with \
+             the Rust that is here or an earlier one, which a test that does not end the same way \
+             every time can bring about too: that section tells of it.",
+        ),
+        (true, true) => Some(
+            "At least one check found it behaving differently from the C, in the Rust that is here \
+             or in an earlier one. And at least one suite of the project's own tests passed with \
+             the C and did not pass with the Rust that is here or an earlier one, which a test that \
+             does not end the same way every time can bring about too. That section tells of both.",
+        ),
+    }
 }
 
 /// Who wrote the Rust.
@@ -2250,13 +2415,18 @@ fn environment(reach: &Reach) -> Option<String> {
 /// part on the real inputs says it already.
 fn on_the_line(found: &Found) -> Option<String> {
     Some(match found {
-        Found::RealInputs { older: false, .. } => return None,
-        Found::RealInputs {
-            different, runs, ..
-        } => format!(
-            "that older check found different results in {} of its {}",
-            thousands(*different),
-            count(*runs, "run", "runs")
+        Found::RealInputs { .. } => return None,
+        Found::OwnTests { suites, older } => format!(
+            "{} of the project's own tests passed with the C and did not pass with the Rust{}",
+            count(*suites as u64, "suite", "suites"),
+            match older {
+                0 => String::new(),
+                n if n == suites => ", and something is different since".into(),
+                n => format!(
+                    ", and for {} of them something is different since",
+                    thousands(*n as u64)
+                ),
+            }
         ),
         Found::Speed {
             workloads,
@@ -2299,22 +2469,20 @@ pub fn one_line(reach: &Reach) -> String {
             count(n, "scenario", "scenarios")
         ),
     };
+    // In the words of the status.
+    let check = |said: &Said| format!("the check on many real inputs: {}", said.words());
     let real = match &reach.real_inputs {
         RealInputs::NotRun => "no report of a check on many real inputs is here".to_string(),
         RealInputs::Unreadable(_) => {
             "the record of the check on many real inputs could not be read".to_string()
         }
-        RealInputs::OutOfDate(old) if old.other_files => {
-            "a file that the check on many real inputs put beside the inputs changed since"
-                .to_string()
-        }
-        RealInputs::OutOfDate(_) => {
-            "the check on many real inputs is older than the program".to_string()
-        }
-        RealInputs::Current(r) if r.mixed_link.is_some() => {
+        RealInputs::Elsewhere(_, said) => check(said),
+        RealInputs::OutOfDate(old) => check(&old.said),
+        RealInputs::Current(r, _) if r.mixed_link.is_some() => {
             "not run on many real inputs: it did not link".to_string()
         }
-        RealInputs::Current(r) => {
+        RealInputs::Current(r, said) if r.counts.runs == 0 => check(said),
+        RealInputs::Current(r, _) => {
             let c = &r.counts;
             let mut said = format!(
                 "on real inputs {} ({}, in {} of the command{}), {} ending with the same error on \
@@ -2326,7 +2494,7 @@ pub fn one_line(reach: &Reach) -> String {
                 thousands(c.identical_both_error)
             );
             for f in &found {
-                if let Found::RealInputs { different, .. } = f {
+                if let Found::RealInputs { different } = f {
                     said.push_str(&format!(
                         ", {} with different results",
                         thousands(*different)
@@ -2395,7 +2563,11 @@ pub(crate) mod fixture {
             r#"{"schema": "ruharness-inputs-check", "schema_version": 1,
                 "ran_at": "2026-12-12T00:00:00Z",
                 "programs": {"c": "blake3:c", "mixed": "blake3:m"},
-                "pieces": [], "mixed_link": null, "run_timeout_secs": 10,
+                "pieces": [
+                    {"unit": "u-main", "rust": "blake3:1", "in_use": "rust"},
+                    {"unit": "u-caller", "rust": "blake3:2", "in_use": "rust"},
+                    {"unit": "u-callee", "rust": "blake3:3", "in_use": "rust"}],
+                "plan_pieces": 3, "mixed_link": null, "run_timeout_secs": 10,
                 "shapes": [], "shapes_left_out": 0,
                 "counts": {"inputs_found": 6, "inputs_run": 6, "inputs_left_out": 0,
                            "inputs_too_large": 0, "inputs_count_stopped": false,
@@ -2406,6 +2578,75 @@ pub(crate) mod fixture {
         .expect("a report");
         report.shapes = shapes;
         report
+    }
+
+    /// What `report` is worth, `since` having become of the pieces and `files`
+    /// of the files beside its inputs, when it was `made` there.
+    pub(crate) fn worth(
+        report: Report,
+        since: ic::Since,
+        files: ic::FilesSince,
+        made: Made,
+    ) -> RealInputs {
+        let today = ic::Today::Read(Box::new(ic::ReportToday {
+            report,
+            // Not looked at: the two below tell more.
+            state: ic::State::Fresh,
+            since,
+            files,
+            made,
+        }));
+        RealInputs::of(today, Some("u-main"), "migration")
+    }
+
+    /// `report`, made here, of the program as it stands.
+    pub(crate) fn current(report: Report) -> RealInputs {
+        worth(
+            report,
+            ic::Since::default(),
+            ic::FilesSince::default(),
+            Made::Here,
+        )
+    }
+
+    /// What the status says of a suite whose last result came to `outcome`, by
+    /// `change`.
+    pub(crate) fn suite(
+        name: &str,
+        outcome: ot::Outcome,
+        change: impl FnOnce(&mut ot::SuiteToday),
+    ) -> ot::SuiteToday {
+        let mut suite = ot::SuiteToday {
+            report: ot::SuiteReport {
+                suite: ot::Suite {
+                    name: name.into(),
+                    first: Vec::new(),
+                    run: "sh the-command-text.sh {program}".into(),
+                    program: None,
+                    env: BTreeMap::new(),
+                    minutes: 30,
+                },
+                ran_at: "2026-12-12T00:00:00Z".into(),
+                outcome,
+                program: "two".into(),
+                pieces: 3,
+                stay_c: 0,
+                accepted: report().pieces,
+                runs: Vec::new(),
+            },
+            made: Made::Here,
+            since: ic::Since::default(),
+            text: ot::SuiteText::Same,
+        };
+        change(&mut suite);
+        suite
+    }
+
+    /// The report of `suites`, the person's file naming those `in_file`.
+    pub(crate) fn own(suites: Vec<ot::SuiteToday>, in_file: Option<&[&str]>) -> OwnTests {
+        let in_file = in_file.map(|names| names.iter().map(|n| n.to_string()).collect());
+        let today = ot::Today::Read(ot::ReportToday { suites, in_file });
+        OwnTests::of(&today, SuitesFile::Missing, "migration")
     }
 
     /// A record of the speed in which the program behaved differently.
@@ -2438,7 +2679,8 @@ pub(crate) mod fixture {
                 ],
                 ..Scenarios::default()
             },
-            real_inputs: RealInputs::Current(Box::new(report())),
+            real_inputs: current(report()),
+            own_tests: OwnTests::NoReport(SuitesFile::Missing),
             start: Start::default(),
             watched: Watched::NotRecorded,
             watch_command: "harness inputs check".into(),
@@ -2486,7 +2728,7 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{reach, report, scenario, to_a_file};
+    use super::fixture::{current, own, reach, report, scenario, suite, to_a_file, worth};
     use super::*;
     use crate::features::Stdin;
 
@@ -2533,6 +2775,28 @@ mod tests {
             command: "harness perf show".into(),
             ..Measures::default()
         }))
+    }
+
+    /// Reports of own tests that hold a result.
+    fn ran_own_tests() -> [OwnTests; 3] {
+        use ot::Outcome::{CDoesNotPass, Passes, RustDoesNotPass};
+        let one = |outcome, made| own(vec![suite("cli", outcome, |s| s.made = made)], None);
+        [
+            one(Passes, Made::Here),
+            one(CDoesNotPass, Made::Here),
+            one(RustDoesNotPass, Made::CameWith),
+        ]
+    }
+
+    /// No report, one that cannot be read, and one with no result.
+    fn no_own_tests_ran() -> [OwnTests; 4] {
+        let of = |today| OwnTests::of(&today, SuitesFile::Missing, "migration");
+        [
+            of(ot::Today::None),
+            of(ot::Today::Unreadable),
+            of(ot::Today::Newer),
+            own(Vec::new(), Some(&["cli"])),
+        ]
     }
 
     /// The section of `r`, which holds `said`.
@@ -2605,7 +2869,32 @@ mod tests {
             r.speed = speed;
             says(&r, &format!("told of below, {only}, by the C program"));
         }
+        // So may a suite of the project's own tests, whatever came of it and
+        // wherever that was; one with no result yet has run nothing.
+        for own_tests in ran_own_tests() {
+            r.own_tests = own_tests;
+            r.speed = Speed::NotMeasured;
+            says(
+                &r,
+                &format!(
+                    "told of below, {only} (the project's own tests, told of below, may have run \
+                     the program too), by the C program and by this one, with the same result:"
+                ),
+            );
+            r.speed = did_not_link();
+            says(
+                &r,
+                &format!(
+                    "told of below, {only} (the speed measure and the project's own tests, both \
+                     told of below, may have run the program too), by the C program"
+                ),
+            );
+        }
         r.speed = Speed::NotMeasured;
+        for own_tests in no_own_tests_ran() {
+            r.own_tests = own_tests;
+            says(&r, &format!("told of below, {only}, by the C program"));
+        }
         r.real_inputs = RealInputs::NotRun;
         says(
             &r,
@@ -2639,7 +2928,7 @@ mod tests {
             crate::inputs_check::shapes(&["-c".to_string()], &[file.clone(), pipe.clone()]).0;
         r.scenarios.compared = vec![file];
         r.scenarios.not_compared = vec![(pipe, "the C program gives two results".into())];
-        r.real_inputs = RealInputs::Current(Box::new(with_forms.clone()));
+        r.real_inputs = current(with_forms.clone());
         says(
             &r,
             "- `LEVEL=9 two --best < sample_rand.bin` (output to a file)\n\n\
@@ -2656,7 +2945,7 @@ mod tests {
         // Run as a file alone, the piped one was not run there.
         let mut one = with_forms.clone();
         one.shapes.pop();
-        r.real_inputs = RealInputs::Current(Box::new(one));
+        r.real_inputs = current(one);
         says(&r, "the C program gives two results\n\nA way");
         // In the table a bar would end the cell.
         let mut counted = report();
@@ -2664,7 +2953,7 @@ mod tests {
             counts: counted.shapes[1].counts,
             ..with_forms.shapes[2].clone()
         };
-        r.real_inputs = RealInputs::Current(Box::new(counted));
+        r.real_inputs = current(counted);
         says(
             &r,
             "\n| `cat FILE \\| LEVEL=9 two --best` (output to a file) | 6 | 6 | 4 |",
@@ -2701,7 +2990,7 @@ mod tests {
         let mut counted = report();
         let read = Beside::of(one.files[0].file.clone(), &Ok(b"d".to_vec()));
         counted.shapes[1].files = vec![read];
-        r.real_inputs = RealInputs::Current(Box::new(counted));
+        r.real_inputs = current(counted.clone());
         says(
             &r,
             "\n| `LEVEL=9 two --best FILE` (output to a file; with `d/x.dict` in its folder) | 6 \
@@ -2710,31 +2999,45 @@ mod tests {
         says(
             &r,
             " The pieces' Rust and the files put beside the inputs are the same as when this \
-             check ran; the C or the scenarios may have changed since.",
+             check ran (2026-12-12 UTC; 3 of 3 pieces in Rust); the C or the scenarios may have \
+             changed since.",
         );
-        // Such a file changed: the report is no longer of the program, and
-        // the Rust did not change.
-        r.real_inputs = RealInputs::OutOfDate(Box::new(OldReport {
-            other_files: true,
-            ..older(9, 0, 0)
-        }));
-        says(
-            &r,
-            "**The real inputs.** The check of the whole program on many real inputs is older \
-             than a file it put beside the inputs: it was made on 2026-12-12, and such a file \
-             changed since or can no longer be read, so it does not count for the program as it \
-             stands. It held 9 runs; in the 9 that could be compared the two programs gave the \
-             same result.\n\n",
-        );
-        assert!(one_line(&r).contains(
-            "; a file that the check on many real inputs put beside the inputs changed since. The \
-             README says the rest"
-        ));
-        assert_eq!(
-            NoLonger::ReportOfOtherFiles.words(|_| String::new()),
-            "a file that stood beside the inputs of the check on many real inputs changed since \
-             its report"
-        );
+        // Such a file is another: the report is no longer of the program, and
+        // the Rust did not change. Each is said as it became.
+        let one = |changed, gone, unusable, usable| ic::FilesSince {
+            changed,
+            gone,
+            unusable,
+            usable,
+        };
+        for (files, became) in [
+            (one(1, 0, 0, 0), "1 file to stand beside the inputs changed"),
+            (
+                one(0, 2, 0, 0),
+                "2 files to stand beside the inputs went missing",
+            ),
+            (
+                one(0, 0, 1, 0),
+                "1 file to stand beside the inputs became unusable",
+            ),
+            (
+                one(0, 0, 0, 1),
+                "1 file to stand beside the inputs became usable",
+            ),
+        ] {
+            r.real_inputs = worth(counted.clone(), ic::Since::default(), files, Made::Here);
+            let last = format!("its last result (2026-12-12 UTC) is from before {became}");
+            says(
+                &r,
+                &format!(
+                    "**The real inputs.** The check of the whole program on many real inputs: \
+                     {last}. That result does not count for the program as it stands.\n\n"
+                ),
+            );
+            assert!(one_line(&r).ends_with(&format!(
+                "; the check on many real inputs: {last}. The README says the rest"
+            )));
+        }
     }
 
     /// A form with a file that could not be used is listed, for its skipped
@@ -2760,7 +3063,7 @@ mod tests {
         let c = &mut real.counts;
         (c.identical, c.identical_both_error) = (6, 0);
         c.skipped = [("file-unusable".to_string(), 6)].into();
-        r.real_inputs = RealInputs::Current(Box::new(real.clone()));
+        r.real_inputs = current(real.clone());
         says(
             &r,
             "(output to a file; with `d/x.dict` in its folder): its file d/x.dict is not here\n\n",
@@ -2779,7 +3082,7 @@ mod tests {
         assert!(one_line(&r).contains("in 2 forms of the command, 1 of them not run), 0 ending"));
         // Counts that do not add up: the forms are listed without them.
         real.counts.identical = 5;
-        r.real_inputs = RealInputs::Current(Box::new(real));
+        r.real_inputs = current(real);
         says(
             &r,
             "`d/x.dict` in its folder): not run, a file to stand beside the input could not be \
@@ -2816,7 +3119,7 @@ mod tests {
         let mut old = report();
         old.shapes[0].counts = None;
         old.shapes[1].counts = None;
-        r.real_inputs = RealInputs::Current(Box::new(old));
+        r.real_inputs = current(old);
         says(
             &r,
             "neither listed here nor among the forms below was not compared",
@@ -2840,65 +3143,115 @@ mod tests {
         );
     }
 
+    /// The Rust of one piece is another.
+    const CHANGED: ic::Since = ic::Since {
+        changed: 1,
+        came: 0,
+        left: 0,
+        only_order: false,
+    };
+
+    /// `report`, made here, of other Rust than today's.
+    fn before(report: Report, since: ic::Since) -> RealInputs {
+        worth(report, since, ic::FilesSince::default(), Made::Here)
+    }
+
     /// An older report of `runs` runs, of which so many differed and were
     /// skipped.
-    fn older(runs: u64, different: u64, skipped: u64) -> OldReport {
-        let mut counts = report().counts;
+    fn older(runs: u64, different: u64, skipped: u64) -> RealInputs {
+        before(of_runs(runs, different, skipped), CHANGED)
+    }
+
+    /// A report of `runs` runs, of which so many differed and were skipped.
+    fn of_runs(runs: u64, different: u64, skipped: u64) -> Report {
+        let mut report = report();
+        let counts = &mut report.counts;
         counts.runs = runs;
         counts.different = different;
         counts.identical = runs - different - skipped;
-        counts.skipped.clear();
+        counts.identical_both_error = 0;
         if skipped > 0 {
             counts.skipped.insert("c-timed-out".into(), skipped);
         }
-        OldReport {
-            when: "2026-12-12".into(),
-            counts,
-            did_not_link: false,
-            other_files: false,
-        }
+        report
     }
 
+    /// The paragraph of `reach` that begins with `title`.
+    fn paragraph(reach: &Reach, title: &str) -> String {
+        let section = section("two", reach);
+        let from = section.find(title).expect("the paragraph");
+        let upto = section[from..].find("\n\n**").expect("the next");
+        section[from..from + upto].to_string()
+    }
+
+    /// An older report says what is different, a finding, and no other outcome:
+    /// nobody is told that another program agreed.
     #[test]
     fn a_check_on_real_inputs_that_is_out_of_date_is_said_so_and_not_counted() {
+        const PROGRAM: &str = "(2026-12-12 UTC; 3 of 3 pieces in Rust)";
+        const FILES: &str = "6 files, 3 of them the judge's own samples, in 2 forms";
+        let mut did_not_link = report();
+        did_not_link.mixed_link = Some("ld: no".into());
+        did_not_link.counts = Counts::default();
+        let since = |came, left, only_order| ic::Since {
+            changed: 0,
+            came,
+            left,
+            only_order,
+        };
         let mut r = reach();
-        r.real_inputs = RealInputs::OutOfDate(Box::new(older(24, 1, 1)));
-        says(
-            &r,
-            "**The real inputs.** The check of the whole program on many real inputs is older \
-             than the program: it was made on 2026-12-12, and the pieces or their Rust changed \
-             since, so it does not count for the program as it stands. It held 24 runs; in 1 run \
-             the two programs gave different results; 1 skipped: the C program did not finish in \
-             10 s.\n\n",
-        );
-        for (old, held) in [
+        for (real, said) in [
+            (
+                older(24, 1, 1),
+                format!(
+                    "1 of 24 runs differed ({FILES}), 1 could not be compared {PROGRAM}; since \
+                     then the Rust of 1 piece changed"
+                ),
+            ),
+            (
+                before(did_not_link, CHANGED),
+                "the program did not link (2026-12-12 UTC); since then the Rust of 1 piece changed"
+                    .into(),
+            ),
             (
                 older(24, 0, 1),
-                "It held 24 runs; in the 23 that could be compared the two programs gave the same \
-                 result; 1 skipped: the C program did not finish in 10 s.\n\n",
+                "its last result (2026-12-12 UTC) is from before the Rust of 1 piece changed"
+                    .into(),
             ),
             (
                 older(1, 0, 1),
-                "It held 1 run, and no run could be compared; 1 skipped: the C program did not \
-                 finish in 10 s.\n\n",
+                "its last result (2026-12-12 UTC) is from before the Rust of 1 piece changed"
+                    .into(),
             ),
             (
-                OldReport {
-                    did_not_link: true,
-                    ..older(0, 0, 0)
-                },
-                "The program did not link then, so nothing was run.\n\n",
+                before(report(), since(0, 0, true)),
+                "its last result (2026-12-12 UTC) is from before the plan's order changed".into(),
+            ),
+            (
+                before(report(), since(2, 0, false)),
+                "its last result (2026-12-12 UTC) is from before 2 pieces came into Rust".into(),
+            ),
+            (
+                before(report(), since(0, 1, false)),
+                "its last result (2026-12-12 UTC) is from before 1 piece left Rust".into(),
             ),
         ] {
-            r.real_inputs = RealInputs::OutOfDate(Box::new(old));
-            says(&r, held);
+            r.real_inputs = real;
+            assert_eq!(
+                paragraph(&r, "**The real inputs.**"),
+                format!(
+                    "**The real inputs.** The check of the whole program on many real inputs: \
+                     {said}. That result does not count for the program as it stands."
+                )
+            );
+            assert_eq!(
+                one_line(&r),
+                format!(
+                    "how far the checks reach: the judge's 3 samples and 2 scenarios; the check on \
+                     many real inputs: {said}. The README says the rest"
+                )
+            );
         }
-        assert!(!section("two", &r).contains("| Form"));
-        assert_eq!(
-            one_line(&r),
-            "how far the checks reach: the judge's 3 samples and 2 scenarios; the check on many \
-             real inputs is older than the program. The README says the rest"
-        );
         // One that is there and cannot be read is neither old nor missing.
         r.real_inputs = RealInputs::Unreadable("migration/inputs-check.json".into());
         says(
@@ -2914,19 +3267,206 @@ mod tests {
         );
     }
 
+    /// One made elsewhere: that, and nothing it holds, a finding neither.
+    #[test]
+    fn a_check_on_real_inputs_made_elsewhere_tells_nothing_it_found() {
+        let mut r = reach();
+        for (made, said) in [
+            (Made::CameWith, "a report came with this project"),
+            (
+                Made::NotKnown,
+                "a report not known to have been made on this computer",
+            ),
+        ] {
+            for report in [report(), of_runs(24, 1, 1)] {
+                r.real_inputs = worth(report, CHANGED, ic::FilesSince::default(), made);
+                assert_eq!(
+                    paragraph(&r, "**The real inputs.**"),
+                    format!(
+                        "**The real inputs.** The check of the whole program on many real inputs: \
+                         {said}. Nothing of it is counted here. \"This project\" is the \
+                         folder that holds the C, and \"this computer\" the one this file was \
+                         written on."
+                    )
+                );
+                assert_eq!(
+                    one_line(&r),
+                    format!(
+                        "how far the checks reach: the judge's 3 samples and 2 scenarios; the \
+                         check on many real inputs: {said}. The README says the rest"
+                    )
+                );
+                assert_eq!(differences(&r), []);
+                // Its forms are none that any run counted here was made in, and
+                // whether its runs reach a piece is not recorded.
+                says(&r, "that is not listed here was not compared in any run");
+                says(
+                    &r,
+                    "samples or a run on a real input reaches one is not recorded",
+                );
+            }
+        }
+    }
+
+    /// A report of what is there now that compared nothing, or whose program did
+    /// not link, or that has another piece's C in it.
+    #[test]
+    fn a_check_on_real_inputs_that_compared_nothing_says_so() {
+        const PROGRAM: &str = "(2026-12-12 UTC; 3 of 3 pieces in Rust)";
+        let mut r = reach();
+        r.real_inputs = current(of_runs(0, 0, 0));
+        assert_eq!(
+            paragraph(&r, "**The real inputs.**"),
+            format!(
+                "**The real inputs.** The check of the whole program on many real inputs: no run \
+                 was made {PROGRAM}; the pieces' Rust is the same since."
+            )
+        );
+        assert!(one_line(&r).contains(&format!(
+            "; the check on many real inputs: no run was made {PROGRAM}; the pieces' Rust is the \
+             same since. The README"
+        )));
+        let mut none = of_runs(12, 0, 12);
+        for shape in &mut none.shapes {
+            shape.counts = Some(ic::WayCounts {
+                runs: 6,
+                skipped: 6,
+                ..Default::default()
+            });
+        }
+        r.real_inputs = current(none);
+        says(
+            &r,
+            &format!(
+                "in 2 forms of the command. 12 skipped: the C program did not finish in 10 s. No \
+                 run could be compared. The pieces' Rust is the same as when this check ran \
+                 {PROGRAM}; the C or the scenarios may have changed since."
+            ),
+        );
+        let mut did_not_link = report();
+        did_not_link.mixed_link = Some("ld: no".into());
+        r.real_inputs = current(did_not_link);
+        assert_eq!(
+            paragraph(&r, "**The real inputs.**"),
+            "**The real inputs.** The program did not link when it was to be checked on many real \
+             inputs (2026-12-12 UTC), so nothing was run. The pieces' Rust is the same since."
+        );
+        // An older report of the program cargo built: whether that piece's Rust
+        // was in it is not known.
+        let mut c = report();
+        c.pieces[1].in_use = "c".into();
+        r.real_inputs = current(c);
+        says(
+            &r,
+            "the same as when this check ran (2026-12-12 UTC), perhaps without the Rust of \
+             u-caller; the C or the scenarios may have changed since.",
+        );
+    }
+
+    /// What a pass means, as the paragraph says it once.
+    const MEANS: &str = "\n\nA suite passes when, in one call, its command ended with 0 with the C \
+                         program, ended by itself and not with 0 with a program that only fails, \
+                         and ended with 0 with the program as it stood then. That is all a pass \
+                         means: the tool does not read what the tests print and counts no tests, \
+                         and it runs only the commands in that file. The file was made for the tool \
+                         and need not name every test the project has. A suite that does not pass \
+                         with the Rust had passed with the C in the same call; a test that does not \
+                         end the same way every time can bring that about too.";
+
+    #[test]
+    fn the_projects_own_tests_are_told_suite_by_suite() {
+        const TITLE: &str = "**The project's own tests.**";
+        const EACH: &str = "**The project's own tests.** A suite is a command that the project's \
+                            `suites.toml` gives, or gave, as tests of its own. What the tool's \
+                            record says of each:\n";
+        const WHICH: &str = " \"This project\" is the folder that holds the C, and \"this \
+                             computer\" the one this file was written on.";
+        use ot::{Outcome, SuiteText, Today};
+        let mut r = reach();
+        // Neither a report nor a file of suites: no word of it.
+        assert!(!section("two", &r).contains(TITLE));
+        // A file, and no report: its suites by name.
+        let names =
+            |names: &[&str]| SuitesFile::Names(names.iter().map(|n| n.to_string()).collect());
+        for (file, said) in [
+            (
+                names(&["play", "cli"]),
+                "The project's `suites.toml` names 2 suites: `play`, `cli`.",
+            ),
+            (names(&[]), "The project's `suites.toml` names no suite."),
+            (
+                SuitesFile::Unreadable,
+                "The project's suites.toml cannot be read.",
+            ),
+        ] {
+            r.own_tests = OwnTests::of(&Today::None, file, "migration");
+            assert_eq!(
+                paragraph(&r, TITLE),
+                format!("{TITLE} No report of them is here. {said}")
+            );
+        }
+        // Of the whole report: no suite, so not what a pass is.
+        for (today, said) in [
+            (Today::Unreadable, "the report cannot be read"),
+            (
+                Today::Newer,
+                "the report is of a newer version than this harness reads",
+            ),
+        ] {
+            r.own_tests = OwnTests::of(&today, SuitesFile::Missing, "migration");
+            assert_eq!(
+                paragraph(&r, TITLE),
+                format!("{TITLE} What the tool's record says of them: {said}.")
+            );
+        }
+        // Each suite, in the status's words, and once what a pass means.
+        let suites = vec![
+            suite("play", Outcome::Passes, |_| {}),
+            suite("cli", Outcome::RustDoesNotPass, |s| s.since = CHANGED),
+        ];
+        r.own_tests = own(suites, Some(&["play", "cli", "new"]));
+        let program = "(2026-12-12 UTC; 3 of 3 pieces in Rust)";
+        assert_eq!(
+            paragraph(&r, TITLE),
+            format!(
+                "{EACH}\n- `play`: passes {program}; the pieces' Rust is the same since\n- `cli`: did \
+                 not pass with the Rust {program}; since then the Rust of 1 piece changed\n- `new`: \
+                 no result yet{MEANS}"
+            )
+        );
+        // Neither its commands' text nor the harness's own stands there.
+        for never in ["the-command-text", "own-tests run"] {
+            assert!(!section("two", &r).contains(never));
+        }
+        // The file cannot be read; and results from elsewhere.
+        let suites = vec![
+            suite("play", Outcome::Passes, |s| s.text = SuiteText::NotKnown),
+            suite("cli", Outcome::RustDoesNotPass, |s| s.made = Made::CameWith),
+        ];
+        r.own_tests = own(suites, None);
+        assert_eq!(
+            paragraph(&r, TITLE),
+            format!(
+                "{EACH}\n- suites.toml cannot be read\n- `play`: passed {program}; the pieces' Rust \
+                 is the same since\n- `cli`: its result came with this project{MEANS}{WHICH}"
+            )
+        );
+        assert_eq!(differences(&r), []);
+    }
+
     #[test]
     fn an_older_report_without_the_counts_by_form_gives_the_totals_only() {
         let mut old = report();
         old.shapes[1].counts = None;
         let mut r = reach();
-        r.real_inputs = RealInputs::Current(Box::new(old));
+        r.real_inputs = current(old);
         says(
             &r,
             "**The real inputs.** 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms \
              of the command. 4 runs ended with the same error on both sides (an exit code other \
              than 0): such a run compares an error message, not the program's work. The pieces' \
-             Rust is the same as when this check ran; the C or the scenarios may have changed \
-             since. What the runs of each form came to is not \
+             Rust is the same as when this check ran (2026-12-12 UTC; 3 of 3 pieces in Rust); the \
+             C or the scenarios may have changed since. What the runs of each form came to is not \
              recorded: an older version of the tool made the check. The forms (`FILE` is each \
              file in turn):\n\n\
              - `two -c FILE`\n\
@@ -2935,7 +3475,7 @@ mod tests {
         // Counts by form that do not add up to the check's are not believed.
         let mut odd = report();
         odd.counts.identical_both_error = 5;
-        r.real_inputs = RealInputs::Current(Box::new(odd));
+        r.real_inputs = current(odd);
         says(
             &r,
             "What the runs of each form came to is not said here: the record's counts of them do \
@@ -2956,7 +3496,7 @@ mod tests {
         odd.counts.inputs_too_large = 1;
         odd.shapes_left_out = 3;
         let mut r = reach();
-        r.real_inputs = RealInputs::Current(Box::new(odd));
+        r.real_inputs = current(odd);
         assert_eq!(
             one_line(&r),
             "how far the checks reach: the judge's 3 samples and 2 scenarios; on real inputs 12 \
@@ -2986,7 +3526,7 @@ mod tests {
             let mut few = report();
             few.counts.inputs_run = files;
             let mut r = reach();
-            r.real_inputs = RealInputs::Current(Box::new(few));
+            r.real_inputs = current(few);
             says(&r, said);
         }
     }
@@ -3002,7 +3542,7 @@ mod tests {
         r_.shapes = crate::inputs_check::shapes(&["-c".into()], std::slice::from_ref(&s)).0;
         (r_.shapes[0].counts, r_.shapes[1].counts) = (counts, counts);
         r_.counts.identical_both_error = 0;
-        r.real_inputs = RealInputs::Current(Box::new(r_));
+        r.real_inputs = current(r_);
         r.scenarios.compared = vec![s];
         says(&r, "\n- ``MARK='a`b|c' two -c sample_text.txt``\n");
         says(&r, "\n| ``MARK='a`b\\|c' two -c FILE`` | 6 | 6 | 0 |\n");
@@ -3026,7 +3566,7 @@ mod tests {
         );
         // An older report compared this piece's Rust too, where another's
         // changed since; a speed measure may have run the program.
-        r.real_inputs = RealInputs::OutOfDate(Box::new(older(9, 0, 0)));
+        r.real_inputs = older(9, 0, 0);
         for speed in [did_not_link(), older_speed(), of_one_piece()] {
             r.speed = speed;
             says(
@@ -3042,7 +3582,28 @@ mod tests {
                 "samples or a run on a real input reaches one is not recorded): ",
             );
         }
+        for own_tests in ran_own_tests() {
+            r.own_tests = own_tests;
+            r.speed = Speed::NotMeasured;
+            says(
+                &r,
+                "samples or a run on a real input or a run of the project's own tests reaches one is \
+                 not recorded): ",
+            );
+            r.speed = did_not_link();
+            says(
+                &r,
+                "or any run of the speed measure or a run of the project's own tests reaches one is",
+            );
+        }
         r.speed = Speed::NotMeasured;
+        for own_tests in no_own_tests_ran() {
+            r.own_tests = own_tests;
+            says(
+                &r,
+                "samples or a run on a real input reaches one is not recorded): ",
+            );
+        }
         r.functions = Functions::NotRecorded("the program's C changed since".into());
         says(
             &r,
@@ -3327,6 +3888,18 @@ mod tests {
             says(&r, "only its own test program checked it.\n");
         }
         r.speed = Speed::NotMeasured;
+        // And the project's own tests.
+        for own_tests in ran_own_tests() {
+            r.own_tests = own_tests;
+            says(
+                &r,
+                "checked it (what any run of the project's own tests ran is not known).",
+            );
+        }
+        for own_tests in no_own_tests_ran() {
+            r.own_tests = own_tests;
+            says(&r, "only its own test program checked it.\n");
+        }
         // More than one of each.
         let two = || {
             vec![
@@ -3495,7 +4068,7 @@ mod tests {
             not_reached: vec!["pieces/caller_rs".into()],
             ..watched_runs()
         }));
-        r.real_inputs = RealInputs::Current(Box::new(real));
+        r.real_inputs = current(real);
         says(
             &r,
             "Of the 12 runs that `harness inputs check` counted on 2026-12-23 UTC, 12 were chosen \
@@ -3681,10 +4254,24 @@ mod tests {
                 "no report of the check on many real inputs is here".to_string(),
             ),
             (
-                RealInputs::OutOfDate(Box::new(older(9, 0, 0))),
-                "The check of the whole program on many real inputs is older than the program:",
-                NoLonger::ReportOutOfDate,
-                format!("{REPORT} is older than the program"),
+                older(9, 0, 0),
+                "The check of the whole program on many real inputs: its last result",
+                NoLonger::ReportOlder("the Rust of 1 piece changed".into()),
+                format!("since {REPORT} the Rust of 1 piece changed"),
+            ),
+            (
+                worth(report(), CHANGED, ic::FilesSince::default(), Made::CameWith),
+                "The check of the whole program on many real inputs: a report came with this \
+                 project.",
+                NoLonger::ReportElsewhere(Made::CameWith),
+                format!("{REPORT} came with this project"),
+            ),
+            (
+                worth(report(), CHANGED, ic::FilesSince::default(), Made::NotKnown),
+                "The check of the whole program on many real inputs: a report not known to have \
+                 been made on this computer.",
+                NoLonger::ReportElsewhere(Made::NotKnown),
+                format!("{REPORT} is not known to have been made on this computer"),
             ),
             (
                 RealInputs::Unreadable("migration/inputs-check.json".into()),
@@ -4424,8 +5011,15 @@ mod tests {
             let mut report = report();
             report.counts.different = different;
             report.counts.identical -= different;
-            RealInputs::Current(Box::new(report))
+            current(report)
         };
+        use ot::Outcome::{Passes, RustDoesNotPass};
+        let suites = |suites: Vec<ot::SuiteToday>| Reach {
+            own_tests: own(suites, Some(&["cli", "play"])),
+            ..reach()
+        };
+        let is = |name: &str, since| suite(name, RustDoesNotPass, |s| s.since = since);
+        let same = ic::Since::default();
         let real = |real_inputs| Reach {
             real_inputs,
             ..reach()
@@ -4457,11 +5051,42 @@ mod tests {
             (reach(), None),
             (real(RealInputs::NotRun), None),
             (real(RealInputs::Unreadable("migration/x".into())), None),
-            (real(RealInputs::OutOfDate(Box::new(older(24, 0, 1)))), None),
+            (real(older(24, 0, 1)), None),
             (speed(unusable), None),
             (speed(program(vec![row("big", Came::Figure, None)])), None),
             (speed(pieces(vec![row("big", Came::Figure, None)])), None),
             (varied(Weight::CutOffOnce), None),
+            (suites(vec![suite("cli", Passes, |_| {})]), None),
+            (
+                suites(vec![suite("cli", RustDoesNotPass, |s| {
+                    s.made = Made::CameWith
+                })]),
+                None,
+            ),
+            (
+                suites(vec![is("cli", same), suite("play", Passes, |_| {})]),
+                Some((
+                    "; 1 suite of the project's own tests passed with the C and did not pass with \
+                     the Rust. The README",
+                    "\n- `cli`: does not pass with the Rust (",
+                )),
+            ),
+            (
+                suites(vec![is("cli", CHANGED), is("play", CHANGED)]),
+                Some((
+                    "; 2 suites of the project's own tests passed with the C and did not pass with \
+                     the Rust, and something is different since. The README",
+                    "\n- `play`: did not pass with the Rust (",
+                )),
+            ),
+            (
+                suites(vec![is("cli", CHANGED), is("play", same)]),
+                Some((
+                    "; 2 suites of the project's own tests passed with the C and did not pass with \
+                     the Rust, and for 1 of them something is different since. The README",
+                    "\n- `cli`: did not pass with the Rust (",
+                )),
+            ),
             (
                 varied(Weight::CutOffWithLessTime {
                     how: Some(CutOff::ByTheClock),
@@ -4478,11 +5103,12 @@ mod tests {
                 )),
             ),
             (
-                real(RealInputs::OutOfDate(Box::new(older(24, 1, 1)))),
+                real(older(24, 1, 1)),
                 Some((
-                    "; the check on many real inputs is older than the program; that older check \
-                     found different results in 1 of its 24 runs. The README",
-                    "in 1 run the two programs gave different results",
+                    "; the check on many real inputs: 1 of 24 runs differed (6 files, 3 of them the \
+                     judge's own samples, in 2 forms), 1 could not be compared (2026-12-12 UTC; 3 \
+                     of 3 pieces in Rust); since then the Rust of 1 piece changed. The README",
+                    "on many real inputs: 1 of 24 runs differed (",
                 )),
             ),
             (
@@ -4538,6 +5164,27 @@ mod tests {
                 )),
             ),
         ];
+        const OTHER: &str = "At least one check found it behaving differently from the C, in the \
+                             Rust that is here or in an earlier one: that section tells of it.";
+        const OWN: &str =
+            "At least one suite of the project's own tests passed with the C and did \
+                           not pass with the Rust that is here or an earlier one, which a test \
+                           that does not end the same way every time can bring about too: that \
+                           section tells of it.";
+        let both = Reach {
+            speed: speed(program(vec![row("odd", differs(), None)])).speed,
+            ..suites(vec![is("cli", same)])
+        };
+        assert_eq!(
+            found_words(&both),
+            Some(
+                "At least one check found it behaving differently from the C, in the Rust that is \
+                 here or in an earlier one. And at least one suite of the project's own tests \
+                 passed with the C and did not pass with the Rust that is here or an earlier one, \
+                 which a test that does not end the same way every time can bring about too. That \
+                 section tells of both."
+            )
+        );
         let mut kinds = BTreeSet::new();
         for (reach, told) in cases {
             let line = one_line(&reach);
@@ -4545,7 +5192,7 @@ mod tests {
             let Some((on_the_line, in_the_section)) = told else {
                 assert_eq!(differences(&reach), [], "{line}");
                 assert_eq!(word, None, "{line}");
-                for words in ["different", "difference", "otherwise"] {
+                for words in ["different", "difference", "otherwise", "did not pass"] {
                     assert!(!line.contains(words), "{line}");
                 }
                 continue;
@@ -4556,14 +5203,10 @@ mod tests {
             let kind = format!("{found:?}");
             let name = kind.split(|c: char| !c.is_alphanumeric()).next();
             kinds.extend(name.map(str::to_string));
-            assert_eq!(
-                word,
-                Some(
-                    "At least one check found it behaving differently from the C, in the Rust \
-                     that is here or in an earlier one: that section tells of it."
-                ),
-                "{line}"
-            );
+            // A command that did not end with 0 is no output that was compared.
+            let of_own_tests = matches!(found, Found::OwnTests { .. });
+            let expected = if of_own_tests { OWN } else { OTHER };
+            assert_eq!(word, Some(expected), "{line}");
             assert!(
                 line.contains(on_the_line),
                 "not in it: {on_the_line}\n{line}"
@@ -4782,7 +5425,7 @@ mod tests {
                 not_compared: vec![(to_a_file(), "the C program gives two results".into())],
                 unreadable: None,
             },
-            real_inputs: RealInputs::Current(Box::new(real.clone())),
+            real_inputs: current(real.clone()),
             start: Start {
                 forms: Some(real.shapes),
                 real_inputs: Some(
@@ -4862,7 +5505,7 @@ compared in any run counted here.
 command. In 1 run the two programs gave different results. 1 skipped: the C program did not \
 finish in 10 s. 4 runs ended with the same error on both sides (an exit code other than 0): such \
 a run compares an error message, not the program's work. The pieces' Rust is the same as when \
-this check ran; the C or the scenarios may have changed since.
+this check ran (2026-12-12 UTC; 3 of 3 pieces in Rust); the C or the scenarios may have changed since.
 
 | Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |
 |---|---|---|---|

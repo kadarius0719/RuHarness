@@ -6,17 +6,19 @@
 //! on.
 
 use crate::{whole_program_args, REAL_INPUTS_CHECK};
+use harness_core::adopt::Made;
 use harness_core::allowed::{self, standing, Permission, Standing};
 use harness_core::attempts::{self, AttemptRecord, Authorship};
 use harness_core::driver::DriverValidation;
 use harness_core::features::{self, FeatureSnapshot, MapInputs, MapState};
 use harness_core::inputs_check as ic;
 use harness_core::ledger::Ledger;
+use harness_core::own_tests as ot;
 use harness_core::perf::{self, results, workloads};
 use harness_core::program::MAX_REAL_INPUTS;
 use harness_core::reach::{
     BesideScenarios, Caught, Functions, Measure, Measures, NoLonger, NotCounted, NothingWatched,
-    OldReport, OldWatched, Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses,
+    OldWatched, OwnTests, Reach, RealInputs, Scenarios, Seen, Speed, Start, Strength, UnsafeUses,
     Varied, Watched, WatchedRuns, Writer,
 };
 use harness_core::watched;
@@ -54,7 +56,16 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
     for (name, bytes) in &from.rust {
         unsafe_uses.add(name, &String::from_utf8_lossy(bytes));
     }
-    let real_inputs = real_inputs(from.target, from.ledger);
+    // Both checks of the whole program are held to one reading of the pieces.
+    let now = ic::pieces_now(from.target);
+    let rel = from.target.ledger_rel();
+    let start = Some(from.main.0.id.as_str());
+    let real_inputs = RealInputs::of(ic::today(from.target, &now), start, &rel);
+    let own_tests = OwnTests::of(
+        &ot::today(from.target, &now),
+        ot::suites_file(from.ledger),
+        &rel,
+    );
     let (functions, watched) = what_ran(&Ran {
         target: from.target,
         ledger: from.ledger,
@@ -67,6 +78,7 @@ pub(crate) fn gather(from: &From<'_>) -> Result<Reach, Error> {
     Ok(Reach {
         scenarios: scenarios(&snapshot, verdict.as_ref()),
         real_inputs,
+        own_tests,
         start: Start {
             test_program: from.main.0.oracle_param_str("driver").is_some(),
             real_inputs: verdict.as_ref().and_then(|v| {
@@ -184,34 +196,6 @@ fn scenarios(snapshot: &FeatureSnapshot, verdict: Option<&Verdict>) -> Scenarios
         out.not_compared.push((s.clone(), why));
     }
     out
-}
-
-/// The check on many real inputs, and whether it is of the program as it is.
-fn real_inputs(target: &TargetContext, ledger: &Ledger) -> RealInputs {
-    let report = ic::load(ledger);
-    let state = ic::state(&target.root, report.as_ref(), &ic::pieces_now(target));
-    let other_files = state == ic::State::OtherFiles;
-    match (state, report) {
-        (ic::State::Fresh, Some(report)) => RealInputs::Current(Box::new(report)),
-        (_, Some(report)) => RealInputs::OutOfDate(Box::new(OldReport {
-            when: report
-                .ran_at
-                .get(..10)
-                .unwrap_or(&report.ran_at)
-                .to_string(),
-            did_not_link: report.mixed_link.is_some(),
-            other_files,
-            counts: report.counts,
-        })),
-        (_, None) => {
-            // No report, or one that is there and says nothing.
-            let path = ic::report_path(ledger);
-            match std::fs::symlink_metadata(&path) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => RealInputs::NotRun,
-                _ => RealInputs::Unreadable(in_project(target, &path)),
-            }
-        }
-    }
 }
 
 /// What the two records of what runs, the features map and the one of the
@@ -419,10 +403,10 @@ fn watched(of: &Ran<'_>, all: &BTreeSet<Pair>, mapped: Option<&Mapped>) -> Watch
     let no_longer = match of.real_inputs {
         _ if !changed.is_empty() => Some(NoLonger::Changed(changed)),
         RealInputs::NotRun => Some(NoLonger::NoReport),
-        RealInputs::OutOfDate(old) if old.other_files => Some(NoLonger::ReportOfOtherFiles),
-        RealInputs::OutOfDate(_) => Some(NoLonger::ReportOutOfDate),
+        RealInputs::OutOfDate(old) => Some(NoLonger::ReportOlder(old.changed.clone())),
+        RealInputs::Elsewhere(made, _) => Some(NoLonger::ReportElsewhere(*made)),
         RealInputs::Unreadable(_) => Some(NoLonger::ReportUnreadable),
-        RealInputs::Current(report) => {
+        RealInputs::Current(report, _) => {
             // The totals too: two of them would stand in one README.
             let it = watched::Of {
                 ran_at: report.ran_at.clone(),
@@ -526,12 +510,18 @@ pub fn watched_lines(target: &TargetContext) -> Result<Vec<String>, Error> {
         .filter(|u| harness_core::deps::accepted_crate(&ledger, u).is_some())
         .map(|u| (u, u.id.clone()))
         .collect();
+    // The report is the one this command has just written, whether or not it
+    // could be noted that it did.
+    let mut today = ic::today(target, &ic::pieces_now(target));
+    if let ic::Today::Read(read) = &mut today {
+        read.made = Made::Here;
+    }
     let (functions, watched) = what_ran(&Ran {
         target,
         ledger: &ledger,
         facts: &facts,
         snapshot: &snapshot,
-        real_inputs: &real_inputs(target, &ledger),
+        real_inputs: &RealInputs::of(today, None, &target.ledger_rel()),
         pieces: &pieces,
         flags: &flags,
     });
@@ -1085,7 +1075,17 @@ mod tests {
                 "differences": [], "named": null}"#,
         )
         .expect("a report");
-        let real_inputs = RealInputs::Current(Box::new(report.clone()));
+        let real = |report: ic::Report, since: ic::Since, made: Made| {
+            let read = ic::ReportToday {
+                report,
+                state: ic::State::Fresh,
+                since,
+                files: ic::FilesSince::default(),
+                made,
+            };
+            RealInputs::of(ic::Today::Read(Box::new(read)), None, "migration")
+        };
+        let real_inputs = real(report.clone(), ic::Since::default(), Made::Here);
         let ran = || {
             what_ran(&Ran {
                 target: &target,
@@ -1299,18 +1299,29 @@ mod tests {
             other => panic!("nothing changed: {other:?}"),
         };
         // And only beside the report of its own runs: with none there, one
-        // that is out of date, one that cannot be read, one of another run,
+        // that is out of date, one from elsewhere, one that cannot be read, one of another run,
         // or one of a program that did not link, no piece is named.
         let of_another = |change: fn(&mut ic::Report)| {
             let mut other = report.clone();
             change(&mut other);
-            RealInputs::Current(Box::new(other))
+            real(other, ic::Since::default(), Made::Here)
         };
         let states = [
             (RealInputs::NotRun, NoLonger::NoReport),
             (
-                RealInputs::OutOfDate(Box::default()),
-                NoLonger::ReportOutOfDate,
+                real(
+                    report.clone(),
+                    ic::Since {
+                        only_order: true,
+                        ..ic::Since::default()
+                    },
+                    Made::Here,
+                ),
+                NoLonger::ReportOlder("the plan's order changed".into()),
+            ),
+            (
+                real(report.clone(), ic::Since::default(), Made::CameWith),
+                NoLonger::ReportElsewhere(Made::CameWith),
             ),
             (
                 RealInputs::Unreadable("migration/inputs-check.json".into()),
@@ -1481,12 +1492,15 @@ mod tests {
         std::fs::write(&dict, "one").expect("written");
         let target = TargetContext::load(root).expect("the target");
         let ledger = Ledger::of(&target);
+        // Made after the project was adopted: on this computer.
+        harness_core::adopt::testing::adopt(root);
+        let ran_at = harness_core::ledger::now_utc();
         let hash = harness_core::hash::bytes_hash(b"one");
         std::fs::write(
             ic::report_path(&ledger),
             format!(
                 r#"{{"schema": "ruharness-inputs-check", "schema_version": 1,
-                    "ran_at": "2026-12-12T00:00:00Z",
+                    "ran_at": "{ran_at}",
                     "programs": {{"c": "blake3:c", "mixed": "blake3:m"}},
                     "pieces": [], "mixed_link": null, "run_timeout_secs": 10,
                     "shapes": [{{"args": ["-c", "{{input}}"], "stdout": "pipe",
@@ -1501,25 +1515,29 @@ mod tests {
             ),
         )
         .expect("written");
-        let now = || real_inputs(&target, &ledger);
-        assert!(matches!(now(), RealInputs::Current(_)), "{:?}", now());
-        let is_older = || match now() {
+        let now = || {
+            let today = ic::today(&target, &ic::pieces_now(&target));
+            RealInputs::of(today, None, &target.ledger_rel())
+        };
+        assert!(matches!(now(), RealInputs::Current(..)), "{:?}", now());
+        let is_older = |became: &str| match now() {
             RealInputs::OutOfDate(old) => {
-                assert!(old.other_files, "{old:?}");
-                assert_eq!((old.when.as_str(), old.counts.runs), ("2026-12-12", 9));
+                let changed = format!("1 file to stand beside the inputs {became}");
+                assert_eq!((old.changed, old.counts.runs), (changed, 9));
             }
             other => panic!("{other:?}"),
         };
         std::fs::write(&dict, "two").expect("written");
-        is_older();
+        is_older("changed");
         std::fs::remove_file(&dict).expect("gone");
-        is_older();
+        is_older("went missing");
         let said = harness_core::reach::section(
             "p",
             &Reach {
                 flags: Vec::new(),
                 scenarios: Scenarios::default(),
                 real_inputs: now(),
+                own_tests: OwnTests::NoReport(ot::SuitesFile::Missing),
                 start: Start::default(),
                 functions: Functions::NotRecorded("none".into()),
                 watched: Watched::default(),
@@ -1533,12 +1551,12 @@ mod tests {
             },
         );
         assert!(
-            said.contains(
-                "**The real inputs.** The check of the whole program on many real inputs is older \
-                 than a file it put beside the inputs: it was made on 2026-12-12, and such a file \
-                 changed since or can no longer be read, so it does not count for the program as \
-                 it stands. It held 9 runs"
-            ),
+            said.contains(&format!(
+                "**The real inputs.** The check of the whole program on many real inputs: its last \
+                 result ({} UTC) is from before 1 file to stand beside the inputs went missing. \
+                 That result does not count for the program as it stands.\n",
+                &ran_at[..10]
+            )),
             "{said}"
         );
     }

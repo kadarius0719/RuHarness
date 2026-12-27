@@ -240,7 +240,7 @@ fn the_runs_on_real_inputs_are_watched_after_they_are_compared() {
     let rare_rs = root.join("migration/units/u-rare/rare_rs/src/lib.rs");
     let rust = std::fs::read_to_string(&rare_rs).expect("the Rust");
     write(&rare_rs, &format!("{rust}// changed\n"));
-    no_longer("the report of the check on many real inputs is older than the program");
+    no_longer("since the report of the check on many real inputs the Rust of 1 piece changed");
     write(&rare_rs, &rust);
     assert_eq!(watched_lines(&target).expect("lines"), now);
     // Another run of the check, ended before anything of it was watched.

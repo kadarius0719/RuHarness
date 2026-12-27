@@ -7,6 +7,13 @@
 //! is different now, what it came to where that is told, the command.
 //! [`REAL_CLAIMS`] and [`hold_real`] do the same for real inputs.
 //!
+//! The rows of the exported README's table are made of the same parts
+//! ([`Said`]). [`own_tick`] and [`real_tick`] say when one may have a tick; over
+//! the same grids [`hold_row`] asks that it has one exactly then, and that the
+//! row says what the line says, without the command: on real inputs that are of
+//! what is there now, without the day, the count of the pieces in Rust and that
+//! it is the same since; the pieces whose C was in the program stay.
+//!
 //! The grids hold every way one result can end, every way the pieces in Rust
 //! and the suite's text can have become others, every place it can be from,
 //! with and without a suite in the file, a count of the pieces and `--tool`.
@@ -16,7 +23,9 @@
 //! (`what_is_no_time_has_no_day`).
 
 use super::*;
+use crate::export::{own_tests_rows, real_inputs_row};
 use crate::features::Sample;
+use crate::reach::{OwnTests, RealInputs};
 use std::path::Path;
 
 /// Words a line may say of `T`, and when: `holds` is given the result, all
@@ -58,6 +67,23 @@ fn number(said: &str, words: &str) -> Option<usize> {
     let last = before.split_whitespace().last()?;
     let last = last.trim_start_matches('(');
     last.replace(',', "").parse().ok()
+}
+
+/// Holds a row of the README's table on `check` to `cell`, and its tick to
+/// `tick`.
+fn hold_row(row: &str, check: &str, cell: &str, tick: bool) -> Result<(), String> {
+    let mark = if tick { "✓" } else { " " };
+    match row == format!("| {mark} | {check} | {cell} |\n") {
+        true => Ok(()),
+        false => Err(format!("the row is {row}")),
+    }
+}
+
+/// The line without its beginning and the command, if one is to stand there.
+fn body<'a>(line: &'a str, start: &str, command: Option<&str>) -> &'a str {
+    let said = line.strip_prefix(start).expect("its beginning");
+    let end = command.map_or_else(String::new, |command| format!(": {command}"));
+    said.strip_suffix(&end).expect("its command")
 }
 
 fn has(said: &str, words: &str) -> Result<(), String> {
@@ -148,6 +174,27 @@ fn hold_day_and_changes(said: &str, at: &str, different: &[String]) -> Result<()
     different.iter().try_for_each(|words| has(said, words))
 }
 
+/// What the README's count of findings goes by: a finding made here, and whether
+/// something is different since.
+fn hold_worth(
+    worth: Worth,
+    tick: bool,
+    finding: bool,
+    older: bool,
+    here: bool,
+) -> Result<(), String> {
+    let is = match (here, finding) {
+        (false, _) => Worth::Elsewhere,
+        (true, true) => Worth::Finding { older },
+        (true, false) if tick => Worth::Clean,
+        (true, false) => Worth::Other,
+    };
+    match worth == is {
+        true => Ok(()),
+        false => Err(format!("it is worth {worth:?}, and not {is:?}")),
+    }
+}
+
 // ---- The project's own tests -------------------------------------------------
 
 fn here(s: &SuiteToday) -> bool {
@@ -187,6 +234,12 @@ fn either(s: &SuiteToday, outcome: Outcome) -> bool {
 
 fn all_rust(s: &SuiteToday) -> bool {
     marked(&s.report.accepted).is_empty()
+}
+
+/// A tick is for a suite that passed, in a result made here, of the pieces' Rust
+/// and the suite as they are, with every accepted piece's Rust in the program.
+fn own_tick(s: &SuiteToday) -> bool {
+    now(s, Outcome::Passes) && all_rust(s)
 }
 
 /// The line tells how it ended, of the Rust.
@@ -530,9 +583,13 @@ fn every_result() -> Vec<SuiteToday> {
     all
 }
 
+/// What is done with each line: the line, what it is on, the command that is to
+/// stand at its end or `--tool`, and what the README is made of.
+type Each<'a, T, R> = &'a mut dyn FnMut(&str, &T, Option<&str>, &R);
+
 /// Gives `f` the line on every case of one result, with and without `--tool`,
-/// and the command that is to stand at its end.
-fn each_suite_line(f: &mut dyn FnMut(&str, &SuiteToday, Option<&str>)) {
+/// the command that is to stand at its end, and the parts it is made of.
+fn each_suite_line(f: Each<'_, SuiteToday, Said>) {
     for s in every_result() {
         let files: &[Option<&[&str]>] = match s.text {
             SuiteText::NotKnown => &[None],
@@ -552,7 +609,9 @@ fn each_suite_line(f: &mut dyn FnMut(&str, &SuiteToday, Option<&str>)) {
                 // What stands before it: the file, or the suite it holds.
                 let before = usize::from(*file != Some(&[]) && *file != Some(&["cli"]));
                 assert_eq!(lines.len(), before + 1, "{lines:?}");
-                f(&lines[before], &s, command.as_deref());
+                let said = own_tests_said(&read, REL, tool);
+                assert_eq!(said.len(), lines.len(), "{lines:?}");
+                f(&lines[before], &s, command.as_deref(), &said[before]);
             }
         }
     }
@@ -561,12 +620,26 @@ fn each_suite_line(f: &mut dyn FnMut(&str, &SuiteToday, Option<&str>)) {
 #[test]
 fn every_line_on_a_suite_is_true_and_full() {
     let mut held = 0;
-    each_suite_line(&mut |line, s, command| {
-        if let Err(why) = hold_own(line, s, command) {
+    let mut ticks = 0;
+    each_suite_line(&mut |line, s, command, said| {
+        let row = own_tests_rows(&OwnTests::Report {
+            said: vec![said.clone()],
+            ran: true,
+        });
+        let cell = body(line, "own tests: cli: ", command);
+        let check = "The project's own tests, suite `cli`";
+        let what = hold_own(line, s, command)
+            .and_then(|()| hold_row(&row, check, cell, own_tick(s)))
+            .and_then(|()| hold_worth(said.worth, own_tick(s), is_finding(s), differs(s), here(s)));
+        if let Err(why) = what {
             panic!("{line}\n{why}\n{s:#?}");
         }
+        ticks += usize::from(own_tick(s));
         held += 1;
     });
+    // Of all these, a tick for one way to end, one of the pieces, one place, no
+    // C, the same text.
+    assert_eq!(ticks, 4 * 2);
     // Nine ways to end, nine of the pieces, three places, four of the C, four
     // plans; of the text four, one of them twice; two tools.
     assert_eq!(held, 9 * 9 * 3 * 4 * 4 * 5 * 2);
@@ -602,6 +675,14 @@ fn finds(r: &ReportToday) -> bool {
 /// finding.
 fn told(r: &ReportToday) -> bool {
     r.made == Made::Here && (current(r) || finds(r))
+}
+
+/// A tick is for a check made here, of the pieces' Rust and the files beside the
+/// inputs as they are, that compared something and found nothing, and whose
+/// record marks no accepted piece as C: one that does says that its C was in the
+/// program, or leaves it open.
+fn real_tick(r: &ReportToday) -> bool {
+    current(r) && compared(r) && !finds(r) && marked(&r.report.pieces).is_empty()
 }
 
 /// "3 of 5,784 runs differ", and no other numbers.
@@ -933,6 +1014,46 @@ fn hold_real(line: &str, r: &ReportToday, tool: Option<&str>) -> Result<(), Stri
     Ok(())
 }
 
+/// Holds what the README has of `r` to the line: the row and its tick, and what
+/// the section below it counts by.
+fn hold_real_row(
+    line: &str,
+    r: &ReportToday,
+    tool: Option<&str>,
+    readme: &RealInputs,
+) -> Result<(), String> {
+    let tool = tool.map_or_else(String::new, |t| format!(" --tool {t}"));
+    let command = format!("harness inputs check{tool}");
+    let nothing_new = current(r) && (compared(r) || !linked(r));
+    let mut cell = body(line, "real inputs: ", (!nothing_new).then_some(&command)).to_string();
+    if current(r) {
+        // The one bracket with the day in it, and the last words, go.
+        let day = format!(" ({} UTC", &r.report.ran_at[..10]);
+        let (what, rest) = cell.split_once(&day).ok_or("no day")?;
+        let (_, pieces) = rest.split_once(')').ok_or("no end of it")?;
+        let pieces = pieces.strip_suffix("; the pieces' Rust is the same since");
+        cell = format!("{what}{}", pieces.ok_or("not the same since")?);
+        let c = marked(&r.report.pieces);
+        if linked(r) && !c.is_empty() {
+            has(&cell, &format!("without the Rust of {}", named(&c)))?;
+        }
+    }
+    let check = "The whole program on many real inputs";
+    hold_row(&real_inputs_row(readme), check, &cell, real_tick(r))?;
+    let worth = match readme {
+        RealInputs::Current(report, said) if current(r) && **report == r.report => said.worth,
+        RealInputs::OutOfDate(old) if outdated(r) => {
+            let different = different(&r.since, SuiteText::Same, r.files);
+            different.iter().try_for_each(|d| has(&old.changed, d))?;
+            old.said.worth
+        }
+        RealInputs::Elsewhere(made, said) if *made == r.made => said.worth,
+        other => return Err(format!("the README has {other:?}")),
+    };
+    let here = r.made == Made::Here;
+    hold_worth(worth, real_tick(r), finds(r), outdated(r), here)
+}
+
 /// What a check can come to: no run, and of one, a few and many none, one,
 /// some and all that differ or could not be compared; and a program that did
 /// not link.
@@ -1071,16 +1192,18 @@ fn every_ways() -> Vec<(Vec<Shape>, FilesSince)> {
     all
 }
 
-/// Gives `f` the line on every case of a report, with and without `--tool`.
-fn each_real_line(f: &mut dyn FnMut(&str, &ReportToday, Option<&str>)) {
+/// Gives `f` the line on every case of a report, with and without `--tool`, and
+/// what the README has of the same.
+fn each_real_line(f: Each<'_, ReportToday, RealInputs>) {
     let mut say = |r: ReportToday| {
         let today = Today::Read(Box::new(r));
         let Today::Read(r) = &today else {
             unreachable!()
         };
+        let readme = RealInputs::of(today.clone(), Some("u-main"), REL);
         for tool in TOOLS {
             let line = real_inputs_line(&today, Some("u-main"), REL, tool).expect("a line");
-            f(&line, r, tool);
+            f(&line, r, tool, &readme);
         }
     };
     let every_ways = every_ways();
@@ -1121,12 +1244,17 @@ fn each_real_line(f: &mut dyn FnMut(&str, &ReportToday, Option<&str>)) {
 #[test]
 fn every_line_on_real_inputs_is_true_and_full() {
     let mut held = 0;
-    each_real_line(&mut |line, r, tool| {
-        if let Err(why) = hold_real(line, r, tool) {
+    let mut ticks = 0;
+    each_real_line(&mut |line, r, tool, readme| {
+        let what = hold_real(line, r, tool).and_then(|()| hold_real_row(line, r, tool, readme));
+        if let Err(why) = what {
             panic!("{line}\n{why}\n{r:#?}");
         }
+        ticks += usize::from(real_tick(r));
         held += 1;
     });
+    // A tick for five of the ends, two kinds of files, one of the pieces, and no C.
+    assert_eq!(ticks, 5 * 4 * 2 * 5 * 2);
     // Fifteen ends, four forms with seven kinds of files, four of the C, five
     // of the plan; nine of the pieces, and two places more; two tools.
     assert_eq!(held, 15 * 4 * 7 * 4 * 5 * (9 + 2) * 2);
@@ -1148,8 +1276,8 @@ fn the_page_quotes_lines_that_are_printed() {
         let line = line.replace(&at[..10], "2026-12-20");
         quoted.retain(|q| *q != line);
     };
-    each_suite_line(&mut |line, s, _| printed(line, &s.report.ran_at));
-    each_real_line(&mut |line, r, _| printed(line, &r.report.ran_at));
+    each_suite_line(&mut |line, s, _, _| printed(line, &s.report.ran_at));
+    each_real_line(&mut |line, r, _, _| printed(line, &r.report.ran_at));
     // Those of the whole report, or of its suites' file.
     let nothing = |in_file| {
         own_tests_lines(
@@ -1243,6 +1371,10 @@ fn the_claims_refuse_what_is_not_so() {
         (
             format!("did not pass with the Rust {day}; the pieces' Rust is the same since"),
             "\"the pieces' Rust is the same since\" does not hold",
+        ),
+        (
+            format!("did not pass with the Rust {day}; since then the plan's order changed"),
+            "\"the plan's order changed\" does not hold",
         ),
         // A finding as none, or as one of today.
         (
@@ -1497,4 +1629,27 @@ fn the_claims_refuse_what_is_not_so() {
         Ok(())
     );
     assert_eq!(hold_real(&nothing, &r, None), Err("no command".into()));
+
+    // The rows: a tick where none is due, one left out, and other words.
+    let good = "| ✓ | A check | passes |\n";
+    assert_eq!(hold_row(good, "A check", "passes", true), Ok(()));
+    let without = "|   | A check | passes |\n";
+    assert_eq!(hold_row(without, "A check", "passes", false), Ok(()));
+    for (row, cell, tick) in [
+        (good, "passes", false),
+        (without, "passes", true),
+        (good, "passes without the Rust of u-b", true),
+    ] {
+        assert!(hold_row(row, "A check", cell, tick).is_err(), "{row}");
+    }
+    let old = Worth::Finding { older: true };
+    assert_eq!(hold_worth(old, false, true, true, true), Ok(()));
+    for worth in [
+        Worth::Finding { older: false },
+        Worth::Clean,
+        Worth::Elsewhere,
+        Worth::Other,
+    ] {
+        assert!(hold_worth(worth, false, true, true, true).is_err());
+    }
 }

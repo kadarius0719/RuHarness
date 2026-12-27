@@ -10,7 +10,8 @@
 //! program's name and the marker, as pure functions: no filesystem, no
 //! subprocess. harness-oracle assembles, builds and checks the folder.
 
-use crate::reach::RealInputs;
+use crate::reach::{OwnTests, RealInputs};
+use crate::status::{Said, Worth};
 use serde::{Deserialize, Serialize};
 
 /// The marker file at the top of an exported folder.
@@ -336,30 +337,6 @@ pub struct ReadmePiece {
     pub files: Vec<String>,
 }
 
-/// The real-inputs check as the README's row says it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadmeRealInputs {
-    /// Every run agreed: the row gets its tick.
-    pub agree: bool,
-    /// The result in a few words: `458 runs: 229 files, 3 of them the
-    /// judge's own samples, in 2 forms, all agree`, `3 of 458 runs differ (229
-    /// files, …)`.
-    pub result: String,
-}
-
-/// The real-inputs row of a report that is up to date
-/// ([`crate::inputs_check::Report`]): the runs, as how many files in how many
-/// forms of the command, and "all" only when every one was compared.
-pub fn readme_real_inputs(report: &crate::inputs_check::Report) -> ReadmeRealInputs {
-    let agree = report.mixed_link.is_none()
-        && report.counts.different == 0
-        && (report.counts.identical > 0 || report.counts.runs == 0);
-    ReadmeRealInputs {
-        agree,
-        result: real_inputs_result(report, true),
-    }
-}
-
 /// The result of a report on real inputs in the README's words: as it is
 /// (`now`), or, of runs that differed and a report that is out of date, as it
 /// was. Of any other result there is no such wording: nobody is told that an
@@ -510,9 +487,60 @@ const CLOSING_AMONG_OTHERS: &str = "The judge compares the C and the Rust from o
 /// The tick of a check that passed in the README's table.
 pub const TICK: &str = "✓";
 
+/// One row of the README's table.
+fn row(tick: bool, check: &str, result: &str) -> String {
+    format!(
+        "| {} | {check} | {result} |\n",
+        if tick { TICK } else { " " }
+    )
+}
+
+/// A row on a check of the whole program: what the status says of it decides
+/// the tick.
+fn row_of(check: &str, said: &Said, result: &str) -> String {
+    let result = crate::text::safe_line(result).replace('|', "/");
+    row(said.worth == Worth::Clean, check, &result)
+}
+
+/// The row on the check on many real inputs, in the status's words. The day of
+/// a result that is of what is there now, and how much of that program was Rust,
+/// are said in the section on how far the checks reach; an accepted piece whose
+/// C was in it, or may have been, is said here too.
+pub(crate) fn real_inputs_row(real: &RealInputs) -> String {
+    const CHECK: &str = "The whole program on many real inputs";
+    match real {
+        RealInputs::NotRun => row(false, CHECK, "no report of it is here"),
+        RealInputs::Unreadable(_) => row(false, CHECK, crate::status::UNREADABLE),
+        RealInputs::Elsewhere(_, said) => row_of(CHECK, said, &said.words()),
+        RealInputs::OutOfDate(old) => row_of(CHECK, &old.said, &old.said.words()),
+        RealInputs::Current(_, said) => {
+            row_of(CHECK, said, &format!("{}{}", said.what, said.without))
+        }
+    }
+}
+
+/// The rows on the project's own tests, in the status's words: one for each of
+/// its lines, or one when there is no report.
+pub(crate) fn own_tests_rows(own: &OwnTests) -> String {
+    const CHECK: &str = "The project's own tests";
+    let said = match own {
+        OwnTests::NoReport(_) => return row(false, CHECK, "no report of them is here"),
+        OwnTests::Report { said, .. } => said,
+    };
+    let rows = said.iter().map(|said| {
+        let check = match &said.suite {
+            Some(name) => format!("{CHECK}, suite `{}`", code_span(name).replace('|', "/")),
+            None => CHECK.to_string(),
+        };
+        row_of(&check, said, &said.words())
+    });
+    rows.collect()
+}
+
 /// The README of the export, in plain words and short: what the folder is,
-/// how to build and run it, what was checked and when (a table of three
-/// rows, a tick for each check that passed), how far those checks reach
+/// how to build and run it, what was checked and when (a table: a row for each
+/// check of the pieces and the whole program and for each suite of the project's
+/// own tests, a tick for each that passed), how far those checks reach
 /// ([`crate::reach`]), what is worth knowing (each
 /// crate's notes, then what the translation is and is not), the pieces and
 /// their C files, and the licence.
@@ -528,17 +556,11 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
          ```\ncargo build --release\ntarget/release/{name}\n```\n\n\
          No C compiler is needed.\n\n\
          ## What was checked\n\n\
-         On {} UTC.\n\n\
+         As the tool's records stood on {} UTC, when this file was written.\n\n\
          |   | Check | Result |\n\
          |---|---|---|\n",
         facts.date
     );
-    let row = |tick: bool, check: &str, result: &str| {
-        format!(
-            "| {} | {check} | {result} |\n",
-            if tick { TICK } else { " " }
-        )
-    };
     let n = facts.pieces.len();
     text.push_str(&row(
         true,
@@ -565,24 +587,8 @@ pub fn readme_text(facts: &ReadmeFacts) -> String {
         "The whole program against the C program",
         &samples,
     ));
-    let inputs = "The whole program on many real inputs";
-    match &facts.reach.real_inputs {
-        RealInputs::Current(report) => {
-            let real = readme_real_inputs(report);
-            text.push_str(&row(
-                real.agree,
-                inputs,
-                &crate::text::safe_line(&real.result).replace('|', "/"),
-            ));
-        }
-        RealInputs::OutOfDate(_) => {
-            text.push_str(&row(false, inputs, "not run since the last change"));
-        }
-        RealInputs::NotRun => text.push_str(&row(false, inputs, "no report of it is here")),
-        RealInputs::Unreadable(_) => {
-            text.push_str(&row(false, inputs, "its record could not be read"));
-        }
-    }
+    text.push_str(&real_inputs_row(&facts.reach.real_inputs));
+    text.push_str(&own_tests_rows(&facts.reach.own_tests));
     // Of all the pieces, the start too, as the command counts them.
     let of = |some: usize| {
         let all = facts.pieces.len() + 1;
@@ -1100,6 +1106,9 @@ pub fn no_folder_refusal(proposed: Option<&std::path::Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adopt::Made;
+    use crate::inputs_check::{FilesSince, Since};
+    use crate::reach::fixture::{current, own, report, suite, worth};
 
     #[test]
     fn the_workspace_manifest_is_the_golden() {
@@ -1235,13 +1244,14 @@ No C compiler is needed.\n\
 \n\
 ## What was checked\n\
 \n\
-On 2026-12-13 UTC.\n\
+As the tool's records stood on 2026-12-13 UTC, when this file was written.\n\
 \n\
 |   | Check | Result |\n\
 |---|---|---|\n\
 | ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
 | ✓ | The whole program against the C program | same output on 3 samples and 2 scenarios |\n\
 | ✓ | The whole program on many real inputs | 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree |\n\
+|   | The project's own tests | no report of them is here |\n\
 \n\
 ## How far the checks reach\n\
 \n\
@@ -1257,7 +1267,7 @@ All of this is counted from the tool's own records, as they were when this file 
 \n\
 A way of calling the program that is neither listed here nor among the forms below was not compared in any run counted here.\n\
 \n\
-**The real inputs.** 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms of the command. 4 runs ended with the same error on both sides (an exit code other than 0): such a run compares an error message, not the program's work. The pieces' Rust is the same as when this check ran; the C or the scenarios may have changed since.\n\
+**The real inputs.** 12 runs: 6 files, 3 of them the judge's own samples, in 2 forms of the command. 4 runs ended with the same error on both sides (an exit code other than 0): such a run compares an error message, not the program's work. The pieces' Rust is the same as when this check ran (2026-12-12 UTC; 3 of 3 pieces in Rust); the C or the scenarios may have changed since.\n\
 \n\
 | Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |\n\
 |---|---|---|---|\n\
@@ -1315,7 +1325,7 @@ This is a translation of the original program, and its licence terms apply. The 
         // command names the tool; one behind a link is not sent to it.
         f.checked_elsewhere = 3;
         f.tool = Some("t-cli".into());
-        let said = "12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree |\n\nOf the 3 pieces, the program's start counted, 3 were \
+        let said = "12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree |\n|   | The project's own tests | no report of them is here |\n\nOf the 3 pieces, the program's start counted, 3 were \
                     last checked elsewhere, not in the project's folder on the computer this was \
                     written on: `harness verify --made-elsewhere --tool t-cli`, in that folder, \
                     checks them there.\n\n## How far";
@@ -1444,7 +1454,15 @@ This is a translation of the original program, and its licence terms apply. The 
     fn the_readme_without_notes_scenarios_real_inputs_or_licence() {
         let mut f = facts();
         f.reach.scenarios.compared.clear();
-        f.reach.real_inputs = RealInputs::OutOfDate(Box::default());
+        f.reach.real_inputs = worth(
+            report(),
+            Since {
+                changed: 1,
+                ..Since::default()
+            },
+            FilesSince::default(),
+            Made::Here,
+        );
         f.worth_knowing.clear();
         // A test program whose own check does not count is said there too.
         f.test_programs = vec![ReadmeTestProgram {
@@ -1533,7 +1551,9 @@ This is a translation of the original program, and its licence terms apply. The 
             text.contains(
                 "| ✓ | Each piece against its C, with its own test program | 1 of 1 piece |\n\
                  | ✓ | The whole program against the C program | same output on 3 samples |\n\
-                 |   | The whole program on many real inputs | not run since the last change |\n"
+                 |   | The whole program on many real inputs | its last result (2026-12-12 UTC) is from \
+                 before the Rust of 1 piece changed |\n\
+                 |   | The project's own tests | no report of them is here |\n"
             ),
             "{text}"
         );
@@ -1588,9 +1608,9 @@ This is a translation of the original program, and its licence terms apply. The 
             "{text}"
         );
         // A real-inputs check that found differences gets no tick.
-        let mut differ = crate::reach::fixture::report();
+        let mut differ = report();
         (differ.counts.identical, differ.counts.different) = (9, 3);
-        f.reach.real_inputs = RealInputs::Current(Box::new(differ));
+        f.reach.real_inputs = current(differ);
         let text = readme_text(&f);
         assert!(
             text.contains(
@@ -1599,6 +1619,108 @@ This is a translation of the original program, and its licence terms apply. The 
             ),
             "{text}"
         );
+    }
+
+    /// A row for each line the status has on own tests, in its words, without
+    /// its command or path; a tick only for a pass of all there is now.
+    #[test]
+    fn the_rows_on_own_tests_are_the_statuss_lines() {
+        use crate::own_tests::{Outcome, SuiteText, SuitesFile, Today};
+        let pass = |name: &str| suite(name, Outcome::Passes, |_| {});
+        let c = |s: &mut crate::own_tests::SuiteToday| s.report.accepted[1].in_use = "c".into();
+        let suites = vec![
+            pass("play"),
+            suite("cli", Outcome::RustDoesNotPass, |_| {}),
+            suite("part", Outcome::Passes, c),
+            suite("old", Outcome::Passes, |s| s.since.came = 1),
+            suite("came", Outcome::Passes, |s| s.made = Made::CameWith),
+            suite("far", Outcome::RustDoesNotPass, |s| s.made = Made::NotKnown),
+            suite("gone", Outcome::Passes, |s| s.text = SuiteText::Gone),
+        ];
+        let names = ["play", "cli", "part", "old", "came", "far", "new"];
+        let program = "(2026-12-12 UTC; 3 of 3 pieces in Rust)";
+        let same = "the pieces' Rust is the same since";
+        assert_eq!(
+            own_tests_rows(&own(suites, Some(&names))),
+            format!(
+                "\
+| ✓ | The project's own tests, suite `play` | passes {program}; {same} |
+|   | The project's own tests, suite `cli` | does not pass with the Rust {program}; {same} |
+|   | The project's own tests, suite `part` | passes without the Rust of u-caller (2026-12-12 UTC; 2 of 3 pieces in Rust); {same} |
+|   | The project's own tests, suite `old` | its last result (2026-12-12 UTC) is from before 1 piece came into Rust |
+|   | The project's own tests, suite `came` | its result came with this project |
+|   | The project's own tests, suite `far` | its result is not known to have been made on this computer |
+|   | The project's own tests, suite `new` | no result yet |
+|   | The project's own tests, suite `gone` | gone from suites.toml; its last result is of 2026-12-12 UTC |
+"
+            )
+        );
+        // Of the file and of the whole report. While the file cannot be read a
+        // pass gets no tick: whether the suite is the same is not known.
+        let not_known = suite("cli", Outcome::Passes, |s| s.text = SuiteText::NotKnown);
+        assert_eq!(
+            own_tests_rows(&own(vec![not_known], None)),
+            format!(
+                "\
+|   | The project's own tests | suites.toml cannot be read |
+|   | The project's own tests, suite `cli` | passed {program}; {same} |
+"
+            )
+        );
+        let of = |today| OwnTests::of(&today, SuitesFile::Missing, "migration");
+        for (own, said) in [
+            (of(Today::None), "no report of them is here"),
+            (of(Today::Unreadable), "the report cannot be read"),
+            (
+                of(Today::Newer),
+                "the report is of a newer version than this harness reads",
+            ),
+            (own(Vec::new(), Some(&[])), "the report holds no result"),
+        ] {
+            let row = format!("|   | The project's own tests | {said} |\n");
+            assert_eq!(own_tests_rows(&own), row);
+        }
+    }
+
+    /// Every run agreed, and an accepted piece's C was in that program, or the
+    /// record leaves it open: no tick, and the row names the piece.
+    #[test]
+    fn a_real_inputs_row_with_a_pieces_c_in_the_program_gets_no_tick() {
+        let agree = "12 runs: 6 files, 3 of them the judge's own samples, in 2 forms, all agree";
+        let mut c = report();
+        c.pieces[1].in_use = "c".into();
+        let row = |r: &crate::inputs_check::Report| real_inputs_row(&current(r.clone()));
+        let is =
+            |said: &str| format!("|   | The whole program on many real inputs | {agree}{said} |\n");
+        assert_eq!(row(&c), is(", perhaps without the Rust of u-caller"));
+        // Without the plan's piece with the program's start the record tells.
+        c.pieces.retain(|p| p.unit != "u-main");
+        assert_eq!(row(&c), is(", without the Rust of u-caller"));
+    }
+
+    /// Made elsewhere: no tick, and nothing it found, whatever that was.
+    #[test]
+    fn a_report_on_real_inputs_from_elsewhere_gets_no_tick() {
+        let mut found = report();
+        (found.counts.identical, found.counts.different) = (9, 3);
+        for (made, said) in [
+            (Made::CameWith, "a report came with this project"),
+            (
+                Made::NotKnown,
+                "a report not known to have been made on this computer",
+            ),
+        ] {
+            for report in [report(), found.clone()] {
+                let mut f = facts();
+                f.reach.real_inputs = worth(report, Since::default(), FilesSince::default(), made);
+                let text = readme_text(&f);
+                let row = format!("|   | The whole program on many real inputs | {said} |\n");
+                assert!(text.contains(&row), "{text}");
+                let last = "says what was compared with the C and what was found. Inside, ";
+                assert!(text.contains(last), "{text}");
+                assert!(!text.contains("all agree"), "{text}");
+            }
+        }
     }
 
     #[test]
@@ -1617,8 +1739,14 @@ This is a translation of the original program, and its licence terms apply. The 
         )
         .expect("a report");
         let row = |r: &crate::inputs_check::Report| {
-            let x = readme_real_inputs(r);
-            (x.agree, x.result)
+            let RealInputs::Current(_, said) = current(r.clone()) else {
+                panic!("not of what is there now")
+            };
+            let row = real_inputs_row(&current(r.clone()));
+            let ticked = row.starts_with("| ✓ | The whole program on many real inputs | ");
+            assert_eq!(ticked, said.worth == Worth::Clean, "{row}");
+            assert!(row.ends_with(&format!("| {} |\n", said.what)), "{row}");
+            (ticked, said.what)
         };
         report.shapes = crate::inputs_check::shapes(&[], &[]).0;
         let agrees = |words: &str| (true, words.to_string());
@@ -1712,6 +1840,9 @@ This is a translation of the original program, and its licence terms apply. The 
             row(&report),
             (false, "no run could be compared".to_string())
         );
+        // No run at all agrees with nothing.
+        report.counts.runs = 0;
+        assert_eq!(row(&report), (false, "no run was made".to_string()));
         report.mixed_link = Some("ld: nope".into());
         assert_eq!(
             row(&report),

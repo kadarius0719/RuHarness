@@ -247,11 +247,16 @@ fn a_green_export_its_refusals_and_a_second_export_into_the_same_folder() {
             "| ✓ | Each piece against its C, with its own test program | 2 of 2 pieces |\n\
              | ✓ | The whole program against the C program | same output on 3 samples and 2 \
              scenarios |\n\
-             |   | The whole program on many real inputs | no report of it is here |\n"
+             |   | The whole program on many real inputs | no report of it is here |\n\
+             |   | The project's own tests | no report of them is here |\n"
         ),
         "{readme}"
     );
-    assert!(readme.contains(" UTC.\n"), "{readme}");
+    assert!(
+        readme.contains("\nAs the tool's records stood on 20")
+            && readme.contains(" UTC, when this file was written.\n"),
+        "{readme}"
+    );
     // Nothing worth knowing in these pieces: the section holds only what
     // the translation is and is not.
     assert!(
@@ -587,12 +592,13 @@ fn the_readme_says_how_far_the_checks_reach() {
         &map.to_bytes().expect("bytes"),
     )
     .expect("written");
-    let harness_oracle::InputsCheck::Done(mut report, ran_on) =
+    let harness_oracle::InputsCheck::Done(report, ran_on) =
         harness_oracle::inputs_check(&target, 4, &mut Quiet).expect("the check runs")
     else {
         panic!("it runs")
     };
-    report.ran_at = "2026-12-23T10:00:00Z".into();
+    // Made just now, and so since the project was adopted: on this computer.
+    let day = report.ran_at[..10].to_string();
     harness_core::ledger::write_atomic(
         &harness_core::inputs_check::report_path(&ledger),
         &report.to_bytes().expect("bytes"),
@@ -629,7 +635,7 @@ fn the_readme_says_how_far_the_checks_reach() {
          with the same error on both sides. The README says the rest"
     );
     assert_eq!(
-        section(&done),
+        section(&done).replace(&day, "2026-12-23"),
         "\
 ## How far the checks reach
 
@@ -649,8 +655,8 @@ compared in any run counted here.
 
 **The real inputs.** 4 runs: 4 files, 3 of them the judge's own samples, in 1 form of the \
 command. None ended with the same error on both sides. 5 files were left out by the check's limit \
-on files. The pieces' Rust is the same as when this check ran; the C or the scenarios may have \
-changed since.
+on files. The pieces' Rust is the same as when this check ran (2026-12-23 UTC; 3 of 3 pieces in Rust); \
+the C or the scenarios may have changed since.
 
 | Form (`FILE` is each file in turn) | Runs | Same result | Of those, the same error |
 |---|---|---|---|
@@ -738,16 +744,12 @@ them: the tool did not call the model.
     )
     .expect("written");
     let text = section(&written(run(&target, &to, Some("two"))));
+    // Of what it came to nothing is told: that was another program.
     assert!(
-        text.contains("is older than the program: it was made on 20") && !text.contains("| Form"),
-        "{text}"
-    );
-    // What it held is told all the same.
-    assert!(
-        text.contains(
-            "so it does not count for the program as it stands. It held 4 runs; in the 4 that \
-             could be compared the two programs gave the same result.\n"
-        ),
+        text.contains(&format!(
+            "on many real inputs: its last result ({day} UTC) is from before 1 piece came into \
+             Rust. That result does not count for the program as it stands.\n"
+        )) && !text.contains("| Form"),
         "{text}"
     );
     old.counts.different = 1;
@@ -758,18 +760,13 @@ them: the tool did not call the model.
     )
     .expect("written");
     let done = written(run(&target, &to, Some("two")));
-    assert!(
-        section(&done)
-            .contains("It held 4 runs; in 1 run the two programs gave different results.\n"),
-        "{}",
-        section(&done)
+    // A finding is, whatever became since.
+    let found = format!(
+        "on many real inputs: 1 of 4 runs differed (4 files, 3 of them the judge's own samples, in \
+         1 form) ({day} UTC; 2 of 3 pieces in Rust); since then 1 piece came into Rust. "
     );
-    assert!(
-        done.reaches
-            .contains("that older check found different results in 1 of its 4 runs"),
-        "{}",
-        done.reaches
-    );
+    assert!(section(&done).contains(&found), "{}", section(&done));
+    assert!(done.reaches.contains(&found), "{}", done.reaches);
     assert!(
         text.contains(
             "**Speed.** It was measured beside the C, and the measure does not count for the \
