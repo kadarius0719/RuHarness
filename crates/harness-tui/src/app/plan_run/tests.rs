@@ -4976,6 +4976,26 @@ fn inputs_end(a: &mut App, different: u64) {
     finished_now(a);
 }
 
+/// The run's write, handed to the loop: the run first asks for a read of the
+/// project, and starts the write on that one.
+fn the_write(a: &mut App) -> Pending {
+    the_write_read(a, |_| {})
+}
+
+/// [`the_write`], with what the read of a scratch project does not hold set
+/// again by `after`.
+fn the_write_read(a: &mut App, after: impl FnOnce(&mut App)) -> Pending {
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert_eq!(a.load_request, Some(LoadWhy::Tick), "{}", last(a));
+    assert_eq!(a.plan_run_step(quiet()), Command::None, "it waits for it");
+    assert!(a.load_now());
+    finished_now(a);
+    after(a);
+    let p = spawned(a);
+    assert_eq!(p.act, Act::WriteProgram);
+    p
+}
+
 /// The write ends with `code` after `events`; written (exit 0): its folder
 /// and the project's record of it as the command leaves them.
 fn write_ends(a: &mut App, code: i32, events: &[String]) {
@@ -5265,8 +5285,7 @@ fn the_run_checks_the_real_inputs_and_writes_the_program() {
         "Running the plan: piece 1 of 1 — writing the Rust program · 1 accepted · 0 not moved · \
          Esc stops after this step"
     );
-    let p = spawned(&mut a);
-    assert_eq!(p.act, Act::WriteProgram);
+    let p = the_write(&mut a);
     assert_write_argv(&a, &p);
     let row = run_row(&mut a);
     show("status: writing the Rust program, 80 columns", &row);
@@ -5376,7 +5395,7 @@ fn a_one_way_check_is_said_in_the_runs_closing_line() {
         &a,
         "the plan run: on real inputs, 831 real-input runs agree with the C, run one way only"
     ));
-    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+    the_write(&mut a);
     a.log_pass();
     let to = beside(&a.config.target);
     write_ends(&mut a, 0, &written_events(&to));
@@ -5477,7 +5496,7 @@ fn a_write_that_does_not_hold_is_said_with_the_way_out() {
         assert_eq!(spawned(&mut a).act, Act::CheckInputs);
         inputs_end(&mut a, 0);
         assert_eq!(a.plan_run_step(quiet()), Command::None);
-        assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+        the_write(&mut a);
         write_ends(&mut a, code, &events);
         assert_eq!(a.plan_run_step(quiet()), Command::None);
         assert!(a.plan_run.is_none(), "{tag}");
@@ -5527,8 +5546,7 @@ fn real_inputs_already_agreeing_go_straight_to_the_write() {
         &a,
         "the plan run: the real inputs already agree — 831 real-input runs agree with the C"
     ));
-    let p = spawned(&mut a);
-    assert_eq!(p.act, Act::WriteProgram, "no new check");
+    let p = the_write(&mut a);
     assert_write_argv(&a, &p);
     let to = beside(&a.config.target);
     write_ends(&mut a, 0, &written_events(&to));
@@ -5641,7 +5659,7 @@ fn a_report_that_does_not_stand_is_made_again_before_anything_is_written() {
         a.log_pass();
         inputs_end(&mut a, 0);
         assert_eq!(a.plan_run_step(quiet()), Command::None);
-        assert_eq!(spawned(&mut a).act, Act::WriteProgram, "{tag}");
+        the_write(&mut a);
     }
 }
 
@@ -5664,7 +5682,8 @@ fn a_piece_in_c_is_passed_over_and_named() {
         &a,
         &format!("the plan run: the real inputs already agree — {words}")
     ));
-    assert_eq!(spawned(&mut a).act, Act::WriteProgram, "no new check");
+    let in_c = other.snapshot.inputs.clone();
+    the_write_read(&mut a, |a| a.snapshot.inputs = in_c);
     // Named, and so not done on the start screen while the program is written.
     let real = |a: &App| a.start_model(Instant::now()).stations[3].state;
     assert_eq!(real(&a), crate::start::StationState::Ahead);
@@ -5853,6 +5872,134 @@ fn a_run_stops_before_the_write_and_says_why() {
         assert!(lines.contains(&held), "{name}: {lines}");
         assert!(lines.contains("Nothing needs you"), "{name}: {lines}");
         assert!(!lines.contains("own-tests run"), "{name}: {lines}");
+    }
+}
+
+/// The check on real inputs agreed while a menu was open, and the write waits
+/// for the menu to close, however long that takes. What a command in a terminal
+/// recorded meanwhile is seen before the write starts: the run ends with the
+/// words of an end at the check itself, and writes nothing. With nothing recorded
+/// it writes. So too when the menu opens only while the run's own read is on its
+/// way, and when the project could not be read in between.
+#[test]
+fn the_write_asks_again_after_the_run_waited() {
+    const AGREE: &str = "831 real-input runs agree with the C.";
+    const NOT: &str = "the program was not written.";
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Wait {
+        Menu,
+        MenuWhileReading,
+        Unread,
+    }
+    type Meanwhile = fn(&App);
+    let finding: Meanwhile = |a| write_own_tests(&a.config.target, "rust-does-not-pass", true);
+    let nothing: Meanwhile = |a| {
+        let _ = with_report(a, all_skipped);
+    };
+    let differ: Meanwhile = |a| {
+        let _ = with_report(a, crate::view::tests::inputs::differ);
+    };
+    let held = |why: &str| format!("{why}: {NOT} {TO_WRITE}");
+    let none = "No real-input run could be compared";
+    let cases: [(&str, Wait, Meanwhile, Option<String>); 7] = [
+        ("still", Wait::Menu, |_| {}, None),
+        (
+            "finding",
+            Wait::Menu,
+            finding,
+            Some(format!("{AGREE} {}", held(FOUND))),
+        ),
+        ("nothing", Wait::Menu, nothing, Some(held(none))),
+        (
+            "differ",
+            Wait::Menu,
+            differ,
+            Some(format!("3 of 831 real-input runs differ: {NOT}")),
+        ),
+        (
+            "reading",
+            Wait::MenuWhileReading,
+            finding,
+            Some(format!("{AGREE} {}", held(FOUND))),
+        ),
+        (
+            "unread",
+            Wait::Unread,
+            finding,
+            Some(format!("{AGREE} {}", held(FOUND))),
+        ),
+        ("unread-still", Wait::Unread, |_| {}, None),
+    ];
+    for (name, wait, meanwhile, end) in cases {
+        let tag = format!("plan-late-{name}");
+        let tmp = TmpDir::new(&tag);
+        let (mut a, log) = finishing_run(&tag, &tmp, RunChoice::Accept);
+        to_the_last_recheck(&mut a, &log);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        assert_eq!(spawned(&mut a).act, Act::CheckInputs);
+        a.log_pass();
+        if wait == Wait::Menu {
+            a.open_menu();
+        }
+        inputs_end(&mut a, 0);
+        assert_eq!(a.plan_run_step(quiet()), Command::None);
+        if wait != Wait::Menu {
+            // The run's read is asked for, and then the run has to wait.
+            assert_eq!(a.plan_run_step(quiet()), Command::None);
+            assert_eq!(a.load_request, Some(LoadWhy::Tick), "{name}");
+        }
+        if wait == Wait::MenuWhileReading {
+            a.open_menu();
+        }
+        if wait == Wait::Unread {
+            let config = a.config.target.join("harness.toml");
+            let whole = std::fs::read_to_string(&config).unwrap();
+            std::fs::write(&config, "[target\n").unwrap();
+            assert!(!a.load_now(), "{name}");
+            assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+            std::fs::write(&config, whole).unwrap();
+            a.request_load(LoadWhy::Tick);
+        } else {
+            assert!(matches!(a.mode, Mode::Menu(_)), "{name}: {:?}", a.mode);
+        }
+        // The read on its way, begun before what is recorded now.
+        if a.load_request.is_some() {
+            assert!(a.load_now(), "{name}");
+            finished_now(&mut a);
+        }
+        for _ in 0..3 {
+            if wait != Wait::Unread {
+                assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+                assert_eq!(a.load_request, None, "{name}: nothing is read for a menu");
+            }
+        }
+        meanwhile(&a);
+        a.mode = Mode::Normal;
+        let Some(end) = end else {
+            the_write(&mut a);
+            continue;
+        };
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
+        assert_eq!(a.load_request, Some(LoadWhy::Tick), "{name}");
+        assert!(a.load_now(), "{name}");
+        finished_now(&mut a);
+        assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}: no write");
+        assert!(a.plan_run.is_none(), "{name}");
+        assert!(last(&a).ends_with(&end), "{name}: {}", last(&a));
+        assert_eq!(
+            last(&a).contains(AGREE),
+            end.contains(AGREE),
+            "{name}: {}",
+            last(&a)
+        );
+        assert!(!a.last_good, "{name}");
+        assert_eq!(logged_times(&a, "the plan run: it writes"), 0, "{name}");
+        let line = a.runlog.events.iter().rev().find(|e| e.words == last(&a));
+        let tone = match name {
+            "differ" => runlog::Tone::Warn,
+            _ => runlog::Tone::Plain,
+        };
+        assert_eq!(line.expect("logged").tone, tone, "{name}");
     }
 }
 
@@ -6078,7 +6225,7 @@ fn with_the_whole_program_check_off_the_write_is_refused_and_said() {
     to_the_last_recheck(&mut a, &log);
     a.snapshot.inputs.whole_program_on = false;
     assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+    the_write_read(&mut a, |a| a.snapshot.inputs.whole_program_on = false);
     let refused = r#"{"k":"error","kind":"refused","message":"export: the program cannot be checked before it is handed over: not run: the whole-program check is not configured for this target (add [oracle.whole_program] args = [...] to harness.toml)"}"#;
     write_ends(&mut a, 1, &[refused.to_string()]);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
@@ -6105,7 +6252,7 @@ fn the_run_writes_only_where_its_dialog_said() {
     assert_eq!(spawned(&mut a).act, Act::CheckInputs);
     inputs_end(&mut a, 0);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
-    let p = spawned(&mut a);
+    let p = the_write(&mut a);
     assert_write_argv(&a, &p);
     // The person's typed values are theirs still.
     assert_eq!(
@@ -6204,7 +6351,7 @@ fn esc_stops_the_end_after_the_step_in_hand() {
     assert_eq!(spawned(&mut a).act, Act::CheckInputs);
     inputs_end(&mut a, 0);
     assert_eq!(a.plan_run_step(quiet()), Command::None);
-    assert_eq!(spawned(&mut a).act, Act::WriteProgram);
+    the_write(&mut a);
     a.plan_run_esc();
     let to = beside(&a.config.target);
     write_ends(&mut a, 0, &written_events(&to));

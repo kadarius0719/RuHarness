@@ -286,7 +286,7 @@ fn no_run_compared_blames_the_c_program_only_for_its_own_skips() {
 }
 
 /// Three runs of 831 differ, the first gone when u001-katajainen is C.
-pub(super) fn differ(r: &mut Report) {
+pub(crate) fn differ(r: &mut Report) {
     r.counts.identical = 828;
     r.counts.different = 3;
     for (i, input) in ["samples/a.txt", "samples/b.txt", "test/big.txt"]

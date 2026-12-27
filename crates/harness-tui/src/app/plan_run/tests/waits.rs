@@ -218,7 +218,7 @@ fn at_the_write(a: &mut App, log: &Path) {
 
 fn writing(a: &mut App, log: &Path) {
     at_the_write(a, log);
-    assert_eq!(spawned(a).act, Act::WriteProgram);
+    the_write(a);
 }
 
 /// Every place at which a run goes by the project, and every kind of thing
@@ -1157,7 +1157,7 @@ fn real_inputs_are_decided_by_the_next_good_read_whatever_the_row_said_before() 
         finished_now(&mut a);
         assert_eq!(a.snapshot.inputs.row(), Row::Agree, "{name}");
         assert_eq!(a.plan_run_step(quiet()), Command::None, "{name}");
-        let p = spawned(&mut a);
+        let p = the_write(&mut a);
         assert_write_argv(&a, &p);
     }
 }

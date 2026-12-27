@@ -677,6 +677,9 @@ struct Finishing {
     step: FinishStep,
     /// Its command was handed to the loop to spawn.
     started: bool,
+    /// Its read of the project was asked for since the run last waited: the
+    /// write starts on no other.
+    looked: bool,
     /// The last re-check's words (green), said first.
     recheck: Option<(String, bool)>,
     /// The sentences the steps said, in order.
@@ -2002,6 +2005,7 @@ impl App {
     /// run: at once when no read is on its way, else with the first that has
     /// failed since, whatever was asked for after it.
     fn plan_run_waits(&mut self, now: Instant) {
+        self.plan_run_look_again();
         let idle = !self.chat.owes_output();
         let wall = self.runlog.wall_now();
         let reading = self.load_request.is_some() || self.loading;

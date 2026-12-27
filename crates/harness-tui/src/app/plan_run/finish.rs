@@ -128,6 +128,7 @@ impl App {
             recheck,
             said: Vec::new(),
             state: None,
+            looked: false,
         };
         if self.program_missing().is_some() {
             self.plan_run_done(f.recheck);
@@ -195,14 +196,10 @@ impl App {
                     .push("Give the program its name on the Program row to write it.".into());
                 self.plan_run_finish_done(f);
             }
-            Consent::Named { folder, name } => {
-                let shown = self.shown_path(&folder, usize::MAX);
-                self.plan_run_said(
-                    format!("the plan run: it writes the Rust program to {shown} as {name}"),
-                    runlog::Tone::Plain,
-                );
+            Consent::Named { .. } => {
                 f.step = FinishStep::Write;
                 f.started = false;
+                f.looked = false;
                 if let Some(run) = self.plan_run.as_mut() {
                     run.recheck = None;
                     run.finishing = Some(f);
@@ -246,6 +243,10 @@ impl App {
                 return Command::None;
             }
             if self.chat.turn || self.quiet_why(now).is_some() {
+                self.plan_run_look_again();
+                return Command::None;
+            }
+            if f.step == FinishStep::Write && !self.plan_run_write_may_start(&f) {
                 return Command::None;
             }
             let gated = match f.step {
@@ -281,6 +282,59 @@ impl App {
             FinishStep::Write => self.plan_run_write_ended(f),
         }
         Command::None
+    }
+
+    /// The run waited: what it read of the project before that says nothing of
+    /// what was recorded meanwhile, so its write waits for a read of its own.
+    pub(super) fn plan_run_look_again(&mut self) {
+        if let Some(f) = self.plan_run.as_mut().and_then(|r| r.finishing.as_mut()) {
+            f.looked = false;
+        }
+    }
+
+    /// Whether the write may start now, with nothing in its way: only on a read
+    /// of the project that was asked for after the run last waited, and that
+    /// holds nothing against it. The run may have waited for hours behind an
+    /// open menu, while a command in a terminal recorded a finding. Where
+    /// something holds the write back by then, the run ends as it would have at
+    /// the end of the check on real inputs. The first call asks for the read.
+    fn plan_run_write_may_start(&mut self, f: &Finishing) -> bool {
+        if !f.looked {
+            self.request_load(LoadWhy::Tick);
+            if let Some(f) = self.plan_run.as_mut().and_then(|r| r.finishing.as_mut()) {
+                f.looked = true;
+            }
+            return false;
+        }
+        if self.load_request.is_some() || self.loading {
+            return false;
+        }
+        let mut f = f.clone();
+        match self.snapshot.inputs.row() {
+            // Another check was made meanwhile: what the run said of its own no
+            // longer stands.
+            InputsRow::Differ | InputsRow::NoLink => {
+                f.said.clear();
+                self.plan_run_inputs_ended(f);
+                return false;
+            }
+            InputsRow::NoneCompared | InputsRow::NoRun => f.said.clear(),
+            _ => {}
+        }
+        if !self.snapshot.held_back().is_empty() {
+            self.plan_run_to_write(f);
+            return false;
+        }
+        if let Some(Consent::Named { folder, name }) =
+            self.plan_run.as_ref().map(|r| r.finish.clone())
+        {
+            let shown = self.shown_path(&folder, usize::MAX);
+            self.plan_run_said(
+                format!("the plan run: it writes the Rust program to {shown} as {name}"),
+                runlog::Tone::Plain,
+            );
+        }
+        true
     }
 
     /// The write the run starts: the person's own act's command, with
