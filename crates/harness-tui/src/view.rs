@@ -8273,6 +8273,11 @@ pub(crate) mod tests {
     mod test_program_strength;
     /// A project of tools.
     mod tools;
+    /// While the project cannot be read: the standing line, the card, the one
+    /// Next step, and a good read taking it all away (2026-12-27).
+    mod unread;
+    /// While the project cannot be read, nothing that goes by it starts.
+    mod unread_starts;
     /// Every Next line has a step Space can do; an answer cut short says
     /// what to raise (2026-12-16).
     mod ways_out;
