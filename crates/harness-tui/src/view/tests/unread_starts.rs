@@ -17,7 +17,9 @@ use crate::app::setup::Setup;
 use crate::app::LoadWhy;
 use crate::menu::Action;
 use crate::testutil::TmpDir;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::ExitStatus;
 
 const REFUSED: &str = "Nothing was started: the project cannot be read. i says why, g reads again.";
 
@@ -294,6 +296,135 @@ fn a_set_up_that_had_no_step_left_did_not_stop() {
     mistake.mend();
     lands(&mut app);
     assert_eq!(app.start_chain_step(), Command::None);
+}
+
+/// Esc stopped the set-up, and the read after its step failed: the screen
+/// says that Esc stopped it, since it did, and names Space only for reading
+/// again. Esc while the scan ran; and Esc between the scan's end and its
+/// read, when the note said that Space goes on from here until the read
+/// failed. Nothing more starts, now or after a good read.
+#[test]
+fn what_esc_stopped_the_screen_says_esc_stopped() {
+    for running in [true, false] {
+        let (_tmp, root, mut app) = to_the_tool(&format!("unread-esc-{running}"));
+        let scan = opened(&mut app, &root);
+        app.on_spawned(&scan);
+        if running {
+            press(&mut app, KeyCode::Esc);
+            assert!(app.start.chain.as_ref().is_some_and(|c| c.stop));
+        }
+        let mistake = Mistake::in_config(&app);
+        app.on_child_exit(ExitStatus::from_raw(0));
+        if !running {
+            press(&mut app, KeyCode::Esc);
+            let note = app.start.note.clone().unwrap();
+            assert!(note.ends_with("Space goes on from here"), "{note}");
+        }
+        assert!(!app.load_now());
+        assert_eq!(app.setup_step(), Command::None);
+        assert_eq!(app.start_chain_step(), Command::None);
+        assert_eq!(
+            (app.setup.clone(), app.start.chain.is_some()),
+            (None, false)
+        );
+        assert!(!said(&app).contains("The set-up stopped"), "{}", said(&app));
+        let s = screen(&mut app, "Esc, then a read that failed");
+        let w = words(&s);
+        assert!(
+            w.contains(
+                "i says why, Space reads again. Esc stopped the set-up after the step in hand"
+            ),
+            "{s}"
+        );
+        assert_eq!(w.matches("Space").count(), 1, "{s}");
+        assert_eq!(press(&mut app, KeyCode::Char(' ')), Command::Reload);
+        mistake.mend();
+        lands(&mut app);
+        assert_eq!(app.setup_step(), Command::None);
+        assert_eq!(app.start_chain_step(), Command::None);
+        assert!(!screen(&mut app, "read again").contains("Esc stopped"));
+    }
+}
+
+/// Any other note of the start screen that names Space goes with the first
+/// read that fails, and the reason's line takes its place: here "press Space
+/// again", said when the pieces changed under the run's dialog. One that
+/// does not name it stays.
+#[test]
+fn a_note_that_names_space_goes_when_the_read_fails() {
+    let tmp = TmpDir::new("unread-note");
+    let mut app = up(live_app("unread-note", &tmp));
+    for (note, stays) in [
+        (
+            "Run the plan: the pieces changed since the dialog opened — press Space again",
+            false,
+        ),
+        ("the chat has a draft — send or clear it first", true),
+    ] {
+        app.start.note = Some(note.into());
+        let mistake = Mistake::in_config(&app);
+        fails(&mut app, LoadWhy::Tick);
+        let w = words(&screen(&mut app, "a note, then unread"));
+        assert_eq!(w.contains(note), stays, "{w}");
+        assert_eq!(w.contains("parse error in harness.toml: line "), !stays);
+        assert!(!w.contains("press Space"), "{w}");
+        mistake.mend();
+        lands(&mut app);
+    }
+}
+
+/// The begin chain on a tool not scanned yet: the check-up of this computer
+/// ended well, the read after it failed, and the scan was still to come. The
+/// chain itself ends there and says that the set-up stopped, as it did.
+#[test]
+fn the_chain_ends_before_its_scan_and_says_so() {
+    let (_tmp, root, mut app) = to_the_tool("unread-chain-scan");
+    let read = crate::load::read_tool(&root, Some(ID)).unwrap();
+    app.setup = None;
+    app.open_tool(ID.into(), read);
+    assert!(app.snapshot.units.is_empty() && !app.in_project_view());
+    app.start_chain_begin(true, None);
+    let Command::Spawn(check) = app.start_chain_step() else {
+        panic!("no check-up: {:?}", app.start.note)
+    };
+    assert_eq!(check.act, Act::CheckUp);
+    let _m = Mistake::in_config(&app);
+    ended(&mut app, &check, 0);
+    app.request_load(LoadWhy::Reaped);
+    assert!(!app.load_now());
+    assert_eq!(app.setup, None);
+    assert_eq!(app.setup_step(), Command::None);
+    assert!(app.start.chain.is_some());
+    assert_eq!(app.start_chain_step(), Command::None);
+    assert!(app.start.chain.is_none());
+    let w = words(&screen(&mut app, "the chain, before its scan"));
+    assert!(
+        w.contains("The set-up stopped: parse error in migration/tools/t-unlzg/harness.toml: line"),
+        "{w}"
+    );
+}
+
+/// The set-up ends while the person types into a box: no key is named, since
+/// leaving the box would lose the words, and the sentence ends at its stop.
+#[test]
+fn the_set_ups_end_while_typing_names_no_way_out() {
+    let (_tmp, root, mut app) = to_the_tool("unread-typing");
+    let scan = opened(&mut app, &root);
+    app.start_close();
+    app.start.chain = None;
+    app.mode = Mode::Note {
+        input: "try".into(),
+        unit: "u-hash".into(),
+        attempt: "a-0123456789ab".into(),
+    };
+    let _m = Mistake::in_config(&app);
+    ended(&mut app, &scan, 0);
+    assert!(!app.load_now());
+    assert_eq!(app.setup_step(), Command::None);
+    assert_eq!(
+        said(&app),
+        "The set-up stopped: the project cannot be read."
+    );
 }
 
 /// A step of the set-up failed and so did the read after it: what stopped

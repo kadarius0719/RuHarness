@@ -1182,20 +1182,6 @@ impl App {
         }
     }
 
-    /// The card `i` opens, its title and lines: the pieces; while the
-    /// project cannot be read, why comes first, alone when there are no
-    /// pieces to say anything of.
-    fn start_card(&self) -> (&'static str, Vec<String>) {
-        match self.unread_part() {
-            Some(part) if self.snapshot.units.is_empty() => (super::unread::TITLE, part),
-            Some(mut part) => {
-                part.extend(self.start_pieces_card());
-                (PIECES_TITLE, part)
-            }
-            None => (PIECES_TITLE, self.start_pieces_card()),
-        }
-    }
-
     /// The pieces' card: every piece, in the plan's order, with what a run
     /// would do with it and, for a piece it leaves, why.
     pub(crate) fn start_pieces_card(&self) -> Vec<String> {
@@ -1255,9 +1241,11 @@ impl App {
             KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help { scroll: 0 },
             KeyCode::Char('L') => self.open_log(),
             KeyCode::Char('i') => {
-                let (title, lines) = self.start_card();
+                // While the project cannot be read, why comes first.
+                let mut lines = self.unread_part().unwrap_or_default();
+                lines.extend(self.start_pieces_card());
                 self.mode = Mode::Explain {
-                    title: title.into(),
+                    title: PIECES_TITLE.into(),
                     lines,
                     scroll: 0,
                     back: None,

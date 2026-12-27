@@ -51,6 +51,13 @@ pub struct Chain {
     pub failed: Option<Failed>,
 }
 
+/// The start screen's note when Esc stopped the chain.
+const ESC_STOPPED: &str = "Stopped after the step in hand — Space goes on from here";
+
+/// The same while the project cannot be read: the screen's own line says
+/// what Space does then.
+const ESC_STOPPED_UNREAD: &str = "Esc stopped the set-up after the step in hand";
+
 /// Where the chain stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed {
@@ -133,10 +140,28 @@ impl App {
         }
     }
 
-    /// The chain ended on Esc: the screen says so.
+    /// The chain ended on Esc: the screen says so, and that Space goes on
+    /// only when it does (while the project cannot be read it reads again).
     fn start_chain_stopped(&mut self) {
         self.start.chain = None;
-        self.start.note = Some("Stopped after the step in hand — Space goes on from here".into());
+        let words = match self.unread() {
+            None => ESC_STOPPED,
+            Some(_) => ESC_STOPPED_UNREAD,
+        };
+        self.start.note = Some(words.into());
+    }
+
+    /// The first read that failed: no note of the start screen goes on
+    /// naming Space for anything but reading again. That Esc stopped the
+    /// set-up is still said; any other such note was of what Space did until
+    /// now.
+    pub(crate) fn start_note_unread(&mut self) {
+        let note = &mut self.start.note;
+        if note.as_deref() == Some(ESC_STOPPED) {
+            *note = Some(ESC_STOPPED_UNREAD.into());
+        } else if note.as_deref().is_some_and(|n| n.contains("Space")) {
+            *note = None;
+        }
     }
 
     /// The chain's next step once nothing runs: the command to spawn, else
@@ -182,8 +207,8 @@ impl App {
         // The read after its last step failed: it ends there. That it
         // stopped is said only when a step was left (the same ones as
         // below); else that the project cannot be read is all there is to
-        // say, and the screen says it.
-        if self.unread().is_some() {
+        // say, and the screen says it. One that Esc stopped says that, below.
+        if self.unread().is_some() && !c.stop {
             let scan =
                 self.next_step_as_read(true).and_then(|a| a.action) == Some(Action::Act(Act::Scan));
             let left = c.check

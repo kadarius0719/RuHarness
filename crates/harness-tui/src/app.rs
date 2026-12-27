@@ -2121,7 +2121,9 @@ impl App {
             Err(e) => {
                 let asked = why == LoadWhy::Key;
                 let new = self.last_load_error.as_deref() != Some(e.as_str());
-                self.last_load_error = Some(e.clone());
+                if self.last_load_error.replace(e.clone()).is_none() {
+                    self.start_note_unread();
+                }
                 self.read_failed(&e, asked || new, asked);
                 if why >= LoadWhy::Reaped {
                     self.chat_after_read(Some(&e));

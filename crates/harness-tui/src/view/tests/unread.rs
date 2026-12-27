@@ -15,7 +15,7 @@ use crate::app::asks::tests::{ask, press, said, transcript};
 use crate::app::plan_report::{self, Ended, Outcome, Piece, Record};
 use crate::app::recheck_run::RecheckRun;
 use crate::app::start_view::PIECES_TITLE;
-use crate::app::unread::{part_of, TITLE};
+use crate::app::unread::part_of;
 use crate::app::LoadWhy;
 use crate::menu::Action;
 use crate::testutil::TmpDir;
@@ -925,11 +925,12 @@ fn the_start_screen_says_so_and_only_reads_again() {
     }
 }
 
-/// Before a program is cut into pieces the start screen has no card on `i`:
-/// the reason alone, under its own title, and the key is named "why". With
-/// the project read, neither is there.
+/// Before a program is cut into pieces the start screen names no `i`, though
+/// the key opens the pieces' card, which says so. While the project cannot be
+/// read the same card has the reason first, and the key is named "why". With
+/// the project read again, as before. True: the plan, which cuts it, is gone.
 #[test]
-fn where_the_start_screen_had_no_card_i_says_why_alone() {
+fn before_the_pieces_the_start_screens_card_has_the_reason_too() {
     let mut app = app_of(ZOPFLI, "unread-start-none");
     std::fs::remove_file(app.config.ledger().plan_path()).unwrap();
     lands(&mut app);
@@ -937,14 +938,20 @@ fn where_the_start_screen_had_no_card_i_says_why_alone() {
     let mut app = up(app);
     let s = screen(&mut app, "no pieces yet");
     assert!(!s.contains("i  "), "{s}");
+    press(&mut app, KeyCode::Char('i'));
+    let before = card(&app);
+    let none = vec!["It is not cut into pieces yet.".to_string()];
+    assert_eq!(before, (PIECES_TITLE.to_string(), none));
+    press(&mut app, KeyCode::Esc);
     let mistake = Mistake::in_config(&app);
     fails(&mut app, LoadWhy::Tick);
     let s = screen(&mut app, "no pieces yet, unread");
     assert!(s.contains("i  why"), "{s}");
     press(&mut app, KeyCode::Char('i'));
     let (title, lines) = card(&app);
-    assert_eq!(title, TITLE);
-    assert_eq!(Some(lines), app.unread_part());
+    let part = part_of(&lines);
+    assert_eq!(Some(part), app.unread_part().as_deref());
+    assert_eq!((title, lines[part.len()..].to_vec()), before);
     screen(&mut app, "no pieces yet, i");
     mistake.mend();
     lands(&mut app);

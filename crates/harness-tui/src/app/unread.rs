@@ -20,10 +20,6 @@ use std::path::Path;
 /// The standing line's start.
 pub const CANNOT_READ: &str = "Cannot read the project";
 
-/// The title of the card `i` opens where it had none of its own: the part
-/// of [`App::unread_part`] alone.
-pub const TITLE: &str = "The project cannot be read";
-
 /// The one Next step.
 pub const READ_AGAIN: &str = "Read the project again";
 
@@ -170,16 +166,20 @@ impl App {
         self.unread_notice = self.notice.as_ref().map(|n| n.at);
     }
 
+    /// [`App::say_unread`] with the way out after `words`, where there is
+    /// one to name.
+    fn say_unread_way(&mut self, words: &str) {
+        let said = format!("{words} {}", self.unread_way());
+        self.say_unread(said.trim_end().to_string());
+    }
+
     /// The last guard of what goes by the project: `true` while it cannot
     /// be read, and then said, with the way out, that nothing was started.
     pub(super) fn refused_unread(&mut self) -> bool {
         if self.unread().is_none() {
             return false;
         }
-        let way = self.unread_way();
-        self.say_unread(format!(
-            "Nothing was started: the project cannot be read. {way}"
-        ));
+        self.say_unread_way("Nothing was started: the project cannot be read.");
         // The start screen has no notice row, and its action says the way.
         if self.start.up {
             self.start.note = Some("Nothing was started: the project cannot be read.".into());
@@ -194,10 +194,7 @@ impl App {
             return;
         };
         self.setup = None;
-        let way = self.unread_way();
-        self.say_unread(format!(
-            "The set-up stopped: the project cannot be read. {way}"
-        ));
+        self.say_unread_way("The set-up stopped: the project cannot be read.");
         if self.start.up {
             self.start.chain = None;
             self.start.note = Some(format!("The set-up stopped: {why}"));
