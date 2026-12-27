@@ -572,8 +572,9 @@ in [DECISIONS.md](../DECISIONS.md).
 
 - On **Linux**: never built there. On **Windows**: not tried.
 - By **anyone outside this project**.
-- With a **model called directly**: every answer so far came through the hand-off (a question
-  file, an answer file); the direct connection is written and has never been used.
+- With **a paid model service called directly**. The direct connection was used twice, on 2026-09-19,
+  on one piece of zopfli with a very small model on this computer; neither try gave Rust that passed.
+  Every accepted answer came through the hand-off (a question file, an answer file).
 - **A library as the finished thing** (a Rust crate with the same C interface, no program around
   it).
 - **A library's own tests by the tool:** `harness own-tests` needs a program to hand to the tests.
