@@ -14,8 +14,8 @@ The map needs a folder of C files in which one file has its own `main()`, and C 
 | needs a library beyond the system's C library | The map tries the maths library (`-lm`) and zlib (`-lz`) by itself. A program that needs another one shows `did not link`, and there is no setting to add it: it does not fit yet. |
 | is run as `prog [flags] file` | It fits. The tool tries it with no flags; give up to four with `--run-with` ([below](#accept-tool-and-target)). |
 | is run in another way: a sub-command, a flag with `=` in it, two files | Its pieces can move, but the one that holds `main` waits for a check of the whole program, so the Rust program cannot be written out yet. |
-| reads the environment (`getenv`) or handles signals (`signal`, `raise`) | Such a piece waits for your yes. `harness allow` lists them; `harness allow <piece> environment` says what the yes means, and records it only with `--yes`. |
-| starts other programs, uses the network, or loads code while it runs (`dlopen`) | The piece that does it stays in C, and its card says why. The others can move, but the one that holds `main` moves last, after all the others, so the program is not finished. |
+| reads the environment with `getenv`, or uses `signal` or `raise` | Such a piece waits for your yes. `harness allow` lists them; `harness allow <piece> environment` (or `signals`) says what the yes means; adding `--yes` records it. |
+| starts or signals other programs, uses the network, sets environment variables (`setenv`), handles signals in other ways (`sigaction`, `alarm`), loads code while it runs (`dlopen`) or makes raw system calls (`syscall`) | That piece stays in C. The others can move, but the one that holds `main` waits for all of them, so the program is not finished. |
 
 For a mapped project, add `--tool t-<name>` to the `harness allow` commands.
 
