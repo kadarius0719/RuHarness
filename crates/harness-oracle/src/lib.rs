@@ -4332,6 +4332,8 @@ mod tests {
     /// present, otherwise a minimal in-memory equivalent covering the unit.
     #[test]
     fn smoke_compute_inputs_zopfli() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/zopfli");
         let target = TargetContext::load(&root).expect("harness.toml loads");
         let facts_path = Ledger::of(&target).facts_path();

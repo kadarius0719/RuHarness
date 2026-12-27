@@ -97,6 +97,8 @@ mod tests {
 
     /// A target whose `[oracle]` table is `oracle`.
     fn target(tmp: &TempDir, oracle: &str) -> TargetContext {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let root = tmp.path();
         std::fs::write(
             root.join("harness.toml"),

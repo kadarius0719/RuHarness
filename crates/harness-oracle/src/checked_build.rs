@@ -1058,6 +1058,8 @@ mod tests {
     /// How many were tried and how many not is said beside what was found.
     #[test]
     fn a_search_cut_short_says_so() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let root = std::env::temp_dir();
         let config =
             toml::from_str("schema_version = 1\n[target]\nname = \"t\"\nsource_dir = \"src\"\n")

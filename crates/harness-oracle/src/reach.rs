@@ -973,6 +973,8 @@ mod tests {
     /// alone. Its scenario ran both functions, and the map says so.
     #[test]
     fn a_piece_of_data_alone_is_not_counted_as_one_that_was_run() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let tmp = TempDir::new("reach-data-alone");
         let root = tmp.path();
         let put = |rel: &str, text: &str| {
@@ -1479,6 +1481,8 @@ mod tests {
     /// the README is told.
     #[test]
     fn a_report_on_disk_is_older_than_a_changed_file_beside_the_inputs() {
+        // The test process's own adoption file, never the person's.
+        harness_core::adopt::testing::adoption_file();
         let tmp = TempDir::new("reach-older-file");
         let root = tmp.path();
         std::fs::create_dir_all(root.join("d")).expect("folder");

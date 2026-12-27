@@ -453,6 +453,8 @@ fn a_root_that_is_or_holds_the_home_folder_is_refused() {
 
 #[test]
 fn objects_and_dependency_lists_are_deleted_after_the_run() {
+    // The test process's own adoption file, never the person's.
+    harness_core::adopt::testing::adoption_file();
     let tmp = project(
         "deleted",
         &[
@@ -515,6 +517,8 @@ fn repo() -> PathBuf {
 
 #[test]
 fn zopfli_maps_to_its_committed_target() {
+    // The test process's own adoption file, never the person's.
+    harness_core::adopt::testing::adoption_file();
     let root = repo().join("targets/zopfli");
     let config = harness_core::config::TargetConfig::load(&root).expect("harness.toml");
     let map = map_folder(
@@ -555,6 +559,8 @@ fn zopfli_maps_to_its_committed_target() {
 
 #[test]
 fn a_benchmark_case_maps_to_the_include_folder_bench_init_writes() {
+    // The test process's own adoption file, never the person's.
+    harness_core::adopt::testing::adoption_file();
     let root = repo().join("targets/tractor/cases/Hidden-Tests/B01_organic/ima_decode_lib");
     let config = harness_core::config::TargetConfig::load(&root).expect("harness.toml");
     assert_eq!(config.target.include_dirs(), ["test_case/include"]);
