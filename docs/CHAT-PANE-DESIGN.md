@@ -746,7 +746,7 @@ Focus order: Files → View → Chat → Files. In the chat, letters are text.
 | `F1`, or `[?]` in the title | help |
 
 - **Esc never leaves the chat.**
-- **While a run of the plan is on, or a re-check of two or more pieces checked elsewhere,
+- **While a run of the plan is on, or the re-check of all pieces checked elsewhere,
   `Esc` is that run's key** (2026-12-27): it stops the run, in the chat too. The buttons then
   read `[Decline]` and `[Hold]`, without `Esc`, and the bottom row names Esc there only as
   `Esc stop the run` or `Esc stop the re-check`. The table above and the labels quoted in

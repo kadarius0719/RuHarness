@@ -190,7 +190,7 @@ The screen and the command line use different words for the same things:
   cockpit reads was saved with a mistake (`harness.toml`, for one). The line stays until a
   read succeeds; the screen shows the project as it was last read. `i` has the whole
   reason. Put the file right, then press Space or `g` (`g` while a run is on). Until then
-  the run of the plan, the re-check on this computer of two or more pieces checked
+  the run of the plan, the re-check on this computer of all pieces checked
   elsewhere, and the set-up do not start. A run of the plan or such a re-check that was
   already on waits: it starts nothing and decides nothing until the project can be read,
   then goes on by itself. Esc stops it.
