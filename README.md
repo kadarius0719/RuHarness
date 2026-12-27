@@ -7,7 +7,7 @@
 An AI may write the Rust. It never decides whether the Rust is right:<br>
 a judge runs the C and the Rust side by side and compares what they do.
 
-[Try it](#try-it-in-five-minutes) · [Your own program](#your-own-program) · [How it works](#how-it-works) · [Pick your door](#pick-your-door) · [Questions](#questions-people-ask)
+[Try it](#try-it-in-five-minutes) · [Your own program](#your-own-program) · [What it can do yet](#what-it-can-and-cannot-do-yet) · [How it works](#how-it-works) · [Pick your door](#pick-your-door) · [Questions](#questions-people-ask)
 
 </div>
 
@@ -139,6 +139,24 @@ Rather one piece at a time? At step 3 press `d`, go to a piece, and Space takes 
 
 Read on: [Will my program fit?](docs/topics/map.md#will-my-program-fit) · [The cockpit on one page](docs/topics/cockpit.md)
 
+## What it can and cannot do yet
+
+**It has done this.** Three C programs moved to Rust whole: cmark, cJSON (a library, with a small program around it) and zstd (about 45,000 lines). Each result builds with cargo alone. lz4, liblzg and zopfli are part done.
+
+**Not yet, or never tried:**
+
+- Nobody outside this project has used it.
+- Other computers: all of this was run on one Mac. Windows was not tried. On Linux there is no safety box (the locked-down space where a model's code runs), and our automatic tests there have failed since September 2026.
+- A C library as a finished Rust crate, with no program around it, was never made.
+- `harness run` with a model answering by itself was never done on a real program, and an Anthropic API key was never tried. The answers came from the cockpit's chat, or from question and answer files.
+- zstd's Rust is a faithful translation, not safe Rust, and no person has reviewed it.
+- The checks cover what was run. On cJSON the judge passed two revisions that crashed some of cJSON's own tests: run your tests too.
+- No check sends your program a signal, such as Ctrl-C.
+- Speed is not promised. In zstd's own short benchmark the C was about twice as fast compressing and five times as fast decompressing.
+- It is slow, one piece at a time: one run on ten pieces of cmark took 2 hours 23 minutes and moved eight of them.
+
+[The full count](docs/STATUS.md) has every program tried and what the numbers do not say.
+
 ## Pick your door
 
 | I want to… | Go here |
@@ -186,7 +204,7 @@ A folder of its own, outside your project, holding the program in Rust. `cargo b
 
 Yes. On a working copy of cmark, the reference program for CommonMark (Markdown), all 19 pieces were moved, the program's start among them. The result builds with cargo alone and gave the same output as the C on 21,606 runs over 831 real input files.
 
-On zstd (150 C files; the `zstd` program is about 45,000 lines) all 46 pieces were moved, the program's start among them. The result is about 70,000 lines of Rust and builds with cargo alone, with no C left. It gives the same output as the C on 48 named runs of the program (help, version, writing and removing files, threads, wrong uses, listing, the environment, input on standard input as a file and through a pipe and, since 2026-12-25, compressing with a dictionary and training one) and on 29,520 runs over 820 files in 36 forms of the command. Read those numbers with care. 7,078 of the runs end with the same error on both sides. By the tool's own count the 48 named runs reach 781 of the 1,563 functions it could watch in the C, and in 7 of the 46 pieces no named run was seen to run a function (one more piece has no function the tool could watch). So the tool watched 7,200 of the runs over real files (the first 200 files, in all 36 forms): with those, 914 of the 1,563 functions were seen to run, and 3 of the 7 pieces are reached, the Huffman decoder among them. Four pieces are reached by no named run and no watched run (the benchmark's own functions and the makers of test data among them, by their names): as far as the records tell, those rest on their own test programs. About four in ten of the functions the tool could watch were not seen to run in any of these runs; the other 22,320 runs over real files were compared and not watched. The runs were chosen by the session that did the work, widened after a critic found the first comparison (eight forms, 86 runs that really decompressed) too narrow. The dictionary runs are narrow too: one dictionary to compress with, and training in two of its three ways on one file, zstd's own header. And decompressing with a dictionary, `--patch-from`, folders and the benchmark were never compared by the tool's own runs. Since 2026-12-25 the tool runs a project's own tests too (`harness own-tests`), and zstd's own pass with the Rust program: its main test script in its default form (55 sections: folders, a named pipe, dictionaries, round trips and listing among them) and all 64 of its command-line tests end with 0, as they do with the C, and fail when given a stand-in that only fails. That counts each test command's exit code, twice run, on one Mac; zstd's large-data tests (its script skips them unless asked), its fuzzers and the test programs of its library were not run, and the file that says how to run the two suites was written by the session that did the work. Speed was never measured by the tool. One thing was seen: in zstd's own short built-in benchmark, which its test script runs on 64 KB samples, the Rust program printed about half the C's speed compressing and about a fifth decompressing, with the same compressed sizes. It is a faithful translation, not safe Rust: about 12,000 of its lines are glue that holds `unsafe`. And every answer came from a model through the hand-off; the tool has never called a model itself on a real program. The README the tool writes beside a finished program says the tool's own counts itself, under "How far the checks reach"; it does not yet say anything of a run of the project's own tests.
+On zstd (150 C files; the `zstd` program is about 45,000 lines) all 46 pieces were moved, the program's start among them. The result is about 70,000 lines of Rust and builds with cargo alone, with no C left. It gives the same output as the C on 48 named runs of the program (help, version, writing and removing files, threads, wrong uses, listing, the environment, input on standard input as a file and through a pipe and, since 2026-12-25, compressing with a dictionary and training one) and on 29,520 runs over 820 files in 36 forms of the command. Read those numbers with care. 7,078 of the runs end with the same error on both sides. By the tool's own count the 48 named runs reach 781 of the 1,563 functions it could watch in the C, and in 7 of the 46 pieces no named run was seen to run a function (one more piece has no function the tool could watch). So the tool watched 7,200 of the runs over real files (the first 200 files, in all 36 forms): with those, 914 of the 1,563 functions were seen to run, and 3 of the 7 pieces are reached, the Huffman decoder among them. Four pieces are reached by no named run and no watched run (the benchmark's own functions and the makers of test data among them, by their names): as far as the records tell, those rest on their own test programs. About four in ten of the functions the tool could watch were not seen to run in any of these runs; the other 22,320 runs over real files were compared and not watched. The runs were chosen by the session that did the work, widened after a critic found the first comparison (eight forms, 86 runs that really decompressed) too narrow. The dictionary runs are narrow too: one dictionary to compress with, and training in two of its three ways on one file, zstd's own header. And decompressing with a dictionary, `--patch-from`, folders and the benchmark were never compared by the tool's own runs. Since 2026-12-25 the tool runs a project's own tests too (`harness own-tests`), and zstd's own pass with the Rust program: its main test script in its default form (55 sections: folders, a named pipe, dictionaries, round trips and listing among them) and all 64 of its command-line tests end with 0, as they do with the C, and fail when given a stand-in that only fails. That counts each test command's exit code, twice run, on one Mac; zstd's large-data tests (its script skips them unless asked), its fuzzers and the test programs of its library were not run, and the file that says how to run the two suites was written by the session that did the work. Speed was never measured by the tool. One thing was seen: in zstd's own short built-in benchmark, which its test script runs on 64 KB samples, the Rust program printed about half the C's speed compressing and about a fifth decompressing, with the same compressed sizes. It is a faithful translation, not safe Rust: about 12,000 of its lines are glue that holds `unsafe`. And every answer came from a model through the hand-off (a question file and an answer file); the tool did not call a model itself. The README the tool writes beside a finished program says the tool's own counts itself, under "How far the checks reach"; it does not yet say anything of a run of the project's own tests.
 
 [What has been run, and what never was](docs/STATUS.md) keeps the honest count: every program tried, how far it got, and what the numbers do not say. An independent critic was asked whether any of this is cheating or claimed falsely; [its report](docs/reviews/2026-12-23-critic-is-the-result-real.md) is kept whole.
 
@@ -197,7 +215,7 @@ It is young. zstd is the largest program it has finished whole; the others are s
 <details>
 <summary><b>Where does it run, and what does it touch?</b></summary>
 
-- **Where.** macOS only, for now. On Linux it runs only without its safety box (a locked-down space for running code a model wrote). Windows has not been tried.
+- **Where.** macOS only, for now. On Linux it has no safety box (a locked-down space for running code a model wrote), and its automatic tests fail there. Windows has not been tried.
 - **What it touches.** One folder, `migration/`, inside the project, plus one small trust file in your Library folder. Your C files are never changed.
 - **Who it is for.** Anyone with a C program they want in Rust without reading every line of the translation. A careful non-programmer can follow the guides.
 
