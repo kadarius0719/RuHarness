@@ -186,10 +186,11 @@ The screen and the command line use different words for the same things:
   ones first, the judge's and your scenarios under headings of their own.
 - A greyed menu item says what it does and why it cannot run now, under the menu.
 - `Cannot read the project: shown as last read. i says why, g reads again.`: a file the
-  cockpit reads was saved with a mistake (often `harness.toml`). The line stays until a
+  cockpit reads was saved with a mistake (`harness.toml`, for one). The line stays until a
   read succeeds; the screen shows the project as it was last read. `i` has the whole
   reason. Put the file right, then press Space or `g`. Until then the run of the
-  plan, the re-check of all pieces and the set-up do not start. A run or a re-check that
+  plan, the re-check on this computer of pieces checked elsewhere, and the set-up do not
+  start. A run or a re-check that
   was already going is not stopped by this: at most of its steps it goes on by the project
   as it was last read.
 
