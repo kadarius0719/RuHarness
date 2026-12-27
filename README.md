@@ -44,7 +44,17 @@ flowchart LR
 
 ## Try it in five minutes
 
-On a Mac, with Apple's developer tools and [Rust](https://rustup.rs) installed:
+**What you need**
+
+| | |
+|---|---|
+| **A Mac** | All we have run was on one Mac, with Apple silicon. |
+| **Apple's developer tools** | `xcode-select --install` puts them there. |
+| **Rust 1.90 or newer** | From [rustup](https://rustup.rs), not from Homebrew. If yours is older: `rustup update stable`. |
+| **Something that writes the Rust** | Not for the demo, only for your own program: [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`), or [another way](docs/topics/models.md#without-claude-code). |
+| **Time and disk** | Building the three programs took under two minutes on our Mac; a first build can take several minutes for each. Moving a made-up program of 30 pieces took about 1 GB of disk. |
+
+**Install it**
 
 ```bash
 git clone https://github.com/kadarius0719/RuHarness.git ~/code/RuHarness && cd ~/code/RuHarness
@@ -58,7 +68,15 @@ cargo install --locked --path crates/harness-cli && cargo install --locked --pat
 harness doctor
 ```
 
-`harness doctor` looks at your computer and says, line by line, what is there and what is missing, with the line to type for anything missing. When it ends with `this computer is ready to migrate a C program`, see the judge at work, in half a minute, with no model and no account:
+`harness doctor` looks at your computer and says, line by line, what is there and what is missing. Its last line says where you stand:
+
+| The last line, after `doctor: ` | What now |
+|---|---|
+| `this computer is ready to migrate a C program` | Go on. Something that can write the Rust was found; if that is Claude Code, whether it is signed in was not checked. |
+| `this computer can map, plan and judge a C program, but nothing here can write the Rust yet: …` | Go on too: the demo needs no model. Before your own program, set up one of the ways the line names. |
+| `1 thing is missing; …` or `2 things are missing; …` | Look at the lines that start `doctor: MISSING`, put that right, and run it again. |
+
+**See the judge at work,** in half a minute, with no model and no account:
 
 ```bash
 harness demo
@@ -66,17 +84,22 @@ harness demo
 
 It writes a small made-up C program into a new folder, `harness-demo`, and moves it to Rust with the tool's own steps. The Rust was written beforehand, and the first answer is wrong on purpose: the judge says no, with the line where the C and the Rust differ, then passes the right one. It ends with a Rust program in `harness-demo-rust`.
 
-Then open the cockpit on the example that comes with the download:
+**Open the cockpit** on zopfli, the example that comes with the download:
 
 ```bash
 harness-tui --target targets/zopfli
 ```
 
-It first asks whether to trust the example's results that came with the download: type `y` and Enter. The cockpit opens on its start screen: where the program is on its way to Rust, what a run would move, and the one thing to do next. **Space** does it. With [Claude Code](https://claude.com/claude-code) signed in, Space moves every piece that can move, one after another, and writes the Rust program; without it, the screen says so and `d` shows every step, where Space takes one step at a time. `s` comes back to the start screen, `?` is help, `i` explains what is selected, `q` quits.
+It first asks whether to trust the example's results that came with the download: type `y` and Enter. Then the start screen shows where the program is on its way to Rust and the one thing to do next, and **Space** does it.
+
+1. One of zopfli's 11 pieces came already in Rust, so the first screen says `One thing first: check 1 piece on this computer`. Space has the judge check it here; no model is asked.
+2. The next screen says what a run would move. **Space there starts the run at once,** and the run uses your Claude plan. For a first look, stop here.
+
+`d` shows every piece and every step, `s` comes back to the start screen, `i` lists the pieces, `?` is help, `q` quits. If Claude Code is not installed, the second screen says so, and Space starts nothing there: the pieces that are left each need a model.
 
 <img src="docs/img/start.svg" alt="An animation of the cockpit's start screen in a terminal, on cJSON, three screens in turn. First: the name RUHARNESS in block letters, a small crab on a track of five stations from C to Rust (check this computer, read your C, move the pieces, real inputs, write it out), the two steps that ask no model, and 'press Space to begin'. Second: the first station ticked and the crab at the second, reading the C. Third: the project's name in block letters, two stations ticked, and the card 'Before you start': 2 files cut into 2 pieces, what would move, who writes the Rust, where the Rust program would be written, and that time and cost are not measured yet." width="100%">
 
-<p align="center"><i>A real screen, on a project the tool had never seen: one key checks the computer and reads the C, then it stops and says what moving it would take. This picture was taken with the chat switched off, so "Who writes" carries a warning; with Claude Code signed in it names it.</i></p>
+<p align="center"><i>A real screen, on a project the tool had never seen: one key checks the computer and reads the C, then it stops and says what moving it would take. This picture was taken with the chat switched off, so "Who writes" carries a warning; with Claude Code installed it names it.</i></p>
 
 <details>
 <summary><b>Rather type commands than use the cockpit?</b></summary>
