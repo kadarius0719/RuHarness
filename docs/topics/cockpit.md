@@ -117,7 +117,8 @@ run's time and usage and names the pieces not moved (`The plan run is done in 16
 move it: … (8 min 46 s, $5.42)`). The run declines by itself anything the chat asks that is not
 a piece's test program or its Rust. It stops, with the way out, for Esc (after the step in
 hand), your own message to the chat, a New chat of yours, three pieces in a row not moved, or
-the chat's sign-in. After three pieces in a row whose Rust is kept but could not be judged, the
+the chat's sign-in. While the project cannot be read it waits, and goes on by itself once it
+can. After three pieces in a row whose Rust is kept but could not be judged, the
 end line says why for each: the memory checker stops the test program with the C itself, or runs
 with the C itself did not end, or a run with that Rust did not end for the first time, and for
 these two it names this machine and the setting for the time (`timeout_secs`). The next run leaves those pieces out and goes on with the later ones. At your Claude subscription's usage limit it waits instead, when the limit
@@ -188,11 +189,11 @@ The screen and the command line use different words for the same things:
 - `Cannot read the project: shown as last read. i says why, g reads again.`: a file the
   cockpit reads was saved with a mistake (`harness.toml`, for one). The line stays until a
   read succeeds; the screen shows the project as it was last read. `i` has the whole
-  reason. Put the file right, then press Space or `g`. Until then the run of the
-  plan, the re-check on this computer of pieces checked elsewhere, and the set-up do not
-  start. A run or a re-check that
-  was already going is not stopped by this: at most of its steps it goes on by the project
-  as it was last read.
+  reason. Put the file right, then press Space or `g` (`g` while a run is on). Until then
+  the run of the plan, the re-check on this computer of two or more pieces checked
+  elsewhere, and the set-up do not start. A run of the plan or such a re-check that was
+  already on waits: it starts nothing and decides nothing until the project can be read,
+  then goes on by itself. Esc stops it.
 
 ## Keys
 
