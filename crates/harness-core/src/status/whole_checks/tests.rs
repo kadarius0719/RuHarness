@@ -811,6 +811,119 @@ fn a_report_stands_for_the_check_only_when_it_is_of_what_is_here() {
     }
 }
 
+/// What holds the write of the finished program back: a check that compared
+/// nothing, a finding of the project's own tests, or both in that order; and
+/// nothing else a record can hold.
+#[test]
+fn the_write_is_held_back_by_nothing_compared_and_by_a_finding_alone() {
+    use crate::reach::OwnTests;
+    use HeldBack::{NothingCompared, OwnTests as Found};
+    const NONE: [HeldBack; 0] = [];
+    let report = |change: &dyn Fn(&mut Report)| {
+        let mut r = inputs(4).report;
+        change(&mut r);
+        r
+    };
+    let tests = |suites: Vec<SuiteToday>, in_file: Option<&[&str]>| {
+        let in_file = in_file.map(|names| names.iter().map(|n| n.to_string()).collect());
+        let today = ot::Today::Read(ot::ReportToday { suites, in_file });
+        OwnTests::of(&today, ot::SuitesFile::Missing, REL)
+    };
+    let of = |s: SuiteToday| tests(vec![s], Some(&["cli"]));
+    let failed = || suite("cli", Outcome::RustDoesNotPass);
+    let clean = || of(suite("cli", Outcome::Passes));
+    let agrees = report(&|_| {});
+    let none = report(&|r| skip(r, 4));
+    let words = "1 suite of the project's own tests passed with the C and did not pass with the \
+                 Rust";
+    let older = format!("{words}, and something is different since");
+
+    // The real inputs.
+    let held = |r: Option<&Report>| holds_the_write_back(r, &clean());
+    assert_eq!(
+        held(Some(&none)),
+        [NothingCompared("no run could be compared")]
+    );
+    let no_run = report(&|r| r.counts = Counts::default());
+    assert_eq!(held(Some(&no_run)), [NothingCompared("no run was made")]);
+    for other in [
+        agrees.clone(),
+        // One run compared is enough.
+        report(&|r| skip(r, 3)),
+        report(&|r| differ(r, 1)),
+        report(&|r| {
+            r.counts = Counts::default();
+            r.mixed_link = Some("ld: no".into());
+        }),
+    ] {
+        assert_eq!(held(Some(&other)), NONE, "{:?}", other.counts);
+    }
+    assert_eq!(held(None), NONE);
+
+    // The project's own tests: a finding made here, whatever became since of the
+    // Rust, of the suite and of the file.
+    let held = |own: OwnTests| holds_the_write_back(Some(&agrees), &own);
+    assert_eq!(held(of(failed())), [Found(words.into())]);
+    let since = with(failed(), |s| s.since = changed(0, 1, 0));
+    assert_eq!(held(of(since)), [Found(older)]);
+    let gone = with(failed(), |s| s.text = SuiteText::Gone);
+    assert_eq!(held(tests(vec![gone], Some(&[]))), [Found(words.into())]);
+    assert_eq!(held(tests(vec![failed()], None)), [Found(words.into())]);
+    let two = vec![
+        suite("a", Outcome::Passes),
+        with(failed(), |s| s.report.suite.name = "b".into()),
+    ];
+    assert_eq!(held(tests(two, Some(&["a", "b"]))), [Found(words.into())]);
+    // What says nothing of the Rust, and what was made elsewhere, is none.
+    for outcome in [
+        Outcome::Passes,
+        Outcome::NothingInRust,
+        Outcome::CDoesNotPass,
+        Outcome::StandInPasses,
+        Outcome::StandInOutOfTime,
+        Outcome::NotPrepared,
+        Outcome::OutOfTime,
+        Outcome::NotStarted,
+    ] {
+        assert_eq!(held(of(suite("cli", outcome))), NONE, "{outcome:?}");
+    }
+    for made in [Made::CameWith, Made::NotKnown] {
+        assert_eq!(
+            held(of(with(failed(), |s| s.made = made))),
+            NONE,
+            "{made:?}"
+        );
+    }
+    for today in [ot::Today::None, ot::Today::Unreadable, ot::Today::Newer] {
+        let own = OwnTests::of(&today, ot::SuitesFile::Missing, REL);
+        assert_eq!(held(own), NONE, "{today:?}");
+    }
+
+    // Both, the real inputs first.
+    assert_eq!(
+        holds_the_write_back(Some(&none), &of(failed())),
+        [
+            NothingCompared("no run could be compared"),
+            Found(words.into())
+        ]
+    );
+}
+
+/// Whether there is a suite to run again, from the file as it is on disk.
+#[test]
+fn a_suite_can_be_run_again_only_where_the_file_names_one() {
+    let p = OnDisk::new("again");
+    let ledger = Ledger::of(&p.ctx);
+    let again = || ot::suites_file(&ledger).names_a_suite();
+    assert!(!again(), "no file");
+    p.suites(&["cli"], "sh t.sh {program}");
+    assert!(again());
+    for (text, what) in [("", "no suite in it"), ("[[suite", "cannot be read")] {
+        std::fs::write(p.own_file(ot::SUITES_FILE), text).expect("suites");
+        assert!(!again(), "{what}");
+    }
+}
+
 /// How much of the program was Rust, from the record: no accepted piece's C
 /// was used, and most of the program was C all the same.
 #[test]

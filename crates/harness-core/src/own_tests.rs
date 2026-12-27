@@ -1004,6 +1004,14 @@ pub enum SuitesFile {
     Names(Vec<String>),
 }
 
+impl SuitesFile {
+    /// It names a suite, so there is one that can be run again: with no file, one
+    /// that cannot be read and one with no suite in it the command runs none.
+    pub fn names_a_suite(&self) -> bool {
+        matches!(self, SuitesFile::Names(names) if !names.is_empty())
+    }
+}
+
 /// [`SuitesFile`] of `ledger`. It never fails.
 pub fn suites_file(ledger: &Ledger) -> SuitesFile {
     let path = ledger.dir().join(DIR).join(SUITES_FILE);

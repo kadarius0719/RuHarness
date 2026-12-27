@@ -252,6 +252,41 @@ pub fn real_inputs_stand(today: &ic::Today, start: Option<&str>) -> Result<(), O
     }))
 }
 
+/// Why a run of the whole plan does not write the finished program
+/// ([`holds_the_write_back`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldBack {
+    /// The check on many real inputs compared nothing: its words
+    /// ([`crate::inputs_check::nothing_compared`]).
+    NothingCompared(&'static str),
+    /// The project's own tests found something: its words
+    /// ([`crate::reach::own_tests_found`]).
+    OwnTests(String),
+}
+
+/// What holds the write of the finished program back at the end of a run of the
+/// whole plan: the one rule of `harness run`, of the cockpit's run and of its
+/// dialog that writes the program by hand, which says it and writes all the
+/// same. Nothing does where it is empty.
+///
+/// `report` is the report on many real inputs, when it is of what is there now
+/// and was made on this computer; an older one, one from elsewhere and none at
+/// all are the caller's to say. A difference and a program that did not link are
+/// not here: each stops a run by itself. Of the project's own tests an older
+/// finding counts too, and one from elsewhere does not.
+pub fn holds_the_write_back(
+    report: Option<&ic::Report>,
+    own: &crate::reach::OwnTests,
+) -> Vec<HeldBack> {
+    let nothing = report.and_then(ic::nothing_compared);
+    let found = crate::reach::own_tests_found(own);
+    let nothing = nothing.map(HeldBack::NothingCompared);
+    nothing
+        .into_iter()
+        .chain(found.map(HeldBack::OwnTests))
+        .collect()
+}
+
 /// The accepted pieces a report marks as C where the mark leaves open whether
 /// their Rust was in the program: the one cargo built (the piece holding the
 /// program's start is among its own), in an older report ([`Piece::in_use`]).
