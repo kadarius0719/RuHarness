@@ -6543,7 +6543,9 @@ on real inputs, an older one, a suite of the project's own tests that did not pa
 only when it was made here), the program's rows of the speed record and the single pieces'
 (`behaves-differently`, a run of the program that ended otherwise than the C, `found_before`), and what
 checks saw the Rust in use do otherwise from run to run. The line `harness export` ends with reads
-the same function and nothing else. Each paragraph comes from the records named here. One
+the same function and nothing else. It gives the counts of a report on real inputs that is of what is there
+now, and where none of its runs could be compared it says that after them (`…, 12 skipped, so no run could be
+compared`). Each paragraph comes from the records named here. One
 that is missing, one that does not hold for the program as it stands and one that cannot be read
 are three things, said in three ways; none of them stops the export:
 
@@ -6824,7 +6826,8 @@ the file exists. `run` holds the ledger's writer lock to its end. It prints a su
 its `run` line, its `program` and its `env` as written before the suite's first run starts, so the
 person sees what is running (the file may have come with somebody else's project) and can stop it
 with Ctrl-C; it asks nothing. `state status` reads the report ("What the status says of the two
-checks of the whole program"), and `export` tells the same in its README; the cockpit does not yet.
+checks of the whole program"), and `export` tells the same in its README. The cockpit runs no suite; it
+says a finding made on this computer where the finished program is written ("After the last piece").
 
 ## `<ledger>/own-tests/suites.toml` (written by the person)
 
@@ -8152,27 +8155,48 @@ It never passes over the check where `run` would make it, with one exception: wi
 check off, `run` is refused there and writes nothing, and the cockpit's run goes on to the write, which
 `export` then refuses, so it writes nothing either and says why. It is stricter in three places: it
 makes the check again where the features describe more ways now, where no run could be compared, and
-where no run was made; and in the last two it does not write the program. A report in which no run could
-be compared holds no difference, and the run goes on from it as from one that agrees.
+where no run was made. A report in which no run could be compared holds no difference: `run` passes over
+the check from it as from one that agrees, and what follows is held back by it (below).
 The line before the program is
 written, or that names the command, says what the run looked at, and no more: `run: the
-check on many real inputs agrees — now the program is written`, or `run: on many real inputs, no run could
-be compared — …`. An accepted piece whose C was in that program is named as the status names it: `the
+check on many real inputs agrees — now the program is written`. An accepted piece whose C was in that program is named as the status names it: `the
 check on many real inputs agrees, without the Rust of u-caller`, where no piece holds `main` and that
 piece's Rust does not build now; the line that says the check is passed over names it the same way (`run:
-every piece is in Rust, and the check on many real inputs agrees already, without the Rust of u-caller`). Of the project's own tests the run runs none and goes on
-whatever their report holds, but a finding there is said after it, in the words the last line of `export`
-has for it (`harness_core::reach::own_tests_found`): `…; 1 suite of the project's own tests passed with
-the C and did not pass with the Rust — now the program is written` (`…, and something is different
-since`). For these words no other check's record is looked at, not the speed measure's and not that of a
+every piece is in Rust, and the check on many real inputs agrees already, without the Rust of u-caller`). For these words no other check's record is looked at, not the speed measure's and not that of a
 check that saw the Rust vary: that is why they do not say that every check agrees. A
 difference on real inputs ends the run with the check's own lines, then `run: the check on many real inputs
-found a difference (the lines above say where): the program is not written`, and exit 10. When
-it agrees and `--to <dir>` was given or an earlier export is on record (`<ledger>/export.json`),
+found a difference (the lines above say where): this run writes no program`, and exit 10; so does a program
+that does not link: `run: the program with the Rust does not link (the lines above say why): this run writes no
+program`. When
+it agrees, nothing holds the write back, and `--to <dir>` was given or an earlier export is on record (`<ledger>/export.json`),
 the program is written by `export::cmd_export` with `--to` and `--name` as given (export's own
 lines, refusals and exit); without either, the run ends naming the command
 (`harness export --to <folder>`, with `--name` when given; every line of the run that names this
 command gives the `--to` and `--name` that were typed).
+
+**What holds the write back** (2026-12-27; `harness_core::status::holds_the_write_back`). A run does not write
+the finished program while the check on real inputs of the program as it is compared nothing, nor while the
+project's own tests have a finding on record that was made on this computer, an older one included (the run
+runs none of these tests). It ends with exit 10 and two lines, whether or not a folder was given and whether or
+not an earlier export is on record: why, and each way on.
+
+```
+run: on many real inputs, no run could be compared; a run writes no program while that is so
+run: `harness inputs check` says why and tries again; `harness export --to <folder>` writes it all the same when its own check on the judge's three samples agrees
+```
+
+A finding is said in the words the last line of `export` has for it (`harness_core::reach::own_tests_found`):
+
+```
+run: the check on many real inputs agrees; 1 suite of the project's own tests passed with the C and did not pass with the Rust; a run writes no program while such a result is on record
+run: `harness own-tests run` runs them again; `harness export --to <folder>` writes it all the same when its own check on the judge's three samples agrees
+```
+
+`harness own-tests run` is named where `suites.toml` holds a suite to run. With both reasons the first line says
+both and ends as the first example, and the second names all three commands. `harness export` asks nothing of
+either record: it is the person's way to write the program all the same. The cockpit's run stops by the same
+rule before its write, and its end line says why and that the write is on the Program row. With `--json` no event
+says that the write was held back: the lines are `message` events, and the exit is 10.
 
 **Pieces in Rust that ask for something** (2026-12-21) are named wherever the run says it is
 done: at its start with nothing to move (`run: every piece is in Rust — nothing to move`), with
@@ -8191,8 +8215,8 @@ with no verdict (and nothing else is missing), the run writes no program either,
 line says that `harness export` does, and says so of those pieces on the screen and in the README.
 
 **Exit.** 0 when every piece taken is in Rust and accepted (or nothing was taken), and the check
-and the export, when they ran, agreed; 10 at the end when a piece was not moved, or the check or
-the export found a difference; 1 when the run stopped; 2 for usage. `--list` prints what it
+and the export, when they ran, agreed; 10 at the end when a piece was not moved, the check or
+the export found a difference, or the write was held back; 1 when the run stopped; 2 for usage. `--list` prints what it
 would do and the pieces left out, runs nothing, and exits 0.
 
 **Lines.** Every line starts `run:`; the steps' own lines are printed between them, unchanged.
@@ -8225,7 +8249,7 @@ lines start `demo:`; the judge's no is read from the repair turn's recorded ques
 are held back (`report::hold`), except each piece's result line from the run (`report::shown`),
 and printed only for a step that fails, under `demo: what the step printed:`; `--all` shows
 every line as it comes. Exit 0 when every step ended as
-expected; else 1, the step named, the folder kept. `--json`: its lines are `message` events; no
+expected (a check on real inputs that compared nothing did not); else 1, the step named, the folder kept. `--json`: its lines are `message` events; no
 kinds added.
 
 A stop is followed by the usual `error` event of the step's typed error (`awaiting`, `locked`, …).
