@@ -162,6 +162,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-26 — **A run that may be alive keeps what it is known by, and a stop waits for it (gate `q57b`)** — while a run is live, or not known to have ended, its folder and its two empty folders stay, for a project's own tests too; a stop waits up to 60 seconds, where it was 25, and says so after two; a folder left on purpose has a line of its own; closed folders are opened up together; two reviewers said yes, and the session's own two sentences on the page were refused four times; zstd as before, and why the checks took longer; known and not mended, first: the harness removes by a full path, and a link above the folder is followed (`q58`).
 - 2026-12-26 — **What the build of a benchmark's scorer starts is ended with it, and no piece is a procedural macro (gate `q58`)** — both builds of the scorer, in which code of the fetched crates runs, go through the launcher that ends a run, in a confinement of their own; what a build leaves in the place of its folders is not followed; a piece whose manifest calls it a procedural macro is refused before cargo sees it; a temporary folder that a run may write is an error; a table of whose code runs where a tool is started; a first reviewer said no, a second yes; the gate was not clean in one line (a test older than the round, an open fault), and that crate was clean when run again; zstd as before, and the real scorer built and run on three cases; known and not mended.
 - 2026-12-26 — **The status says what the two checks of the whole program last found, and no more (gate `q59`)** — `state status` has a line on the check on real inputs and one for each suite of the project's own tests, with the day, how much was Rust and what it can see to be different now, held by a guard of every phrase a line may use; both reports are on the adoption list, `harness run` makes the first check again for a report not known to have been made here, and `own-tests run` keeps no such result; six readings, five noes, and a limit of 100 columns that was the fault; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
+- 2026-12-26 — **The exported README says of the two checks what the status says, and `harness run` what it looked at (gate `q60`)** — the README of an exported program has a row on the check on real inputs and one for each suite of the project's own tests, made of the same parts as the status's lines; a tick only for a result made on this computer, of what is there now, that ran something, found nothing and leaves no accepted piece's C open; a suite that did not pass with the Rust is counted in the last words; `run` says that the check on real inputs agrees, and no longer that every check does; one yes on the first reading and five small mends after it, and one no on a sentence the session wrote in `README.md`; the launcher test, long an open fault, mended in the test; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -11926,3 +11927,191 @@ open.
 
 **Revisit when** the exported README (`q60`) or the cockpit (`q61`) is given the words of these lines; or when a line
 of the status on either check is changed: the guard's two tables are changed with it, never after.
+
+## 2026-12-26 — The exported README says of the two checks what the status says, and `harness run` what it looked at (gate `q60`)
+
+**Seen.** Round `q59` gave `harness state status` a line on the check on many real inputs and one for each suite of
+the project's own tests, held by a guard to what the tool's records hold. The README that `harness export` writes,
+which a stranger reads, was left behind. It had no word on the project's own tests. Its row on real inputs gave a tick
+and "all agree" to a report that came with a project from another computer, to one with no run at all, and to one
+whose record leaves open that an accepted piece's C was in the compared program. It said "not run since the last
+change" of any older report, and told in its section what that report had held ("It held N runs; in the M that could
+be compared the two programs gave the same result"), which the status does not tell of an old result that is no
+finding. And `harness run` said "every check agrees" before it wrote the program, whatever the project's own tests had
+found: seen on the zstd trial in the proof of `q59`, where nothing had been found.
+
+**The rule of the round,** as it stands at the end: the exported README says of each check of the whole program (the
+one on many real inputs, and each suite of the project's own tests) what `state status` would say of it at the moment
+of the export. Its words come from the same function, and it never tells an outcome the status would not tell. It
+gives a tick only to a result that was made on this computer; whose pieces' Rust is the same now, and with it the
+suite's text in `suites.toml` or the files beside the inputs; that found nothing; that compared or ran something; and
+whose record does not say or leave open that an accepted piece's C was in the program. A finding of the project's own
+tests is counted where the README's last word and the last line of `harness export` count what the checks found, in
+words of its own. `harness run`, before it writes the program, says what it looked at and no more. What the commands
+do does not change: words only.
+
+**Decided and built.** One Opus builder in a worktree of its own, branch `q60` from `c3e6040b`, in two phases: edits
+and a gentle `cargo check` while the proof of `q59` ran on the trial, tests only after it. On `main` the round is nine
+commits, `81ec9531..d1de56ce`, taken one by one onto `main`, which had moved by the records of `q59`; no conflict. 19
+files, 1,939 lines added, 524 removed. Nothing under `harness-tui`, `harness-mcp` or `harness-llm`, nor in the `Cargo`
+files; no `unsafe`, no new crate.
+- *One vocabulary* (`status/whole_checks.rs`). What the status says of a check is now worked out in parts (`Said`: the
+  suite, what is said, the program that was compared, the accepted pieces whose C was or may have been in it, the
+  command or path, and what the result is worth, `Worth`). The status's line and the README's words are both made of
+  them. The status's lines did not change: the expected lines of its tests are untouched.
+- *The table* (`export.rs`). One row for the check on real inputs, and one for each line the status has on own tests,
+  without the command or path a line ends with; one row without a tick where there is no report. On real inputs that
+  count today the row is the result alone, with a piece marked as C; the day and how much was Rust stand in the
+  section below. The line above the table says whose day it is ("As the tool's records stood on … UTC, when this file
+  was written."), and the first row that the program's start is not in its count, for a row on own tests counts it.
+  Some rows, as the test `the_rows_on_own_tests_are_the_statuss_lines` has them:
+
+```
+| ✓ | The project's own tests, suite `play` | passes (2026-12-12 UTC; 3 of 3 pieces in Rust); the pieces' Rust is the same since |
+|   | The project's own tests, suite `part` | passes without the Rust of u-caller (2026-12-12 UTC; 2 of 3 pieces in Rust); the pieces' Rust is the same since |
+|   | The project's own tests, suite `old` | its last result (2026-12-12 UTC) is from before 1 piece came into Rust |
+|   | The project's own tests, suite `came` | its result came with this project |
+```
+
+- *The section on how far the checks reach* (`reach.rs`). Of a report on real inputs from elsewhere it says that
+  "Nothing of it is counted here", and which folder and which computer "this project" and "this computer" are; of an
+  older one, that its result "does not count for the program as it stands"; of one with no run, that. A new paragraph
+  on the project's own tests names each suite with the status's words, and says what a pass means and does not: the
+  tool ran only the commands in that file, does not read what the tests print, and the file need not name every test
+  the project has. Where the README says that only the judge's three samples were run, it now names other records
+  in whose runs the program may have run too: a check on real inputs that is not counted, the speed measure, the
+  project's own tests.
+- *What the checks found.* A suite that passed with the C and did not pass with the Rust, in a result made here, is
+  counted (`Found::OwnTests`), with a sentence of its own in the README's last word, which adds that a test that does
+  not end the same way every time can bring it about too, and with its own part in the last line of `harness export`. A
+  difference in a report on real inputs from elsewhere is no longer counted. A program that did not link is not
+  counted among the differences, as before.
+- *`harness run`.* The line before the program is written was "run: every check agrees — now the program is written"
+  and is now "run: the check on many real inputs agrees — now the program is written". After "agrees" comes ", without
+  the Rust of …" or ", perhaps without the Rust of …" where the report marks an accepted piece as C, and "; 1 suite of
+  the project's own tests passed with the C and did not pass with the Rust" where their report holds such a finding
+  made here. The line that passes over the check ("…agrees already") names a marked piece too. `run` still writes the
+  program in each of these cases.
+- *The guard* (`status/whole_checks/tests/claims.rs`) has a rule for the tick on each check, held over the same cases
+  as the lines, 38,880 on own tests and 184,800 on real inputs; 8 and 400 of them get a tick. Each row's text is held
+  to the line's. The section's paragraphs, the README's last word, the last line of `export` and the words of `run`
+  the guard does not hold: tests written by hand do (`reach.rs` and `export.rs` of `harness-core`, `run.rs` of
+  `harness-cli`, and the tests of `harness-oracle`).
+- *In `harness-oracle`:* the test `perf::launcher::tests::stale_launchers_go_but_never_one_in_use`, which has failed
+  now and then since October and was called an open fault at gate `q58`, now asks again for up to 2 seconds, because
+  a child that another test is just starting may hold a copy of the lock. Its half "never one in use" is as strict as
+  before. The mend is in the test, not in the product. Comments were made true in `heldrun.c`, `run_end.c`,
+  `own_tests/run.rs`, `perf/launcher.rs` and `sandbox.rs`. The two C texts are part of what names the cache folder of
+  the two helpers made from them, so each of these is built once more.
+
+**The readings.** Four fresh Opus agents, read only: two on the round before the gate, two on the session's own commit on
+the pages. There was no "no" on the builder's code in this round, and one on a sentence of the session's own.
+- *The first,* given the rule and questions and not the builder's conclusions, read the whole round (to `b2c9a4ab` on
+  the builder's branch) and said yes: no state in which the README gives an unearned tick or tells an outcome the
+  status would not tell, and the status's lines the same arm by arm. It walked seventeen states by hand. It left six
+  things that did not stop the gate, and the session had five mended before it all the same, since each was a sentence
+  untrue or loose in some state: "only the judge's three samples were run" with no hedge beside a report from elsewhere
+  (new by this round); two totals of pieces in one table with no word why; the last line of `harness export` without
+  the marked piece; two sentences of the topic page too wide; three inexact wordings.
+- *The second* read that mend alone (`b2c9a4ab..c287d5d6`) and said yes.
+- *The third* read the commit on the pages and said no; *the fourth* read its new wording and said yes (below, (4)).
+
+**Where the session was wrong.** (1) A ruling of its own on the builder's texts kept "every check agrees" for the case
+where nothing is found. The builder named the hole in its report: `run` looks there neither at the speed measure's
+differences nor at a check that saw the Rust vary. The session's own rule is that a sentence with "every" is written
+only beside every record that could contradict it; the words went in a mend. (2) It had seen, before the builder's
+tests, that "only the judge's three samples were run" needs a hedge beside an older report or one from elsewhere, and
+left it out of the brief for the second phase; the first reader found it. (3) Its brief for the records of `q59` was
+loose in nine places, which that writer corrected from the repository. (4) Its own commit on the pages (`c3f53cda`)
+brought the repository's `README.md` up to date. The row on `state status` first said that the status tells what a
+check found, its day and how much was Rust of every report but an old one that found nothing; of a report from
+elsewhere it tells none of these. The third reader refused it. The row now says "as a rule", of which results the
+status says less, and where the page is.
+
+**What changes for a person.** Every exported README has the new line above the table, "the program's start not
+counted" in the first row, and at least one row on the project's own tests, also where there is no report of them ("no
+report of them is here"); where the report on real inputs counts, its paragraph gives the day and how many pieces were
+in Rust. A report on real inputs that came from elsewhere, made no run, or leaves open that an accepted piece's C was
+in the program has no tick any more. `harness run` no longer says "every check agrees". The last line of `harness
+export` tells of a suite that did not pass with the Rust.
+
+**The gate** was clean in one run: `q60` on `d1de56ce`, the code the two readers cleared, all eight crates, 18:59:50
+to 19:44:14, every line read by the session. Format, clippy and build exit 0; every crate exit 0 with no failed test:
+core 670, llm 490, oracle 945, cli 389, tui 1,026, mcp 102, scan 160, detect 13 passed. Against gate `q59` core went
+from 664 to 670; the others are the same. The mended launcher test passed, as it had unmended in gate `q59`. Pushed at
+19:44:27. `c3f53cda` was pushed at 19:48:28 with no gate: it changes `README.md` and one word of `docs/SCHEMAS.md`, no
+code, and the one test that reads that page reads another section of it. Before the gate the session read the real
+trial with a build of `d1de56ce` that was not landed yet, reading only: `state status` and `run --list` were byte for
+byte what the build of gate `q59` printed.
+
+**On the zstd trial,** the gate's build, 19:44:31 to 20:08:28, one command at a time, each exit 0. The round changes
+words and nothing of the judge, so the 46 pieces were NOT checked again one by one; the last time was with the build of
+gate `q58`.
+- `state status`: byte for byte what the build of gate `q59` printed last. `verify --behind` had nothing to do.
+- `export` (19:44:40): 45 pieces and the program's start, its last lines as before. The session compared the README
+  line by line with the one the build of gate `q59` had written. It differs in these places and no other: the line
+  above the table; the first row; two new rows, one a suite, each with a tick; the day and "46 of 46 pieces in Rust" in
+  the paragraph on real inputs; the new paragraph on own tests; and, of the four pieces that no scenario and no watched
+  run reached, that what any run of the project's own tests ran is not known either. One of the new rows:
+
+```
+| ✓ | The project's own tests, suite `play` | passes (2026-12-27 UTC; 46 of 46 pieces in Rust); the pieces' Rust is the same since |
+```
+
+- `inputs check` (19:44:40 to 20:04:52): 29,520 runs (820 inputs in 36 ways) the same in Rust and C, 7,078 with an
+  error on both sides; every line but the progress lines as with the build of gate `q59`.
+- `own-tests run` (20:04:53 to 20:08:19): `play` passes (21.9 s with the program as it stands, 21.0 s all in C; with
+  the stand-in it ended with 1 after 13.1 s), and `cli` passes (1 min 00 s; 1 min 00 s; 1 after 26.6 s).
+- `harness run` (20:08:27), the whole-plan command on the finished trial, asked no model. It said "run: every piece is
+  in Rust, and the check on many real inputs agrees already", then "run: the check on many real inputs agrees — now the
+  program is written", and wrote the program again. That README differs from the one of 19:44 only in the day of the
+  check on real inputs, in two places: the check had run again, after midnight in UTC. The status at the end was as at
+  the start but for that day.
+- The adoption file did not change (the same checksum at four points).
+
+*What it shows:* on a real program where both checks are as they were and found nothing, the README carries the status's
+words with a tick for each, and `run` says what it looked at. *Not shown on the trial, by tests only:* a row without a
+tick; a finding of own tests and its sentences; a report from elsewhere; a piece marked as C; an older report; the
+words of `run` with a finding. And, as the README itself now says of any such file, the file of suites need not name
+every test: on this trial it is the session's draft, two commands (zstd's main test script in its default form, and its
+64 command-line tests), and the person has not said yet whether it stays.
+
+**Known, and not mended.**
+- `harness run` still passes over the check on real inputs for an up-to-date report made here that marks an accepted
+  piece's C in the compared program: a report from before 2026-12-24 that is still up to date, or a plan in which no
+  piece holds `main`. It says so now. To make the check again there changes what the command does: a later round.
+- Between the end of the check and the line before the program is written a piece's Rust could change, and the line
+  would still say "agrees". The old line had the same gap.
+- Whether `harness run` and the cockpit's run of the plan should stop before the program is written when the check on
+  real inputs compared nothing, or the project's own tests have a finding, is the person's to decide (told 2026-12-26).
+- The cockpit says nothing of what the project's own tests found, and does not ask where a report on real inputs was
+  made: round `q61`.
+- A report on real inputs that does not hold the plan's count of pieces can still get a tick; the page says so.
+- "This project" and "this computer" are explained in the README's section, not beside the table.
+- In the hedge beside "only the judge's three samples were run", a record on real inputs that cannot be read is not
+  named, and in one mixture the sentence names the real inputs twice, both times truly. The last line of `harness
+  export` with the definite ", without the Rust of …" has no test of its own.
+- Two wordings the last reader left in `README.md`: "Once there is a report" could be read as one report for both
+  checks, and "finding" means a hazard detector's elsewhere on that page.
+- The mended launcher test could hide a product that needs a second call to remove a freed folder. The reviewer named
+  it and did not think it likely.
+- The older words "on another computer" (`harness-core/src/status.rs`, `harness-cli/src/export.rs`) speak of the
+  export's own record and were left as they are, after the builder read them.
+
+**The builder's slips.** Its first check that the second commit builds on its own reused the first commit's build and
+proved nothing; it noticed and repeated it. It ran programs by hand while the memory-checker tests of `harness-cli`
+were going; nothing failed. In the last mend it first read a log left from an earlier run, and noticed before using it;
+and it moved one sentence of `docs/SCHEMAS.md` after its long run had started, saying that no test reads that page,
+though `the_page_quotes_lines_that_are_printed` does (the gate ran it on the round's final text). Its tests ran on each
+mend's final state, not at each commit. It deleted nothing, attached to nothing and sent no signal.
+
+**Left on the person's disk.** One thing of this round was deleted, under the standing yes: the build folder of the
+builder (`agent-a0e1e3d41e0bdd28f`), 8.3 GB, through `devtools/clean-builder-builds.sh`, after the push, the gate and the
+proof; the script left nothing behind. Left, and the person decides: that worktree itself and branch `q60`; the
+worktree and branch of the writer of the `q59` records (`agent-a89500875722d567d`, `q59-records`) and of this round's
+(`agent-ac33f2be834b4e20e`, `q60-records`); `ruharness-bin-next` (the session's staged build); in the trial's log
+folder three copies of the README, made to compare. What the builder's test runs left in the temporary folder was not
+counted this round. The question on the temporary folder is open.
+
+**Revisit when** the cockpit (`q61`) is given these words; when the person answers whether `run` should stop; or when a
+line of the status on either check is changed: the guard's tables and the README's rows change with it, never after.
