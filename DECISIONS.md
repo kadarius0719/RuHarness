@@ -167,6 +167,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-27 — **While the project cannot be read, the cockpit says so until a read succeeds, and starts no run (gate `q62`)** — after a read that failed (a mistake saved in `harness.toml`, a damaged plan) one line stands on the cockpit's screens, the next step is to read again, `i` has the whole reason at the head of the card it opens at other times, and no run of the plan, no re-check of all pieces from elsewhere and no step of the set-up starts; the screens stay as last read; a run already going is not stopped (the next round); three readings, two noes, both for lines that named a key for what it does not do then; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte the last gate's; known and not mended.
 - 2026-12-27 — **A run that is going while the project cannot be read waits, and goes on with the first read that succeeds (gate `q63`)** — a run of the plan, or of re-checks of pieces checked elsewhere, decides, starts, sends and records nothing while the project cannot be read, keeps what comes meanwhile, says that it waits and goes on by itself; Esc stops it at once or with the read on its way, and its end line then says of the piece in hand only what its own command said, else that it was not known (`not_known` in the run's record); a request of the chat is kept too, and the chat's time in the log is the time it had the question; one test walks 78 states and collects what every place says; the session's first rule (the run ends) and why it changed; five readings, four noes; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last two gates; known and not mended.
 - 2026-12-27 — **How a command ended is told by a read that began after it, also with a `g` in the same moment (gate `q64`)** — a run that waited for the project could get stuck when `g` was pressed in the moment in which the chat's command ended: neither Esc nor the piece's time limit ended it (this corrects a sentence of the entry of gate `q63`); one request now keeps both reasons, and the outcome is told at the first good read that began after the end; one test walks 1,287 orders of the reads with the real loader; a piece whose stopped run still waits for a read says `the run is stopping`; a test used up the account's limit of processes for some minutes, and the rule that came of it; four readings, two noes, both for a sentence of the page; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last three gates; known and not mended, first the lines that name Esc while a run is on.
+- 2026-12-27 — **The tests collect their processes, and every line that names Esc says what Esc does there (gate `q65`)** — every chat a test of the cockpit makes ends and collects the processes it started, also on a panic, and one whole run of the crate's tests holds 439 processes of the account at its peak where it held 1,170 (about 416 at rest); an end-to-end test signals a process that is not its own child only when the system says the moment before that it is still the one found, by its number and start time; while a run of the plan, or the re-check of all pieces checked elsewhere, is on, the chat's buttons read `[Decline]` and `[Hold]` and the bottom row says `Esc stop the run` or `Esc stop the re-check`; a piece's Next line and the greyed reasons name Ctrl-C in the chat, only where it stops the reply and nothing else; one test presses Esc in each of 67 states; two readings, one no for three small things, the help's first page the first; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last four gates; known and not mended, first a line that names Ctrl-C and outlives the reply.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -12813,3 +12814,195 @@ still there. What the gate's own run left in the temporary folder was not counte
 
 **Revisit when** the round on the Esc lines lands, or when a person has had a run wait through a real mistake in
 `harness.toml`.
+
+## 2026-12-27 — The tests collect their processes, and every line that names Esc says what Esc does there (gate `q65`)
+
+**Seen.** Two things from the entry of gate `q64`. (1) One whole run of the cockpit's tests held about 760 ended,
+uncollected stand-in processes at its peak, because most tests left theirs to the test program's end; a builder's new
+test had used up the account's limit of 4,000 that morning. (2) The first line of its "Known": lines that name Esc and
+are untrue while a run is on. With a run of the plan or of re-checks on, Esc stops that run before it does anything else,
+in the chat and in the panes. Yet the chat pane said `[Decline Esc]`, `[Hold Esc]`, `Esc decline`, `Esc hold` and `Esc
+stop`, the panes `Esc back`, and several sentences told the person to stop the chat with Esc. The builder's first step,
+by reading only, confirmed the thirteen lines of the last round's table and added thirteen more lines or gaps. Two
+findings went beyond the brief. "Esc in the chat stops it" was untrue with no run on too: while a Continue waits, Esc
+holds it, and while a command the chat asked for runs, Esc only says that it stays in the chat. And `the plan is running
+— Esc stops it after this step` was untrue while a run is paused at the usage limit (Esc ends it at once) and stale once
+Esc was pressed. Both are older than these rounds.
+
+**The rules of the round** (the session's):
+1. A test that starts a process ends and collects it when the test ends, also when it panics. The peak count of the
+   account's processes in one whole run of the crate's tests is measured before and after.
+2. A test sends no signal to a bare process number that it does not hold as its own uncollected child, unless the system
+   says in the moment before that the number is still the process the test found: the number with its start time, first
+   found under a parent the test holds. A program's name is no proof.
+3. No key changes what it does. A label or hint names Esc for an act only where Esc would do that act there. With a run
+   on, both bottom rows (the panes' and the chat's) carry the run's own hint, also at 80 columns, and none once the
+   person has stopped it.
+4. Where a line told the person to stop the chat with Esc it names Ctrl-C in the chat, and only where Ctrl-C would stop
+   the reply and nothing else: with a run of the plan on the line has no such ending, for Ctrl-C in the chat ends that
+   run too.
+5. The run's own sentences are true in each of its states: at work, waiting for the project, stopping, paused at the
+   usage limit.
+6. Page sentences list no cases (the lesson of gate `q64`): each says what one named line or key does in one named state.
+
+**Decided and built.** A fresh Opus builder, in a worktree of its own (its first act an empty commit, so that the
+worktree stayed): a list by reading only, then the session's rulings, then three commits, and a fourth for the mend.
+Three more are the session's. On `main` the round is seven commits, `aba69d7a..ac060a9b`: 31 files, 1,289 lines added,
+395 removed; 26 files in `harness-tui` and five documents. No crate added, no `Cargo` file changed, no golden screen.
+- *The cut.* Out of the round, to a small one of their own: the start screen's "Needs you first" line (and three places
+  that share its rule), the refusal for a piece whose Rust is kept, the stored sentences on a try's card. In from that
+  list: the help's row words, and a comment in the walk of the orders.
+- *Tests collect their processes* (`36efad6b`, test code only). A guard that exists only in tests sits in `Chat` itself
+  (`runtime::Collects`): every chat a test makes ends and waits for the processes it started when it is dropped, also on
+  a panic, with no test asking for it. The tests of `src/chat/runtime.rs` and `src/spawn.rs` have the same kind of guard;
+  the end-to-end tests (`tests/signals.rs`, `tests/chat_e2e.rs`) hold the terminal they start, end it and wait for it.
+  `Chats` in `waits.rs`, the last round's guard, is gone. One new test holds the guard in `Chat`, for a live chat and one
+  still ending, with and without a panic. No test changed what it asserts.
+- *Signals* (`23d7a0c3`, test code only). `chat_e2e.rs` killed bare process numbers at a test's end, also numbers already
+  ended and collected: gone. Six signals are what their tests are about (a hang-up to the cockpit's group, and TERM, a
+  hang-up and USR1 to the cockpit alone, which runs inside the test's terminal and is not the test's own child). They
+  stay. They and the clean-up kill at a test's end go through one function (`crates/harness-tui/tests/seen/mod.rs`). A
+  process is found under a parent the test holds, or under one found that way, and kept with its start time; it is
+  signalled only when the system says the moment before that the number still has that start time; a group only when its
+  leader is the process found and it is not the test's own. The clean-up kill that went by a program's name is gone; the
+  session kept the clean-up itself, for without it a failed test could leave a spinning driver on the person's computer.
+  `KillOnDrop` in `src/testutil.rs` and its one test (`the_guard_kills_only_a_child_of_this_process`) are deleted, by the
+  session's yes: nothing in the crate used the helper any more. One new test, `only_the_process_found_is_signalled`, is
+  compiled into both test programs that use the file.
+- *The Esc lines* (`55b84a35`). With a run on, the chat's buttons read `[Decline]` and `[Hold]`, and both bottom rows say
+  `Esc stop the run` or `Esc stop the re-check`, and nothing of Esc once the run is stopping. With no run of the plan on,
+  the Next line of a piece the chat answers ends `Ctrl-C in the chat stops it`, and the greyed reasons and refusals `or
+  stop the chat with Ctrl-C in the chat pane`; with one on, both lack that ending. The chat's line of a waiting answer
+  leaves out `; Esc holds it` while a run is on. New sentences: `the plan run is paused at your usage limit — Esc ends
+  it`, `the plan run is stopping after this step`, `the re-check is stopping after the piece in hand`. The start screen
+  names no Esc key once a run is stopping, and says that it is. The chat's two lines that offer Stop name Ctrl-C, and
+  offer none once a Stop is on its way. `Open piece…` says `Backspace comes back here`, where it said Esc. The help says
+  that Esc stops a run, and its row words gained `the run is stopping` and `being judged`. Two pages followed
+  (`docs/topics/cockpit.md`, `docs/topics/cockpit-reference.md`).
+- *The tests of it.* The walk of the states (`says.rs`) has 67 cells, 55 before, each with every read good and with the
+  project unread. It now reads the chat's buttons, the bottom row at 220 and at 80 columns and the start screen's keys;
+  where a line names Ctrl-C in the chat it presses it and holds that the reply stops. A new test,
+  `esc_does_what_the_bottom_row_says`, presses Esc in every cell, from the list and from the chat. Six more are new:
+  `a_second_esc_names_stop_only_while_a_reply_is_on`, `what_is_said_of_a_run_follows_it`,
+  `backspace_comes_back_from_an_opened_piece`, `a_waiting_continue_names_esc_only_with_no_run_on`,
+  `a_request_is_declined_beside_a_run`, `a_dropped_line_offers_stop_until_one_is_on_its_way`.
+- *The session's own* (`5782ffe4`, `97c1a502`, `ac060a9b`): one word of the help, and sentences in `docs/TUTORIAL.md`,
+  `docs/TESTING-GUIDE.md` and `docs/CHAT-PANE-DESIGN.md`; after the first reviewer's no, the name of the re-check that
+  Esc stops, also in older sentences of the two cockpit pages.
+- *The mend* (`6ee9345d`, the builder's): see "The readings".
+
+**The readings.** Two fresh Opus reviewers, read only; neither ran a test or a build. Before them the session read every
+changed product line, `tests/seen/mod.rs` whole and the guards.
+- *The first* read `aba69d7a..5782ffe4` whole and found the rest sound: the guards, the one function for signals, every
+  line that names Esc in nine states of a run, no key changed. It said no for three small things. (1) The help's first
+  page ("Where things are") still said `Esc back` with no condition: a person reads it while a run is on, closes the
+  help, presses Esc to go back, and stops the run. (2) The new clean-up guard in the tests of `src/spawn.rs` could send a
+  kill to the group of a child already collected through another path: the very thing rule 2 forbids. (3) "A re-check" was
+  too wide, in the help, the two pages and the session's documents. Esc stops only the run "Re-check all N pieces on this
+  computer"; a single piece's "Re-check with the judge" and "Re-check the N pieces not yet checked" are ordinary commands
+  that Esc does not stop.
+- *The mend.* The help's first page says of Esc what the panes' bottom row says: the run's own hint, nothing once the
+  person has stopped the run, `back` otherwise; and nothing when it is opened from the start screen with no run on, where
+  the builder found that Esc does nothing (older). The walk of the states reads that page in every cell; with the
+  condition taken off three ways it failed each time. The guard signals the group only while `try_wait` says that the
+  child is not yet collected (no test holds that line; it was read). The run is named `the re-check of all pieces checked
+  elsewhere`.
+- *The second* read the mend and said yes: nothing must change. Its notes are under "Known".
+
+**Different with no run on,** all on purpose: `[Decline]` and `[Hold]` without `Esc` when the keyboard is not in the chat;
+Ctrl-C in place of Esc in the lines named above; no Stop offered once one is on its way; `Backspace comes back here`; the
+help's texts and row words, and no Esc on its first page when it is opened from the start screen.
+
+**Checked.** The builder's own runs of the whole of `harness-tui`: 1,150 passed before the round, 1,151 after the first
+commit, 1,152 after the second (one test deleted, the new one counted twice), 1,159 after the third, and 1,159 again
+after the mend; each time none failed and 10 ignored. It took 28 guards of the third commit off one at a time, and each
+made a test fail (two only after it widened a test; one guard could never be reached and was taken out of the code). It
+forced three failures in `chat_e2e.rs` to see the held terminal end everything, and took the guard in `Chat` off once.
+*Not* taken off one by one: the guards in the tests of `src/chat/runtime.rs` and `src/spawn.rs`, and the held terminal
+in `tests/signals.rs`. On the old code the walk of the states found 1,346 wrong lines (many are one fault seen in many
+places) and the Esc test 199.
+*The processes of the account,* counted by the builder with a plain count (every process of the account, not only the
+tests' own): about 416 at rest; at the peak of one whole run of the crate's tests 1,170 before the round, 439 after its
+first commit, 451 after the second; after the mend 463, against about 435 at rest. So a run adds some 25 to 35 at its
+peak, where it added about 750 (1,170 less 416). The first reviewer's estimate, from reading: about three processes a
+test thread in the unit tests, six or seven in an end-to-end test.
+**The gate** was clean in one run: `q65` on `ac060a9b`, the code the second reviewer cleared, all eight crates, 12:02:53
+to 12:49:09 on 2026-12-27, every line read by the session, no test run again alone. No gate ran before that reviewer's
+yes. Format, clippy and build exit 0; every crate exit 0 with no failed test: core 671, llm 490, oracle 945, cli 389, tui
+1,159, mcp 102, scan 160, detect 13 passed. That is 3,929 in all, 9 more than in gate `q64`, all in tui. The crate's
+library tests took 268.96 s (1,129 passed, 2 ignored) against 215.02 s in gate `q64` (1,122 passed): the walk of the
+states has more cells and reads more places. Pushed at 12:49 as `ac060a9b`.
+*On the zstd trial* no proof was run again. The round changes the cockpit and documents only, and the gate's `harness` is
+byte for byte the one of gates `q61` to `q64`; with the build of `q61` that whole proof ran. Reading only: before the
+gate, a build of the reviewed code printed `state status` and `run --list` byte for byte as after gate `q64`; after it,
+the gate's build printed `state status` as after gate `q64`, and `verify --behind` had nothing to do. The adoption list
+did not change. The trial has this build since 12:49.
+*Not shown:* nobody pressed the keys in a real terminal for this round, and neither the cockpit nor the MCP server of this
+build was run on the trial. The counts during a test run are the builder's; the session counted only at rest (418 after
+the gate, at 12:49). That the guards collect on a panic was seen for the guard in `Chat` and for the held terminal of
+`chat_e2e.rs`; for the others it was read.
+
+**Where the session was wrong.** (1) Two sentences it gave the builder for the mend were untrue, and the builder, told to
+hold each to the code first, found both. "A re-check of two or more pieces checked elsewhere" (from the reference page's
+own older words): the run can start for one piece, from the start screen. And "`Esc` stops it (after the step in hand,
+while one is)": in a pause at the usage limit with an Accept still running Esc ends the run at once. The page now says
+only that Esc stops that. (2) Two sentences of its own documents had the too wide "a re-check". (3) Its brief said "once
+stopping, Esc changes nothing": at work a second Esc says a notice. (4) It ruled all of the small things into the round
+and cut four of the seven after the builder's list showed that the first was four places wide. (5) The brief put two
+helpers in `waits.rs` that are in `plan_run/tests.rs`.
+
+**What changes for a person.** While a run of the plan, or the re-check of all pieces checked elsewhere, is on, the
+lines that name Esc say what Esc does then: it stops the run. Where a line tells you how to stop the chat's reply, it
+names the key that does. (What is left of both is under "Known".) One whole run of the cockpit's tests no longer holds
+hundreds of processes.
+
+**Known, and not mended:**
+- The cut (above): the next small round. First in it: a notice (up to 8 seconds) or a greyed reason in a menu that stays
+  open can still say "Ctrl-C in the chat stops it" after the reply has ended. Pressed that late, Ctrl-C clears a typed
+  draft without asking, or asks whether to quit. Before the round the stale line named Esc, which did nothing there: this
+  is a little worse.
+- Other words can outlive their state too: a notice or a greyed reason until the next key or until the menu closes
+  (older), and `; Esc holds it` in the chat's text when a run starts after the line was written.
+- The set-up chain's Esc key on the start screen stays after Esc was pressed (the set-up is not a run).
+- While a run is paused at the usage limit and an Accept still runs, Esc ends the run at once. The end line says how
+  many pieces were accepted until then (`no piece was accepted`, for one), true when it is said, and does not mention the
+  Accept that still runs; the run's report adds `Since the run: … was accepted` when that succeeds.
+- The chat's two lines that offer Stop do not say that Ctrl-C ends a run of the plan too.
+- The help opened from the chat, with no run on, still says `Esc back` on its first page; in the chat Esc declines, holds,
+  stops the reply or does nothing (older). Its "dropped until you press an arrow, Tab or Esc" does not say that with a
+  run on that Esc also stops the run (older).
+- `docs/topics/cockpit-reference.md`, where it lists the first page's keys, still lists Esc, which is not there when the
+  page is opened from the start screen with no run on, or while a run is stopping. `docs/topics/cockpit.md`, the keys
+  table: "with nothing open, back" does not hold on the start screen.
+- `docs/RUN-THE-PLAN-DESIGN.md` quotes one sentence for a run at work, where there are more now, and its "Left" still says
+  that a paused run refuses the person's acts with that sentence, which this round mended. A comment in
+  `crates/harness-mcp/tests/protocol.rs` names the deleted `KillOnDrop` (the writer of these records found these two).
+- Signals not sent through the one function: the editor script in `tests/signals.rs` that sends TERM to its parent, the
+  cockpit, 0.05 seconds after it ends (the one signal there not checked in the moment of sending; a comment says why);
+  `tests/chat_live.rs`, which runs only by hand and was not touched; one kill by number in `src/app/plan_run/tests.rs` of
+  a child the test holds uncollected; probes with signal 0.
+- In the tests of `src/spawn.rs`, what a collected child had started gets no signal from the guard now and lives until
+  it ends by itself: a `sleep` of 30 seconds at most. What can outlive a failed end-to-end test is what is not the
+  test's own child: the cockpit and its stand-in chat in `chat_e2e.rs`, if the cockpit's own reaction to losing its
+  terminal is what broke; the spinning driver of the hang-up test in `signals.rs`, if the test fails after the harness
+  started and before the driver was found (so before the round too). `tests/cockpit_drive.rs` has no guard (the first
+  reviewer: nothing between its start and its end can reasonably fail).
+- Not covered by the new tests: Esc pressed on the start screen or in the View with a run on; the wording of the help's
+  other pages and of the documents.
+
+**The builder's slips.** One of its measuring runs started the tests in a way that made them ignore the interrupt signal,
+so three tests of `spawn` failed; it mended its script and ran again (the counts above are of the second run). By its
+report it deleted nothing by hand, attached to nothing, and left nothing in `/tmp` or the person's temporary folder.
+
+**Left on the person's disk.** Nothing was deleted by hand in this round. The builder's build folder went through
+`devtools/clean-builder-builds.sh --delete agent-a2354ea33bd87bd7a` at 12:50, after the push, under the person's standing
+yes (3.4 GB by the script's list before; not listed after). The script still lists `agent-a1965a8042aab74d8/target`, 0
+GB, an older one that is on the person's list. Left: the builder's worktree (`agent-a2354ea33bd87bd7a`) with its branches
+`q61x` and `q61x-mend`, whose four commits are on `main` under other ids; the worktree and branch of the writer of these
+records (`agent-ad0b0aec7f97dd092`, `q61x-records`); `ruharness-bin-next` (the session's staged build); in the trial's log
+folder four small logs (`status-next-q65.log`, `list-next-q65.log`, `status-208.log`, `behind-209.log`); in the session's
+scratch folder the round's briefs. What the gate's own run left in the temporary folder was not counted; the question on
+that folder is open.
+
+**Revisit when** the small round on the cut lands, or when a person has stopped a run with a request of the chat on its
+line.

@@ -440,8 +440,8 @@ own tests.
 **When the cockpit cannot read the project, since gate `q62` (2026-12-27).** A mistake saved in `harness.toml`, or a
 damaged plan, makes the cockpit's next read fail. It goes on showing the project as it was last read, and now says so in
 one line for as long as that is so; the next step is to read again (Space or `g`), and `i` has the whole reason. Three
-things do not start then: the run of the plan, the re-check on this computer of two or more pieces checked elsewhere, and
-the next step of the set-up. The menus keep the other acts. Since gate `q63` (2026-12-27) a run of the plan or such a
+things do not start then: the run of the plan, the re-check on this computer of all pieces checked elsewhere, and the
+next step of the set-up. The menus keep the other acts. Since gate `q63` (2026-12-27) a run of the plan or such a
 re-check that is already going waits: a command it had started runs to its end, and after that it starts nothing and
 decides nothing until a read succeeds. The cockpit tries one about every two seconds, and the run goes on by itself with
 the first that succeeds, by the project as it then is. Esc stops it; its end line then says of the piece in hand only what
@@ -451,6 +451,16 @@ chat's ended, and the reads around it fell in one rare order. That is mended sin
 by reading, and one test walks the orders. All of this was seen only in the tool's own tests, which save such a mistake
 and read again: nobody pressed the keys in a real terminal for these three rounds, and how long a read of a large
 project takes when it fails late was not measured.
+
+**What the cockpit says of Esc while a run is on, since gate `q65` (2026-12-27).** While a run of the plan, or the
+re-check of all pieces checked elsewhere, is on, Esc stops that run, in the lists and in the chat. It did so before, but
+the bottom row, the chat's buttons and several sentences named Esc for other things: to go back, to decline a request of
+the chat, to stop its reply. Now the bottom row says `Esc stop the run` or `Esc stop the re-check`, and nothing of Esc
+once the run is stopping; the buttons read `[Decline]` and `[Hold]`; and a piece's Next line and the greyed reasons name
+Ctrl-C in the chat as what stops its reply, only where that key stops nothing else. No key does anything different. Some
+words can still outlive the moment they were written for (the list is in the gate's entry in
+[DECISIONS.md](../DECISIONS.md)). This too was seen only in the tool's own tests, one of which presses Esc in 67 states
+of a run and its chat: nobody pressed the keys in a real terminal.
 
 **The fence a person's program runs in, since gate `q56` (2026-12-25).** The fence of a project's
 own tests refuses whatever it does not allow. Now the three others that a person's program runs in do too:
@@ -509,7 +519,7 @@ it. On zstd nothing changed. The checks of this gate were not clean in one line:
 (`stale_launchers_go_but_never_one_in_use`) failed, and passed when its crate was checked again on the same
 code. It has failed now and then since October, in code this gate does not change. Since gate `q60` the test
 asks again for up to 2 seconds, because a child that another test is just starting may hold a copy of the lock:
-the mend is in the test, not in the tool. Five gates have passed with it (`q60` to `q64`), which does not show that it
+the mend is in the test, not in the tool. Six gates have passed with it (`q60` to `q65`), which does not show that it
 is gone.
 
 **The tool's own tests and the person's list of adopted projects, since gate `q61` (2026-12-27).** The tool keeps a
