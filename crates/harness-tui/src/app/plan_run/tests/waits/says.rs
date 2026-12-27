@@ -2096,3 +2096,42 @@ fn a_command_that_did_not_go_on_is_not_said_to_be_paused() {
     a.chat_new_chat();
     assert_eq!(last(&a), "Re-check u001-katajainen — GREEN (3 s)");
 }
+
+/// A person's note to the model may hold any words, the cockpit's own too: the
+/// dialog that shows it, and that dialog's card, stay as they are, and it can be
+/// confirmed.
+#[test]
+fn a_persons_note_is_not_read_as_what_the_chat_does() {
+    let tmp = TmpDir::new("kept-note");
+    let (mut a, _log) = started_without_features("kept-note", &tmp, RunChoice::Accept);
+    no_run(&mut a);
+    let note = "the chat is answering; the plan run is stopping after this step";
+    let p = a
+        .act_argv(
+            Act::Modify,
+            Some("u001-katajainen"),
+            Some("a-d6b377fb9257"),
+            Some(note),
+        )
+        .expect("it can be changed");
+    a.open_dialog(Purpose::Act(p));
+    assert!(kept_says(&a).contains(note), "{}", kept_says(&a));
+    arm(&mut a);
+    let same = |a: &mut App| {
+        let before = a.mode.clone();
+        for _ in 0..3 {
+            a.expire_notice(Instant::now());
+            assert_eq!(a.mode, before);
+        }
+    };
+    same(&mut a);
+    let dialog = a.mode.clone();
+    press(&mut a, KeyCode::Char('i'));
+    assert!(matches!(a.mode, Mode::Explain { .. }) && kept_says(&a).contains(note));
+    same(&mut a);
+    a.mode = dialog;
+    let Command::Spawn(p) = press(&mut a, KeyCode::Char('y')) else {
+        panic!("{:?} {}", a.mode, said(&a))
+    };
+    assert_eq!(p.act, Act::Modify);
+}

@@ -23,7 +23,9 @@
 //! run of the plan, the run of re-checks, the set-up). The rows, the views
 //! and the counts stay as last read. A good read takes all of it away.
 
-use super::{notice, plan_report, plan_run, recheck_run, App, ChatPause, Focus, LoadWhy, Mode};
+use super::{
+    notice, plan_report, plan_run, recheck_run, App, ChatPause, Focus, LoadWhy, Mode, Purpose,
+};
 use crate::menu::{self, Action};
 use crate::narrate::elapsed_words;
 use crate::next::Advice;
@@ -187,6 +189,16 @@ fn one_line(reason: &str) -> String {
     } else {
         first
     }
+}
+
+/// The dialogs that would stop the chat, which say what it does in their own
+/// words. Another dialog may show words that a person typed, a note to the model
+/// say: what those say is not the cockpit's to put right.
+fn on_the_chat(purpose: &Purpose) -> bool {
+    matches!(
+        purpose,
+        Purpose::Quit | Purpose::NewChat | Purpose::Switch(_)
+    )
 }
 
 impl App {
@@ -900,6 +912,17 @@ impl App {
                 scroll,
                 back,
             } => {
+                // The card of a dialog whose words may be a person's is left as
+                // it is.
+                if matches!(back.as_deref(), Some(Mode::Dialog(c)) if !on_the_chat(&c.purpose)) {
+                    self.mode = Mode::Explain {
+                        title,
+                        lines,
+                        scroll,
+                        back,
+                    };
+                    return;
+                }
                 // The card made again: the last run's report, or the row's own.
                 if lines.iter().any(|l| self.chat_said(l)) {
                     if self.sync_chat_answering() {
@@ -932,7 +955,9 @@ impl App {
             }
             // Asked again in the words that are so; a key typed ahead answers
             // the new question no more than it did the first.
-            Mode::Dialog(c) if c.body.iter().any(|l| self.chat_said(l)) => {
+            Mode::Dialog(c)
+                if on_the_chat(&c.purpose) && c.body.iter().any(|l| self.chat_said(l)) =>
+            {
                 self.open_dialog(c.purpose);
             }
             mode => self.mode = mode,
