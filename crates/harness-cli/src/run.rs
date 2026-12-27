@@ -32,7 +32,9 @@ pub struct RunArgs {
     pub model: Option<String>,
     pub allow_unsandboxed: bool,
     pub list: bool,
-    /// Where to write the program once every check agrees (`export --to`).
+    /// Where to write the program once every piece is in Rust, none waits for a
+    /// check, and the check on many real inputs found no difference
+    /// (`export --to`).
     pub to: Option<std::path::PathBuf>,
     /// The program's name for that (`export --name`).
     pub name: Option<String>,
@@ -761,23 +763,41 @@ fn finish(
     )
 }
 
-/// How the checks of the whole program came out, before it is written. No run
-/// on real inputs agreed where none could be compared: that is said as it is.
-/// What the project's own tests found is said in the words `harness export` ends
-/// with ([`reach::own_tests_found`]).
+/// What `run` looked at of the whole program, before it is written, and no more:
+/// the check on many real inputs, and what the project's own tests found, in the
+/// words `harness export` ends with ([`reach::own_tests_found`]). No run on real
+/// inputs agreed where none could be compared: that is said as it is.
+///
+/// An accepted piece's C can have been in the program that check compared, and
+/// is then named as the status names it. A report from before 2026-12-24 may
+/// mark one in the program cargo built, and still be up to date; and where no
+/// piece holds `main` cargo builds no program, so a piece whose Rust does not
+/// build now is linked as C.
 fn checks_words(ctx: &TargetContext, ledger: &Ledger) -> String {
-    use harness_core::{inputs_check as ic, own_tests as ot};
-    let real = ic::load(ledger).as_ref().and_then(ic::nothing_compared);
-    let real = real.map(|words| format!("on many real inputs, {words}"));
-    let own = ot::today(ctx, &ic::pieces_now(ctx));
-    let own = OwnTests::of(&own, ot::suites_file(ledger), &ctx.ledger_rel());
-    let said: Vec<String> = real
-        .into_iter()
-        .chain(reach::own_tests_found(&own))
-        .collect();
-    match said.is_empty() {
-        true => "every check agrees".into(),
-        false => said.join("; "),
+    use harness_core::{adopt::Made, inputs_check as ic, own_tests as ot, program, status};
+    let (now, rel) = (ic::pieces_now(ctx), ctx.ledger_rel());
+    let mut today = ic::today(ctx, &now);
+    let mut nothing = None;
+    if let ic::Today::Read(read) = &mut today {
+        // `finish` has just established it, or written the report.
+        read.made = Made::Here;
+        nothing = ic::nothing_compared(&read.report);
+    }
+    let real = match nothing {
+        Some(words) => format!("on many real inputs, {words}"),
+        None => {
+            let plan = Plan::load(&ledger.plan_path()).ok();
+            let units = plan.iter().flat_map(|plan| &plan.units);
+            let start = units.into_iter().find(|u| program::is_program_unit(u));
+            let said = status::real_inputs_said(&today, start.map(|u| &*u.id), &rel, None);
+            let without = said.map_or_else(String::new, |said| said.without);
+            format!("the check on many real inputs agrees{without}")
+        }
+    };
+    let own = OwnTests::of(&ot::today(ctx, &now), ot::suites_file(ledger), &rel);
+    match reach::own_tests_found(&own) {
+        Some(found) => format!("{real}; {found}"),
+        None => real,
     }
 }
 
@@ -1379,7 +1399,8 @@ mod tests {
             )
         );
         let ledger = Ledger::of(&ctx);
-        assert_eq!(checks_words(&ctx, &ledger), "every check agrees");
+        let agrees = "the check on many real inputs agrees";
+        assert_eq!(checks_words(&ctx, &ledger), agrees);
         // No run compared: passed over as before, and never said to agree.
         write_of(&harness_core::ledger::now_utc(), 0);
         assert_eq!(
@@ -1417,12 +1438,12 @@ mod tests {
         };
         for nothing_found in ["passes", "c-does-not-pass", "not-started"] {
             suite(nothing_found);
-            assert_eq!(checks_words(&ctx, &ledger), "every check agrees");
+            assert_eq!(checks_words(&ctx, &ledger), agrees);
         }
         suite("rust-does-not-pass");
         let found = "1 suite of the project's own tests passed with the C and did not pass with \
                      the Rust";
-        assert_eq!(checks_words(&ctx, &ledger), found);
+        assert_eq!(checks_words(&ctx, &ledger), format!("{agrees}; {found}"));
         write_of(&harness_core::ledger::now_utc(), 0);
         assert_eq!(
             checks_words(&ctx, &ledger),
@@ -1432,7 +1453,7 @@ mod tests {
         std::fs::write(root.join(rust), "// 2\n").unwrap();
         assert_eq!(
             checks_words(&ctx, &ledger),
-            format!("{found}, and something is different since")
+            format!("{agrees}; {found}, and something is different since")
         );
         assert_eq!(
             inputs_checked_already(&ctx),
@@ -1441,6 +1462,48 @@ mod tests {
                 "every piece is in Rust — now the check on many real inputs".to_string()
             )
         );
+        // An accepted piece's C in the program that agreed. No piece holds
+        // `main`: its Rust did not build, and its C was linked.
+        let marked = |c: &str| {
+            let now = ic::pieces_now(&ctx);
+            let pieces: Vec<_> = now
+                .iter()
+                .map(|(unit, rust)| {
+                    let in_use = if unit == c { "c" } else { "rust" };
+                    serde_json::json!({"unit": unit, "rust": rust, "in_use": in_use})
+                })
+                .collect();
+            write(&harness_core::ledger::now_utc());
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut report: serde_json::Value = serde_json::from_str(&text).unwrap();
+            report["pieces"] = pieces.into();
+            std::fs::write(&path, report.to_string()).unwrap();
+        };
+        suite("passes");
+        marked("u-a");
+        assert_eq!(
+            checks_words(&ctx, &ledger),
+            format!("{agrees}, without the Rust of u-a")
+        );
+        // A report from before 2026-12-24, of the program cargo built: up to
+        // date, so it is passed over, and it leaves open whether the piece's
+        // Rust was in it.
+        let plan = std::fs::read_to_string(root.join("migration/plan.toml")).unwrap();
+        let start = "\n[[unit]]\nid = \"u-main\"\nstatus = \"verified\"\nsymbols = [\"main\"]\n\
+                     files = []\n[unit.oracle]\nkind = \"program-differential\"\n\
+                     rust_crate = \"rs\"\n";
+        std::fs::write(root.join("migration/plan.toml"), plan + start).unwrap();
+        let main = root.join("migration/units/u-main/rs");
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        std::fs::write(main.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(main.join("Cargo.toml"), "[package]\nname = \"rs\"\n").unwrap();
+        assert_eq!(ic::pieces_now(&ctx).len(), 2);
+        marked("u-a");
+        assert!(inputs_checked_already(&ctx).0);
+        let perhaps = format!("{agrees}, perhaps without the Rust of u-a");
+        assert_eq!(checks_words(&ctx, &ledger), perhaps);
+        suite("rust-does-not-pass");
+        assert!(checks_words(&ctx, &ledger).starts_with(&format!("{perhaps}; 1 suite of ")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

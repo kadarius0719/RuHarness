@@ -303,7 +303,7 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
             "run: piece 4 of 4, u-main: in Rust and accepted (…)",
             "run: done in …: 4 pieces moved",
             "run: every piece is in Rust — now the check on many real inputs",
-            "run: every check agrees — next, write the program: `harness export --to <folder>`",
+            "run: the check on many real inputs agrees — next, write the program: `harness export --to <folder>`",
         ]
     );
     assert!(
@@ -334,7 +334,7 @@ fn a_run_waits_for_each_answer_goes_on_and_moves_every_piece() {
         [
             "run: every piece is in Rust and accepted — nothing to move",
             "run: every piece is in Rust, and the check on many real inputs agrees already",
-            "run: every check agrees — now the program is written",
+            "run: the check on many real inputs agrees — now the program is written",
         ]
     );
     assert!(
@@ -1094,7 +1094,7 @@ fn a_unit_whose_file_left_the_project_does_not_hold_main_back() {
     for line in [
         "run: piece 1 of 1, u-main: in Rust and accepted (…)",
         "run: every piece is in Rust — now the check on many real inputs",
-        "run: every check agrees — next, write the program: `harness export --to <folder>`",
+        "run: the check on many real inputs agrees — next, write the program: `harness export --to <folder>`",
     ] {
         assert!(lines.iter().any(|l| l == line), "{line}\n{}", last.stdout);
     }

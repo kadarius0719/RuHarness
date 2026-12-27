@@ -8137,13 +8137,17 @@ line saying so, when its report is up to date — `inputs_check::State::Fresh` �
 here ("Adoption of a ledger made elsewhere"); one that agrees and came with the project, or is not
 known to have been made on this computer, does not stand for the check, and the line says that it is
 made again for that). A report in which no run could be compared holds no difference, and the run
-goes on from it as from one that agrees; its lines then say `on many real inputs, no run could be
-compared` where they say `every check agrees` of another. Of the project's own tests the run runs none
-and goes on whatever their report holds, but a finding there is said in that place, in the words the last
-line of `export` has for it (`harness_core::reach::own_tests_found`): `run: 1 suite of the project's own
-tests passed with the C and did not pass with the Rust — now the program is written` (`…, and something is
-different since`; after `on many real inputs, no run could be compared; ` when both are so). `every check
-agrees` looks at no other record: not at the speed measures. A
+goes on from it as from one that agrees. The line before the program is
+written, or that names the command, says what the run looked at, and no more: `run: the
+check on many real inputs agrees — now the program is written`, or `run: on many real inputs, no run could
+be compared — …`. An accepted piece whose C was in that program, or may have been, is named as the status
+names it: `the check on many real inputs agrees, perhaps without the Rust of u-caller` of a report from
+before 2026-12-24 that is still up to date, `…, without the Rust of u-caller` where no piece holds `main`
+and that piece's Rust does not build now. Of the project's own tests the run runs none and goes on
+whatever their report holds, but a finding there is said after it, in the words the last line of `export`
+has for it (`harness_core::reach::own_tests_found`): `…; 1 suite of the project's own tests passed with
+the C and did not pass with the Rust — now the program is written` (`…, and something is different
+since`). No other record is looked at: not the speed measures. A
 difference on real inputs ends the run with the check's own lines, then `run: the check on many real inputs
 found a difference (the lines above say where): the program is not written`, and exit 10. When
 it agrees and `--to <dir>` was given or an earlier export is on record (`<ledger>/export.json`),
