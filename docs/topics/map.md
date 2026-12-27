@@ -2,6 +2,23 @@
 
 By the end of this page you will know how RuHarness finds the programs in a C project you downloaded, which choices it leaves to you, what accepting a program does, and what happens when the project changes later.
 
+## Will my program fit?
+
+The map needs a folder of C files in which one file has its own `main()`, and C that Apple's compiler can build. Your own build is not run: the map compiles each file by itself.
+
+| Your project | What to do |
+|---|---|
+| passes `-D` or `-I` flags in its build | Say them: `harness project map --flags "-DNAME -Iinclude"`. Folders must lie inside the project, with no space after `-I`. Leave out `-Wall`, `-g`, `-c`, `-l…` and `-L…`: they are refused. |
+| makes a header while it builds (`config.h`, say) | Run your own build once, copy the header into a folder of the project such as `generated/`, add `-Igenerated`, and map again. |
+| is a library with no program | Pick a small program that uses it, one of its tests for example. A library as a finished Rust crate, with no program around it, was never made. |
+| needs a library beyond the system's C library | The map tries the maths library (`-lm`) and zlib (`-lz`) by itself. A program that needs another one shows `did not link`, and there is no setting to add it: it does not fit yet. |
+| is run as `prog [flags] file` | It fits. The tool tries it with no flags; give up to four with `--run-with` ([below](#accept-tool-and-target)). |
+| is run in another way: a sub-command, a flag with `=` in it, two files | Its pieces can move, but the one that holds `main` waits for a check of the whole program, so the Rust program cannot be written out yet. |
+| reads the environment (`getenv`) or handles signals (`signal`, `raise`) | Such a piece waits for your yes. `harness allow` lists them; `harness allow <piece> environment` says what the yes means, and records it only with `--yes`. |
+| starts other programs, uses the network, or loads code while it runs (`dlopen`) | The piece that does it stays in C, and its card says why. The others can move, but the one that holds `main` moves last, after all the others, so the program is not finished. |
+
+For a mapped project, add `--tool t-<name>` to the `harness allow` commands.
+
 ## Programs
 
 A C project you download has no `harness.toml` (the file saying what to translate). `harness project map`, run inside the project's folder, makes one possible. It compiles every `.c` file in the **sandbox** (locked-down build space), never changing the project's own files, reads which functions each file offers and needs, and follows the needs from each `main()` (where a program starts). It compiles several files at once, as many as the computer has cores and at most eight; the map it writes is the same whatever the number. Each file is compiled once in a run: the link checks, and `project accept`'s own link, use the objects the map's compiles made.
