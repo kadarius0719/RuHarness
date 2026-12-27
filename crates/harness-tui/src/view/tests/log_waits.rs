@@ -259,7 +259,8 @@ fn pause(a: &mut App, since: Instant, piece: &str) {
         turn: Some(1),
         piece: Some(piece.into()),
         logged: 0,
-        waited: Duration::ZERO,
+        told: Some(since),
+        answers: Vec::new(),
     });
 }
 
@@ -444,6 +445,8 @@ fn the_wait_is_written_every_five_minutes_and_its_end_once() {
     assert_eq!(row.tone, crate::runlog::Tone::Notice);
     // The chat filed its answer and the command goes on.
     a.now = t0 + Duration::from_secs(14 * 60 + 42);
+    let came = ("r1".to_string(), a.now);
+    a.chat_pause.as_mut().unwrap().answers.push(came);
     let p = chat_migrate(&a, "u-lib", Some("fn f() {}"));
     a.on_spawned(&p);
     assert!(a.chat_pause.is_none());

@@ -906,7 +906,8 @@ mod tests {
             turn: Some(1),
             piece: Some("u-lib".into()),
             logged: 0,
-            waited: Duration::ZERO,
+            told: Some(now),
+            answers: Vec::new(),
         });
         a.focus = Focus::Chat;
         a.chat_column = true;

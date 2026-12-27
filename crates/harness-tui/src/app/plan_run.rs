@@ -2131,7 +2131,7 @@ impl App {
             return Command::None;
         }
         let gen = self.chat.gen;
-        self.asks.unsent.retain(|(g, _)| *g != gen);
+        self.chat_told_with_message();
         let (i, n) = match self.plan_run.as_mut() {
             Some(run) => {
                 // Tried again after the usage limit's pause: its time and

@@ -1046,12 +1046,21 @@ fn a_paused_run_that_cannot_read_waits_for_both() {
         "Paused: your Claude subscription's usage limit is reached — the run goes on in 1 h, once \
          the project can be read · Esc ends it"
     );
+    // The log's live row says both: neither alone lets the run go on.
+    assert_eq!(
+        crate::view::log_now_row(&a).unwrap().1,
+        "waiting for your Claude usage limit's reset, and until the project can be read"
+    );
     // The pause is over by the wall clock too: only the project is waited for.
     a.runlog.set_wall_clock(Some(
         std::time::UNIX_EPOCH + Duration::from_secs(WALL as u64 + 3 * 3600),
     ));
     assert_eq!(a.plan_run_step(quiet()), Command::None);
     assert_eq!(status(&a), WAITS);
+    assert_eq!(
+        crate::view::log_now_row(&a).unwrap().1,
+        "waiting until the project can be read"
+    );
     assert_eq!(messages(&log, 1).len(), 1, "nothing more is sent");
     mistake.mend();
     lands(&mut a);
@@ -1705,57 +1714,198 @@ fn at_the_answer_unread(a: &mut App, log: &Path) -> Mistake {
     mistake
 }
 
-/// While the run waits for the project the log says nothing of the chat's
-/// time: the chat has answered, and what it answered is kept. One row says
-/// that the run waits, one that it goes on. The wait is no part of what the
-/// chat took: seven minutes were its own.
+/// The instant the chat was told the question, and a clock of the screen
+/// `minutes` after it.
+fn told_at(a: &App) -> Instant {
+    a.chat_pause.as_ref().unwrap().told.expect("it was told")
+}
+
+fn clock(a: &mut App, t0: Instant, minutes: u64) -> Instant {
+    let now = t0 + Duration::from_secs(minutes * 60);
+    a.set_frame_clock(now);
+    now
+}
+
+/// The chat's answer starts its command at `minutes`; the rows since `from`.
+fn judged(a: &mut App, t0: Instant, minutes: u64, from: usize) -> Vec<String> {
+    let now = clock(a, t0, minutes) + Duration::from_secs(5);
+    a.log_waits(now);
+    let Command::Spawn(p) = a.chat_step(now) else {
+        panic!("its answer is judged: {}", said(a))
+    };
+    a.on_spawned(&p);
+    wait_rows(a, from)
+}
+
+const RUN_WAITS: &str = "the plan run waits until the project can be read";
+
+/// The chat's time is from when it was told the question to when its answer
+/// came. Told at 0; the read fails at 2 min; the answer comes at 7 min and is
+/// kept; the good read is at 480 min: the chat took seven minutes, and that
+/// the answer was kept is no time of its own. The run waited from 2 min to
+/// 480. While it waits, and once the answer is there, no row says that the
+/// chat's answer is waited for.
 #[test]
-fn a_wait_for_the_project_is_no_time_of_the_chats_in_the_log() {
+fn the_chats_time_ends_when_its_answer_comes() {
     let tmp = TmpDir::new("plan-waits-log");
     let (mut a, log) = started("plan-waits-log", &tmp);
     at_the_answer(&mut a, &log);
-    let t0 = a.chat_pause.as_ref().unwrap().since;
+    let t0 = told_at(&a);
     let from = a.runlog.events.len();
-    passes(&mut a, t0, 1, 7);
-    let five = "still waiting for the chat's answer to turn 1 — 5 min, heard";
-    let rows = wait_rows(&a, from);
-    assert!(rows.len() == 1 && rows[0].starts_with(five), "{rows:#?}");
-    // The read fails, and then the chat answers.
+    passes(&mut a, t0, 1, 2);
     let mistake = Mistake::in_config(&a);
     fails(&mut a, LoadWhy::Tick);
+    passes(&mut a, t0, 3, 7);
     answers(&mut a, &log);
-    passes(&mut a, t0, 7, 487);
-    let rows = wait_rows(&a, from + 1);
-    let waits = "the plan run waits until the project can be read";
-    assert_eq!(rows.iter().filter(|r| *r == waits).count(), 1, "{rows:#?}");
-    assert!(!rows.iter().any(|r| r.contains("chat")), "{rows:#?}");
-    let piece = |a: &App, words: &str| {
-        let of = |e: &&runlog::Event| e.words.starts_with(words);
-        a.runlog
-            .events
-            .iter()
-            .find(of)
-            .and_then(|e| e.piece.clone())
-    };
-    assert_eq!(piece(&a, waits).as_deref(), Some("u-cache"));
-    // Read again.
+    // Kept: nothing of the chat's time grows any more, in no place.
+    let p = a.chat_pause.clone().unwrap();
+    let seven = Duration::from_secs(7 * 60);
+    for minutes in [7, 8, 479] {
+        let now = t0 + Duration::from_secs(minutes * 60);
+        assert_eq!(a.chat_took(&p, now), Some(seven));
+    }
+    passes(&mut a, t0, 8, 480);
+    assert_eq!(wait_rows(&a, from), [RUN_WAITS]);
+    let row = |e: &&runlog::Event| e.words == RUN_WAITS;
+    let piece = a.runlog.events.iter().find(row).unwrap().piece.clone();
+    assert_eq!(piece.as_deref(), Some("u-cache"));
     mistake.mend();
     lands(&mut a);
-    let on = "the project can be read again: the plan run goes on, after 480 min 0 s of waiting";
-    assert_eq!(wait_rows(&a, from + 1).last().unwrap(), on);
-    let later = t0 + Duration::from_secs(487 * 60 + 5);
-    a.set_frame_clock(later);
-    a.log_waits(later);
-    let Command::Spawn(p) = a.chat_step(later) else {
-        panic!("its answer is judged: {}", said(&a))
-    };
-    a.on_spawned(&p);
-    let rows = wait_rows(&a, from + 1);
     assert_eq!(
-        rows.last().unwrap(),
-        "the chat answered turn 1 after 7 min 5 s"
+        judged(&mut a, t0, 481, from),
+        [
+            RUN_WAITS,
+            "the project can be read again: the plan run goes on, after 478 min 0 s of waiting",
+            "the chat answered turn 1 after 7 min 0 s",
+        ]
     );
-    assert_eq!(rows.len(), 3, "{rows:#?}");
+}
+
+/// The same, but the answer comes only after the good read, at 490 min: the
+/// chat thought for all that time, and a row says how long so far once the
+/// run has gone on.
+#[test]
+fn the_chats_own_thinking_during_a_wait_is_its_time() {
+    let tmp = TmpDir::new("plan-waits-log-thinks");
+    let (mut a, log) = started("plan-waits-log-thinks", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = told_at(&a);
+    let from = a.runlog.events.len();
+    passes(&mut a, t0, 1, 2);
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    passes(&mut a, t0, 3, 480);
+    assert_eq!(wait_rows(&a, from), [RUN_WAITS]);
+    mistake.mend();
+    lands(&mut a);
+    passes(&mut a, t0, 481, 489);
+    let heard = t0 + Duration::from_secs(489 * 60);
+    a.chat.heard_at(heard);
+    clock(&mut a, t0, 490);
+    answers(&mut a, &log);
+    let rows = judged(&mut a, t0, 491, from);
+    assert_eq!(rows.len(), 5, "{rows:#?}");
+    assert_eq!(rows[0], RUN_WAITS);
+    assert_eq!(
+        rows[1],
+        "the project can be read again: the plan run goes on, after 478 min 0 s of waiting"
+    );
+    let still = "still waiting for the chat's answer to turn 1 —";
+    assert!(rows[2].starts_with(&format!("{still} 480 min, heard ")));
+    assert!(rows[3].starts_with(&format!("{still} 485 min, heard ")));
+    assert_eq!(rows[4], "the chat answered turn 1 after 490 min 0 s");
+}
+
+/// A part of an answer is no end of the chat's time: the cockpit takes it at
+/// once and the chat writes on; the answer has come with its last part.
+#[test]
+fn a_part_of_an_answer_does_not_stop_the_chats_time() {
+    let tmp = TmpDir::new("plan-waits-log-parts");
+    let (mut a, log) = started("plan-waits-log-parts", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = told_at(&a);
+    let from = a.runlog.events.len();
+    clock(&mut a, t0, 2);
+    // The first part of an answer: held, and the chat sends the rest.
+    let gen = a.chat.gen;
+    let part = json!({"unit": "u-cache", "attempt": TRY, "request_key": "0123abcd", "text": "t",
+        "part": 1, "more": true});
+    ask_in(&mut a, gen, "r3", "harness_answer", part);
+    assert!(!a.chat.held.contains("r3"), "answered at once");
+    let p = a.chat_pause.clone().unwrap();
+    let three = Duration::from_secs(3 * 60);
+    assert_eq!(a.chat_took(&p, t0 + three), Some(three), "it runs on");
+    clock(&mut a, t0, 4);
+    let last = json!({"unit": "u-cache", "attempt": TRY, "request_key": "0123abcd", "text": "u",
+        "part": 2});
+    ask_in(&mut a, gen, "r4", "harness_answer", last);
+    assert_eq!(
+        judged(&mut a, t0, 6, from),
+        ["the chat answered turn 1 after 4 min 0 s"]
+    );
+}
+
+/// The chat's reply ended without an answer while the run waited: the run
+/// settles that at its next step, and no row before it says that the chat's
+/// answer is still waited for.
+#[test]
+fn a_reply_that_ended_is_not_waited_for_in_the_log() {
+    let tmp = TmpDir::new("plan-waits-log-over");
+    let (mut a, log) = started("plan-waits-log-over", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = told_at(&a);
+    let from = a.runlog.events.len();
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    turn_ends(&mut a);
+    passes(&mut a, t0, 1, 20);
+    mistake.mend();
+    lands(&mut a);
+    let now = clock(&mut a, t0, 21);
+    a.log_waits(now);
+    let rows = wait_rows(&a, from);
+    assert!(rows.len() == 2 && rows[0] == RUN_WAITS, "{rows:#?}");
+    assert!(rows[1].starts_with("the project can be read again"));
+}
+
+/// A chat that was never told, and answers all the same (it can read the
+/// question by itself): how long it took is not known, and no time is said.
+#[test]
+fn no_time_is_said_of_a_chat_that_was_not_told() {
+    let tmp = TmpDir::new("plan-waits-log-untimed");
+    let (mut a, log) = started("plan-waits-log-untimed", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = told_at(&a);
+    a.chat_pause.as_mut().unwrap().told = None;
+    let from = a.runlog.events.len();
+    clock(&mut a, t0, 7);
+    answers(&mut a, &log);
+    assert_eq!(judged(&mut a, t0, 8, from), ["the chat answered turn 1"]);
+}
+
+/// The person stops the chat while its command runs: how that ended goes with
+/// their next message, and the chat's time begins there.
+#[test]
+fn a_chat_told_with_a_later_message_is_timed_from_it() {
+    let tmp = TmpDir::new("plan-waits-log-later");
+    let (mut a, log) = started("plan-waits-log-later", &tmp);
+    at_the_answer(&mut a, &log);
+    let t0 = told_at(&a);
+    // As it is when a Stop was on its way as the command ended.
+    a.chat_pause.as_mut().unwrap().told = None;
+    let gen = a.chat.gen;
+    a.asks.unsent.push((gen, "OUTCOME".into()));
+    let from = a.runlog.events.len();
+    let p = a.chat_pause.clone().unwrap();
+    let hour = t0 + Duration::from_secs(3600);
+    assert_eq!(a.chat_took(&p, hour), None, "not told: no time of its own");
+    clock(&mut a, t0, 30);
+    a.log_waits(t0 + Duration::from_secs(30 * 60));
+    assert_eq!(wait_rows(&a, from), Vec::<String>::new());
+    a.chat.input.insert("go on");
+    a.chat_send(Instant::now());
+    assert_eq!(told_at(&a), t0 + Duration::from_secs(30 * 60));
+    assert!(a.asks.unsent.is_empty());
 }
 
 /// The second way in: the read right after the command that stopped for the
@@ -1778,6 +1928,7 @@ fn the_chats_time_begins_once_it_is_told() {
     mistake.mend();
     lands(&mut a);
     assert!(told(&log, "r2", "awaiting"));
+    assert_eq!(told_at(&a), t0 + Duration::from_secs(40 * 60));
     passes(&mut a, t0, 41, 44);
     assert_eq!(wait_rows(&a, from).len(), 2, "{:#?}", wait_rows(&a, from));
     passes(&mut a, t0, 45, 46);
@@ -1807,6 +1958,26 @@ fn a_late_pass_says_nothing_of_the_chat_while_the_run_waits() {
     );
 }
 
+/// A wait of under five seconds leaves neither row, not the second alone.
+#[test]
+fn a_wait_of_a_moment_leaves_no_row() {
+    let tmp = TmpDir::new("plan-waits-log-moment");
+    let (mut a, _log) = started("plan-waits-log-moment", &tmp);
+    message(&mut a);
+    let from = a.runlog.events.len();
+    let t0 = Instant::now();
+    clock(&mut a, t0, 0);
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    let now = t0 + Duration::from_secs(4);
+    a.set_frame_clock(now);
+    a.log_waits(now);
+    mistake.mend();
+    lands(&mut a);
+    a.log_waits(now);
+    assert_eq!(wait_rows(&a, from), Vec::<String>::new());
+}
+
 /// The person stops the run while it waits: the stop's own row says so, and
 /// none says that the run goes on. Paused for the usage limit, the run does
 /// not wait for the project alone, and the log does not say so.
@@ -1829,6 +2000,40 @@ fn a_stopped_run_is_not_said_to_go_on_in_the_log() {
     assert_eq!(
         wait_rows(&a, from),
         ["the plan run waits until the project can be read"]
+    );
+}
+
+/// Stopped while a read is on its way, and that read is good: the run waited
+/// for the project and ends at its next step. The log says how long it waited
+/// and not that it goes on.
+#[test]
+fn a_run_stopped_before_a_good_read_waited_and_does_not_go_on() {
+    let tmp = TmpDir::new("plan-waits-log-esc-good");
+    let (mut a, _log) = started("plan-waits-log-esc-good", &tmp);
+    message(&mut a);
+    let from = a.runlog.events.len();
+    let t0 = Instant::now();
+    clock(&mut a, t0, 0);
+    let mistake = Mistake::in_config(&a);
+    fails(&mut a, LoadWhy::Tick);
+    passes(&mut a, t0, 1, 3);
+    a.loading = true;
+    a.focus = Focus::Files;
+    press(&mut a, KeyCode::Esc);
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_some(), "it waits for the read on its way");
+    a.loading = false;
+    mistake.mend();
+    lands(&mut a);
+    a.log_waits(a.screen_now());
+    assert_eq!(a.plan_run_step(quiet()), Command::None);
+    assert!(a.plan_run.is_none());
+    assert_eq!(
+        wait_rows(&a, from),
+        [
+            RUN_WAITS,
+            "the project can be read again: the plan run waited 3 min 0 s for it",
+        ]
     );
 }
 
@@ -1875,11 +2080,11 @@ fn no_place_says_that_a_chat_held_for_the_project_is_answering() {
         } else {
             at_the_answer(&mut a, &log);
             assert_eq!(state(&mut a), UnitState::ChatAnswering);
-            // It thinks while the project cannot be read: that is so. It had
-            // the question for two minutes before that, eight minutes ago.
+            // It thinks while the project cannot be read: that is so. It has
+            // had the question for ten minutes, the last eight in the wait.
             let now = Instant::now();
             let ago = |minutes: u64| now - Duration::from_secs(minutes * 60 + 5);
-            a.chat_pause.as_mut().unwrap().since = ago(10);
+            a.chat_pause.as_mut().unwrap().told = Some(ago(10));
             a.now = ago(8);
             a.set_frame_clock(ago(8));
             let mistake = Mistake::in_config(&a);
@@ -1887,7 +2092,7 @@ fn no_place_says_that_a_chat_held_for_the_project_is_answering() {
             assert_eq!(state(&mut a), UnitState::ChatAnswering);
             assert!(card(&a).contains("the chat is answering its question"));
             for d in dialogs(&mut a) {
-                assert!(d.contains("question (2 min so far)"), "{d}");
+                assert!(d.contains("question (10 min so far)"), "{d}");
             }
             // A card and a dialog opened then say what is so later.
             a.select(Selection::Unit("u-cache".into()));

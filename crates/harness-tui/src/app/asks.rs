@@ -496,6 +496,7 @@ impl App {
                 model,
                 ..
             } => {
+                self.chat_answer_arrives(&request_id, &tool, arg(&input, "unit"), now);
                 // While a run waits for the project no request of the chat's
                 // is answered; one behind another waits its turn.
                 if self.run_waits() || !self.asks.later.is_empty() {
@@ -2072,6 +2073,9 @@ impl App {
         // While a Stop is on its way the request is being cancelled: an
         // answer now would be lost with it (review PRO-6).
         if !self.chat.stopping() && self.chat.deny(&owed.tag.request_id, &text) {
+            if paused {
+                self.chat_told_now();
+            }
             return;
         }
         if owed.tag.gen == self.chat.gen && self.chat.alive() {
@@ -2516,14 +2520,25 @@ impl App {
         let context = self.context_block();
         match self.chat.send(&text, Some(&context), now) {
             Ok(()) => {
-                let gen = self.chat.gen;
-                self.asks.unsent.retain(|(g, _)| *g != gen);
+                self.chat_told_with_message();
                 self.asks.typed_at = None;
             }
             Err(why) => {
                 self.chat.input.insert(&text);
                 self.say(why);
             }
+        }
+    }
+
+    /// A message went to the chat, and with it the outcomes it was not told
+    /// ([`App::context_block`]): the time of a question among them begins.
+    pub(super) fn chat_told_with_message(&mut self) {
+        let gen = self.chat.gen;
+        let before = self.asks.unsent.len();
+        self.asks.unsent.retain(|(g, _)| *g != gen);
+        // One still owed goes by itself.
+        if self.asks.unsent.len() < before && self.asks.outcome.is_empty() {
+            self.chat_told_now();
         }
     }
 

@@ -80,8 +80,6 @@ const WAIT_SAID: Duration = Duration::from_secs(5);
 /// One wait for the project ([`App::project_wait_seen`]).
 #[derive(Debug)]
 pub(super) struct ProjectWait {
-    /// Since when.
-    since: Instant,
     /// Since when a run stands still in it.
     stood: Option<Instant>,
     /// The log says so.
@@ -484,18 +482,51 @@ impl App {
         }
     }
 
-    /// How long the chat has had the question of the pause `p`: less the time
-    /// a run waited for the project, one going on now included.
-    pub(super) fn chat_took(&self, p: &ChatPause, now: Instant) -> Duration {
-        let since = |at: Instant| now.saturating_duration_since(at);
-        let waits =
-            (self.project_wait.as_ref()).map_or(Duration::ZERO, |w| since(w.since.max(p.since)));
-        since(p.since).saturating_sub(p.waited + waits)
+    /// When the chat's answer to the question of the pause `p` reached the
+    /// cockpit, while the cockpit has it: kept for the project, or waiting for
+    /// a quiet moment or for the person.
+    pub(super) fn chat_answer_came(&self, p: &ChatPause) -> Option<Instant> {
+        (p.answers.iter())
+            .find(|(id, _)| self.chat.held.contains(id))
+            .map(|(_, came)| *came)
+    }
+
+    /// How long the chat has had the question of the pause `p`, whatever the
+    /// project's state: from when it was told until its answer came, or until
+    /// now. `None` while it was not told.
+    pub(super) fn chat_took(&self, p: &ChatPause, now: Instant) -> Option<Duration> {
+        let until = self.chat_answer_came(p).unwrap_or(now);
+        p.told.map(|told| until.saturating_duration_since(told))
+    }
+
+    /// The chat was told what it is asked, now: its time begins.
+    pub(super) fn chat_told_now(&mut self) {
+        let now = self.screen_now().max(Instant::now());
+        if let Some(p) = self.chat_pause.as_mut() {
+            p.told.get_or_insert(now);
+        }
+    }
+
+    /// A request of the chat's came at `now`: an answer to the question it
+    /// was told of is noted with its time, before anything is done with it.
+    pub(super) fn chat_answer_arrives(
+        &mut self,
+        request_id: &str,
+        tool: &str,
+        unit: Option<&str>,
+        now: Instant,
+    ) {
+        let now = self.screen_now().max(now);
+        if let Some(p) = self.chat_pause.as_mut() {
+            if tool == "harness_answer" && unit.is_some() && p.piece.as_deref() == unit {
+                p.answers.push((request_id.to_string(), now));
+            }
+        }
     }
 
     /// Whether what comes next waits for the project, seen at `now`: at each
-    /// read's end and at every pass. The time of it is none of the chat's. A
-    /// run that stands still for it is said in the log, once it has for
+    /// read's end and at every pass. A run that stands still for it is said in
+    /// the log, once it has for
     /// [`WAIT_SAID`] (a read that fails in the moment a command swaps a
     /// piece's folders is no wait), and again when it goes on.
     pub(super) fn project_wait_seen(&mut self, now: Instant) {
@@ -503,7 +534,6 @@ impl App {
             // The usage limit's pause is said as what it is.
             let stands = self.run_stands() && !self.plan_run_paused_now();
             let w = self.project_wait.get_or_insert(ProjectWait {
-                since: now,
                 stood: None,
                 said: false,
             });
@@ -519,9 +549,6 @@ impl App {
         let Some(w) = self.project_wait.take() else {
             return;
         };
-        if let Some(p) = self.chat_pause.as_mut() {
-            p.waited += now.saturating_duration_since(w.since.max(p.since));
-        }
         if let Some(stood) = w.stood.filter(|_| w.said) {
             let waited = elapsed_words(now.saturating_duration_since(stood));
             // Stopped meanwhile: it ends at its next step, and says that.

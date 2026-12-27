@@ -1130,9 +1130,14 @@ pub struct ChatPause {
     /// The "still waiting" rows logged so far, one per
     /// [`STILL_WAITING_EVERY`] of the wait ([`App::log_waits`]).
     pub logged: u32,
-    /// How long of it a run waited for the project: never the chat's time
-    /// ([`App::chat_took`]).
-    pub waited: Duration,
+    /// When the chat was told of the question: how the command ended was
+    /// handed to it, or went with a later message. `None` until then: its
+    /// time has not begun.
+    pub told: Option<Instant>,
+    /// The answers that reached the cockpit, by their request, each with
+    /// when it did. One that was turned down is no longer held by the chat
+    /// ([`crate::chat::Chat::held`]), which thinks on.
+    pub answers: Vec<(String, Instant)>,
 }
 
 /// How often one continuous wait on the chat is written into the run log
@@ -3035,7 +3040,8 @@ impl App {
                     turn: run.collect.turn,
                     piece: run.pending.unit.clone(),
                     logged: 0,
-                    waited: Duration::ZERO,
+                    told: None,
+                    answers: Vec::new(),
                 });
             }
             self.last_ended = Some(ended);
@@ -5367,7 +5373,8 @@ impl App {
     /// it over). A person's command on another piece leaves it open: the
     /// chat is still answering, and the status row says so again once that
     /// command ends. The chat's answer going on is a row of its own: "the
-    /// chat answered turn 1 after 14 min 42 s".
+    /// chat answered turn 1 after 14 min 42 s", from when it was told to when
+    /// its answer came, however long that was then kept.
     fn end_chat_pause_for(&mut self, pending: &Pending) {
         let Some(p) = &self.chat_pause else {
             return;
@@ -5383,14 +5390,17 @@ impl App {
             let turn = p
                 .turn
                 .map_or_else(|| "its turn".to_string(), |t| format!("turn {t}"));
-            let waited = self.chat_took(p, self.screen_now());
+            let came = (p.answers.iter()).find(|(id, _)| *id == tag.request_id);
+            // No time is said that is not known: a chat stopped before it was
+            // told can still find the question by itself.
+            let after = (p.told.zip(came)).map_or_else(String::new, |(told, (_, came))| {
+                let took = came.saturating_duration_since(told);
+                format!(" after {}", crate::narrate::elapsed_words(took))
+            });
             self.runlog.push(
                 runlog::Kind::Chat,
                 pending.unit.as_deref(),
-                format!(
-                    "the chat answered {turn} after {}",
-                    crate::narrate::elapsed_words(waited)
-                ),
+                format!("the chat answered {turn}{after}"),
                 None,
                 runlog::Tone::Notice,
             );
@@ -5401,19 +5411,31 @@ impl App {
     /// Each loop pass at `now`: one continuous wait on the chat is written
     /// into the run log every [`STILL_WAITING_EVERY`] — "still waiting for
     /// the chat's answer to turn 1 — 5 min, heard 2 s ago" — from the
-    /// heartbeat's clocks (the pause's start, Claude Code last heard
+    /// heartbeat's clocks (when the chat was told, Claude Code last heard
     /// from). Never more often: a pass that comes late writes the mark it
-    /// reached, once. Only while the chat lives and nothing of the chat's
-    /// waits for the person, nor a run for the project: that wait has its own
-    /// two rows ([`App::project_wait_seen`]) and is no time of the chat's.
+    /// reached, once. Only while the chat lives and owes the answer, and
+    /// nothing of the chat's waits for the person, nor a run for the project:
+    /// that wait has its own two rows ([`App::project_wait_seen`]).
     pub fn log_waits(&mut self, now: Instant) {
         self.project_wait_seen(now);
         if !self.chat.alive() || self.asks.shown().is_some() || self.project_waits() {
             return;
         }
+        // The answer is here, or a run's chat ended its reply without one:
+        // the run goes on by that at its next step.
+        if self
+            .chat_pause
+            .as_ref()
+            .is_some_and(|p| self.chat_answer_came(p).is_some())
+            || (self.plan_run.is_some() && !self.chat.turn)
+        {
+            return;
+        }
         let heard = self.chat.heard_ago(now);
         let every = STILL_WAITING_EVERY.as_secs();
-        let took = (self.chat_pause.as_ref()).map(|p| self.chat_took(p, now).as_secs());
+        let took = (self.chat_pause.as_ref())
+            .and_then(|p| self.chat_took(p, now))
+            .map(|took| took.as_secs());
         let (Some(p), Some(took)) = (self.chat_pause.as_mut(), took) else {
             return;
         };
@@ -8768,9 +8790,8 @@ impl App {
     }
 
     /// The first piece (in plan order) whose question the chat is answering
-    /// now, and for how long: since the command paused for the chat's
-    /// answer, less what a run waited for the project of it, else since the
-    /// chat's turn started.
+    /// now, and for how long: since it was told of the question the command
+    /// paused for, until its answer came; else since the chat's turn started.
     pub fn chat_answering_now(&self) -> Option<(String, Duration)> {
         let id = self
             .snapshot
@@ -8783,7 +8804,7 @@ impl App {
             .chat_pause
             .as_ref()
             .filter(|p| p.piece.as_deref() == Some(id.as_str()))
-            .map(|p| self.chat_took(p, now))
+            .map(|p| self.chat_took(p, now).unwrap_or_default())
             .or_else(|| (self.chat.turn_since()).map(|since| now.saturating_duration_since(since)));
         Some((id.clone(), took.unwrap_or_default()))
     }

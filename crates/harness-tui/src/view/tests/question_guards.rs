@@ -403,12 +403,14 @@ fn shown(app: &App) -> (String, Vec<String>, Vec<String>, usize) {
 
 /// The chat paused for the chat's answer 4 minutes ago.
 fn four_minutes(app: &mut App) {
+    let since = Instant::now() - Duration::from_secs(4 * 60 + 5);
     app.chat_pause = Some(ChatPause {
-        since: Instant::now() - Duration::from_secs(4 * 60 + 5),
+        since,
         turn: Some(1),
         piece: Some("u-cache".into()),
         logged: 0,
-        waited: Duration::ZERO,
+        told: Some(since),
+        answers: Vec::new(),
     });
 }
 
