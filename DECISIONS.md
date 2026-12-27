@@ -13053,7 +13053,23 @@ anyway, the same in both. It is a round of its own (`q61s`), after the small coc
 a reader that changes nothing (what `run`, `export` and the cockpit do today in each state), then the session's design,
 a builder, a fresh reviewer, a gate.
 
+**Corrected the same day,** after the facts file (`facts-q61s.md` in the session's scratch folder, by a reader that
+changed and ran nothing; the session held its first point to the code). What the session had told the person when it
+explained the question was wrong in one place and loose in two.
+- *Wrong:* that "no run was made" means a project with no real inputs set up, and that the question is mostly about new
+  projects without inputs. The check always has something to run: three samples of the judge's own and every file of
+  the project (`gather` in `crates/harness-core/src/inputs_check.rs`). By the reader's reading a person cannot get to
+  "no run was made" at all. The real case is "no run could be compared": every run was skipped, for a reason in the C
+  program or its surroundings (it did not end in 10 seconds, it crashed, it printed more than the cap, it could not be
+  started).
+- *Loose:* that `harness run` writes the program in both cases. It does when a folder was given (`--to`) or an earlier
+  export is on record; otherwise it names the command and writes nothing, as in every other state.
+- *Loose, and worse than said:* that the cockpit "does not look at" the project's own tests. No part of it reads their
+  record, so with a finding there the cockpit's run writes the program and the screen says nothing of it.
+The session told the person so at about 13:50. The decision stands on the corrected facts: it is about a program the
+judge could not compare at all, and about a finding in the project's own tests.
+
 **Left on the person's disk,** in the session's scratch folder: the fetched licence file (`licence-apache-133923/`), the
-script, its logs.
+script, its logs, the facts file and its brief.
 
 **Revisit when** the person names the copyright holder, and when the list of the 2,785 entries is made.
