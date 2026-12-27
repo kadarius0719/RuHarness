@@ -119,7 +119,7 @@ Your C files stay as they are; what the tool writes goes into a new folder, `mig
 **Two things to look at first:**
 
 - **Does your Makefile pass `-D` flags?** A program that builds without them is taken without asking, and is then not quite your program. Say them first: `harness project map --flags "-DNAME -Iinclude"` in your project, with your own flags, then open the cockpit: your C is read already, so Space goes on from there.
-- **Is your program run as `prog [flags] file`?** The tool tries it on three sample files, with no flags. If it needs flags, say them when you reach step 3 below, before the run: press `d`, go to the row that ends in `tool t-<name>`, press `Enter` and choose `Say how t-<name> is run…`; type the flags and press `Enter`. When that has ended, `s` brings you back. Skip this and the run leaves out the piece that holds `main`. If your program is run in another way (a sub-command, two files), its pieces can still move, but the one that holds `main` waits, so the program cannot be finished yet.
+- **Is your program run as `prog [flags] file`?** The tool tries it on three sample files, with no flags. If it needs flags, say them when you reach step 3 below, before the run: press `d`, go to the row that says `tool t-<name>`, press `Enter` and choose `Say how t-<name> is run…`; type the flags and press `Enter`. When that has ended, `s` brings you back. Skip this and the run leaves out the piece that holds `main`. If your program is run in another way (a sub-command, two files), its pieces can still move, but the one that holds `main` waits, so the program cannot be finished yet.
 
 Then:
 
