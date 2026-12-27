@@ -152,7 +152,8 @@ menus stay, but they are never the Next step then. At the end the line reads
 `Done ✓ — your program is in Rust, in ~/cjson-rust`, with no `press Space`; when you wrote it though
 no run on real inputs could be compared, or though a suite of your own tests did not pass with the Rust,
 that stands in place of the tick (`Done, but no real-input run could be compared — your program is in
-Rust, in ~/cjson-rust`). After a change it offers writing it again and says why. A finished piece's own Next line is the tool's next step,
+Rust, in ~/cjson-rust`). After a change it offers
+writing it again and says why. A finished piece's own Next line is the tool's next step,
 naming its piece (`Open u-main, the last piece to move (18 of 19 in Rust) — press Space`), and
 its step line is the tool row's, with the tool's counts.
 While the chat is off, a step that needs it says so in words, with the way to turn it on; the
