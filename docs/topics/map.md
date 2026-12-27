@@ -8,12 +8,12 @@ The map needs a folder of C files in which one file has its own `main()`, and C 
 
 | Your project | What to do |
 |---|---|
-| passes `-D` or `-I` flags in its build | Say them: `harness project map --flags "-DNAME -Iinclude"`. Folders must lie inside the project, with no space after `-I`. Leave out `-Wall`, `-g`, `-c`, `-l…` and `-L…`: they are refused. |
-| makes a header while it builds (`config.h`, say) | Run your own build once, copy the header into a folder of the project such as `generated/`, add `-Igenerated`, and map again. |
-| is a library with no program | Pick a small program that uses it, one of its tests for example. A library as a finished Rust crate, with no program around it, was never made. |
-| needs a library beyond the system's C library | The map tries the maths library (`-lm`) and zlib (`-lz`) by itself. A program that needs another one shows `did not link`, and there is no setting to add it: it does not fit yet. |
-| is run as `prog [flags] file` | It fits. The tool tries it with no flags; give up to four with `--run-with` ([below](#accept-tool-and-target)). |
-| is run in another way: a sub-command, a flag with `=` in it, two files | Its pieces can move, but the one that holds `main` waits for a check of the whole program, so the Rust program cannot be written out yet. |
+| passes `-D` or `-I` flags in its build | Say them: `harness project map --flags "-DNAME -Iinclude"`. Folders inside the project, no space after `-I`. `-Wall`, `-g`, `-c`, `-l…` and `-L…` are refused. |
+| makes a header while it builds (`config.h`, say) | Run your build once, copy the header into a folder such as `generated/` in the project, and map again with `-Igenerated`. |
+| is a library with no program | Pick a small program that uses it, such as one of its tests. A finished Rust crate with no program around it was never made. |
+| needs a library beyond the system's C library | The map tries the maths library (`-lm`) and zlib (`-lz`) by itself, and has no setting to add another: such a program shows `did not link` and does not fit yet. |
+| is run as `prog [flags] file` | It fits. It is tried with no flags; give up to four with `--run-with` ([below](#accept-tool-and-target)). |
+| is run in another way: a sub-command, a flag with `=` in it, two files | Its pieces can move, except the one that holds `main`, so the Rust program cannot be written out yet. |
 | reads the environment with `getenv`, or uses `signal` or `raise` | Such a piece waits for your yes. `harness allow` lists them; `harness allow <piece> environment` (or `signals`) says what the yes means; adding `--yes` records it. |
 | starts or signals other programs, uses the network, sets environment variables (`setenv`), handles signals in other ways (`sigaction`, `alarm`), loads code while it runs (`dlopen`) or makes raw system calls (`syscall`) | That piece stays in C. The others can move, but the one that holds `main` waits for all of them, so the program is not finished. |
 
