@@ -216,7 +216,7 @@ The screen and the command line use different words for the same things:
 | `L` | what happened: the log |
 | `s` | the start screen: where the program is, and Space for the next thing |
 | `d` | on the start screen: every step, by hand (this detail view); a run or a step in hand goes on |
-| `Esc` | close what is open; with nothing open, back; but while a run of the plan is on, or the re-check of all pieces checked elsewhere, stop that |
+| `Esc` | close what is open; with nothing open, back, when the keyboard is in the list or the pane beside it; but while a run of the plan is on, or the re-check of all pieces checked elsewhere, stop that |
 | `?` | the map; `↓` there shows every key and mark (in the chat: on an empty line, or `F1`) |
 | `q` | quit |
 
