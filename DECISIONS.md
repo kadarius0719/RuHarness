@@ -164,6 +164,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-26 — **The status says what the two checks of the whole program last found, and no more (gate `q59`)** — `state status` has a line on the check on real inputs and one for each suite of the project's own tests, with the day, how much was Rust and what it can see to be different now, held by a guard of every phrase a line may use; both reports are on the adoption list, `harness run` makes the first check again for a report not known to have been made here, and `own-tests run` keeps no such result; six readings, five noes, and a limit of 100 columns that was the fault; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
 - 2026-12-26 — **The exported README says of the two checks what the status says, and `harness run` what it looked at (gate `q60`)** — the README of an exported program has a row on the check on real inputs and one for each suite of the project's own tests, made of the same parts as the status's lines; a tick only for a result made on this computer, of what is there now, that ran something, found nothing and leaves no accepted piece's C open; a suite that did not pass with the Rust is counted in the last words; `run` says that the check on real inputs agrees, and no longer that every check does; one yes on the first reading and five small mends after it, and one no on a sentence the session wrote in `README.md`; the launcher test, long an open fault, mended in the test; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
 - 2026-12-26 — **The cockpit says of the check on real inputs what the status says, and its run of the plan goes by `harness run`'s rule (gate `q61`)** — the Inputs row, its card and the start and end screens take their words from the status and count only a clean result as done; a report from elsewhere is never shown as this computer's; one shared rule for when the report stands for the check, in `harness run` too, which makes the check again where a record leaves a piece's C open; the cockpit's run of the plan says when the project could not be read after its last re-check or after the check on real inputs; tests that could read the person's own adoption list, mended, and what is not covered; six readings, five noes, a mend cut out for a later round; the gate clean in one run; the pieces of zstd not checked again, the rest as before; known and not mended.
+- 2026-12-27 — **While the project cannot be read, the cockpit says so until a read succeeds, and starts no run (gate `q62`)** — after a read that failed (a mistake saved in `harness.toml`, a damaged plan) one line stands on the cockpit's screens, the next step is to read again, `i` has the whole reason at the head of the card it opens at other times, and no run of the plan, no re-check of all pieces from elsewhere and no step of the set-up starts; the screens stay as last read; a run already going is not stopped (the next round); three readings, two noes, both for lines that named a key for what it does not do then; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte the last gate's; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -12311,3 +12312,149 @@ question on the temporary folder is open.
 
 **Revisit when** the guard at every step of a run is briefed; when the person answers whether a run should stop before the
 program is written; or when the project's own tests come to the cockpit.
+
+## 2026-12-27 — While the project cannot be read, the cockpit says so until a read succeeds, and starts no run (gate `q62`)
+
+**Seen.** Gate `q61` put two guards at the end of the cockpit's run of the plan for a read of the project that failed,
+and left the rest for a round with every reader of that state listed first. The builder made that list by reading only:
+35 places, far more than the run. When a read fails (a mistake saved in `harness.toml`, a damaged plan file), the
+cockpit keeps the project as it was last read. Until this round the sign of it on the screen was one alert ("unreadable:
+…"), which went after some seconds or gave way to the next notice. After it the screens, the Next step and Space went on
+by the old project.
+
+**The rule of the round,** as it stands at the end: while the open tool's project cannot be read, the cockpit's screens
+say so in one standing line until a read succeeds: that it cannot be read, that it is shown as last read, how to go on.
+The next step on every row is then to read it again, unless one of the two runs below is going. Three things do not
+start: the run of the plan, the re-check on this computer of two or more pieces checked elsewhere, and the next step of
+the set-up after an Accept. The rows, the views and the counts stay drawn as last read. No line of the state names a key
+for something the key does not do in it; what the readers found left of that is under "Known". The Project view, which
+reads only its map, is not part of this.
+
+**Decided and built.** The same Opus builder as in the last round, in its own worktree. First the list; then the
+session's rulings, which cut the work in two rounds (this one, and next a run that is already going when the read
+fails); then the edits, with drawings of the real screens that the session read before any test was written; then the
+tests and the pages; then two mends, one after each no of a reader. On `main` it is nine commits, `465d2486..35d8c518`,
+all the builder's: 27 files, 2,746 lines added, 108 removed; 25 files in `harness-tui` and two pages. 43 new tests, 41
+of them in the two new test files (`view/tests/unread.rs`, `unread_starts.rs`). No crate added, no `Cargo` file changed,
+nothing in another crate, so no command of `harness` does anything different. The centre is
+`crates/harness-tui/src/app/unread.rs`.
+- *The standing line,* under the panes: "Cannot read the project: shown as last read. i says why, g reads again." Its
+  end goes by where the keyboard is: in the chat "Tab to the list, then i or g.", over a menu or a dialog "Esc, then i
+  or g.", on a card "g reads again.", and none while the person types into a box. Too long for the window, it loses
+  "shown as last read" first, then its end. A notice, a request of the chat that waits for an answer, and a greyed menu
+  item's second row go before it; it stands before the line of a run or a re-check.
+- *The Next step.* Every row's is "Next: Read the project again — press Space", and Space reads again. "Re-read the
+  project" leads the row's menu, except on the row back to the project view, whose menu has no such item. The run of the
+  plan and the re-check of all pieces from elsewhere are not offered. The menus keep the other acts, Scan first of all,
+  since it can repair a damaged facts file. While a run of the plan or such a re-check is going, the Next line says
+  that.
+- *What `i` opens:* the card it opened before, with one part at its head: "The last read of the project failed:", the
+  whole reason, and that the screen shows the project as it was last read. After it come the card's own lines, with the
+  row's step under "Step as last read" (it names no key), and the one Next line last. Such a card closes when a read
+  succeeds or fails for another reason. The card of an act, from a menu or a dialog, has no such part.
+- *`g`* reads again also from these cards, the help, the judge's checks and the diff (it closes them), and from the
+  start screen. The last run's report stays open and is drawn again.
+- *The start screen* has the line where its action was, with the reason or a note under it; Space and `g` both read
+  again. While something is going there, it is the first row, "Project", and only `g` reads again.
+- *What does not start says so,* also from a menu or a dialog opened before the read failed: "Nothing was started: the
+  project cannot be read." and "The set-up stopped: the project cannot be read.", with the way on after it. That the
+  set-up stopped is said only when a step was left.
+- *The last run's report* has at its head "Cannot read the project: shown as last read. g reads again.", and no longer
+  says that nothing needs the person. What is sent to the chat says that the project cannot be read, with the reason,
+  and gives no state of a piece.
+- *The reason on one line:* its first line, "…" when more follows, a file named from the project's folder.
+
+**The readings.** Three fresh Opus agents, read only: two noes and a yes. None found the rule itself broken.
+- *The first* read the round as first built and said no. `i` then opened only a card of this state, while lines drawn as
+  last read still promised another ("and … more: i shows them", "press i on it: its card says what to do"). The new
+  paragraph of the reference page said four things that the code does not do. Mended with these: "The set-up stopped"
+  where no step was left, and a test's check that could never fail.
+- *The second* read that mend and said no for three lines of one kind. With an older request typed in the chat, the Next
+  line could end "press Enter to send it", and Enter would have sent that and not read again. The card on `i` had lost
+  the lines that come with the row's step (what stands in the way of a kept piece, where a waiting try's answer goes),
+  which lines on the screen promised. A note of the start screen could say "Space goes on from here" beside "Space reads
+  again". The mend came with the builder's table of each string that names Space, says what Enter sends or says what `i`
+  opens, with whether it can show in this state and is true then. The table found two more: a card's "press Space (it is
+  also in this piece's menu)", mended, and the chat's "Enter reviews the request", left.
+- *The third* read the round as it stands, with the order to check that table and not trust it, and said yes. It found
+  no row of it wrong and one line about Enter that it did not list. Its notes are under "Known".
+
+**Checked.** The builder's own runs of `harness-tui`: 1,077 passed, after the first mend 1,086, after the second 1,093,
+each time none failed and 10 ignored. **The gate** was clean in one run: `q62` on `35d8c518`, the exact code the third
+reader cleared, all eight crates, 01:57:42 to 02:41:42 on 2026-12-27, every line read by the session, no test run again
+alone. Format, clippy and build exit 0; every crate exit 0 with no failed test: core 671, llm 490, oracle 945, cli 389,
+tui 1,093, mcp 102, scan 160, detect 13 passed. That is 3,863 in all, 43 more than in gate `q61`, all in tui. Pushed at
+02:41.
+*On the zstd trial* no proof was run again. The round changes the cockpit only, and the gate's `harness` is byte for
+byte the one of gate `q61`, which ran that whole proof. Reading only: before the gate, a build of the reviewed code
+printed `state status` and `run --list` byte for byte as the build of `q61` had after that proof; after it, the gate's
+build did so for `state status`, and `verify --behind` had nothing to do. The adoption list did not change. The trial
+has this build since 02:42.
+*Not shown:* no command shows the cockpit, and on the trial neither the cockpit nor the MCP server of this build was
+run. The readers and the session read; the tests draw the screens after reads that really failed. Nobody pressed the
+keys in a real terminal for this round.
+
+**Where the session was wrong.** (1) It ruled that `i` opens only a card of this state. Lines drawn as last read
+promised other cards on `i`, and each became untrue. After the first reader the design changed: `i` is not taken over.
+(2) The round changes what Space and `i` do in a state, and the first brief asked for a list of every reader of the
+state, not of every line that names those keys. The lines that both noes refused on the screens were of that one kind;
+the list, asked for only in the second mend, found two more. The kickoff has a new working rule from it. (3) A page
+sentence of its own, "(often `harness.toml`)", counted nothing; it went with the first mend. In `docs/topics/cockpit.md`
+"the re-check on this computer of pieces checked elsewhere" does not start is loose: only that of two or more is held
+back, one piece's starts. That is on `main` and is corrected with the next round. (4) Its brief for the records of `q61`
+was loose in eleven places, which that writer corrected from the repository; and it told the person that the gate of
+`q61` would take 30 more minutes, where a whole gate takes about 45.
+
+**What changes for a person.** When a file the cockpit reads is saved with a mistake, one line says so for as long as it
+is so, and `i` says why, with the whole reason. Put the file right, then Space or `g` reads again. Until then no run of
+the plan starts and the set-up does not go on. All of it goes with the first read that succeeds.
+
+**Known, and not mended.**
+- A run of the plan, or of re-checks, that is already going when the read fails is not stopped, and at most of its steps
+  goes on by the project as last read. The next round. The set-up stops in this state, where by that round's rule a run
+  will wait.
+- A run's own end words stay as they were said, on the status row and in the report, and can name Space for what it does
+  not do in this state ("Space on the tool row starts a new run over what is left", "Space re-checks the rest", "Space
+  on the tool row lets you choose another folder"). The next round.
+- The chat's "Enter reviews the request": for a request that was already waiting, Enter turns it down with the reason,
+  unless it is a Continue. Older than the round; the next one. Where the review of a request is already open when the
+  read fails, a yes still starts its command with a mistake in `harness.toml`, and is refused with a damaged plan (a
+  test holds both, for the request to make a test program).
+- "press Enter to send it" goes by the typed text and the row, not by the act (older).
+- A note of the start screen that quotes a reason can outlive it, when a read the cockpit made by itself then fails for
+  another reason.
+- "Enter: Write your features file — …" on the features view and the speed view while a proposal waits: Enter opens the
+  row's menu, where "Re-read the project" is now first.
+- The cockpit reads again by itself also while the chat holds a try's answer. The reference page leaves that out, and
+  the head of `unread.rs` says that nothing reads again by itself. When no command runs and no answer is waited for,
+  nothing does.
+- The reference page's "the `Next:` line says so, as at other times" is loose: in this state every row's line says that
+  a run is going. "Open piece …" is not in the menus in this state.
+- A reason on one line that ends in "…" can be followed by a full stop. On a card, a line of the reason that is too wide
+  loses its leading spaces when it is wrapped.
+- A card opened before the read failed keeps its lines. A card, a help page or a menu as tall as the window covers the
+  standing line; a very small window drops or cuts it. On the detail view the set-up's notice takes the first alert's
+  place.
+- When the person leaves the chat with a draft, letters are dropped until a key such as an arrow or a click (older), so
+  "Tab to the list, then i or g" does not work at once then.
+- The text the chat's model gets after a command whose read failed still holds the whole path.
+- Of the tests: the last one of `unread_starts.rs` says more than it checks, and the first check of
+  `the_start_screen_says_so_and_only_reads_again` passes on any "▶". Without a test: "Nothing was started" on the start
+  screen itself, the reading by itself while the chat holds an answer, and the old reason in a note.
+
+**The builder's slips.** Its first `cargo check` after the edits failed on one borrow error of its own. Runs of new
+tests that failed while it wrote them left about 40 small folders in the temporary folder, by its own counts. The tests
+of its first mend cut each card at its "Next:" line before comparing, which hid what the second reader found. It deleted
+nothing, attached to nothing and sent no signal.
+
+**Left on the person's disk.** Nothing was deleted in this round. The builder is at work on the next one, so its build
+folder stays until that is on `main`; its worktree (`agent-ab55172b24731cd6d`) has the branches `q61a` (its last commit,
+`747b0da2`, a guard at eleven steps of the run, is an older draft that the next round does not take whole), `q61a-land`,
+`q61u` and `q61v`. In the temporary folder: the 40 folders above, beside what the last entry lists. Left too: the
+worktrees and branches of the writers of the `q61` records (`agent-aebb829f4e15ddb53`, `q61a-records`) and of these
+(`agent-ae7f7f0639073a8ed`, `q61u-records`); `ruharness-bin-next` (the session's staged build); in the trial's log
+folder a proof script that was not run (`proof-q62.sh`) and four small logs. The question on the temporary folder is
+open.
+
+**Revisit when** the next round lands (a run that waits), or when a person has used the cockpit through a real mistake
+in `harness.toml`.

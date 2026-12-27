@@ -438,6 +438,14 @@ read after its last re-check or after that check, the run ends saying so and doe
 other steps it can still go by the project as it was last read. No command on zstd shows the cockpit, so all of this
 was seen only in the tool's own tests.
 
+**When the cockpit cannot read the project, since gate `q62` (2026-12-27).** A mistake saved in `harness.toml`, or a
+damaged plan, makes the cockpit's next read fail. It goes on showing the project as it was last read, and now says so in
+one line for as long as that is so; the next step is to read again (Space or `g`), and `i` has the whole reason. Three
+things do not start then: the run of the plan, the re-check on this computer of two or more pieces checked elsewhere, and
+the next step of the set-up. The menus keep the other acts. A run or a re-check that was already going is not stopped, and
+can still go by the project as it was last read; that is the next round. Seen only in the tool's own tests, which save
+such a mistake and read again: nobody pressed the keys in a real terminal for this round.
+
 **The fence a person's program runs in, since gate `q56` (2026-12-25).** The fence of a project's
 own tests refuses whatever it does not allow. Now the three others that a person's program runs in do too:
 for a piece's test program, for the whole program in a scenario or on real inputs, and while speed is

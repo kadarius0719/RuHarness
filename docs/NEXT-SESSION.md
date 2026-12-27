@@ -17,23 +17,23 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **zstd's own tests pass with the Rust** (`harness own-tests`, gate `q55`): its main script (default
   form, 55 sections) and all 64 command-line tests, as with the C, and not with a stand-in that only
   fails. That counts exit codes, nine runs, one Mac; no large-data tests, fuzzers or library tests.
-- **Newest gate, `q61`,** clean in one run: the cockpit says of the check on real inputs what `state status` says, and
-  its run of the plan passes over it by `harness run`'s rule or a stricter one; both make it again when a report leaves
-  open whether a piece's C was in the program. Tests run by hand: set `RUHARNESS_ADOPTED` first (the gate script does).
-- **Before it:** an exported README and the status say what the two checks of the whole program last found, a tick only
-  for a clean result made here, of what is there now (`q60`, `q59`); the scorer's build is ended with all it
-  starts (`q58`); a run that may be alive keeps its folders (`q57b`); a test program's processes end with its run, the
-  compilers' do not (`q57`); programs under test run where all is refused by default, the tools not (`q56`).
-- **The trial runs the `q61` build.** Never an older one: its records would not be read.
+- **Newest gate, `q62`,** clean in one run: while the project cannot be read (a mistake saved in `harness.toml`, say),
+  the cockpit says so in one line until a read succeeds, the next step is to read again, `i` says why, and no run of the
+  plan, no re-check of all pieces from elsewhere and no set-up step starts. A run already going is the next round.
+- **Before it:** cockpit, exported README and status say what the check on real inputs last found, the last two also the
+  own tests; a tick only for a clean result made here, of what is there now (`q61`, `q60`, `q59`); the scorer's build is
+  ended with all it starts (`q58`); a run that may be alive keeps its folders (`q57b`); a test program's processes end
+  with its run, the compilers' do not (`q57`); programs under test run where all is refused by default (`q56`).
+- **The trial runs the `q62` build,** never an older one: it would not read the records.
 - **Older plans**, in `docs/reviews/`: `2026-12-16-where-we-stand.md`, `2026-12-18-ours-against-rust-anything.md`.
-- Gate `q61` (`46ca6ef3`): core 671, llm 490, oracle 945, cli 389, tui 1,050, mcp 102, scan 160, detect 13.
+- Gate `q62` (`35d8c518`): core 671, llm 490, oracle 945, cli 389, tui 1,093, mcp 102, scan 160, detect 13.
 
 ## Next, in order
 
-1. **The cockpit, three rounds, nothing on `main` (next gate: `q62`).** In building: while the project cannot be read,
-   every screen says so in one line, the next step is to read again, and no run of the plan or of re-checks and no
-   set-up step starts; screens stay as last read. Then a run already going when a read fails (draft `747b0da2` on `q61a`;
-   re-checks; a field in the run's record; the report's row for a piece in hand). Then "Run my project's own tests".
+1. **The cockpit, two rounds, nothing on `main` (next gate: `q63`).** In building: a run of the plan or of re-checks
+   going while the project cannot be read WAITS: it decides, starts, sends and records nothing until a read succeeds
+   (tried about every two seconds), and says so; a stop by the person says what is known of the piece in hand. With it:
+   end words that name Space, "Enter reviews the request", readers' notes. Then "Run my project's own tests".
 2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
 3. **Small, later:** `harness run` still lets a report stand that marks a piece's C for certain: check again there too?
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
@@ -72,10 +72,10 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 - **Told 2026-12-26, no answer:** should `harness run` and the cockpit's run of the plan stop before the program is
   written when the check on real inputs compared nothing, or the project's own tests have a finding? `run` writes it in
   both cases and says so; the cockpit's does not in the first, nor look at the second. Whole-program check off: neither.
-- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (`q61`'s the newest, in use), four of
+- **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the cockpit rounds' in use), four of
   another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
   `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of gate
-  `q55`'s entry, and what the entries of `q56` to `q61` list.
+  `q55`'s entry, and what the entries of `q56` to `q62` list.
 - **Asked 2026-12-25, not answered:** the temporary folder holds 265,843 entries of our tests (588 MiB):
   remove the 263,366 empty folders with `rmdir`, and see a list of the rest? Nothing goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
@@ -124,27 +124,27 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   or what the person is told is first read by an independent reviewer; push when both clear it.
 - **A change that adds a state many places read,** or a line that promises no model or no cost, gets
   in its FIRST brief the rule in a sentence and the order to list every reader of it.
+- **A change to what a key does in some state** gets in its first brief the order to list every line on any screen that
+  names that key, with whether it can show in that state and whether it is true then.
 - **"All", "every", "never" or "wherever" about what was compared** is written only beside a list of
   every record that could contradict it; otherwise it is not written.
-- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how and names the eight crates; about
-  45 minutes; in the background, under `nice`; never two at once in one checkout; read every line before pushing;
-  `request_keep_awake` holds off the laptop's sleep). After a push, copy `harness`, `harness-tui` and `harness-mcp`
-  from `target/debug/` to the downloads folder's `ruharness-bin/`, never while a run uses them. Touch no crate source
-  while it runs: a file newer than the built program makes harness-mcp's tests refuse. Timed tests that fail under
-  load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`, `an_exited_leaders_pipes_are_read_first`,
+- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how, and the crates; about 45
+  minutes; in the background, under `nice`; never two at once in one checkout; every line read before a push;
+  `request_keep_awake` holds off the laptop's sleep). After a push, copy `harness`, `harness-tui` and `harness-mcp` from
+  `target/debug/` to the downloads folder's `ruharness-bin/`, never while a run uses them. Touch no crate source while
+  it runs: harness-mcp's tests would refuse. Tests run by hand: set `RUHARNESS_ADOPTED` first. Timed ones failing
+  under load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`, `an_exited_leaders_pipes_are_read_first`,
   `the_hint_line_says_what_the_selected_row_is`; core `a_reader_never_makes_a_writer_fail`; cli
   `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
   `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`, `a_signal_during_a_map_leaves_no_scratch_folder`.
-- **Scratch copies** (all under `~/code/ruharness-test-downloads/`; a copied project needs
-  `RUHARNESS_ADOPTED=<its trust file>` on each command): `zstd-run` (tool `t-zstdcli`, trust
-  `zstd-run-adopted.toml`; `zstd/` is the untouched download; `zstd-logs/` holds every log, the writers' notes
-  and brief, and `q.sh`, `m.sh`, `h.sh`, which run one harness command at a time under a lock), `cjson-mem`,
+- **Scratch copies** (in `~/code/ruharness-test-downloads/`; a copied project needs `RUHARNESS_ADOPTED=<its trust file>`
+  on each command): `zstd-run` (tool `t-zstdcli`, trust `zstd-run-adopted.toml`, `zstd/` untouched; `zstd-logs/` holds
+  every log, the writers' notes and brief, and `q.sh`, `m.sh`, `h.sh`, one command at a time under a lock), `cjson-mem`,
   `cjson-mem2`, `cmark-speed`, `cjson-memproof/`. Programs built from downloads run in `sandbox-exec`.
 - **Pictures:** `devtools/screens/make.py` (see its README): run it after a change to the journey's words.
-- **Hand-offs:** `--provider external --model <the model that answers>` (on 2026-12-22
-  `claude-opus-5-6`); the tool writes `<key>.request.json` and waits for `<key>.response.json`
-  (check the name is free); an Opus subagent answers "from the request alone" (effort high). It
-  is never told why an answer was refused; a piece refused by our fault waits; keep their notes.
+- **Hand-offs:** `--provider external --model <the model that answers>` (now `claude-opus-5-6`); the tool writes
+  `<key>.request.json` and waits for `<key>.response.json` (check the name is free); an Opus subagent answers "from the
+  request alone" (effort high), is never told why one was refused; a piece refused by our fault waits; keep the notes.
 - **Once per checkout:** `harness state status --target targets/zopfli --adopt`. `bench check --replay` needs
   the gitignored `targets/tractor/.scorer-vendor/` and `.bench/` (the person copies them) and a quiet machine:
   198 reproduce, 2 expected divergences, about 28 minutes.
