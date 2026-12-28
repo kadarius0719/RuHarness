@@ -1554,8 +1554,8 @@ impl App {
         items
     }
 
-    /// "Check the chat's connection…" while Claude Code is not installed,
-    /// not signed in or stopped: the walk-through again
+    /// "Check the chat's connection…" while Claude Code was not found or its
+    /// check failed, is not signed in or stopped: the walk-through again
     /// (docs/CHAT-PANE-DESIGN.md §1.6).
     pub(crate) fn check_chat_item(&self, items: &mut Vec<Item>) {
         if self.chat_on && self.chat.problem.is_some() {

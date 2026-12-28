@@ -65,8 +65,13 @@ pub const COCKPIT_TOOLS: &[&str] = &[
 /// connection dialog's case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
-    /// `claude` is not found, or `claude --version` fails.
-    NotInstalled,
+    /// No program named `claude` on the PATH.
+    NotFound,
+    /// `--chat-runtime` names no executable file.
+    NoRuntimeFile,
+    /// `claude` was found, but its `claude --version` could not start,
+    /// failed or did not answer in time.
+    CheckFailed,
     /// Claude Code started and said it is not signed in.
     NotSignedIn,
     /// Claude Code ended by itself, or the cockpit refused what it started
@@ -78,6 +83,20 @@ pub enum Trouble {
     OldTools,
 }
 
+impl Trouble {
+    /// Seen before any chat started: no message was sent, so Check again
+    /// sends none again.
+    pub fn before_a_chat(self) -> bool {
+        matches!(
+            self,
+            Trouble::NotFound | Trouble::NoRuntimeFile | Trouble::CheckFailed
+        )
+    }
+}
+
+/// Where Claude Code is installed from.
+const CLAUDE_CODE_PAGE: &str = "https://claude.com/claude-code";
+
 /// The connection's problem and what the cockpit saw of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
@@ -86,7 +105,8 @@ pub struct Problem {
     /// What was seen: the runtime's or the check's own words, one line.
     pub seen: String,
     /// The one line that fixes it, when it is a command to paste (the
-    /// rebuild of an old harness-mcp); the dialog's step 2.
+    /// rebuild of an old harness-mcp) or to try (the check that failed); the
+    /// dialog's step 2.
     pub fix: Option<String>,
 }
 
@@ -111,6 +131,19 @@ impl Problem {
         p
     }
 
+    /// `claude --version` did not work. `given`: the program `--chat-runtime`
+    /// named, whose own path is then the command to try.
+    fn check_failed(given: Option<&Path>, seen: &str) -> Problem {
+        let mut p = Problem::new(Trouble::CheckFailed, seen);
+        p.fix = given.map(|path| {
+            harness_core::text::safe_line(&format!(
+                "{} --version",
+                harness_core::runtime_view::shell_quote(&path.display().to_string())
+            ))
+        });
+        p
+    }
+
     /// The chat pane's line when the chat is ended for this problem.
     pub fn said(&self) -> String {
         match (&self.trouble, &self.fix) {
@@ -126,7 +159,9 @@ impl Problem {
     /// The dialog's title, in plain words.
     pub fn title(&self) -> &'static str {
         match self.trouble {
-            Trouble::NotInstalled => "Claude Code is not installed",
+            Trouble::NotFound => "Claude Code was not found",
+            Trouble::NoRuntimeFile => "--chat-runtime names no program",
+            Trouble::CheckFailed => "Claude Code was found, but its check failed",
             Trouble::NotSignedIn => "Claude Code is not signed in",
             Trouble::Stopped => "Claude Code stopped",
             Trouble::OldTools => "The chat's harness tools are out of date",
@@ -143,18 +178,52 @@ impl Problem {
 
     /// The dialog's body: what the chat needs, the steps, what was seen.
     pub fn body(&self) -> Vec<String> {
-        let lead = match self.trouble {
-            Trouble::NotInstalled => {
-                "The chat (and every \"ask in chat\" item) runs Claude Code, and the cockpit \
-                 could not run it. Install Claude Code first, then:"
+        let seen = format!("What the cockpit saw: {}", self.seen);
+        let lead: String = match self.trouble {
+            Trouble::NotFound => format!(
+                "The cockpit looked for a program named claude on the PATH it was started with, \
+                 and found none. The chat (and every \"ask in chat\" item) runs Claude Code. \
+                 Install Claude Code first, from {CLAUDE_CODE_PAGE}, then:"
+            ),
+            Trouble::NoRuntimeFile => {
+                return vec![
+                    "The cockpit was started with --chat-runtime, and the path given with it is \
+                     not an executable file (what it saw is below)."
+                        .into(),
+                    "1. If the program belongs there, put it there, then come back here and \
+                     choose Check again."
+                        .into(),
+                    "2. If not, quit the cockpit and start it with the right path after \
+                     --chat-runtime, or without --chat-runtime: it then looks for claude on the \
+                     PATH."
+                        .into(),
+                    seen,
+                ];
+            }
+            Trouble::CheckFailed => {
+                let run = self.fix.as_deref().unwrap_or("claude --version");
+                return vec![
+                    format!(
+                        "The cockpit ran {run}, and that did not work (what it saw is below)."
+                    ),
+                    PLAIN_TERMINAL.into(),
+                    format!("2. Type {run} and press Return: it should print a version."),
+                    format!(
+                        "3. If it does not, install Claude Code again, from {CLAUDE_CODE_PAGE}."
+                    ),
+                    CHECK_AGAIN.into(),
+                    seen,
+                ];
             }
             Trouble::NotSignedIn => {
                 "The chat (and every \"ask in chat\" item) runs Claude Code, and it says it is \
                  not signed in:"
+                    .into()
             }
             Trouble::Stopped => {
                 "The chat's Claude Code stopped (what it said is below). When it is the \
                  sign-in:"
+                    .into()
             }
             Trouble::OldTools => {
                 let fix = self.fix.as_deref().unwrap_or("cargo build -p harness-mcp");
@@ -166,24 +235,39 @@ impl Problem {
                     "1. Open a new Terminal window.".into(),
                     format!("2. Paste this line and press Return: {fix}"),
                     "3. Wait for it to finish (about a minute).".into(),
-                    "4. Come back here and choose Check again.".into(),
-                    format!("What the cockpit saw: {}", self.seen),
+                    CHECK_AGAIN.into(),
+                    seen,
                 ];
             }
         };
         // A plain terminal: inside the Claude app's own terminal, `claude`
         // borrows the app's sign-in and never writes the keychain the chat
         // reads (the lz4 run, 2026-10-30).
-        vec![
-            lead.to_string(),
-            "1. Open a plain Terminal window (not the terminal inside the Claude app).".into(),
+        let mut body = vec![
+            lead,
+            PLAIN_TERMINAL.into(),
             "2. Type claude auth login and press Return; follow the sign-in it shows.".into(),
             "3. Type claude auth status and press Return: it should say loggedIn: true.".into(),
-            "4. Come back here and choose Check again.".into(),
-            format!("What the cockpit saw: {}", self.seen),
-        ]
+            CHECK_AGAIN.into(),
+        ];
+        if self.trouble == Trouble::NotFound {
+            body.push(
+                "If Claude Code is installed elsewhere, quit the cockpit and start it with \
+                 --chat-runtime <its path>."
+                    .into(),
+            );
+        }
+        body.push(seen);
+        body
     }
 }
+
+/// Step 1 of the walk-throughs that end in a `claude` command.
+const PLAIN_TERMINAL: &str =
+    "1. Open a plain Terminal window (not the terminal inside the Claude app).";
+
+/// Step 4 of the walk-throughs.
+const CHECK_AGAIN: &str = "4. Come back here and choose Check again.";
 
 /// The line that rebuilds harness-mcp where it was found: a workspace
 /// build (`…/target/debug/harness-mcp`) by `cargo build` in that checkout,
@@ -233,10 +317,18 @@ impl Resolver {
     }
 }
 
-/// `bins`' error says `claude` itself is missing (not harness-mcp).
-pub fn claude_missing(why: &str) -> bool {
-    why.starts_with("claude not found") || why.starts_with("--chat-runtime")
+/// The trouble with `claude` itself that `bins`' error `why` says; `None` for
+/// harness-mcp's.
+fn claude_missing(why: &str) -> Option<Trouble> {
+    if why.starts_with("claude not found") {
+        Some(Trouble::NotFound)
+    } else if why.starts_with("--chat-runtime") {
+        Some(Trouble::NoRuntimeFile)
+    } else {
+        None
+    }
 }
+
 /// The acts the chat may ask for (short names).
 pub const ACT_TOOLS: &[&str] = &[
     "harness_migrate",
@@ -624,8 +716,8 @@ impl Chat {
         let sign_in = runtime::sign_in_words(&env);
         // No `claude` at all: the walk-through from the start.
         let problem = match &bins {
-            Err(why) if claude_missing(why) => Some(Problem::new(Trouble::NotInstalled, why)),
-            _ => None,
+            Err(why) => claude_missing(why).map(|t| Problem::new(t, why)),
+            Ok(_) => None,
         };
         Chat {
             #[cfg(test)]
@@ -716,15 +808,18 @@ impl Chat {
         }
         let claude = match &self.bins {
             Ok(b) => b.claude.clone(),
-            Err(why) if claude_missing(why) => {
-                self.problem = Some(Problem::new(Trouble::NotInstalled, why));
+            Err(why) => {
+                self.problem = claude_missing(why).map(|t| Problem::new(t, why));
                 return self.problem.clone();
             }
-            Err(_) => return None,
         };
         match runtime::version(&claude, &self.env, runtime::VERSION_WAIT) {
             Ok(_) => self.installed = true,
-            Err(seen) => self.problem = Some(Problem::new(Trouble::NotInstalled, &seen)),
+            Err(seen) => {
+                let flag = self.resolver.as_ref().is_some_and(|r| r.runtime.is_some());
+                let given = flag.then_some(claude.as_path());
+                self.problem = Some(Problem::check_failed(given, &seen));
+            }
         }
         self.problem.clone()
     }

@@ -1504,11 +1504,12 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 /// The connection check before a start (docs/CHAT-PANE-DESIGN.md §1.6):
-/// no `claude` at all, and a `claude --version` that fails, are "not
-/// installed" with what was seen; one that answers lets the chat start; a
-/// problem stands until Check again, which looks for the binaries again.
+/// no `claude` at all is "not found", a `claude --version` that fails is a
+/// check that failed, a `--chat-runtime` that is no program is that, each with
+/// what was seen; one that answers lets the chat start; a problem stands until
+/// Check again, which looks for the binaries again.
 #[test]
-fn the_check_says_not_installed_with_what_it_saw() {
+fn the_check_says_what_is_wrong_with_what_it_saw() {
     let tmp = TmpDir::new("chat-check");
     let vars = vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
     let missing = Chat::new(
@@ -1518,13 +1519,23 @@ fn the_check_says_not_installed_with_what_it_saw() {
         tmp.0.clone(),
         Procs::default(),
     );
-    let p = missing
-        .problem
-        .clone()
-        .expect("not installed from the start");
-    assert_eq!(p.trouble, Trouble::NotInstalled);
-    assert_eq!(p.title(), "Claude Code is not installed");
+    let p = missing.problem.clone().expect("not found from the start");
+    assert_eq!(p.trouble, Trouble::NotFound);
+    assert_eq!(p.title(), "Claude Code was not found");
     assert!(p.seen.contains("claude not found"), "{p:?}");
+    // The words `runtime::resolve` says for a wrong --chat-runtime.
+    let flag = runtime::resolve(Some(&tmp.0.join("no-such")), None, None, None).unwrap_err();
+    let wrong = Chat::new(
+        Err(flag.clone()),
+        &vars,
+        None,
+        tmp.0.clone(),
+        Procs::default(),
+    );
+    let p = wrong.problem.clone().expect("a wrong flag, from the start");
+    assert_eq!(p.trouble, Trouble::NoRuntimeFile);
+    assert_eq!(p.title(), "--chat-runtime names no program");
+    assert_eq!(p.seen, flag);
     // A harness-mcp that is missing is not Claude Code's problem.
     let no_mcp = Chat::new(
         Err("harness-mcp not found: build it beside harness-tui or pass --harness-mcp".into()),
@@ -1551,7 +1562,8 @@ fn the_check_says_not_installed_with_what_it_saw() {
         Procs::default(),
     );
     let p = c.check().expect("a failing --version");
-    assert_eq!(p.trouble, Trouble::NotInstalled);
+    assert_eq!(p.trouble, Trouble::CheckFailed);
+    assert_eq!(p.title(), "Claude Code was found, but its check failed");
     assert_eq!(p.seen, "`claude --version` failed: claude: bad CPU type");
     // It stands: the check is not run again until Check again.
     let good = script(

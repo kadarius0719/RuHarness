@@ -71,14 +71,14 @@ const STEPS: [&str; 4] = [
 ];
 
 /// The walk-through in each case, verbatim, opened from "Ask for advice —
-/// ask in chat" (not installed: `claude` missing, or its `--version`
-/// failing) and from the chat's own stream (not signed in, stopped); its
-/// two buttons; nothing typed into the chat while it stands.
+/// ask in chat" (`claude` not found, its `--version` failing, a
+/// `--chat-runtime` that is no program) and from the chat's own stream (not
+/// signed in, stopped); its two buttons; nothing typed into the chat while it
+/// stands.
 #[test]
 fn the_walk_through_says_what_failed_and_the_steps() {
-    // Not installed: no claude at all, found at the start — the chat's
-    // items are greyed with it, and Check the chat's connection opens the
-    // walk-through.
+    // No claude at all, seen at the start — the chat's items are greyed with
+    // it, and Check the chat's connection opens the walk-through.
     let (tmp, root, _) = held("conn-missing");
     let mut app = cockpit(&root);
     app.set_chat(true);
@@ -93,23 +93,26 @@ fn the_walk_through_says_what_failed_and_the_steps() {
     code(&mut app, KeyCode::Enter);
     choose(&mut app, "Check the chat's connection…");
     let (title, body) = dialog(&app);
-    assert_eq!(title, "Claude Code is not installed");
+    assert_eq!(title, "Claude Code was not found");
     assert_eq!(
         body,
         [
-            "The chat (and every \"ask in chat\" item) runs Claude Code, and the cockpit could \
-             not run it. Install Claude Code first, then:",
+            "The cockpit looked for a program named claude on the PATH it was started with, and \
+             found none. The chat (and every \"ask in chat\" item) runs Claude Code. Install \
+             Claude Code first, from https://claude.com/claude-code, then:",
             STEPS[0],
             STEPS[1],
             STEPS[2],
             STEPS[3],
+            "If Claude Code is installed elsewhere, quit the cockpit and start it with \
+             --chat-runtime <its path>.",
             "What the cockpit saw: claude not found: install Claude Code or pass --chat-runtime",
         ]
     );
     assert!(app.chat.input.is_empty(), "nothing typed while it stands");
     let screen = text(&render(&mut app, 120, 40));
     for words in [
-        "Claude Code is not installed",
+        "Claude Code was not found",
         "1. Open a plain Terminal window",
         "4. Come back here and choose Check again.",
         "Check again",
@@ -117,7 +120,7 @@ fn the_walk_through_says_what_failed_and_the_steps() {
     ] {
         assert!(screen.contains(words), "{words}\n{screen}");
     }
-    // Not installed: `claude --version` fails.
+    // Found, but `claude --version` fails: not a word of a sign-in.
     let broken = script(
         &tmp.0,
         "claude",
@@ -125,7 +128,7 @@ fn the_walk_through_says_what_failed_and_the_steps() {
     );
     app.mode = Mode::Normal;
     app.chat.bins = Ok(crate::chat::runtime::Binaries {
-        claude: broken,
+        claude: broken.clone(),
         mcp: "/bin/sh".into(),
     });
     app.chat.problem = None;
@@ -133,11 +136,69 @@ fn the_walk_through_says_what_failed_and_the_steps() {
     code(&mut app, KeyCode::Enter);
     choose(&mut app, "Ask for advice — ask in chat");
     let (title, body) = dialog(&app);
-    assert_eq!(title, "Claude Code is not installed");
+    assert_eq!(title, "Claude Code was found, but its check failed");
     assert_eq!(
-        body.last().unwrap(),
-        "What the cockpit saw: `claude --version` failed: dyld: Library not loaded"
+        body,
+        [
+            "The cockpit ran claude --version, and that did not work (what it saw is below).",
+            STEPS[0],
+            "2. Type claude --version and press Return: it should print a version.",
+            "3. If it does not, install Claude Code again, from https://claude.com/claude-code.",
+            STEPS[3],
+            "What the cockpit saw: `claude --version` failed: dyld: Library not loaded",
+        ]
     );
+    // The same for a program --chat-runtime names: its own path is the one
+    // to try, not the PATH's claude.
+    let given = |runtime: PathBuf| {
+        Some(crate::chat::Resolver {
+            runtime: Some(runtime),
+            mcp: Some("/bin/sh".into()),
+            exe: None,
+            path: None,
+        })
+    };
+    app.chat.resolver = given(broken.clone());
+    assert!(app.chat.check_again().is_some());
+    let body = app.chat.problem.as_ref().unwrap().body();
+    let path = broken.canonicalize().unwrap();
+    assert_eq!(
+        body[0],
+        format!(
+            "The cockpit ran {} --version, and that did not work (what it saw is below).",
+            path.display()
+        )
+    );
+    assert_eq!(
+        body[2],
+        format!(
+            "2. Type {} --version and press Return: it should print a version.",
+            path.display()
+        )
+    );
+    // --chat-runtime names no program: the flag is named, and no install.
+    app.chat.resolver = given(tmp.0.join("nothing-here"));
+    assert!(app.chat.check_again().is_some());
+    app.mode = Mode::Normal;
+    app.chat_trouble_seen();
+    let (title, body) = dialog(&app);
+    assert_eq!(title, "--chat-runtime names no program");
+    assert_eq!(
+        body,
+        [
+            "The cockpit was started with --chat-runtime, and the path given with it is not an \
+             executable file (what it saw is below).",
+            "1. If the program belongs there, put it there, then come back here and choose \
+             Check again.",
+            "2. If not, quit the cockpit and start it with the right path after --chat-runtime, \
+             or without --chat-runtime: it then looks for claude on the PATH.",
+            &format!(
+                "What the cockpit saw: --chat-runtime {}: not an executable file",
+                tmp.0.join("nothing-here").display()
+            ),
+        ]
+    );
+    app.chat.resolver = None;
     // Not signed in, from the chat's stream.
     for (trouble, title, lead, seen) in [
         (
@@ -336,7 +397,7 @@ fn check_again_looks_again_and_sends_the_last_message_again() {
     let (tmp, _root, mut app) = held("conn-again");
     app.chat.temp = tmp.0.clone();
     app.chat.problem = Some(Problem {
-        trouble: Trouble::NotInstalled,
+        trouble: Trouble::NotFound,
         seen: "claude not found".into(),
         fix: None,
     });
@@ -346,7 +407,7 @@ fn check_again_looks_again_and_sends_the_last_message_again() {
     arm(&mut app);
     key(&mut app, 'y');
     // Still missing (no resolver here): the walk-through again.
-    assert_eq!(dialog(&app).0, "Claude Code is not installed");
+    assert_eq!(dialog(&app).0, "Claude Code was not found");
     // Installed now: the problem goes; nothing to send again.
     let good = script(
         &tmp.0,

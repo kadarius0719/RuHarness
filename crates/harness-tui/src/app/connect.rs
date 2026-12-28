@@ -16,7 +16,7 @@
 //!   Accept's picker.
 
 use super::{notice, App, Focus, Mode, Purpose};
-use crate::chat::{runtime, Event as ChatEvent, Trouble};
+use crate::chat::{runtime, Event as ChatEvent};
 use crate::menu::Action;
 use crate::next::Advice;
 use crate::tree::Selection;
@@ -113,7 +113,7 @@ impl App {
             .chat
             .problem
             .as_ref()
-            .is_some_and(|p| p.trouble != Trouble::NotInstalled);
+            .is_some_and(|p| !p.trouble.before_a_chat());
         if self.chat.alive() {
             if let Some(ChatEvent::Ended { gen }) =
                 self.chat
