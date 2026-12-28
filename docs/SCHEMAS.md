@@ -3568,7 +3568,7 @@ bump the version. Every value is the ledger's own, verbatim.
 | `doctor` | `ready`, `missing`, `words` — `harness doctor`'s result, after its checks (added 2026-12-14) |
 | `scan-missed` | `file`, `functions` (every name, sorted) — `harness scan`, one per file whose object the project map says defines external functions the scan did not find (added 2026-12-14) |
 | `no-program-start` | `files` (the files the map says define `main`; empty when it does not say), `words` — `harness plan` and `state status`, once, when no piece holds the program's start (added 2026-12-14) |
-| `whole-program-trial` | `id`, `flags`, `by`, `tried`, `runs [{sample, ended, exit, stdout_bytes, stderr_first_line}]`, `on`, `changed`, … — `project accept`'s trial of how the program is run ("`harness project accept`"; added 2026-12-14) |
+| `whole-program-trial` | `id`, `flags`, `by`, `tried`, `runs [{sample, ended, exit, stdout_bytes, stderr_first_line}]`, `same_output` (since 2026-12-27; absent unless true), `on`, `changed`, … — `project accept`'s trial of how the program is run ("`harness project accept`"; added 2026-12-14) |
 | `run-piece`, `run-result`, `run-end` | `harness run`'s turns and its end ("The whole plan from one command: `harness run`"; added 2026-12-18) |
 | `error` | `kind` (`locked` / `stale` / `awaiting` / `interrupted` / `answer-unused` / `answer-refused` / `harness`), `message`, `holder` (locked only) |
 
@@ -5202,13 +5202,24 @@ written:
   each run, the `[oracle] timeout_secs` limit, 120 s by default; after a run past the limit the
   others are not made). It keeps, of each run, how it ended, how many bytes it printed on
   stdout and the first line it printed on stderr (machine paths scrubbed, the sample's path as
-  its file name, made safe for a terminal, cut at 120 characters). The trial **says
+  its file name, made safe for a terminal, cut at 120 characters), and, of the three together,
+  whether they printed the same. The trial **says
   something** when **every** run ended well (exit 0) and at least one printed a byte on stdout
-  — every run, because the check fails whenever the C side ends badly. Then
+  — every run, because the check fails whenever the C side ends badly. It **shows how the
+  program is run** when it says something and the runs did **not all print the same**: the
+  same means byte for byte, one byte or more on stdout, and on stderr too (since 2026-12-27;
+  the three files are different, so such a program was not seen to read its input, and may have
+  printed its help). Then
   `args = []` is written: "project accept <id>: run on the three sample files with no flags,
   the program printed 30,014 bytes, 16,384 bytes and nothing, and ended well each time: the
-  whole-program check is on. If it should be run with flags, accept it again with
-  --run-with." Otherwise the check stays off (the commented example) and the line says why
+  whole-program check is on, the program run with no flags. If it should be run with flags,
+  accept it again with --run-with." When they all printed the same, the check stays off and the
+  line is: "…, the program ended well each time and printed the same 32 bytes for each of the
+  three different files, so this does not show that it reads its input (it may have printed its
+  help), and the whole-program check stays off: say how the program is run, for example harness
+  project accept <id> --target <DIR> [--keep …] --run-with=<flags>, or --run-with="" when it
+  takes only the file". A program that prints its file's name is not caught: its runs differ.
+  Otherwise too the check stays off (the commented example) and the line says why
   and the way out, with the person's own `--keep` and `--run-name` repeated: "…, the program
   ended with an error each time (it said: \"Usage: …\"), so the whole-program check is still
   off: say how the program is run, for example harness project accept <id> --target <DIR>
@@ -5221,7 +5232,9 @@ written:
   `--run-with="-c -9"`, `--run-with=""` for none), held to the check's own rule (flags only, at
   most 4) — accept tries those flags and writes the section with them whatever the trial
   shows: "…with -9, the program printed …, and ended well each time: the whole-program check
-  is on with these flags." When the trial does not say something, the line adds "Note: with
+  is on with these flags." When every run printed the same, the line adds once "Note: the
+  program printed the same for each of the three different files, so these runs do not show that
+  it reads its input."; nothing is stopped. When the trial does not say something, it adds "Note: with
   these flags the program printed nothing on any sample: the whole-program check will compare
   nothing until that changes." (or "the C program does not end well on every sample, and the
   whole-program check fails whenever it does not: every verify will be red until that
@@ -5275,9 +5288,10 @@ extra_link_args, run_name, picks: [{set, definers, keep, by}], not_kept, kept?, 
 after the picks' `message` lines; then, for a program whose whole-program check accept
 settled (above; added 2026-12-14), `whole-program-trial {id, flags, by: "accept" | "person",
 tried, not_tried?, runs: [{sample, ended: "well" | "error" | "crash" | "timeout" | "not-run",
-exit?, timeout_secs?, stdout_bytes, stderr_first_line?}], on, changed, recheck?}` — `runs` in
-the samples' order (`sample_text.txt`, `sample_rand.bin`, `sample_empty`; empty when not
-tried), `exit` 0 for `well`, `on` whether `[oracle.whole_program]` is written, `changed`
+exit?, timeout_secs?, stdout_bytes, stderr_first_line?}], same_output?, on, changed, recheck?}` —
+`runs` in the samples' order (`sample_text.txt`, `sample_rand.bin`, `sample_empty`; empty when
+not tried), `exit` 0 for `well`, `same_output` (since 2026-12-27) written only when it is
+`true`: every run ended well and printed the same on both outputs, `on` whether `[oracle.whole_program]` is written, `changed`
 whether it is new or its flags changed, `recheck` the pieces verified or merged then — before
 the trial's own `message` line.
 
@@ -5384,13 +5398,16 @@ whose tool's `harness.toml` can be read, "Say how <id> is run…": a dialog of o
 is <id> run?", first saying what the session's last accept of it saw (read from that accept's
 `whole-program-trial` event: the cockpit runs `project accept` with `--json` added at its
 spawn, the command it shows and offers again staying without it): "Tried on the sample files
-with no flags, the program … , so its whole-program check is off.", "It was not tried: there is
+with no flags, the program … , so its whole-program check is off." (for one that printed the same
+each time "…, the program printed the same for each of the three different files: this does not
+show that it reads its input (it may have printed its help), so its whole-program check is
+off."), "It was not tried: there is
 no sandbox here …", and for flags the person typed that give the check nothing to compare "Its
 whole-program check is on as you said, but it compares nothing yet: run with --bogus, the
 program ended well each time but printed nothing on any sample." (or "… but every check of it
 will fail: run with --bogus, the program ended with an error on the samples (it said: "…").");
 or, with no such
-accept this session, the check as its `[oracle.whole_program]` says it ("Its whole-program
+accept this session (or when the file no longer says what that accept wrote), the check as its `[oracle.whole_program]` says it ("Its whole-program
 check is on: it is run with -d before its input file." / "… is off until you say how the program
 is run."). Its line opens holding the flags the check runs with now (empty while it is off);
 `Enter` runs `harness project accept <id> --target <root>` again with the same `--keep`
@@ -5399,7 +5416,9 @@ records) and `--run-with=<the words typed>`, the words held to the check's own r
 refusal said in the dialog, the line kept); nothing is stored beyond what accept writes. An
 accept that ended well ends its "Last:" line with what its trial found ("…: its whole-program
 check is on, the program run with its input file alone" / "…: its whole-program check is off: it
-printed nothing on the samples" / "…: nothing to compare yet: run this way
+printed nothing on the samples" / "…: its whole-program check is off: it printed the same for each
+sample" (with flags the person typed: "…: its whole-program check is on, the program run with -h
+before its input file; it printed the same for each sample") / "…: nothing to compare yet: run this way
 the program printed nothing on the samples", for flags the person typed, or "…: every
 check will fail: run this way the program ended with an error on the samples (it
 said: "…")"); in those last cases the

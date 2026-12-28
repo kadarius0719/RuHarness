@@ -24,9 +24,22 @@ the one thing to do next, and **Space** to do it. It shows one of four states:
 - **Running**: the run on, a cell per piece; `Esc` stops it.
 - **Done**: the program in Rust and written out; what is not proved says so.
 
-Pieces that came with the folder, last checked elsewhere, come first:
+Pieces that came with the folder, last checked elsewhere, come before a run:
 **One thing first: check N pieces on this computer**. Space has the judge
 check them here (no model is asked), then the screen goes on to what is true.
+
+**One thing to say: how your program is run** comes before that check and
+before a run, for a program the project map found, while its whole-program
+check is off because the trial at its accept did not show how it is run. One
+line says what the trial saw, when this session made it, such as `Without
+flags it printed the same for each of the three sample files`. Space opens a
+small dialog: type the flags the program takes before its input file, or leave
+the line empty when it takes only the file, and `Enter` tries them. Flags that
+end in an error or print nothing are asked about once more. `Esc` there goes on
+without an answer until you start the cockpit again. While nobody has said how
+the program is run, a run leaves out the piece that holds `main`, the check of
+the other pieces does not run the whole program on the sample files, and the
+program is not written.
 
 When what Space does changes by itself (a run ends, a check is over, the
 cockpit opens), Space waits a second: its line is grey, and a Space pressed too
