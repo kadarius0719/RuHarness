@@ -8364,6 +8364,8 @@ pub(crate) mod tests {
     /// The start screen before a plan: the begin chain, the one thing to
     /// decide, a tool's own Next step.
     mod start_chain;
+    /// The start screen while the chat cannot write (2026-12-27).
+    mod start_chat;
     /// The start screen when pieces were checked elsewhere:
     /// their check here first.
     mod start_recheck;

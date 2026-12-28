@@ -85,6 +85,9 @@ pub const BEGIN_ACTION: &str = "press Space to begin";
 /// chat has started with it.
 pub const SIGN_IN_CHECKED: &str = "its sign-in is checked when the chat starts";
 
+/// The action while the chat has a trouble: Space opens its dialog.
+pub const FIX_ACTION: &str = "press Space to see how to fix it";
+
 /// The end screen's last fact: what the checks do not show.
 pub const NOT_PROVED: &str = "anything your test programs and real inputs never ran";
 
@@ -941,6 +944,11 @@ impl App {
         }
     }
 
+    /// The chat has a trouble whose dialog says how to fix it.
+    fn start_chat_fix(&self) -> bool {
+        self.chat_on && self.chat.problem.is_some()
+    }
+
     /// c. No run on, a plan, and a run would take at least one piece.
     fn start_before(&self, plan: &RunPlan) -> Start {
         let cells = self.start_cells(plan);
@@ -1038,12 +1046,14 @@ impl App {
                 }
             }
             Some(why) => {
-                let what = self
-                    .chat
-                    .problem
-                    .as_ref()
-                    .map_or_else(|| why.clone(), |p| p.title().to_string());
+                let (what, way) = match (&self.chat.problem, self.chat_helper_missing()) {
+                    // The way out is its dialog, which Space opens.
+                    (Some(p), _) => (p.title().to_string(), None),
+                    (None, Some((what, way))) => (what.to_string(), Some(way)),
+                    (None, None) => (why.clone(), None),
+                };
                 rows.push(fact("Who writes", what, State::Attention));
+                rows.extend(way.map(|way| Row::More(way.into())));
             }
         }
         // Written to: only when the run would write it.
@@ -1072,13 +1082,17 @@ impl App {
                 "A model is asked once or twice per piece.".into(),
             ));
         }
-        let action = cannot.is_none().then(|| {
-            if done > 0 {
-                "press Space to go on".to_string()
-            } else {
-                "press Space to start".to_string()
-            }
-        });
+        let action = if self.start_chat_fix() {
+            Some(FIX_ACTION.to_string())
+        } else {
+            cannot.is_none().then(|| {
+                if done > 0 {
+                    "press Space to go on".to_string()
+                } else {
+                    "press Space to start".to_string()
+                }
+            })
+        };
         Start {
             name: self.start_name(),
             under: "to Rust".into(),
@@ -1403,10 +1417,15 @@ impl App {
             }
             Screen::Recheck(due) => self.start_recheck_run(&due),
             Screen::Before(_) => {
+                if self.start_chat_fix() {
+                    self.open_dialog(Purpose::Connection);
+                    return Command::None;
+                }
                 if let Some(why) = self.chat_unavailable() {
                     // The way out the "Who writes" row says, in one line.
                     let way = if self.chat_on {
-                        why
+                        self.chat_helper_missing()
+                            .map_or(why, |(what, way)| format!("{what}: {way}"))
                     } else {
                         crate::app::faster::CHAT_OFF_WAY.to_string()
                     };

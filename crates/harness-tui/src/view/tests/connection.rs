@@ -15,7 +15,7 @@ use crate::project::tests::{map_text, write_map};
 use std::path::Path;
 
 /// An executable `sh` script at `dir/name`.
-fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+pub(super) fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();

@@ -66,6 +66,27 @@ impl App {
         self.chat.bins.as_ref().err().cloned()
     }
 
+    /// harness-mcp, which the chat reads the project through, could not be
+    /// found ([`runtime::resolve`]'s words for it): what is so, and the way
+    /// out, for the start screen. It has no walk-through: the cockpit looks
+    /// for it when it starts.
+    pub(crate) fn chat_helper_missing(&self) -> Option<(&'static str, &'static str)> {
+        let why = self.chat.bins.as_ref().err()?;
+        if why.starts_with("--harness-mcp") {
+            Some((
+                "--harness-mcp names no program",
+                "start the cockpit again with the right path after it, or without it",
+            ))
+        } else if why.starts_with("harness-mcp not found") {
+            Some((
+                "the chat's helper program, harness-mcp, was not found",
+                "install it as you installed harness-tui, then start the cockpit again",
+            ))
+        } else {
+            None
+        }
+    }
+
     /// The check before the chat starts: `true` when it may be used; else
     /// the walk-through opens (or, for a harness-mcp that is missing, the
     /// reason is said) and nothing else happens.
@@ -106,7 +127,8 @@ impl App {
     /// Check again: the binaries found again and `claude --version` run;
     /// after a failed sign-in or a stop, the stopped chat ended and the
     /// person's last message sent again — the sign-in shows only when
-    /// Claude Code starts.
+    /// Claude Code starts. From the start screen it only checks: what it says
+    /// and what Space does there follow, and nothing is sent.
     pub(crate) fn chat_check_again(&mut self) {
         let now = self.now;
         let resend = self
@@ -124,6 +146,9 @@ impl App {
         }
         if self.chat.check_again().is_some() {
             self.open_dialog(Purpose::Connection);
+            return;
+        }
+        if self.start.up {
             return;
         }
         if let Err(why) = &self.chat.bins {
