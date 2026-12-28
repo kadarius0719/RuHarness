@@ -90,6 +90,24 @@ impl Writers {
     }
 }
 
+/// Where the ways to write the Rust are said, when nothing found here can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Told {
+    /// By the last line: nothing is missing.
+    LastLine,
+    /// By the page: something is missing, and the last line says that.
+    Page,
+}
+
+/// A check a run cannot do without found a problem.
+fn is_missing(finding: &Finding) -> bool {
+    let fine = matches!(
+        finding.found,
+        Found::Works(_) | Found::NotChecked(_) | Found::SafetyBox(_) | Found::Companions(_)
+    );
+    finding.check.required() && !fine
+}
+
 /// Look for the ways besides the chat, through `env` (the process's own
 /// environment in [`cmd_doctor`]): the key variable is only tested, and the
 /// providers file is read where and as `--provider` reads it.
@@ -111,15 +129,19 @@ const EXCERPT_LINES: usize = 3;
 /// The words for `findings` and `writers`; `mac` picks the way out by
 /// system.
 pub(crate) fn words(findings: &[Finding], mac: bool, writers: &Writers) -> Words {
+    let missing = findings.iter().filter(|f| is_missing(f)).count();
+    let told = match missing {
+        0 => Told::LastLine,
+        _ => Told::Page,
+    };
     let lines: Vec<Line> = findings
         .iter()
-        .map(|f| line(f, mac, writers.any()))
+        .map(|f| line(f, mac, writers.any(), told))
         .collect();
-    let missing = lines.iter().filter(|l| l.state == State::Missing).count();
     let chat = findings
         .iter()
         .any(|f| f.check == DoctorCheck::Chat && matches!(f.found, Found::Works(_)));
-    let who = who(chat, writers);
+    let who = who(chat, writers, told);
     let last = match missing {
         0 if who.state == State::Ok => "this computer is ready to migrate a C program".to_string(),
         0 => format!(
@@ -143,7 +165,7 @@ pub(crate) fn words(findings: &[Finding], mac: bool, writers: &Writers) -> Words
 /// The line saying who can write the Rust: every way found, in order (the
 /// chat, an API key, a providers file), or nobody yet. A providers file
 /// that does not parse is said either way, as a note.
-fn who(chat: bool, writers: &Writers) -> Who {
+fn who(chat: bool, writers: &Writers, told: Told) -> Who {
     let mut ways = Vec::new();
     if chat {
         ways.push(
@@ -181,7 +203,10 @@ fn who(chat: bool, writers: &Writers) -> Who {
         State::Ok
     };
     let mut said = if ways.is_empty() {
-        "nobody yet (the last line says the ways)".to_string()
+        match told {
+            Told::LastLine => "nobody yet (the last line says the ways)".to_string(),
+            Told::Page => format!("nobody yet ({WITHOUT_CLAUDE_CODE}, says the ways)"),
+        }
     } else {
         ways.join("; ")
     };
@@ -219,8 +244,8 @@ fn c_way_out(mac: bool) -> &'static str {
 }
 
 /// One check's line; `others` is whether a way besides the chat to write
-/// the Rust was found.
-fn line(finding: &Finding, mac: bool, others: bool) -> Line {
+/// the Rust was found, `told` where they are said when none was.
+fn line(finding: &Finding, mac: bool, others: bool, told: Told) -> Line {
     let check = finding.check;
     let (state, said) = match (&finding.found, check) {
         (Found::NotChecked(needs), _) => (
@@ -257,9 +282,9 @@ fn line(finding: &Finding, mac: bool, others: bool) -> Line {
         ),
         (Found::Works(_), DoctorCheck::Nm) => (State::Ok, "found".to_string()),
         (Found::Works(_), _) => (State::Ok, String::new()),
-        (problem, DoctorCheck::Chat) => (State::Note, chat_problem(problem, others)),
+        (problem, DoctorCheck::Chat) => (State::Note, chat_problem(problem, others, told)),
         (problem, _) => (
-            if check.required() {
+            if is_missing(finding) {
                 State::Missing
             } else {
                 State::Note
@@ -329,8 +354,9 @@ fn step_failed(step: &Step) -> String {
 }
 
 /// The chat's program's problem: a note, never failing; `others` is
-/// whether the command line has another way to write the Rust.
-fn chat_problem(found: &Found, others: bool) -> String {
+/// whether the command line has another way to write the Rust, `told` where
+/// the ways are said when it has none.
+fn chat_problem(found: &Found, others: bool, told: Told) -> String {
     let what = match found {
         Found::NotFound(_) => "not found".to_string(),
         Found::Failed { printed, .. } => {
@@ -341,10 +367,12 @@ fn chat_problem(found: &Found, others: bool) -> String {
         }
         _ => "not as expected".to_string(),
     };
-    let rest = if others {
-        "the command line can still write the Rust (see who writes the Rust)"
-    } else {
-        "the last line says how to write the Rust without it"
+    let rest = match told {
+        _ if others => {
+            "the command line can still write the Rust (see who writes the Rust)".to_string()
+        }
+        Told::LastLine => "the last line says how to write the Rust without it".to_string(),
+        Told::Page => format!("{WITHOUT_CLAUDE_CODE}, says how to write the Rust without it"),
     };
     format!("{what}: the cockpit's chat is off without it; {rest}")
 }
@@ -933,7 +961,8 @@ mod tests {
     }
 
     /// A missing tool keeps the count's last line, whoever writes the Rust;
-    /// the line saying who writes the Rust is still said.
+    /// the line saying who writes the Rust is still said, and names the page
+    /// with the ways, which that last line does not say.
     #[test]
     fn a_missing_tool_keeps_its_last_line_whoever_writes_the_rust() {
         let mut findings = all_ok();
@@ -947,7 +976,14 @@ mod tests {
         );
         assert_eq!(
             w.who.words,
-            "note — who writes the Rust: nobody yet (the last line says the ways)"
+            "note — who writes the Rust: nobody yet (docs/topics/models.md, \"Without Claude \
+             Code\", says the ways)"
+        );
+        assert_eq!(
+            line_of(&w, DoctorCheck::Chat),
+            "note — the chat's program (claude): not found: the cockpit's chat is off without \
+             it; docs/topics/models.md, \"Without Claude Code\", says how to write the Rust \
+             without it"
         );
         assert_eq!(w.exit, 1);
     }

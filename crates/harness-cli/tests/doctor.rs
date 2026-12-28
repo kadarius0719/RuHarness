@@ -279,11 +279,13 @@ fn with_no_c_compiler_it_says_missing_with_the_way_out_and_exits_1() {
     assert_eq!(
         lines[6],
         "doctor: note — the chat's program (claude): not found: the cockpit's chat is off \
-         without it; the last line says how to write the Rust without it"
+         without it; docs/topics/models.md, \"Without Claude Code\", says how to write the Rust \
+         without it"
     );
     assert_eq!(
         lines[8],
-        "doctor: note — who writes the Rust: nobody yet (the last line says the ways)"
+        "doctor: note — who writes the Rust: nobody yet (docs/topics/models.md, \"Without Claude \
+         Code\", says the ways)"
     );
     assert_eq!(
         lines.last().copied(),

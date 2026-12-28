@@ -8014,7 +8014,9 @@ not empty, `harness_llm::providers::builtin_key_is_set`; its value never read in
 `a providers file (<path>) with <n> profiles: <names>; nothing was contacted` (the file
 `harness_llm::providers::profiles_path` names parses as `--provider` reads it,
 `look_for_profiles`). None found: `note — who writes the Rust: nobody yet (the last line says
-the ways)`. A file that is there and does not parse adds `; note: the providers file <path>
+the ways)`; with something missing, where the last line says that instead (since 2026-12-27):
+`… nobody yet (docs/topics/models.md, "Without Claude Code", says the ways)`. A file that is
+there and does not parse adds `; note: the providers file <path>
 does not parse: <the parser's line>` either way. It never fails and never changes the exit
 code. With nothing missing and no way found, the last line is `doctor: this computer can map,
 plan and judge a C program, but nothing here can write the Rust yet: install Claude Code for
@@ -8022,7 +8024,9 @@ the cockpit's chat; or set ANTHROPIC_API_KEY and use --provider anthropic --mode
 add a providers file (docs/topics/models.md, "Without Claude Code")` (exit 0). Check 7's
 `claude` note ends `the cockpit's chat is off without it; the command line can still write the
 Rust (see who writes the Rust)` when a key or a providers file was found, else `…; the last line
-says how to write the Rust without it` (it said `everything else works` before).
+says how to write the Rust without it` with nothing missing, and `…; docs/topics/models.md,
+"Without Claude Code", says how to write the Rust without it` with something missing (it said
+`everything else works` before 2026-12-16, and named the last line in both before 2026-12-27).
 
 **Events** (`--json`): every line as a `message`; one `doctor-check` per check (`name`, `state`,
 `required`, `words`: the line after `doctor: `; since 2026-12-16 also `who-writes`, `required`
