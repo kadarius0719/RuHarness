@@ -14,7 +14,7 @@ this project has used it yet.
 
 | Program | Size | How far | What proves it | When |
 |---|---|---|---|---|
-| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25, all of it run again on the night of 2026-12-25 to 26 and three times more on 2026-12-26, the runs over the files and zstd's own tests twice more that day and once on 2026-12-27 |
+| **zstd** (compression) | 150 C files in the project; the `zstd` program is 39 of them, about 45,000 lines | All 46 pieces in Rust, the program's start among them, and written out as a Rust program of its own | Builds with cargo alone; each piece but the start against the C by its own test program; the Rust program and the C program agree on 29,520 runs: 820 files, 36 forms of the command, ten of them on standard input and one with a dictionary; 7,078 of the runs ended with the same error on both sides; zstd's own main test script (its default form) and its 64 command-line tests pass with the Rust as with the C | 2026-12-22, compared more widely from 2026-12-23 to 25, all of it run again on the night of 2026-12-25 to 26 and three times more on 2026-12-26, the runs over the files and zstd's own tests twice more that day and twice on 2026-12-27 |
 | **cmark** (Markdown) | 19 C files, about 7,000 lines | All 19 pieces in Rust on a working copy; 18 of 19 on its owner's own project | Builds with cargo alone; same output as the C on 21,606 runs over 831 real files; cmark's own tests pass | December 2026 |
 | **cJSON** (JSON library) | 1 file, 3,206 lines | 2 of 2 pieces | Builds with cargo alone; 107 of 107 of cJSON's own public tests | December 2026 |
 | **lz4** (compression) | 12 files, about 14,000 lines | 8 of 10 pieces | Each piece by its own test program, and the program as it stands on its command-line scenarios | November 2026 |
@@ -82,8 +82,8 @@ may be set for the builds with the memory checker (told below).
 
 **The finished program.** `harness export` first wrote it at 23:30 on 2026-12-22 to a folder of
 its own: 182 Rust files, 70,651 lines with the helper modules the tool writes itself, and no C
-file. It builds with cargo alone. It was last written out at 00:33 on 2026-12-27 (the tool's own
-date line says 2026-12-27 too; its days are UTC's), by `harness run` with the build of gate `q61`,
+file. It builds with cargo alone. It was last written out late in the afternoon of 2026-12-27 (the tool's
+own date line says 2026-12-28; its days are UTC's), by `harness run` with the build of gate `q66`,
 after the comparison on real files and zstd's own tests had been run again by that build, with the
 same outcomes. The pieces were not checked again one by one then: that was last done with the build
 of gate `q58`.
@@ -229,8 +229,8 @@ accepted, first on copies and then on the real run.
   compressed by the zstd already installed on this Mac (version 1.5.7). Of those, 97 were added on
   2026-12-23, from files of 64 KB to 8.3 MB. Most of the project's files are small: by the
   critic's count 449 of 676 are under 4 KB. The same 29,520 runs were made again on the night of
-  2026-12-25 to 26, in the new confinements, five times on 2026-12-26, and once in the first hour of
-  2026-12-27, with the same numbers each time.
+  2026-12-25 to 26, in the new confinements, five times on 2026-12-26, and twice on 2026-12-27
+  (in its first hour and in the afternoon), with the same numbers each time.
 - *What those runs did.* Of the first 24 forms, 19 compress: 15,580 runs. The other five expect a
   compressed file: 4,100 runs. In those five, 3,395 runs ended with the same error on both sides
   (`-d -c` 680, `-t` 680, `-l` 677, `-l -v` 677, `-d` 681, of 820 each). The other 705 did the
@@ -258,8 +258,8 @@ accepted, first on copies and then on the real run.
   script, `playTests.sh`, in its default form: 55 sections, by their titles from simple tests and
   threads to a named pipe, dictionaries, round trips, `--list` and the benchmark. The other is the 64
   command-line tests of `cli-tests/run.py`. Each command ended with 0 with the C and with 0 with the
-  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made nine times, by
-  nine builds of the tool (gates `q55`, `q55b`, `q56`, `q57`, `q57b`, `q58`, `q59`, `q60` and `q61`), with the
+  Rust, and with 1 with a stand-in, a program that only fails. The whole call was made ten times, by
+  ten builds of the tool (gates `q55`, `q55b`, `q56`, `q57`, `q57b`, `q58`, `q59`, `q60`, `q61` and `q66`), with the
   same outcome; the runs with the Rust took as long as those with the C (about 22 seconds and about one minute). What
   it counts: the exit code of each test command, on one Mac. The tool does not read what the tests print, and the
   stand-in shows only that the tests use the program somewhere. The file that says how to run the two
@@ -360,8 +360,9 @@ by the tool's builds of 2026-12-21 and 22 (the zstd run has no such record). Spe
 with the program's start still in C. Two gaps are closed since gate `q60` (2026-12-26): the README
 says what the tool's record holds of the project's own tests, and when the report on real inputs
 came with a project from elsewhere, or is not known to have been made on this computer. The
-cockpit says the second too since gate `q61` (2026-12-27); of the project's own tests it still says
-nothing. Two more are closed since 2026-12-24: a damaged file among the notes on
+cockpit says the second too since gate `q61` (2026-12-27). Of the project's own tests it says one thing
+since gate `q66` (2026-12-27), where the program is written: a finding on record that was made on this
+computer. Two more are closed since 2026-12-24: a damaged file among the notes on
 runs that did not end no longer hides a finding already read, and runs cut off under a shorter
 time limit than today's are told as that and not counted as a difference.
 
@@ -433,8 +434,8 @@ suite that passed with the C and not with the Rust is counted in the README's la
 finding, made on this computer, is on record, nor when the check on real inputs compared no run: a run that comes
 as far as the write ends saying so. `harness export` and the cockpit's `Write the Rust program to a folder` are
 then the ways to write it all the same, each by its own check on the judge's three samples (the cockpit's dialog
-says first what the checks found). Neither stop has been made on a real program: the tool's own tests hold them.
-On zstd both
+says first what the checks found). After such a write the cockpit says `Done, but …` and what was found, where it
+otherwise has its tick. Neither stop has been made on a real program: the tool's own tests hold them. On zstd both
 suites and the real inputs have their tick; a row on them without one was seen only in the tool's own tests.
 Since gate `q61` the cockpit says the same of the check on real inputs, on its Inputs row and card, and its start and
 end screens count that check as done only for a clean result made on this computer. Its run of the plan goes by the
@@ -463,9 +464,11 @@ the bottom row, the chat's buttons and several sentences named Esc for other thi
 the chat, to stop its reply. Now the bottom row says `Esc stop the run` or `Esc stop the re-check`, and nothing of Esc
 once the run is stopping; the buttons read `[Decline]` and `[Hold]`; and a piece's Next line and the greyed reasons name
 Ctrl-C in the chat as what stops its reply, but not while a run of the plan is on, which that key would end too. No key
-does anything different. Some words can still outlive the moment they were written for (the list is in the gate's entry in
-[DECISIONS.md](../DECISIONS.md)). This too was seen only in the tool's own tests, one of which presses Esc in 67 states
-of a run and its chat: nobody pressed the keys in a real terminal.
+does anything different. Since gate `q66` (2026-12-27) a line that stays on the screen and says that the chat is
+answering, or that Ctrl-C in the chat stops it, goes or says what is so by the next frame. A few words can still outlive
+the moment they were written for (the entries of both gates in [DECISIONS.md](../DECISIONS.md) name them). This too was
+seen only in the tool's own tests, one of which presses Esc in 67 states of a run and its chat: nobody pressed the keys
+in a real terminal.
 
 **The fence a person's program runs in, since gate `q56` (2026-12-25).** The fence of a project's
 own tests refuses whatever it does not allow. Now the three others that a person's program runs in do too:
@@ -524,7 +527,7 @@ it. On zstd nothing changed. The checks of this gate were not clean in one line:
 (`stale_launchers_go_but_never_one_in_use`) failed, and passed when its crate was checked again on the same
 code. It has failed now and then since October, in code this gate does not change. Since gate `q60` the test
 asks again for up to 2 seconds, because a child that another test is just starting may hold a copy of the lock:
-the mend is in the test, not in the tool. Six gates have passed with it (`q60` to `q65`), which does not show that it
+the mend is in the test, not in the tool. Seven gates have passed with it (`q60` to `q66`), which does not show that it
 is gone.
 
 **The tool's own tests and the person's list of adopted projects, since gate `q61` (2026-12-27).** The tool keeps a
@@ -587,7 +590,8 @@ in [DECISIONS.md](../DECISIONS.md).
   it).
 - **A library's own tests by the tool:** `harness own-tests` needs a program to hand to the tests.
   cJSON's were run by hand; a program's own tests, by the tool, on zstd only (cmark's by hand).
-- **A project's own tests from the cockpit:** the command line only, so far.
+- **A project's own tests from the cockpit:** the command line only, so far. The cockpit runs none of them; since gate
+  `q66` it says a finding they left on record.
 - **The whole benchmark in the fence its scorer has since gate `q56`,** and under the helper that ends its
   processes since gate `q57`: the real scorer was run there on 2026-12-26, for three cases, one of which gives a
   score. In the new fences `harness perf` ran only in the tool's own tests, and no new project was mapped.

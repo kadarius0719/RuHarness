@@ -1,8 +1,7 @@
 # Next session — kickoff
 
-**The rule of this page: at most 150 lines** (`devtools/gates.sh` prints its length). A session
-that adds a line cuts one. Finished work goes to `DECISIONS.md` in the same commit; a day's diary
-belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/history/`: searched.
+**The rule of this page: at most 150 lines** (`devtools/gates.sh` prints its length): a session that adds a line cuts one.
+Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; older kickoffs: `docs/history/`, searched.
 
 ## Where things stand (2026-12-27)
 
@@ -10,34 +9,35 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
 - **zstd, 46 of 46:** each piece last checked by the `q58` build; the real inputs, its own tests and the written program
-  again by `q61`'s. 48 scenarios (the limit); 29,520 runs (820 files, 36 forms; 7,078 ended in the same error on both
+  again by `q66`'s. 48 scenarios (the limit); 29,520 runs (820 files, 36 forms; 7,078 ended in the same error on both
   sides); nothing differs. Say with it: the session wrote the scenarios and inputs; the scenarios and the 7,200 watched
   runs were seen to run 914 of 1,563 functions, none in the files of four pieces; `unsafe` used 2,130 times in code;
   most options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
 - **zstd's own tests pass with the Rust as with the C** (`q55`): its main script (default form, 55 sections), all 64
-  command-line tests; not with a stand-in that fails. Exit codes, nine runs, a Mac; no large-data, fuzz or library tests.
-- **Newest gate, `q65`,** clean in one run: the cockpit's tests collect the processes they start (a run's peak: 439 of the
-  account's, 1,170 before); with a run on, the lines that name Esc say that it stops the run. Two readings, one no.
-- **Before it:** a waiting run is not stuck by a `g` pressed as the chat's command ends (`q64`); a run going while the
-  project cannot be read waits for the first good read (`q63`); the cockpit says so and starts no run or set-up step
-  (`q62`); cockpit, exported README and status say what the check on real inputs last found, a tick only if clean, made
-  here and current (`q61`, `q60`, `q59`); ended with all they start: the scorer's build (`q58`), a test program, not the
-  compilers (`q57`); one that may be alive keeps its folders (`q57b`); all refused by default to test programs (`q56`).
-- **The trial runs the `q65` build,** never an older one: it would not read the records.
+  command-line tests; not with a stand-in that fails. Exit codes, ten runs, a Mac; no large-data, fuzz or library tests.
+- **Newest gate, `q66`,** clean in one run: a line on what the chat does follows it; a run writes no program while the check
+  on real inputs compared nothing or the project's own tests have a finding made here (never seen on a real program).
+- **Before it:** tests collect their processes, Esc is said to stop a run (`q65`); while the project cannot be read the
+  cockpit says so, starts no run, and one going waits (`q62` to `q64`); every place says of the check on real inputs what it
+  last found, a tick only if clean, made here and current (`q59` to `q61`); test programs: refused by default (`q56`), ended
+  with all they start, the scorer's build too, not the compilers (`q57`, `q58`), folders kept while one may live (`q57b`).
+- **The trial runs the `q66` build,** never an older one: it would not read the records.
+- **For others:** the newcomer pages are on `main` (six, words only). The path from here: the five newcomer rounds; a
+  rehearsal on a C project the tool has never seen, its no-model half first (waits for one yes, below); the person's own run
+  with a model on a fresh project; a first tagged version; later a thin VS Code extension, Zed settings (`docs/IDEAS.md`).
 - **Older plans**, in `docs/reviews/`: `2026-12-16-where-we-stand.md`, `2026-12-18-ours-against-rust-anything.md`.
-- Gate `q65` (`ac060a9b`): core 671, llm 490, oracle 945, cli 389, tui 1,159, mcp 102, scan 160, detect 13.
+- Gate `q66` (`7ddd0e25`): core 673, llm 490, oracle 945, cli 390, tui 1,180, mcp 102, scan 160, detect 13.
 
 ## Next, in order
 
-1. **The cockpit, nothing of it on `main` (next gate: `q66`).** (a) `q61y`, with its builder: the small things cut from
-   `q65` and its "Known" (a stored line follows its state, so none names Ctrl-C after the reply; the set-up chain's Esc
-   key; the help opened from the chat; the chat's two Stop lines). (b) `q61s`, **decided by the person 2026-12-27:**
-   `harness run` and the cockpit's run of the plan stop before the program is written when the check on real inputs
-   compared nothing or the project's own tests have a finding, and offer to write it anyway (a facts file first, then
-   the session's design). (c) `q61z`, a design first: the start screen's "Needs you first" (seven places) and what a
-   kept piece refuses. Then "Run my project's own tests" in the cockpit: an action and a line.
-2. **Speed on zstd, if the person asks for it:** `harness perf` on real files first (`DECISIONS.md`, `q55`).
-3. **Small, later:** `harness run` still lets a report stand that marks a piece's C for certain: check again there too?
+1. **The five newcomer rounds (next gate: `q67`)**, a list first in each. `n1`, with its builder, being written: before a run
+   the start screen says what is so. `n2`, its rulings given: one thing to say, how your program is run. `n3`: "In hand",
+   "Needs you", "Stays as C" hold what they say. `n4`: a kept piece has a way on. `n5`: the build's `-D`, `-I` flags are
+   noticed. `n3` to `n5` need a design, from the code (facts: the session's `target/notes-2026-12-27/`, may be gone).
+2. **The cockpit, small** (gate `q66`, "Known"): a piece's Rust replaced from a terminal while the run waits to write; the
+   end screen after a write over a difference; an ended chat's pause. Then "Run my project's own tests": an action, a line.
+3. **After the move** (the person's idea, 2026-12-27): a map of the Rust made by ordinary code during the move, the proof
+   widened first; `docs/IDEAS.md` has the direction. Nothing built.
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
    leave open is open to fetched code there; the harness's own tests' door (`ruharness-turns-…`); `/dev/tty`'s and
    `/dev/console`'s extended attributes; own-tests too, widened by need. In `harness-oracle` still: every other tool
@@ -63,19 +63,19 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 
 ## Waiting on the person
 
+- **Asked 2026-12-27, not answered, NOT BEFORE THEY ANSWER:** may bzip2 1.0.8 (810 KB) be downloaded, for the rehearsal?
 - **Asked 2026-12-16, not answered, NOT BEFORE THEY ANSWER:** may the cockpit or the command call a model itself?
   The licence texts are in (their yes, 2026-12-27); the copyright line says `The RuHarness authors` until they name one.
 - **To keep or drop, not asked yet,** the session's drafts, as the 32 they kept were: twelve scenarios on
   standard input; three of `dictionary`; `tuning/small-blocks`; the suites file of zstd's own tests (`q55`).
-- **Speed on zstd, told 2026-12-25, theirs to decide:** gate `q55`'s entry has the numbers (Next, item 2).
-- **Told 2026-12-26, no answer:** end every compiler's run in full too? About 1.2 to 1.4 s a check of a piece
-  (reckoned). Round `q58` did the scorer's build, which no check of a piece runs.
+- **Speed on zstd, told 2026-12-25, theirs to decide:** `q55`'s entry has the numbers; if yes, `harness perf` on real files.
+- **Told 2026-12-26, no answer:** end every compiler's run in full too? About 1.2 to 1.4 s a check of a piece (reckoned).
 - **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the cockpit rounds' in use), four of
   another session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads:
   `guide-check-2026-12-18/`, `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of gate
-  `q55`'s entry, and what the entries of `q56` to `q65` list.
+  `q55`'s entry, and what the entries of `q56` to `q66` list.
 - **The temporary folder (their yes, 2026-12-27):** the 263,479 entries of our tests that held no file went, by `rmdir`.
-  Left: 2,785 entries, 538 MiB (232 young ones without a file): a list for them first; none goes before a yes.
+  Left then: 2,785 entries, 538 MiB (232 young ones without a file): a list for them first; none goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
   (`adopted.toml`, the path ending `…cc4c4eee7/target/run-scratch/demo`): harmless, not removed.
 - **Not asked yet:** "Find risky patterns" off the menu? README's animation (unchecked); PHP image (1.53 GB).
@@ -86,9 +86,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
 ## Open items (dated; at most 20)
 
 1. 2026-12-19. zstd, by two writers: `FSE_BUILD_CTABLE_WORKSPACE_SIZE` 2 bytes short for an odd highest symbol? Run it.
-2. 2026-12-19. From the writers' notes (`zstd-logs/WRITER-NOTES.md`): how a C enum crosses into
-   Rust; buffer lengths never stated; "rest of the" voids a reply from inside a comment;
-   hazards read "none recorded"; `eprint!` cannot write a file name that is not UTF-8.
+2. 2026-12-19. Writers' notes (`zstd-logs/WRITER-NOTES.md`): how a C enum crosses into Rust; buffer lengths never stated;
+   "rest of the" voids a reply from inside a comment; hazards read "none recorded"; `eprint!` fails on a non-UTF-8 file name.
 3. 2026-12-19. A thread piece whose own C names hold the letters `env` cannot be moved (the
    thread rule reads the text). 70 functions of `xxhash.h` the features map cannot read.
 4. 2026-12-16. What three stand-ins said the memory rules leave open (pointer fields between
@@ -125,7 +124,8 @@ belongs in neither. The kickoff of 2026-10-21 to 2026-12-16 is whole in `docs/hi
   that key, whether it can show then and is true then. For a state that lasts (a wait): every stored sentence and every
   clock that can span it, with one test that walks the states and collects what every place says.
 - **A builder's brief says how many processes a test may hold:** one per case, collected before the next, also on a panic.
-  A test signals only its own uncollected child, or one whose number and start time the system confirms right before.
+  A test signals only its own uncollected child, or one whose number and start time the system confirms right before. Test
+  runs of `harness-cli`, `-core` and `-oracle` keep the usual temporary folder (under `target/` 36 of cli and core fail).
 - **"All", "every", "never" or "wherever" about what was compared** is written only beside a list of
   every record that could contradict it; otherwise it is not written.
 - **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how, and the crates; about 45

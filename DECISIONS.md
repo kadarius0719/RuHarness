@@ -169,6 +169,8 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-27 — **How a command ended is told by a read that began after it, also with a `g` in the same moment (gate `q64`)** — a run that waited for the project could get stuck when `g` was pressed in the moment in which the chat's command ended: neither Esc nor the piece's time limit ended it (this corrects a sentence of the entry of gate `q63`); one request now keeps both reasons, and the outcome is told at the first good read that began after the end; one test walks 1,287 orders of the reads with the real loader; a piece whose stopped run still waits for a read says `the run is stopping`; a test used up the account's limit of processes for some minutes, and the rule that came of it; four readings, two noes, both for a sentence of the page; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last three gates; known and not mended, first the lines that name Esc while a run is on.
 - 2026-12-27 — **The tests collect their processes, and every line that names Esc says what Esc does there (gate `q65`)** — every chat a test of the cockpit makes ends and collects the processes it started, also on a panic, and one whole run of the crate's tests holds 439 processes of the account at its peak where it held 1,170 (about 416 at rest); an end-to-end test signals a process that is not its own child only when the system says the moment before that it is still the one found, by its number and start time; while a run of the plan, or the re-check of all pieces checked elsewhere, is on, the chat's buttons read `[Decline]` and `[Hold]` and the bottom row says `Esc stop the run` or `Esc stop the re-check`; a piece's Next line and the greyed reasons name Ctrl-C in the chat for stopping its reply, and not while a run of the plan is on, which that key would end too; one test presses Esc in each of 67 states; two readings, one no for three small things, the help's first page the first; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last four gates; known and not mended, first a line that names Ctrl-C and outlives the reply.
 - 2026-12-27 — **The person's three answers: the licence texts are in, the tests' empty folders are gone, and a run shall stop before the program is written** — `LICENSE-MIT` and `LICENSE-APACHE` are on `main` (`c8b20068`), the copyright line says `The RuHarness authors` until the person names one; 4,618,149 folders that held no file went from the temporary folder with `rmdir` (263,479 entries of the tool's tests), and 2,785 entries with 538 MiB are left for a list; decided, not built: `harness run` and the cockpit's run of the plan stop before the program is written when the check on real inputs compared nothing or the project's own tests have a finding, and offer to write it anyway.
+- 2026-12-27 — **Pages for a newcomer, the person's two ideas, and the cockpit work cut into five newcomer rounds** — six pages, words only, on `main` as `3c2a5f88`: what you need, your own program from its folder to the first piece, will my program fit, when the cockpit asks first, what one run has cost, what the tool can and cannot do yet; two fresh readers, the first with a no for five sentences; the person's ideas of an editor plugin and of improving the Rust after the move, with a direction in `docs/IDEAS.md` and nothing built; five newcomer rounds, `n1` to `n5`, and the order told to the person; one download for a rehearsal asked for and not answered.
+- 2026-12-27 — **A line that stays on the screen follows its state, and a run stops before the program is written while a check speaks against it (gate `q66`)** — two rounds: a notice, a card, a menu's reason or a dialog that says the chat is answering is gone or says what is so by the next frame; and by one rule for `harness run` and the cockpit's run the finished program is not written while the check on real inputs compared nothing or the project's own tests have a finding made on this computer (exit 10, why, and the ways on), with `harness export` and the cockpit's own write as the person's way to write it all the same, then `Done, but …`; five reviewers of the code, two of them with a no, and one way round the rule closed before the gate; the session's page sentences untrue twice, and its rule on the temporary folder that made 36 tests fail; the gate clean in one run; the whole proof on zstd as before, which does not show the stop; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -13073,3 +13075,278 @@ judge could not compare at all, and about a finding in the project's own tests.
 script, its logs, the facts file and its brief.
 
 **Revisit when** the person names the copyright holder, and when the list of the 2,785 entries is made.
+
+## 2026-12-27 — Pages for a newcomer, the person's two ideas, and the cockpit work cut into five newcomer rounds
+
+**Seen.** The person asked how close the tool is to something others can use, and said to keep going, to make it amazing,
+and to use more agents if needed. Four readers that changed and ran nothing wrote facts files: what a newcomer meets from
+the README to the first run; the start screen and the first run in the cockpit, line by line (500 lines, with twelve lines
+on a screen that are untrue or mislead); what the tool does after the move; what an editor plugin could be (nothing
+tried). A fifth read the web on how others map and improve translated Rust, with no project, tool or personal name in any
+query.
+
+**The newcomer pages** are on `main` since 14:21 (`3c2a5f88`; words only, no code, no gate). A words writer in a worktree
+of its own changed six pages in 19 commits on `964a3cde`: 158 lines added, 24 removed. What a newcomer now finds:
+- `README.md`: what you need (a Mac, Apple's tools, Rust 1.90 or newer, something that writes the Rust, time and disk);
+  what each of the three last lines of `harness doctor` means; "Your own program", from its folder to the first piece in
+  Rust, with two things to look at first (the build's `-D` flags, and how the program is run); "What it can and cannot do
+  yet", from the records.
+- `docs/FIRST-HOUR.md` installs the three programs, explains doctor's last lines and leads on to your own program.
+- `docs/topics/cockpit.md` says when the cockpit asks first: in the detail view a step that builds, measures or changes
+  the Rust opens a dialog; on the start screen one Space starts the first steps, the check of pieces that came with the
+  folder and a whole run with none.
+- `docs/topics/map.md`, "Will my program fit?": a table of kinds of project and what to do with each.
+- `docs/topics/models.md`: the sign-in steps, and what a run has cost. That is one measured run (cmark, 2026-12-10, the
+  chat on Fable): 10 pieces tried and 8 moved in 2 hours 23 minutes, $81.77 by Claude Code's own count of the usage. The
+  page says that this is not a bill, and only part of cmark.
+- `docs/STATUS.md`: two points under "Never run at all", on Linux and on the direct model connection.
+
+Two fresh readers held every sentence to the code. The first said no for five, each mended: the README's "the cockpit has
+a step for that" (the start screen never offers the dialog that says how a program is run); "All we have run was on one
+Mac"; the cockpit page's "with no dialog in between"; the models page's "says so before anything runs"; and the status
+page's "On Linux: never built there". The second said yes. Its notes wait for the newcomer rounds' own pages: after Esc
+during the scan, Space opens `Make the plan?` (`docs/topics/cockpit.md`, the first screen's passage); in "Your own
+program" a program of one piece shows `Needs you`; and "Skip this and the run leaves out the piece that holds `main`"
+holds only when the program fails or prints nothing without its flags. No test and no script reads these six pages (the
+session looked).
+
+**The person's two ideas.** (1) A plugin for VS Code or Zed, so that people can try the harness more easily. (2) Once a
+program is in Rust, improving and optimising that Rust, from a map of the Rust code and of the libraries it uses, built
+while the Rust is built. The session's answer is a new part of `docs/IDEAS.md`, "After the move: a map of the Rust, and
+improving it" (`f6c48ee0`, on `main` with gate `q66`). Its direction:
+- The map is made by ordinary code, not by a model, and kept as plain files in the project, one per piece; a model's words
+  in it are marked as a claim.
+- It starts during the move, when it is known which Rust function came from which C function.
+- First comes what the checks reach: a function that no check runs is not offered for change.
+- Then, in this order, each change judged before it is kept: build settings across pieces; the C seams between pieces;
+  raw pointers into references, with a speed check each time; known slow patterns, only where time was measured. Each
+  trade-off is shown to the person, who decides.
+- For editors: a very small extension for VS Code, and settings to paste for Zed.
+
+Its limits: it is a direction and not a design, and nothing of it is built or tried. Of the research the session itself
+opened two papers' own pages (their abstracts); what else the reader gathered came through summaries and is not checked.
+
+**The cut.** The round that the kickoff called `q61z` and the facts file's twelve lines became five newcomer rounds, each
+small, each with a list first:
+- `n1`, before a run the start screen says what is so: no "signed in" that nothing checked; a known trouble says what
+  Space does about it; the row that says what a run does; a second of quiet whenever what Space would do changed without
+  the person's key.
+- `n2`, one thing to say, how your program is run. Today the trial of a program's start passes when its three sample runs
+  end with status 0 and one of them prints a byte. So a program that prints only its help text passes, and every later
+  comparison compares help texts. The trial shall look at what the runs print, and the cockpit ask the one question
+  before the first run.
+- `n3`, "In hand", "Needs you" and "Stays as C" each hold what they say.
+- `n4`, a piece whose Rust is kept has a way on in the cockpit. Two rules disagree today: the cockpit's run leaves such a
+  piece out, and three refusals stop everything while any try is kept.
+- `n5`, the build's `-D` and `-I` flags are noticed.
+
+For `n1` and `n2` a builder each has made its list, by reading only, and the session has ruled; `n1` is being written. `n3`
+to `n5` have no design yet.
+
+**The order the session told the person,** who had asked whether to test again or to keep building: land the two cockpit
+rounds (gate `q66`); then the half of a rehearsal that asks no model (README, install, doctor, demo, map, plan) on a C
+project the tool has never seen; `n1` and `n2`; then the person's own run with a model on a fresh project, with exact
+commands; then a first tagged version.
+
+**Waiting on the person.** The session asked three times whether it may download one small C project for that rehearsal
+(bzip2 1.0.8 from sourceware.org, 810,029 bytes by the site's own header). The person asked what it is for and has not
+said yes. Nothing was downloaded.
+
+**Left on the person's disk** by this part: the words writer's worktree and branch (`agent-aeeb08f8499fcfe3e`,
+`newcomer-words`); the two newcomer builders' worktrees (`agent-afcf2a92cf65a19f6`, branch `n1`;
+`agent-a232aaf5b5bcb5d5e`, branch `n2`); in the session's tool-results folder one PDF of 344 KB and two text pages that
+the web reader's fetch tool saved (unopened; the person was told); the facts files and briefs in the session's scratch
+folder, with copies in the session's worktree under `target/notes-2026-12-27/`.
+
+**Revisit when** the person answers on the download, or `n1` lands.
+
+## 2026-12-27 — A line that stays on the screen follows its state, and a run stops before the program is written while a check speaks against it (gate `q66`)
+
+Two rounds under one gate. A run of the plan is "the run" below, on the command line (`harness run`) or in the cockpit.
+
+### Round one: a line that stays on the screen follows its state (`q61y`)
+
+**Seen.** The "Known" of gate `q65`. A notice or a greyed reason could still say "Ctrl-C in the chat stops it" after the
+reply had ended; pressed that late, Ctrl-C clears a typed draft or asks whether to quit. The set-up chain's Esc key stayed
+after Esc. The help opened from the chat said `Esc back`. The chat's two lines that offer Stop did not say that Ctrl-C
+ends a run of the plan too.
+
+**Decided and built.** A fresh Opus builder in a worktree of its own: a list by reading only, then the session's rulings,
+then the code. On `main` the round is eleven commits, `3c2a5f88..0374abfd`: 18 files, 1,017 lines added, 98 removed; 16
+files in `harness-tui` and two pages. No crate added, no `Cargo` file changed. What a person sees:
+- A notice, the start screen's note, a menu's reason, a card, the last run's report and a dialog that say the chat is
+  answering, or that Ctrl-C in the chat stops it, are gone or say what is so by the next frame (`d02ce5d8`).
+- On the start screen no Esc key is named once the set-up is stopping after its step (`7db96572`).
+- The help opened from the chat says of Esc what the chat's bottom row says: decline, hold, stop, a run's own words, or
+  nothing where Esc changes nothing (`0f0cd282`).
+- The chat's lines that offer Stop or a new chat say, while a run is on, that either ends the plan run too (`1abfb327`).
+- Two cockpit pages followed (`aa380945`).
+
+**The readings.** Two fresh Opus reviewers, read only.
+- *The first* said no for three things and two notes. The builder mended them in the last six commits of the range. The
+  status row's `Last:` for a command that paused for a chat that is gone now says so (`Paused at turn 1 and did not go
+  on`). A person's own words in a dialog are not read as what the chat does. A dialog under its card says what is so in
+  the frame in which the card goes. An open menu's row is brought up to date only from the same act on the same thing;
+  else it says `this has changed — open the menu again`. And the menu's `recommended:` follows the chat too.
+- *The second* read the mend and said yes. Its notes are under "Known".
+
+**Checked.** The builder's whole run of `harness-tui` after its mend: 1,170 passed, none failed, 10 ignored; format, clippy
+on the workspace and the build of the command-line program exit 0.
+
+### Round two: a run stops before the program is written (`q61s`)
+
+**Seen.** "Decided, not built" in the entry "The person's three answers" of this day, with its correction: the person chose
+that `harness run` and the cockpit's run stop before the program is written when the check on real inputs compared nothing
+or the project's own tests have a finding, and offer to write it anyway. A reader's facts file came first. `harness run`
+wrote the program and said so; the cockpit read nothing of the own tests' record at all.
+
+**The rules of the round** (the session's):
+1. One rule in `harness-core` says what holds the write back: the check on real inputs, as its record stands (made on this
+   computer, of the program as it is), compared no run; or the record of the project's own tests holds a finding made on
+   this computer.
+2. The run writes no program while one is so, says why, and names the ways on. `harness export` and the cockpit's `Write
+   the Rust program to a folder` are the ways to write it all the same; the cockpit's dialog says first what the checks
+   found.
+3. Nothing is told as done that is not, and no line gives a finding as a reason to act.
+4. No verdict changes, nothing new is recorded, no key does anything different.
+
+**Decided and built.** A fresh Opus builder, a list first, the session's rulings, then the code and two mends, with a fresh
+reviewer after each of the three. On `main` it is the builder's 23 commits (twelve, six, five) in `f6c48ee0..536a2511`,
+where the session's page commit `4c27f674` sits among them, and three more page commits of the session's. In all,
+`f6c48ee0..7c48e252`: 40 files, 1,948 lines added, 229 removed; 21 files in `harness-tui`, six in `harness-core`, four in
+`harness-cli`, nine documents. No crate added, no `Cargo` file changed.
+- *The rule* (`holds_the_write_back` in `crates/harness-core/src/status/whole_checks.rs`). An older finding of the own
+  tests counts when it was made here, also of a suite that is gone from the file, and of one suite of two. A finding made
+  on another computer does not count, nor does a record that cannot be read. A difference on real inputs and a program
+  that does not link are not in the rule: each ends a run by itself.
+- *`harness run`* ends with exit 10 and two lines, whether or not a folder was given: why (`…; a run writes no program
+  while that is so`, or `while such a result is on record`), and each way on. It names `harness inputs check`, `harness
+  own-tests run` where the file names a suite to run, and `harness export`, which `writes it all the same when its own
+  check on the judge's three samples agrees`. A program that does not link is no longer called a difference.
+- *`harness demo`* ends where its check on real inputs compared nothing, and does not say that the Rust agrees. The last
+  line of `harness export` says when no run could be compared. The line of `harness inputs check` says `no run was made`
+  where it was made of no run at all; nobody had asked for that one, and it is right.
+- *The cockpit's run.* Each read of the project now knows what the own tests found. The start dialog says that the run
+  stops before the write if a check speaks against it, and names a finding already on record. The run's end line says why
+  the program was not written and how to write it all the same; its card names the command that runs the tests again; and
+  such an end is not logged in the good colour.
+- *The cockpit's write by hand.* The dialog has a line on what the checks found. The tool row's step is the write, with
+  what speaks against it after it (`Write the Rust program to a folder, though no real-input run could be compared`);
+  before, Space went round between that row and the check. After such a write the tool row and the end screen say `Done,
+  but …`, with a row for what was found, no tick, and not in the good colour.
+- *The session's own pages* (`4c27f674`, `7ddd0e25`, `4a4a7dbc`, `7c48e252`): in `README.md` and `docs/TUTORIAL.md` the row
+  for `run` and the row for exit code 10, a paragraph of `docs/topics/models.md`, a passage of `docs/STATUS.md`, and
+  sentences of the two cockpit pages and the own-tests page.
+
+**The readings.** Three fresh Opus reviewers, read only; none ran a test or a build. Before each the session read the
+product's diff.
+- *The first* read the round whole and found the rule, both runs and the write dialog in thirteen states sound, and no new
+  record. It said no for four small things. The tool row's menu gave the finding as the reason to write. The card of the
+  last run still said "whether to write the program is yours to decide" after the person had written it by hand. One page
+  passage quoted the old dialog sentence, and one new page sentence claimed too much (see the first point of "Known").
+- *The second* read that mend, said yes, and found one narrow way round rule 2. The cockpit's run asked the rule once, when
+  its check on real inputs ended. The write starts in a later step, which waits without limit while a menu, a dialog or a
+  request of the chat is open. A finding recorded from a terminal in that time was written over, in green. The session had
+  it closed before the gate: the run forgets its read whenever it waits, and starts the write only on a read asked for
+  after the last wait, with the rule asked on it. The builder added that a difference, or a program that does not link,
+  found meanwhile also ends the run with nothing written.
+- *The third,* narrow, read that mend and the session's first page commit: yes to the code and its tests, no to two of the
+  session's page sentences.
+- *Two narrow readers of the session's page commits.* The first said no to the first wording (point 3 below), the second to
+  four clauses of its mend, and then, in two more passes, each time to a clause untrue in a rare state. The last commit
+  (`7c48e252`) holds only that reader's own wordings; the rows for `run` in the README and the tutorial are short again and
+  point to the exact paragraph ("Without Claude Code" in the models page). Five passes in all over the session's page
+  sentences. Nobody read the last commit after it was made.
+
+**Where the session was wrong.** (1) Its rule for builders' test runs, a temporary folder under the worktree's `target/`,
+made 36 tests fail in the builder's place: 34 of `harness-cli` (`project_accept` 16, `accept_trial` 11, `project_map` 5,
+`hardening` 1, `project_map_flags` 1) and 2 of `harness-core`. A stand-in compiler may not run there, and a socket's path
+gets too long. The same 34 failed on the builder's base; it never saw them pass. The gate, with the usual temporary
+folder, shows all 36 passing. The briefs now leave that folder as it is for those crates. (2) Its first ruling on the tool
+row's step put the finding before the dash, where every other line has the reason for the step, so a failing test read as
+the reason to write; the second reviewer saw it. (3) Its own page sentences were untrue twice. First: that a run "ends
+with exit 10 and its last lines say why" whenever a check speaks against the program. It ends with 0 and says "re-check
+first" while a piece waits for a re-check, and a run can end before it comes as far as the write. Then: that exit code 10
+means "a check said no" (it also ends a run in which a piece was not moved), and that "`harness export` is then the way"
+(it refuses while a piece waits for a re-check). Each was mended within the hour. (4) Two sentences of its rulings were
+corrected by the builder, told to hold each to the code: "writes it all the same" needs "when its own check on the judge's
+three samples agrees", and "the program is not written" can be untrue after a write by hand.
+
+### The gate, and what holds for both rounds
+
+**Checked.** The builder of round two ran the whole of `harness-tui` three times: 1,178 passed after the round, 1,179 after
+the first mend, 1,180 after the second; each time none failed and 5 were ignored (without the one test file that needs a
+real chat). Format and clippy exit 0. It took every new guard off once, and a test failed each time. Its whole runs of
+`harness-core` (671 passed, 2 failed) and `harness-cli` (356 passed, 34 failed, 3 ignored): point 1 above.
+**The gate** was clean in one run: `q66` on `7ddd0e25`, all eight crates, 15:59:43 to 16:47:17 on 2026-12-27, every line
+read by the session, no test run again alone. No gate ran before the third reviewer's yes to the code. Format, clippy and
+build exit 0; every crate exit 0 with no failed test: core 673, llm 490, oracle 945, cli 390, tui 1,180, mcp 102, scan 160,
+detect 13 passed. That is 3,953 in all, 24 more than in gate `q65`: 2 in core, 1 in cli, 21 in tui (11 with round one, 10
+with round two). The cockpit's library tests took 260.54 s (1,150 passed, 2 ignored) against 268.96 s in gate `q65` (1,129
+passed). Two page commits (`4a4a7dbc`, `7c48e252`) came after the gate; the code is that of the gated commit. Pushed at
+16:50:50 as `7c48e252`.
+*The temporary folder and the processes,* counted by the session: before the gate (15:39) the person's temporary folder
+held 3,218 entries, 2,786 of them with the names of the tool's tests; after it (16:48) 3,032 and 2,600. So there were no
+more after the gate than before; which went, and by whom, was not looked into. The account's processes at rest: 473 before
+and 475 after, about 75 of them the Claude app's own helpers for the worktrees open that day.
+
+**On the zstd trial** the gate's three programs were copied to `ruharness-bin` at 16:50:56, with no run on the trial, and
+compared equal. The proof ran 16:51:05 to 17:14:56, eight steps, one command at a time, each exit 0 (logs 210 to 217; 214
+is not told here). The adoption file's checksum was the same at the start and after each writing step.
+- `state status` (210): byte for byte what the build of gate `q65` printed last. `verify --behind` (211): nothing to do.
+- `export` (212): its lines as in the proof of gate `q61`; the README differs from the one before only in its date line
+  (2026-12-28, for the tool's days are UTC's).
+- `inputs check` (213), 20 minutes: 29,520 runs (820 inputs, 36 ways), the Rust program and the C program agree on every
+  one, 7,078 with an error on both sides. It watched 7,200 of the runs: 809 functions of the C seen to run, 914 of 1,563
+  with the scenarios, none in the own files of four pieces.
+- `own-tests run` (215): `play` passes (21.4 s with the Rust, 21.1 s all in C) and `cli` passes (59.4 s and 1 min 01 s);
+  neither passes with the stand-in that only fails.
+- `harness run` (216): every piece is in Rust and accepted, the check on many real inputs agrees already, and the program
+  is written (45 pieces and its start). The README it wrote is, dates apart, the one of the proof of gate `q61`.
+- `state status` (217): as at the start, but for the date 2026-12-28 UTC in the four lines on the whole program.
+
+Say with these numbers what the kickoff says: the session wrote the scenarios and the inputs, and most of the program's
+options were never compared. *What it shows:* the command line does on a real, finished program what it did. It does NOT
+show the stop, for nothing holds the write back there. The 46 pieces were not checked again one by one.
+*Not shown:* neither stop was made on a real program; the tool's own tests write the records that hold the write back.
+Nobody pressed the keys in a real terminal, and neither the cockpit nor the MCP server of this build was run on the trial.
+
+**What changes for a person.** At the end of a run the program is not written while the check on real inputs compared
+nothing or their own tests have a finding on record. The run says why and how to write it all the same, and after such a
+write the cockpit says `Done, but …`. A line that says what the chat is doing no longer outlives it (what is left of that
+is under "Known").
+
+**Known, and not mended:**
+- After a write over a difference on real inputs the Program row says `Done ✓` and the end screen is glad (older than the
+  round; the tool row still says `N runs differ on real inputs — open them`).
+- While the cockpit's run waits before its write, a command in a terminal can replace a piece's Rust. The report on real
+  inputs is then out of date, the run still writes, and its end line says "N real-input runs agree" beside a program that
+  those runs were not made with (older; at the check's own end the run would refuse). A small round of its own.
+- An old finding of the own tests holds the write back until the tests are run again, also after the Rust was mended.
+  Where the person's file names no suite, only `harness export` (or the cockpit's write by hand) leads on.
+- `harness run` says "re-check first, then the program can be written" also when a finding will stop the next run. With
+  `--json` a held-back end has message lines and the exit status, and no event of its own (`docs/SCHEMAS.md` says so).
+- In a folder adopted from another computer with an export on record, a held run names plain `harness export`, which is
+  refused there; the refusal asks for `--to <folder>` (read, not run).
+- A write from a terminal does not replace the cockpit's `Last:` line. At 80 columns the start dialog with a finding must
+  be scrolled before `y` works, and on the end screen the Next line is cut after "though" (the finding has its own row).
+- No test holds, at the late read before the write: a program that does not link, "no run was made", the chat answering as
+  the only wait, a reason that comes back on the card.
+- From round one: after a chat ended by itself, a message typed in place of Ctrl-N leaves the old pause, so the status row
+  can say that the new chat is answering a turn for a piece it is not. Three details that no test holds: the compare of a
+  menu row's label (`unread.rs`), a width, and the row a menu was "opened on" in the two pickers.
+- From gate `q65`, still so: `; Esc holds it` in the chat's text when a run starts after the line was written.
+
+**Left on the person's disk.** Nothing was deleted by hand. Both builders' build folders went through
+`devtools/clean-builder-builds.sh --delete agent-<id>` after the push and the proof, under the person's standing yes:
+`agent-a249e9068d643d43e` (round one, 3.7 GB by the script's list) at 17:15:32 and `agent-a66f1074337e1d432` (round two, 7.2
+GB, with the folders its failing test runs had left) at 17:15:34. The script still lists `agent-a1965a8042aab74d8/target`,
+0 GB, an older one that is on the person's list. Left: both builders' worktrees with their branches (`q61y`;
+`q61s-on-q61y`), whose commits are on `main` under other ids; one folder of a failing test of round two's builder,
+`/tmp/harness-tui-chat-44588-e388fa84`; an empty file `/tmp/null` that the builder of the next round `n2` made by a
+mistyped command; `ruharness-bin-next` (the session's staged build); in the trial's log folder the proof's files
+(`proof-q66.sh`, `.log`, `.start`, `.done`, the logs 210 to 217, three README copies); in the session's worktree the small
+logs of the pre-builds and trial reads under `target/gates/`; the briefs and this writer's files in the session's scratch
+folder; the worktree and branch of the writer of these records (`agent-a96339a9e6117f3a9`, `q66-records`).
+
+**Revisit when** a real program first ends a run held back, or the small round on the late replaced piece lands.
