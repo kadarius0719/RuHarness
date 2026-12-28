@@ -135,9 +135,10 @@ impl App {
         }
     }
 
-    /// Before a key or a click is handled: whether what it changes on the start
-    /// screen is the person's doing, for [`App::start_by_hand`]. Not when the
-    /// screen had changed by itself and Space still waits: its second runs on.
+    /// Before a key is handled (a click on a key's name presses it): whether
+    /// what it changes on the start screen is the person's doing, for
+    /// [`App::start_by_hand`]. Not when the screen had changed by itself and
+    /// Space still waits: its second runs on.
     pub(crate) fn start_at_hand(&self) -> Option<bool> {
         let m = &self.start.moment;
         if !self.start.up {
@@ -147,8 +148,8 @@ impl App {
         settled.then_some(false)
     }
 
-    /// The key or the click is handled: the screen it opened, or what it
-    /// changed on the one that was up, is known, and nothing waits.
+    /// The key is handled: the screen it opened, or what it changed on the one
+    /// that was up, is known, and nothing waits.
     pub(crate) fn start_by_hand(&mut self, at_hand: Option<bool>) {
         let Some(opened) = at_hand else {
             return;

@@ -6951,12 +6951,7 @@ impl App {
         self.on_input(now);
         match event {
             TermEvent::Key(key) if key.kind == KeyEventKind::Press => self.on_key(key, now),
-            TermEvent::Mouse(mouse) => {
-                let at_hand = self.start_at_hand();
-                let command = self.on_mouse(mouse, now, late);
-                self.start_by_hand(at_hand);
-                command
-            }
+            TermEvent::Mouse(mouse) => self.on_mouse(mouse, now, late),
             TermEvent::Paste(text) => {
                 self.on_paste(&text);
                 Command::None

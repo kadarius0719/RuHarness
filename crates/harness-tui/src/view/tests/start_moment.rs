@@ -17,7 +17,9 @@ use crate::app::recheck_run::RecheckRun;
 use crate::app::start_view::moment::MOMENT;
 use crate::app::Hit;
 use crate::files::UnitState;
+use crate::frames::{BUSY_WAIT, IDLE_WAIT};
 use crate::testutil::TmpDir;
+use crate::theme::{style, Role};
 
 const TO_RUN: &str = "to go on with the run";
 
@@ -278,6 +280,46 @@ fn the_words_go_with_the_next_key_and_with_what_they_named() {
     assert!(early(&app));
     app.running = true;
     assert!(!early(&app), "what it named is not what Space does now");
+}
+
+/// While it waits the line has the muted colour of a dialog's button that
+/// waits, and the same words; the loop looks often enough to end the wait on
+/// time, and draws again when it ends. A guard's refusal that comes or goes is
+/// drawn too.
+#[test]
+fn the_line_is_muted_while_it_waits_and_drawn_again_after() {
+    assert_eq!(MOMENT, Duration::from_secs(1));
+    // Nothing else here keeps the loop's looks close: no chat, no motion.
+    let (_tmp, root) = super::project::project("moment-line");
+    let mut app = up(super::project::cockpit(&root));
+    let line = |app: &mut App, t: Instant| {
+        app.set_frame_clock(t);
+        let buf = render(app, 80, 24);
+        let (x, y) = spot(app, &Hit::Next);
+        let words: String = (0..80).map(|x| buf[(x, y)].symbol()).collect();
+        (words, buf[(x, y)].style())
+    };
+    let t = app.now + ms(10_000);
+    let (words, waiting) = line(&mut app, t);
+    assert!(app.dialog_waiting());
+    assert_eq!(app.input_wait(false), BUSY_WAIT);
+    let face = app.face(t);
+    app.arm(t + MOMENT, false);
+    assert!(!app.dialog_waiting());
+    assert_eq!(app.input_wait(false), IDLE_WAIT);
+    assert_ne!(app.face(t), face);
+    let (then, ready) = line(&mut app, t + MOMENT);
+    assert_eq!(words, then);
+    let muted = ratatui::buffer::Cell::default()
+        .set_style(style(Role::Muted))
+        .style();
+    assert_eq!(waiting, muted);
+    assert_ne!(ready, muted);
+    let face = app.face(t);
+    app.running = true;
+    let refused = app.face(t);
+    app.running = false;
+    assert_ne!(refused, face);
 }
 
 /// Input still in the queue when the second is over may have been typed
