@@ -3,13 +3,14 @@
 //! whole-program check builds it, run on the check's own three samples with
 //! the flags to try, each run confined exactly as the check's C side is
 //! ([`crate::confine::Confinement::run`]). Nothing here decides anything:
-//! [`Trial::says_something`] is the rule, [`super::accept::settle`] the
-//! decision.
+//! [`Trial::shows_how_it_is_run`] is the rule, [`super::accept::settle`]
+//! the decision.
 //!
 //! What is kept of each run is how it ended, how many bytes it printed on
 //! stdout and the first line it printed on stderr — machine paths scrubbed,
-//! the sample's path as its name, made safe for a terminal and cut. What
-//! the program printed is never shown whole.
+//! the sample's path as its name, made safe for a terminal and cut — and,
+//! of all of them together, whether they printed the same
+//! ([`Trial::same_output`]). What the program printed is never shown whole.
 
 use crate::confine::Confinement;
 use crate::exec::{RunFailure, Runner};
@@ -101,13 +102,18 @@ pub struct Trial {
     pub flags: Vec<String>,
     /// What came of it.
     pub outcome: Outcome,
+    /// Every run ended well and printed, byte for byte, the same on stdout
+    /// (one byte or more) and the same on stderr: the three different files
+    /// made no difference to it, so the runs do not show that the program
+    /// reads its file. It may have printed its help.
+    pub same_output: bool,
 }
 
 impl Trial {
-    /// The trial says something about how the program is run: every sample
-    /// run ended well (a C side that ends badly fails the whole-program
-    /// check on every verify) and at least one printed something on stdout
-    /// (the check compares what the program prints).
+    /// The whole-program check would have something to compare with these
+    /// flags: every sample run ended well (a C side that ends badly fails
+    /// the check on every verify) and at least one printed something on
+    /// stdout (the check compares what the program prints).
     pub fn says_something(&self) -> bool {
         match &self.outcome {
             Outcome::Ran(runs) => {
@@ -117,6 +123,26 @@ impl Trial {
             }
             Outcome::NotTried(_) => false,
         }
+    }
+
+    /// The trial shows how the program is run: it says something
+    /// ([`Trial::says_something`]), and not the same thing whatever the file
+    /// ([`Trial::same_output`]). Only then does accept turn the check on by
+    /// itself.
+    pub fn shows_how_it_is_run(&self) -> bool {
+        self.says_something() && !self.same_output
+    }
+}
+
+/// Every one of `outputs`, a run's stdout and stderr each, is the same as
+/// the first, and that one's stdout holds a byte. One output alone is
+/// compared with nothing: `false`.
+fn all_the_same(outputs: &[(Vec<u8>, Vec<u8>)]) -> bool {
+    match outputs {
+        [first, rest @ ..] => {
+            !first.0.is_empty() && !rest.is_empty() && rest.iter().all(|o| o == first)
+        }
+        [] => false,
     }
 }
 
@@ -132,15 +158,21 @@ pub fn try_program(
     flags: &[String],
 ) -> Result<Trial, Error> {
     let scrubber = Scrubber::from_env(root);
-    let outcome = match set_up_and_run(root, id, config_text, flags, &scrubber) {
-        Ok(outcome) => outcome,
+    let (outcome, same_output) = match set_up_and_run(root, id, config_text, flags, &scrubber) {
+        Ok(ran) => ran,
         Err(Error::Interrupted) => return Err(Error::Interrupted),
-        Err(e) => Outcome::NotTried(cut_line(&scrubber.apply(&e.to_string()), MAX_WHY)),
+        Err(e) => not_tried(cut_line(&scrubber.apply(&e.to_string()), MAX_WHY)),
     };
     Ok(Trial {
         flags: flags.to_vec(),
         outcome,
+        same_output,
     })
+}
+
+/// A trial that was not made: why, and no output to compare.
+fn not_tried(why: String) -> (Outcome, bool) {
+    (Outcome::NotTried(why), false)
 }
 
 /// The body of [`try_program`]: the target the file describes, its
@@ -151,7 +183,7 @@ fn set_up_and_run(
     config_text: &str,
     flags: &[String],
     scrubber: &Scrubber,
-) -> Result<Outcome, Error> {
+) -> Result<(Outcome, bool), Error> {
     let table: toml::Table = config_text
         .parse()
         .map_err(|e: toml::de::Error| Error::Invariant(e.message().to_string()))?;
@@ -173,14 +205,15 @@ fn set_up_and_run(
     outcome
 }
 
-/// The body of [`try_program`], in the scratch folder `build`.
+/// The body of [`try_program`], in the scratch folder `build`: what came of
+/// it, and whether every run printed the same ([`Trial::same_output`]).
 fn run_trial(
     target: &TargetContext,
     base: &Base,
     build: &Path,
     flags: &[String],
     scrubber: &Scrubber,
-) -> Result<Outcome, Error> {
+) -> Result<(Outcome, bool), Error> {
     let root = &base.root;
     let link_args = extra_link_args(target)?;
     let host = match sandbox_mode() {
@@ -205,7 +238,7 @@ fn run_trial(
     };
     let c_files = program_c_files_in(base, TRIAL_BUILD_DIR)?;
     if let Some(odd) = irregular_c_file(&c_files) {
-        return Ok(Outcome::NotTried(format!(
+        return Ok(not_tried(format!(
             "it did not build: {} is not a regular file",
             safe_line(&odd.strip_prefix(root).unwrap_or(odd).display().to_string())
         )));
@@ -218,13 +251,15 @@ fn run_trial(
         Err(e) => {
             let words = e.to_string();
             let why = cut_line(error_line(&scrubber.apply(&words)), MAX_WHY);
-            return Ok(Outcome::NotTried(format!(
+            return Ok(not_tried(format!(
                 "it did not build: {}",
                 harness_core::file_names::kept_on_the_line(why, &words)
             )));
         }
     }
     let mut runs = Vec::new();
+    // What each run that ended well printed: compared whole, then dropped.
+    let mut outputs = Vec::new();
     for sample in write_samples(build)? {
         let name = sample
             .file_name()
@@ -241,12 +276,16 @@ fn run_trial(
             (!line.trim().is_empty()).then(|| short(&line))
         };
         let run = match confined.run(&c, &argv, std::slice::from_ref(&sample))? {
-            Ok(out) => SampleRun {
-                sample: name.clone(),
-                ending: Ending::Well,
-                stdout_bytes: out.stdout.len() as u64,
-                stderr_line: first_line(&out.stderr),
-            },
+            Ok(out) => {
+                let run = SampleRun {
+                    sample: name.clone(),
+                    ending: Ending::Well,
+                    stdout_bytes: out.stdout.len() as u64,
+                    stderr_line: first_line(&out.stderr),
+                };
+                outputs.push((out.stdout, out.stderr));
+                run
+            }
             Err(RunFailure::Exited {
                 code,
                 stdout_len,
@@ -279,7 +318,9 @@ fn run_trial(
             break;
         }
     }
-    Ok(Outcome::Ran(runs))
+    // A run that did not end well is in `runs` alone.
+    let same_output = outputs.len() == runs.len() && all_the_same(&outputs);
+    Ok((Outcome::Ran(runs), same_output))
 }
 
 /// The line of a build's words that says what went wrong: the first that
@@ -327,6 +368,7 @@ mod tests {
         let t = |runs: Vec<SampleRun>| Trial {
             flags: vec![],
             outcome: Outcome::Ran(runs),
+            same_output: false,
         };
         assert!(t(vec![run(Ending::Well, 3), run(Ending::Well, 0)]).says_something());
         assert!(!t(vec![run(Ending::Well, 0), run(Ending::Well, 0)]).says_something());
@@ -339,9 +381,29 @@ mod tests {
         assert!(!t(vec![]).says_something());
         assert!(!Trial {
             flags: vec![],
-            outcome: Outcome::NotTried("x".into())
+            outcome: Outcome::NotTried("x".into()),
+            same_output: false,
         }
         .says_something());
+    }
+
+    /// The same on both outputs, one byte or more on stdout, for every run:
+    /// only that is "the same".
+    #[test]
+    fn the_same_output_is_the_same_on_both() {
+        let o = |out: &str, err: &str| (out.as_bytes().to_vec(), err.as_bytes().to_vec());
+        assert!(all_the_same(&[o("a", ""), o("a", ""), o("a", "")]));
+        assert!(all_the_same(&[o("a", "e"), o("a", "e"), o("a", "e")]));
+        // As long, not the same.
+        assert!(!all_the_same(&[o("30014", ""), o("16384", "")]));
+        // The last one alone differs, on either output.
+        assert!(!all_the_same(&[o("a", ""), o("a", ""), o("b", "")]));
+        assert!(!all_the_same(&[o("a", ""), o("a", ""), o("a", "empty")]));
+        // Nothing on stdout is "printed nothing", and one run is compared
+        // with none.
+        assert!(!all_the_same(&[o("", "e"), o("", "e"), o("", "e")]));
+        assert!(!all_the_same(&[o("a", "")]));
+        assert!(!all_the_same(&[]));
     }
 
     /// A tool `t-x` over `files` (path, text) under a fresh root.
@@ -419,6 +481,43 @@ mod tests {
         assert!(!root.join("migration/tools/t-x/build").exists());
     }
 
+    /// Runs that print the same for each of the three files say something,
+    /// and do not show how the program is run; one that says something
+    /// else about one file, on stdout or on stderr, does; and so does one
+    /// whose outputs are as long as each other and not the same. A run that
+    /// ends badly leaves nothing "the same".
+    #[test]
+    fn the_same_output_for_every_file_does_not_show_how_it_is_run() {
+        // `(the body of main after n, the file's length, is known; the same
+        // output; shows how it is run)`.
+        let cases = [
+            ("puts(\"Usage: x [-q] file\");", true, false),
+            (
+                "puts(\"x\"); if (n == 0) fprintf(stderr, \"empty\\n\");",
+                false,
+                true,
+            ),
+            ("printf(\"%05d\\n\", n);", false, true),
+            ("puts(\"x\"); if (n == 0) return 1;", false, false),
+        ];
+        for (body, same, shows) in cases {
+            let (_tmp, root, config) = tool(&[(
+                "m.c",
+                &format!(
+                    "#include <stdio.h>\n\
+                     int main(int argc, char **argv) {{\n\
+                     FILE *f = fopen(argv[argc - 1], \"rb\"); int n = 0;\n\
+                     if (!f) return 2;\n\
+                     while (fgetc(f) != EOF) n++;\n\
+                     {body} return 0; }}\n"
+                ),
+            )]);
+            let t = try_program(&root, "t-x", &config, &[]).unwrap();
+            assert_eq!(t.same_output, same, "{body}: {t:?}");
+            assert_eq!(t.shows_how_it_is_run(), shows, "{body}: {t:?}");
+        }
+    }
+
     /// A program that does not build is not tried, and says why.
     #[test]
     fn a_program_that_does_not_build_is_not_tried() {
@@ -432,7 +531,7 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(!t.says_something());
+        assert!(!t.says_something() && !t.same_output);
     }
 
     #[test]

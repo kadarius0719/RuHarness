@@ -384,6 +384,54 @@ fn the_trial_is_one_event() {
     );
 }
 
+/// A program that prints its help when it is given no flags, and with `-9`
+/// the file; with `-h` its help again.
+const HELP_C: &str = "#include <stdio.h>\n#include <string.h>\n#include \"add.h\"\n\
+int main(int argc, char **argv) {\n\
+    FILE *f; int c; int n = 0;\n\
+    if (argc != 3 || strcmp(argv[1], \"-9\") != 0) {\n\
+        puts(\"squeeze -9 infile: packs a file\");\n        return 0;\n    }\n\
+    f = fopen(argv[2], \"rb\");\n\
+    if (!f) return 1;\n\
+    while ((c = fgetc(f)) != EOF) { putchar(c); n = add(n, 1); }\n\
+    fclose(f);\n    return 0;\n}\n";
+
+/// The trial's event of an accept of `tmp` with `extra`.
+fn trial_event_of(tmp: &Tmp, extra: &[&str]) -> serde_json::Value {
+    let mut args = vec!["--json", "project", "accept", "t-main", "--target"];
+    args.push(tmp.arg());
+    args.extend(extra);
+    let run = harness(&args);
+    assert_eq!(run.code, 0, "{}", run.all());
+    run.stdout
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|e| e["k"] == "whole-program-trial")
+        .unwrap_or_else(|| panic!("no trial: {}", run.all()))
+}
+
+/// A program that prints its help whatever the file: the event says that
+/// every run printed the same, and the check stays off. The person's flags
+/// turn it on all the same; and an event of runs that differ does not hold
+/// the key at all.
+#[test]
+fn the_same_output_for_every_file_leaves_the_check_off() {
+    let tmp = project(HELP_C);
+    let e = trial_event_of(&tmp, &[]);
+    assert_eq!(e["same_output"], true, "{e}");
+    assert_eq!(e["on"], false, "{e}");
+    assert_eq!(e["runs"][0]["ended"], "well", "{e}");
+    assert_eq!(e["runs"][2]["stdout_bytes"], 32, "{e}");
+    assert_eq!(args_of(&tmp), None);
+    let e = trial_event_of(&tmp, &["--run-with=-h"]);
+    assert_eq!(e["same_output"], true, "{e}");
+    assert_eq!(e["on"], true, "{e}");
+    assert_eq!(args_of(&tmp).as_deref(), Some("[\"-h\"]"));
+    let e = trial_event_of(&tmp, &["--run-with=-9"]);
+    assert_eq!(e.get("same_output"), None, "{e}");
+    assert_eq!(e["on"], true, "{e}");
+}
+
 /// A program that needs a flag: no flags leave the check off, the line
 /// quoting its usage and giving the way out; `--run-with` with the right
 /// flag turns it on.

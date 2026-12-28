@@ -1348,7 +1348,8 @@ pub struct Settled {
 /// section (`None`); else the program is tried with the flags — unless
 /// `may_run` is false (no sandbox, and running unconfined not allowed) —
 /// and `[oracle.whole_program]` written when the flags are the person's,
-/// or when the trial says something. `prepared`'s text, `kept` and
+/// or when the trial shows how it is run
+/// ([`super::trial::Trial::shows_how_it_is_run`]). `prepared`'s text, `kept` and
 /// `whole_program_off` follow. The trial writes only its scratch folder
 /// under the tool's ledger `build/` (removed after); a trial that cannot
 /// build or times out never fails the accept.
@@ -1376,7 +1377,7 @@ pub fn settle(
     } else {
         None
     };
-    let on = person || trial.as_ref().is_some_and(|t| t.says_something());
+    let on = person || trial.as_ref().is_some_and(|t| t.shows_how_it_is_run());
     if on && !person {
         let rendered = render(
             &Owned {

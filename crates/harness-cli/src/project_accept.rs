@@ -75,6 +75,9 @@ struct TrialEvent<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     not_tried: Option<&'a str>,
     runs: Vec<TrialRunEvent<'a>>,
+    /// Written only when it is so: every run printed the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    same_output: bool,
     on: bool,
     changed: bool,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
@@ -338,6 +341,7 @@ fn trial_event<'a>(id: &'a str, s: &'a accept::Settled, recheck: &'a [String]) -
         tried: s.trial.is_some(),
         not_tried,
         runs,
+        same_output: s.trial.as_ref().is_some_and(|t| t.same_output),
         on: s.on,
         changed: s.changed,
         recheck,
