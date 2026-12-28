@@ -1636,6 +1636,12 @@ fn not_signed_in_is_caught_from_the_stream() {
         troubles[0].seen,
         "Claude Code said: Not logged in · Please run /login"
     );
+    // The first line names what it signs in with, and claims no more.
+    assert!(
+        text(&mut c).contains("starting Claude Code (with its own sign-in)"),
+        "{}",
+        text(&mut c)
+    );
     // Said once, though the message and the result both say it.
     assert_eq!(
         text(&mut c).matches("claude is not signed in").count(),
