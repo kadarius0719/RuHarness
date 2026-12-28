@@ -30,14 +30,14 @@ Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; 
 
 ## Next, in order
 
-1. **The five newcomer rounds (next gate: `q67`)**, a list first in each. `n1`, with its builder, being written: before a run
-   the start screen says what is so. `n2`, its rulings given: one thing to say, how your program is run. `n3`: "In hand",
-   "Needs you", "Stays as C" hold what they say. `n4`: a kept piece has a way on. `n5`: the build's `-D`, `-I` flags are
-   noticed. `n3` to `n5` need a design, from the code (facts: the session's `target/notes-2026-12-27/`, may be gone).
+1. **The five newcomer rounds (next gate: `q67`)**, a list first in each. `n1` (before a run the start screen says what is
+   so) and `n2` (one thing to say: how your program is run) are written, on their builders' branches `n1` and `n2`; neither
+   is reviewed or gated. `n3`: "In hand", "Needs you", "Stays as C" hold what they say. `n4`: a kept piece has a way on. `n5`:
+   the build's `-D`, `-I` flags are noticed. `n3` to `n5` need a design, from the code (facts: `target/notes-2026-12-27/`).
 2. **The cockpit, small** (gate `q66`, "Known"): a piece's Rust replaced from a terminal while the run waits to write; the
-   end screen after a write over a difference; an ended chat's pause. Then "Run my project's own tests": an action, a line.
-3. **After the move** (the person's idea, 2026-12-27): a map of the Rust made by ordinary code during the move, the proof
-   widened first; `docs/IDEAS.md` has the direction. Nothing built.
+   end screen after a write over a difference; an ended chat's pause. Older (`q61`): `harness run` lets a report stand that
+   marks a piece's C for certain. Then "Run my project's own tests" in the cockpit: an action and a line.
+3. **After the move** (the person's idea): a map of the Rust made by ordinary code during the move; `docs/IDEAS.md`. Not built.
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
    leave open is open to fetched code there; the harness's own tests' door (`ruharness-turns-…`); `/dev/tty`'s and
    `/dev/console`'s extended attributes; own-tests too, widened by need. In `harness-oracle` still: every other tool
@@ -126,8 +126,8 @@ Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; 
 - **A builder's brief says how many processes a test may hold:** one per case, collected before the next, also on a panic.
   A test signals only its own uncollected child, or one whose number and start time the system confirms right before. Test
   runs of `harness-cli`, `-core` and `-oracle` keep the usual temporary folder (under `target/` 36 of cli and core fail).
-- **"All", "every", "never" or "wherever" about what was compared** is written only beside a list of
-  every record that could contradict it; otherwise it is not written.
+- **"All", "every", "never" or "wherever" about what was compared,** or a page's sentence on how a command ends in general,
+  is written only beside the list of every record or state that could contradict it; else a summary that points to one page.
 - **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how, and the crates; about 45
   minutes; in the background, under `nice`; never two at once in one checkout; every line read before a push;
   `request_keep_awake` holds off the laptop's sleep). After a push, copy `harness`, `harness-tui` and `harness-mcp` from

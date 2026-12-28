@@ -170,7 +170,7 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-27 — **The tests collect their processes, and every line that names Esc says what Esc does there (gate `q65`)** — every chat a test of the cockpit makes ends and collects the processes it started, also on a panic, and one whole run of the crate's tests holds 439 processes of the account at its peak where it held 1,170 (about 416 at rest); an end-to-end test signals a process that is not its own child only when the system says the moment before that it is still the one found, by its number and start time; while a run of the plan, or the re-check of all pieces checked elsewhere, is on, the chat's buttons read `[Decline]` and `[Hold]` and the bottom row says `Esc stop the run` or `Esc stop the re-check`; a piece's Next line and the greyed reasons name Ctrl-C in the chat for stopping its reply, and not while a run of the plan is on, which that key would end too; one test presses Esc in each of 67 states; two readings, one no for three small things, the help's first page the first; the gate clean in one run; no proof on zstd again, for the command-line program is byte for byte that of the last four gates; known and not mended, first a line that names Ctrl-C and outlives the reply.
 - 2026-12-27 — **The person's three answers: the licence texts are in, the tests' empty folders are gone, and a run shall stop before the program is written** — `LICENSE-MIT` and `LICENSE-APACHE` are on `main` (`c8b20068`), the copyright line says `The RuHarness authors` until the person names one; 4,618,149 folders that held no file went from the temporary folder with `rmdir` (263,479 entries of the tool's tests), and 2,785 entries with 538 MiB are left for a list; decided, not built: `harness run` and the cockpit's run of the plan stop before the program is written when the check on real inputs compared nothing or the project's own tests have a finding, and offer to write it anyway.
 - 2026-12-27 — **Pages for a newcomer, the person's two ideas, and the cockpit work cut into five newcomer rounds** — six pages, words only, on `main` as `3c2a5f88`: what you need, your own program from its folder to the first piece, will my program fit, when the cockpit asks first, what one run has cost, what the tool can and cannot do yet; two fresh readers, the first with a no for five sentences; the person's ideas of an editor plugin and of improving the Rust after the move, with a direction in `docs/IDEAS.md` and nothing built; five newcomer rounds, `n1` to `n5`, and the order told to the person; one download for a rehearsal asked for and not answered.
-- 2026-12-27 — **A line that stays on the screen follows its state, and a run stops before the program is written while a check speaks against it (gate `q66`)** — two rounds: a notice, a card, a menu's reason or a dialog that says the chat is answering is gone or says what is so by the next frame; and by one rule for `harness run` and the cockpit's run the finished program is not written while the check on real inputs compared nothing or the project's own tests have a finding made on this computer (exit 10, why, and the ways on), with `harness export` and the cockpit's own write as the person's way to write it all the same, then `Done, but …`; five reviewers of the code, two of them with a no, and one way round the rule closed before the gate; the session's page sentences untrue twice, and its rule on the temporary folder that made 36 tests fail; the gate clean in one run; the whole proof on zstd as before, which does not show the stop; known and not mended.
+- 2026-12-27 — **A line that stays on the screen follows its state, and a run stops before the program is written while a check speaks against it (gate `q66`)** — two rounds: a notice, a card, a menu's reason or a dialog that says the chat is answering is gone or says what is so by the next frame; and by one rule for `harness run` and the cockpit's run the finished program is not written while the check on real inputs compared nothing or the project's own tests have a finding made on this computer (exit 10, why, and the ways on), with `harness export` and the cockpit's own write as the person's way to write it all the same, then `Done, but …`; five reviewers of the code, two of them with a no, and one way round the rule closed before the gate; the session's page sentences untrue in five readings running, and its rule on the temporary folder that made 36 tests fail; the gate clean in one run; the whole proof on zstd as before, which does not show the stop; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -13264,11 +13264,14 @@ made 36 tests fail in the builder's place: 34 of `harness-cli` (`project_accept`
 gets too long. The same 34 failed on the builder's base; it never saw them pass. The gate, with the usual temporary
 folder, shows all 36 passing. The briefs now leave that folder as it is for those crates. (2) Its first ruling on the tool
 row's step put the finding before the dash, where every other line has the reason for the step, so a failing test read as
-the reason to write; the second reviewer saw it. (3) Its own page sentences were untrue twice. First: that a run "ends
+the reason to write; the second reviewer saw it. (3) Its own page sentences were untrue in five readings running (the third reviewer's and the narrow readers' four, told
+above), each time in a state the sentence did not think of. The first two. First: that a run "ends
 with exit 10 and its last lines say why" whenever a check speaks against the program. It ends with 0 and says "re-check
 first" while a piece waits for a re-check, and a run can end before it comes as far as the write. Then: that exit code 10
 means "a check said no" (it also ends a run in which a piece was not moved), and that "`harness export` is then the way"
-(it refuses while a piece waits for a re-check). Each was mended within the hour. (4) Two sentences of its rulings were
+(it refuses while a piece waits for a re-check). Each was mended before the next reading. What it teaches is in the
+kickoff's "Working here": such a sentence is written beside the list of its cases, or it is a short summary that points
+to the one exact page. (4) Two sentences of its rulings were
 corrected by the builder, told to hold each to the code: "writes it all the same" needs "when its own check on the judge's
 three samples agrees", and "the program is not written" can be untrue after a write by hand.
 
@@ -13291,14 +13294,16 @@ more after the gate than before; which went, and by whom, was not looked into. T
 and 475 after, about 75 of them the Claude app's own helpers for the worktrees open that day.
 
 **On the zstd trial** the gate's three programs were copied to `ruharness-bin` at 16:50:56, with no run on the trial, and
-compared equal. The proof ran 16:51:05 to 17:14:56, eight steps, one command at a time, each exit 0 (logs 210 to 217; 214
-is not told here). The adoption file's checksum was the same at the start and after each writing step.
+compared equal. The proof ran 16:51:05 to 17:14:56, eight steps, one command at a time, each exit 0 (logs 210 to 217). The
+adoption file's checksum was the same at the start and after each writing step.
 - `state status` (210): byte for byte what the build of gate `q65` printed last. `verify --behind` (211): nothing to do.
 - `export` (212): its lines as in the proof of gate `q61`; the README differs from the one before only in its date line
   (2026-12-28, for the tool's days are UTC's).
 - `inputs check` (213), 20 minutes: 29,520 runs (820 inputs, 36 ways), the Rust program and the C program agree on every
   one, 7,078 with an error on both sides. It watched 7,200 of the runs: 809 functions of the C seen to run, 914 of 1,563
   with the scenarios, none in the own files of four pieces.
+- `state status` (214), right after it: as at the start, but for the date 2026-12-28 UTC in the line on real inputs and
+  the line on the written program (the export of step 212 had written it after midnight UTC).
 - `own-tests run` (215): `play` passes (21.4 s with the Rust, 21.1 s all in C) and `cli` passes (59.4 s and 1 min 01 s);
   neither passes with the stand-in that only fails.
 - `harness run` (216): every piece is in Rust and accepted, the check on many real inputs agrees already, and the program
