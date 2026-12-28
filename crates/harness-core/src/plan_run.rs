@@ -246,9 +246,12 @@ pub enum Why {
     NoPiece(String),
     /// Another harness command is working on it.
     Busy,
-    /// Its C uses what the rules cannot grant, or (for the piece holding
-    /// `main`) its judge is off: the sentence.
+    /// Its C uses what the rules cannot grant: the sentence.
     CannotMove(String),
+    /// The piece holding `main`, movable but for its judge: the whole-program
+    /// check is off, so nobody has said yet how the program is run
+    /// ([`Start::check_off`]): the sentence.
+    CheckOff(String),
     /// Something must be put right first: what.
     NeedsAttention(String),
     /// The judge said no at its last check.
@@ -288,7 +291,7 @@ impl Why {
             Why::Busy => "another harness command is working on it".into(),
             // The sentence names the piece first; said after its id, it
             // is said once.
-            Why::CannotMove(why) => why
+            Why::CannotMove(why) | Why::CheckOff(why) => why
                 .strip_prefix(&format!("{id} "))
                 .unwrap_or(why)
                 .to_string(),
@@ -425,7 +428,7 @@ pub fn plan_run(pieces: &[Piece], asks: Option<&Asks>) -> RunPlan {
         // this run moves first.
         let gate = |step: Step, waiting: bool| {
             if let Some(off) = &start.check_off {
-                return Decision::Leave(Why::CannotMove(off.clone()));
+                return Decision::Leave(Why::CheckOff(off.clone()));
             }
             let stays: Vec<String> = start
                 .still_c
@@ -1192,7 +1195,22 @@ mod tests {
         ];
         let plan = plan_run(&pieces, Some(&asks()));
         assert_eq!(ids(&plan), ["u-a"]);
-        assert_eq!(plan.left_out[0].why, Why::CannotMove(off.into()));
+        assert_eq!(plan.left_out[0].why, Why::CheckOff(off.into()));
+        // The command line says it as it says any other piece that cannot
+        // move: the refusal, the piece named once.
+        assert_eq!(
+            plan.left_out[0].why.words("u-main", None),
+            "cannot move yet: the whole-program check is not configured"
+        );
+        // One whose own C cannot be granted is that, whatever its judge:
+        // saying how the program is run would not move it.
+        let mut held = start(Now::MovesLast, &["u-a"], Some(off));
+        held.cannot_move = Some("u-main stays in C for now: its C uses the network".into());
+        let plan = plan_run(&[piece("u-a", Now::Next(FIRST)), held], Some(&asks()));
+        assert_eq!(
+            plan.left_out[0].why,
+            Why::CannotMove("u-main stays in C for now: its C uses the network".into())
+        );
 
         let pieces = vec![
             piece("u-a", Now::InRust),

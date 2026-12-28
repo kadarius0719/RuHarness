@@ -244,9 +244,12 @@ fn left_kind(why: &Why) -> Left {
         | Why::Waiting
         | Why::Kept { .. } => Left::NeedsYou,
         Why::MovesLast(_) => Left::Waits,
-        Why::StaysC | Why::SetAside(_) | Why::NoPiece(_) | Why::Busy | Why::CannotMove(_) => {
-            Left::StaysC
-        }
+        Why::StaysC
+        | Why::SetAside(_)
+        | Why::NoPiece(_)
+        | Why::Busy
+        | Why::CannotMove(_)
+        | Why::CheckOff(_) => Left::StaysC,
     }
 }
 
