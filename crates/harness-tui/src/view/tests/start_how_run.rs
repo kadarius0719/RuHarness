@@ -196,6 +196,90 @@ fn it_asks_and_not_now_goes_on_for_the_session() {
     assert!(s.contains(ASKED), "{s}");
 }
 
+/// After `not now` the piece that holds `main` needs the person: first under
+/// "Needs you first", however many others do, never under "Stays as C"; its
+/// reason names a way of the cockpit's that is there. `i` says the same.
+#[test]
+fn after_not_now_the_piece_that_holds_main_needs_you() {
+    let tmp = TmpDir::new("how-run-needs");
+    let mut app = live("how-run-needs", &tmp);
+    mapped(&mut app, None);
+    app.start.not_now.insert(ID.into());
+    let why = "how the program is run is not said yet: d, then Enter on the tool's row, offers it";
+    let s = screen(&mut app, "after not now, main needs you");
+    assert!(s.contains("Needs you first"), "{s}");
+    assert!(flat(&s).contains(&format!("{MAIN}: {why}")), "{s}");
+    assert!(!s.contains("Stays as C") && !s.contains("harness "), "{s}");
+    assert!(s.contains("1 in Rust · 1 needs you · 9 to go"), "{s}");
+    press(&mut app, KeyCode::Char('i'));
+    let Mode::Explain { lines, .. } = &app.mode else {
+        panic!("{:?}", app.mode)
+    };
+    let line = format!("{MAIN} — left as it is: {why}");
+    assert!(lines.contains(&line), "{lines:?}");
+    press(&mut app, KeyCode::Esc);
+    // Four others that need the person: it is still the first of the three.
+    let failing: Vec<usize> = (0..app.files.units.len())
+        .filter(|i| *i != main_at(&app) && !app.files.units[*i].state.in_rust())
+        .take(4)
+        .collect();
+    for i in failing {
+        app.files.units[i].state = crate::files::UnitState::Failing;
+    }
+    let s = screen(&mut app, "main first of five");
+    let first = s.lines().find(|l| l.contains("Needs you first")).unwrap();
+    assert!(first.contains(MAIN), "{s}");
+    assert!(s.contains("and 2 more: i shows them"), "{s}");
+    // The way its reason names: d, then Enter on the tool's row.
+    press(&mut app, KeyCode::Char('d'));
+    app.focus = crate::app::Focus::Files;
+    app.select(crate::tree::Selection::Project);
+    press(&mut app, KeyCode::Enter);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("{:?}", app.mode)
+    };
+    let offers = |i: &crate::menu::Item| {
+        i.action == crate::menu::Action::RunWith(ID.into()) && i.greyed.is_none()
+    };
+    assert!(m.items.iter().any(offers), "{:?}", m.items);
+}
+
+/// With every other piece left out too: the same reason on "Needs you", and
+/// Space opens the piece.
+#[test]
+fn with_nothing_else_to_move_it_needs_you() {
+    let mut app = app_of("targets/zopfli", "how-run-alone");
+    mapped(&mut app, None);
+    let m = main_at(&app);
+    for (i, info) in app.files.units.iter_mut().enumerate() {
+        if i != m {
+            info.state = crate::files::UnitState::Migrated(crate::files::Origin::Pipeline);
+        }
+    }
+    let mut app = up(app);
+    app.start.not_now.insert(ID.into());
+    let s = screen(&mut app, "main alone");
+    assert!(s.contains("Needs you"), "{s}");
+    assert!(flat(&s).contains("d, then Enter on the tool's row"), "{s}");
+    assert!(s.contains(&format!("press Space to open {MAIN}")), "{s}");
+}
+
+/// A project set up by hand has no dialog: the piece stays as C, its reason
+/// the file to change, as before.
+#[test]
+fn a_project_set_up_by_hand_keeps_its_words() {
+    let tmp = TmpDir::new("how-run-hand");
+    let mut app = live("how-run-hand", &tmp);
+    let m = main_at(&app);
+    let start = app.snapshot.units[m].program.as_mut().unwrap();
+    let off = "cannot move yet: add [oracle.whole_program] args = [...] to harness.toml";
+    start.check_off = Some(format!("{MAIN} {off}"));
+    let s = screen(&mut app, "set up by hand, the check off");
+    assert!(!s.contains(ASKED) && s.contains("Stays as C"), "{s}");
+    assert!(flat(&s).contains(&format!("{MAIN}: {off}")), "{s}");
+    assert!(!s.contains("Needs you first"), "{s}");
+}
+
 /// Esc in the detail view's dialog is not "not now" for this screen.
 #[test]
 fn not_now_in_the_detail_view_is_not_this_screens() {

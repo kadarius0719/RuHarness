@@ -84,6 +84,12 @@ pub const BEGIN_FIRST: &str = "First, two steps that ask no model and leave your
 /// The begin screen's action: Space runs the begin chain.
 pub const BEGIN_ACTION: &str = "press Space to begin";
 
+/// Why the piece that holds `main` waits while nobody has said how the program
+/// is run, and where the cockpit asks: `d` shows the detail view, whose tool
+/// row has the run dialog in its menu.
+pub const RUN_UNSAID: &str =
+    "how the program is run is not said yet: d, then Enter on the tool's row, offers it";
+
 /// Under "Who writes": nothing here knows whether the sign-in works before a
 /// chat has started with it.
 pub const SIGN_IN_CHECKED: &str = "its sign-in is checked when the chat starts";
@@ -244,8 +250,12 @@ enum Left {
     StaysC,
 }
 
-fn left_kind(why: &Why) -> Left {
+/// What `why` leaves a piece at. `asks`: how the program is run can be said in
+/// the cockpit ([`App::run_dialog_tool`]), so a piece that waits only for that
+/// is the person's; a project set up by hand has a file to change instead.
+fn left_kind(why: &Why, asks: bool) -> Left {
     match why {
+        Why::CheckOff(_) if asks => Left::NeedsYou,
         Why::Failing
         | Why::GreenWaits(_)
         | Why::NeedsAttention(_)
@@ -568,6 +578,7 @@ impl App {
                 Some(UnitState::Attention(cause)) => format!("needs attention: {}", cause.short()),
                 _ => why.words(id, None),
             },
+            Why::CheckOff(_) if self.run_dialog_tool().is_some() => RUN_UNSAID.into(),
             other => other.words(id, None),
         }
     }
@@ -577,6 +588,7 @@ impl App {
     /// any more.
     fn start_cells(&self, plan: &RunPlan) -> Vec<Cell> {
         let run = self.plan_run.as_ref();
+        let asks = self.run_dialog_tool().is_some();
         self.snapshot
             .execution_order()
             .into_iter()
@@ -599,7 +611,7 @@ impl App {
                     return Some(Cell::NeedsYou);
                 }
                 Some(match plan.left_out.iter().find(|l| l.id == id) {
-                    Some(l) => match left_kind(&l.why) {
+                    Some(l) => match left_kind(&l.why, asks) {
                         Left::NeedsYou => Cell::NeedsYou,
                         Left::StaysC => Cell::StaysC,
                         Left::Waits => Cell::ToGo,
@@ -1019,10 +1031,11 @@ impl App {
             rows.push(fact("The run", RUN_ACCEPTS, State::Plain));
             rows.push(Row::More(RUN_STOPS_ON.into()));
         }
+        let asks = self.run_dialog_tool().is_some();
         let stays: Vec<_> = plan
             .left_out
             .iter()
-            .filter(|l| left_kind(&l.why) != Left::NeedsYou)
+            .filter(|l| left_kind(&l.why, asks) != Left::NeedsYou)
             .collect();
         if let Some(first) = stays.first() {
             rows.push(fact("Stays as C", pieces(stays.len()), State::Plain));
@@ -1034,11 +1047,16 @@ impl App {
         }
         // A piece that only waits for its check on this computer is not
         // the person's: that check is offered first, on its own screen.
-        let needs: Vec<_> = plan
+        let mut needs: Vec<_> = plan
             .left_out
             .iter()
-            .filter(|l| left_kind(&l.why) == Left::NeedsYou && !self.start_only_recheck(&l.id))
+            .filter(|l| {
+                left_kind(&l.why, asks) == Left::NeedsYou && !self.start_only_recheck(&l.id)
+            })
             .collect();
+        // The one that waits for the person's word stands first, never behind
+        // "and N more": last in the plan's order, it holds `main`.
+        needs.sort_by_key(|l| !matches!(l.why, Why::CheckOff(_)));
         for (i, l) in needs.iter().take(NEEDS_YOU_FIRST).enumerate() {
             rows.push(fact(
                 if i == 0 { "Needs you first" } else { "" },
@@ -1230,9 +1248,10 @@ impl App {
     fn start_needs_you(&self, plan: &RunPlan) -> Start {
         let cells = self.start_cells(plan);
         let (done, all) = self.start_count();
+        let asks = self.run_dialog_tool().is_some();
         let mut listed: Vec<(&str, String, State)> = Vec::new();
         for l in &plan.left_out {
-            let (words, state) = match (left_kind(&l.why), &l.why) {
+            let (words, state) = match (left_kind(&l.why, asks), &l.why) {
                 (Left::NeedsYou, why) => (self.start_reason(&l.id, why), State::Attention),
                 (Left::Waits, Why::MovesLast(still)) => (
                     format!("waits for {}", harness_core::plan_run::named(still)),
@@ -1608,10 +1627,11 @@ impl App {
     /// here, else the first that needs the person, else the first left out.
     fn start_opens(&self, plan: &RunPlan) -> Option<String> {
         let failed = self.start_recheck_failed().into_iter().next();
+        let asks = self.run_dialog_tool().is_some();
         failed.map(|(id, _)| id).or_else(|| {
             plan.left_out
                 .iter()
-                .find(|l| left_kind(&l.why) == Left::NeedsYou)
+                .find(|l| left_kind(&l.why, asks) == Left::NeedsYou)
                 .or(plan.left_out.first())
                 .map(|l| l.id.clone())
         })
