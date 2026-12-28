@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::recheck_run::RecheckRun;
+use crate::app::start_view::RUN_STOPS_ON;
 use crate::app::Hit;
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::collections::BTreeSet;
@@ -1288,8 +1289,14 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
                     // the person, whether the project can be read or not. Of
                     // that screen's lines this one is left out, and no other.
                     let but = of == YOURS && place == "the start screen" && !run_on;
+                    // Under its row "The run", with no run on: what Esc does
+                    // in the run Space there starts, not what it does now. Of
+                    // that screen's lines this one is left out, and no other.
+                    let to_come = of == ESC_STOPS_AFTER && place == "the start screen" && !run_on;
+                    let to_come_says = format!("More({RUN_STOPS_ON:?})");
                     let kept: Vec<&str> = (words.lines())
                         .filter(|l| !(but && l.contains(r#"label: "Needs you first""#)))
+                        .filter(|l| !(to_come && *l == to_come_says))
                         .collect();
                     if let Some(line) = says(&kept.join("\n"), of) {
                         wrong.push(format!("{what}\n  [{place}] {line}"));
