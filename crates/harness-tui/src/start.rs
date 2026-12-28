@@ -210,6 +210,8 @@ struct Seg {
 struct Line {
     segs: Vec<Seg>,
     keep: u8,
+    /// The rest of the sentence the line before it began: they go together.
+    rest: bool,
     /// The title's columns, where the reveal passes.
     reveal: Option<(u16, u16)>,
 }
@@ -435,12 +437,15 @@ pub fn draw(start: &Start, area: Rect, buf: &mut Buffer) {
 }
 
 /// Drops lines, the least kept first and the last of equals first, until
-/// `lines` fits in `slots` rows.
+/// `lines` fits in `slots` rows. A sentence that lost its end goes whole: half
+/// of it could say what is not so.
 fn fit(lines: &mut Vec<Line>, slots: usize) {
     while lines.len() > slots {
         let least = lines.iter().map(|l| l.keep).min().unwrap_or(0);
-        let at = lines.iter().rposition(|l| l.keep == least).unwrap_or(0);
-        lines.remove(at);
+        let mut at = lines.iter().rposition(|l| l.keep == least).unwrap_or(0);
+        while lines.remove(at).rest && at > 0 {
+            at -= 1;
+        }
     }
     // A blank first or last line is no use.
     while lines.first().is_some_and(|l| l.segs.is_empty()) {
@@ -846,8 +851,10 @@ fn body(rows: &[Row], x: u16, w: u16) -> Vec<Line> {
                 }
             }
             Row::More(t) => {
-                for part in wrap_two(t, value_room) {
-                    out.push(Line::new(keep::BODY).at(value_x, part, style(Role::Text)));
+                for (i, part) in wrap_two(t, value_room).into_iter().enumerate() {
+                    let mut line = Line::new(keep::BODY).at(value_x, part, style(Role::Text));
+                    line.rest = i > 0;
+                    out.push(line);
                 }
             }
             Row::Step { n, name, what } => {

@@ -7,6 +7,7 @@ use super::start_screen::{screen, up};
 use super::*;
 use crate::app::asks::tests::press;
 use crate::app::tests::{app_of, arm, key};
+use crate::app::start_view::RUN_ACCEPTS;
 use crate::app::Purpose;
 use crate::chat::runtime::Binaries;
 use crate::chat::{Problem, Resolver, Trouble};
@@ -57,6 +58,7 @@ fn a_trouble_with_a_dialog_is_one_space_away() {
         assert!(s.contains(&format!("Who writes    ⚠ {title}\n")), "{s}");
         assert!(s.contains("▶  press Space to see how to fix it\n"), "{s}");
         assert!(!s.contains("sign-in is checked"), "{s}");
+        assert!(!s.contains(RUN_ACCEPTS), "no run starts from here: {s}");
         press(&mut app, KeyCode::Char(' '));
         let Mode::Dialog(c) = &app.mode else {
             panic!("{title}: no dialog: {:?}", app.mode)
@@ -91,6 +93,7 @@ fn the_helper_program_missing_says_its_way() {
         let words = s.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.contains(&format!("Who writes ⚠ {what} {way}")), "{s}");
         assert!(!s.contains("▶"), "no action: {s}");
+        assert!(!s.contains(RUN_ACCEPTS), "no run starts from here: {s}");
         press(&mut app, KeyCode::Char(' '));
         assert!(matches!(app.mode, Mode::Normal) && app.start.up);
         assert!(app.plan_run.is_none());
@@ -147,5 +150,6 @@ fn check_again_from_here_only_checks() {
         "{s}"
     );
     assert!(!s.contains("how to fix it"), "{s}");
-    assert!(s.contains("▶"), "{s}");
+    assert!(s.contains("▶  press Space to go on with the run\n"), "{s}");
+    assert!(s.contains(RUN_ACCEPTS), "{s}");
 }

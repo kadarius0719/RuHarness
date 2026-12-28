@@ -14,7 +14,7 @@ use super::*;
 use crate::app::asks::tests::{ask, press, said, transcript};
 use crate::app::plan_report::{self, Ended, Outcome, Piece, Record};
 use crate::app::recheck_run::RecheckRun;
-use crate::app::start_view::PIECES_TITLE;
+use crate::app::start_view::{PIECES_TITLE, RUN_ACCEPTS, RUN_STOPS_ON};
 use crate::app::unread::part_of;
 use crate::app::LoadWhy;
 use crate::menu::Action;
@@ -862,7 +862,7 @@ fn the_start_screen_says_so_and_only_reads_again() {
     let tmp = TmpDir::new("unread-start");
     let mut app = live("unread-start", &tmp);
     let before = screen(&mut app, "before");
-    assert!(before.contains("▶  press Space to go on"), "{before}");
+    assert!(before.contains("▶  press Space to go on with the run"), "{before}");
     press(&mut app, KeyCode::Char('i'));
     let pieces = card(&app);
     assert_eq!(pieces.0, PIECES_TITLE);
@@ -878,11 +878,15 @@ fn the_start_screen_says_so_and_only_reads_again() {
     );
     assert!(s.contains("i  the pieces") && !s.contains("i  why"), "{s}");
     assert!(!s.contains("press Space"), "{s}");
-    // The body is the last read's.
+    // The body is the last read's, without what a run does: Space starts none
+    // now.
+    let run = |l: &str| l.contains(RUN_ACCEPTS) || l.contains(RUN_STOPS_ON);
+    assert_eq!(before.lines().filter(|l| run(l)).count(), 2, "{before}");
+    assert!(!s.lines().any(run), "{s}");
     let body = |s: &str| {
         s.lines()
             .take_while(|l| !l.contains('▶'))
-            .filter(|l| !l.is_empty())
+            .filter(|l| !l.is_empty() && !run(l))
             .map(str::to_string)
             .collect::<Vec<_>>()
     };

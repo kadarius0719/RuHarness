@@ -10,7 +10,9 @@
 use super::*;
 use crate::app::asks::tests::{press, said, MODEL};
 use crate::app::plan_run::{Consent, PlanRun, RunChoice, Spent};
-use crate::app::start_view::{Counts, FRAME_EVERY, PIECES_TITLE, REST_AFTER, REST_FRAME};
+use crate::app::start_view::{
+    Counts, FRAME_EVERY, PIECES_TITLE, REST_AFTER, REST_FRAME, RUN_ACCEPTS, RUN_STOPS_ON,
+};
 use crate::app::{Focus, Hit};
 use crate::files::UnitState;
 use crate::frames::{BUSY_WAIT, IDLE_WAIT};
@@ -131,7 +133,38 @@ fn before_you_start() {
         s.contains("not measured yet: the first pieces will tell"),
         "{s}"
     );
-    assert!(s.contains("▶  press Space to go on"), "{s}");
+    assert!(s.contains("▶  press Space to go on with the run\n"), "{s}");
+    // What a run does to the pieces, and what stops it, where Space starts it.
+    assert!(
+        s.contains(&format!(
+            "The run       {RUN_ACCEPTS}\n{:22}{RUN_STOPS_ON}\n",
+            ""
+        )),
+        "{s}"
+    );
+    // The repairs are the project's settings, read and not assumed.
+    let words = |app: &mut App, what: &str| {
+        let s = screen(app, what);
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    (app.driver_repairs, app.migrate_turns) = (3, 4);
+    let s = words(&mut app, "before you start, the usual repairs");
+    assert!(
+        s.contains(
+            "A model writes the Rust, and test programs where needed: one try each, and up to 3 \
+             repairs."
+        ),
+        "{s}"
+    );
+    (app.driver_repairs, app.migrate_turns) = (2, 6);
+    let s = words(&mut app, "before you start, other repairs");
+    assert!(
+        s.contains(
+            "A model writes the Rust, and test programs where needed. One try each, and up to 2 \
+             repairs for a test program, 5 for the Rust."
+        ),
+        "{s}"
+    );
     // None in Rust: "Before you start", Space starts.
     for info in &mut app.files.units {
         if info.state.in_rust() {
@@ -141,7 +174,7 @@ fn before_you_start() {
     let s = screen(&mut app, "before you start, none in Rust");
     assert!(s.contains("Before you start"), "{s}");
     assert!(s.contains("in the plan's order"), "{s}");
-    assert!(s.contains("▶  press Space to start"), "{s}");
+    assert!(s.contains("▶  press Space to start the run\n"), "{s}");
     // `i`: every piece and what a run would do with it.
     press(&mut app, KeyCode::Char('i'));
     let Mode::Explain { title, lines, .. } = &app.mode else {
@@ -173,6 +206,7 @@ fn before_you_start_with_the_chat_off() {
         "{s}"
     );
     assert!(!s.contains("▶"), "no action: {s}");
+    assert!(!s.contains(RUN_ACCEPTS), "no run starts from here: {s}");
     // The way out wraps in the value column, whole: never cut before
     // the word the person needs.
     assert!(!s.contains("without…"), "{s}");

@@ -258,7 +258,10 @@ fn c_before_you_start() {
         "its sign-in is checked when the chat starts",
         "~/cmark-rust (its own folder; your C stays as it is)",
         "not measured yet: the first pieces will tell",
-        "A model is asked once or twice per piece.",
+        "a piece that passes is accepted without asking you",
+        "Esc stops it after the step in hand",
+        "A model writes the Rust, and test programs where needed:",
+        "one try each, and up to 3 repairs.",
     ] {
         assert_eq!(x_of(&screen, v), value, "{v}\n{screen}");
     }
@@ -575,6 +578,31 @@ fn short_windows_drop_the_gaps_then_the_note() {
         !shortest.contains("To go") && shortest.contains("▶  press Space"),
         "{shortest}"
     );
+}
+
+/// A sentence on two lines that has room for one only goes whole: its first
+/// half would say something else.
+#[test]
+fn a_sentence_is_never_left_half_said() {
+    let start = samples::before();
+    let mut whole = 0;
+    let mut gone = 0;
+    for h in 8..30 {
+        let screen = text(&render(&start, 80, h));
+        let first = screen.contains("A model writes the Rust, and test programs");
+        assert_eq!(
+            first,
+            screen.contains("up to 3 repairs."),
+            "80x{h}:\n{screen}"
+        );
+        match first {
+            true => whole += 1,
+            false => gone += 1,
+        }
+    }
+    assert!(whole > 0 && gone > 0, "{whole} whole, {gone} gone");
+    // At the usual size there is room for all of it.
+    assert!(text(&render(&start, 80, 24)).contains("up to 3 repairs."));
 }
 
 /// A value too long for the window wraps in its own column, never into

@@ -133,6 +133,12 @@ pub(super) fn before() -> Start {
                 State::Plain,
             ),
             fact(
+                "The run",
+                "a piece that passes is accepted without asking you",
+                State::Plain,
+            ),
+            Row::More(s("Esc stops it after the step in hand")),
+            fact(
                 "Who writes",
                 "Claude Code, with its own sign-in",
                 State::Plain,
@@ -148,9 +154,12 @@ pub(super) fn before() -> Start {
                 "not measured yet: the first pieces will tell",
                 State::Dim,
             ),
-            Row::More(s("A model is asked once or twice per piece.")),
+            Row::More(s(
+                "A model writes the Rust, and test programs where needed: one try each, and up \
+                 to 3 repairs.",
+            )),
         ],
-        action: Some(s("press Space to start")),
+        action: Some(s("press Space to start the run")),
         note: None,
         keys: keys(&[
             ("i", "the pieces"),

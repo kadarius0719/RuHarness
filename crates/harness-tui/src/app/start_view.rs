@@ -85,6 +85,14 @@ pub const BEGIN_ACTION: &str = "press Space to begin";
 /// chat has started with it.
 pub const SIGN_IN_CHECKED: &str = "its sign-in is checked when the chat starts";
 
+/// Under "The run", on the screens where Space starts one: what a run started
+/// here does with a piece (each is accepted as `y` in "Run the plan?" accepts
+/// it), and what stops it.
+pub const RUN_ACCEPTS: &str = "a piece that passes is accepted without asking you";
+
+/// The line under it.
+pub const RUN_STOPS_ON: &str = "Esc stops it after the step in hand";
+
 /// The action while the chat has a trouble: Space opens its dialog.
 pub const FIX_ACTION: &str = "press Space to see how to fix it";
 
@@ -991,6 +999,13 @@ impl App {
             (n, false) => pieces(n),
         };
         rows.push(fact("Moves", moves, State::Plain));
+        // What Space starts, exactly where it starts it: not while the
+        // project cannot be read, when Space reads it again.
+        let cannot = self.chat_unavailable();
+        if cannot.is_none() && self.unread().is_none() {
+            rows.push(fact("The run", RUN_ACCEPTS, State::Plain));
+            rows.push(Row::More(RUN_STOPS_ON.into()));
+        }
         let stays: Vec<_> = plan
             .left_out
             .iter()
@@ -1026,7 +1041,6 @@ impl App {
         }
         // Who writes: Claude Code's chat, or why it cannot. No tick: whether
         // its sign-in works, nothing here has checked.
-        let cannot = self.chat_unavailable();
         match &cannot {
             None => {
                 rows.push(fact(
@@ -1078,18 +1092,16 @@ impl App {
         );
         rows.push(measured);
         if not_yet {
-            rows.push(Row::More(
-                "A model is asked once or twice per piece.".into(),
-            ));
+            rows.extend(self.start_repairs_words().into_iter().map(Row::More));
         }
         let action = if self.start_chat_fix() {
             Some(FIX_ACTION.to_string())
         } else {
             cannot.is_none().then(|| {
                 if done > 0 {
-                    "press Space to go on".to_string()
+                    "press Space to go on with the run".to_string()
                 } else {
-                    "press Space to start".to_string()
+                    "press Space to start the run".to_string()
                 }
             })
         };
@@ -1125,6 +1137,27 @@ impl App {
             ]),
             frame: 0,
             motion: true,
+        }
+    }
+
+    /// How often a model is asked, at most: a try, then the repairs the
+    /// project's settings allow, as "Run the plan?" says them. A piece whose
+    /// test program is there already is asked for no other, nor is the one
+    /// that holds the program's start.
+    fn start_repairs_words(&self) -> Vec<String> {
+        let driver = self.driver_repairs;
+        let rust = self.migrate_turns.saturating_sub(1);
+        let writes = "A model writes the Rust, and test programs where needed";
+        if driver == rust {
+            vec![format!("{writes}: one try each, and up to {rust} repairs.")]
+        } else {
+            vec![
+                format!("{writes}."),
+                format!(
+                    "One try each, and up to {driver} repairs for a test program, {rust} for the \
+                     Rust."
+                ),
+            ]
         }
     }
 
