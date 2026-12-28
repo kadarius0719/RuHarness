@@ -927,7 +927,7 @@ impl Chat {
         }
         self.say(
             Tone::Dim,
-            format!("starting Claude Code (signed in with {})", self.sign_in),
+            format!("starting Claude Code (with {})", self.sign_in),
         );
         Ok(())
     }

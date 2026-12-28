@@ -238,8 +238,8 @@ fn b_one_thing_to_decide() {
 }
 
 /// c. Before the start: the name in big letters, 19 cells to go with
-/// their words beside them, the facts in two columns, the one that is
-/// fine marked, the one not measured muted.
+/// their words beside them, the facts in two columns, who writes with no
+/// mark (nothing has checked its sign-in), the one not measured muted.
 #[test]
 fn c_before_you_start() {
     let buf = render(&samples::before(), 80, 24);
@@ -254,15 +254,16 @@ fn c_before_you_start() {
     let value = x_of(&screen, "41 files, cut into 19 pieces");
     for v in [
         "18 pieces, then the one that holds main, last",
-        "✓ Claude Code, signed in",
+        "Claude Code, with its own sign-in",
+        "its sign-in is checked when the chat starts",
         "~/cmark-rust (its own folder; your C stays as it is)",
         "not measured yet: the first pieces will tell",
         "A model is asked once or twice per piece.",
     ] {
         assert_eq!(x_of(&screen, v), value, "{v}\n{screen}");
     }
-    let y = y_of(&screen, "✓ Claude Code");
-    assert_eq!(buf[(value, y)].fg, Theme::Dark.fg(Role::Good).unwrap());
+    let y = y_of(&screen, "Claude Code, with");
+    assert_ne!(buf[(value, y)].fg, Theme::Dark.fg(Role::Good).unwrap());
     let y = y_of(&screen, "not measured");
     assert_eq!(buf[(value, y)].fg, Theme::Dark.fg(Role::Muted).unwrap());
 }

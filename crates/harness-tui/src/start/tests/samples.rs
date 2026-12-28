@@ -132,7 +132,12 @@ pub(super) fn before() -> Start {
                 "18 pieces, then the one that holds main, last",
                 State::Plain,
             ),
-            fact("Who writes", "Claude Code, signed in", State::Good),
+            fact(
+                "Who writes",
+                "Claude Code, with its own sign-in",
+                State::Plain,
+            ),
+            Row::More(s("its sign-in is checked when the chat starts")),
             fact(
                 "Written to",
                 "~/cmark-rust (its own folder; your C stays as it is)",

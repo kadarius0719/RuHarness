@@ -847,7 +847,7 @@ mod tests {
             claude: "/somewhere/bin/claude".into(),
             mcp: "/somewhere/bin/harness-mcp".into(),
         });
-        a.chat.sign_in = "your Claude subscription".into();
+        a.chat.sign_in = "its own sign-in".into();
         a.focus = crate::app::Focus::Chat;
         // Wide enough for the paragraph on one line.
         let screen = text(&render(&mut a, 700, 30));
@@ -860,7 +860,7 @@ mod tests {
         ] {
             assert!(flat.contains(words), "{words}\n{screen}");
         }
-        assert!(screen.contains("use your Claude subscription;"), "{screen}");
+        assert!(screen.contains("use its own sign-in;"), "{screen}");
         assert!(
             screen.contains("not signed in, the cockpit shows how to fix it."),
             "{screen}"

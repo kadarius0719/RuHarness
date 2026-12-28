@@ -1144,8 +1144,9 @@ impl App {
         }
         body.extend([
             format!(
-                "The chat's model writes them, signed in with {}. No time or cost can be told \
-                 in advance; the chat shows each reply's time and usage.",
+                "The chat's model writes them, with {}; its sign-in is checked when the chat \
+                 starts. No time or cost can be told in advance; the chat shows each reply's \
+                 time and usage.",
                 self.chat.sign_in
             ),
             "y: each green piece is accepted at once, through Accept's own checks (not moved if \
@@ -1162,8 +1163,10 @@ impl App {
             "Each piece is given at most an hour; one that cannot be moved is left as it is, with \
              the reason, and the run goes on."
                 .into(),
-            "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
-             your Claude subscription's usage limit it waits for the reset and goes on."
+            // The words of `PAUSE_NEAR`; whatever the chat signs in with.
+            "It stops for three pieces in a row not moved, for Esc (after the step in hand), \
+             and at a usage limit, unless that is said to reset within 5 h 30 min: then it \
+             waits and goes on."
                 .into(),
         ]);
         match self.plan_run_green_waiting() {

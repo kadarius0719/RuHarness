@@ -81,6 +81,10 @@ pub const BEGIN_FIRST: &str = "First, two steps that ask no model and leave your
 /// The begin screen's action: Space runs the begin chain.
 pub const BEGIN_ACTION: &str = "press Space to begin";
 
+/// Under "Who writes": nothing here knows whether the sign-in works before a
+/// chat has started with it.
+pub const SIGN_IN_CHECKED: &str = "its sign-in is checked when the chat starts";
+
 /// The end screen's last fact: what the checks do not show.
 pub const NOT_PROVED: &str = "anything your test programs and real inputs never ran";
 
@@ -1012,14 +1016,18 @@ impl App {
                 needs.len() - NEEDS_YOU_FIRST
             )));
         }
-        // Who writes: Claude Code's chat, ready or why not.
+        // Who writes: Claude Code's chat, or why it cannot. No tick: whether
+        // its sign-in works, nothing here has checked.
         let cannot = self.chat_unavailable();
         match &cannot {
-            None => rows.push(fact(
-                "Who writes",
-                format!("Claude Code, signed in with {}", self.chat.sign_in),
-                State::Good,
-            )),
+            None => {
+                rows.push(fact(
+                    "Who writes",
+                    format!("Claude Code, with {}", self.chat.sign_in),
+                    State::Plain,
+                ));
+                rows.push(Row::More(SIGN_IN_CHECKED.into()));
+            }
             Some(_) if !self.chat_on => {
                 // The cockpit's own words, its way out on the line under.
                 let words = crate::app::faster::CHAT_OFF_WAY;

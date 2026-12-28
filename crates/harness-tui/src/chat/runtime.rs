@@ -284,7 +284,9 @@ pub fn environment(vars: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
 }
 
 /// What the runtime will sign in with, in words, from its environment —
-/// said before the first message is sent (§1.1).
+/// said before the first message is sent (§1.1). With nothing set there it is
+/// `its own sign-in`: which account that is, and whether there is one, only the
+/// chat finds out when it starts.
 pub fn sign_in_words(env: &[(OsString, OsString)]) -> String {
     let set = |n: &str| get(env, n).is_some();
     let mut words = if set("CLAUDE_CODE_USE_BEDROCK") {
@@ -300,7 +302,7 @@ pub fn sign_in_words(env: &[(OsString, OsString)]) -> String {
     } else if set("CLAUDE_CODE_OAUTH_TOKEN") {
         "Claude Code's OAuth token (CLAUDE_CODE_OAUTH_TOKEN)".to_string()
     } else {
-        "your Claude subscription".to_string()
+        "its own sign-in".to_string()
     };
     if let Some(url) = get(env, "ANTHROPIC_BASE_URL") {
         words.push_str(&format!(" at {}", scrub_url(&url.to_string_lossy())));
@@ -1082,7 +1084,7 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(sign_in_words(&env), "your Claude subscription");
+        assert_eq!(sign_in_words(&env), "its own sign-in");
         // The endpoint with its credential: both pass, and are named.
         let mut with_key = host.clone();
         with_key.push(("ANTHROPIC_AUTH_TOKEN".into(), "t".into()));

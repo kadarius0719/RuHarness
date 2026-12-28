@@ -1282,8 +1282,9 @@ fn the_offer_the_menu_item_and_the_dialog() {
             "For each of the 10 pieces with no Rust yet, in the plan's order: its test program, \
              its Rust, and the judge on both, with up to 2 repairs of the test program and 5 \
              of the Rust.",
-            "The chat's model writes them, signed in with your Claude subscription. No time or \
-             cost can be told in advance; the chat shows each reply's time and usage.",
+            "The chat's model writes them, with its own sign-in; its sign-in is checked when the \
+             chat starts. No time or cost can be told in advance; the chat shows each reply's \
+             time and usage.",
             "y: each green piece is accepted at once, through Accept's own checks (not moved if \
              they fail). At the end, the pieces not yet checked on the program as it then \
              stands are re-checked.",
@@ -1297,8 +1298,9 @@ fn the_offer_the_menu_item_and_the_dialog() {
             "l: each green piece waits for your Accept.",
             "Each piece is given at most an hour; one that cannot be moved is left as it is, \
              with the reason, and the run goes on.",
-            "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
-             your Claude subscription's usage limit it waits for the reset and goes on.",
+            "It stops for three pieces in a row not moved, for Esc (after the step in hand), \
+             and at a usage limit, unless that is said to reset within 5 h 30 min: then it \
+             waits and goes on.",
         ]
     );
     a.migrate_turns = 4;
@@ -2097,8 +2099,9 @@ fn the_dialogs_three_buttons_fit_an_80_column_screen() {
         }
         assert!(
             words.contains(
-                "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
-                 your Claude subscription's usage limit it waits for the reset and goes on."
+                "It stops for three pieces in a row not moved, for Esc (after the step in \
+                 hand), and at a usage limit, unless that is said to reset within 5 h 30 min: \
+                 then it waits and goes on."
             ),
             "{w}x{h}:\n{screen}"
         );
@@ -2549,8 +2552,9 @@ fn the_dialogs_going_on_words_are_drawn_whole() {
         for line in [
             "Each piece is given at most an hour; one that cannot be moved is left as it is, \
              with the reason, and the run goes on.",
-            "It stops for three pieces in a row not moved or Esc (after the step in hand); at \
-             your Claude subscription's usage limit it waits for the reset and goes on.",
+            "It stops for three pieces in a row not moved, for Esc (after the step in hand), \
+             and at a usage limit, unless that is said to reset within 5 h 30 min: then it \
+             waits and goes on.",
             "(not moved if they fail)",
         ] {
             assert!(words.contains(line), "{w}x{h}: {line}\n{screen}");

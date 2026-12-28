@@ -111,7 +111,16 @@ fn before_you_start() {
     assert!(s.contains("Moves"), "{s}");
     assert!(s.contains("then the one that holds main, last"), "{s}");
     assert!(s.contains("Who writes"), "{s}");
-    assert!(s.contains("Claude Code, signed in"), "{s}");
+    // No tick and no "signed in": nothing has checked the sign-in yet.
+    assert!(
+        s.contains("Who writes    Claude Code, with its own sign-in\n"),
+        "{s}"
+    );
+    assert!(
+        s.contains("its sign-in is checked when the chat starts"),
+        "{s}"
+    );
+    assert!(!s.contains("signed in"), "{s}");
     // The scratch folder's long name cuts the line's end here.
     assert!(
         s.contains("Written to    ~/harness-tui-start-before-"),
