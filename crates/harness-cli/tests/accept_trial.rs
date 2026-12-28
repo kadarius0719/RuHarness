@@ -1,7 +1,8 @@
 //! `harness project accept` settles how a program is run (docs/SCHEMAS.md
 //! "`harness project accept`", "The trial"), through the binary on small
 //! C programs built in each test: tried with no flags, the whole-program
-//! check goes on when every run ends well and one prints; `--run-with`
+//! check goes on when every run ends well, one prints and they do not all
+//! print the same; `--run-with`
 //! writes the person's flags whatever the trial shows, held to the check's
 //! own rule; a section already there is carried over untried. After each,
 //! `harness verify` on the tool's piece `u-add` shows the check the file
@@ -238,8 +239,8 @@ fn a_program_that_prints_its_input_turns_the_check_on() {
     let run = accepted(&tmp, &[]);
     let line = "project accept t-main: run on the three sample files with no flags, the program \
                 printed 30,014 bytes, 16,384 bytes and nothing, and ended well each time: the \
-                whole-program check is on. If it should be run with flags, accept it again with \
-                --run-with.";
+                whole-program check is on, the program run with no flags. If it should be run \
+                with flags, accept it again with --run-with.";
     assert!(run.stdout.contains(&format!("{line}\n")), "{}", run.stdout);
     assert_eq!(run.stdout.lines().count(), 2, "{}", run.stdout);
     assert_eq!(args_of(&tmp).as_deref(), Some("[]"));
@@ -430,6 +431,44 @@ fn the_same_output_for_every_file_leaves_the_check_off() {
     let e = trial_event_of(&tmp, &["--run-with=-9"]);
     assert_eq!(e.get("same_output"), None, "{e}");
     assert_eq!(e["on"], true, "{e}");
+}
+
+/// The same, as the screen says it: what was seen, that the check stays off
+/// and the way out, `--run-with=""` too (it turns the check on); with the
+/// person's flags one note, and none when the outputs differ.
+#[test]
+fn the_same_output_for_every_file_is_said() {
+    let tmp = project(HELP_C);
+    let run = accepted(&tmp, &[]);
+    assert!(
+        run.stdout.contains(&format!(
+            "project accept t-main: run on the three sample files with no flags, the program \
+             ended well each time and printed the same 32 bytes for each of the three different \
+             files, so this does not show that it reads its input (it may have printed its \
+             help), and the whole-program check stays off: {}, or --run-with=\"\" when it takes \
+             only the file\n",
+            way_out(&tmp)
+        )),
+        "{}",
+        run.stdout
+    );
+    let note = "Note: the program printed the same for each of the three different files, so \
+                these runs do not show that it reads its input.\n";
+    let run = accepted(&tmp, &["--run-with=-h"]);
+    assert!(
+        run.stdout.contains(&format!(
+            "project accept t-main: run on the three sample files with -h, the program printed \
+             32 bytes, 32 bytes and 32 bytes, and ended well each time: the whole-program check \
+             is on with these flags. {note}"
+        )),
+        "{}",
+        run.stdout
+    );
+    let run = accepted(&tmp, &["--run-with="]);
+    assert!(run.stdout.contains(note), "{}", run.stdout);
+    assert_eq!(args_of(&tmp).as_deref(), Some("[]"));
+    let run = accepted(&tmp, &["--run-with=-9"]);
+    assert!(!run.stdout.contains("Note"), "{}", run.stdout);
 }
 
 /// A program that needs a flag: no flags leave the check off, the line
@@ -908,7 +947,8 @@ fn without_a_sandbox_accept_needs_allow_unsandboxed() {
     assert!(!tmp.0.join(TOOL).exists());
     let run = accepted(&tmp, &["--allow-unsandboxed"]);
     assert!(
-        run.stdout.contains("the whole-program check is on."),
+        run.stdout
+            .contains("the whole-program check is on, the program run with no flags."),
         "{}",
         run.stdout
     );

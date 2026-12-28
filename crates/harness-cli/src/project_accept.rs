@@ -531,15 +531,32 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
             )
         }
     };
+    // Every run printed the same: every ending was good, and the first run's
+    // count is every run's.
+    if let (false, true, Outcome::Ran(runs)) = (s.person, trial.same_output, &trial.outcome) {
+        return format!(
+            "project accept {id}: run on the three sample files with {flags}, the program ended \
+             well each time and printed the same {} for each of the three different files, so \
+             this does not show that it reads its input (it may have printed its help), and the \
+             whole-program check stays off: say how the program is run, for example {again} \
+             --run-with=<flags>, or --run-with=\"\" when it takes only the file",
+            bytes_words(runs.first().map_or(0, |r| r.stdout_bytes))
+        );
+    }
     let says = trial.says_something();
     match (s.person, says) {
         (false, true) => format!(
-            "{what}: the whole-program check is on. If it should be run with flags, accept it \
-             again with --run-with."
+            "{what}: the whole-program check is on, the program run with {flags}. If it should \
+             be run with flags, accept it again with --run-with."
         ),
         (false, false) => format!(
             "{what}, so the whole-program check is still off: say how the program is run, for \
              example {again} --run-with=<flags>"
+        ),
+        (true, true) if trial.same_output => format!(
+            "{what}: the whole-program check is on with these flags. Note: the program printed \
+             the same for each of the three different files, so these runs do not show that it \
+             reads its input."
         ),
         (true, true) => format!("{what}: the whole-program check is on with these flags."),
         (true, false) => {
