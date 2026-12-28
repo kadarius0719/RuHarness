@@ -3237,6 +3237,7 @@ impl App {
             let ending = self.accept_ending(id, trial.as_ref());
             self.trials
                 .insert(id.clone(), typed_ask::AcceptSeen { argv, trial });
+            self.start_trial_seen(id);
             if let (Some(end), Some(last)) = (ending, self.last.as_mut()) {
                 if let Some(head) = last.strip_suffix("; c for details") {
                     *last = format!("{head}: {end}; c for details");

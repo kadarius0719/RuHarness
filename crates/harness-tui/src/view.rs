@@ -8369,6 +8369,8 @@ pub(crate) mod tests {
     mod start_chain;
     /// The start screen while the chat cannot write (2026-12-27).
     mod start_chat;
+    /// The start screen's question how the program is run (2026-12-27).
+    mod start_how_run;
     /// The moment before Space acts on a start screen that has just changed
     /// by itself (2026-12-27).
     mod start_moment;

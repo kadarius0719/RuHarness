@@ -71,6 +71,9 @@ pub struct Trial {
     pub not_tried: Option<String>,
     /// Each sample's run.
     pub runs: Vec<TrialRun>,
+    /// Every run ended well and printed the same, on both its outputs,
+    /// whatever the file: the runs do not show that it reads its input.
+    pub same_output: bool,
     /// The whole-program check is on.
     pub on: bool,
 }
@@ -119,6 +122,11 @@ impl Trial {
             tried: v.get("tried")?.as_bool()?,
             not_tried: text(&v, "not_tried"),
             runs,
+            // Written only when it is so.
+            same_output: v
+                .get("same_output")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
             on: v.get("on")?.as_bool()?,
         })
     }
@@ -234,6 +242,30 @@ impl Trial {
              check is off.",
             self.evidence()
         )
+    }
+
+    /// What it saw, in the start screen's one line: "Without flags it
+    /// printed the same for each of the three sample files".
+    pub fn start_line(&self) -> String {
+        let run = if self.flags.is_empty() {
+            "Without flags it".to_string()
+        } else {
+            format!("With {} it", self.flags_words())
+        };
+        if !self.tried {
+            return format!("{run} was not tried: there is no sandbox here to run it in safely");
+        }
+        if self.same_output {
+            return format!("{run} printed the same for each of the three sample files");
+        }
+        format!("{run} {}", self.evidence())
+    }
+
+    /// The person's flags were taken, and run with them the program printed
+    /// the same whatever the file: said once where the trial's result is
+    /// said, and it stops nothing.
+    pub fn same_as_typed(&self) -> bool {
+        self.by_person && self.on && self.same_output
     }
 
     /// The accept's ending words when the person's flags give the check
@@ -500,6 +532,17 @@ impl App {
         }
     }
 
+    /// What this session's trial of `id` saw, while the program's file still
+    /// says what that accept wrote: a check turned on or off, or run with
+    /// other flags, since then is not that trial's.
+    pub fn trial_that_stands(&self, id: &str) -> Option<&Trial> {
+        let now = self.tool_run(id)?.flags;
+        self.trial(id).filter(|t| match &now {
+            None => !t.on,
+            Some(flags) => t.on && t.flags == *flags,
+        })
+    }
+
     /// The open tool, when it is one the project map made and its
     /// program's whole-program check is off: the run dialog is its way
     /// out.
@@ -624,9 +667,11 @@ impl App {
         match key.code {
             _ if key.code == KeyCode::Esc || ctrl_c => {
                 self.notice = notice("not now: nothing changed");
-                // Seen and left: the Next step after the set-up moves on.
-                if matches!(t.asked, Asked::RunWith(_)) {
+                // Seen and left: the Next step after the set-up moves on,
+                // and so does the start screen when it was opened there.
+                if let Asked::RunWith(id) = &t.asked {
                     self.ask_run = None;
+                    self.start_run_not_now(id);
                 }
             }
             KeyCode::Enter
@@ -830,6 +875,61 @@ mod tests {
         let t = Trial::from_event("t-x", good).unwrap();
         assert!(t.compares_something() && !t.typed_in_vain());
         assert_eq!(t.in_vain_ending(), None);
+        // Absent, the runs did not all print the same.
+        assert!(!t.same_output && !t.same_as_typed());
+    }
+
+    /// The start screen's one line, for each way a trial can come out that
+    /// leaves something to say.
+    #[test]
+    fn the_start_screens_line_is_what_the_trial_saw() {
+        let run = |ended: &str, bytes: u64, said: &str| {
+            let said = match said {
+                "" => String::new(),
+                s => format!(r#","stderr_first_line":"{s}""#),
+            };
+            format!(r#"{{"sample":"text","ended":"{ended}","stdout_bytes":{bytes}{said}}}"#)
+        };
+        let of = |flags: &str, by: &str, more: &str, runs: &[String]| {
+            let line = format!(
+                r#"{{"k":"whole-program-trial","id":"t-x","flags":[{flags}],"by":"{by}",{more}"runs":[{}],"on":{},"changed":false}}"#,
+                runs.join(","),
+                by == "person"
+            );
+            Trial::from_event("t-x", &line).unwrap()
+        };
+        let three = |r: String| vec![r.clone(), r.clone(), r];
+        let same = r#""tried":true,"same_output":true,"#;
+        let t = of("", "accept", same, &three(run("well", 32, "")));
+        assert!(t.same_output && !t.same_as_typed() && !t.typed_in_vain());
+        assert_eq!(
+            t.start_line(),
+            "Without flags it printed the same for each of the three sample files"
+        );
+        let t = of(r#""-h""#, "person", same, &three(run("well", 32, "")));
+        assert!(t.same_as_typed() && !t.typed_in_vain());
+        let tried = r#""tried":true,"#;
+        assert_eq!(
+            of("", "accept", tried, &three(run("error", 0, "usage: x -9 file"))).start_line(),
+            "Without flags it ended with an error on the samples (it said: \"usage: x -9 file\")"
+        );
+        assert_eq!(
+            of("", "accept", tried, &three(run("well", 0, ""))).start_line(),
+            "Without flags it ended well each time but printed nothing on any sample"
+        );
+        assert_eq!(
+            of(r#""-q""#, "person", tried, &three(run("well", 0, ""))).start_line(),
+            "With -q it ended well each time but printed nothing on any sample"
+        );
+        let not = r#""tried":true,"not_tried":"it did not build: error: no x.h","#;
+        assert_eq!(
+            of("", "accept", not, &[]).start_line(),
+            "Without flags it could not be run (it did not build: error: no x.h)"
+        );
+        assert_eq!(
+            of("", "accept", r#""tried":false,"#, &[]).start_line(),
+            "Without flags it was not tried: there is no sandbox here to run it in safely"
+        );
     }
 
     /// The run dialog refuses what the whole-program check refuses, in

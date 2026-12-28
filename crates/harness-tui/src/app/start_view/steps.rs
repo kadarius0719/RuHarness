@@ -1,17 +1,27 @@
 //! The start screen's screens before a plan and beside it: the begin
 //! chain at work and where it stopped, the project's one thing to decide
-//! (which program, how it is built) or to look at, the chain going on from
-//! where the project stands, and a tool's state none of the plan's screens
-//! names (its Next step, Space doing what Space does on the tool's row).
+//! (which program, how it is built) or to look at, how the program is run
+//! once there is a plan, the chain going on from where the project stands,
+//! and a tool's state none of the plan's screens names (its Next step, Space
+//! doing what Space does on the tool's row).
 
 use super::{fact, keys, stations, Counts, Screen, BEGIN_UNDER};
+use crate::app::typed_ask::{run_words, Trial};
 use crate::app::{App, Command, Focus, Mode};
 use crate::menu::Action;
 use crate::next::Advice;
 use crate::project::{self, Group, State as MapState};
 use crate::start::{Mood, Row, Start, State, StationState};
 use crate::tree::Selection;
+use harness_core::plan_run::Why;
 use std::time::Instant;
+
+/// The run question's heading.
+const HOW_RUN: &str = "One thing to say: how your program is run";
+
+/// Its line while this session has not tried the program: the trial is not
+/// kept on disk.
+const HOW_RUN_OFF: &str = "Its whole-program check is off until you say how it is run";
 
 /// The keys while the begin chain works; no Esc once it was pressed (`stop`).
 fn chain_keys(stop: bool) -> Vec<(String, String)> {
@@ -383,6 +393,97 @@ impl App {
             rows,
             Some("press Space to say how your project is built".into()),
         )
+    }
+
+    /// The open tool, while how its program is run must be said on this
+    /// screen: a program the project map made (another has no dialog) whose
+    /// whole-program check is off, or on with flags of the person's that this
+    /// session's trial saw give it nothing to compare
+    /// ([`App::run_with_off`]); not once it was left with `Esc not now`, nor
+    /// when the piece holding `main` is in Rust or cannot move for a reason
+    /// of its own.
+    pub(super) fn start_run_unsaid(&self) -> Option<String> {
+        let id = self.run_dialog_tool()?;
+        if self.start.not_now.contains(&id) || !self.run_with_off(&id) {
+            return None;
+        }
+        let mut units = self.snapshot.units.iter();
+        let main = &units.find(|u| u.program_start().is_some())?.unit.id;
+        let plan = self.start_run_plan();
+        let moves = plan.taken.iter().any(|t| &t.id == main);
+        let waits = plan.left_out.iter().any(|l| {
+            &l.id == main && matches!(l.why, Why::CheckOff(_) | Why::MovesLast(_))
+        });
+        (moves || waits).then_some(id)
+    }
+
+    /// How the program is run must be said: the form of
+    /// [`App::start_how_built`], over what the plan already says; its line is
+    /// what the trial saw, when this session made it.
+    pub(super) fn start_how_run(&self, id: &str) -> Start {
+        use StationState::{Ahead, Done, Here};
+        let cells = self.start_cells(&self.start_run_plan());
+        let (done, all) = self.start_count();
+        let line = self
+            .trial_that_stands(id)
+            .map_or_else(|| HOW_RUN_OFF.to_string(), Trial::start_line);
+        Start {
+            name: self.start_name(),
+            under: "to Rust".into(),
+            stations: stations(
+                [Done, Done, Here, Ahead, Ahead],
+                Some(format!("{done} of {all}")),
+            ),
+            at: 2.0 + done as f32 / all.max(1) as f32,
+            mood: Mood::Still,
+            cells_line: Counts::of(&cells).line(),
+            cells,
+            rows: vec![Row::Heading(HOW_RUN.into()), Row::Text(line)],
+            action: Some("press Space to say how it is run".into()),
+            note: None,
+            keys: keys(&[
+                ("i", "the pieces"),
+                ("d", "every step, by hand"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]),
+            frame: 0,
+            motion: true,
+            waits: false,
+            said: false,
+        }
+    }
+
+    /// `Esc not now` in the dialog of program `id` opened over this screen:
+    /// it goes on to what it shows otherwise, for this session. In the detail
+    /// view the same key says nothing about this screen.
+    pub(crate) fn start_run_not_now(&mut self, id: &str) {
+        if self.start.up {
+            self.start.not_now.insert(id.to_string());
+            // It waited only for this dialog's Enter.
+            self.start.chain = None;
+        }
+    }
+
+    /// An accept of `id` ended well and its trial is known: flags the person
+    /// typed are asked about again when they gave the check nothing to
+    /// compare; when the program printed the same whatever the file, that is
+    /// said once, under this screen's action.
+    pub(crate) fn start_trial_seen(&mut self, id: &str) {
+        let Some(t) = self.trial(id).filter(|t| t.by_person) else {
+            return;
+        };
+        let same = t.same_as_typed().then(|| {
+            format!(
+                "Run with {}, your program printed the same for each of the three sample files: \
+                 these runs do not show that it reads its input",
+                run_words(&t.flags)
+            )
+        });
+        self.start.not_now.remove(id);
+        if self.start.up && same.is_some() {
+            self.start.note = same;
+        }
     }
 
     /// Anything else the project's Next step asks: its own words; Space

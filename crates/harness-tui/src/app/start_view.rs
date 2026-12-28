@@ -24,6 +24,7 @@ use harness_core::plan_run::{RunPlan, Step, Why};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::Frame;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 pub mod chain;
@@ -143,6 +144,9 @@ pub struct StartScreen {
     /// What Space does and whether it waits a moment, the screen having
     /// changed by itself ([`moment`]).
     pub moment: moment::Moment,
+    /// The programs whose "How is … run?" was left with `Esc not now` over
+    /// this screen: not asked again in this session, nothing written down.
+    pub not_now: BTreeSet<String>,
 }
 
 impl Default for StartScreen {
@@ -159,6 +163,7 @@ impl Default for StartScreen {
             chain: None,
             recheck: None,
             moment: moment::Moment::default(),
+            not_now: BTreeSet::new(),
         }
     }
 }
@@ -211,6 +216,9 @@ enum Screen {
     Which(Vec<String>),
     /// How the project is built must be said: the one-line dialog.
     HowBuilt(Advice),
+    /// How the program of this tool is run must be said: the one-line
+    /// dialog.
+    HowRun(String),
     /// Anything else the project's Next step asks.
     OneThing(Advice),
     /// A tool's state none of the above names: its Next step.
@@ -502,6 +510,13 @@ impl App {
                 _ => Screen::Tool(self.next_step()),
             };
         }
+        // How the program is run, before anything is checked or moved: its
+        // whole-program check judges each piece too.
+        if self.recheck_run.is_none() {
+            if let Some(id) = self.start_run_unsaid() {
+                return Screen::HowRun(id);
+            }
+        }
         // Pieces checked elsewhere: their check here first, before
         // what moves, what needs you, the Next step and the end.
         if let Some(screen) = self.start_recheck_screen() {
@@ -625,6 +640,7 @@ impl App {
             Screen::GoOn(next) => self.start_go_on(next),
             Screen::Which(ids) => self.start_which(ids),
             Screen::HowBuilt(next) => self.start_how_built(next),
+            Screen::HowRun(id) => self.start_how_run(id),
             Screen::OneThing(next) => self.start_one_thing(next),
             Screen::Tool(next) => self.start_tool(next.as_ref()),
             Screen::Recheck(due) => self.start_recheck(due),
@@ -1569,6 +1585,12 @@ impl App {
                     true => Command::None,
                     false => self.open_build_step(),
                 }
+            }
+            Screen::HowRun(id) => {
+                // Its Enter accepts the program again: the chain shows that
+                // at work, and where it stopped if it fails.
+                self.start_chain_begin(false, None);
+                self.open_run_with(&id)
             }
             Screen::OneThing(next) => {
                 self.start_close();

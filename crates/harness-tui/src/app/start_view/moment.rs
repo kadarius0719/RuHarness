@@ -52,6 +52,8 @@ enum Does {
     Take,
     /// Opens the line that says how the project is built.
     Say,
+    /// Opens the line that says how the program is run.
+    SayRun,
     /// Shows the one thing in the detail view.
     See,
 }
@@ -229,6 +231,7 @@ impl App {
             // The line is typed in the cockpit's own box; while a command runs
             // here it begins as the other first steps do, and waits.
             Screen::HowBuilt(next) => plain(Does::Say, vec![next.text]),
+            Screen::HowRun(id) => guarded(self.start_say_run_refused(), Does::SayRun, vec![id]),
             Screen::OneThing(next) => plain(Does::See, vec![next.text]),
             Screen::Tool(next) => match next.filter(Advice::has_step) {
                 Some(next) => guarded(
@@ -267,6 +270,17 @@ impl App {
         self.hold()
             .map(|hold| self.start_held(hold))
             .or_else(|| (self.question_guard(act, unit, false)).map(|words| Refused { by, words }))
+    }
+
+    /// What refuses the line that says how the program is run. A box opens, and
+    /// its Enter runs a command: a command here keeps it closed, as it does in
+    /// the detail view, and with no `harness` nothing could come of it. What may
+    /// be over by the time the line is typed (a command elsewhere, a question
+    /// open) is said there at Enter, and `Esc not now` stays within reach.
+    fn start_say_run_refused(&self) -> Option<Refused> {
+        self.hold()
+            .filter(|hold| matches!(hold, Hold::Command | Hold::NoHarness))
+            .map(|hold| self.start_held(hold))
     }
 
     /// What refuses program `id` ([`App::start_take`]): the first steps accept
@@ -455,6 +469,7 @@ impl App {
             Does::GoOn => "to go on".into(),
             Does::Take => format!("to take {}", of()),
             Does::Say => "to say how your project is built".into(),
+            Does::SayRun => "to say how it is run".into(),
             Does::See => "to see it".into(),
         };
         Some(format!(

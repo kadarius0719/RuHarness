@@ -11,6 +11,7 @@
 
 use super::inputs_said::{changed, ASKS_AGAIN};
 use super::start_chat::{chat_idle, problem};
+use super::start_how_run::mapped;
 use super::start_recheck::readme_shape;
 use super::start_screen::{live, up};
 use super::unread::{fails, lands, unread};
@@ -125,6 +126,20 @@ fn it_waits_when_the_first_steps_end() {
     seen(&mut app);
     app.start.chain = None;
     waits_then_runs(&mut app);
+}
+
+/// The first steps end, and what comes up is the question how the program is
+/// run: a Space by habit does not open its dialog.
+#[test]
+fn it_waits_when_the_run_question_comes_up() {
+    let tmp = TmpDir::new("moment-how-run");
+    let mut app = live("moment-how-run", &tmp);
+    app.start_chain_begin(false, None);
+    seen(&mut app);
+    app.start.chain = None;
+    mapped(&mut app, None);
+    waits_then_does(&mut app, "to say how it is run");
+    assert!(matches!(app.mode, Mode::Typed(_)), "{:?}", app.mode);
 }
 
 /// The check of pieces made elsewhere is a Space like the others; it ends (the
@@ -771,6 +786,8 @@ pub(super) fn every_screen(what: &str, tmp: &TmpDir) -> (Vec<(&'static str, App)
     let (f, see) = on(&tag("see"), &|root| write_map(root, &header_map("", "")));
     let mut fix = chat_idle(&tag("fix"));
     fix.chat.problem = problem(Trouble::NotSignedIn);
+    let mut say_run = live(&tag("say-run"), tmp);
+    mapped(&mut say_run, None);
     let mut read = live(&tag("read"), tmp);
     unread(&mut read);
     // Finished, and written or not: the check on real inputs is to run again.
@@ -796,6 +813,7 @@ pub(super) fn every_screen(what: &str, tmp: &TmpDir) -> (Vec<(&'static str, App)
         ("GoOnWithRun", live(&tag("run"), tmp)),
         ("Open", units("open", &|s| *s = UnitState::Failing)),
         ("Check", readme_shape(&tag("check"))),
+        ("SayRun", say_run),
     ];
     (screens, [a, b, c, d, e, f])
 }
