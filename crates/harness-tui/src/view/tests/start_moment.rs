@@ -8,7 +8,7 @@
 //! gives, without the shared helper that waits for the others
 //! ([`crate::app::tests::a_moment_later`]).
 
-use super::recheck_here::made_elsewhere;
+use super::start_recheck::readme_shape;
 use super::start_screen::{live, up};
 use super::unread::{lands, unread};
 use super::*;
@@ -117,14 +117,13 @@ fn it_waits_when_the_first_steps_end() {
 /// same for one Esc stopped), and Space is now the run's.
 #[test]
 fn it_waits_when_a_recheck_ends_and_before_its_own_space() {
-    let (app, ids) = made_elsewhere("moment-recheck", 2);
-    let mut app = up(app);
-    waits_then_does(&mut app, "to check them");
+    let mut app = readme_shape("moment-recheck");
+    waits_then_does(&mut app, "to check it");
     assert!(app.recheck_run.is_some(), "{:?}", app.start.note);
 
     let tmp = TmpDir::new("moment-rechecked");
     let mut app = live("moment-rechecked", &tmp);
-    let pieces = ids.iter().map(|i| (i.clone(), "d".into())).collect();
+    let pieces = vec![("u-cache".into(), "d".into())];
     app.recheck_run = Some(RecheckRun::new(pieces, Instant::now()));
     seen(&mut app);
     app.recheck_run = None;
@@ -241,10 +240,10 @@ fn a_click_on_the_line_waits_too() {
     let mut app = live("moment-click", &tmp);
     let t = app.now + ms(10_000);
     frame(&mut app, t);
-    let spot = spot(&app, &Hit::Next);
     let click = |app: &mut App, t: Instant| {
-        event(app, LEFT, spot, t);
-        event(app, UP, spot, t + ms(20))
+        let at = spot(app, &Hit::Next);
+        event(app, LEFT, at, t);
+        event(app, UP, at, t + ms(20))
     };
     let did = click(&mut app, t + ms(500));
     assert!(nothing_started(&app, &did));
@@ -293,4 +292,34 @@ fn input_that_waits_to_be_read_holds_it() {
     assert!(app.start_waits());
     app.arm(t + MOMENT * 3, false);
     assert!(!app.start_waits());
+}
+/// The answer to a Space is on the screen however full it is: rows of the
+/// body go first. For one that came too early, and for one a guard refused.
+#[test]
+fn what_a_space_is_told_is_seen_in_a_full_window() {
+    let tmp = TmpDir::new("moment-full");
+    let mut app = live("moment-full", &tmp);
+    // A piece that needs the person: 80 by 24 is then full to the last row.
+    for u in &mut app.files.units {
+        if u.state == UnitState::NoTestProgram {
+            u.state = UnitState::Failing;
+            break;
+        }
+    }
+    let t = app.now + ms(10_000);
+    let s = frame(&mut app, t);
+    assert!(s.contains("Needs you first"), "{s}");
+    assert!(s.contains("up to 3 repairs"), "{s}");
+    space(&mut app, t + ms(100));
+    let s = frame(&mut app, t + ms(110));
+    assert!(!s.contains("up to 3 repairs"), "there was room left: {s}");
+    assert!(
+        s.contains("One moment: the screen has just changed."),
+        "{s}"
+    );
+    app.running = true;
+    press(&mut app, KeyCode::Char(' '));
+    let t = app.now + ms(10);
+    let s = frame(&mut app, t);
+    assert!(s.contains("a command is running (one at a time)"), "{s}");
 }

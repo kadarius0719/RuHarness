@@ -624,15 +624,19 @@ impl App {
         // A note of the screen's own (a refusal, where Esc stopped), else
         // that a Space came too early, else what Space says of what is going,
         // else why the project cannot be read, else how the re-check this
-        // screen started ended.
+        // screen started ended. The first three answer the key just pressed.
         if out.note.is_none() {
             out.note = self
                 .start
                 .note
                 .clone()
                 .or_else(|| self.start_early_words(out.action.as_deref()))
-                .or_else(|| asked.map(s))
-                .or_else(|| self.start_recheck_unread())
+                .or_else(|| asked.map(s));
+        }
+        out.said = out.note.is_some();
+        if out.note.is_none() {
+            out.note = self
+                .start_recheck_unread()
                 .or_else(|| self.unread_line().filter(|_| !busy))
                 .or_else(|| self.start_recheck_line());
         }
@@ -865,6 +869,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 
@@ -962,6 +967,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 
@@ -1151,6 +1157,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 
@@ -1284,6 +1291,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 
@@ -1333,6 +1341,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 

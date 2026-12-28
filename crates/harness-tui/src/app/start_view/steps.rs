@@ -93,6 +93,7 @@ fn early(read: StationState, rows: Vec<Row>, action: Option<String>) -> Start {
         frame: 0,
         motion: true,
         waits: false,
+        said: false,
     }
 }
 
@@ -229,6 +230,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 
@@ -263,6 +265,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 
@@ -457,6 +460,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
+            said: false,
         }
     }
 

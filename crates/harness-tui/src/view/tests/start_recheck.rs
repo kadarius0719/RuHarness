@@ -44,7 +44,7 @@ fn rows(app: &mut App) {
 }
 
 /// zopfli, chat off, its piece in Rust checked elsewhere, the screen up.
-fn readme_shape(tag: &str) -> App {
+pub(super) fn readme_shape(tag: &str) -> App {
     let mut app = app_of("targets/zopfli", tag);
     elsewhere(&mut app, &[IN_RUST.to_string()]);
     up(app)

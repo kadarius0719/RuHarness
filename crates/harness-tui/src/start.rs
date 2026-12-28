@@ -79,8 +79,11 @@ pub struct Start {
     /// `false`: nothing moves (every frame draws as frame 0).
     pub motion: bool,
     /// The action does nothing yet: drawn as a dialog draws a button that
-    /// waits, and what is said of it goes last when rows run out.
+    /// waits.
     pub waits: bool,
+    /// The note answers the key just pressed: when rows run out it stays and
+    /// the body's go.
+    pub said: bool,
 }
 
 /// A station on the track: its dot and two short lines under it.
@@ -909,7 +912,7 @@ fn action(s: &Start, w: u16, f: u32) -> Vec<Line> {
         out.push(Line::new(keep::MUST).at(centre(&text, w), text, look));
     }
     if let Some(n) = &s.note {
-        let keep = match s.waits {
+        let keep = match s.said {
             true => keep::CELLS_LINE,
             false => keep::NOTE,
         };

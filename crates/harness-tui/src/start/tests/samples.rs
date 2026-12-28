@@ -79,6 +79,7 @@ pub(super) fn begin() -> Start {
         frame: SHINE_FRAMES,
         motion: true,
         waits: false,
+        said: false,
     }
 }
 
@@ -171,6 +172,7 @@ pub(super) fn before() -> Start {
         frame: SHINE_FRAMES,
         motion: true,
         waits: false,
+        said: false,
     }
 }
 
@@ -205,6 +207,7 @@ pub(super) fn running() -> Start {
         frame: SHINE_FRAMES,
         motion: true,
         waits: false,
+        said: false,
     }
 }
 
@@ -257,6 +260,7 @@ pub(super) fn done() -> Start {
         frame: SHINE_FRAMES,
         motion: true,
         waits: false,
+        said: false,
     }
 }
 
