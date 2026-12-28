@@ -78,6 +78,9 @@ pub struct Start {
     pub frame: u32,
     /// `false`: nothing moves (every frame draws as frame 0).
     pub motion: bool,
+    /// The action does nothing yet: drawn as a dialog draws a button that
+    /// waits, and what is said of it goes last when rows run out.
+    pub waits: bool,
 }
 
 /// A station on the track: its dot and two short lines under it.
@@ -893,17 +896,25 @@ fn body(rows: &[Row], x: u16, w: u16) -> Vec<Line> {
     out
 }
 
-/// The action (`▶  press Space to begin`, centred, pulsing) and the note
-/// under it (muted, centred, wrapped).
+/// The action (`▶  press Space to begin`, centred, pulsing; muted while it
+/// waits) and the note under it (muted, centred, wrapped).
 fn action(s: &Start, w: u16, f: u32) -> Vec<Line> {
     let mut out = Vec::new();
     if let Some(a) = &s.action {
         let text = cut(&format!("▶  {a}"), w);
-        out.push(Line::new(keep::MUST).at(centre(&text, w), text, pulse(f)));
+        let look = match s.waits {
+            true => style(Role::Muted),
+            false => pulse(f),
+        };
+        out.push(Line::new(keep::MUST).at(centre(&text, w), text, look));
     }
     if let Some(n) = &s.note {
+        let keep = match s.waits {
+            true => keep::CELLS_LINE,
+            false => keep::NOTE,
+        };
         for part in wrap(n, w.saturating_sub(4).max(1)) {
-            out.push(Line::new(keep::NOTE).at(centre(&part, w), part, style(Role::Muted)));
+            out.push(Line::new(keep).at(centre(&part, w), part, style(Role::Muted)));
         }
     }
     out

@@ -572,6 +572,8 @@ fn the_frames_the_rest_and_motion_off() {
     assert_ne!(app.face(t1), app.face(t1 + FRAME_EVERY));
     app.frame_now = Some(t1);
     assert_eq!(app.input_wait(false), BUSY_WAIT);
+    // The first second, in which Space waits, over.
+    crate::app::tests::a_moment_later(&mut app);
     // A minute without a key: resting at a lit frame, nothing to redraw.
     let rest = t0 + REST_AFTER + ms(1);
     assert_eq!(app.start_frame(rest), REST_FRAME);

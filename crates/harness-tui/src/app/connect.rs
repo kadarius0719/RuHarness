@@ -149,6 +149,7 @@ impl App {
             return;
         }
         if self.start.up {
+            self.start_answered();
             return;
         }
         if let Err(why) = &self.chat.bins {

@@ -228,6 +228,7 @@ impl App {
             ]),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -302,6 +303,7 @@ impl App {
             ),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 

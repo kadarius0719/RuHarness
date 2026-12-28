@@ -352,6 +352,7 @@ pub(crate) fn key_at(app: &mut App, code: KeyCode, now: Instant) -> Command {
 }
 
 pub(crate) fn press(app: &mut App, code: KeyCode) -> Command {
+    crate::app::tests::a_moment_later(app);
     // Keys spaced as a person types them: never a burst.
     let now = Instant::now() + Duration::from_millis(50);
     app.asks.key_read(now - Duration::from_millis(40), false);

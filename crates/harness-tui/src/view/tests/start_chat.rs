@@ -145,6 +145,8 @@ fn check_again_from_here_only_checks() {
     assert!(app.chat.input.is_empty() && app.start.up);
     assert!(app.notice.is_none(), "{:?}", app.notice);
     let s = screen(&mut app, "after Check again");
+    // What it found came after the key: Space waits a moment.
+    assert!(app.start_waits());
     assert!(
         s.contains("Who writes    Claude Code, with its own sign-in\n"),
         "{s}"

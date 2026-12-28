@@ -56,9 +56,10 @@ pub struct Face {
     dialog: Option<DialogFace>,
     /// The chat's request shown, past its settle (its buttons usable).
     request_settled: bool,
-    /// The start screen: its frame while something on it moves, and the
-    /// minutes of the run's piece in hand (`App::start_face`).
-    start: (Option<u32>, Option<u64>),
+    /// The start screen: its frame while something on it moves, the minutes
+    /// of the run's piece in hand, and whether its Space waits or is refused
+    /// (`App::start_face`).
+    start: (Option<u32>, Option<u64>, (bool, bool)),
 }
 
 /// The frame-due decision: the last frame's [`Face`] and whether a change
@@ -188,7 +189,8 @@ impl App {
     /// How long the loop waits for input: [`IDLE_WAIT`] when nothing at all
     /// is under way — no command (`child` says whether the loop holds one),
     /// no chat process alive or ending, no read in flight or asked for, no
-    /// dialog open, no Continue of the chat's waiting; else [`BUSY_WAIT`].
+    /// dialog open, no Continue of the chat's waiting, no Space of the start
+    /// screen's that waits; else [`BUSY_WAIT`].
     pub fn input_wait(&self, child: bool) -> Duration {
         let quiet = !child
             && !self.running
@@ -198,6 +200,7 @@ impl App {
             && self.load_request.is_none()
             && !matches!(self.mode, Mode::Dialog(_))
             && self.asks.waiting.is_none()
+            && !self.start_waits()
             && !self.start_moving(self.frame_now.unwrap_or(self.now).max(self.now));
         if quiet {
             IDLE_WAIT

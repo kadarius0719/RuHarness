@@ -92,6 +92,7 @@ fn early(read: StationState, rows: Vec<Row>, action: Option<String>) -> Start {
         keys: waiting_keys(),
         frame: 0,
         motion: true,
+        waits: false,
     }
 }
 
@@ -227,6 +228,7 @@ impl App {
             keys: chain_keys(stop),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -260,6 +262,7 @@ impl App {
             keys: waiting_keys(),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -453,6 +456,7 @@ impl App {
             keys: waiting_keys(),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 

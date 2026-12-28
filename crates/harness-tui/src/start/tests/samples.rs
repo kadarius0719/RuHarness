@@ -78,6 +78,7 @@ pub(super) fn begin() -> Start {
         keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
         frame: SHINE_FRAMES,
         motion: true,
+        waits: false,
     }
 }
 
@@ -169,6 +170,7 @@ pub(super) fn before() -> Start {
         ]),
         frame: SHINE_FRAMES,
         motion: true,
+        waits: false,
     }
 }
 
@@ -202,6 +204,7 @@ pub(super) fn running() -> Start {
         ]),
         frame: SHINE_FRAMES,
         motion: true,
+        waits: false,
     }
 }
 
@@ -253,6 +256,7 @@ pub(super) fn done() -> Start {
         ]),
         frame: SHINE_FRAMES,
         motion: true,
+        waits: false,
     }
 }
 

@@ -638,6 +638,7 @@ pub(crate) fn event(app: &mut App, kind: MouseEventKind, at: (u16, u16), now: In
 /// A left press and its release at `at`, read at `now`: what the
 /// release (or the press) did.
 pub(crate) fn click(app: &mut App, at: (u16, u16), now: Instant) -> Command {
+    crate::app::tests::a_moment_later(app);
     let pressed = event(app, LEFT, at, now);
     let released = event(app, UP, at, now + ms(20));
     if pressed == Command::None {

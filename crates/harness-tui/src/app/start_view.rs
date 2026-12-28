@@ -27,6 +27,7 @@ use ratatui::Frame;
 use std::time::{Duration, Instant};
 
 pub mod chain;
+pub mod moment;
 pub mod recheck;
 mod steps;
 
@@ -132,6 +133,9 @@ pub struct StartScreen {
     /// The re-check of pieces checked elsewhere that Space started
     /// ([`recheck`]), and how it ended.
     pub recheck: Option<recheck::Rechecked>,
+    /// What Space does and whether it waits a moment, the screen having
+    /// changed by itself ([`moment`]).
+    pub moment: moment::Moment,
 }
 
 impl Default for StartScreen {
@@ -146,6 +150,7 @@ impl Default for StartScreen {
             moves: false,
             chain: None,
             recheck: None,
+            moment: moment::Moment::default(),
         }
     }
 }
@@ -353,6 +358,7 @@ impl App {
         self.start.note = None;
         self.start.asked = false;
         self.start.moves = false;
+        self.start.moment = moment::Moment::default();
         // Where a chain stopped is said once: opened again, the screen is
         // the state's.
         if self
@@ -424,18 +430,20 @@ impl App {
     }
 
     /// What the pacer compares for the start screen at `t`: the frame while
-    /// something moves, and the minutes of the piece in hand while a run is
-    /// on (its "Now" row counts them).
-    pub fn start_face(&self, t: Instant) -> (Option<u32>, Option<u64>) {
+    /// something moves, the minutes of the piece in hand while a run is
+    /// on (its "Now" row counts them), and whether Space waits and whether a
+    /// guard refuses it (a command of another program's that ends is seen by
+    /// no change the loop reports).
+    pub fn start_face(&self, t: Instant) -> (Option<u32>, Option<u64>, (bool, bool)) {
         if !self.start.up {
-            return (None, None);
+            return (None, None, (false, false));
         }
         let frame = self.start_moving(t).then(|| self.start_frame(t));
         let minutes = self
             .plan_run_peek()
             .and_then(|p| p.sent_at)
             .map(|at| t.saturating_duration_since(at).as_secs() / 60);
-        (frame, minutes)
+        (frame, minutes, (self.start_waits(), self.start_refused()))
     }
 
     /// What a run would do now, by the one rule
@@ -614,13 +622,15 @@ impl App {
             Screen::Rechecking => self.start_rechecking(now),
         };
         // A note of the screen's own (a refusal, where Esc stopped), else
-        // what Space says of what is going, else why the project cannot be
-        // read, else how the re-check this screen started ended.
+        // that a Space came too early, else what Space says of what is going,
+        // else why the project cannot be read, else how the re-check this
+        // screen started ended.
         if out.note.is_none() {
             out.note = self
                 .start
                 .note
                 .clone()
+                .or_else(|| self.start_early_words(out.action.as_deref()))
                 .or_else(|| asked.map(s))
                 .or_else(|| self.start_recheck_unread())
                 .or_else(|| self.unread_line().filter(|_| !busy))
@@ -634,6 +644,7 @@ impl App {
         if let Some(r) = self.asks.shown() {
             out.note = Some(format!("The chat asks: {} — d shows it", r.words));
         }
+        out.waits = out.action.is_some() && self.start_waits();
         out.frame = frame;
         out.motion = self.start.motion;
         out
@@ -853,6 +864,7 @@ impl App {
             ),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -949,6 +961,7 @@ impl App {
             ]),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -1137,6 +1150,7 @@ impl App {
             ]),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -1269,6 +1283,7 @@ impl App {
             ]),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -1317,6 +1332,7 @@ impl App {
             keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
             frame: 0,
             motion: true,
+            waits: false,
         }
     }
 
@@ -1365,6 +1381,7 @@ impl App {
     pub(crate) fn start_key(&mut self, key: KeyEvent, ctrl_c: bool, plain: bool) -> Command {
         self.start.note = None;
         self.start.asked = false;
+        self.start_early_seen();
         self.start_recheck_seen();
         if ctrl_c {
             return self.quit();
@@ -1420,8 +1437,14 @@ impl App {
     /// Space, or a click on the action: the action shown, if any. Never
     /// silent: when nothing happens, the note says why and the way out
     /// (what the detail view would have said in its notice line, which is
-    /// not on this screen).
+    /// not on this screen). One that comes a moment after the screen changed
+    /// by itself does nothing ([`moment`]).
     pub(crate) fn start_space(&mut self) -> Command {
+        if self.start_too_early() {
+            self.start.note = None;
+            return Command::None;
+        }
+        self.start_early_seen();
         let before = self.notice.clone();
         let command = self.start_space_inner();
         let nothing = command == Command::None
@@ -1472,18 +1495,7 @@ impl App {
                 self.start_run()
             }
             Screen::NeedsYou(plan) => {
-                let failed = self
-                    .start_recheck_failed()
-                    .into_iter()
-                    .next()
-                    .map(|(id, _)| id);
-                let first = failed.or_else(|| {
-                    plan.left_out
-                        .iter()
-                        .find(|l| left_kind(&l.why) == Left::NeedsYou)
-                        .or(plan.left_out.first())
-                        .map(|l| l.id.clone())
-                });
+                let first = self.start_opens(&plan);
                 self.start_close();
                 if let Some(id) = first {
                     self.focus = Focus::Files;
@@ -1563,6 +1575,19 @@ impl App {
         }
     }
 
+    /// The piece Space opens on "Needs you": the first that failed its check
+    /// here, else the first that needs the person, else the first left out.
+    fn start_opens(&self, plan: &RunPlan) -> Option<String> {
+        let failed = self.start_recheck_failed().into_iter().next();
+        failed.map(|(id, _)| id).or_else(|| {
+            plan.left_out
+                .iter()
+                .find(|l| left_kind(&l.why) == Left::NeedsYou)
+                .or(plan.left_out.first())
+                .map(|l| l.id.clone())
+        })
+    }
+
     /// Start the plan run exactly as `y` in "Run the plan?" does: the tool
     /// row's item with its guards, its dialog's own guards, then the
     /// dialog closed with Run — so the same checks run, the run accepts
@@ -1600,6 +1625,7 @@ impl App {
 /// Space does.
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let t = app.start_clock();
+    app.start_drawn(t);
     let model = app.start_model(t);
     app.start.moves = model.action.is_some()
         || model.cells.contains(&Cell::InHand)

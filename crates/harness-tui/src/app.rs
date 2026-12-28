@@ -4864,16 +4864,19 @@ impl App {
     }
 
     /// The event loop's check after a draw: arm the open dialog when drawn
-    /// whole, quiet for 300 ms, with no input `pending`.
+    /// whole, quiet for 300 ms, with no input `pending`; and the start
+    /// screen's Space, once its second is over ([`start_view::moment`]).
     pub fn arm(&mut self, now: Instant, pending: bool) {
         if let Mode::Dialog(c) = &mut self.mode {
             c.dialog.arm(now, pending);
         }
+        self.start_arm(now, pending);
     }
 
-    /// A dialog waits to be armed (the loop polls for pending input then).
+    /// A dialog waits to be armed, or the start screen's Space waits (the loop
+    /// polls for pending input then).
     pub fn dialog_waiting(&self) -> bool {
-        matches!(&self.mode, Mode::Dialog(c) if c.dialog.waiting())
+        self.start_waits() || matches!(&self.mode, Mode::Dialog(c) if c.dialog.waiting())
     }
 
     /// An input event was read at `now` (the dialog's quiet time restarts).
@@ -6934,7 +6937,10 @@ impl App {
         // The plan's summary yields its row to the hint line at the first
         // key, as `Last:` does (`c` still shows the run's lines).
         self.plan_notice = None;
-        self.on_key_inner(key, now)
+        let at_hand = self.start_at_hand();
+        let command = self.on_key_inner(key, now);
+        self.start_by_hand(at_hand);
+        command
     }
 
     /// One input event, read at `now` — the event loop's step, here so it
@@ -6945,7 +6951,12 @@ impl App {
         self.on_input(now);
         match event {
             TermEvent::Key(key) if key.kind == KeyEventKind::Press => self.on_key(key, now),
-            TermEvent::Mouse(mouse) => self.on_mouse(mouse, now, late),
+            TermEvent::Mouse(mouse) => {
+                let at_hand = self.start_at_hand();
+                let command = self.on_mouse(mouse, now, late);
+                self.start_by_hand(at_hand);
+                command
+            }
             TermEvent::Paste(text) => {
                 self.on_paste(&text);
                 Command::None
@@ -9385,11 +9396,27 @@ pub(crate) mod tests {
         )
     }
 
+    /// The start screen, when it is up, drawn and then left alone for the
+    /// second Space waits after it changed by itself
+    /// ([`start_view::moment`]): what the tests' keys and clicks come after, so
+    /// each is the press of a person who saw the screen. The tests of the wait
+    /// itself press without it.
+    pub(crate) fn a_moment_later(app: &mut App) {
+        if app.start.up {
+            let t = app.frame_now.map_or(app.now, |f| f.max(app.now));
+            app.start_drawn(t);
+            app.start_arm(t + start_view::moment::MOMENT, false);
+            assert!(!app.start_waits());
+        }
+    }
+
     pub(crate) fn key(app: &mut App, c: char) -> Command {
+        a_moment_later(app);
         app.on_key(KeyEvent::from(KeyCode::Char(c)), Instant::now())
     }
 
     pub(crate) fn code(app: &mut App, code: KeyCode) -> Command {
+        a_moment_later(app);
         app.on_key(KeyEvent::from(code), Instant::now())
     }
 
