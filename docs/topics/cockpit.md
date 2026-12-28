@@ -20,13 +20,17 @@ The cockpit opens on one screen: where your program is on its way to Rust,
 the one thing to do next, and **Space** to do it. It shows one of four states:
 
 - **Begin**: nothing read yet. Space checks this computer, reads your C, accepts the one program that builds as it is, then scans it and makes its plan; `Esc` stops after the step in hand.
-- **Before you start** (**Go on**, once a piece is in Rust): a plan, and pieces a run can move. Space starts the run at once: it asks your model, and accepts each piece the judge passes.
+- **Before you start** (**Go on**, once a piece is in Rust): a plan, and pieces a run can move. Its row `The run` says what Space does: a piece that passes is accepted without asking you, and `Esc` stops it after the step in hand. It names Claude Code and how it signs in; whether that works is checked when the chat starts. When something is wrong with Claude Code, Space shows how to fix it, and starts no run.
 - **Running**: the run on, a cell per piece; `Esc` stops it.
 - **Done**: the program in Rust and written out; what is not proved says so.
 
 Pieces that came with the folder, last checked elsewhere, come first:
 **One thing first: check N pieces on this computer**. Space has the judge
 check them here (no model is asked), then the screen goes on to what is true.
+
+When the screen changes by itself (a run ends, a check is over, the cockpit
+opens), Space waits a second: its line is grey, and a Space pressed too early
+is told `One moment: the screen has just changed`. Press it again.
 
 When a step needs you (which program, how the project is built, a header to
 add), the screen says that one thing and Space goes there. `d` shows every

@@ -47,7 +47,7 @@ attention   = "#ffaf00"  # beside ⚠ — an amber, for example
 # panel     = 237        # the background of a dialog, a menu and the help
 ```
 
-**The start screen.** The cockpit opens on the start screen ([cockpit.md](cockpit.md#the-start-screen)). `harness-tui --steps` opens on every step instead, as `open = "steps"` does; `--no-motion` keeps the start screen still (the title, the crab and the cells drawn once), as `motion = false` does. `s` opens the start screen from anywhere, `d` leaves it.
+**The start screen.** The cockpit opens on the start screen ([cockpit.md](cockpit.md#the-start-screen)). `harness-tui --steps` opens on every step instead, as `open = "steps"` does; `--no-motion` keeps the start screen still (the title, the crab and the cells drawn once), as `motion = false` does. `s` opens the start screen from anywhere, `d` leaves it. When what Space would do there has changed by itself, Space waits: the first steps, a check of pieces made elsewhere or a run ended (or was stopped), the project can be read again or not, a read found other pieces to move, a command that Space was refused for ended, Check again found Claude Code, or the cockpit has just opened. For one second after the change is drawn, and after your last key or mouse move, Space and a click on the bottom line do nothing; the line is grey, and the note under it says `One moment: the screen has just changed. Press Space again to start the run` (the last words are the line's own). After a change your own key made at once (`s`, a dialog you closed), nothing waits.
 
 A row with `▸` is folded and `▾` is open; `→` and `←` open and close. `Esc` steps back one level; while a run of the plan is on, or the re-check of all pieces checked elsewhere, and nothing is open over the panes, it stops that instead. `g` reads the project again, for example after a command you typed elsewhere. `c` shows the exact command of the last action and everything it reported.
 
@@ -81,14 +81,14 @@ Every item that changes something opens a **dialog** (a confirming box). While a
 
 ## The chat
 
-The chat is your own Claude Code, signed in with your own account. The cockpit starts it when you send your first message ("starting Claude Code (signed in with …)"); it never uses a key of the cockpit's. It can look up the project's state and **ask** the cockpit for model work, but it has no tool that writes a file or runs a command — the one thing it records itself is its answer to the project map's question, kept as advice.
+The chat is your own Claude Code, signed in with your own account. The cockpit starts it when you send your first message (`starting Claude Code (with its own sign-in)`; in place of `its own sign-in` it names an API key, a token or a cloud service when the Terminal you started the cockpit from sets one); it never uses a key of the cockpit's. It can look up the project's state and **ask** the cockpit for model work, but it has no tool that writes a file or runs a command — the one thing it records itself is its answer to the project map's question, kept as advice.
 
-**Signing in.** Before the chat starts (your first message, or any "ask in chat" item) the cockpit checks that Claude Code is installed (it runs `claude --version`). Whether it is signed in shows only when it starts. If something is wrong, a dialog says so in plain words — `Claude Code is not installed`, `Claude Code is not signed in`, or `Claude Code stopped` — with the steps:
+**Signing in.** Before the chat starts (your first message, or any "ask in chat" item) the cockpit looks for a program named `claude` on the PATH it was started with, and runs `claude --version`. Whether it is signed in shows only when it starts. If something is wrong, a dialog says so in plain words, with the steps: `Claude Code was not found`; `Claude Code was found, but its check failed` (`claude --version` did not start, failed or did not answer in time); `--chat-runtime names no program` (the path you gave with it is not an executable file); `Claude Code is not signed in`; or `Claude Code stopped`. For a missing sign-in:
 
 ```
-1. Open a new Terminal window.
-2. Type claude and press Return.
-3. Follow the sign-in it shows.
+1. Open a plain Terminal window (not the terminal inside the Claude app).
+2. Type claude auth login and press Return; follow the sign-in it shows.
+3. Type claude auth status and press Return: it should say loggedIn: true.
 4. Come back here and choose Check again.
 What the cockpit saw: Claude Code said: Not logged in · Please run /login
  [ Cancel  Esc ] [ Check again  y ]
@@ -96,7 +96,7 @@ What the cockpit saw: Claude Code said: Not logged in · Please run /login
 
 One more dialog is not about signing in: `The chat's harness tools are out of date`. The chat reads the project through a second program, `harness-mcp`, and when the cockpit was rebuilt but that program was not (`cargo run -p harness-tui` or `cargo build -p harness-tui` builds the cockpit alone), it lacks a tool the chat needs. The dialog's step 2 is the one line to paste, for example `cd ~/code/RuHarness && cargo build -p harness-mcp`; then Check again. Building the three programs together avoids it: `cargo build -p harness-cli -p harness-tui -p harness-mcp`.
 
-**Check again** looks for `claude` again and, after a failed sign-in, sends your last message again in a new chat. While the chat cannot be used, its items (**Make the test program — ask in chat**, **Migrate — ask in chat**, the Project view's ask-in-chat items, **Ask a question — ask in chat**) are greyed with that reason, the menu offers **Check the chat's connection…** to open the dialog again, and the Next step says the chat is unavailable and leads to that dialog instead; with `--no-chat`, the Next step names the command-line step for the same work.
+**Check again** looks for `claude` again and, after a failed sign-in, sends your last message again in a new chat. On the start screen, where Space opens this dialog while Claude Code is the trouble (`press Space to see how to fix it`), Check again sends nothing: when it finds Claude Code, the screen is the run's again. While the chat cannot be used, its items (**Make the test program — ask in chat**, **Migrate — ask in chat**, the Project view's ask-in-chat items, **Ask a question — ask in chat**) are greyed with that reason, the menu offers **Check the chat's connection…** to open the dialog again, and the Next step says the chat is unavailable and leads to that dialog instead; with `--no-chat`, the Next step names the command-line step for the same work.
 
 | The chat can ask to… | Only you can… |
 |---|---|
