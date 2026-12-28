@@ -262,6 +262,53 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
     assert_eq!(strs(&p.argv), want);
 }
 
+/// A program that printed the same for every file: with no flags its check
+/// stays off, and the ending words and the dialog say why; with the person's
+/// flags the check is on, the ending words say it once, the step moves on and
+/// the dialog opened again says only how the program is run.
+#[test]
+fn the_same_output_for_every_file_is_said_and_stops_nothing() {
+    let same = |e: String| e.replace(r#""tried":true"#, r#""tried":true,"same_output":true"#);
+    let (_tmp, root) = project("rd-same");
+    accepted(&root, "");
+    let mut app = cockpit(&root);
+    let target = root.to_str().unwrap().to_string();
+    let mut argv = vec![HARNESS, "project", "accept", ID, "--target", &target];
+    let event = same(trial("accept", "", "well", 32, "", false));
+    accept_ran(&mut app, &argv, &event);
+    let last = app.last.clone().unwrap_or_default();
+    let ending = "): its whole-program check is off: it printed the same for each sample; c for \
+                  details";
+    assert!(last.ends_with(ending), "{last}");
+    app.space();
+    let box80 = drawn(&mut app);
+    show("the run dialog after the same output, at 80 columns", &box80);
+    plain_words(&box80);
+    let line = "Tried on the sample files with no flags, the program printed the same for each of \
+                the three different files: this does not show that it reads its input (it may \
+                have printed its help), so its whole-program check is off.";
+    assert!(words(&box80).contains(line), "{box80}");
+    app.mode = Mode::Normal;
+
+    accepted(&root, "[oracle.whole_program]\nargs = [\"-h\"]\n");
+    argv.push("--run-with=-h");
+    let event = same(trial("person", r#""-h""#, "well", 32, "", true));
+    accept_ran(&mut app, &argv, &event);
+    let last = app.last.clone().unwrap_or_default();
+    let ending = "): its whole-program check is on, the program run with -h before its input \
+                  file; it printed the same for each sample; c for details";
+    assert!(last.ends_with(ending), "{last}");
+    assert_eq!(app.project_next().unwrap().text, "Open tool t-unlzg");
+    app.choose(&crate::menu::item("", Action::RunWith(ID.into()), None));
+    let box80 = drawn(&mut app);
+    assert!(
+        words(&box80)
+            .contains("Its whole-program check is on: it is run with -h before its input file."),
+        "{box80}"
+    );
+    assert!(!box80.contains("the same"), "{box80}");
+}
+
 /// Flags the person typed that give the check nothing to compare (the
 /// liblzg walk, 2026-12-15: `--bogus`, or an empty line): the ending words
 /// lead with that, the Next step is still the run dialog, and the dialog

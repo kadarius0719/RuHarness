@@ -280,6 +280,34 @@ fn a_project_set_up_by_hand_keeps_its_words() {
     assert!(!s.contains("Needs you first"), "{s}");
 }
 
+/// The Inputs card, which turned the check on by a file to change, names the
+/// dialog of a program the project map made; its Next line points at it.
+#[test]
+fn the_inputs_card_names_the_dialog() {
+    let mut app = app_of("targets/zopfli", "how-run-inputs");
+    mapped(&mut app, None);
+    app.snapshot.inputs.whole_program_on = false;
+    app.snapshot.inputs.in_rust = 1;
+    let card = |app: &App| -> Vec<String> {
+        crate::inputs::card(&app.snapshot.inputs, &app.inputs_card_context())
+            .into_iter()
+            .map(|l| l.text)
+            .collect()
+    };
+    let lines = card(&app);
+    let off = "Not set up yet: the whole-program check is off, so the harness does not know how \
+               your program is run.";
+    let way = "To turn it on: \"Say how t-zopfli is run\", in the Enter menu of the tool's row.";
+    assert!(lines.iter().any(|l| l == off), "{lines:?}");
+    assert!(lines.iter().any(|l| l == way), "{lines:?}");
+    assert!(!lines.join("\n").contains("harness.toml"), "{lines:?}");
+    // Set up by hand: its file, as before.
+    app.config.tool = None;
+    let lines = card(&app).join("\n");
+    assert!(lines.contains("[oracle.whole_program]") && lines.contains("harness.toml"), "{lines}");
+    assert!(!lines.contains(way), "{lines}");
+}
+
 /// Esc in the detail view's dialog is not "not now" for this screen.
 #[test]
 fn not_now_in_the_detail_view_is_not_this_screens() {

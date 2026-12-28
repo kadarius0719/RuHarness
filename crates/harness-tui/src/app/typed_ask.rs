@@ -232,6 +232,13 @@ impl Trial {
                 harness_core::text::safe_line(why)
             );
         }
+        if self.same_output {
+            return format!(
+                "Tried on the sample files with {flags}, the program printed the same for each of \
+                 the three different files: this does not show that it reads its input (it may \
+                 have printed its help), so its whole-program check is off."
+            );
+        }
         let why = if self.ended_well() && !self.compares_something() {
             " (the check compares what the program prints)"
         } else {
@@ -303,6 +310,8 @@ impl Trial {
             "it was not tried here (no sandbox)"
         } else if self.not_tried.is_some() {
             "it could not be tried"
+        } else if self.same_output {
+            "it printed the same for each sample"
         } else if self.ended_well() {
             "it printed nothing on the samples"
         } else {
@@ -637,10 +646,13 @@ impl App {
                         "Its whole-program check is on: it is run with {}.",
                         run_words(&flags)
                     ),
-                    (None, Some(trial)) => trial.line(),
-                    (None, None) => "Its whole-program check is off until you say how the \
-                                     program is run."
-                        .into(),
+                    (None, _) => self.trial_that_stands(id).map_or_else(
+                        || {
+                            "Its whole-program check is off until you say how the program is run."
+                                .into()
+                        },
+                        Trial::line,
+                    ),
                 };
                 TypedText {
                     title: format!("How is {} run?", harness_core::text::safe_line(id)),
@@ -798,9 +810,13 @@ impl App {
             (Some(_), Some(trial)) if trial.in_vain_ending().is_some() => {
                 trial.in_vain_ending().unwrap_or_default()
             }
-            (Some(flags), _) => format!(
-                "its whole-program check is on, the program run with {}",
-                run_words(&flags)
+            (Some(flags), seen) => format!(
+                "its whole-program check is on, the program run with {}{}",
+                run_words(&flags),
+                match seen.is_some_and(Trial::same_as_typed) {
+                    true => "; it printed the same for each sample",
+                    false => "",
+                }
             ),
             (None, Some(seen)) => format!("its whole-program check is off: {}", seen.short()),
             (None, None) => "its whole-program check is off".into(),

@@ -583,6 +583,10 @@ pub struct CardContext {
     pub inputs_dir: String,
     /// The tool's configuration file, relative to the project.
     pub config_file: String,
+    /// The step that says how the program is run
+    /// ([`crate::app::typed_ask::run_step`]), for a program the project map
+    /// made; `None` for one set up by hand, whose way is its file.
+    pub run_step: Option<String>,
     /// The Features row takes features of this program
     /// ([`crate::app::App::takes_features`]).
     pub takes_features: bool,
@@ -797,16 +801,21 @@ fn one_way_lines(r: &Report, why: OneWay, cx: &CardContext) -> Vec<CardLine> {
     out
 }
 
-/// The way out when the whole-program check is off, in the words the
-/// product uses for turning it on (verify's `[SKIP] whole-program` line,
-/// docs/topics/map.md).
+/// The way out when the whole-program check is off: the run dialog, where
+/// there is one; else the section to add, in the words the product uses for it
+/// (verify's `[SKIP] whole-program` line, docs/topics/map.md).
 fn set_up_lines(cx: &CardContext) -> Vec<CardLine> {
+    let off = line(
+        "Not set up yet: the whole-program check is off, so the harness does not know how your \
+         program is run.",
+        Tone::Plain,
+    );
+    if let Some(step) = &cx.run_step {
+        let way = format!("To turn it on: \"{step}\", in the Enter menu of the tool's row.");
+        return vec![off, line(way, Tone::Plain)];
+    }
     vec![
-        line(
-            "Not set up yet: the whole-program check is off, so the harness does not know how \
-             your program is run.",
-            Tone::Plain,
-        ),
+        off,
         line(
             format!(
                 "To turn it on, add the program's arguments to the end of {}:",

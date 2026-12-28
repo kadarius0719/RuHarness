@@ -50,6 +50,7 @@ impl App {
         inputs::CardContext {
             inputs_dir: self.inputs_dir(),
             config_file: self.inputs_config_file(),
+            run_step: self.run_dialog_tool().map(|id| super::typed_ask::run_step(&id)),
             takes_features: self.takes_features(),
         }
     }
