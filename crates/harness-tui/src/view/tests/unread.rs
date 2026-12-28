@@ -862,7 +862,10 @@ fn the_start_screen_says_so_and_only_reads_again() {
     let tmp = TmpDir::new("unread-start");
     let mut app = live("unread-start", &tmp);
     let before = screen(&mut app, "before");
-    assert!(before.contains("▶  press Space to go on with the run"), "{before}");
+    assert!(
+        before.contains("▶  press Space to go on with the run"),
+        "{before}"
+    );
     press(&mut app, KeyCode::Char('i'));
     let pieces = card(&app);
     assert_eq!(pieces.0, PIECES_TITLE);

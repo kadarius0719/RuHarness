@@ -249,7 +249,10 @@ fn a_click_on_the_line_waits_too() {
     let did = click(&mut app, t + ms(500));
     assert!(nothing_started(&app, &did));
     let s = frame(&mut app, t + ms(530));
-    assert!(s.contains("One moment: the screen has just changed."), "{s}");
+    assert!(
+        s.contains("One moment: the screen has just changed."),
+        "{s}"
+    );
     frame(&mut app, t + ms(520) + MOMENT);
     assert!(!app.start_waits());
     click(&mut app, t + ms(600) + MOMENT);

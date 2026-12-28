@@ -203,9 +203,7 @@ impl Problem {
             Trouble::CheckFailed => {
                 let run = self.fix.as_deref().unwrap_or("claude --version");
                 return vec![
-                    format!(
-                        "The cockpit ran {run}, and that did not work (what it saw is below)."
-                    ),
+                    format!("The cockpit ran {run}, and that did not work (what it saw is below)."),
                     PLAIN_TERMINAL.into(),
                     format!("2. Type {run} and press Return: it should print a version."),
                     format!(
