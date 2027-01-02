@@ -117,7 +117,7 @@ Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; 
 ## Working here
 
 - **Review before the gate:** a change to whether a verdict is current, what a piece is permitted, or what the person is told
-  is first read by an independent reviewer, before the compile; push when both clear it. A round with its yes is gated alone.
+  is first read by an independent reviewer, before the compile; push when both clear it. A round with its yes waits for no other.
 - **A change's FIRST brief orders a list.** For a state many places read, or a line that promises no model or no cost:
   the rule in a sentence, and every reader of it. For what a key does in some state: every line on any screen that names
   that key, whether it can show then and is true then. For a state that lasts (a wait): every stored sentence and every
