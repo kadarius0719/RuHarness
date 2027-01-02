@@ -6,6 +6,7 @@
 //! time, the latest request winning, so the cockpit keeps answering keys
 //! (`x`, `q`, `Ctrl-C` above all) while a large or slow target is read.
 
+#[cfg(feature = "tui")]
 use crate::app::OpenNow;
 use crate::files::{self, TreeWalk};
 use crate::model::Snapshot;
@@ -38,7 +39,9 @@ pub struct Read {
     pub map: MapState,
     /// Today's map inputs, to tell whether the map is current.
     pub map_now: Option<MapInputs>,
-    /// The project and its tool, when one was named.
+    /// The project and its tool, when one was named. The cockpit's alone:
+    /// a client without the `tui` feature (harness-mcp) has no use for it.
+    #[cfg(feature = "tui")]
     pub now: Option<Box<OpenNow>>,
 }
 
@@ -124,11 +127,13 @@ pub fn read_tool(target: &Path, tool: Option<&str>) -> Result<Read, String> {
             },
         ),
     };
+    #[cfg(feature = "tui")]
     let now = match tool {
         Some(id) => Some(Box::new(OpenNow::read(target, id)?)),
         None => None,
     };
     Ok(Read {
+        #[cfg(feature = "tui")]
         now,
         snapshot,
         walk,
@@ -181,6 +186,7 @@ impl Read {
             driver_repairs: 3,
             map: MapState::None,
             map_now: None,
+            #[cfg(feature = "tui")]
             now: None,
         }
     }
