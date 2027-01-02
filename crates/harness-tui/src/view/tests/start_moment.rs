@@ -22,7 +22,7 @@ use crate::app::Hit;
 use crate::chat::Trouble;
 use crate::files::UnitState;
 use crate::frames::{BUSY_WAIT, IDLE_WAIT};
-use crate::project::tests::write_map;
+use crate::project::tests::{map_text, write_map};
 use crate::testutil::TmpDir;
 use crate::theme::{style, Role};
 
@@ -322,6 +322,98 @@ fn every_screen_answers_an_early_space_in_words() {
     // no words after Space.
     assert!(seen[8].1.starts_with("Next: ") && seen[8].1.ends_with("— press Space"));
     assert_eq!(seen[9].1, "press Space");
+}
+
+/// What comes later than the key waits all the same: the first steps, stopped
+/// by Esc, are over only once the command in hand has ended.
+#[test]
+fn what_comes_after_the_key_still_waits() {
+    let (_tmp, root) = super::project::project("moment-stopped");
+    let mut app = up(super::project::cockpit(&root));
+    seen(&mut app);
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    space(&mut app, t + ms(10));
+    let Command::Spawn(check) = pass(&mut app, t + ms(20)) else {
+        panic!("no check-up: {:?}", app.start.note)
+    };
+    app.on_spawned(&check);
+    at(&mut app, KeyCode::Esc, t + ms(900));
+    pass(&mut app, t + ms(910));
+    app.on_child_exit(std::os::unix::process::ExitStatusExt::from_raw(0));
+    pass(&mut app, t + ms(5000));
+    assert_eq!(app.start_does().as_deref(), Some("Begin"));
+    assert!(app.start_waits());
+}
+
+/// A click that is refused at once leaves what it says: nothing waits, as
+/// after the key.
+#[test]
+fn nothing_waits_after_a_space_or_a_click_that_is_refused_at_once() {
+    for click in [false, true] {
+        let (_tmp, root) = super::project::project("moment-refused");
+        let mut app = up(super::project::cockpit(&root));
+        app.config.harness = None;
+        seen(&mut app);
+        let t = app.now + ms(10_000);
+        frame(&mut app, t);
+        if click {
+            let to = spot(&app, &Hit::Next);
+            event(&mut app, LEFT, to, t + ms(10));
+            event(&mut app, UP, to, t + ms(20));
+        } else {
+            space(&mut app, t + ms(20));
+        }
+        pass(&mut app, t + ms(30));
+        assert_eq!(app.start_does().as_deref(), Some("Log"), "click {click}");
+        assert!(!app.start_waits(), "click {click}");
+    }
+}
+
+/// The rest of the loop's pass after a key, and the next frame.
+fn pass(app: &mut App, t: Instant) -> Command {
+    let command = app.start_chain_step();
+    frame(app, t);
+    command
+}
+
+/// A box that Space opened, closed by the person's Esc: the set-up ends with
+/// it, in the same pass, and the screen is the one they left. Nothing waits.
+#[test]
+fn nothing_waits_after_esc_closed_the_box_space_opened() {
+    // How the project is built: one typed line.
+    let (_tmp, built) = super::project::project("moment-built");
+    super::project::guessed_map(&built);
+    // Two programs, the second with questions: its Accept's own box.
+    let (_tmp2, which) = super::project::project("moment-which");
+    write_map(&which, &map_text("stated", false));
+    for root in [&built, &which] {
+        let mut app = up(super::project::cockpit(root));
+        let mut t = app.now + ms(10_000);
+        frame(&mut app, t);
+        t += MOMENT;
+        frame(&mut app, t);
+        if root == &which {
+            at(&mut app, KeyCode::Down, t + ms(10));
+            pass(&mut app, t + ms(20));
+        }
+        let before = app.start_model(t).action;
+        assert!(!app.start_waits(), "{before:?}");
+        space(&mut app, t + ms(100));
+        assert!(!matches!(app.mode, Mode::Normal), "{before:?}: no box");
+        assert_eq!(pass(&mut app, t + ms(110)), Command::None);
+        at(&mut app, KeyCode::Esc, t + ms(900));
+        assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+        pass(&mut app, t + ms(910));
+        assert!(!app.start_chain_on());
+        assert_eq!(app.start_model(t).action, before);
+        assert!(!app.start_waits(), "{before:?}");
+        space(&mut app, t + ms(1000));
+        assert!(
+            !matches!(app.mode, Mode::Normal),
+            "{before:?}: no box again"
+        );
+    }
 }
 
 /// A click on the bottom line is a Space.

@@ -74,6 +74,9 @@ pub struct Moment {
     /// The key in hand waited for an answer: what it changes comes after it.
     /// Until a frame has shown it.
     answered: bool,
+    /// The person's key changed what Space does and left the begin chain on,
+    /// which says in the same pass of the loop whether it has a step.
+    hand: bool,
 }
 
 impl App {
@@ -153,6 +156,17 @@ impl App {
             m.known = Some(offer);
         }
         m.answered = false;
+        m.hand = false;
+    }
+
+    /// The begin chain's step is over ([`App::start_chain_step`]). When the
+    /// person's key of this same pass left the chain on and it ends here, what
+    /// the screen offers now is what that key left: a box that Space opened,
+    /// closed again, is the screen from before it. Nothing waits.
+    pub(super) fn start_chain_settled(&mut self) {
+        if std::mem::take(&mut self.start.moment.hand) && !self.start_chain_on() {
+            self.start.moment.known = Some(self.start_offer());
+        }
     }
 
     /// The event loop's check after a draw, as a dialog's: the second is over
@@ -195,6 +209,7 @@ impl App {
         if opened || self.start.moment.known != offer {
             self.start.moment = Moment {
                 known: offer,
+                hand: self.start_chain_on(),
                 ..Moment::default()
             };
         }

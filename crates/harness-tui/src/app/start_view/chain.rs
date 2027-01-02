@@ -168,6 +168,12 @@ impl App {
     /// [`Command::None`]. The event loop calls it as it calls the set-up
     /// chain's step.
     pub fn start_chain_step(&mut self) -> Command {
+        let command = self.start_chain_step_inner();
+        self.start_chain_settled();
+        command
+    }
+
+    fn start_chain_step_inner(&mut self) -> Command {
         let Some(mut c) = self.start.chain.clone().filter(|c| c.failed.is_none()) else {
             return Command::None;
         };
