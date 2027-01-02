@@ -706,13 +706,13 @@ fn a_foreign_message_keeps_its_flags_in_the_diary() {
     end(&mut c);
 }
 
-/// The runtime's usage-limit events are said as the person's Claude
-/// subscription's, with when the limit resets — never "the plan's limit":
+/// The runtime's usage-limit events are said as Claude Code's, whatever it is
+/// paid with, with when the limit resets — never "the plan's limit":
 /// on the cockpit's screen the plan is the migration's, and the first real
 /// plan run (2026-12-09) showed "nearing the plan's limit" two lines above
 /// "Running the plan".
 #[test]
-fn a_usage_limit_is_said_as_the_claude_subscriptions() {
+fn a_usage_limit_is_said_as_claude_codes() {
     let tmp = TmpDir::new("chat-limit");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

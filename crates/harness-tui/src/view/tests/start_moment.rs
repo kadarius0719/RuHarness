@@ -325,7 +325,8 @@ fn every_screen_answers_an_early_space_in_words() {
 }
 
 /// What comes later than the key waits all the same: the first steps, stopped
-/// by Esc, are over only once the command in hand has ended.
+/// by Esc, are over only once the command in hand has ended; also when the
+/// person left this screen and came back to it meanwhile.
 #[test]
 fn what_comes_after_the_key_still_waits() {
     let (_tmp, root) = super::project::project("moment-stopped");
@@ -340,6 +341,12 @@ fn what_comes_after_the_key_still_waits() {
     app.on_spawned(&check);
     at(&mut app, KeyCode::Esc, t + ms(900));
     pass(&mut app, t + ms(910));
+    at(&mut app, KeyCode::Char('d'), t + ms(1000));
+    pass(&mut app, t + ms(1010));
+    assert!(!app.start.up);
+    at(&mut app, KeyCode::Char('s'), t + ms(1100));
+    pass(&mut app, t + ms(1110));
+    assert!(app.start.up && app.start_chain_on());
     app.on_child_exit(std::os::unix::process::ExitStatusExt::from_raw(0));
     pass(&mut app, t + ms(5000));
     assert_eq!(app.start_does().as_deref(), Some("Begin"));
@@ -372,7 +379,11 @@ fn nothing_waits_after_a_space_or_a_click_that_is_refused_at_once() {
 
 /// The rest of the loop's pass after a key, and the next frame.
 fn pass(app: &mut App, t: Instant) -> Command {
-    let command = app.start_chain_step();
+    // As the loop: no step while a command runs.
+    let command = match app.running {
+        true => Command::None,
+        false => app.start_chain_step(),
+    };
     frame(app, t);
     command
 }
