@@ -2728,7 +2728,7 @@ The cockpit acts on whatever is selected, so you select the unit first.
 
 **You should see**, one after the other:
 
-1. `starting Claude Code (signed in with your Claude subscription)`;
+1. `starting Claude Code (with its own sign-in)`;
 2. a line naming the Claude Code version and the model (a note in brackets about the version the cockpit was tested with is harmless; see [Known quirks](#known-quirks-in-this-version) at the end of the guide);
 3. the chat looking at the project, then saying it will ask to migrate;
 4. a **bold line** above the input: `Asks: Migrate u-checksum — a model call, answered here in chat`, with `[Review Enter]` and `[Decline Esc]`.
@@ -7322,7 +7322,7 @@ Advice comes once the build configuration is written and the project mapped agai
 
 **Do.** One key at a time:
 
-1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code is not installed — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat. Started with `--no-chat`, `Ask a question` is not there, and `Ask for a proposal — ask in chat`, when chosen, says `Why not: the chat is off — to use it, quit (q) and start the cockpit again without --no-chat`.)
+1. Press `Enter` (the first program, `t-benchmark`, is selected). **You should see** a menu whose first item is `Say how the project is built…` with `↳ recommended: the configuration is a guess`, then `Accept this program` in grey, `Accept it under a run name of your own…` in grey, `Map the project again`, the line `── Uses a model — can take minutes ──`, under it `Ask for a proposal — ask in chat` and `Ask a question — ask in chat`, and last `What is this?`. (Without Claude Code on this computer, the two chat items are grey with `Claude Code was not found — choose Check the chat's connection to see how to fix it`, a `Check the chat's connection…` item sits above the line, and the Next step says `Enter, it is the first item` instead of naming the chat. Started with `--no-chat`, `Ask a question` is not there, and `Ask for a proposal — ask in chat`, when chosen, says `Why not: the chat is off — to use it, quit (q) and start the cockpit again without --no-chat`.)
 2. Press `↓` once (to `Accept this program`): the line under the panes says why it waits, `… Accept waits until you say how the project is built: …` (on a window of 100 columns it begins `Accept this program:`; on a wider one it first says what Accept does, `Makes this program a tool you can scan, plan and move to Rust. Not now:`). Then press `Enter`. **You should see**, at the bottom of the menu:
 
    ```text
@@ -7333,7 +7333,7 @@ Advice comes once the build configuration is written and the project mapped agai
 
 3. Press `Esc` to close the menu.
 
-**What it means.** The cockpit keeps the same rule as Step 12.3: no accept under a guess. A greyed item always says why when you choose it. Items that ask a model sit under the `Uses a model` line; when the recommended item itself uses one, its `↳ recommended` line ends `· uses a model` instead. In the cockpit every model item goes through the chat: `Ask for a proposal — ask in chat` types `Propose the build configuration for this project from its Makefiles` into the chat for you to send (the command line's `harness project ask` of Steps 12.4 and 12.9 is the same question, answered by hand). If Claude Code is not installed or not signed in, a dialog says so and walks you through signing in (docs/topics/cockpit-reference.md, "Signing in").
+**What it means.** The cockpit keeps the same rule as Step 12.3: no accept under a guess. A greyed item always says why when you choose it. Items that ask a model sit under the `Uses a model` line; when the recommended item itself uses one, its `↳ recommended` line ends `· uses a model` instead. In the cockpit every model item goes through the chat: `Ask for a proposal — ask in chat` types `Propose the build configuration for this project from its Makefiles` into the chat for you to send (the command line's `harness project ask` of Steps 12.4 and 12.9 is the same question, answered by hand). If Claude Code was not found or is not signed in, a dialog says so and gives the steps (docs/topics/cockpit-reference.md, "Signing in").
 
 **If you do not see that.** If `Accept this program` is not grey and opens a list of files or a dialog, a `config.toml` is already there from an earlier try: press `Esc` until the menu closes, and continue at Step 12.27.
 

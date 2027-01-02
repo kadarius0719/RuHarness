@@ -144,10 +144,10 @@ without a common prefix such as `DISABLE_AUTOUPDATER`). So:
   `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_SDK_*`, `CLAUDE_CODE_OAUTH_SCOPES`,
   `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_DESKTOP_*`, `CLAUDE_AGENT_*`, `MCP_*`), `TERM=dumb`.
 What will be used is said **before the first message is sent**, from the variables passed:
-"your Claude subscription", "Claude Code's OAuth token (CLAUDE_CODE_OAUTH_TOKEN)", "the API key
-in ANTHROPIC_API_KEY — billed to that key", "the token in ANTHROPIC_AUTH_TOKEN", "Amazon
-Bedrock", "Google Vertex AI", "Microsoft Foundry" — and the endpoint when `ANTHROPIC_BASE_URL`
-is set; after `init`, the title shows `apiKeySource`. The live test runs from a plain terminal
+"Claude Code's OAuth token (CLAUDE_CODE_OAUTH_TOKEN)", "the API key in ANTHROPIC_API_KEY —
+billed to that key", "the token in ANTHROPIC_AUTH_TOKEN", "Amazon Bedrock", "Google Vertex AI",
+"Microsoft Foundry", or "its own sign-in" when they name none of these — and the endpoint when
+`ANTHROPIC_BASE_URL` is set; after `init`, the title shows `apiKeySource`. The live test runs from a plain terminal
 and from inside a Claude Code terminal and asserts the child's environment (§9).
 
 The chat dir's name is `harness-tui-chat-<pid>-<8 hex>` so the inbox socket's path stays under
@@ -215,8 +215,8 @@ block**, several messages per turn, sharing a message id (spike logs: 49 of 49).
 | `control_request` `can_use_tool` | §2 |
 | `control_request` of any other subtype | answered at once with an error `control_response` (its `request_id`), and noted; a known one (a model-consent prompt) in words: "this model needs consent — give it in a normal `claude` session, or choose another with --chat-model" |
 | `control_cancel_request` | the request is withdrawn: its line says so; its dialog closes (a frame change for §R6's swallow) |
-| `result` | the turn ends when `queued_turn_count` is 0 (absent = 0): its time and cost as the difference from the previous `result` ("of subscription usage" under a subscription, the dollars alone with an API key); `aborted_*` → "stopped"; an error → `result`/`errors` in words, known ones translated ("claude is not signed in: in a plain Terminal run `claude auth login`, then send again"; "unknown model <m> (--chat-model)"; "the plan needs credits") |
-| `rate_limit_event` | `allowed_warning` → "nearing your Claude subscription's usage limit" (with "— it resets in 4 h 57 min" when the runtime says when; reworded 2026-12-09: "the plan" on this screen is the migration's); `rejected` → "your Claude subscription's usage limit is reached — it resets in N min" (from `resetsAt`, relative), or its `errorCode` in words |
+| `result` | the turn ends when `queued_turn_count` is 0 (absent = 0): its time and cost as the difference from the previous `result` ("of subscription usage" under a subscription, the dollars alone with an API key); `aborted_*` → "stopped"; an error → `result`/`errors` in words, known ones translated ("claude is not signed in: in a plain Terminal run `claude auth login`, then send again"; "unknown model <m> (--chat-model)"; "the account Claude Code uses needs credits") |
+| `rate_limit_event` | `allowed_warning` → "nearing Claude Code's usage limit" (with "— it resets in 4 h 57 min" when the runtime says when; never "the plan's limit": "the plan" on this screen is the migration's); `rejected` → "Claude Code's usage limit is reached — it resets in N min" (from `resetsAt`, relative), or with its `errorCode` in brackets when no reset time is said |
 
 Out (stdin), in the shapes the spike verified: user messages
 `{"type":"user","message":{"role":"user","content":[<context>,<text>]},"parent_tool_use_id":null,
@@ -266,10 +266,10 @@ chat_connected`), the cockpit checks:
 - **Installed**: `claude` resolved as in §1.1 (a `claude not found` from the start is the
   problem at once), then `claude --version` under the chat's environment, no stdin, killed after
   5 s (`runtime::version`). Not run again until a problem is cleared.
-- **Signed in** cannot be known without starting it (the "signed in with …" line names what the
-  environment implies, not whether it works). So the chat starts as before and its stream is
-  watched: an `assistant` message with `error: authentication_failed`, or a failed `result` whose
-  words say "not logged in", "/login", "authentication" or "invalid api key", is **not signed in**,
+- **Signed in** cannot be known without starting it (the line "starting Claude Code (with …)"
+  names what the environment implies, not whether it works). So the chat starts as before and its
+  stream is watched: an `assistant` message with `error: authentication_failed`, or a failed
+  `result` whose words say "not logged in", "/login", "authentication" or "invalid api key", is **not signed in**,
   with Claude Code's own words as what was seen (said once in the transcript).
 - **Stopped**: the process ending by itself (§1.4), or an `init` the cockpit refuses (§1.2), with
   the last error or stderr line as what was seen. Never for a chat the person ended.
@@ -281,20 +281,24 @@ act — keys typed before it arms are still dropped), titled in plain words:
 ```
 Claude Code is not signed in
 The chat (and every "ask in chat" item) runs Claude Code, and it says it is not signed in:
-1. Open a new Terminal window.
-2. Type claude and press Return.
-3. Follow the sign-in it shows.
+1. Open a plain Terminal window (not the terminal inside the Claude app).
+2. Type claude auth login and press Return; follow the sign-in it shows.
+3. Type claude auth status and press Return: it should say loggedIn: true.
 4. Come back here and choose Check again.
 What the cockpit saw: Claude Code said: Not logged in · Please run /login
 ```
 
-"Claude Code is not installed" leads with "… the cockpit could not run it. Install Claude Code
-first, then:"; "Claude Code stopped" with "… stopped (what it said is below). When it is the
-sign-in:". A dialog or prompt already open is not replaced: the notice says it instead.
+"Claude Code was not found" leads with "The cockpit looked for a program named claude on the PATH
+it was started with, and found none. … Install Claude Code first, from
+https://claude.com/claude-code, then:"; "Claude Code stopped" with "The chat's Claude Code stopped
+(what it said is below). When it is the sign-in:". "Claude Code was found, but its check failed"
+and "--chat-runtime names no program" have steps of their own. A dialog or prompt already open is
+not replaced: the notice says it instead.
 
 **Check again** ends a stopped chat, resolves the binaries again (a `claude` installed since),
 re-runs `claude --version`, and — after a failed sign-in or a stop — sends the person's last
-message again in a new chat, which shows the sign-in; a check that fails reopens the dialog.
+message again in a new chat, which shows the sign-in (from the start screen it only checks, and
+sends nothing); a check that fails reopens the dialog.
 **While the problem stands**, every chat item (Migrate — ask in chat, Ask in chat…, the Project
 view's ask-in-chat items) is greyed with "Claude Code is not signed in — choose Check the chat's
 connection to see how to fix it", the menu offers **Check the chat's connection…**, sending is

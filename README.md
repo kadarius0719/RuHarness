@@ -93,9 +93,9 @@ harness-tui --target targets/zopfli
 It first asks whether to trust the example's results that came with the download: type `y` and Enter. Then the start screen shows where the program is on its way to Rust and the one thing to do next, and **Space** does it.
 
 1. One of zopfli's 11 pieces came already in Rust, so the first screen says `One thing first: check 1 piece on this computer`. Space has the judge check it here; no model is asked.
-2. The next screen says what a run would move. **Space there starts the run at once,** and the run uses your Claude plan. For a first look, stop here.
+2. The next screen says what a run would move. **Space there starts the run, with no question first,** and the run uses your Claude plan. For a first look, stop here.
 
-`d` shows every piece and every step, `s` comes back to the start screen, `i` lists the pieces, `?` is help, `q` quits. If Claude Code is not installed, the second screen says so, and Space starts nothing there: the pieces that are left each need a model.
+`d` shows every piece and every step, `s` comes back to the start screen, `i` lists the pieces, `?` is help, `q` quits. If the cockpit does not find Claude Code, the second screen says so, and Space there shows how to fix it and starts no run: the pieces that are left each need a model.
 
 <img src="docs/img/start.svg" alt="An animation of the cockpit's start screen in a terminal, on cJSON, three screens in turn. First: the name RUHARNESS in block letters, a small crab on a track of five stations from C to Rust (check this computer, read your C, move the pieces, real inputs, write it out), the two steps that ask no model, and 'press Space to begin'. Second: the first station ticked and the crab at the second, reading the C. Third: the project's name in block letters, two stations ticked, and the card 'Before you start': 2 files cut into 2 pieces, what would move, who writes the Rust, where the Rust program would be written, and that time and cost are not measured yet." width="100%">
 
@@ -132,7 +132,7 @@ Then:
    | `One thing to say: how your project is built` | Space, then type the settings your build passes that change which code is compiled, such as `-DNAME` or `-Iinclude`. Leave out `-Wall`, `-g` and the like. None at all? Leave it empty. `Enter` ends it. |
    | `One thing needs you` | The screen says what, for example a header your own build makes. Space goes there. |
 
-3. **Read `Before you start`.** It says how many pieces would move, who writes the Rust and, when it can, where the finished program would go. The next Space starts the run at once: it uses your model ([what that has cost](docs/topics/models.md#what-a-run-has-cost)) and accepts each piece the judge passes, with no further question. `Esc` stops it after the step in hand.
+3. **Read `Before you start`.** It says how many pieces would move, who writes the Rust and, when it can, where the finished program would go. Space there starts the run: it uses your model ([what that has cost](docs/topics/models.md#what-a-run-has-cost)) and accepts each piece the judge passes, with no further question. `Esc` stops it after the step in hand.
 4. **Your first piece is there** when the screen says that it `is in Rust and accepted`.
 
 Rather one piece at a time? At step 3 press `d`, go to a piece, and Space takes its next step. No Claude Code? From step 3 on, `harness run --tool t-<name> --provider <name> --model <model>` in the terminal is the way on with another model; [the models page](docs/topics/models.md#without-claude-code) says what to put for the last two. Without a provider it stops at each question and waits for an answer file.

@@ -20,8 +20,8 @@ accepted Rust:
   and the tool row's Enter menu holds the same act. A piece row keeps its by-hand steps.
 - Space opens **one dialog, the only review stop**. It says what the run does (for each of the
   N pieces, in the plan's order: its test program, its Rust, the judge on both, up to the
-  harness's own number of repairs each), who does the model's work (the chat's model, on the
-  person's Claude subscription, or their API key when the chat is signed in with one), that the
+  harness's own number of repairs each), who does the model's work (the chat's model, and what
+  Claude Code signs in with: its own sign-in, or an API key, a token or a cloud service), that the
   run reports its time and usage as it goes (no figure is known in advance), one warning line
   when the whole-program check or the person's scenarios are not set up, and what stops it.
   Buttons (as built they are shorter, see "As built, task 2"): `[Run and accept each green
@@ -250,9 +250,9 @@ continuing to run, failing gracefully if needed". This section replaces the stop
 2. *The run itself cannot go on:* the chat cannot be used at all (not installed, not signed
    in, the harness's tools not connected); the plan is out of date. (A message the cockpit did not
    send was of this kind until the second real run; it is now that piece's trouble, see
-   "After the second real run".) The Claude subscription's usage limit is of this kind too, but
-   it pauses the run instead of ending it (below). A project that cannot be read (a file saved
-   with a mistake while the run is on) does not end the run either: the run waits, starts and
+   "After the second real run".) Claude Code's usage limit is of this kind too, but when its
+   reset is near it pauses the run instead of ending it (below). A project that cannot be read
+   (a file saved with a mistake while the run is on) does not end the run either: the run waits, starts and
    decides nothing meanwhile, and goes on with the first read that succeeds (a run that is
    also paused for the usage limit waits for both; gate `q63`, 2026-12-27;
    `docs/topics/cockpit-reference.md`, "When the project cannot be read").
@@ -286,10 +286,10 @@ harness can see it cannot test (today: its C reads a variable that no file in it
 defines) is passed over before any model call, with the reason, at no cost, and does not count
 for the breaker.
 
-**The usage limit pauses the run.** When the chat reports that the Claude subscription's
-limit is reached and says when it resets, the run waits and goes on by itself at that time:
-`Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 · Esc
-ends it`. The piece in hand is not moved and is tried again first. With no reset time the run
+**The usage limit pauses the run.** When the chat reports that Claude Code's usage limit
+is reached and that it resets within 5 h 30 min, the run waits and goes on by itself after that:
+`Paused: Claude Code's usage limit is reached — the run goes on at 13:00 · Esc ends it`. The
+piece in hand is not moved and is tried again first. With a later reset, or none said, the run
 ends with the words and the way out.
 
 **What the person reads at the end.** One line (`The plan run is done: 12 pieces accepted; 5
@@ -362,28 +362,28 @@ chat has run it yet.
 - *Words.* The chat ends each reply with `— 97.8 s · $1.492 of subscription usage` (it said
   "of plan usage", and on this screen the plan is the migration's). The dialog says "Each
   piece is given at most an hour; one that cannot be moved is left as it is, with the
-  reason, and the run goes on." and "It stops for three pieces in a row not moved, your
-  Claude subscription's usage limit, or Esc (after the step in hand)."; read drawn at 80 by
-  24, every sentence and the three buttons whole.
+  reason, and the run goes on." and, in one more sentence, what stops the run (its words now
+  are under step (d)); read drawn at 80 by 24 that day, every sentence and the three buttons
+  whole.
 - *What it costs:* a new chat reads its briefing again, so a piece starts without what the
   last one learned and pays for the reading; in return no piece inherits another's long
   conversation, and the 17th piece costs what the first did.
 
 **As built, step (d) (2026-12-09).** Tested against the stand-in chat only; no real limit
 has been met with it.
-- *The chat says which trouble it was:* a turn's end carries `usage_limit` only for the
-  Claude subscription's limit, with the reset time when the chat was told one. Not signed
+- *The chat says which trouble it was:* a turn's end carries `usage_limit` only for
+  Claude Code's usage limit, with the reset time when the chat was told one. Not signed
   in and credits still end the run.
 - *Near and far:* a reset at most 5 h 30 min away pauses the run (the short window is five
-  hours); one further away or unknown ends it: `The plan run stopped at u-cache: your
-  Claude subscription's usage limit is reached — it resets in 3 days 2 h; Space on the tool
-  row starts a new run then.`
+  hours); one further away or unknown ends it: `The plan run stopped at u-cache: Claude
+  Code's usage limit is reached — it resets in 3 days 2 h; Space on the tool row starts a new
+  run then.`
 - *Paused:* the chat is ended, nothing is sent, the piece in hand is not counted as not
   moved nor for three in a row, and its time and usage go on adding. A piece already green
   at that moment is decided first (an Accept needs no chat). The status line, by width:
-  `Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 ·
-  Esc ends it`, `Paused at your Claude usage limit — the run goes on at 13:00 · Esc ends
-  it` (the form at 80 columns), `Paused: usage limit — goes on at 13:00 · Esc ends it`.
+  `Paused: Claude Code's usage limit is reached — the run goes on at 13:00 · Esc ends it`,
+  `Paused at Claude Code's usage limit — goes on at 13:00 · Esc ends it` (the form at 80
+  columns), `Paused: usage limit — goes on at 13:00 · Esc ends it`.
   With no local time zone known it counts down (`in 4 h 57 min`), redrawn once a minute.
   Esc ends the run at once.
 - *Going on:* one minute after the reset, by whichever of the two clocks comes first (the
@@ -392,8 +392,9 @@ has been met with it.
 - *A try the limit left waiting* is resumed: the run does not pass such a piece over, and
   the chat's ask for the same step is allowed for a piece that waits only on tries the chat
   asked for (it was refused, against the chat's own "no key held" advice).
-- *The dialog* says: "It stops for three pieces in a row not moved or Esc (after the step
-  in hand); at your Claude subscription's usage limit it waits for the reset and goes on."
+- *The dialog* says: "It stops for three pieces in a row not moved, for Esc (after the
+  step in hand), and at a usage limit, unless that is said to reset within 5 h 30 min: then it
+  waits and goes on."
 - *Left:* while paused the person's own acts are refused with the running run's words
   ("Esc stops it after this step"), though Esc ends a paused run at once; and whether a
   real chat ends its turn at the limit (which the pause needs) or goes silent is not known.
