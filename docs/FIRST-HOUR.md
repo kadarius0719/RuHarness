@@ -26,7 +26,7 @@ Build the three programs: `harness` (the commands), `harness-tui` (the cockpit) 
 ```bash
 cargo install --locked --path crates/harness-cli && cargo install --locked --path crates/harness-tui && cargo install --locked --path crates/harness-mcp
 ```
-Check that everything is there (a few seconds); a line starting `doctor: MISSING` says what to install or what to put right, and a `doctor: note` line is fine for this page.
+Check that everything is there (a few seconds); a line starting `doctor: MISSING` says what is wrong and, in most cases, what to install or put right, and a `doctor: note` line is fine for this page.
 ```bash
 harness doctor
 ```

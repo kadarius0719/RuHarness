@@ -690,14 +690,14 @@ harness doctor
 doctor: this computer is ready to migrate a C program
 ```
 
-**What it means.** When you type `harness`, Terminal runs the program you just built. Terminal looks for programs in a list of folders called the **PATH**; the Rust installer put `~/.cargo/bin` on it. `harness doctor` then built and ran a few lines of C and Rust of its own, the way the judge does, and removed them again; it changed nothing on your Mac. A line starting `doctor: note —` is worth knowing but never stops you.
+**What it means.** When you type `harness`, Terminal runs the program you just built. Terminal looks for programs in a list of folders called the **PATH**; the Rust installer put `~/.cargo/bin` on it. `harness doctor` then built and ran a few lines of C and Rust of its own, the way the judge does, and removed them again; what stays is a folder of the harness's own, `~/Library/Caches/ruharness`, with the small helper it builds there to run test programs. A line starting `doctor: note —` is worth knowing but never stops you.
 
 **If you do not see that.**
 
 | You see | Do this |
 |---|---|
 | `harness not found` (or the same for the other two) | Run `source "$HOME/.cargo/env"`, or open a new Terminal window and run `cd ~/code/RuHarness`. Then run these boxes again. If it is still missing, redo Step 0.19. |
-| a line starting `doctor: MISSING —` | The line says what to install or what to put right. Do that, then run `harness doctor` again. |
+| a line starting `doctor: MISSING —` | The line says what is wrong and, in most cases, what to install or put right. Do that, then run `harness doctor` again. The line for `C and Rust together` may say only what failed, in the tool's own words. |
 | the last line says `nothing here can write the Rust yet` | The tools are there, but no model is set up. The line names the three ways; [Without Claude Code](topics/models.md#without-claude-code) explains them. This guide's own steps still work: they use answers written for you. |
 | `error: unrecognized subcommand 'doctor'` | Your `harness` is older than this guide. Redo Steps 0.17–0.19. |
 
@@ -7736,7 +7736,7 @@ In Part 12 the paths and the flag differ from Parts 1–11: where a row says `ta
 |---|---|---|
 | `verify` ends RED unexpectedly (exit 10) | A check failed. | Read the `[FAIL]` lines. For `differential-driver`, compare the first lines of both outputs: `head -n 2 targets/lzg/migration/build/u-checksum/drv_c.out` and the same for `drv_rs.out` (Part 12: `migration/tools/t-lzg/build/u-version/drv_c.out`). |
 | `verify: skipped <feature>/<scenario>: …` | The C itself could not run that scenario reliably, for example because its output differs between runs. | Do what the line says. A skip never blocks your work. |
-| `verify: [SKIP] whole-program — not run: …` | The tool has no `[oracle.whole_program]` section yet: accept tried the program and it printed nothing, printed the same for each sample file, or did not end well. It is not a failure. | Say how the program is run: `harness project accept <id> --run-with=<flags>` (Step 12.14). |
+| `verify: [SKIP] whole-program — not run: …` | The tool has no `[oracle.whole_program]` section yet: accept tried the program and it printed nothing, printed the same for each sample file, or did not end well; or it could not be tried (it did not build, say, or there is no safety box here). It is not a failure. | Say how the program is run: `harness project accept <id> --run-with=<flags>` (Step 12.14). |
 | `git status` shows changed `oracle-latest.*` files after a plain re-verify | Your Rust or clang version changed since the verdict was recorded. | Commit the new verdicts. |
 
 ### Speed (Part 11)

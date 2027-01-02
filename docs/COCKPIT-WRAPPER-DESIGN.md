@@ -446,8 +446,10 @@ steer attempts.
 and pre-fills it.
 
 **Try again** (`t`), after a `locked` refusal or a failed start, re-opens the same dialog with
-the same argv. The Accept of a program is asked again from its beginning instead, over the
-files as they are then. The dialog arms like any other.
+the same argv. For the Accept of a program the files are read again first, and what the person
+said (the flags, the run name, the file chosen) is kept while it still fits: with nothing changed
+its box opens with the same command; when something it goes by was changed, what holds now is
+shown, or why it is refused. The dialog arms like any other.
 
 **Plan approval** is unchanged: the plan is a file the user reviews and commits. "Record the
 crate as it is" is not offered (§R2 CHK-3); a guided flow that shows the diff and asks "did you
