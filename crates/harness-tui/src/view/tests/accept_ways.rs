@@ -714,22 +714,81 @@ fn a_broken_file_names_its_way_out_on_the_screen() {
     assert!(s.contains("put that right, then try again"), "{s}");
 }
 
-/// Every refusal longer than the status line ends on the screen as it is said: a
-/// short one stays in that line, with nothing over the list.
+/// A refusal the status line has no room for is on a card, whole and as it is
+/// said; one that fits stays in that line, with nothing over the list. Two
+/// sentences of an accept are tried, then three made up at the edge (the line
+/// keeps one column free at 80), then one that begins with a file's name.
 #[test]
 fn a_refusal_is_on_the_screen_to_its_last_word() {
     let mut w = begin(Way::AcceptAgain, false);
-    let long = crate::project::ACCEPT_NEEDS_STATED;
-    for (why, card) in [("it is no longer in the map", false), (long, true)] {
+    let long = crate::project::ACCEPT_NEEDS_STATED.to_string();
+    let wide = |n: usize| {
+        let (head, end) = ("Accept t-lzg: ".len(), "that is the last of it");
+        format!("{} {end}", "x".repeat(n - head - 1 - end.len()))
+    };
+    let named = format!("{MINI}, which you chose before, {}", "and so on ".repeat(8));
+    for (why, card) in [
+        ("it is no longer in the map".to_string(), false),
+        (long, true),
+        (wide(78), false),
+        (wide(79), false),
+        (wide(80), true),
+        (format!("{named}to the end of it"), true),
+    ] {
         w.app.mode = Mode::Normal;
         drawn(&mut w.app);
-        w.app.say_refused("Accept t-lzg", why.into());
+        w.app.say_refused("Accept t-lzg", why.clone());
         assert_eq!(matches!(w.app.mode, Mode::Explain { .. }), card, "{why}");
         let s = drawn(&mut w.app);
-        let end: Vec<&str> = why.split(' ').rev().take(5).collect();
-        let end: Vec<&str> = end.into_iter().rev().collect();
-        assert!(s.contains(&end.join(" ")), "{why}: {s}");
+        let words: Vec<&str> = why.split(' ').collect();
+        let end = words[words.len() - 5..].join(" ");
+        assert!(s.contains(&end), "{why}: {s}");
+        assert!(s.contains(words[0]), "{why}: {s}");
     }
+}
+
+/// A run name the command line would refuse: the rule is on the screen to its
+/// last word at 80 columns, and the name typed is there again after it.
+#[test]
+fn the_rule_of_a_run_name_is_on_the_screen() {
+    let mut w = begin(Way::AcceptNamed, false);
+    for _ in 0..3 {
+        if matches!(w.app.mode, Mode::RunName { .. }) {
+            break;
+        }
+        let begun = w.app.mode != Mode::Normal;
+        assert_eq!(w.presses(begun), Command::None);
+    }
+    assert!(
+        matches!(w.app.mode, Mode::RunName { .. }),
+        "{:?}",
+        w.app.mode
+    );
+    drawn(&mut w.app);
+    key(&mut w.app, '-');
+    press(&mut w.app, KeyCode::Enter);
+    let s = drawn(&mut w.app);
+    assert!(s.contains("a run name is letters, digits,"), "{s}");
+    assert!(s.contains("not starting with `-` or `.`"), "{s}");
+    press(&mut w.app, KeyCode::Esc);
+    let Mode::RunName { input, .. } = &w.app.mode else {
+        panic!("the box is gone: {:?}", w.app.mode)
+    };
+    assert_eq!(input, "-");
+    // Where the line has room, the box stays.
+    render(&mut w.app, 160, 24);
+    press(&mut w.app, KeyCode::Enter);
+    assert!(
+        matches!(w.app.mode, Mode::RunName { .. }),
+        "{:?}",
+        w.app.mode
+    );
+    press(&mut w.app, KeyCode::Backspace);
+    for c in NAMED.chars() {
+        key(&mut w.app, c);
+    }
+    press(&mut w.app, KeyCode::Enter);
+    assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
 }
 
 /// A tool whose plan cannot be read is not one with no question open, whichever
@@ -826,12 +885,15 @@ fn what_the_first_steps_ask_is_left_with_esc() {
     stands(&mut w, "the project cannot be read", "a refusal at once");
 }
 
-/// The box of the first steps is open, and a command ends: another one (the
-/// chat's, say) is no answer to it, and Esc after it ends the
-/// first steps. An Accept that ended well lets them go on.
+/// The box of the first steps is open, and a command ends. Another one is no
+/// answer to it, nor is an Accept of the chat's: Esc after it ends the first
+/// steps. So does an Accept that was refused; one that failed stops them. After
+/// the person's own, ended well, the set-up opens the tool, scans it and makes
+/// its plan, and the screen never says that nothing was accepted.
 #[test]
 fn only_an_accept_answers_the_first_steps_box() {
     use crate::app::{Act, Pending};
+    use crate::spawn::ChildMsg;
     use std::os::unix::process::ExitStatusExt;
     let boxed = || {
         let mut w = begin(Way::Accept, false);
@@ -842,28 +904,103 @@ fn only_an_accept_answers_the_first_steps_box() {
         assert!(w.app.start_chain_on());
         w
     };
-    // A command that starts, ends well and is read: what the loop then does.
-    let ends = |w: &mut World, p: &Pending| {
+    // A command that starts, ends and is read: what the loop then does.
+    let ends = |w: &mut World, p: &Pending, code: i32| {
         w.app.on_spawned(p);
-        w.app.on_child_exit(std::process::ExitStatus::from_raw(0));
+        w.app
+            .on_child_exit(std::process::ExitStatus::from_raw(code << 8));
         w.app.load_now();
         by_itself(&mut w.app)
     };
+    let accepts = |w: &mut World| match w.presses(true) {
+        Command::Accept(a) => a.into_pending(),
+        other => panic!("no accept: {other:?} {:?}", w.app.notice),
+    };
 
+    // Two commands that answer nothing.
+    for chats in [false, true] {
+        let mut w = boxed();
+        let p = match chats {
+            false => w.app.act_argv(Act::CheckUp, None, None, None).unwrap(),
+            true => {
+                let mut other = boxed();
+                let mut p = accepts(&mut other);
+                p.chat = Some(Box::new(super::setup_chain::a_chat_tag()));
+                p
+            }
+        };
+        assert_eq!(ends(&mut w, &p, 0), Command::None, "{chats}");
+        assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
+        w.app.on_key(KeyEvent::from(KeyCode::Esc), Instant::now());
+        assert_eq!(by_itself(&mut w.app), Command::None, "{chats}");
+        assert!(!w.app.start_chain_on() && w.app.setup.is_none(), "{chats}");
+        let s = drawn(&mut w.app);
+        assert!(s.contains(LEFT), "{chats}: {s}");
+    }
+
+    // The Accept itself: refused at the y, then failed.
     let mut w = boxed();
-    let p = w.app.act_argv(Act::CheckUp, None, None, None).unwrap();
-    assert_eq!(ends(&mut w, &p), Command::None);
+    Change::FlagsSet.made(&mut w);
+    assert_eq!(w.presses(true), Command::None);
     assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
     w.app.on_key(KeyEvent::from(KeyCode::Esc), Instant::now());
     assert_eq!(by_itself(&mut w.app), Command::None);
-    assert!(!w.app.start_chain_on() && w.app.setup.is_none());
-    assert_eq!(w.app.start.note.as_deref(), Some(LEFT));
-
+    let s = drawn(&mut w.app);
+    assert!(s.contains(LEFT), "{s}");
     let mut w = boxed();
-    let Command::Accept(a) = w.presses(true) else {
-        panic!("no accept: {:?} {:?}", w.app.mode, w.app.notice)
-    };
-    std::fs::rename(w.aside(), tool_dir(&w.dir.0)).unwrap();
-    let went_on = ends(&mut w, &a.into_pending());
-    assert!(matches!(went_on, Command::OpenTool(_)), "{went_on:?}");
+    let p = accepts(&mut w);
+    assert_eq!(ends(&mut w, &p, 1), Command::None);
+    let chain = w
+        .app
+        .start
+        .chain
+        .as_ref()
+        .expect("it says where it stopped");
+    assert!(chain.failed.is_some() && w.app.setup.is_none());
+
+    // Ended well, a warning beside it or not.
+    for warned in [false, true] {
+        let mut w = boxed();
+        let p = accepts(&mut w);
+        std::fs::rename(w.aside(), tool_dir(&w.dir.0)).unwrap();
+        let root = w.dir.0.clone();
+        // Not scanned and not planned yet, as a tool just accepted.
+        let whole = ["facts.jsonl", "plan.toml"].map(|f| {
+            let path = tool_dir(&root).join(f);
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            (path, text)
+        });
+        w.app.on_spawned(&p);
+        if warned {
+            let line = "harness: could not write .gitignore".to_string();
+            w.app.on_child_msg(ChildMsg::Stderr(line));
+        }
+        w.app.on_child_exit(std::process::ExitStatus::from_raw(0));
+        w.app.load_now();
+        let Command::OpenTool(id) = by_itself(&mut w.app) else {
+            panic!("not opened: {warned} {:?}", w.app.notice)
+        };
+        let read = crate::load::read_tool(&root, Some(&id)).unwrap();
+        w.app.open_tool(id, read);
+        for (act, (path, text)) in [Act::Scan, Act::Plan].into_iter().zip(&whole) {
+            let Command::Spawn(p) = by_itself(&mut w.app) else {
+                panic!("no {act:?}: {warned} {:?}", w.app.notice)
+            };
+            assert_eq!(p.act, act, "{warned}");
+            w.app.on_spawned(&p);
+            std::fs::write(path, text).unwrap();
+            w.app.on_child_exit(std::process::ExitStatus::from_raw(0));
+            w.app.load_now();
+            let s = drawn(&mut w.app);
+            assert!(!s.contains("accepted here"), "{act:?}: {s}");
+        }
+        assert_eq!(by_itself(&mut w.app), Command::None);
+        assert!(!w.app.start_chain_on() && w.app.setup.is_none());
+        let s = drawn(&mut w.app);
+        assert!(!s.contains("accepted here"), "{s}");
+        assert!(!s.contains("by itself"), "{s}");
+        assert_eq!(w.app.start.note, None, "{s}");
+        assert!(s.contains("cut into 2 pieces"), "{s}");
+    }
 }

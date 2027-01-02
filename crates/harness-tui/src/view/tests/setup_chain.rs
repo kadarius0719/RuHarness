@@ -67,21 +67,26 @@ pub(super) fn accept_ended(app: &mut App, root: &Path, code: i32, chat: bool) {
         accept: None,
     };
     if chat {
-        p.chat = Some(Box::new(crate::app::asks::ChatTag {
-            gen: 1,
-            request_id: "r1".into(),
-            tool: "harness_project_accept".into(),
-            model: "m".into(),
-            grant: false,
-            answer: None,
-            key: None,
-            permitted: false,
-            attempt: None,
-            epoch: 0,
-        }));
+        p.chat = Some(Box::new(a_chat_tag()));
     }
     app.on_spawned(&p);
     app.on_child_exit(ExitStatus::from_raw(code << 8));
+}
+
+/// An Accept that the chat asked for.
+pub(super) fn a_chat_tag() -> crate::app::asks::ChatTag {
+    crate::app::asks::ChatTag {
+        gen: 1,
+        request_id: "r1".into(),
+        tool: "harness_project_accept".into(),
+        model: "m".into(),
+        grant: false,
+        answer: None,
+        key: None,
+        permitted: false,
+        attempt: None,
+        epoch: 0,
+    }
 }
 
 /// A command the chain spawned ended with `code`.
