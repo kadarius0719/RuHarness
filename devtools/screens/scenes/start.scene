@@ -3,7 +3,8 @@
 # computer, reads the C and cuts it into pieces, with no model and nothing
 # written outside the project's migration/ folder, then stops on "Before you
 # start". The picture maker never starts a chat, so "Who writes" says the
-# chat is off; with Claude Code signed in that line names it.
+# chat is off; with the chat on that line says "Claude Code, with" what it
+# signs in with, and under it that the sign-in is checked when the chat starts.
 picture    start.svg
 title      "harness-tui · cjson"
 label      "The cockpit's start screen in a terminal, on cJSON, three screens in turn. First: the name RUHARNESS in block letters, a small crab on a track of five stations (check this computer, read your C, move the pieces, real inputs, write it out), the two steps that ask no model, and 'press Space to begin'. Second: the first station ticked, the crab at the second, and what it is doing now. Third: the project's name in block letters, two stations ticked, and the card 'Before you start': 2 files cut into 2 pieces, what would move, who writes the Rust (here the chat is switched off), where the Rust program would be written, and that time and cost are not measured yet."
@@ -18,6 +19,9 @@ start      --no-motion
 wait       "press Space to begin"
 snap       "1 · Open your C project: one screen, one key"
 
+# A Space in the first second after the screen changed by itself does
+# nothing but say so: the scene waits that second out, as a person reads.
+settle     1.5
 key        Space
 wait       "check ✓" --gone "read ✓" --timeout 60
 snap       "2 · It checks this computer and reads your C: no model, your C left as it is" --hint Space
