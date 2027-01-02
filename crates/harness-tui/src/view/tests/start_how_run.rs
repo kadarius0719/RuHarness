@@ -304,7 +304,10 @@ fn the_inputs_card_names_the_dialog() {
     // Set up by hand: its file, as before.
     app.config.tool = None;
     let lines = card(&app).join("\n");
-    assert!(lines.contains("[oracle.whole_program]") && lines.contains("harness.toml"), "{lines}");
+    assert!(
+        lines.contains("[oracle.whole_program]") && lines.contains("harness.toml"),
+        "{lines}"
+    );
     assert!(!lines.contains(way), "{lines}");
 }
 
@@ -419,7 +422,8 @@ fn a_bad_answer_after_not_now_asks_again() {
 #[test]
 fn it_is_silent_where_the_answer_is_no_help() {
     let tmp = TmpDir::new("how-run-silent");
-    let cases: [(&str, fn(&mut App)); 4] = [
+    type Make = fn(&mut App);
+    let cases: [(&str, Make); 4] = [
         ("on", |a| run_with(a, Some(&["-c"]))),
         ("in Rust", |a| {
             let m = main_at(a);

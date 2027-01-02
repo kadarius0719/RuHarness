@@ -411,9 +411,10 @@ impl App {
         let main = &units.find(|u| u.program_start().is_some())?.unit.id;
         let plan = self.start_run_plan();
         let moves = plan.taken.iter().any(|t| &t.id == main);
-        let waits = plan.left_out.iter().any(|l| {
-            &l.id == main && matches!(l.why, Why::CheckOff(_) | Why::MovesLast(_))
-        });
+        let waits = plan
+            .left_out
+            .iter()
+            .any(|l| &l.id == main && matches!(l.why, Why::CheckOff(_) | Why::MovesLast(_)));
         (moves || waits).then_some(id)
     }
 
