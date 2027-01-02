@@ -262,24 +262,7 @@ fn a_mapped_tools_start_leads_to_the_run_dialog() {
     others_done(&mut app);
     // Opened from a project: a map there, and the tool's configuration
     // read with its whole-program check off.
-    let map = app
-        .config
-        .target
-        .join(harness_core::ledger::PROJECT_MAP_FILE);
-    std::fs::create_dir_all(map.parent().unwrap()).unwrap();
-    std::fs::write(&map, "{}").unwrap();
-    app.config.tool = Some("t-zopfli".into());
-    let mut p = crate::app::ProjectState::read(&app.config.target);
-    p.shown = false;
-    p.runs.insert(
-        "t-zopfli".into(),
-        crate::app::typed_ask::ToolRun {
-            flags: None,
-            run_name: "zopfli".into(),
-            picks: Vec::new(),
-        },
-    );
-    app.project = Some(p);
+    super::start_how_run::mapped(&mut app, None);
     let m = main_at(&app);
     app.snapshot.units[m].program = Some(crate::model::ProgramStart {
         still_c: Vec::new(),

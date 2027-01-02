@@ -826,8 +826,16 @@ fn the_project_view_after_a_map_with_a_held_choice() {
     assert_eq!(
         dialog_argv(&app),
         [
-            HARNESS, "project", "accept", "t-unlzg", "--target", &target, "--keep", "d1=d1.1",
-            "--keep", "d2=d2.2"
+            HARNESS,
+            "project",
+            "accept",
+            "t-unlzg",
+            "--target",
+            &target,
+            "--keep",
+            "d1=src/decode.c",
+            "--keep",
+            "d2=src/check_b.c"
         ]
     );
     let Mode::Dialog(c) = &app.mode else { panic!() };
@@ -852,7 +860,7 @@ fn the_project_view_after_a_map_with_a_held_choice() {
     code(&mut app, KeyCode::Enter);
     choose(&mut app, "Accept this program");
     choose(&mut app, "2  src/mini.c  ← the model advises this one");
-    assert!(dialog_argv(&app).ends_with(&["--keep".to_string(), "d1=d1.2".to_string()]));
+    assert!(dialog_argv(&app).ends_with(&["--keep".to_string(), "d1=src/mini.c".to_string()]));
     let Mode::Dialog(c) = &app.mode else { panic!() };
     assert_eq!(
         c.body[1],
@@ -1559,7 +1567,7 @@ fn the_project_view_after_an_accept() {
     // harness.toml, the sources that question reads) waits, saying why.
     let progress = |app: &mut App, n: usize| {
         let p = app.project.as_mut().unwrap();
-        p.progress.entry("t-lzg".into()).or_default().answer = n;
+        p.progress.entry("t-lzg".into()).or_default().questions = n;
     };
     progress(&mut app, 1);
     code(&mut app, KeyCode::Enter);

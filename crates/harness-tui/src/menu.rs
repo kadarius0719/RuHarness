@@ -673,12 +673,10 @@ impl App {
         }
         if act == Act::ProjectAccept {
             let id = unit?;
-            let answer = self
-                .project
-                .as_ref()
+            let open = (self.project.as_ref())
                 .and_then(|p| p.progress.get(id))
-                .map_or(0, |p| p.answer);
-            return (answer > 0).then(|| {
+                .is_some_and(|p| p.questions > 0);
+            return open.then(|| {
                 format!(
                     "tool {id} has a question open — accepting it again would leave its answer \
                      without a home; open the tool and answer it first, or drop its waiting try \

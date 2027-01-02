@@ -108,6 +108,87 @@ pub struct ProjectState {
     pub runs: BTreeMap<String, super::typed_ask::ToolRun>,
 }
 
+/// What one read finds of the project itself. It reaches the screens only
+/// through [`ProjectState::takes_project`], which takes it apart whole: a
+/// value added here that no screen takes does not compile.
+#[derive(Debug, Clone)]
+pub struct ProjectNow {
+    map: Result<Option<MapView>, String>,
+    tools: Vec<String>,
+    advice: BTreeMap<String, project::Advice>,
+    labels: BTreeMap<String, project::Label>,
+    config_newer: bool,
+}
+
+impl ProjectNow {
+    /// Read under `root`.
+    pub(super) fn read(root: &Path) -> ProjectNow {
+        let map = project::read_map(root);
+        let (advice, labels) = match &map {
+            Ok(Some(m)) => (project::read_advice(root, m), project::read_labels(root, m)),
+            _ => (BTreeMap::new(), BTreeMap::new()),
+        };
+        let config_newer = map.as_ref().ok().and_then(Option::as_ref).is_some_and(|m| {
+            let (digest, guessed) = &m.made_from;
+            harness_oracle::projectmap::config::says_otherwise(root, digest, *guessed, m.proposed)
+        });
+        ProjectNow {
+            map,
+            tools: harness_core::config::mapped_tools(root),
+            advice,
+            labels,
+            config_newer,
+        }
+    }
+}
+
+/// What one read finds of one accepted tool: how its program is run, and its
+/// pieces; each, or why it cannot be read. Taken whole, as [`ProjectNow`] is,
+/// by [`ProjectState::takes_tool`].
+#[derive(Debug, Clone)]
+pub struct ToolNow {
+    run: Result<super::typed_ask::ToolRun, String>,
+    progress: Result<ToolProgress, String>,
+}
+
+impl ToolNow {
+    /// Read tool `id` under `root`.
+    pub(super) fn read(root: &Path, id: &str) -> ToolNow {
+        ToolNow {
+            run: super::typed_ask::ToolRun::read(root, id),
+            progress: ToolProgress::read(root, id),
+        }
+    }
+}
+
+/// What a good read brings of the project while a tool of it is open: the
+/// same two as the Project view's own refresh ([`ProjectState::reads`]).
+#[derive(Debug, Clone)]
+pub struct OpenNow {
+    project: ProjectNow,
+    id: String,
+    tool: ToolNow,
+}
+
+impl OpenNow {
+    /// Read the project at `root` and its open tool `id`; `Err` when a file
+    /// of the tool cannot be read.
+    pub fn read(root: &Path, id: &str) -> Result<OpenNow, String> {
+        let tool = ToolNow::read(root, id);
+        if let Err(why) = &tool.run {
+            return Err(why.clone());
+        }
+        if let Err(why) = &tool.progress {
+            return Err(why.clone());
+        }
+        Ok(OpenNow {
+            project: ProjectNow::read(root),
+            id: id.to_string(),
+            tool,
+        })
+    }
+}
+
 /// An accepted tool's progress, as its card and the project's Next say it:
 /// its pieces, how many are done, how many wait for the person.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -136,16 +217,24 @@ pub struct ToolProgress {
     pub no_test: usize,
     /// The person's features file is written.
     pub features: bool,
+    /// The pieces with a question open, whatever their state (one in Rust or
+    /// set aside too): a try of the Rust or of the test program waits for an
+    /// answer. Accepting the program again would leave that answer without a
+    /// home.
+    pub questions: usize,
 }
 
 impl ToolProgress {
     /// Read from `migration/tools/<id>/`: its plan's statuses and its
-    /// attempt records (no hashing: a cheap look, as the card needs).
-    pub fn read(root: &Path, id: &str) -> ToolProgress {
+    /// attempt records (no hashing: a cheap look, as the card needs). `Err`
+    /// when its plan is there and cannot be read.
+    pub fn read(root: &Path, id: &str) -> Result<ToolProgress, String> {
         let dir = root.join("migration/tools").join(id);
-        let Ok(plan) = harness_core::plan::Plan::load(&dir.join("plan.toml")) else {
-            return ToolProgress::default();
-        };
+        let file = dir.join("plan.toml");
+        if std::fs::symlink_metadata(&file).is_err() {
+            return Ok(ToolProgress::default());
+        }
+        let plan = harness_core::plan::Plan::load(&file).map_err(|e| e.to_string())?;
         let mut p = ToolProgress {
             planned: true,
             features: dir
@@ -166,7 +255,18 @@ impl ToolProgress {
                 || none.contains(&u.id)
                 || matches!(u.status.as_str(), "verified" | "merged")
         });
-        for u in plan.units.iter().filter(|u| u.status.as_str() != "blocked") {
+        let ledger = harness_core::ledger::Ledger::at(root, &dir);
+        for u in &plan.units {
+            let unit = dir.join("units").join(&u.id);
+            let rust = records_in(&unit.join("attempts"));
+            let tests = records_in(&unit.join("driver-attempts"));
+            let waiting = (rust.iter().chain(&tests)).filter(|r| r.outcome == "in-progress");
+            if waiting.count() > harness_core::waiting::left_of(&ledger, &rust, &tests).len() {
+                p.questions += 1;
+            }
+            if u.status.as_str() == "blocked" {
+                continue;
+            }
             p.pieces += 1;
             if matches!(u.status.as_str(), "verified" | "merged") {
                 p.done += 1;
@@ -191,27 +291,15 @@ impl ToolProgress {
                 p.no_test += 1;
                 continue;
             }
-            let attempts = dir.join("units").join(&u.id).join("attempts");
-            let Ok(entries) = std::fs::read_dir(&attempts) else {
-                continue;
-            };
-            let records: Vec<harness_core::attempts::AttemptRecord> = entries
-                .flatten()
-                .take(1000)
-                .filter_map(|e| harness_core::attempts::AttemptRecord::load(&e.path()).ok())
-                .collect();
-            let ledger = harness_core::ledger::Ledger::at(root, &dir);
-            let left = harness_core::waiting::left_of(&ledger, &records, &[]);
-            let open = (records.iter())
-                .filter(|r| r.outcome == "in-progress")
-                .count();
+            let left = harness_core::waiting::left_of(&ledger, &rust, &[]);
+            let open = (rust.iter()).filter(|r| r.outcome == "in-progress").count();
             if open > left.len() {
                 p.answer += 1;
-            } else if records.iter().any(|r| r.outcome == "green" && !r.promoted) {
+            } else if rust.iter().any(|r| r.outcome == "green" && !r.promoted) {
                 p.accept += 1;
             }
         }
-        p
+        Ok(p)
     }
 
     /// Something waits for the person in it.
@@ -318,6 +406,29 @@ impl ToolProgress {
     }
 }
 
+/// The records of the tries in `dir`, a piece's folder of them (a thousand at
+/// most).
+fn records_in(dir: &Path) -> Vec<harness_core::attempts::AttemptRecord> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    (entries.flatten().take(1000))
+        .filter_map(|e| harness_core::attempts::AttemptRecord::load(&e.path()).ok())
+        .collect()
+}
+
+/// An accept again, asked from the run dialog, whose file the person chose is
+/// no longer one of the choices: they choose again first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Again {
+    /// The flags typed.
+    pub flags: String,
+    /// The program's run name.
+    pub run_name: String,
+    /// The files chosen before, no longer there to choose.
+    pub gone: Vec<String>,
+}
+
 /// Accept's picker in progress: the held sets answered so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pick {
@@ -327,46 +438,80 @@ pub struct Pick {
     pub kept: Vec<String>,
     /// The sets answered so far.
     pub asked: Vec<String>,
-    /// The `--keep` values so far (`d1=d1.2`).
+    /// The `--keep` values so far, each file by its path (`d1=src/b.c`): its
+    /// number is another file's once the map is made again.
     pub keeps: Vec<String>,
     /// A run name of the person's is typed before the dialog.
     pub run_name: bool,
+    /// Accepted again from the run dialog.
+    pub again: Option<Again>,
 }
 
 impl ProjectState {
     /// The project at `root` as it stands: its map, its tools, the advice.
     pub fn read(root: &Path) -> ProjectState {
-        let map = project::read_map(root);
-        let (advice, labels) = match &map {
-            Ok(Some(m)) => (project::read_advice(root, m), project::read_labels(root, m)),
-            _ => (BTreeMap::new(), BTreeMap::new()),
-        };
-        let config_newer = map.as_ref().ok().and_then(Option::as_ref).is_some_and(|m| {
-            let (digest, guessed) = &m.made_from;
-            harness_oracle::projectmap::config::says_otherwise(root, digest, *guessed, m.proposed)
-        });
-        let tools = harness_core::config::mapped_tools(root);
-        let progress = tools
-            .iter()
-            .map(|id| (id.clone(), ToolProgress::read(root, id)))
-            .collect();
-        let runs = tools
-            .iter()
-            .filter_map(|id| Some((id.clone(), super::typed_ask::ToolRun::read(root, id)?)))
-            .collect();
-        ProjectState {
-            progress,
-            runs,
+        let mut p = ProjectState {
             shown: true,
+            map: Ok(None),
+            tools: Vec::new(),
+            advice: BTreeMap::new(),
+            chat_wanted: false,
+            pick: None,
+            labels: BTreeMap::new(),
+            config_newer: false,
+            just_accepted: None,
+            progress: BTreeMap::new(),
+            runs: BTreeMap::new(),
+        };
+        p.reads(root);
+        p
+    }
+
+    /// Read it all again: the project, then every tool of it.
+    fn reads(&mut self, root: &Path) {
+        self.takes_project(ProjectNow::read(root));
+        self.progress.clear();
+        self.runs.clear();
+        for id in self.tools.clone() {
+            self.takes_tool(&id, ToolNow::read(root, &id));
+        }
+    }
+
+    /// The project is what `now` found. Whether that is something new.
+    pub(super) fn takes_project(&mut self, now: ProjectNow) -> bool {
+        let ProjectNow {
             map,
             tools,
             advice,
-            chat_wanted: false,
-            pick: None,
             labels,
             config_newer,
-            just_accepted: None,
-        }
+        } = now;
+        let new = self.map != map
+            || self.tools != tools
+            || self.advice != advice
+            || self.labels != labels
+            || self.config_newer != config_newer;
+        self.map = map;
+        self.tools = tools;
+        self.advice = advice;
+        self.labels = labels;
+        self.config_newer = config_newer;
+        new
+    }
+
+    /// Tool `id` is what `now` found: how its program is run is not known
+    /// while its file cannot be read. Whether that is something new.
+    pub(super) fn takes_tool(&mut self, id: &str, now: ToolNow) -> bool {
+        let ToolNow { run, progress } = now;
+        let (run, progress) = (run.ok(), progress.unwrap_or_default());
+        let new = self.runs.get(id) != run.as_ref()
+            || self.progress.get(id).cloned().unwrap_or_default() != progress;
+        match run {
+            Some(run) => self.runs.insert(id.to_string(), run),
+            None => self.runs.remove(id),
+        };
+        self.progress.insert(id.to_string(), progress);
+        new
     }
 
     /// The map, when one was read.
@@ -397,6 +542,18 @@ fn headings(head: String, counts: &[String], width: usize) -> Vec<Row> {
         vec![heading(full)]
     } else {
         vec![heading(head)]
+    }
+}
+
+/// Why the person is asked to choose a file again: those they chose before.
+pub(super) fn gone_words(gone: &[String]) -> String {
+    let files: Vec<String> = gone.iter().map(|g| safe_line(g)).collect();
+    match files.as_slice() {
+        [one] => format!("{one}, which you chose before, is no longer one of the files to keep."),
+        many => format!(
+            "{}, which you chose before, are no longer among the files to keep.",
+            many.join(" and ")
+        ),
     }
 }
 
@@ -508,14 +665,7 @@ impl App {
         let Some(p) = self.project.as_mut() else {
             return;
         };
-        let fresh = ProjectState::read(&self.config.target);
-        p.map = fresh.map;
-        p.tools = fresh.tools;
-        p.progress = fresh.progress;
-        p.runs = fresh.runs;
-        p.advice = fresh.advice;
-        p.labels = fresh.labels;
-        p.config_newer = fresh.config_newer;
+        p.reads(&self.config.target);
         p.pick = None;
         // The tool just accepted stays the Next step while it is a tool.
         if p.just_accepted
@@ -536,24 +686,15 @@ impl App {
         }
     }
 
-    /// A good read of the open tool landed: how its program is run, and the
-    /// project's map, are what that read found, whoever changed them (a
-    /// command in another terminal too). A map that cannot be read leaves the
-    /// last one. The rest of the project is read on the way back to its view.
-    pub(super) fn project_keeps_up(
-        &mut self,
-        run: Option<super::typed_ask::ToolRun>,
-        map: Option<Option<MapView>>,
-    ) {
-        if let (Some(p), Some(id)) = (self.project.as_mut(), &self.config.tool) {
-            if let Some(run) = run {
-                p.runs.insert(id.clone(), run);
-            }
-            if let Some(map) = map {
-                p.map = Ok(map);
-            }
-        }
-        self.typed_moved();
+    /// What a read found of the project and its open tool is what the screens
+    /// go by, whoever changed it (a command in another terminal too). Whether
+    /// that is something new.
+    pub(super) fn takes(&mut self, now: OpenNow) -> bool {
+        let Some(p) = self.project.as_mut() else {
+            return false;
+        };
+        let project = p.takes_project(now.project);
+        p.takes_tool(&now.id, now.tool) || project
     }
 
     fn select_first_project_row(&mut self) {
@@ -1449,6 +1590,14 @@ impl App {
         self.pick_next();
     }
 
+    /// The picker of an accept again, its earlier choices made ([`Again`]).
+    pub(super) fn choose_again(&mut self, pick: Pick) {
+        if let Some(p) = self.project.as_mut() {
+            p.pick = Some(pick);
+        }
+        self.pick_next();
+    }
+
     /// The next held set's menu, or — every set answered — the run name or
     /// the dialog.
     fn pick_next(&mut self) {
@@ -1464,7 +1613,11 @@ impl App {
             // advises marked, and its why above them. The set and definer
             // ids stay behind the items (the command's --keep flags).
             let advice = self.project.as_ref().and_then(|p| p.advice.get(&h.set));
-            let mut note = vec![project::keep_question(h.definers.len())];
+            let mut note = Vec::new();
+            if let Some(again) = &pick.again {
+                note.push(gone_words(&again.gone));
+            }
+            note.push(project::keep_question(h.definers.len()));
             if !h.under.is_empty() {
                 let path_of = |index: &str| {
                     o.held
@@ -1517,7 +1670,12 @@ impl App {
             });
             return;
         }
-        if pick.run_name {
+        if let Some(again) = pick.again {
+            match self.accept_again(&pick.id, &pick.keeps, &again.run_name, &again.flags) {
+                Ok(p) => self.ask(p),
+                Err(why) => self.notice = notice(format!("Accept {}: {why}", pick.id)),
+            }
+        } else if pick.run_name {
             self.mode = Mode::RunName {
                 input: String::new(),
                 id: pick.id,
@@ -1530,15 +1688,27 @@ impl App {
 
     /// Accept's picker: `index` kept for the set it belongs to.
     pub(crate) fn keep_chosen(&mut self, index: &str) {
+        let Some((set, _)) = index.split_once('.') else {
+            return;
+        };
+        let Some(pick) = self.project.as_ref().and_then(|p| p.pick.as_ref()) else {
+            return;
+        };
+        // By its path, as the menu showed it: made again meanwhile, the map may
+        // give this number to another file.
+        let path = self.project_offered(&pick.id).and_then(|o| {
+            let mut all = o.held.iter().flat_map(|h| &h.definers);
+            all.find(|(i, _)| i == index).map(|(_, path)| path.clone())
+        });
         let Some(pick) = self.project.as_mut().and_then(|p| p.pick.as_mut()) else {
             return;
         };
-        let Some((set, _)) = index.split_once('.') else {
+        let Some(path) = path else {
             return;
         };
         pick.kept.push(index.to_string());
         pick.asked.push(set.to_string());
-        pick.keeps.push(format!("{set}={index}"));
+        pick.keeps.push(format!("{set}={path}"));
         self.pick_next();
     }
 
@@ -1642,7 +1812,7 @@ impl App {
     }
 
     /// Accept's decisions in words, one line each, from the command's
-    /// `--keep <set>=<definer>` flags: "Keeps src/lib/decode.c for the
+    /// `--keep <set>=<path>` flags: "Keeps src/lib/decode.c for the
     /// functions both files define (the model advised this file)".
     fn keep_words(&self, id: &str, words: &[String]) -> Vec<String> {
         let Some(o) = self.project_offered(id) else {
@@ -1657,12 +1827,9 @@ impl App {
             let Some(h) = o.held.iter().find(|h| h.set == set) else {
                 continue;
             };
-            let path_of = |index: &str| {
-                h.definers
-                    .iter()
-                    .find(|(i, _)| i == index)
-                    .map(|(_, path)| safe_line(path))
-            };
+            // The command names the file by its path, the advice by its index.
+            let definer = |k: &str| h.definers.iter().find(|(i, path)| i == k || path == k);
+            let path_of = |k: &str| definer(k).map(|(_, path)| safe_line(path));
             let Some(path) = path_of(keep) else {
                 continue;
             };
@@ -1673,7 +1840,9 @@ impl App {
             };
             let mut line = format!("Keeps {path} for the functions {files} define");
             match advice.and_then(|a| a.get(set)) {
-                Some(a) if a.keep == keep => line.push_str(" (the model advised this file)"),
+                Some(a) if definer(&a.keep) == definer(keep) => {
+                    line.push_str(" (the model advised this file)")
+                }
                 Some(a) => {
                     if let Some(other) = path_of(&a.keep) {
                         line.push_str(&format!(" (the model advised {other} instead)"));
@@ -1689,7 +1858,11 @@ impl App {
     /// Open the accepted tool `id` over what `read` found: the tool's
     /// screen, with its row back to the Project view; what the activity
     /// showed is kept.
-    pub fn open_tool(&mut self, id: String, read: crate::load::Read) {
+    pub fn open_tool(&mut self, id: String, mut read: crate::load::Read) {
+        // What that read found of the project, as every later one brings it.
+        if let Some(now) = read.now.take() {
+            self.takes(*now);
+        }
         let exe = std::env::current_exe().ok();
         let mut config = self.config.clone();
         config.tool = Some(id.clone());
@@ -1887,11 +2060,11 @@ mod progress_tests {
             )
         };
         std::fs::write(tool.join("plan.toml"), plan("pending")).unwrap();
-        let p = ToolProgress::read(&dir.0, "t-p");
+        let p = ToolProgress::read(&dir.0, "t-p").unwrap();
         assert_eq!((p.pieces, p.moves_last, p.movable()), (2, 1, 1));
         assert_eq!(p.words(), "2 pieces · 1 moves last (the program's start)");
         std::fs::write(tool.join("plan.toml"), plan("verified")).unwrap();
-        let p = ToolProgress::read(&dir.0, "t-p");
+        let p = ToolProgress::read(&dir.0, "t-p").unwrap();
         assert_eq!((p.pieces, p.done, p.moves_last, p.movable()), (2, 1, 0, 2));
         assert_eq!(p.row_word(), "1/2 in Rust");
         assert_eq!(p.words(), "2 pieces · 1 done");
@@ -1912,7 +2085,7 @@ mod progress_tests {
                 "\n[[unit]]\nid = \"u-aside\"\nstatus = \"blocked\"\nfiles = [\"{file}\"]\n"
             );
             std::fs::write(tool.join("plan.toml"), plan("verified") + &aside).unwrap();
-            let p = ToolProgress::read(&dir.0, "t-p");
+            let p = ToolProgress::read(&dir.0, "t-p").unwrap();
             assert_eq!((p.pieces, p.moves_last), (2, moves_last), "{file}");
         }
     }

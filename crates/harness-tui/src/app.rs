@@ -37,7 +37,8 @@ pub mod typed_ask;
 pub mod unread;
 
 pub use project_view::{
-    Pick, ProjectState, ACCEPT_AS_IT_BUILDS, AS_IT_BUILDS, AS_IT_BUILDS_WRITES, PICK_PROGRAM,
+    Again, OpenNow, Pick, ProjectState, ACCEPT_AS_IT_BUILDS, AS_IT_BUILDS, AS_IT_BUILDS_WRITES,
+    PICK_PROGRAM,
 };
 
 use crate::chat::{self, Chat};
@@ -1280,9 +1281,9 @@ pub struct App {
     /// The folder typed into Build both programs' dialog, while it is open
     /// (or its field is): `None` means the proposal.
     pub build_folder: Option<PathBuf>,
-    /// The accepts this session ran, by program: their argv and what
-    /// their trial showed (read from their own lines; not kept on disk).
-    pub trials: BTreeMap<String, typed_ask::AcceptSeen>,
+    /// What the trials of the accepts this session ran showed, by program
+    /// (read from their own lines; not kept on disk).
+    pub trials: BTreeMap<String, typed_ask::TrialSeen>,
     /// The last command wrote the Rust program to its folder, or built
     /// both programs into theirs: its "Last: …" is said in the good colour.
     pub last_good: bool,
@@ -2215,7 +2216,10 @@ impl App {
         self.walk = read.walk;
         self.holder = read.holder;
         self.holder_error = None;
-        self.project_keeps_up(read.run, read.project_map);
+        if let Some(now) = read.now {
+            self.takes(*now);
+        }
+        self.typed_moved();
         self.migrate_model = read.migrate_model;
         self.migrate_turns = read.migrate_turns;
         self.driver_repairs = read.driver_repairs;
@@ -3227,6 +3231,12 @@ impl App {
             .as_ref()
             .filter(|r| r.act == Act::ProjectAccept && status.success() && !failed)
             .and_then(|r| r.pending.unit.clone());
+        // The tool is as that accept left it: before the read that follows,
+        // which may fail.
+        if let (Some(id), Some(p)) = (&accepted, self.project.as_mut()) {
+            p.just_accepted = Some(id.clone());
+            p.takes_tool(id, project_view::ToolNow::read(&self.config.target, id));
+        }
         // What its trial found, kept for the run dialog, and said in its
         // ending words: on and how it is run, or off and why.
         if let (Some(id), Some(run)) = (&accepted, self.run.as_ref()) {
@@ -3234,26 +3244,14 @@ impl App {
                 .trial_event
                 .as_deref()
                 .and_then(|line| typed_ask::Trial::from_event(id, line));
-            let argv = run.pending.argv.clone();
             let ending = self.accept_ending(id, trial.as_ref());
-            let wrote = typed_ask::ToolRun::read(&self.config.target, id);
-            self.trials
-                .insert(id.clone(), typed_ask::AcceptSeen { argv, trial, wrote });
+            self.trial_seen(id, trial);
             self.start_trial_seen(id);
             if let (Some(end), Some(last)) = (ending, self.last.as_mut()) {
                 if let Some(head) = last.strip_suffix("; c for details") {
                     *last = format!("{head}: {end}; c for details");
                 }
             }
-        }
-        if let (Some(id), Some(p)) = (&accepted, self.project.as_mut()) {
-            p.just_accepted = Some(id.clone());
-            // How it is run now, as that accept wrote it: before the read that
-            // follows, which may fail.
-            match typed_ask::ToolRun::read(&self.config.target, id) {
-                Some(r) => p.runs.insert(id.clone(), r),
-                None => p.runs.remove(id),
-            };
         }
         self.end_to_read = true;
         self.request_load(LoadWhy::Reaped);
@@ -6900,6 +6898,7 @@ impl App {
             ),
             Mode::Typed(t) => {
                 t.problem = None;
+                t.moved = false;
                 (
                     push_bounded(&mut t.input, &clean, typed_ask::MAX_INPUT),
                     typed_ask::MAX_INPUT,

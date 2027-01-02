@@ -36,7 +36,10 @@ flags it printed the same for each of the three sample files`. Space opens a
 small dialog: type the flags the program takes before its input file, or leave
 the line empty when it takes only the file, and `Enter` tries them. The line
 starts with the flags the program has, if any, also when they were given in
-another terminal. Flags that end in an error or print nothing are asked about
+another terminal. `Enter` reads the project first: it runs nothing while a
+question of the program waits for an answer, or when the flags were changed
+elsewhere under it, and it asks again when a file you once chose to keep is no
+longer one of the choices. Flags that end in an error or print nothing are asked about
 again, as often as that happens. `Esc` there goes on without an answer until
 you start the cockpit again, or until flags you give later end that way. While
 nobody has said how the program is run, a run leaves out the piece that holds

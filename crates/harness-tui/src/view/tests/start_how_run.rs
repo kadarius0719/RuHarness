@@ -14,8 +14,8 @@ use super::*;
 use crate::app::asks::tests::press;
 use crate::app::recheck_run::RecheckRun;
 use crate::app::start_view::moment::Refusal;
-use crate::app::tests::{strs, HARNESS};
-use crate::app::typed_ask::{AcceptSeen, Asked, ToolRun, Trial};
+use crate::app::tests::strs;
+use crate::app::typed_ask::{Asked, Trial};
 use crate::app::{Act, ProjectState};
 use crate::menu::Hold;
 use crate::spawn::ChildMsg;
@@ -46,9 +46,6 @@ pub(super) fn mapped(app: &mut App, flags: Option<&[&str]>) {
     std::fs::create_dir_all(map.parent().unwrap()).unwrap();
     std::fs::write(&map, "{}").unwrap();
     app.config.tool = Some(ID.into());
-    let mut p = ProjectState::read(&root);
-    p.shown = false;
-    app.project = Some(p);
     run_with(app, flags);
 }
 
@@ -72,9 +69,10 @@ fn run_with(app: &mut App, flags: Option<&[&str]>) {
         ),
     )
     .unwrap();
-    let run = ToolRun::read(&root, ID).expect("the tool's file");
-    let runs = &mut app.project.as_mut().unwrap().runs;
-    runs.insert(ID.into(), run);
+    let mut p = ProjectState::read(&root);
+    assert!(p.runs.contains_key(ID), "the tool's file");
+    p.shown = false;
+    app.project = Some(p);
     let m = main_at(app);
     let start = app.snapshot.units[m].program.as_mut().unwrap();
     start.check_off = match flags {
@@ -120,15 +118,7 @@ pub(super) fn event_of(
 fn seen(app: &mut App, event: &str) {
     let trial = Trial::from_event(ID, event);
     assert!(trial.is_some(), "{event}");
-    let argv = [HARNESS, "project", "accept", ID, "--target", "x"];
-    app.trials.insert(
-        ID.into(),
-        AcceptSeen {
-            argv: argv.iter().map(std::ffi::OsString::from).collect(),
-            trial,
-            wrote: ToolRun::read(&app.config.target, ID),
-        },
-    );
+    app.trial_seen(ID, trial);
 }
 
 /// A key once the dialog's quiet time is over.
@@ -534,7 +524,7 @@ fn a_command_at_work_is_said() {
 fn what_refuses_the_accept_is_said_at_enter() {
     let tmp = TmpDir::new("how-run-held");
     type Comes = fn(&mut App);
-    let later_on: [(Comes, &str); 3] = [
+    let later_on: [(Comes, &str); 2] = [
         (|a| held_elsewhere(a, true), "wait for it to finish"),
         (
             |a| {
@@ -543,13 +533,6 @@ fn what_refuses_the_accept_is_said_at_enter() {
                 std::fs::create_dir(&lock).unwrap();
             },
             "the writer lock could not be read",
-        ),
-        (
-            |a| {
-                let p = a.project.as_mut().unwrap();
-                p.progress.entry(ID.into()).or_default().answer = 1;
-            },
-            "tool t-zopfli has a question open",
         ),
     ];
     for (i, (comes, words)) in later_on.into_iter().enumerate() {

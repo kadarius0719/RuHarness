@@ -182,9 +182,7 @@ impl App {
         if self.in_project_view() {
             self.reload_project();
         } else if let Some(p) = self.project.as_mut() {
-            let fresh = super::project_view::ProjectState::read(&self.config.target);
-            p.advice = fresh.advice;
-            p.labels = fresh.labels;
+            p.takes_project(super::project_view::ProjectNow::read(&self.config.target));
         } else {
             return;
         }

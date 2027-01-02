@@ -258,8 +258,21 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
         panic!("no spawn: {:?} {:?}", app.mode, app.notice)
     };
     assert_eq!(p.act, Act::ProjectAccept);
-    let mut want: Vec<String> = first.iter().map(|s| s.to_string()).collect();
-    want.push("--run-with=-d".into());
+    // Made anew from the configuration: the file chosen by its path, never by
+    // the number that accept gave it.
+    let want = [
+        HARNESS,
+        "project",
+        "accept",
+        ID,
+        "--target",
+        &target,
+        "--keep",
+        "d1=src/mini.c",
+        "--run-name",
+        "unlzg2",
+        "--run-with=-d",
+    ];
     assert_eq!(strs(&p.argv), want);
 }
 
