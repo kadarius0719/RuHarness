@@ -67,13 +67,22 @@ fn map_asks(root: &std::path::Path, definers: &[&str]) {
 /// An accept recorded that the person chose `keep` from [`DECODE`] and
 /// [`MINI`].
 fn chosen_on_disk(app: &App, keep: &str) {
+    picks_on_disk(app, &[(&[DECODE, MINI], keep, "person")]);
+}
+
+/// An accept recorded those picks: between which files, the one kept, by whom.
+fn picks_on_disk(app: &App, picks: &[(&[&str], &str, &str)]) {
     let file = app.config.config_file();
     let text = std::fs::read_to_string(&file).unwrap();
+    let text: String = (text.lines().filter(|l| !l.starts_with("picks = ")))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let of: Vec<String> = (picks.iter())
+        .map(|(of, keep, by)| format!("{{ definers = {of:?}, keep = \"{keep}\", by = \"{by}\" }}"))
+        .collect();
     let at = "configuration = ";
-    let pick = format!(
-        "picks = [{{ definers = [\"{DECODE}\", \"{MINI}\"], keep = \"{keep}\", by = \"person\" }}]"
-    );
-    std::fs::write(file, text.replacen(at, &format!("{pick}\n{at}"), 1)).unwrap();
+    let picks = format!("picks = [{}]\n{at}", of.join(", "));
+    std::fs::write(file, text.replacen(at, &picks, 1)).unwrap();
 }
 
 /// A try of the piece `u-encode`, of the test program when `test`, as it is on
@@ -126,7 +135,12 @@ fn runs(app: &mut App) -> Vec<String> {
 /// another terminal (or as this cockpit's command): its run name, and its
 /// check on with `flags` or off.
 fn accepted_on_disk(app: &App, name: &str, flags: Option<&[&str]>) {
-    let file = app.config.config_file();
+    accepted_on_disk_in(&app.config.target, name, flags);
+}
+
+/// [`accepted_on_disk`], of the project at `root`.
+fn accepted_on_disk_in(root: &std::path::Path, name: &str, flags: Option<&[&str]>) {
+    let file = harness_core::config::tool_dir(root, LZG_TOOL).join("harness.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     let text = text.split("[oracle.whole_program]").next().unwrap();
     let was = text.lines().find(|l| l.starts_with("name = ")).unwrap();
@@ -425,6 +439,9 @@ fn a_read_that_failed_before_the_accepts_end_keeps_its_reason() {
     super::unread::fails(&mut app, LoadWhy::Tick);
     ends(&mut app, "-h", "well", true);
     assert!(!goes_on(&mut app));
+    // What that accept wrote is known, though no read came after it.
+    let known = &app.project.as_ref().unwrap().runs[LZG_TOOL];
+    assert_eq!(known.flags, Some(vec!["-h".to_string()]));
     let s = words(&screen(
         &mut app,
         "the same for each, unread before its end",
@@ -471,19 +488,18 @@ fn a_set_up_that_had_a_step_left_still_says_it_stopped() {
 #[test]
 fn every_way_in_knows_the_same() {
     let (dir, _chat, mut app) = open("run-elsewhere-ways");
+    let mut viewed = App::new_project({
+        let mut c = app.config.clone();
+        c.tool = None;
+        c
+    });
     accepted_on_disk(&app, "other", Some(&["-c"]));
     map_asks(&dir.0, &[DECODE, MINI]);
     a_try(&app, true, "in-progress");
     lands(&mut app);
-    let config = |tool: Option<&str>| {
-        let mut c = app.config.clone();
-        c.tool = tool.map(str::to_string);
-        c
-    };
     let read = || crate::load::read_tool(&dir.0, Some(LZG_TOOL)).unwrap();
-    let mut started = App::new(config(Some(LZG_TOOL)), read());
+    let mut started = App::new(app.config.clone(), read());
     started.join_project();
-    let mut viewed = App::new_project(config(None));
     viewed.open_tool(LZG_TOOL.into(), read());
     let all = |app: &App| {
         let p = app.project.as_ref().unwrap();
@@ -661,7 +677,9 @@ fn the_quiet_time_counts_from_the_change() {
     press(&mut app, KeyCode::Char(' '));
     app.on_key(KeyEvent::from(KeyCode::Char('-')), Instant::now());
     app.on_key(KeyEvent::from(KeyCode::Char('k')), Instant::now());
-    std::thread::sleep(crate::dialog::ARM_QUIET + ms(20));
+    // Longer than the quiet time after the last key and the opening, whose
+    // clock the helper sets a little ahead.
+    std::thread::sleep(crate::dialog::ARM_QUIET + ms(500));
     accepted_on_disk(&app, "lzg", Some(&["-c"]));
     lands(&mut app);
     let enter = KeyEvent::from(KeyCode::Enter);
@@ -669,7 +687,7 @@ fn the_quiet_time_counts_from_the_change() {
     assert_eq!(did, Command::None, "the change was not seen yet");
     assert_eq!(line(&app), "-k");
     let s = screen(&mut app, "changed by a read");
-    assert!(words(&s).contains("then press Enter."), "{s}");
+    assert!(s.contains("│press Enter.  "), "{s}");
     assert!(!s.contains("..") && !s.contains("Not run"), "{s}");
 }
 
@@ -685,6 +703,45 @@ fn esc_is_followed_by_a_read() {
     let s = words(&screen(&mut app, "left, and read"));
     assert!(!s.contains("is not said yet") && !s.contains(ASKED), "{s}");
     assert!(s.contains("press Space to start the run"), "{s}");
+}
+
+/// Said elsewhere while the dialog was open, and left with Esc before any read:
+/// Esc reads, so the screen does not ask what is answered.
+#[test]
+fn esc_goes_by_what_the_files_hold() {
+    let (_dir, _chat, mut app) = open("run-elsewhere-esc-late");
+    press(&mut app, KeyCode::Char(' '));
+    accepted_on_disk(&app, "lzg", Some(&["-c"]));
+    assert!(app.load_request.is_none());
+    later(&mut app, KeyCode::Esc);
+    assert!(app.load_request.is_some(), "no read follows");
+    let flags = app.tool_run(LZG_TOOL).unwrap().flags;
+    assert_eq!(flags, Some(vec!["-c".to_string()]));
+    let s = words(&screen(&mut app, "left, not read whole yet"));
+    assert!(!s.contains(ASKED), "{s}");
+}
+
+/// The chat answered a choice while the program is open: all a read brings of
+/// the project is taken, its map too.
+#[test]
+fn the_chats_answer_takes_the_project_as_it_is() {
+    let (dir, _chat, mut app) = open("run-elsewhere-answer");
+    map_asks(&dir.0, &[DECODE, MINI]);
+    let held = |app: &App| (app.project_offered(LZG_TOOL)).map_or(0, |o| o.held.len());
+    assert_eq!(held(&app), 0);
+    app.chat_map_answered();
+    assert_eq!(held(&app), 1);
+}
+
+/// A plan that cannot be read is not a program without one: what a read
+/// brings says why, whoever asks for it.
+#[test]
+fn a_plan_that_cannot_be_read_is_said() {
+    let (dir, _chat, app) = open("run-elsewhere-plan");
+    assert!(crate::app::OpenNow::read(&dir.0, LZG_TOOL).is_ok());
+    let _mistake = Mistake::in_plan(&app);
+    let why = crate::app::OpenNow::read(&dir.0, LZG_TOOL).unwrap_err();
+    assert!(why.contains("parse error in"), "{why}");
 }
 
 /// Accepted elsewhere from other C with the same flags: what this session's
@@ -708,4 +765,220 @@ fn a_trial_is_of_the_program_it_tried() {
     lands(&mut app);
     let s = screen(&mut app, "the same flags, another program");
     assert!(!s.contains(ASKED), "{s}");
+}
+
+/// In the project view too: the dialog opens on what the files hold, the rows
+/// follow, and a program that cannot be read opens nothing and says why.
+#[test]
+fn the_project_view_goes_by_the_files_too() {
+    let (dir, _chat, app) = open("run-elsewhere-view");
+    let mut config = app.config.clone();
+    config.tool = None;
+    let mut app = App::new_project(config);
+    app.select(crate::tree::Selection::Program(LZG_TOOL.into()));
+    assert!(!screen(&mut app, "the view").contains("needs a decision"));
+    map_asks(&dir.0, &[DECODE, MINI]);
+    accepted_on_disk_in(&dir.0, "lzg", Some(&["-c"]));
+    a_row(&mut app, LZG_TOOL);
+    assert_eq!(line(&app), "-c");
+    later(&mut app, KeyCode::Esc);
+    crate::project::tests::write_map(&dir.0, r#"{"programs":[]}"#);
+    a_row(&mut app, LZG_TOOL);
+    later(&mut app, KeyCode::Esc);
+    let tool = crate::tree::Selection::Tool(LZG_TOOL.into());
+    assert!(
+        crate::tree::row_of(&app.rows, &tool).is_some(),
+        "no row of its own"
+    );
+    let file = harness_core::config::tool_dir(&dir.0, LZG_TOOL).join("harness.toml");
+    std::fs::write(file, "[oracle\n").unwrap();
+    let run = crate::menu::Action::RunWith(LZG_TOOL.into());
+    assert_eq!(app.choose(&crate::menu::item("", run, None)), Command::None);
+    assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+    let said = app
+        .notice
+        .as_ref()
+        .map(|n| n.text.clone())
+        .unwrap_or_default();
+    assert!(
+        said.contains("the project cannot be read: parse error in"),
+        "{said}"
+    );
+}
+
+/// The run dialog of `id`, from a menu.
+fn a_row(app: &mut App, id: &str) {
+    app.choose(&crate::menu::item(
+        "",
+        crate::menu::Action::RunWith(id.into()),
+        None,
+    ));
+    assert!(
+        matches!(app.mode, Mode::Typed(_)),
+        "{:?} {:?}",
+        app.mode,
+        app.notice
+    );
+}
+
+/// Nothing new on disk: the dialog opens, and is left, with no read after it.
+#[test]
+fn nothing_new_reads_nothing_more() {
+    let (_dir, _chat, mut app) = open("run-elsewhere-same");
+    press(&mut app, KeyCode::Char(' '));
+    later(&mut app, KeyCode::Esc);
+    assert!(app.load_request.is_none());
+}
+
+/// Each file is checked before it is read: a plan that is a link is not read.
+#[test]
+fn a_plan_that_is_a_link_is_not_read() {
+    let (dir, _chat, mut app) = open("run-elsewhere-link");
+    press(&mut app, KeyCode::Char(' '));
+    let plan = app.config.ledger().plan_path();
+    std::fs::rename(&plan, dir.0.join("elsewhere.toml")).unwrap();
+    std::os::unix::fs::symlink(dir.0.join("elsewhere.toml"), &plan).unwrap();
+    let why = refused(&mut app, "a link");
+    assert!(why.contains("is not a regular file"), "{why}");
+}
+
+/// A question of a piece in Rust, or of one set aside, is a question open; one
+/// that another try took the place of is not.
+#[test]
+fn which_questions_count() {
+    for status in ["verified", "blocked", "pending"] {
+        let (_dir, _chat, mut app) = open(&format!("run-elsewhere-count-{status}"));
+        from_the_menu(&mut app);
+        let plan = app.config.ledger().plan_path();
+        let text = std::fs::read_to_string(&plan).unwrap();
+        let at = text.find("id = \"u-encode\"").unwrap();
+        let (head, tail) = text.split_at(at);
+        let tail = tail.replacen("\"pending\"", &format!("\"{status}\""), 1);
+        std::fs::write(&plan, format!("{head}{tail}")).unwrap();
+        a_try(&app, false, "in-progress");
+        let why = refused(&mut app, status);
+        assert!(why.contains("has a question open"), "{status}: {why}");
+        if status != "pending" {
+            continue;
+        }
+        // Another try of the same C, asked later, was accepted.
+        let mut later_try = finished_rust_try("u-encode", "a-0000000000e2");
+        (later_try.promoted, later_try.step) = (true, 2);
+        let dir =
+            harness_core::attempts::attempt_dir(&app.config.ledger(), "u-encode", "a-0000000000e2");
+        std::fs::create_dir_all(&dir).unwrap();
+        later_try.store(&dir).unwrap();
+        runs(&mut app);
+    }
+}
+
+/// Which of the files chosen before answers a choice of the map as it is now:
+/// the one chosen from the most of its files; two that disagree are the
+/// person's to settle; what the harness picked by itself is not theirs.
+#[test]
+fn which_choice_answers_a_set() {
+    let other = "src/other/else.c";
+    let (dir, _chat, mut app) = open("run-elsewhere-which");
+    map_asks(&dir.0, &[A_THIRD, DECODE, MINI]);
+    picks_on_disk(
+        &app,
+        &[
+            (&[A_THIRD, other], A_THIRD, "person"),
+            (&[DECODE, MINI], MINI, "person"),
+        ],
+    );
+    from_the_menu(&mut app);
+    // The other one answers nothing here and is gone: asked only for that.
+    let why = refused(&mut app, "one answers it, one is gone");
+    assert!(why.contains(A_THIRD) && !why.contains(MINI), "{why}");
+    picks_on_disk(
+        &app,
+        &[
+            (&[A_THIRD, other], A_THIRD, "links"),
+            (&[DECODE, MINI], MINI, "person"),
+        ],
+    );
+    let argv = runs(&mut app);
+    assert!(argv.contains(&format!("d1={MINI}")), "{argv:?}");
+    picks_on_disk(
+        &app,
+        &[
+            (&[A_THIRD, other], A_THIRD, "person"),
+            (&[other, MINI], MINI, "person"),
+        ],
+    );
+    from_the_menu(&mut app);
+    assert_eq!(later(&mut app, KeyCode::Enter), Command::None);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("not asked: {:?}", app.mode)
+    };
+    assert_eq!(m.items.len(), 3);
+    assert!(m.note[0].contains(" and "), "{:?}", m.note);
+}
+
+/// A question open refuses before the person is asked to choose again.
+#[test]
+fn a_question_refuses_before_a_choice_is_asked() {
+    let (dir, _chat, mut app) = open("run-elsewhere-both");
+    chosen_on_disk(&app, MINI);
+    map_asks(&dir.0, &[A_THIRD, DECODE]);
+    from_the_menu(&mut app);
+    a_try(&app, false, "in-progress");
+    let why = refused(&mut app, "both");
+    assert!(why.contains("has a question open"), "{why}");
+}
+
+/// Accepted elsewhere with the same flags and another file chosen: the trial
+/// before it is not this program's. An accept with no trial leaves none.
+#[test]
+fn a_trial_goes_with_the_files_it_tried() {
+    let (_dir, _chat, mut app) = open("run-elsewhere-other-file");
+    chosen_on_disk(&app, MINI);
+    let tried = |app: &mut App| {
+        let bad = event_of(LZG_TOOL, "person", "\"-x\"", "error", 0, "", false);
+        app.trial_seen(
+            LZG_TOOL,
+            crate::app::typed_ask::Trial::from_event(LZG_TOOL, &bad),
+        );
+    };
+    accepted_on_disk(&app, "lzg", Some(&["-x"]));
+    lands(&mut app);
+    tried(&mut app);
+    assert!(app.trial(LZG_TOOL).is_some());
+    chosen_on_disk(&app, DECODE);
+    lands(&mut app);
+    assert!(app.trial(LZG_TOOL).is_none());
+    tried(&mut app);
+    app.trial_seen(LZG_TOOL, None);
+    assert!(app.trial(LZG_TOOL).is_none());
+}
+
+/// "Changed elsewhere" goes with the next thing the person types, in each way,
+/// and gives way to what refuses the next Enter.
+#[test]
+fn the_changed_line_goes_with_the_next_key() {
+    type Types = fn(&mut App);
+    let ways: [(&str, Types); 4] = [
+        ("a letter", |a| {
+            later(a, KeyCode::Char('k'));
+        }),
+        ("backspace", |a| {
+            later(a, KeyCode::Backspace);
+        }),
+        ("a paste", |a| a.on_paste("k")),
+        ("a refusal", |a| {
+            a_try(a, false, "in-progress");
+            refused(a, "refused after a change");
+        }),
+    ];
+    let (_dir, _chat, mut app) = open("run-elsewhere-line");
+    press(&mut app, KeyCode::Char(' '));
+    for (n, (what, types)) in ways.into_iter().enumerate() {
+        accepted_on_disk(&app, "lzg", Some(&[["-a", "-b"][n % 2]]));
+        lands(&mut app);
+        let said = "was changed elsewhere";
+        assert!(screen(&mut app, what).contains(said), "{what}");
+        types(&mut app);
+        assert!(!screen(&mut app, what).contains(said), "{what}");
+    }
 }
