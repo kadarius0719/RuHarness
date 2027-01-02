@@ -1209,11 +1209,18 @@ fn a_file_to_choose_needs_no_harness() {
 }
 
 /// Runs that differ on real inputs are read on their own row: the finished
-/// screen's Space goes there, which needs no `harness`, and no further.
+/// screen's Space goes there and no further, also where no piece is named for
+/// them and the row has no step of its own; it needs no `harness`.
 #[test]
 fn the_real_inputs_row_needs_no_harness() {
     let base = super::start_screen::written("moment-differs");
-    let mut app = changed(&base, Some(super::inputs::differ));
+    let mut app = changed(
+        &base,
+        Some(|r| {
+            super::inputs::differ(r);
+            r.named = None;
+        }),
+    );
     super::rust_program::all_in_rust(&mut app);
     let mut app = up(app);
     app.config.harness = None;
