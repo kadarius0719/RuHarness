@@ -3227,6 +3227,13 @@ impl App {
                 }
             }
         }
+        // The first steps' Accept is answered, a warning beside it or not.
+        if (self.run.as_ref())
+            .is_some_and(|r| r.act == Act::ProjectAccept && r.pending.chat.is_none())
+            && status.success()
+        {
+            self.start_accepted();
+        }
         // An Accept that succeeded: the new tool is the Next step and the
         // row selected (the newcomer's ten minutes, finding 5).
         let accepted = self
@@ -8074,12 +8081,14 @@ impl App {
                         return self.accept_said(ask.named(input));
                     }
                     KeyCode::Enter => {
-                        self.notice = notice(format!(
+                        let why = format!(
                             "a run name is letters, digits, `.`, `_` and `-`, at most {} \
                              characters, not starting with `-` or `.`",
                             crate::project::MAX_RUN_NAME
-                        ));
+                        );
+                        let what = format!("Accept {id}");
                         self.mode = Mode::RunName { input, id, ask };
+                        self.say_refused(&what, why);
                     }
                     KeyCode::Backspace => {
                         input.pop();

@@ -148,6 +148,16 @@ impl App {
         }
     }
 
+    /// The person's Accept ended, and the program is accepted: what the chain
+    /// asked is answered. Said where that end is handled
+    /// ([`App::on_child_exit`]): by the chain's own next step, the set-up may
+    /// have run its scan and its plan.
+    pub(crate) fn start_accepted(&mut self) {
+        if let Some(c) = self.start.chain.as_mut() {
+            c.asks = false;
+        }
+    }
+
     /// Esc while the chain is on: it stops after the step in hand (at once
     /// when none is), the set-up chain with it.
     pub(crate) fn start_chain_esc(&mut self) {
@@ -220,8 +230,6 @@ impl App {
                 c.seen = Some(run.started);
                 if *code == Some(0) && signal.is_none() {
                     c.last_ok = Some(run.act);
-                    // Another command (one of the chat's) answers no box.
-                    c.asks &= run.act != Act::ProjectAccept;
                 } else {
                     let (at, station) = step_words(run.act);
                     c.failed = Some(Failed {

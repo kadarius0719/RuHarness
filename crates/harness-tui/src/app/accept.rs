@@ -497,8 +497,9 @@ impl App {
 
     /// `what` was refused, for `why`. The status line is cut at the window's
     /// width, and the way out comes last: one it has no room for is shown whole
-    /// on a card. On the start screen it stands under the action, where it wraps.
-    pub(crate) fn say_refused(&mut self, what: &str, mut why: String) {
+    /// on a card, and the box where a name is typed comes back after it. On the
+    /// start screen it stands under the action, where it wraps.
+    pub(crate) fn say_refused(&mut self, what: &str, why: String) {
         let said = format!("{what}: {why}");
         let width = match self.layout.frame.width {
             0 => 80,
@@ -508,14 +509,13 @@ impl App {
             self.start.note = Some(said.clone());
             self.start.came = false;
         } else if Span::raw(said.as_str()).width() + 1 > width {
-            if let Some(first) = why.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
+            let typing = matches!(self.mode, Mode::RunName { .. });
+            let under = std::mem::replace(&mut self.mode, Mode::Normal);
             self.mode = Mode::Explain {
                 title: what.to_string(),
                 lines: vec![why],
                 scroll: 0,
-                back: None,
+                back: typing.then(|| Box::new(under)),
             };
         }
         self.notice = notice(said);
