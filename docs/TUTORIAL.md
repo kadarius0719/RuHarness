@@ -407,7 +407,7 @@ Each word in a sentence, with the section that explains it.
 
 | Command | What it does |
 |---|---|
-| `harness doctor` | Checks that this computer has what a migration needs, and gives the line to type for anything missing. |
+| `harness doctor` | Checks that this computer has what a migration needs, and says what to do about anything missing. |
 | `harness project map / accept / ask` | Maps a whole C project; accepts a program as a tool; asks a model for advice. |
 | `harness scan` · `plan` | Reads the C files and records what is in them; groups them into units in a safe order. |
 | `harness run` | The whole plan from one command: for every unit that can move, its driver, then its Rust, one unit after another; at the end, the check on real inputs and the written-out program (when exactly, and when not: [the models page](topics/models.md#without-claude-code)). It writes no program while a check of the whole program speaks against it; when such a check stops the write, the lines it prints say which. `--list` shows what it would do and runs nothing. |
