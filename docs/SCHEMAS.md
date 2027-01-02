@@ -5223,7 +5223,9 @@ written:
   and the way out, with the person's own `--keep` and `--run-name` repeated: "…, the program
   ended with an error each time (it said: \"Usage: …\"), so the whole-program check is still
   off: say how the program is run, for example harness project accept <id> --target <DIR>
-  [--keep …] --run-with=<flags>" ("ended well each time but printed nothing on any sample (the
+  [--keep …] --run-with=<flags>. If it tried to write a file: in this check it may write none
+  beside its input, so give the flag that makes it print (often -c)." (the last sentence,
+  since 2027-01-01, only when every run ended with an error and in the sandbox) ("ended well each time but printed nothing on any sample (the
   check compares what the program prints)" when it printed nothing; "did not finish within
   <n> seconds on the text sample and was stopped" for a run past the limit; "could not be
   tried with no flags (<why>)" when it did not build or the trial could not be set up). The
@@ -5241,7 +5243,7 @@ written:
   changes"; "the C program does not end in time on every sample, and a Rust can be compared with
   it only when it does: no verify can judge one until that changes" when a run was stopped at the
   limit; "it is written untried, and verify will meet the same problem" when it could not
-  be tried). It replaces any section the file had.
+  be tried), and after an error each time the same last sentence. It replaces any section the file had.
 - **A file that already has the section, and no `--run-with`**: carried over unchanged, no
   trial, nothing said but the closing line's "kept from the harness.toml there:
   oracle.whole_program".

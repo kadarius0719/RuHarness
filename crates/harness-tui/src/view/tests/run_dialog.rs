@@ -241,8 +241,9 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
         "Tried on the sample files with no flags, the program ended well each time but printed \
          nothing on any sample (the check compares what the program prints), so its \
          whole-program check is off.",
-        "Type the flags it takes before its input file, such as -d or -c -9. Leave this empty \
-         if it takes only the input file.",
+        "Type the flags it takes before its input file, such as -c or -c -9. Leave this empty \
+         if it takes only the input file. This check reads what the program prints: one that \
+         writes a file beside its input needs the flag that prints instead.",
         "Flags: ▏",
         "Enter accepts it again with these flags",
         "Enter try it · Esc not now",
@@ -282,7 +283,10 @@ fn the_same_output_for_every_file_is_said_and_stops_nothing() {
     assert!(last.ends_with(ending), "{last}");
     app.space();
     let box80 = drawn(&mut app);
-    show("the run dialog after the same output, at 80 columns", &box80);
+    show(
+        "the run dialog after the same output, at 80 columns",
+        &box80,
+    );
     plain_words(&box80);
     let line = "Tried on the sample files with no flags, the program printed the same for each of \
                 the three different files: this does not show that it reads its input (it may \

@@ -471,6 +471,66 @@ fn the_same_output_for_every_file_is_said() {
     assert!(!run.stdout.contains("Note"), "{}", run.stdout);
 }
 
+/// A compressor's shape: without `-c` it writes a file beside its input, and
+/// with it prints. `-x` ends badly on the empty file alone.
+const WRITES_C: &str = r#"#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    char out[4096];
+    FILE *in = fopen(argv[argc - 1], "rb");
+    FILE *to = stdout;
+    int c, n = 0;
+    if (!in) return 2;
+    if (strcmp(argv[1], "-c") != 0 && strcmp(argv[1], "-x") != 0) {
+        snprintf(out, sizeof out, "%s.out", argv[argc - 1]);
+        to = fopen(out, "wb");
+        if (!to) { perror("cannot write"); return 1; }
+    }
+    while ((c = fgetc(in)) != EOF) { fputc(c, to); n++; }
+    return n == 0 && strcmp(argv[1], "-x") == 0;
+}
+"#;
+
+/// What the line adds when every run ended with an error.
+const IF_IT_WROTE: &str = "If it tried to write a file: in this check it may write none beside \
+                           its input, so give the flag that makes it print (often -c).";
+
+/// A program that writes a file beside its input cannot in the trial, and the
+/// line says so and names the cure, for no flags and for the person's; with the
+/// flag that prints the check is on and nothing of it is said. Nor is it where
+/// one run ended well: such a program is not kept from its work.
+#[test]
+fn a_program_that_writes_a_file_is_told_the_flag_that_prints() {
+    let tmp = project(WRITES_C);
+    let run = accepted(&tmp, &[]);
+    assert!(
+        run.stdout
+            .contains("(it said: \"cannot write: Operation not permitted\"), so the")
+            && run
+                .stdout
+                .contains(&format!("--run-with=<flags>. {IF_IT_WROTE}\n")),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(args_of(&tmp), None);
+    let run = accepted(&tmp, &["--run-with=-9"]);
+    assert!(
+        run.stdout
+            .contains(&format!("will be red until that changes. {IF_IT_WROTE}\n")),
+        "{}",
+        run.stdout
+    );
+    for flags in ["--run-with=-x", "--run-with=-c"] {
+        let run = accepted(&tmp, &[flags]);
+        assert!(
+            run.stdout.contains("is on with these flags."),
+            "{}",
+            run.stdout
+        );
+        assert!(!run.stdout.contains("write"), "{flags}: {}", run.stdout);
+    }
+}
+
 /// A program that needs a flag: no flags leave the check off, the line
 /// quoting its usage and giving the way out; `--run-with` with the right
 /// flag turns it on.
@@ -482,7 +542,7 @@ fn a_program_that_needs_a_flag_is_said_and_then_given_it() {
         run.stdout.contains(&format!(
             "project accept t-main: run on the three sample files with no flags, the program \
              ended with an error each time (it said: \"Usage: squeeze -9 infile\"), so the \
-             whole-program check is still off: {}\n",
+             whole-program check is still off: {}. {IF_IT_WROTE}\n",
             way_out(&tmp)
         )),
         "{}",

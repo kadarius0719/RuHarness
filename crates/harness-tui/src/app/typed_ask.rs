@@ -28,8 +28,10 @@ pub const BUILD_ASK: &str = "If your build passes settings to the compiler, such
                              -Iinclude, type them here. If it does not, leave this empty.";
 
 /// The run dialog's question, under what the trial saw.
-pub const RUN_ASK: &str = "Type the flags it takes before its input file, such as -d or -c -9. \
-                           Leave this empty if it takes only the input file.";
+pub const RUN_ASK: &str = "Type the flags it takes before its input file, such as -c or -c -9. \
+                           Leave this empty if it takes only the input file. This check reads \
+                           what the program prints: one that writes a file beside its input needs \
+                           the flag that prints instead.";
 
 /// The longest line the field takes.
 pub const MAX_INPUT: usize = 512;
@@ -926,7 +928,13 @@ mod tests {
         assert!(t.same_as_typed() && !t.typed_in_vain());
         let tried = r#""tried":true,"#;
         assert_eq!(
-            of("", "accept", tried, &three(run("error", 0, "usage: x -9 file"))).start_line(),
+            of(
+                "",
+                "accept",
+                tried,
+                &three(run("error", 0, "usage: x -9 file"))
+            )
+            .start_line(),
             "Without flags it ended with an error on the samples (it said: \"usage: x -9 file\")"
         );
         assert_eq!(

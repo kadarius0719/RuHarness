@@ -435,6 +435,19 @@ fn it_said(runs: &[&SampleRun]) -> String {
         .unwrap_or_default()
 }
 
+/// Whether `runs` may have failed for a file the program tried to write beside
+/// its input, as a compressor run without `-c` does: each ended with an error,
+/// in the sandbox, which lets the program of this check write none there. What
+/// it said is not read for it: its words are its own.
+fn may_have_written(runs: &[SampleRun]) -> bool {
+    harness_oracle::sandbox_mode() != "none"
+        && runs.iter().all(|r| matches!(r.ending, Ending::Error(_)))
+}
+
+/// What is said then, at the end of the trial's line.
+const IF_IT_WROTE: &str = "If it tried to write a file: in this check it may write none beside \
+                           its input, so give the flag that makes it print (often -c).";
+
 /// What the program did in the trial, after "the program": the evidence.
 fn evidence(runs: &[SampleRun]) -> String {
     let bad: Vec<&SampleRun> = runs.iter().filter(|r| r.ending != Ending::Well).collect();
@@ -543,6 +556,10 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
             bytes_words(runs.first().map_or(0, |r| r.stdout_bytes))
         );
     }
+    let wrote = match &trial.outcome {
+        Outcome::Ran(runs) if may_have_written(runs) => Some(IF_IT_WROTE),
+        _ => None,
+    };
     let says = trial.says_something();
     match (s.person, says) {
         (false, true) => format!(
@@ -551,7 +568,8 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
         ),
         (false, false) => format!(
             "{what}, so the whole-program check is still off: say how the program is run, for \
-             example {again} --run-with=<flags>"
+             example {again} --run-with=<flags>{}",
+            wrote.map_or_else(String::new, |w| format!(". {w}"))
         ),
         (true, true) if trial.same_output => format!(
             "{what}: the whole-program check is on with these flags. Note: the program printed \
@@ -583,7 +601,10 @@ fn trial_line(id: &str, s: &accept::Settled, again: &str) -> String {
                     "it is written untried, and verify will meet the same problem"
                 }
             };
-            format!("{what}: the whole-program check is on with these flags. Note: {warning}.")
+            format!(
+                "{what}: the whole-program check is on with these flags. Note: {warning}.{}",
+                wrote.map_or_else(String::new, |w| format!(" {w}"))
+            )
         }
     }
 }
