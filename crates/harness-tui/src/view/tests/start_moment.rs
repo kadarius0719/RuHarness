@@ -1225,7 +1225,9 @@ fn the_first_steps_wait_for_the_command_that_runs_here() {
             assert_eq!(app.start_does().as_deref(), Some("Say"));
             assert!(app.start_waits());
         } else {
-            assert!(matches!(went_on, Command::Spawn(_)), "{does}: {went_on:?}");
+            // The one Accept is a command of its own ([`crate::app::accept`]).
+            let started = matches!(went_on, Command::Spawn(_) | Command::Accept(_));
+            assert!(started, "{does}: {went_on:?}");
         }
     }
     assert_eq!(walked, first.len());

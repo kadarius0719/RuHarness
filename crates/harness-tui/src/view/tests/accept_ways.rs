@@ -825,3 +825,45 @@ fn what_the_first_steps_ask_is_left_with_esc() {
     assert_eq!(w.app.start_take(LZG_TOOL.into()), Command::None);
     stands(&mut w, "the project cannot be read", "a refusal at once");
 }
+
+/// The box of the first steps is open, and a command ends: another one (the
+/// chat's, say) is no answer to it, and Esc after it ends the
+/// first steps. An Accept that ended well lets them go on.
+#[test]
+fn only_an_accept_answers_the_first_steps_box() {
+    use crate::app::{Act, Pending};
+    use std::os::unix::process::ExitStatusExt;
+    let boxed = || {
+        let mut w = begin(Way::Accept, false);
+        w.app = up(cockpit(&w.dir.0));
+        assert_eq!(w.app.start_take(LZG_TOOL.into()), Command::None);
+        assert_eq!(w.presses(true), Command::None);
+        assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
+        assert!(w.app.start_chain_on());
+        w
+    };
+    // A command that starts, ends well and is read: what the loop then does.
+    let ends = |w: &mut World, p: &Pending| {
+        w.app.on_spawned(p);
+        w.app.on_child_exit(std::process::ExitStatus::from_raw(0));
+        w.app.load_now();
+        by_itself(&mut w.app)
+    };
+
+    let mut w = boxed();
+    let p = w.app.act_argv(Act::CheckUp, None, None, None).unwrap();
+    assert_eq!(ends(&mut w, &p), Command::None);
+    assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
+    w.app.on_key(KeyEvent::from(KeyCode::Esc), Instant::now());
+    assert_eq!(by_itself(&mut w.app), Command::None);
+    assert!(!w.app.start_chain_on() && w.app.setup.is_none());
+    assert_eq!(w.app.start.note.as_deref(), Some(LEFT));
+
+    let mut w = boxed();
+    let Command::Accept(a) = w.presses(true) else {
+        panic!("no accept: {:?} {:?}", w.app.mode, w.app.notice)
+    };
+    std::fs::rename(w.aside(), tool_dir(&w.dir.0)).unwrap();
+    let went_on = ends(&mut w, &a.into_pending());
+    assert!(matches!(went_on, Command::OpenTool(_)), "{went_on:?}");
+}
